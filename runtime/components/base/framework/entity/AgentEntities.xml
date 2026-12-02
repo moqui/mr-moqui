@@ -249,6 +249,9 @@ along with this software (see the LICENSE.md file). If not, see
             raises it</description></field>
         <field name="capsText" type="text-medium"><description>The surface capabilities in effect for the run (a comma
             list), which decide the tools offered</description></field>
+        <field name="fellBackFromModelId" type="id"><description>The model a call of this run could not reach (a connect
+            error or a timeout), whose binding's fallback or a local endpoint's model answered instead (plans/Chat-Mesh.md
+            §4.5; the run's event model.fallback)</description></field>
         <field name="tier" type="text-short"><description>The tier the client chose for this run (fast, balanced,
             thorough); an agent that names its own tier keeps it</description></field>
         <field name="deadlineDate" type="date-time"/>

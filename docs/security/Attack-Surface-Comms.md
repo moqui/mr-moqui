@@ -797,6 +797,29 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
   and `userId` from its caller; its callers are `UserServices.send#AuthcCodeSms` (which maps `contactNumber` and
   `message` only) and mr-mantle's `MessageDeliveries.js`, and no transition names it.
 
+## Chat commands
+
+A user's direct room with the node's user `_NODE_` takes each line as a command ([Chat-Commands](../tools/Chat-Commands.md),
+plans/Chat-Mesh.md §4.5). `ChatCommand.secas.xml` queues each message of a room the node is a member of, and
+`ChatCommandServices.handle#NodeLine` (`type="rust"`, `allow-remote="false"`, granted to nobody) runs it after the commit,
+reading the message, its sender, the room's members and its `ChatEventExternal` origin from the database. It takes a line
+only from a local user's message in a direct room of exactly the user and the node, sent from a local session or through
+a bridge whose adapter declares `sender_verified` (none does yet); everything else gets one vague line. A registered
+command (`moqui.chat.ChatCommand`, seed rows only) runs as the user, with authorization on, under its service's own
+grants, after the node checks the row's permission. The `moqui>` command line's `service`, `entity`, `js`, `cache clear` and
+`status` run through moqui-host's `Extension::chat_command_line` with the prompt's gates (the dev tools,
+`terminal@command-line`, `SSH_SHELL`) and its place rule, asked of the sender's request when the message is sent
+(`Extension::chat_command_place`, from `queue#NodeLine`, which passes it to `handle#NodeLine`; no HTTP request, as from
+XMPP, an API key or a scheduled send, never meets it), inside the Tools app's screen as at the prompt; from a bridge they
+and `assist` are refused until the admin session of §4.6, and `js` from a bridge beyond it. From any origin an `entity`
+find of an entity with an encrypted field is refused, and a JSON answer with a secret-named field or a field named as some
+entity's encrypted field is withheld; a plain value of a local `js` line is not filtered. Answers are kept out of snippets, pushes and the search index
+(`send#Message` `privateText`). A sender must hold `CHAT_COMMAND` or `SSH_SHELL`; a forwarded message and a message of an
+agent's run are never commands. `assist` starts an agent run as the user (`AgentServices.start#ChatCommandAssist`, granted to nobody). Every command
+and refusal is a `TerminalSession` row of kind `chat`, with the prompt's audit text (no arguments, `js` as a digest).
+`open#NodeRoom` and the framework's commands (`run#Help`, `run#Status`, `run#Jobs`) are granted to `ALL_USERS` and check
+`CHAT_COMMAND`, `SSH_SHELL` or `ADMIN_OPERATION_VIEW` themselves.
+
 ## Conf-level shell providers
 
 A component's MoquiConf.xml may register a provider of the hooks the framework asks for whoever acts (`screen-facade/shell-providers`; only `sms-consent` and `shell-indicator`, `CONF_PROVIDER_HOOKS`; any other element is logged and left out). The framework's own conf (`MoquiDefaultConf.xml`) registers `framework.locationSharing`, `LocationServices.get#ShellIndicator`, the app bar's "Sharing location" chip for every signed-in user whatever apps they may open (`/shellIndicators`, [Routes](Attack-Surface-Routes.md)): it runs with authorization disabled, as every conf provider does, and is safe so because it reads only the caller's own active shares (a count and their ends, by `ec.user.userId`; no audience, position or other user's row) and answers nothing with no user; the chip's action is a path of this site (`/qapps/maps/MyShares`), and the shell keeps only same-site paths (`indicatorPath` in `WebrootVue.qvt.js`'s `moqui.shellIndicators.set`: a path starting with one `/`, no `//` or `/\`, no space or control character; anything else is no action). call#Providers asks it after the apps' providers for every caller, the system with no user included, with authorization disabled, since the deployment's conf names it: such a provider answers only what its hook asks; conf providers are always asked beside an app's provider of the same name, a "no" from any provider wins, and a provider that fails refuses the text (Mantle's check#SmsConsent reads consent and suppression rows and answers yes or no, nothing else). A promotional text counts against its number's day of promotional texts (VoicePolicy smsMaxPromotionalPerNumber, 1000), and one with no user not against the system's own budget, so a campaign cannot use up sign-in codes. Marketing's texts (the ledger's SMS channel, MdcSms: each attempt is handed to the framework's `org.moqui.SmsServices.send#SmsMessage`; the consent answer and STOP handling are `mantle.party.MessageSmsServices` check#SmsConsent, which mr-mantle's `MoquiConf.xml` names as the `sms-consent` provider, and note#SmsKeyword; no screen transition names either) are sent as the system from an SMS sending profile's number, which must be one of the organization's telecom numbers that is one of ours with a messaging bridge (MESSAGE_SENDING_CONFIGURE sets it); each text is checked for `PcpSms` consent on the send's topic and the SMS suppression before the call, and again by the framework's sms-consent hook (yes only for a party holding the number with PcpSms granted with an organization that owns the sending number and no suppression there); a STOP the framework keeps becomes a PcpSms withdrawal and a suppression (an EECA on SmsOptOut, in its own transaction), and a START ends neither; a lost answer is uncertain and never resent; no link, token or tracking in a text. PASS Email preferences may leave a text message topic, never join one.

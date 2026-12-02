@@ -649,8 +649,14 @@ impl Content {
                 .and_then(|content| content["otp"]["code"].as_str().map(str::to_string))
                 .filter(|code| (4..=8).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit()))
         };
+        // a chat command's answer (docs/tools/Chat-Commands.md): what a command read is shown in the room only
+        let private_text = text_of(event, "contentJson")
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .is_some_and(|content| content["privateText"].as_bool() == Some(true));
         let snippet = if encrypted || call.is_some() || expires.is_some() {
             None
+        } else if private_text {
+            Some("Command answer".to_string())
         } else {
             let text = text_of(event, "bodyText").unwrap_or_default();
             let shown = text.split_whitespace().collect::<Vec<_>>().join(" ");

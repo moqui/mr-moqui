@@ -104,6 +104,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::speech::register(&mut map),
         super::chat_link::register(&mut map),
         super::chat_bridge::register(&mut map),
+        super::chat_command::register(&mut map),
         super::chat_push::register(&mut map),
         super::chat_expiry::register(&mut map),
         super::chat_schedule::register(&mut map),

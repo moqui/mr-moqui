@@ -86,6 +86,26 @@ impl Outcome {
     }
 }
 
+/// Who and where the audit row of a command line names (SEC-FIL-62): the prompt's (`command`, the client's address) or
+/// a chat command's (`chat`, its origin and room; plans/Chat-Mesh.md §4.5).
+pub(crate) struct Audit<'a> {
+    /// `TerminalSession.kind`.
+    pub kind: &'a str,
+    /// The client's address, or a chat command's origin.
+    pub from: &'a str,
+    /// What else names where it came from (a chat command's room).
+    pub label: Option<&'a str>,
+    /// From anywhere but this machine.
+    pub remote: bool,
+}
+
+/// A line's command word and the rest.
+pub(crate) fn split(line: &str) -> (&str, &str) {
+    let line = line.trim();
+    let (command, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    (command, rest.trim())
+}
+
 /// True when `line` starts a multi-line `js` block.
 pub(crate) fn starts_block(line: &str) -> bool {
     line.trim() == "js"
@@ -93,9 +113,8 @@ pub(crate) fn starts_block(line: &str) -> bool {
 
 /// Run one command line as `username`, who is at `from` (the client's address, for the audit).
 pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str, from: &str, line: &str) -> Outcome {
-    let line = line.trim();
-    let (command, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    let rest = rest.trim().to_string();
+    let (command, rest) = split(line);
+    let rest = rest.to_string();
     match command {
         "" => Outcome::ok(""),
         "help" | "?" => Outcome::ok(HELP),
@@ -109,17 +128,13 @@ pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str,
             let username = username.to_string();
             let from = from.to_string();
             let ran = on_pool(factory, move |factory| {
-                moqui_core::user::internal_login_user(&username)?;
-                let ran = if matches!(command.as_str(), "service" | "entity" | "js") {
-                    in_tools_app(|| execute(factory, &username, &command, &rest))
-                } else {
-                    execute(factory, &username, &command, &rest)
+                let audit = Audit {
+                    kind: "command",
+                    from: &from,
+                    label: None,
+                    remote: false,
                 };
-                if command != "status" {
-                    let status = ran.as_ref().map_or(1, |outcome| outcome.status);
-                    record(&username, &from, &audit_text(&command, &rest), status);
-                }
-                ran
+                run_here(factory, &username, &command, &rest, &audit)
             })
             .await;
             match ran {
@@ -129,6 +144,57 @@ pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str,
         }
         other => Outcome::failed(format!("unknown command {other}; try help")),
     }
+}
+
+/// Run one of the commands that run on a worker (`status`, `service`, `entity`, `cache`, `js`, `leases`, `lease`) as
+/// `username`, in the execution context on this thread, and write its audit row (but for `status`). The caller has
+/// checked that the user may use the command line from where they are.
+pub(crate) fn run_here(
+    factory: &ExecutionContextFactory,
+    username: &str,
+    command: &str,
+    rest: &str,
+    audit: &Audit<'_>,
+) -> Result<Outcome, Error> {
+    let ran = execute_as(factory, username, command, rest);
+    if command != "status" {
+        let status = ran.as_ref().map_or(1, |outcome| outcome.status);
+        record_line(username, audit, command, rest, status, None);
+    }
+    ran
+}
+
+/// [`run_here`]'s run without its audit row: for a caller that decides what the row says after it sees the answer (a
+/// chat command's answer that would show a sealed value is withheld, and its row says so).
+pub(crate) fn execute_as(
+    factory: &ExecutionContextFactory,
+    username: &str,
+    command: &str,
+    rest: &str,
+) -> Result<Outcome, Error> {
+    moqui_core::user::internal_login_user(username)?;
+    if matches!(command, "service" | "entity" | "js") {
+        in_tools_app(|| execute(factory, username, command, rest))
+    } else {
+        execute(factory, username, command, rest)
+    }
+}
+
+/// The audit row of a command line ([`record`]), with the audit text of the command and a note of why it was refused,
+/// when it was.
+pub(crate) fn record_line(
+    username: &str,
+    audit: &Audit<'_>,
+    command: &str,
+    rest: &str,
+    status: u32,
+    refused: Option<&str>,
+) {
+    let text = match refused {
+        Some(why) => format!("{} (refused: {why})", audit_text(command, rest)),
+        None => audit_text(command, rest),
+    };
+    record(username, audit, &text, status);
 }
 
 /// What the audit keeps of a command line (SEC-FIL-62): the command word with the service or entity name, or the cache
@@ -165,10 +231,15 @@ pub(crate) fn history_text(line: &str) -> Option<String> {
 }
 
 /// The audit of one command line that ran (SEC-FIL-62), as the terminal's sessions have: an INFO line, and a
-/// `moqui.terminal.TerminalSession` row of kind `command` (who, from where, what, its exit status), as the signed-in
-/// user on this thread. A row that cannot be written is logged and the command's answer stands.
-fn record(username: &str, from: &str, text: &str, status: u32) {
-    tracing::info!("admin shell of {username} from {from}: {text} (exit {status})");
+/// `moqui.terminal.TerminalSession` row of the audit's kind (`command` at the prompt, `chat` for a chat command: who,
+/// from where, what, its exit status), as the signed-in user on this thread. A row that cannot be written is logged
+/// and the command's answer stands.
+fn record(username: &str, audit: &Audit<'_>, text: &str, status: u32) {
+    let from = audit.from;
+    tracing::info!(
+        "admin shell ({}) of {username} from {from}: {text} (exit {status})",
+        audit.kind
+    );
     let written = ExecutionContext::with_current(|ec| -> Result<(), Error> {
         let _authz = ec.disable_authz();
         let facade = ec
@@ -184,9 +255,15 @@ fn record(username: &str, from: &str, text: &str, status: u32) {
             row.set("userId", Value::string(&user_id));
         }
         row.set("username", Value::string(username));
-        row.set("kind", Value::string("command"));
+        row.set("kind", Value::string(audit.kind));
         row.set("commandLine", Value::string(text));
         row.set("clientIp", Value::string(from));
+        if let Some(label) = audit.label {
+            row.set("label", Value::string(label));
+        }
+        if audit.remote {
+            row.set("remote", Value::string("Y"));
+        }
         let now = moqui_core::user::now_value();
         row.set("fromDate", now.clone());
         row.set("thruDate", now);

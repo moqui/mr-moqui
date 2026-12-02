@@ -28,6 +28,7 @@ pub mod call;
 mod call_media;
 mod chat;
 pub mod chat_bridge;
+pub mod chat_command;
 pub mod chat_expiry;
 mod chat_keys;
 mod chat_link;

@@ -188,6 +188,31 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="start" noun="ChatCommandAssist" type="rust" location="moqui_llm::chat_command::start_chat_command_assist"
+            allow-remote="false" transaction="ignore">
+        <description>assist of chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): ChatCommandServices'
+            handle#NodeLine hands the instructions (text) of userId's line eventSeq in chatRoomId, the user's room with the
+            node. A run of the agent the user chose (the preference CHAT_ASSIST_AGENT) among those serving chat, else
+            assist, else the first that serves chat, as the user with their own authorization, on the chat surface, in
+            their conversation of the room; its answer, cards and, after 15 seconds, a line that it is working are the
+            node's messages in the room. The same line again starts no second run. Out: runId, or reasonCode (noModel: the
+            agents are off or no model can take a call; notAllowed: no AgentUse, an external user, or not a room with the
+            node; noAgent; failed) with the one line message the node says. Not callable remotely and granted to nobody:
+            the node's handler calls it with authorization disabled.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Integer"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="nodeUserId"/>
+            <parameter name="text" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="runId"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <service verb="decide" noun="ChatCard" type="rust" location="moqui_llm::chat::decide_chat_card"
             transaction="ignore">
         <description>The current user's press of a button on an agent's card in a chat room (content.assist of message

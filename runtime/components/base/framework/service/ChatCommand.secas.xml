@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A message in a room of the node is a chat command (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md):
+    queue#NodeLine has handle#NodeLine run it once the message commits. Not the node's own answers (no loop), not a send
+    tried again (duplicate). -->
+<secas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-eca.xsd">
+    <seca id="ChatSendNodeLine" service="org.moqui.chat.ChatServices.send#Message" when="post-service">
+        <condition><expression>eventSeq &amp;&amp; !duplicate &amp;&amp; senderUserId !== '_NODE_'</expression></condition>
+        <actions><service-call name="org.moqui.chat.ChatCommandServices.queue#NodeLine"
+                in-map="{chatRoomId: chatRoomId, eventSeq: eventSeq}" disable-authz="true"/></actions>
+    </seca>
+</secas>

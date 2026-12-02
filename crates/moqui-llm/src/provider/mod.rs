@@ -679,7 +679,8 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn empty() -> Self {
+    /// A reply of nothing yet, that ended as it began: for a call's start, and the tests.
+    pub(crate) fn empty() -> Self {
         Self {
             model: None,
             response_id: None,

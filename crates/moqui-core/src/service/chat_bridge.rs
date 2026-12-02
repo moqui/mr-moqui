@@ -131,6 +131,13 @@ pub struct Capabilities {
     /// The most bytes of files one message carries on the network (an SMS provider's MMS limit, `maxMediaBytes`); 0 for
     /// no limit the adapter knows. The composer fits a compressed photo under it (plans/archive/Comms-Messaging.md §18.3 phase 21).
     pub media_max_bytes: i64,
+    /// The network proves who sent a message (a mesh direct message from a registered key), so a chat command may be
+    /// taken from it (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md). False for a network whose sender can be
+    /// forged or is a shared channel: SMS, GroupMe, any channel. The default is false.
+    pub sender_verified: bool,
+    /// The most characters of text one message carries on the network; 0 for no limit the adapter knows. A chat
+    /// command's answer is cut to it, with `more` for the rest.
+    pub text_max: u32,
 }
 
 /// Where a bridge's webhook signature is checked when an edge node takes the network's requests (plans/archive/Edge-Node.md
@@ -566,6 +573,29 @@ pub fn note_status(facade: &EntityFacade, bridge_id: &str, connected: bool, erro
 }
 
 /// The adapter of a bridge: its `adapterName`, else its network's enumeration code.
+/// What the adapter of bridge `bridge_id` supports, for a caller that has the bridge's id only (a chat command's
+/// origin): None when there is no such bridge or no adapter of it in this build.
+///
+/// # Errors
+///
+/// When the bridge's row cannot be read.
+pub(super) fn capabilities_of(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    bridge_id: &str,
+) -> Result<Option<Capabilities>, LibError> {
+    let Some(row) = facade
+        .find(BRIDGE)?
+        .eq("chatBridgeId", Value::string(bridge_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(None);
+    };
+    let info = bridge_info(&row);
+    Ok(adapter_of(factory, facade, &info).map(|adapter| adapter.capabilities(&info)))
+}
+
 fn adapter_of(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
@@ -736,6 +766,8 @@ fn get_bridge_capabilities(
             ("groupTexts", Value::Bool(caps.group_max > 0)),
             ("groupMax", Value::I64(i64::from(caps.group_max))),
             ("mediaMaxBytes", Value::I64(caps.media_max_bytes)),
+            ("senderVerified", Value::Bool(caps.sender_verified)),
+            ("textMax", Value::I64(i64::from(caps.text_max))),
             ("adapter", Value::Bool(adapter.is_some())),
         ]
         .into_iter()

@@ -524,6 +524,9 @@ impl ChatBridgeAdapter for GroupMeAdapter {
             encryption: Encryption::NoneByNetwork,
             group_max: 0,
             media_max_bytes: 0,
+            // a group of people, not one proven sender: no chat commands from it (plans/Chat-Mesh.md §4.5)
+            sender_verified: false,
+            text_max: 0,
         }
     }
 

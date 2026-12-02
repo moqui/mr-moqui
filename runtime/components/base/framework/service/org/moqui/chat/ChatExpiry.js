@@ -478,7 +478,10 @@ function expireRoom(p) {
   if (room.lastMessageSeq != null && doomed.has(Number(room.lastMessageSeq))) {
     const row = find(EVENT).condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetMessage').condition('threadRootEventSeq', null)
       .condition('redactedDate', null).orderBy('-eventSeq').limit(1).list()[0] || null
-    const text = row && row.encrypted !== 'Y' ? String(row.bodyText || '').replace(/\s+/g, ' ').trim() : ''
+    // a chat command's answer (privateText) shows a fixed text, never what it read
+    let privateText = false
+    try { privateText = !!row && JSON.parse(row.contentJson || '{}').privateText === true } catch (err) { privateText = false }
+    const text = row && row.encrypted !== 'Y' ? (privateText ? ec.l10n.localize('Command answer') : String(row.bodyText || '').replace(/\s+/g, ' ').trim()) : ''
     room.setFields({ lastMessageSeq: row ? row.eventSeq : null, lastMessageUserId: row ? row.senderUserId ?? null : null,
       lastMessageActorId: row ? row.senderActorId ?? null : null, lastMessageDate: row ? row.sentDate : null,
       lastMessageSnippet: row && text ? (text.length > 140 ? text.slice(0, 139) + '…' : text) : null }, true, null, null)

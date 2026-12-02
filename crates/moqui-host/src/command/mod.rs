@@ -23,6 +23,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[cfg(all(feature = "devtools", feature = "tui", unix))]
 pub(crate) mod attach;
+#[cfg(all(feature = "devtools", feature = "tui"))]
+mod chat;
 #[cfg(all(feature = "devtools", feature = "tui", unix))]
 mod drive;
 #[cfg(all(feature = "devtools", feature = "tui", unix))]

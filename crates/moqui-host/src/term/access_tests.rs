@@ -374,3 +374,26 @@ fn a_switch_is_on_only_for_true_or_dev_on_a_dev_instance() {
         }
     }
 }
+
+/// A chat command's line (plans/Chat-Mesh.md §4.5) meets the prompt's own gates: the switch and `SSH_SHELL`, with no
+/// place to check.
+#[test]
+#[cfg(feature = "devtools")]
+fn a_chat_line_needs_the_command_line_switch_and_ssh_shell() {
+    let switches = super::Switches {
+        command: true,
+        host: false,
+        thread: false,
+        remote: false,
+        reauth_millis: 3_600_000,
+    };
+    let shell = |permission: &str| permission == super::COMMAND_PERMISSION;
+    let none = |_: &str| false;
+    assert_eq!(super::check_chat(switches, &shell), Ok(()));
+    assert_eq!(super::check_chat(switches, &none), Err(super::Refusal::NotAvailable));
+    let off = super::Switches {
+        command: false,
+        ..switches
+    };
+    assert_eq!(super::check_chat(off, &shell), Err(super::Refusal::NotAvailable));
+}
