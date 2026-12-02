@@ -23,6 +23,7 @@ the html render mode, comes to use another file, add the file to that list.
 | `js/*.js` (`MoquiLib.js`, `WebrootVue.qvt.js` and the rest) | client of the `qvt` mode and the `/qapps` shell (Vue 3.5, Quasar 2.35); `js/README.md` lists the files, [docs/ui/Qvt-Client.md](../../../../../../docs/ui/Qvt-Client.md) is the reference |
 | `css/WebrootVue.qvt.css` | style sheet of the `qvt` shell and widgets: only what Quasar 2.35 has no prop for (tonal buttons, the div-table rules, the container-box accents, print) |
 | `css/WebrootVue.qvt.green-screen.css` | the Green Screen theme's look over that sheet (mono font, square corners, ASCII-style borders), from the tokens so any color scheme recolors it ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#themes)) |
+| `css/WebrootVue.qvt.{corporate,next-style,windows-style,kde-style,lab,paper,kiosk}.css` | the looks of the other framework themes (`WebrootQuasarThemesData.xml`), each scoped by its body class and drawn from the tokens ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#themes)) |
 | `css/font-barlow.css`, `css/font-orbitron.css`, `css/font-noto-sans.css` | the `@font-face` sheets of the Barlow, Orbitron and Noto Sans font options (`WebrootQuasarThemeData.xml`), over the fonts in `libs/`, linked only while a user or a scheme uses one |
 | `images/`, `MoquiLogo100.png`, `favicon.ico` | logo and icon |
 | `manifest.webmanifest`, `images/pwa-icon-*` | the `/qapps` web app's manifest and icons (the Moqui logo drawn at 192 and 512, a maskable 512 and an SVG) |

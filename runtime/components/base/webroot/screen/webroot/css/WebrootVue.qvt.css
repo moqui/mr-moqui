@@ -128,7 +128,7 @@ a { color:var(--m-link); text-decoration:none; }
    In light mode the page is white and the panels are white with only a hairline border, so they do not stand out (dark mode
    already separates them by the tint step of the panel over the body). Put the light-mode content on a light gray ground and
    give the white panels a soft shadow, the standard app-frame elevation. */
-body:not(.body--dark) .q-page { background:var(--m-page-bg); }
+body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:var(--m-page-bg-image, none); }
 .m-container-box, .m-number-card, .m-nav-card, .m-card, .q-table__card { box-shadow:var(--m-card-shadow, 0 1px 2px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.08)) !important; } /* the panels are q-card--flat no-shadow, which is !important */
 
 /* ====== breathing room: the sections keep a little more air between them ======

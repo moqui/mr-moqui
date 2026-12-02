@@ -97,8 +97,22 @@ feature("each Quasar theme's default scheme is one it offers, and its style shee
         })
     },
     then({themes, problems}) {
-        themes.includes("DEFAULT_QUASAR")
-        themes.includes("GREEN_SCREEN_QUASAR")
+        for (const id of ["DEFAULT_QUASAR", "GREEN_SCREEN_QUASAR", "CORPORATE_QUASAR", "NEXT_STYLE_QUASAR", "WINDOWS_STYLE_QUASAR",
+            "KDE_STYLE_QUASAR", "LAB_QUASAR", "PAPER_QUASAR", "KIOSK_QUASAR"]) assert(themes.includes(id), id)
         problems == []
+    }
+})
+
+feature("the Kiosk theme keeps its sizes, density, fonts and motion, and leaves the scheme, mode and theme choice open", {
+    when() {
+        return asAdmin(() => ec.service.sync().name("org.moqui.ui.ShellServices.get#Appearance")
+            .parameters({screenThemeId: "KIOSK_QUASAR"}).call().appearance.policy)
+    },
+    then(policy) {
+        for (const key of ["SHELL_DENSITY", "THEME_SIZE_SMALL", "THEME_SIZE_LARGE", "THEME_FONT_BODY", "THEME_MOTION", "THEME_RADIUS"])
+            assert(policy.lockedKeys.includes(key), key)
+        !policy.lockedKeys.includes("THEME_COLOR_SCHEME")
+        !policy.lockedKeys.includes("QUASAR_DARK")
+        policy.theme === true
     }
 })

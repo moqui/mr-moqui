@@ -1,0 +1,46 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The NeXT style theme (NEXT_STYLE_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after WebrootVue.qvt.css
+   in that theme only: the look of a late-80s workstation desktop. A blue-grey desktop behind light grey panels, a charcoal title bar,
+   square beveled buttons in grey with dark text, and white selection with black text. Its colors are its NeXT Gray scheme's; the
+   shapes are here, from the tokens, so another scheme recolors the same desktop. NeXTSTEP had no dark mode: its dark is a charcoal
+   variant with a light grey selection. */
+body.m-theme-next-style {
+    --m-btn-radius:0; --m-card-radius:0; --m-field-radius:0;
+    --m-btn-border:1px solid var(--m-border);
+    --m-card-border:1px solid var(--m-border);
+    --m-card-shadow:2px 2px 0 rgba(0,0,0,.18);
+    --m-header-border:1px solid rgba(0,0,0,.55);
+    --m-header-shadow:inset 0 1px 0 rgba(255,255,255,.18);
+    --m-selection-bg:#ffffff; --m-selection-fg:#000000;
+    --m-drawer-current-bg:#ffffff; --m-drawer-current-fg:#000000;
+    --m-drawer-path-bg:color-mix(in srgb, #ffffff 35%, transparent);
+    /* the raised edge of a control: light top and left, dark bottom and right */
+    --m-next-bevel:inset 1px 1px 0 rgba(255,255,255,.55), inset -1px -1px 0 rgba(0,0,0,.28), 1px 1px 0 rgba(0,0,0,.18);
+    --m-next-control-bg:color-mix(in srgb, var(--m-text) 10%, var(--m-panel-bg)); }
+body.m-theme-next-style:where(.body--dark) {
+    --m-card-shadow:2px 2px 0 rgba(0,0,0,.5);
+    --m-selection-bg:#d4d4d8; --m-drawer-current-bg:#d4d4d8;
+    --m-drawer-path-bg:color-mix(in srgb, #ffffff 8%, transparent);
+    --m-next-bevel:inset 1px 1px 0 rgba(255,255,255,.22), inset -1px -1px 0 rgba(0,0,0,.5), 1px 1px 0 rgba(0,0,0,.45); }
+
+/* the title bar: medium-weight text on the charcoal bar, its buttons flat; Search keeps a grey well of its own */
+body.m-theme-next-style .q-header { font-weight:600; letter-spacing:.01em; }
+body.m-theme-next-style .q-header .q-btn { border:0; box-shadow:none; }
+body.m-theme-next-style .q-header #m-search { color:var(--m-text); background:var(--m-next-control-bg); border:1px solid var(--m-border);
+    box-shadow:inset 1px 1px 0 rgba(0,0,0,.28), inset -1px -1px 0 rgba(255,255,255,.4); }
+
+/* controls on the page and in dialogs and menus: square and beveled; a flat button gets the grey face, a link stays a link */
+body.m-theme-next-style .q-btn--round { border-radius:0; }
+body.m-theme-next-style :is(.q-page-container, .q-dialog, .q-menu) .q-btn:not(.q-btn--flat) { box-shadow:var(--m-next-bevel); }
+body.m-theme-next-style :is(.q-page-container, .q-dialog, .q-menu) .q-btn--flat:not(.m-link):not(.q-btn--round) {
+    background:var(--m-next-control-bg); border:1px solid var(--m-border); box-shadow:var(--m-next-bevel); }
+body.m-theme-next-style :is(.q-page-container, .q-dialog, .q-menu) .q-btn--outline { background:var(--m-next-control-bg); }
+body.m-theme-next-style .q-btn:not(.q-btn--flat):not(.q-btn--outline):active { box-shadow:inset 1px 1px 0 rgba(0,0,0,.3); }
+
+/* the selected thing is white with black text: a list's active item, a tree node, a board card (rows and the menu are tokens) */
+body.m-theme-next-style :is(.q-page-container, .q-dialog, .q-menu) .q-item:is(.q-item--active, .q-router-link--active),
+body.m-theme-next-style .q-tree__node--selected > .q-tree__node-header { background:var(--m-selection-bg); color:var(--m-selection-fg); }
+body.m-theme-next-style .m-board-card--selected { background:var(--m-selection-bg); color:var(--m-selection-fg); border-color:#000 !important;
+    box-shadow:0 0 0 1px #000; }
+body.m-theme-next-style .m-drawer > .q-item.m-drawer-current { box-shadow:inset 3px 0 0 #000; }
