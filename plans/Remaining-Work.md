@@ -17,10 +17,10 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 | Area | Open | Source |
 |---|---|---|
 | Drawer | The drawer's labels in the language packs; the smaller drawer extras (record chips, "Let Assist save it" and decisions from the terminal pane over `--server` built Dec 1, AS16 to AS18) | [Assist2 §1](LLM-A2A-Assist2.md#drawer) |
-| Canvas | The Wide, Page and phone modes; the worker renderer that `vue-sfc` needs before it is on for untrusted content; the frame in Chromium 156 | [Assist2 §1](LLM-A2A-Assist2.md#canvas) |
+| Canvas | The Wide, Page and phone modes; the worker renderer that `vue-sfc` needs before it is on for untrusted content | [Assist2 §1](LLM-A2A-Assist2.md#canvas) |
 | Agents and tools | Nothing left of the first release: retention built Dec 1 (AS13); `allow-remote` kept as a marker that nothing reads (AS21) | [Assist2 §1](LLM-A2A-Assist2.md#window-tools-and-models) |
 | Learning and chat | Lessons from fail-then-succeed and repeated Adjust; reactions as feedback; manager and worker agents | [Assist2 §1](LLM-A2A-Assist2.md#learning-and-chat-agents) |
-| Protocols | A2A: OIDC JWT, tenants. MCP: OAuth, subscriptions, resources and prompts, SSE, legacy clients, approvals without URL elicitation. Remote clients: push-resumed tasks, per-user OAuth, form elicitations. Gateway: interrupting a blocked upstream call, protocol translation, cluster-wide limits | [Assist2 §1](LLM-A2A-Assist2.md#a2a-server) |
+| Protocols | A2A: OIDC JWT, tenants. MCP: OAuth, subscriptions, resources and prompts, SSE, legacy clients, approvals without URL elicitation. Remote clients: push-resumed tasks, per-user OAuth, form elicitations. Gateway: protocol translation, cluster-wide limits | [Assist2 §1](LLM-A2A-Assist2.md#a2a-server) |
 | Constitution | The live-model evaluation (Testing-Needed) | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution) |
 | Apps | The skills that replace the Java prompt's Mantle rules, in mr-mantle and mr-marble | [Assist2 §1](LLM-A2A-Assist2.md#apps) |
 
@@ -329,7 +329,6 @@ items) and say how apps plug into the framework in §1.5. The framework items th
 | Item | Source |
 |---|---|
 | No one runs the acceptance suite on a schedule: the CI engine and MR Moqui's own `ci.xml` are built ([Pipelines](../docs/interfaces/Pipelines.md)), but no server runs them yet (Dogfood DG9). Until one does, run `./moq accept-all` nightly or weekly on a spare machine and before a release, with a dated `--junit` summary; a test that fails two runs in a row is fixed or deleted | [Test-Reduction, Who runs the acceptance suite](archive/Test-Reduction.md#who-runs-the-acceptance-suite) |
-| The Assist canvas frame does not start in Debian 13's Chromium 156 (the `localhost/moqui-build` image's): `/assist/sandbox` in `<iframe sandbox="allow-scripts">` never answers its parent's port message, so the postMessage proof (V3WebFrontend 3.5.5) fails there, where Chrome 158 passes; the same page loaded on its own runs its scripts in both (only an unknown `webrtc` CSP directive is logged). Find what the opaque-origin frame refuses in 156 (its scripts' loads, the message's `source`) and fix it or name the oldest Chromium the canvases need | the offline source check of 2026-11-24 ([JS-Build, Linux checks](archive/JS-Build.md#linux-checks)); `WebrootAssistSandbox.js` |
 | The sweeps moved to `test/acceptance/` as they were: the four Products sweeps and the four mr-marble ones are more than one per app per mode; merge them when they next change | [Test-Reduction, Implemented](archive/Test-Reduction.md#implemented) |
 | The Java vs MR-Moqui comparison harness and its diff report (a gate artifact) has no code; only search-backend comparison tests exist. The Java runtime must stay runnable | [Implementation-Phases, Tests](archive/Implementation-Phases.md) |
 | The Java Spock security suite (`Security*.groovy`) has not been ported | [Proof-Tests](../docs/security/Proof-Tests.md) |

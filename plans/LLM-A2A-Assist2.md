@@ -1,7 +1,7 @@
 # LLM, A2A and Assist 2
 
-Status 2026-12-01: the first batch, AS1 to AS12, is built; of the second, AS13 to AS21, AS13 and AS16 to AS18 are
-built, AS21 closed (kept as a marker), and the rest open ([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
+Status 2026-12-02: the first batch, AS1 to AS12, is built; the second, AS13 to AS21, is built but for AS21, closed
+(kept as a marker) ([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
 [LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
@@ -41,7 +41,7 @@ its own. Items an AS phase takes are marked with it.
 | --- | --- | --- | --- |
 | The Wide splitter, Page mode and the phone's Chat and Canvas tabs (the canvas takes the page beside the docked drawer) | not built | medium | `m-assist-canvas` in `WebrootAssist.js` |
 | The worker renderer for `vue-sfc`; until it is built, `vue-sfc` stays off for an agent that reads untrusted content (self-navigation and WebRTC put back by a component's own code are only mitigated) | not built | large | `WebrootAssistSandbox.js`, a worker script, `WebrootAssistCanvas.js` |
-| The canvas frame does not start in Debian 13's Chromium 156 (Chrome 158 passes): find what the opaque-origin frame refuses there, or name the oldest Chromium the canvases need (AS15) | open | small to medium | `WebrootAssistSandbox.js` ([Remaining-Work](Remaining-Work.md#tests)) |
+| The canvas frame does not start in Debian 13's Chromium 156 (Chrome 158 passes): find what the opaque-origin frame refuses there, or name the oldest Chromium the canvases need (AS15, fixed: the origin check refused its `Origin: null` script loads) | built | small to medium | `moqui-core/src/web/mod.rs` |
 
 ### Window, tools and models
 
@@ -97,7 +97,7 @@ The `a2a` and `mcp` scopes of `LlmApiClient`, listed as open before, are built (
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
 | Making a login key for a client in the admin screen, shown once (AS7) | built | | `Gateway/ClientDetail.xml`, `AgentAdminServices` |
-| Interrupting a whole call's blocking upstream request when its caller leaves: the call is canceled, but the request's own thread holds the endpoint slot until the model server answers (AS14) | partial | medium | `provider/pump.rs` |
+| Interrupting a whole call's blocking upstream request when its caller leaves: the call is canceled, but the request's own thread holds the endpoint slot until the model server answers (AS14, built) | built | medium | `provider/pump.rs` |
 | Protocol translation (Chat Completions to a Responses or Anthropic Messages model, and back) | not built | large | `gateway.rs` |
 | Cluster-wide requests per minute (counted per node in memory) | not built | needs a design | `usage.rs` |
 | The legacy `/completions`, files, batches, images, audio and stored-response APIs | not built | medium each | `gateway.rs` |
@@ -106,8 +106,8 @@ The `a2a` and `mcp` scopes of `LlmApiClient`, listed as open before, are built (
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| The skills that replace the Java prompt's Mantle rules (`contact-info`, `address-entry`, `approve-order`, `order-status`, and Marble's `place-sales-order`): mr-mantle and mr-marble have no `skill/` directory (AS19) | not built | medium | mr-mantle, mr-marble |
-| BOSS's design of the drawer, [design-drawers-commons](../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20) | stale | small | mr-boss |
+| The skills that replace the Java prompt's Mantle rules (`contact-info`, `address-entry`, `approve-order`, `order-status`, and Marble's `place-sales-order`): mr-mantle and mr-marble have no `skill/` directory (AS19, built as `contact-info`, `address-entry`, `approve-placed-order`, `change-order-status` and `place-sales-order`) | built | medium | mr-mantle, mr-marble |
+| BOSS's design of the drawer, [design-drawers-commons](../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20, brought up to date) | done | small | mr-boss |
 
 Built since the first plan listed them: Mantle's active-organization user-facts provider
 (`mantle.party.UserFactServices.get#OrganizationFacts`, Nov 13), BOSS's skills, alias list and tool exposures, and
@@ -132,13 +132,13 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS11 | Agent cards in rooms, and form questions answered there | mr-moqui, mr-l10n | built Nov 28 |
 | AS12 | Agent security granularity: the Settings dialog and terminal overlay turn tools, permissions and authorizations off for agents (drawer and terminal runs narrowed); `discover`; prompts and refusals that say what is off or what would grant it | mr-moqui | built Nov 30 |
 | AS13 | Retention of runs and conversations (`clean#AgentData`) | mr-moqui | built Dec 1 |
-| AS14 | Interrupting a blocked upstream call: the connection closed on cancel, so the endpoint slot is freed | mr-moqui | open |
-| AS15 | The canvas frame in Chromium 156: fixed, or the oldest Chromium named | mr-moqui | open |
+| AS14 | Interrupting a blocked upstream call: the connection closed on cancel, so the endpoint slot is freed | mr-moqui | built Dec 2 |
+| AS15 | The canvas frame in Chromium 156: fixed, or the oldest Chromium named | mr-moqui | built Dec 2 |
 | AS16 | Record chips from the server | mr-moqui | built Dec 1 |
 | AS17 | "Let Assist save it" on a hand-off | mr-moqui | built Dec 1 |
 | AS18 | Decisions from the terminal pane over `--server`, with a sign-in ticket | mr-moqui | built Dec 1 |
-| AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | open |
-| AS20 | BOSS's drawer design brought up to date | mr-boss | open |
+| AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | built Dec 2 |
+| AS20 | BOSS's drawer design brought up to date | mr-boss | built Dec 2 |
 | AS21 | `allow-remote`: kept as a compatibility marker that nothing reads | mr-moqui | closed Dec 1 |
 
 The second batch, AS13 to AS21, was chosen Dec 1, 2026: §5's first-release list and `allow-remote`. AS13, AS14,
@@ -246,7 +246,14 @@ path (a REST file, an agent tool exposure, a transition) is its own control.
 
 As built, where it differs: AS16's `data` lists name no entity (the `tui` form-list has none), so only `search` hits
 give chips; AS17 and AS18 are one commit (they share the decider and the call list); a decider ticket is held in the
-node's memory, so a client sent to another node confirms again.
+node's memory, so a client sent to another node confirms again. AS14 sends on the async client from a `moqui-lib`
+runtime thread, the caller checking a `moqui_lib::sync::Abort` every 100 ms (the call's cancel, or the step thread no
+longer listening); an installed `HttpSender` and the fixtures answer whole and ignore it. AS15 was not the frame's CSP
+or sandbox: Chromium 156 sends `Origin: null` with the opaque frame's script, style and font loads, which the origin
+check refused (Chrome 158 sends none); a `no-cors` GET or HEAD from `null` now goes on with no CORS headers
+(`web::opaque_no_cors_read`), so no oldest Chromium is named. AS19's Mantle skills are named `approve-placed-order` and
+`change-order-status`, with `aliases.json` and a retrieval set in each repository. AS20 left §20's decided row of the
+BOSS design, which still has the canvas rendered in the drawer, as it was.
 
 ## 3. The Constitution
 
