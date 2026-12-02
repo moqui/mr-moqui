@@ -1,7 +1,8 @@
 # Mesh radios for Chat (plans/Chat-Mesh.md §3, §4.1, CM2): MeshCore's companion protocol with no I/O of its own, serial
 # and TCP links with reconnect, the MeshNetwork trait, and a fake radio for tests. No framework dependency, so the
 # server's adapter (moqui-channels, its mesh feature), the desktop app and the Android app (through moqui-client) all
-# link it; Android's Bluetooth passes whole frames to the codec and needs neither link feature.
+# link it; Android's Bluetooth passes whole frames to the codec and needs neither link feature. With `helper-proto`,
+# the protocol to a radio's helper process (§4.9), which the helper links too.
 
 [package]
 name = "moqui-mesh"
@@ -20,9 +21,14 @@ serial = ["dep:serialport"]
 tcp = []
 # The fake companion radio and fake mesh (src/fake), for this crate's tests and other crates' (the adapter, the apps).
 fake = ["tcp"]
+# The mesh helper protocol alone (src/helper/proto.rs, plans/Chat-Mesh.md §4.9): JSON lines to a helper process that
+# drives a radio. Light enough for the helper (mr-gpl-helper) to link with default features off.
+helper-proto = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 serialport = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 # Hashtag channel secrets, and the fake radio's acknowledgement codes.
 sha2 = { workspace = true }
 tracing = { workspace = true }
@@ -31,7 +37,7 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 # The fake mesh tests (tests/fake_mesh.rs) run in every `cargo test`, not only with --features fake.
-moqui-mesh = { workspace = true, features = ["fake"] }
+moqui-mesh = { workspace = true, features = ["fake", "helper-proto"] }
 
 [[example]]
 name = "fake-radio"
