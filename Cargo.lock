@@ -5215,8 +5215,8 @@ dependencies = [
 name = "moqui-mesh"
 version = "0.1.0"
 dependencies = [
- "libc",
  "moqui-mesh",
+ "rustix",
  "serde",
  "serde_json",
  "serialport",

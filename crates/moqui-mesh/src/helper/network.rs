@@ -157,13 +157,14 @@ impl HelperChild for ProcessChild {
     fn kill(&mut self) {
         #[cfg(unix)]
         if matches!(self.0.try_wait(), Ok(None)) {
-            if let Ok(pid) = libc::pid_t::try_from(self.0.id()) {
-                if pid > 1 {
-                    // SAFETY: kill(2) takes any pid and signal number. The child was found not reaped just now, and
-                    // nothing else reaps it (the `Child` is ours alone): running, or a zombie, its pid stays reserved,
-                    // so `-pid` is still its own process group, never another's.
-                    unsafe { libc::kill(-pid, libc::SIGKILL) };
-                }
+            // The child was found not reaped just now, and nothing else reaps it (the `Child` is ours alone):
+            // running, or a zombie, its pid stays reserved, so its group is still its own, never another's.
+            if let Some(pid) = i32::try_from(self.0.id())
+                .ok()
+                .filter(|pid| *pid > 1)
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
             }
         }
         let _ = self.0.kill();
