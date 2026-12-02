@@ -388,6 +388,24 @@ it: `{"handoffId", "approvalId", "runId", "status": "watching|saved|failed|aband
 `navigated`, `skipped`) the watch is abandoned and the run goes on with that; like a decision, only from the browser
 session with its token (403 otherwise).
 
+### `POST returnHandoff`
+
+"Let Assist save it" on a hand-off of the user's own that still waits for a save: `handoffId` (required). The watch is
+Returned and its approval goes back from Handed Off to Approved, and the run resumes and saves what the agent proposed,
+under the hash it was approved with and the same conflict check as an approval (values the user typed in the page are
+not used; the user's own save of that form afterwards is not observed). Another user's watch, or none, is 404; one that
+ended (saved, abandoned, returned) or expired is 409; like a decision, only from the browser session with its token (403
+otherwise). `{"handoffId", "approvalId", "runId", "status": "returned"}`.
+
+### `POST deciderTicket`
+
+A client signed in by its key (the terminal pane over `moqui tui --server`) confirms who the user is: `password`
+(required) and `code` (the second factor's, in a second post when the first answers `codeNeeded`), checked as a recent
+sign-in is (a wrong one counts as a failed login). `{"ticket", "expiresIn"}` (600 seconds), or `{"codeNeeded": true,
+"codeText"}`. The ticket is bound to the user and the hash of that key and held in the node's memory; `decide`,
+`submitted` and `returnHandoff` carry it as `deciderTicket`, and a key login without a valid one is refused with 403
+`decider_ticket`. A browser session gets 400: it decides as it is.
+
 ### `POST decide`
 
 The user's decision on an approval of theirs: `approvalId` and `decision` (required): `approve` (with `arguments`, an
@@ -831,12 +849,14 @@ and the conversation when it is this tab's and the tab does not stream that run 
   tab the owner and turns follow on; the tab takes the answer's `follow` (`assist.takeFollow`), so a tab that moved without
   reporting (it was not the owner) applies the hand-off's events too. `handoff.started`, then the agent's `ui.navigate` and `ui.fill`, show the filled form; the hand-off's form
   (its name, with a section entry index, or a form posting to its transition) has its Save ringed (`data-assist-save`), and the
-  drawer shows the values Assist filled with Skip. The client hook `moqui.onFormAnswer(fn)` (called once per background
+  drawer shows the values Assist filled with Let Assist save it and Skip. The client hook `moqui.onFormAnswer(fn)` (called once per background
   submit of `m-form`, after its answer and in its catch for a refused one, with `{form, ok, json, status}`) reports the
   user's own save with `submitted` (`ok`, `messageInfos`, `errors`, `validationErrors`, `screenUrl`; never the form's
   values); a refused save keeps it watching ("The save was refused" in its card), and its form's Save works again at once
   (`m-form` takes its button's 3 s lock off when the answer is a refusal). Skip posts `submitted` with `abandoned: "skipped"`; the user leaving
-  the hand-off's page (not within 3 s after a save that went through) posts `abandoned: "navigated"`.
+  the hand-off's page (not within 3 s after a save that went through) posts `abandoned: "navigated"`. Let Assist save it
+  posts `returnHandoff`; when a field of the form no longer holds the value Assist proposed (`assist.handoffEdited`) it
+  first says that Assist saves what it proposed and that the user saves the form to keep their edits.
 
 **`assist.safePath(path, parameters, {linkBase})`**, the client's one path check (the server is the authority): a path under
 `/apps` or `/qapps`; no scheme or host, no `//`, `..` or `.` segment, backslash, whitespace or control character, also once
@@ -968,8 +988,8 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
 beside the docked drawer, "The canvas"); a language picker for
-Translate (the user's language is the target); the history's filters, rename, export and attach; "Let Assist save it"
-on a hand-off (the server has no call that turns a hand-off back into an approval) and the phone's "View page" pill.
+Translate (the user's language is the target); the history's filters, rename, export and attach; and the phone's "View
+page" pill.
 The composer is a plain text area rather than `m-rich-text`.
 
 ## The canvas

@@ -607,6 +607,62 @@ fn a_hand_off_watches_for_the_users_own_save() {
     assert!(events(&bed, &run_id).contains(&"handoff.done".to_string()));
 }
 
+/// AS17 "Let Assist save it": the user's open watch goes back to its approval and the run saves what the agent proposed,
+/// once; another user, an ended watch and an expired one are refused, and the user's own save after it is not observed.
+#[test]
+fn a_hand_off_returned_to_assist_saves_what_it_proposed() {
+    let bed = bed("handoff-return");
+    let _entered = bed.ctx.enter();
+    let (run_id, approval_id) = paused_run(&bed, "test_approve", json!({"key": "return-1", "handoff": true}));
+    let handoff_id = decide(&bed.factory, &approval_id, &user(), &Decision::Edit)
+        .unwrap()
+        .handoff_id
+        .unwrap();
+    let other = Decider::scripted(OTHER, Channel::Drawer);
+    assert!(matches!(
+        handoff::return_handoff(&bed.factory, &handoff_id, &other),
+        Err(DecideError::NotFound)
+    ));
+    // a refused save of the user's own keeps the watch open, and it can still be returned
+    let refused = outcome(USER, RenderOrigin::Browser, "", &["value: required"]);
+    handoff::observe(&bed.factory, &refused).unwrap();
+    handoff::return_handoff(&bed.factory, &handoff_id, &user()).unwrap();
+    assert_eq!(
+        handoff::of_approval(&bed.facade, &approval_id).unwrap().unwrap().status,
+        handoff::HandoffStatus::Returned
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(calls("return-1").len(), 1, "the agent's proposed write ran once");
+    assert_eq!(view(&bed, &approval_id).status, ApprovalStatus::Executed);
+    assert!(events(&bed, &run_id).contains(&"handoff.done".to_string()));
+    // ended: a second return, and the user's own save afterwards, change nothing
+    assert!(matches!(
+        handoff::return_handoff(&bed.factory, &handoff_id, &user()),
+        Err(DecideError::Refused(_))
+    ));
+    let late = outcome(USER, RenderOrigin::Browser, "late", &[]);
+    assert_eq!(handoff::observe(&bed.factory, &late).unwrap(), None);
+    assert_eq!(calls("return-1").len(), 1);
+
+    // an expired watch is refused
+    let (_, expiring) = paused_run(&bed, "test_approve", json!({"key": "return-2", "handoff": true}));
+    let expiring_id = decide(&bed.factory, &expiring, &user(), &Decision::Edit)
+        .unwrap()
+        .handoff_id
+        .unwrap();
+    bed.facade
+        .find(HANDOFF)
+        .unwrap()
+        .eq("handoffId", Value::string(&expiring_id))
+        .update_all([("expireDate".to_string(), run::stamp(run::now_millis() - 1000))])
+        .unwrap();
+    assert!(matches!(
+        handoff::return_handoff(&bed.factory, &expiring_id, &user()),
+        Err(DecideError::Refused(text)) if text.contains("expired")
+    ));
+    assert!(calls("return-2").is_empty());
+}
+
 /// The read fence (an admin's READ override of a write service included) and the sim preview's fence stop a resource
 /// write and the publish of a notification, so neither happens for real.
 #[test]
