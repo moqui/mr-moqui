@@ -1,6 +1,8 @@
 # Chat Mesh
 
-Status 2026-11-30: plan; nothing here is built. Its decisions are in §8; the facts it rests on are checked on a radio first (CM0).
+Status 2026-12-01: CM0 to CM10 being built without radios, against the companion protocol's document and MeshCore's MIT
+sources with a fake radio; every check that needs a radio stays open until the test radios arrive. Its decisions
+are in §8; the facts it rests on are checked on a radio (CM0).
 
 Mesh is an extension of Chat: rooms and direct messages carried over a radio mesh when there is no IP network, or
 none worth using. A server, a desktop app or a phone attaches a mesh radio over USB, local TCP or Bluetooth, and Chat
@@ -215,8 +217,10 @@ A feature of Chat, built without a radio and usable from any chat client.
   - **Approvals.** An approval is decided today only from a browser session ([Assist](../docs/ai/Assist.md)), on
     purpose. From the web the card shows in the drawer as now. Over a mesh, a write the agent asks for becomes §4.6's
     confirmation (`confirm 4821: update Order 1234 status`): a second, deliberate way to decide, open only inside an
-    unlocked admin session of a registered address. Design needed: the decider for it, and what an approval's summary
-    says in one line.
+    unlocked admin session of a registered address. Decided 2026-12-01: a mesh decider (a `Channel` of its own) is made
+    only from an unlocked admin session, naming its user, address and session, and lapses with the session. Its one
+    line is `confirm <n>: <the approval's summary>`, cut to fit the network; `<n>` within the confirmation window
+    approves, `no <n>` denies, and silence leaves the approval pending for the web.
   - **The model.** The server must reach a model. With the internet down that is a local one (an endpoint the
     [Gateway](../docs/ai/Gateway.md) already speaks to: llama.cpp, Ollama, LM Studio); routing to a local model when
     the usual one cannot be reached is not built and is part of this. With none, `assist` says so in one line.
@@ -268,7 +272,11 @@ Around those:
 - **Refusals are vague.** One answer for "not allowed", whatever the reason, as the terminal gives.
 - **The app adds a check.** A registered address that is an mr-moqui app (§4.7) gets a command key at linking, over
   IP; the app adds a counter and a short MAC under that key to each command, and the node requires it for that
-  address. It is beside the unlock, not in place of it. Design needed: the record's bytes.
+  address. It is beside the unlock, not in place of it. Decided 2026-12-01: the key is 32 random bytes, kept sealed on
+  the server and in the app's secret store; a command ends with ` ~<counter>.<mac>`, the counter in decimal and
+  greater than the last one accepted from that address, the MAC the first 8 bytes of HMAC-SHA256 under the key over
+  `moqui-mesh-cmd`, a zero byte, the counter as 4 bytes big-endian and the text before the suffix, in unpadded
+  base64url (11 characters).
 - **Not offered:** `sh` and host sessions (§4.5), anything that shows a sealed value, linking a new address,
   changing a second factor, granting the trusted mark, changing this section's switches.
 
@@ -304,8 +312,14 @@ cannot be reached over IP.
 - **Android.** USB through the platform's USB host API and Bluetooth through its BLE API, both in the shell (Kotlin)
   with the codec in Rust; a foreground service keeps the radio while the app is in the background, optional and off by
   default. The permissions are asked when a radio is added.
-- **Design needed:** two apps with radios and no server in range (a direct message between two registered keys, kept
-  locally and filed on the server later), and whether the app polls the radio's waiting messages in the background.
+- **Two apps and no server** (decided 2026-12-01). At sync the server gives the app the registered mesh keys of the
+  people it shares direct rooms with. With no IP and no acknowledgement from the server's radio, a message in a
+  direct room goes to the other person's key; both apps keep it as "by mesh, not filed", and when IP returns each
+  files it into the room with its original time through a service that dedupes by sender key, sender timestamp and
+  the text's hash, so it is filed once when both sides file it.
+- **Polling in the background** (decided 2026-12-01). The desktop app asks its radio for waiting messages on a timer
+  while it runs (a client setting, on by default). On Android only the optional foreground service polls; without it
+  the radio is read while the app is in the foreground.
 
 ### 4.8 LAN-only operation
 
@@ -314,13 +328,20 @@ The commonest outage is the provider down with the local network up. It needs no
 - **Finding the server.** A server (and a desktop node) answers DNS-SD on its LAN (`_moqui._tcp`, off by default in
   production, a conf setting) with its name and a fingerprint; the apps also remember the last local addresses that
   worked. An app tries, in order: its configured address, the remembered local ones, discovery.
-- **Trusting it.** The app connects only to a server whose key matches the one pinned when the account was added, as
-  the edge link pins its ends; the public certificate's name will not match a local address, so the pin is what is
-  checked. Design needed: which key the server presents on a local address (the edge link's, or one of its own), how
-  the pin is learned for an account added before this is built, and the browser's part (a page cannot pin; the PWA
-  stays on its name).
+- **Trusting it.** The app connects only to a server whose key matches the one pinned for the account, as the edge
+  link pins its ends; the public certificate's name will not match a local address, so the pin is what is checked.
+  Decided 2026-12-01:
+  - On a local address the server presents its edge link key (`edge@link-key`), chosen by its own ALPN,
+    `moqui-lan/1`, on the same listener, as the edge link's `moqui-edge/1` is. The pin is the SHA-256 of that key's
+    SPKI, the form the edge link already pins.
+  - The app learns the pin, and the server's local addresses, from a signed-in call over the public name, which
+    WebPKI checks: at sign-in, and at the next online sync for an account added before this was built. An account
+    with no pin yet never uses a local address.
+  - The browser has no part: a page cannot pin, and the PWA stays on its name.
 - **Behind an edge node.** The apps normally reach the local node through the edge node. On the LAN they reach the
-  local node directly; what the edge node did (sign-in pages, rate limits) must hold there too. Design needed.
+  local node directly. Decided 2026-12-01: the local node applies its own sign-in throttle and rate limits to
+  `moqui-lan/1` connections, as it does to any connection that reaches it, so nothing rests on the edge node there;
+  the sign-in pages are the local node's own.
 - **Wider networks that are not the internet.** A site's network across buildings, a point-to-point or HaLow link
   between sites, a community network: routed, often with no multicast, so DNS-SD does not cross them. "LAN-only" here
   means any path to the paired server that is not its public name, not one subnet: an account keeps a list of local
