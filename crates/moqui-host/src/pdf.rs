@@ -33,14 +33,15 @@
 //! URLs, so the standard fonts come from the system and a JPEG 2000 image is left out. `pdf` `preview-max-size` bytes
 //! is the largest PDF previewed.
 //!
-//! The protocol client is [`cdp`], on `tokio-tungstenite`. `chromiumoxide` was the planned crate, but it parses
+//! The protocol client is [`crate::chromium::cdp`] and the process [`crate::chromium::process`], on `tokio-tungstenite`. `chromiumoxide` was the planned crate, but it parses
 //! messages through an untagged enum, which fails on every event with a float once the workspace's `serde_json` has
 //! `arbitrary_precision`, so its pages never finish loading.
 
-mod cdp;
-
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+#[cfg(not(target_os = "linux"))]
+use std::process::Command;
+#[cfg(all(unix, not(target_os = "linux")))]
+use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,26 +51,9 @@ use moqui_lib::error::Error;
 use serde_json::{json, Value};
 use tokio::sync::{Mutex, Semaphore};
 
-use self::cdp::Connection;
-#[cfg(not(unix))]
-use crate::chromium::{devtools_url, PORT_ARGS};
-use crate::chromium::{find_chromium, launch_args, userns_restricted};
-
-/// The variables of the server's environment Chromium gets beside `moqui_lib::env::CHILD_ENV_NAMES`: the user's runtime,
-/// config and cache directories, fonts, and a display when there is one.
-const CHROMIUM_ENV: &[&str] = &[
-    "XDG_RUNTIME_DIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "FONTCONFIG_PATH",
-    "FONTCONFIG_FILE",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-];
+use crate::chromium::cdp::Connection;
+use crate::chromium::process::{self, ChromiumProcess};
+use crate::chromium::{find_chromium, launch_args};
 
 /// Default concurrent pages.
 const PAGE_LIMIT: u64 = 4;
@@ -77,8 +61,6 @@ const PAGE_LIMIT: u64 = 4;
 const TIMEOUT_SECONDS: u64 = 60;
 /// Default largest PDF previewed, in bytes.
 const PREVIEW_MAX_SIZE: u64 = 25 * 1024 * 1024;
-/// How long the browser may take to start listening.
-const START_WAIT: Duration = Duration::from_secs(30);
 /// Before [`launch_args`]: a proxy that is not there for every request but loopback, and WebRTC kept to it.
 ///
 /// `Fetch` interception fails every HTTP request a page makes, but not a WebSocket or WebRTC connection. Those go to a
@@ -442,25 +424,10 @@ impl Inner {
         }
         let binary = self.binary.clone();
         let temp_dir = self.temp_dir.clone();
-        let (process, endpoint) = tokio::task::spawn_blocking(move || ChromiumProcess::spawn(&binary, &temp_dir))
+        let (process, endpoint) = tokio::task::spawn_blocking(move || spawn_pdf_browser(&binary, &temp_dir))
             .await
             .map_err(|err| Error::new(format!("the PDF browser start panicked: {err}")))??;
-        #[cfg(unix)]
-        let connection = {
-            let Endpoint::Pipe(commands, answers) = endpoint;
-            let connection = Connection::over_pipe(commands, answers)?;
-            // a pipe has no address to wait for: the browser is up once it answers
-            connection
-                .call(None, "Browser.getVersion", json!({}), START_WAIT)
-                .await
-                .map_err(|err| start_error(err, &self.binary))?;
-            connection
-        };
-        #[cfg(not(unix))]
-        let connection = {
-            let Endpoint::Url(url) = endpoint;
-            Connection::connect(&url).await?
-        };
+        let connection = process::connect(endpoint, &self.binary, "pdf").await?;
         tracing::info!(binary = %self.binary.display(), "started the PDF browser");
         *live = Some(Live {
             connection: connection.clone(),
@@ -714,142 +681,24 @@ fn text_of(value: &Value, name: &str) -> Result<String, Error> {
         .ok_or_else(|| Error::new(format!("the browser answered without {name}")))
 }
 
-/// How the PDF engine reaches the browser's DevTools.
-enum Endpoint {
-    /// On Unix, the pipe on the browser's descriptors 3 and 4: no socket another local process could open (SEC-SCR-10).
-    #[cfg(unix)]
-    Pipe(std::process::ChildStdin, std::process::ChildStdout),
-    /// Elsewhere, the loopback port from `DevToolsActivePort`.
-    #[cfg(not(unix))]
-    Url(String),
-}
-
-/// A browser start that failed, with the AppArmor hint where unprivileged user namespaces are limited.
-fn start_error(err: Error, binary: &Path) -> Error {
-    if userns_restricted() {
-        Error::new(format!(
-            "{err}; AppArmor limits unprivileged user namespaces here, so {} may need an AppArmor profile to start its \
-             sandbox (./moq help chromium-download)",
-            binary.display()
-        ))
-    } else {
-        err
-    }
-}
-
-/// The browser process and its profile directory. Drop kills the process group and removes the profile.
-struct ChromiumProcess {
-    child: Child,
-    profile: PathBuf,
-}
-
-impl ChromiumProcess {
-    /// Start the browser with a fresh profile: on Unix with DevTools on its pipe, through `/bin/sh`, which gives it
-    /// the pipes as its descriptors 3 and 4 and then becomes it (`exec`), so the process is the browser's; elsewhere
-    /// with a loopback port, whose address it waits for.
-    fn spawn(binary: &Path, temp_dir: &Path) -> Result<(Self, Endpoint), Error> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let profile = temp_dir.join(format!(
-            "chromium-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile)
-            .map_err(|err| Error::new(format!("could not create {}", profile.display())).with_source(err))?;
-        #[cfg(unix)]
-        let mut command = {
-            // $0 is the browser and $@ its arguments; fd 3 reads our commands, fd 4 writes its answers
-            let mut command = Command::new("/bin/sh");
-            command
-                .arg("-c")
-                .arg("exec \"$0\" \"$@\" 3<&0 4>&1 </dev/null >/dev/null")
-                .arg(binary);
-            command
-        };
-        #[cfg(not(unix))]
-        let mut command = Command::new(binary);
-        // only the named environment, never the server's secrets (plans/archive/Security-Review-Low.md SEC-OUT-09)
-        moqui_lib::env::limit_child_env(&mut command, CHROMIUM_ENV);
-        command.args(ISOLATION_ARGS).args(launch_args());
-        #[cfg(unix)]
-        command
-            .args(crate::chromium::PIPE_ARGS)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        #[cfg(not(unix))]
-        command.args(PORT_ARGS).stdin(Stdio::null()).stdout(Stdio::null());
-        command
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("about:blank")
-            .env_remove("NOTIFY_SOCKET")
-            .stderr(Stdio::null());
-        isolate_process_group(&mut command);
-        let child = command
-            .spawn()
-            .map_err(|err| Error::new(format!("could not start {}", binary.display())).with_source(err))?;
-        let mut process = Self { child, profile };
-        #[cfg(unix)]
-        {
-            let (Some(commands), Some(answers)) = (process.child.stdin.take(), process.child.stdout.take()) else {
-                return Err(Error::new("the PDF browser started with no DevTools pipe"));
-            };
-            Ok((process, Endpoint::Pipe(commands, answers)))
-        }
-        #[cfg(not(unix))]
-        {
-            let url = devtools_url(&process.profile, &mut process.child, START_WAIT)
-                .map_err(|err| start_error(err, binary))?;
-            Ok((process, Endpoint::Url(url)))
-        }
-    }
-
-    fn running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
-    }
-}
-
-impl Drop for ChromiumProcess {
-    fn drop(&mut self) {
-        // The renderer and GPU processes are in the same group.
-        kill_tree(&mut self.child);
-        let _ = std::fs::remove_dir_all(&self.profile);
-    }
-}
-
-/// Put the browser in its own process group so its renderer and GPU children die with it.
-fn isolate_process_group(command: &mut Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        // CREATE_NEW_PROCESS_GROUP. `taskkill /T` then reaches the renderer and GPU processes.
-        command.creation_flags(0x0000_0200);
-    }
-}
-
-/// Kill the browser and the helpers in its process group.
-fn kill_tree(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", child.id())])
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(windows)]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &child.id().to_string()])
-            .stderr(Stdio::null())
-            .status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
+/// Start the PDF browser with a fresh profile `chromium-<pid>-<n>` under `temp_dir` (which [`remove_orphan_profiles`]
+/// sweeps when its process is gone), every request but loopback sent to a proxy that is not there.
+fn spawn_pdf_browser(binary: &Path, temp_dir: &Path) -> Result<(ChromiumProcess, process::Endpoint), Error> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let profile = temp_dir.join(format!(
+        "chromium-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&profile);
+    std::fs::create_dir_all(&profile)
+        .map_err(|err| Error::new(format!("could not create {}", profile.display())).with_source(err))?;
+    let args: Vec<String> = ISOLATION_ARGS
+        .iter()
+        .chain(launch_args().iter())
+        .map(|arg| (*arg).to_string())
+        .collect();
+    ChromiumProcess::spawn(binary, profile, &args, "PDF")
 }
 
 #[cfg(test)]

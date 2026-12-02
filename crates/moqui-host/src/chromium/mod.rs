@@ -16,7 +16,13 @@
 //! (`test_client/browser.rs`): the places a binary may be, the launch arguments both use, and the DevTools address the
 //! browser writes once it listens. Not vendored: `./moq chromium-download` puts one in `runtime/chromium`, and a binary
 //! built with `embed-chromium` carries one, unpacked into the install directory when nothing configured or downloaded
-//! comes first (`crate::embedded_programs`).
+//! comes first (`crate::embedded_programs`). The DevTools client and the process the PDF engine and the presenter's
+//! browser worker drive are [`cdp`] and [`process`].
+
+#[cfg(feature = "pdf")]
+pub(crate) mod cdp;
+#[cfg(feature = "pdf")]
+pub(crate) mod process;
 
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -233,6 +239,35 @@ pub fn find_chromium(runtime_dir: &Path, configured: &str) -> Result<PathBuf, St
     };
     tracing::warn!("Chromium for PDF: {reason}");
     Err(reason)
+}
+
+/// The browser of the presenter's worker (plans/Assist-Presenter.md §2.2): `configured` (`--chromium`) when it names
+/// a file, else an installed Chromium, Google Chrome or Microsoft Edge (a worker has no runtime directory). Logged as
+/// the worker's.
+///
+/// # Errors
+///
+/// Returns why there is none.
+pub fn find_worker_browser(configured: &str) -> Result<PathBuf, String> {
+    let configured = configured.trim();
+    if !configured.is_empty() && !Path::new(configured).is_file() {
+        return Err(format!("--chromium names {configured}, which is not a file"));
+    }
+    let found = found_binaries(None, configured, "--chromium", "the browser worker");
+    match found.first() {
+        Some(one) => {
+            tracing::info!(
+                "Chromium for the browser worker: using {} from {}",
+                one.path.display(),
+                one.place
+            );
+            if is_snapshot(&one.place) {
+                check_apparmor_profile(&one.path);
+            }
+            Ok(one.path.clone())
+        }
+        None => Err("no Chromium: pass --chromium, or install Chromium, Google Chrome or Microsoft Edge".to_string()),
+    }
 }
 
 /// The browser of `moqui test-client`: `configured` (`--chromium`) when it names a file, else `screen-facade/pdf@chromium-path`

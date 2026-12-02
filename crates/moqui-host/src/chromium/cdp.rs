@@ -14,7 +14,8 @@
 
 //! The DevTools Protocol over the browser's pipe (on Unix: its descriptors 3 and 4, each message JSON ending in a NUL;
 //! SEC-SCR-10), or over its WebSocket elsewhere: commands with an id and a reply, and events routed by the flat session
-//! they belong to. Messages stay `serde_json::Value`, so the workspace's `arbitrary_precision` numbers parse.
+//! they belong to, and the browser's own events (no session) to one listener. Shared by the PDF engine and the browser
+//! worker (plans/Assist-Presenter.md §2.2). Messages stay `serde_json::Value`, so the workspace's `arbitrary_precision` numbers parse.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -43,6 +44,8 @@ const FORGOTTEN: usize = 256;
 struct Routes {
     listeners: HashMap<String, mpsc::UnboundedSender<Value>>,
     early: HashMap<String, Vec<Value>>,
+    /// The listener of the browser's own events (with no `sessionId`), such as `Target.targetCreated`.
+    browser: Option<mpsc::UnboundedSender<Value>>,
     /// The newest last.
     forgotten: VecDeque<String>,
 }
@@ -75,7 +78,7 @@ impl Routes {
 
 /// A connected browser. Cloning shares the socket.
 #[derive(Clone)]
-pub(super) struct Connection {
+pub(crate) struct Connection {
     outgoing: mpsc::UnboundedSender<String>,
     pending: Pending,
     routes: Arc<Mutex<Routes>>,
@@ -98,20 +101,22 @@ impl Connection {
     }
 
     /// Talk to the browser over its DevTools pipe: `commands` is its descriptor 3, `answers` its descriptor 4. A thread
-    /// writes each message with its NUL and one reads them; the connection closes when the browser closes its end.
+    /// writes each message with its NUL and one reads them, named for `purpose` (`pdf`, `presenter`); the connection
+    /// closes when the browser closes its end.
     ///
     /// # Errors
     ///
     /// Returns an error when a thread cannot be started.
     #[cfg(unix)]
-    pub(super) fn over_pipe(
+    pub(crate) fn over_pipe(
         mut commands: std::process::ChildStdin,
         answers: std::process::ChildStdout,
+        purpose: &str,
     ) -> Result<Self, Error> {
         use std::io::{BufRead as _, Write as _};
         let (connection, mut queue) = Self::parts();
         std::thread::Builder::new()
-            .name("pdf-devtools-out".into())
+            .name(format!("{purpose}-devtools-out"))
             .spawn(move || {
                 while let Some(text) = queue.blocking_recv() {
                     let sent = commands
@@ -126,7 +131,7 @@ impl Connection {
             .map_err(|err| Error::new(format!("could not start the browser's writer: {err}")))?;
         let reader = connection.clone();
         std::thread::Builder::new()
-            .name("pdf-devtools-in".into())
+            .name(format!("{purpose}-devtools-in"))
             .spawn(move || {
                 let mut input = std::io::BufReader::new(answers);
                 let mut message = Vec::new();
@@ -156,7 +161,7 @@ impl Connection {
 
     /// Connect to the browser socket. Runs the reader and the writer as tasks on the current runtime.
     #[cfg(not(unix))]
-    pub(super) async fn connect(url: &str) -> Result<Self, Error> {
+    pub(crate) async fn connect(url: &str) -> Result<Self, Error> {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
         use tokio_tungstenite::tungstenite::Message;
@@ -195,12 +200,12 @@ impl Connection {
     }
 
     /// True once the socket closed: the browser exited or dropped the connection.
-    pub(super) fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
 
     /// Send `method` to the browser, or to a page when `session` is set, and wait for its result.
-    pub(super) async fn call(
+    pub(crate) async fn call(
         &self,
         session: Option<&str>,
         method: &str,
@@ -235,7 +240,7 @@ impl Connection {
     }
 
     /// The events of `session`, including any that arrived before this call.
-    pub(super) fn events(&self, session: &str) -> mpsc::UnboundedReceiver<Value> {
+    pub(crate) fn events(&self, session: &str) -> mpsc::UnboundedReceiver<Value> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut routes = lock(&self.routes);
         for event in routes.early.remove(session).unwrap_or_default() {
@@ -245,8 +250,16 @@ impl Connection {
         rx
     }
 
+    /// The browser's own events, those with no session (`Target.targetCreated`, `Target.targetDestroyed`), from now
+    /// on; a later call replaces the listener.
+    pub(crate) fn browser_events(&self) -> mpsc::UnboundedReceiver<Value> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        lock(&self.routes).browser = Some(tx);
+        rx
+    }
+
     /// Stop routing the events of `session`.
-    pub(super) fn forget(&self, session: &str) {
+    pub(crate) fn forget(&self, session: &str) {
         lock(&self.routes).forget(session);
     }
 
@@ -266,6 +279,9 @@ impl Connection {
             return;
         }
         let Some(session) = message.get("sessionId").and_then(Value::as_str).map(str::to_string) else {
+            if let Some(listener) = lock(&self.routes).browser.as_ref() {
+                let _ = listener.send(message);
+            }
             return;
         };
         let session = session.as_str();
@@ -285,7 +301,9 @@ impl Connection {
         for waiter in waiters {
             let _ = waiter.send(Err(Error::new("the browser connection closed")));
         }
-        lock(&self.routes).listeners.clear();
+        let mut routes = lock(&self.routes);
+        routes.listeners.clear();
+        routes.browser = None;
     }
 }
 

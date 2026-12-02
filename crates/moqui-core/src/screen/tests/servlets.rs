@@ -540,3 +540,57 @@ fn a_page_that_declines_a_session_sends_none_and_starts_no_visit() {
         "the known visitor stays"
     );
 }
+
+/// A presenter's content tab (plans/Assist-Presenter.md §2.3, D22): every request of a web session its one-time key
+/// signed in runs in the read fence, so a servlet's entity write is refused, while another session's same write runs.
+#[test]
+fn a_presenter_content_session_writes_nothing() {
+    let scripts = Scripts::new("presenter");
+    let servlet = scripts.write(
+        "Write.js",
+        r#"({ doGet(request, response) {
+            let outcome = "wrote"
+            try {
+                ec.artifactExecution.disableAuthz()
+                const value = ec.entity.makeValue("moqui.basic.EnumerationType")
+                value.setFields({enumTypeId: "PresenterSpec" + Date.now() + Math.random(), description: "x"}, true, null, null)
+                value.create()
+            } catch (err) { outcome = String(err.message || err) }
+            response.setContentType("text/plain")
+            response.write(outcome)
+        } })"#,
+    );
+    let world = World::open_in_framework(&conf(&format!(
+        r#"<servlet name="Write" location="{servlet}"><url-pattern>/write/*</url-pattern></servlet>"#
+    )));
+    let root = webroot().to_string_lossy().into_owned();
+    let mut account = world.facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", moqui_lib::object::Value::string("presenter.view"));
+    account.set("username", moqui_lib::object::Value::string("presenter.view"));
+    account.create(&world.facade).unwrap();
+    let signed_in = |mark: Option<&str>| {
+        let context = world.factory.new_context();
+        let _entered = context.enter();
+        let _request = crate::user::session::RequestSessionScope::begin();
+        let guard = crate::user::bind(&world.factory, None, None, false).unwrap();
+        match mark {
+            Some(mark) => {
+                let key = crate::user::make_presenter_key("presenter.view", mark).unwrap();
+                crate::user::sign_in_presenter_key(&key).unwrap();
+            }
+            None => crate::user::session::set_session_attribute("plain", Some("Y")),
+        }
+        crate::user::session::flush_dirty(&world.factory).unwrap();
+        let cookie = crate::user::format_session_cookie(&guard.session_id(), false).unwrap();
+        drop(guard);
+        cookie
+    };
+    let write_with = |cookie: &str| {
+        let mut write = request("GET", "/write/it");
+        write.set_header("cookie", cookie.split(';').next().unwrap());
+        serve_at(&world.factory, write, &root).body_text()
+    };
+    let fenced = write_with(&signed_in(Some("content:P1")));
+    assert!(fenced.starts_with(crate::entity::fence::FENCE_ERROR), "{fenced}");
+    assert_eq!(write_with(&signed_in(None)), "wrote");
+}

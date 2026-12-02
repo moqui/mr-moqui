@@ -19,10 +19,11 @@
 
 use moqui_core::service::chat_bridge::DeliveryRequest;
 
-/// A direct message's text, in bytes (companion firmware v1.18.0, `MAX_TEXT_LEN`).
-pub const DIRECT_MAX: usize = moqui_mesh::meshcore::consts::MAX_TEXT_LEN;
-/// A direct message's text from the fourth attempt on, which carries two bytes more (CM0).
-pub const DIRECT_MAX_LATE: usize = DIRECT_MAX - 2;
+/// A MeshCore direct message's text, in bytes (companion firmware v1.18.0, `MAX_TEXT_LEN`); the adapter reads its
+/// radio's traits, which say the same for MeshCore.
+pub const DIRECT_MAX: usize = moqui_mesh::meshcore::TRAITS.direct_text_max;
+/// A MeshCore direct message's text from the fourth attempt on, which carries two bytes more (CM0).
+pub const DIRECT_MAX_LATE: usize = moqui_mesh::meshcore::TRAITS.direct_text_max_late;
 /// The most parts one message goes as.
 pub const MAX_PARTS: usize = 3;
 /// The end of a message cut past its parts.

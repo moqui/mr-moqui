@@ -754,7 +754,7 @@ fn a_room_post_is_never_a_direct_message_from_its_author() {
         post,
         Some(MeshEvent::RoomPost {
             room: NodeKey(rover().prefix().to_vec()),
-            author: crate::AuthorPrefix([0xa1, 0xb2, 0xc3, 0xd4]),
+            author: crate::AuthorPrefix(vec![0xa1, 0xb2, 0xc3, 0xd4]),
             posted_at: 1_234_567_890,
             text: "ok".to_string(),
             hops: None,

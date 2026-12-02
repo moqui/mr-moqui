@@ -195,13 +195,13 @@ fn observe(factory: &ExecutionContextFactory, gauges: &Arc<Gauges>) {
         radios
             .iter()
             .filter(|radio| radio.is_connected())
-            .filter_map(|radio| radio.core.connection().status().battery_mv)
+            .filter_map(|radio| radio.core.link_status().battery_mv)
             .map(|mv| f64::from(mv) / 1000.0)
             .reduce(f64::min)
     });
     gauge("moqui.mesh.last_frame_max_seconds", |radios| {
         max_of(radios.iter().filter_map(|radio| {
-            let last = radio.core.connection().status().last_frame?;
+            let last = radio.core.link_status().last_frame?;
             Some(last.elapsed().as_secs_f64())
         }))
         .or(Some(0.0))

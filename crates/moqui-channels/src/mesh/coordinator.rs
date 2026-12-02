@@ -32,7 +32,7 @@ use moqui_core::entity::{Condition, EntityFacade};
 use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
-use moqui_mesh::meshcore::ConnectOptions;
+use moqui_mesh::ConnectOptions;
 
 use super::radio::{update_radio, RadioRow, Session};
 use super::{now_millis, pause, Inner, LEASE_PREFIX};
@@ -229,7 +229,7 @@ impl Coordinator {
     /// One pass: the radios, their leases, their workers.
     fn pass(&self, inner: &Arc<Inner>, weak: &Weak<ExecutionContextFactory>, facade: &EntityFacade, timing: &Timing) {
         let bridges = match facade.find(BRIDGE).and_then(|find| {
-            find.eq("typeEnumId", Value::string("CbtMeshCore"))
+            find.eq("typeEnumId", Value::string(inner.driver().bridge_type()))
                 .condition(Condition::or(vec![
                     Condition::is_null("statusId"),
                     Condition::not_equals("statusId", Value::string("CbsDisabled")),

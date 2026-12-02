@@ -372,6 +372,13 @@
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
             direct-path="true" forward-ring-seconds="30" forward-max-hops="5">
         <agent url="" token="" token-file="" services=""/>
+        <!-- The Assist presenter (plans/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
+            browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
+            on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
+            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit. -->
+        <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
+                act-preview-ms="600" confirm-seconds="120" no-host-minutes="5" idle-minutes="30" max-minutes="240"
+                failure-limit="3" act-screenshots="false" warm-browsers="0" external-allow="" external-block=""/>
         <captions enabled="false" provider="llm" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
                 language="" store="false" retention-days="30" prompt-audio=""/>
         <queue tick-seconds="5" prompt-location=""/>

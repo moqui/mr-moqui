@@ -14,9 +14,9 @@
 
 //! What comes in on a radio (plans/Chat-Mesh.md §4.3).
 //!
-//! - **A direct message** names its sender by a 6-byte prefix of its key, resolved through the radio's contacts as they
-//!   are now: a prefix two contacts share is refused (logged, never posted), as is one no contact has. Then by who the
-//!   full key is (`MeshServices.find#Sender`):
+//! - **A direct message** names its sender as its network does (MeshCore: a 6-byte prefix of its key), resolved
+//!   through the radio's contacts as they are now: a name two contacts share is refused (logged, never posted), as is
+//!   one no contact has. Then by who the full key is (`MeshServices.find#Sender`):
 //!   - a **registered address**: the line ([`super::line`]) as its user. Posting goes through `post#Line`, which posts
 //!     as the user with a `CeoInbound` mapping, so a chat command (`!status`, tag 0) reaches the command dispatch as a
 //!     verified bridged sender (the adapter declares `sender_verified`); an mr-moqui app's line (`<room>~<ref> text`,
@@ -26,7 +26,8 @@
 //!     `ingest#Event`; anyone else is a **stranger**: silence, unless the radio's `strangersEnabled`, then one line of
 //!     help at most once a day for a key (and at most [`STRANGERS_AN_HOUR`] a radio).
 //! - **A channel message** of a channel a room is mapped to is posted through `ingest#Event` as the name before its
-//!   colon, an external actor with no key behind it (`name:<name>`): nothing verifies it.
+//!   colon (where the network puts the sender in the text, as MeshCore does; else the sending node's address), an
+//!   external actor with no key behind it (`name:<name>`): nothing verifies it.
 //!
 //! - **Admin over a mesh** (plans/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered address,
 //!   every command line (`!<command>`, and a confirmation number when one waits for the address) passes the replay
@@ -40,11 +41,10 @@
 use std::collections::BTreeMap;
 
 use moqui_lib::object::Value;
-use moqui_mesh::meshcore::PrefixMatch;
-use moqui_mesh::NodeKey;
+use moqui_mesh::{ChannelRef, MeshError, MeshNetwork, NetworkTraits, NodeKey, SenderMatch};
 use serde_json::{json, Value as Json};
 
-use super::fit::{fit, DIRECT_MAX};
+use super::fit::fit;
 use super::line::{bare_code, parse, AppRoom, Line};
 use super::radio::{fingerprint, Session, REPLY_FLIGHT_WAIT};
 use super::{Inner, LinkTry};
@@ -114,7 +114,7 @@ impl Incoming<'_> {
 
     /// An answer to the sender, fitted; what did not fit is kept for `more`.
     fn reply(&self, text: &str) {
-        let fitted = fit(text, DIRECT_MAX);
+        let fitted = fit(text, self.session.radio.traits().direct_text_max);
         // within the answers' ceiling and limit, else the busy line once, else nothing (CM4)
         let (parts, whole, _hold) = self.session.radio.answer_parts(&self.hex, fitted.parts);
         for part in &parts {
@@ -533,30 +533,59 @@ fn matches(out: &Json) -> String {
         .unwrap_or_default()
 }
 
+/// Who sent a direct message: the key the network authenticated with it (`sender_key`, a helper network's PKC
+/// message), else the network's own resolution of `from` where its radios authenticate senders (MeshCore: a prefix
+/// among the radio's contacts); a network that does neither resolves no one, so a node's name never posts as a
+/// registered user (plans/Chat-Mesh.md §4.9).
+///
+/// # Errors
+///
+/// The radio's, when it is asked.
+pub fn sender_of(
+    network: &dyn MeshNetwork,
+    from: &NodeKey,
+    sender_key: Option<&NodeKey>,
+) -> Result<SenderMatch, MeshError> {
+    let Some(key) = sender_key else {
+        return network.resolve_sender(from);
+    };
+    // its name as the radio knows it, else its key: the key alone says who it is
+    let name = network
+        .contacts()
+        .ok()
+        .and_then(|contacts| contacts.into_iter().find(|contact| &contact.key == key))
+        .map_or_else(|| key.to_hex(), |contact| contact.name);
+    Ok(SenderMatch::One { key: key.clone(), name })
+}
+
 /// A direct message to the server's radio. See the module notes. The name the sender is heard as.
-pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, text: &str) -> String {
+pub fn direct(
+    inner: &Inner,
+    session: &Session,
+    from: &NodeKey,
+    sender_key: Option<&NodeKey>,
+    sent_at: u32,
+    text: &str,
+) -> String {
     let bridge = &session.row.chat_bridge_id;
-    let prefix: Option<[u8; 6]> = from.0.as_slice().try_into().ok();
-    let resolved = match prefix.map(|prefix| session.radio.core.resolve_prefix(&prefix)) {
-        Some(Ok(PrefixMatch::One(contact))) => contact,
-        Some(Ok(PrefixMatch::Ambiguous)) => {
+    let (key, name) = match sender_of(&*session.radio.core, from, sender_key) {
+        Ok(SenderMatch::One { key, name }) => (key, name),
+        Ok(SenderMatch::Ambiguous) => {
             // the radio cannot tell which contact sent it: refused, never posted (plans/Chat-Mesh.md §4.3)
             tracing::warn!(
                 "Mesh radio of bridge {bridge}: a direct message from {from} was refused: two contacts share that prefix"
             );
             return format!("{from} (refused: a shared prefix)");
         }
-        Some(Ok(PrefixMatch::None)) => {
+        Ok(SenderMatch::None) => {
             tracing::info!("Mesh radio of bridge {bridge}: a direct message from {from}, no contact of the radio");
             return format!("{from} (no contact)");
         }
-        Some(Err(error)) => {
+        Err(error) => {
             tracing::warn!("Mesh radio of bridge {bridge}: the sender {from} was not looked up: {error}");
             return from.to_string();
         }
-        None => return from.to_string(),
     };
-    let key = NodeKey(resolved.key.0.to_vec());
     let hex = key.to_hex();
     let sender = match crate::call(
         &format!("{MESH}.find#Sender"),
@@ -568,7 +597,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
                 "Mesh radio of bridge {bridge}: who {} is was not read: {error}",
                 fingerprint(&key)
             );
-            return resolved.name;
+            return name;
         }
     };
     let line = Incoming {
@@ -576,7 +605,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
         session,
         key,
         hex,
-        name: resolved.name.clone(),
+        name: name.clone(),
         sent_at,
         raw: text.to_string(),
         sender,
@@ -588,7 +617,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
         } else {
             line.dispatch(admin_parse(&line, parsed));
         }
-        return resolved.name;
+        return name;
     }
     let code = match &parsed {
         Line::Link(code) => Some(code.trim().to_string()),
@@ -597,7 +626,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
     };
     if let Some(code) = code {
         line.link(&code);
-        return resolved.name;
+        return name;
     }
     let in_rooms = line.sender.get("chatActorId").and_then(Json::as_str).is_some()
         && (line.sender.get("memberRoomCount").and_then(Json::as_i64).unwrap_or(0) > 0 || !line.follows().is_empty());
@@ -610,7 +639,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
             line.reply(STRANGER_HELP);
         }
     }
-    resolved.name
+    name
 }
 
 /// A registered address's line read for the admin path (§4.6): an app's ` ~<counter>.<mac>` suffix is taken off a
@@ -656,20 +685,33 @@ fn confirmation_or(line: &Incoming<'_>, bare: &str, parsed: Line) -> Line {
     }
 }
 
-/// A channel message on slot `slot`: to the room mapped to that channel, as the name before its colon.
-pub fn channel(session: &Session, slot: u8, sent_at: u32, text: &str) {
-    let Some(room) = session.radio.channel_of(slot) else {
+/// The sender's name and what they said, of a channel message: the name before its colon where the network puts it
+/// in the text (as nothing verifies it), else the sending node's address, else `unknown`.
+pub fn channel_sender(traits: &NetworkTraits, from: Option<&NodeKey>, text: &str) -> (String, String) {
+    if traits.channel_sender_in_text {
+        return match text.split_once(": ") {
+            Some((name, said)) if !name.trim().is_empty() && name.len() <= 32 => {
+                (name.trim().to_string(), said.trim().to_string())
+            }
+            _ => ("unknown".to_string(), text.trim().to_string()),
+        };
+    }
+    let name = from.map_or_else(|| "unknown".to_string(), NodeKey::to_hex);
+    (name, text.trim().to_string())
+}
+
+/// A channel message on `channel`: to the room mapped to that channel, as its sender ([`channel_sender`]).
+pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, sent_at: u32, text: &str) {
+    let Some(room) = session.radio.channel_of(channel) else {
         return;
     };
-    let (name, said) = match text.split_once(": ") {
-        Some((name, said)) if !name.trim().is_empty() && name.len() <= 32 => (name.trim(), said.trim()),
-        _ => ("unknown", text.trim()),
-    };
+    let (name, said) = channel_sender(&session.radio.traits(), from, text);
+    let (name, said) = (name.as_str(), said.as_str());
     if said.is_empty() {
         return;
     }
     let bridge = &session.row.chat_bridge_id;
-    let event = format!("ch:{slot}:{sent_at}:{}", short_hash(text));
+    let event = format!("ch:{channel}:{sent_at}:{}", short_hash(text));
     let item = json!({"itemId": "1", "type": "message", "externalRoomId": room, "externalEventId": event,
         // a name with no key behind it: nothing verifies it (plans/Chat-Mesh.md §4.3)
         "externalUserId": format!("name:{name}"), "displayName": name, "text": said,

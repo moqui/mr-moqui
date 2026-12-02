@@ -34,8 +34,11 @@
 //! - **Status** ([`status`]): the radio connected, linked, its battery and when the server's radio was last heard,
 //!   for the shell's "by mesh".
 //! - **The radio's key** ([`link::keep_key`]): kept in the app's key store when the user chooses (plan §4.12), and
-//!   given to a replacement radio.
+//!   given to a replacement radio, where its network's custody allows.
+//! - **Networks** ([`driver`], CM13): all of this works through moqui-mesh's `MeshNetwork` and its traits; a driver
+//!   opens a radio of its network on the link the app chose. MeshCore is the one built in.
 
+mod driver;
 pub mod line;
 mod link;
 mod radio;

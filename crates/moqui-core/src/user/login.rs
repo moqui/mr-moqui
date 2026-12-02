@@ -1138,7 +1138,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         return Err(refused_credential());
     }
     let key_scope = key_scope(&row);
-    if !key_scope.is_empty() && !scopes.contains(&key_scope.as_str()) {
+    // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
+    if key_scope == PRESENTER_KEY_SCOPE || (!key_scope.is_empty() && !scopes.contains(&key_scope.as_str())) {
         return Err(refused_credential());
     }
     if let Some(thru) = field_millis(&row, "thruDate") {
@@ -1786,6 +1787,84 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
         old.delete(&facade)?;
     }
     Ok(login_key)
+}
+
+/// The scope of a presenter's one-time sign-in key (plans/Assist-Presenter.md §2.3): every key login refuses it
+/// ([`check_login_key`] takes a scoped key only where a login names its scope, and none does); only
+/// [`sign_in_presenter_key`] takes it.
+pub const PRESENTER_KEY_SCOPE: &str = "presenter";
+
+/// How long a presenter's sign-in key may wait to be taken.
+const PRESENTER_KEY_MILLIS: i64 = 60_000;
+
+/// A one-time key that signs the presenter's browser in as `user_id` (a presenter profile's run-as or chat user), good
+/// for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
+/// ([`super::session::set_presenter_mark`]). The key itself is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written.
+pub fn make_presenter_key(user_id: &str, mark: &str) -> Result<String, Error> {
+    let login_key = super::factor::random_string(40)?;
+    let hashed = password::hash_login_key(&login_key)?;
+    let from = now_millis();
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let mut row = facade.make_value(USER_LOGIN_KEY)?;
+    row.set("loginKey", Value::string(hashed));
+    row.set("userId", Value::string(user_id));
+    row.set("fromDate", stamp_value(from));
+    row.set("thruDate", stamp_value(from.saturating_add(PRESENTER_KEY_MILLIS)));
+    row.set("scope", Value::string(PRESENTER_KEY_SCOPE));
+    row.set("description", Value::string(mark));
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || row.create(&facade))?;
+    Ok(login_key)
+}
+
+/// Take a presenter's sign-in key once and sign this request's web session in as its account, with the session
+/// marked by the key's mark, which is returned. The row is deleted in a transaction of its own before the login: of
+/// two requests with one key only the one whose delete removed the row signs in, and a key past its minute is refused.
+///
+/// # Errors
+///
+/// Returns [`INVALID_LOGIN`](Error) for a key that is unknown, taken, ended or of another scope, and the login's own
+/// refusals (a disabled account).
+pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
+    if key.is_empty() {
+        return Err(refused_credential());
+    }
+    let hashed = password::hash_login_key(key)?;
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(row) = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("loginKey", Value::string(&hashed))
+        .use_cache(false)
+        .one()?
+    else {
+        return Err(refused_credential());
+    };
+    if text_field(&row, "scope") != PRESENTER_KEY_SCOPE
+        || field_millis(&row, "thruDate").is_none_or(|thru| key_ended(thru, now_millis()))
+    {
+        return Err(refused_credential());
+    }
+    let user_id = text_field(&row, "userId");
+    let mark = text_field(&row, "description");
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    let taken = tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+        facade.delete_value_counted(&row)
+    })?;
+    if taken != 1 || mark.is_empty() {
+        return Err(refused_credential());
+    }
+    let Some(account) = find_user_id(&facade, &user_id)? else {
+        return Err(refused_credential());
+    };
+    recorded_login(&text_field(&account, "username"), false, Credential::Key)?;
+    session::set_presenter_mark(&mark);
+    Ok(mark)
 }
 
 /// Header login. Uses `api_key` when it is present, otherwise `login_key`, and returns whether either was there.

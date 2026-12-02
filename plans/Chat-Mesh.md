@@ -2,8 +2,8 @@
 
 Status 2026-12-02: CM0 to CM10 built without radios (Dec 1 to 2), against the companion protocol's document and
 MeshCore's firmware v1.18.0 (MIT) with a fake radio, each phase reviewed; every check that needs a radio is open, in
-[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). CM11 (Meshtastic) and CM12 (Reticulum)
-are not started. Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
+[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). The second pass (CM11 Meshtastic
+through mr-gpl-helper, CM13 to CM16) is under way; Reticulum and LXMF are not pursued (§4.10, decided Dec 2). Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
 are checked on a radio (CM0, results on paper in §6).
 
 Mesh is an extension of Chat: rooms and direct messages carried over a radio mesh when there is no IP network, or
@@ -17,7 +17,7 @@ those allowed run commands on it. Two uses drive it:
   hour or for weeks.
 
 The first network is MeshCore (MIT). Meshtastic follows through a helper that keeps its GPL code out of this
-repository (§4.9), and Reticulum with LXMF after that (§4.10). The name is **Mesh**, a feature of Chat ("Mesh" in
+repository (§4.9). Reticulum with LXMF was planned after that and is not pursued (§4.10). The name is **Mesh**, a feature of Chat ("Mesh" in
 Settings › Chat, a room's "Mesh" mapping), not "MeshChat": Reticulum MeshChat is an existing LXMF client, and
 "Meshtastic" may not be part of a product or feature name (§4.9).
 
@@ -397,6 +397,16 @@ those protobufs. No GPL code enters this repository or a binary built from it.
   ways to carry it without a helper (legal advice on our own encoder for the wire format, a change in the project's
   licensing of its protobufs, an ask to its maintainers) against the helper's cost to operators, and record the
   outcome here.
+- **Decided 2026-12-02: the helper, built now.**
+  - **Where:** `mr-gpl-helper` (github.com/moqui/mr-gpl-helper, GPL-3.0), the home for every GPL or similarly
+    licensed dependency kept out of mr-moqui's binaries: one Rust binary with a subcommand per helper, `meshtastic`
+    first.
+  - **Install:** the operator installs it (cargo install, or a release binary), not bundled, as for `signal-cli`.
+  - **The protocol is ours.** It is mr-moqui's (CC0): `moqui-mesh`'s `helper::proto` and
+    [Mesh-Helper](../docs/interfaces/Mesh-Helper.md). The helper depends on that module, so the types have one
+    source. mr-moqui's tests use its own fake helper; the helper repository has its own fake device.
+  - **Trust:** a Meshtastic direct message is a verified sender (§4.5) only when it came PKC-encrypted (firmware
+    2.5+) from a registered key over a trusted link; a node number is never an identity.
 
 ### 4.10 Reticulum and LXMF
 
@@ -406,10 +416,38 @@ so one adapter reaches several carriers.
 - **Library.** With MPL, LGPL and EPL accepted for libraries (§8), FreeTAKTeam's `LXMF-rs` (EPL-2.0, with an embedded
   core) joins Beechat's `Reticulum-rs` (MIT) as a candidate; Leviculum and rsReticulum are AGPL and are not used. The
   Python reference is under a licence with use restrictions and is run only as a test peer.
+- **Decided 2026-12-02: the LXMF-rs stack.**
+  - **The stack:** FreeTAKTeam's LXMF-rs, now "Fabric": the crates `lxmf` and `reticulum-rs`; on crates.io that name
+    is FreeTAKTeam's. It carries its own Reticulum core. Beechat's crate (`reticulum`) is an alternative stack, not a
+    layer under LXMF, and has no LXMF.
+  - **Licence:** EPL-2.0 OR GPL-2.0-or-later, taken under EPL-2.0 as named exceptions.
+  - **Scope:** the server and the apps (desktop and Android) both carry LXMF.
+  - **Trust:** an LXMF message is signed by its sender's identity, so a verified sender (§4.5) rests on the signature
+    from a registered identity, not on the radio link.
+  - **Linking from our apps:** an app links its identity over IP by signing the server's challenge, so the server's
+    radio need not be in range.
 - **First step** is a spike: one of the two crates against the Python reference in a container, sending and receiving
   an LXMF message both ways, with its licence row.
 - **Risks recorded:** the network is small (some hundreds of visible nodes), its founder has stepped back, there is no
   formal specification and no external audit.
+- **Decided later on 2026-12-02: not pursued; LXMF-rs is not a dependency.**
+  - **Why.** Reticulum's author asserts that AI-assisted reimplementations of Reticulum infringe his rights.
+    LXMF-rs's own README answers that assertion, and its transport cites Python `Transport.py` line numbers in 11
+    places, which reads as a close port of code now under the Reticulum License; that licence bars use in
+    harm-capable systems and for AI training data. Getting involved in that dispute is not worth it for a
+    lower-priority network. The moqui/LXMF-rs fork made for it (bzip2 0.6 on its pure-Rust backend) was removed.
+  - **What the spike (CM12a) found, kept for a later look.** It is not merged; the local branch `lxmf-spike-shelved`
+    holds it.
+    - Rust and the Python reference (RNS 1.5.2, LXMF 0.9.6 in a container) exchanged a message each way, signed and
+      with delivery proofs, and it built for Android.
+    - It used only `lxmf`'s wire crate and `reticulum-rs-transport` with storage off, under our own router layer of
+      about 450 lines.
+    - The transport linked bzip2-sys (C), which the fork removed.
+    - A review asked, before any use: bounded event and seen-message memory, a check that a message's destination is
+      ours, a path request for unknown senders, ratchets, and the licence question above.
+  - **Not chosen instead.** Beechat's `reticulum` (MIT) has no LXMF, and its crates.io release lags its repository;
+    Leviculum and rsReticulum are AGPL.
+  - **To take it up again:** a Reticulum stack whose provenance is clear, or a resolution of the dispute.
 
 ### 4.11 Positions
 
@@ -490,7 +528,11 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
 | **CM9** | The desktop app's radio (§4.7) | A message sent with no IP arrives, and is not doubled when IP returns |
 | **CM10** | The Android app's radio: USB, then Bluetooth | The same from a phone, over each |
 | **CM11** | Meshtastic (§4.9): first the second look at a built-in alternative, then the helper or what replaced it | CM3's check against a radio running it, with no GPL crate in `cargo deny` |
-| **CM12** | The Reticulum and LXMF spike (§4.10) | A message each way with the Python reference; a go or no-go |
+| **CM12** | The Reticulum and LXMF spike (§4.10). Spike run 2026-12-02 (a go on the code), then Reticulum not pursued over the LXMF-rs licence dispute (§4.10); CM12b and CM12c are not built | A message each way with the Python reference; a go or no-go |
+| **CM13** | The network-neutral mesh layer: the server adapter and the client over `MeshNetwork` and its traits, a driver per network | Every MeshCore test unchanged |
+| **CM14** | People across networks (§4.13): mesh and XMPP addresses in People, the mesh the last way while another is up | The ranking rule |
+| **CM15** | The server's addresses sent unasked (§4.8); the app says whether the server or the network is down; the server's clock unsure (§4.2) | The address change reaching a linked app; the path rule |
+| **CM16** | An app radio's own position out (§4.11); a channel room's label; poll stubs; per-radio gauges | Each rule |
 
 **Built (first pass, Dec 2026), each with its radio check open:** CM0 on paper (§6, below); CM1 LAN-only operation;
 CM2 `moqui-mesh`; CM3 the server's adapter; CM4 policy and airtime; CM5 chat commands; CM6 admin commands over a mesh,
@@ -570,7 +612,7 @@ and each is to be checked against frames recorded on a radio.
 
 | Decision | Choice |
 |---|---|
-| The first network | MeshCore, for its MIT licence; then Meshtastic with no GPL dependency; Reticulum and LXMF as a lower priority |
+| The first network | MeshCore, for its MIT licence; then Meshtastic with no GPL dependency; Reticulum and LXMF as a lower priority (not pursued since 2026-12-02: the LXMF-rs licence dispute, §4.10) |
 | Connections | USB and TCP for the server, the desktop app and the phone, and Bluetooth on Android (the radio a person already carries is the Bluetooth build); a headless server with a radio is a first-class use, as the comms hub |
 | The codec | Our own, with `meshcore-rs` as a reference and not a dependency (§4.1) |
 | LAN-only operation | In this plan and first (CM1), for wider private networks too, with the mesh as the locator (§4.8) |

@@ -2779,6 +2779,24 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="services" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of the services an agent user's moqui.call.agentService preference may name; a preference naming another service is ignored. Empty: no agent is asked to join a call.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
+                <xs:element minOccurs="0" name="presenter"><xs:annotation><xs:documentation>The Assist presenter: a browser worker's Chromium on a call's stage, worked by an agent (plans/Assist-Presenter.md).</xs:documentation></xs:annotation><xs:complexType>
+                    <xs:attribute name="enabled" type="xs:string" default="false"><xs:annotation><xs:documentation>Whether hosts may start a presenter; false ends live ones at the next check.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="worker-urls" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of browser workers' ws:// URLs this node dials. Empty: a child worker on this machine, for development.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="token" type="xs:string"><xs:annotation><xs:documentation>The bearer token sent to the workers (a secret).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="server-url" type="xs:string" default=""><xs:annotation><xs:documentation>The origin the worker's browser opens this server at. Empty: https://localhost and the HTTPS port.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-sessions" type="xs:string" default="2"><xs:annotation><xs:documentation>Sessions a child worker runs at once.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="act-preview-ms" type="xs:string" default="600"><xs:annotation><xs:documentation>How long the pointer shows a click's or a typed value's target before the act.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="confirm-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>How long an external submit card waits before it cancels.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="no-host-minutes" type="xs:string" default="5"><xs:annotation><xs:documentation>A presenter with no host in the call pauses, and ends after this.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="idle-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>A presenter with no request for this long ends.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-minutes" type="xs:string" default="240"><xs:annotation><xs:documentation>The longest a presenter runs.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="failure-limit" type="xs:string" default="3"><xs:annotation><xs:documentation>Failed requests in a row that pause a presenter.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="act-screenshots" type="xs:string" default="false"><xs:annotation><xs:documentation>Keep a screenshot of each act with the run.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="warm-browsers" type="xs:string" default="0"><xs:annotation><xs:documentation>Browsers a worker keeps started ahead of a session.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="external-allow" type="xs:string" default=""><xs:annotation><xs:documentation>With external sites on, a comma list of the only domains reachable; empty allows every public one.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="external-block" type="xs:string" default=""><xs:annotation><xs:documentation>With external sites on, a comma list of domains refused.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="captions"><xs:complexType>
                     <xs:attribute name="enabled" type="xs:string" default="false"/>
                     <xs:attribute name="provider" type="xs:string" default="llm"/>

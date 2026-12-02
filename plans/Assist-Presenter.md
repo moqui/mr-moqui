@@ -1,8 +1,8 @@
 # Assist presenter
 
-Status 2026-11-30: plan, first pass; nothing built. Decisions D1 to D21 are the user's of 2026-11-30; open point 1
-waits on AP0. The facts of §1 were read from the code and guides on this date; the items marked "to check" are checked
-in AP0 before anything depends on them.
+Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; AP1 built (Dec 2), the rest not. Decisions D1 to D21 are the user's of
+2026-11-30, D22 and D23 of 2026-12-02 (D22 revises D16), D24 to D27 from the check; open point 1 is decided by AP0. The facts of §1 were read from the
+code on Dec 2; the items marked "to check" are checked in AP0 before anything depends on them.
 
 The goal: a host adds Assist to a call as a presenter. Assist runs a browser on the server, shows it on the call's
 stage, and works it on the requests of the people the host lets direct it: open the sales dashboard, filter it to the
@@ -30,19 +30,29 @@ Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design)
 
 | Area | Now | Where |
 |---|---|---|
-| The stage | One presenter at a time; hosts choose Anyone, Hosts or Ask; a host stops a presentation; the media server checks stage ownership before it forwards screen video | [WebRTC, Presenting in a call](../docs/interfaces/WebRTC.md#presenting-in-a-call), `crates/moqui-host/src/notws/rtc.rs` |
-| Present this screen | The presenter's app screens followed by each signed-in viewer under their own account; an access message where they may not read the record | `crates/moqui-host/src/rtc/follow.rs`, `js/WebrootCall.js` (`followPath`) |
-| A publish-only leg | The Android screen leg (`CltScreen`): a participant's leg that only sends video, offered no tracks, gated by the stage, SFrame-sealed in an encrypted call | `crates/moqui-mobile/src/screen.rs`, WebRTC.md |
-| A voice agent leg | `CltAgent`: the room's audio to a speech worker over a WebSocket and its voice back, barge-in, visemes, the played clock; joined by an app's service from the agent user's `moqui.call.agentService` preference. No app uses it and no speech worker is in the repository | `crates/moqui-host/src/rtc/agent.rs`, [Call-Agent](../docs/interfaces/Call-Agent.md), `CallAgent.spec.js` |
-| Captions | The call's audio tapped on the media node, per speaker, sent to the `transcribe` binding; refused in an encrypted call | `crates/moqui-host/src/rtc/captions.rs`, WebRTC.md |
+| The stage | One presenter at a time, kept as JSON in `CallSession.stageState` and changed only by `CallStage.js` `change()`; hosts choose Anyone, Hosts or Ask (`CsmAnyone`, `CsmHosts`, `CsmAsk`); a host stops a presentation. `change()` acts only for the socket's own leg (a host approves a queued ask, never grants the stage to a leg that did not ask); Hosts mode refuses a non-host; changing the mode ends a non-host's stage; a leg's page rebinding ends its `screen` stage. Nothing outside the stage is told of a stop. The SFU gates video by `Room.screen_leg` (`Sfu::set_presentation`, `propagate`, `published_tracks`) | [WebRTC, Presenting in a call](../docs/interfaces/WebRTC.md#presenting-in-a-call), `CallStage.js`, `notws/rtc.rs` `change_stage`, `crates/moqui-rtc/src/sfu/mod.rs` |
+| Present this screen | Stage kind `follow`: the presenter page's `rtc: "follow"` frames, resolved by `rtc/follow.rs` and sent only to member pages, each loading the screen under its own account. Follow frames are accepted only while the kind is `follow` (`notws/rtc.rs` `may_present`, `presents`; `driver.rs`; `WebrootCall.js` `followSend`, `followFrame`), and in a `follow` stage the SFU sends the presenter's video only to guests (`guest_screen_only`). A `screen` stage sends video to everyone and takes no follow frames. Followers have Stop following and Follow again; there is no "Open in my view" | `crates/moqui-host/src/rtc/follow.rs`, `WebrootCall.js` (`queueFollow`, `followFrame`) |
+| A publish-only leg | The Android screen leg (`CltScreen`): a participant's leg that only sends video, offered no tracks, gated by the stage, SFrame-sealed in an encrypted call. Its publish-only mode is `screen_of` (the page leg it shares for) through `bindLeg`, `boundScreenOf` and `join_as`; a leg with no page leg needs a flag of its own | `crates/moqui-mobile/src/screen.rs`, `Calls.js` `addScreenLeg`, `moqui-rtc` `peer.rs`, WebRTC.md |
+| A voice agent leg | `CltAgent`: the room's audio to a speech worker over a WebSocket and its voice back, barge-in, visemes, the played clock; joined by an app's service from the agent user's `moqui.call.agentService` preference (`joinAgent`: refused in an encrypted call, the user a `CmrAgent` member of the room; it does not check a revoked participant). The node dials the worker (`calls/agent@url`, `@token`, `@token-file`). Agents are never rung and `answeredLegCount` leaves agent and screen legs out. No app uses it and no speech worker is in the repository | `crates/moqui-host/src/rtc/agent.rs`, [Call-Agent](../docs/interfaces/Call-Agent.md), `CallAgent.spec.js` |
+| Leg types | Seed data, no Rust enum: `CltWeb`, `CltGuest`, `CltSipDevice`, `CltPstn`, `CltScreen`, `CltAgent`. About twenty places branch on them in `Calls.js`, and others in `CallStage.js`, `CallRecordings.js` (`WEB_LEGS`: any other leg is treated as a phone leg), `CallCaptions.js`, `Voice.js`, `CallTransfers.js` and `WebrootCall.js` | `framework/entity/CallEntities.xml` |
+| Room notices | A frame kept per call and sent to every leg that joins later, guests included (`Command::RoomNotice`, `NoticeKind`): captions and recording use it | `crates/moqui-host/src/rtc/mod.rs`, `driver.rs` |
+| Hosts and removal | A host is a `CprHost` participant (the starter, the link owner joining their meeting). `leave#Call` acts only on the caller's own legs; a host removes a participant with `remove#Participant` (revoked, each leg left with `CerRemoved`) | `Calls.js` `leave`, `removeParticipant` |
+| Media nodes | `CallMediaNode` rows, each node registering every 20 seconds, stale after 60; a call takes the first live node that is not draining; with cascading a leg's media is on its signaling node | `Calls.js` `registerNode`, `liveMediaNodes`, `start` |
+| Captions | The call's audio tapped on the media node, per speaker, sent to the `transcribe` binding; refused in an encrypted call by `CallCaptions.js` (`serverReadable`, reason `encrypted`); an encrypted call's mode is set at its start and never lowered (`Calls.js` `isE2ee`) | `crates/moqui-host/src/rtc/captions.rs`, `CallCaptions.js`, WebRTC.md |
 | Recording | Every track as sent, with notices and consent | [Call-Recording](../docs/interfaces/Call-Recording.md) |
-| Chromium on the server | Found or downloaded (`./moq chromium-download`, `embed-chromium`), started and driven over the DevTools Protocol for PDFs and the test client | `crates/moqui-host/src/chromium.rs`, `pdf.rs`, `test_client/browser.rs` |
-| Agents in rooms | An agent's chat user as a room member with role `agent`; mentions start a run as the sender; approval cards any member may decide within SEC-AI-01 | [Assist, Chat members](../docs/ai/Assist.md#chat-agent-members) |
-| The screen tool | Screen sessions rendered as text under the agent's identity; a write held by the transition gate until approved | `crates/moqui-llm/src/screen.rs`, `crates/moqui-host/src/llm/screens.rs` |
-| Agent definitions | `AgentDefinition`: `runAsUserId`, `chatUserId`, `roleGroupId`, `surfaces`, `startPath`, the step, call, token, cost and time limits | `framework/entity/AgentEntities.xml` |
+| Chromium on the server | Found or downloaded (`./moq chromium-download` fetches a snapshot build at the Stable branch position, with no Linux arm64 build; `embed-chromium`), started and driven over the DevTools Protocol for PDFs and the test client. Two clients: `pdf/cdp.rs` (async, over `--remote-debugging-pipe`, private to `pdf`) and `test_client/cdp.rs` (blocking, over a loopback port; browser contexts, `Fetch` holds, `Input` events, screencast). `pdf.rs` `ISOLATION_ARGS` sends everything through a dead proxy with `<-loopback>` so loopback is not bypassed. Nothing reads the accessibility tree or uses an isolated world. `WebrootTabCapture.spec.js` captures a tab in `--headless=new` with `--auto-accept-this-tab-capture`, which accepts only the calling tab | `crates/moqui-host/src/chromium.rs`, `pdf.rs`, `pdf/cdp.rs`, `test_client/` |
+| Agents in rooms | An agent's chat user as a room member with role `agent`; mentions start a run as the sender in the sender's own conversation (one per room, thread and sender); a message to a conversation with a running run is folded into that run, with no queue; an agent stays silent in a room with an external member; approval cards any member may decide within SEC-AI-01; typing statuses are fixed strings per tool | [Assist, Chat members](../docs/ai/Assist.md#chat-agent-members), `crates/moqui-llm/src/chat.rs` |
+| The screen tool | Screen sessions rendered as text under the agent's identity; a write held by the transition gate until approved, and refused before that when the agent's role group does not permit it. Its output is not wrapped as untrusted (only trigger records and AI tasks are) | `crates/moqui-llm/src/screen.rs`, `tools/screen.rs`, `crates/moqui-host/src/llm/screens.rs` |
+| Agent tools | `AgentTool` registered by `submit_tool!`, offered by caps, policy and role group; names are snake case (providers refuse dots) | `crates/moqui-llm/src/tools/mod.rs` |
+| Agent definitions | `AgentDefinition`: `runAsUserId`, `chatUserId`, `roleGroupId`, `surfaces` (the `Surface` enum, `AgsfDrawer` … `AgsfTui`), `startPath`, the step, call, token, cost and time limits. No per-agent use permission and no cap per session. The role group bounds the agent's tools only, never a web session signed in as its user. A chat run runs as its sender; `runAsUserId` is used for triggers and jobs | `runtime/components/base/framework/entity/AgentEntities.xml`, `crates/moqui-llm/src/agent_admin.rs` |
+| Runs and acts | `AgentRunStep` is one model call; each tool call is an `AgentToolCall` row; quotas by `usage::check_quota` at a run's start | `AgentEntities.xml`, `crates/moqui-llm/src/run/` |
+| Sign-in keys | `UserLoginKey` keys last until their `thruDate`, scoped by `KEY_SCOPES`; none is single use (`take_single_use` is the second factor's). Web session attributes may be set by app code | `crates/moqui-core/src/user/login.rs`, `session.rs` |
+| The read fence | `fence::enter` refuses entity writes, async calls and outbound effects on every path while entered | `crates/moqui-entity/src/entity/fence.rs` |
 | Triggers | Cron and document triggers with run limits, the breaker, `approvalHold` and the inbox | [Assist, Triggers](../docs/ai/Assist.md#triggers) |
-| Outbound guard | `deny_internal_addresses`, a resolver that refuses a name with any internal address | [Attack-Surface-Outbound](../docs/security/Attack-Surface-Outbound.md) |
-| Model input | Text only: no image input in the gateway and no computer-use tool (image input for `run#Extract` is a later item) | [Remaining-Work](Remaining-Work.md) |
+| Outbound guard | `deny_internal_addresses`, a reqwest resolver that refuses a name with any internal address; the pure checks `moqui_lib::net::internal_address` and `public_addresses`. No forward proxy or CONNECT handling anywhere | [Attack-Surface-Outbound](../docs/security/Attack-Surface-Outbound.md), `crates/moqui-lib/src/net.rs` |
+| Model input | The agent runtime is text only (`provider::Message`, `ToolResult`) and has no computer-use tool; the `/llm/v1` pass-through gateway carries image parts to upstream models (image input for `run#Extract` is a later item) | [Remaining-Work](Remaining-Work.md), `crates/moqui-llm/src/gateway.rs` |
+| Containers and units | `podman/chromium-seccomp.json`, a sandboxed Chromium in a container in `scripts/test-source-archive.sh`; `systemd/moqui.service` and `moqui.sysusers` | `podman/`, `systemd/` |
+| Release watch | RC1 watches the desktop app's CEF pin only; nothing watches the server's Chromium | [Release-Checks](Release-Checks.md) |
 | Web tabs | Planned for the desktop app with isolation rules (own profile, no bridge, the app's origins out of reach, no tabs without the sandbox); "an agent that drives a web tab" and "sharing a tab into a call" left out of that plan | [Autofill-Tools](Autofill-Tools.md) §3.2, §8 |
 
 ## 2. Design
@@ -54,26 +64,36 @@ size (§2.5), whether external sites are allowed (off) and whether guests may wa
 
 - **A presenter profile is an agent.** An `AgentDefinition` whose `surfaces` include `presenter`, with its run-as user
   and role group (§2.3), its instructions, a start path, its limits and its session cap (§2.11). An AgentAdmin makes
-  profiles; storing one refuses a role group that grants any write (D16). The dialog lists those the host may use
-  (`AgentUse` and the profile's own permission).
+  profiles; storing one refuses a run-as user that has a password or whose groups grant anything but view (D22). The
+  dialog lists those the host may use (`AgentUse` and the profile's own permission). New `AgentDefinition` fields:
+  `usePermissionId` (empty: `AgentUse` alone), `sessionMaxTokens`, `sessionMaxCost` and the maximums a host may raise
+  them to, `sessionCapMaxTokens`, `sessionCapMaxCost`. `presenter` is a `Surface` (`AgsfPresenter`) that behaves as
+  `chat` with the browser tool's cap.
 - `org.moqui.agent.PresenterServices.start#PresenterSession` (new): the call, the profile, the size, `externalWeb`,
   `guestsView`. It refuses with a reason code when the switch is off (`presenterOff`), the user is not a host of the
-  call (`notFound`), the call is end-to-end encrypted (`encrypted`, D11), no worker has room (`busy`), or the call
-  already has a presenter session (`exists`).
+  call (`notFound`), the call is end-to-end encrypted (`encrypted`, D11), the call has no chat room (`noRoom`), no
+  worker has room (`busy`), or the call already has a presenter session (`exists`).
 - **`AgentPresenterSession`** (new): the call, the profile (`agentId`), the host who started it, the worker, the
   status (`starting`, `live`, `paused`, `ended`), the size, `externalWeb`, `guestsView`, the conversation, the start and
   end and the end's reason. **`AgentPresenterDirector`**: the session, a user, who granted it, from and thru dates.
-- One session per call. It ends with the call, by any host's Stop, by the limits of §2.11, or when its worker goes.
+- One session per call. It ends with the call, by any host's End, by the limits of §2.11, or when its worker goes.
+- `org.moqui.agent.PresenterServices` is implemented in `moqui-host` (`type="rust"`), which sees calls, workers and
+  the agent runtime; `moqui-llm` gets the tool and the observer through hooks it defines.
 
 ### 2.2 The browser worker
 
-The browser runs in a **browser worker** (D1): `moqui browser-worker`, a mode of the same binary, which the node
-starts as a child on this machine, or one the node reaches on its private network by `calls/presenter@worker-url`
-(`ws://` only, a bearer token from `@worker-token` or `@worker-token-file`, as `calls/agent` has).
+The browser runs in a **browser worker** (D1): `moqui browser-worker`, a mode of the same binary (an arm of the host's
+`dispatch`), which the node starts as a child on this machine, or which the node dials on its private network from
+`calls/presenter@worker-urls` (`ws://` only, a bearer token from `@token` or `@token-file`, as `calls/agent` has: D23).
 
-- **Where a session runs** (D17): workers register with a node and report their room. A session goes to a worker of
-  the call's media node, the one with the most room; when none has room, to any registered worker with room; else the
-  start is refused (`busy`). An edge node that is the call's media node may have a worker of its own.
+- **A child is for development.** A child runs as the node's user and can read the node's files, conf and database
+  credentials, so production runs the worker under a user of its own (a systemd unit) or in a container, and a
+  readiness check warns on a child worker in production.
+- **Where a session runs** (D17, D23): the node dials each worker it is given, asks its room, and keeps a
+  `BrowserWorker` row per worker with a heartbeat, as `CallMediaNode` is kept (stale after 60 seconds, `draining`). A
+  session goes to a worker of the call's media node, the one with the most room; when none has room, to any live worker
+  with room; else the start is refused (`busy`). The node holding the worker's link owns the session: a tool call from
+  a run on another node is sent there. An edge node that is the call's media node may have a worker of its own.
 
 - **One Chromium per session**, started when the session starts and stopped when it ends, with a fresh profile in a
   temporary directory that is removed at the end: no history, cookies or cache outlive a session.
@@ -81,26 +101,36 @@ starts as a child on this machine, or one the node reaches on its private networ
   why. The worker runs under a user of its own (systemd) or in a container (`podman/`), with no access to the node's
   files, conf or database.
 - **No raw DevTools leaves the worker.** The node sends a fixed set of commands (§2.7) over the worker socket; the
-  DevTools port listens on a pipe (`--remote-debugging-pipe`), never on TCP.
+  DevTools port listens on a pipe (`--remote-debugging-pipe`), never on TCP. The client is `pdf/cdp.rs`'s, lifted to
+  `chromium::cdp` for both; the process is started as `pdf.rs` starts its Chromium (limited environment, its own
+  process group), with a profile made by `private_fs::new_dir_in`.
 - **Headful under a virtual display or the new headless mode**, whichever gives tab capture (to check in AP0; the
-  choice, and whether D3 holds if neither does, is open point 1). Chromium gets the flags that pick the capture
-  source without a picker (`--auto-select-tab-capture-source-by-title` or `--auto-accept-this-tab-capture`; to check
-  in AP0).
+  choice, and whether D3 holds if neither does, is open point 1). `--auto-accept-this-tab-capture` accepts only the
+  calling tab, so the call tab picks the content tab by `--auto-select-tab-capture-source-by-title` (to check in
+  AP0), with the content tab's title set to a token of the session for the moment of selection.
 - Each session has two tabs: the **content tab**, which the agent works, and the **call tab**, which joins the call and
-  sends the content tab's picture (§2.4). The agent's commands reach the content tab only.
+  sends the content tab's picture (§2.4). They are signed in as two users, so each is in a browser context of its own
+  (`Target.createBrowserContext`), with its own cookies (§2.3). The agent's commands reach the content tab only.
 
 ### 2.3 The browser's account
 
-The browser is signed in as the profile's run-as user, limited to the profile's role group, as a run of that agent is
-(D2). The host picks the profile, so the host picks what the stream can show; nobody's own session is on screen.
+The browser is signed in as the profile's run-as user, a service user whose own groups grant only view (D2, D22). The host picks the profile, so the host picks what the stream can show; nobody's own session is on screen.
 
-- The node mints a **one-time sign-in key** for the session: single use, bound to the session and the run-as user,
-  valid for a minute. The worker opens the server's sign-in with it in both tabs, and the session's cookie lives only
-  in the temporary profile. Ending the session ends that web session on the server too.
-- **The browser reads; it does not write** internal data (D9), by two checks (D16): a profile's role group may grant
-  only view permissions (checked when the profile is stored, and again when a session starts, since a group's
-  permissions can change), and the server refuses a write from a presenter web session whatever the role says (a mark
-  on the web session). Writes go through the screen tool as the requester (§2.8).
+- The node mints a **one-time sign-in key** for the content tab: a `UserLoginKey` of a new `presenter` scope, taken
+  once (as the second factor's single-use codes are), bound to the session and the run-as user, valid for a minute.
+  The worker opens the server's sign-in with it, and the cookie lives only in the content tab's context of the
+  temporary profile. The sign-in marks the web session with the presenter session's id, in a field of the session
+  (not an attribute, which app code may set). Ending the session ends that web session on the server too.
+- **The call tab** signs in the same way as the profile's chat user with a key of its own, in its own context; its
+  web session is marked as a call tab, which opens only the call page and the notification socket. If AP0 finds that
+  a tab cannot capture a tab of another context, the call tab instead joins on `/callws` with a credential bound to
+  its leg, as a guest's page does, and has no web session.
+- **The browser reads; it does not write** internal data (D9), by two checks (D22, which revises D16): the run-as
+  user's own groups may grant only view (checked when the profile is stored, and again when a session starts, since a
+  group's permissions can change), and every request of a marked web session runs inside the entity read fence
+  (`fence::enter`), which refuses entity writes, async calls and outbound effects on screens, REST, sockets and DAV
+  alike. The profile's role group is not the check: it bounds the agent's tools, never a web session, and it may
+  include the writes the requester approves (§2.8).
 - The run-as user is a service user with no password and no other way to sign in.
 
 ### 2.4 The picture in the call
@@ -108,17 +138,27 @@ The browser is signed in as the profile's run-as user, limited to the profile's 
 The call tab is a page of the server's (`/qapps/presenter/call`, bundled with the call client) that joins the call as
 the profile's chat user and publishes the content tab (D3).
 
-- **A leg of its own type**, `CltBrowser`: a web leg of an agent participant, publish-only as `CltScreen` is (offered no
-  tracks, nothing sent back), its video the screen from the first packet. An agent leg is not a person: it never keeps
-  the call going, and it never rings.
-- It **takes the stage** (`kind` `screen`) when the session goes live. Starting the session is the host's approval in
-  Ask mode. Another presenter may take the stage as today; the agent then pauses (its acts would not be seen) and asks
-  a host whether to take the stage back when the other presenter stops.
+- **A leg of its own type**, `CltBrowser`: a web leg of an agent participant (`joinBrowser`, as `joinAgent`: the chat
+  user a `CmrAgent` member of the call's room, never a revoked participant), publish-only as `CltScreen` is (offered
+  no tracks, nothing sent back), its video the screen from the first packet. It has no page leg, so `screen_of` does
+  not fit: a `publishOnly` flag of its own from `bindLeg` to `join_as`. An agent leg is not a person: it never keeps
+  the call going (`answeredLegCount`, `localAnsweredCount`), and it never rings. Each place that branches on the leg
+  type (§1) gets its answer; a recording treats it as a web leg, never a phone leg.
+- It **takes the stage** in a kind of its own, **`browser`** (D24), when the session goes live: video to members (and
+  to guests only with `guestsView`, §2.10), and follow frames from that leg (below). `screen` refuses follow frames
+  and `follow` sends video only to guests, so neither fits. The presenter service puts it on the stage through an
+  internal `CallStage` `presentFor` (starting the session is the host's approval, in any mode, Hosts mode included);
+  a mode change keeps a `browser` stage. Another presenter may take the stage as today; the agent then pauses (its acts
+  would not be seen) and asks a host whether to take the stage back when the other presenter stops.
 - A host's **Stop presentation** takes the picture off the stage and pauses the agent; it does not end the session.
+  `change()` tells the presenter service when a `browser` stage is taken or stopped. A rebind of the call tab's socket
+  ends its stage, as for any screen; the session presents again once the call tab is bound and the session is live.
 - **Tab audio** is off; a host may turn it on in the session's panel (a video on a site, a call recording in an app).
 - **Follow frames.** While the content tab is on an internal app screen, the call tab sends the `rtc: "follow"`
-  `navigate` frames a presenting page sends, so a signed-in viewer may **Open in my view** and see the same screen
-  under their own account and permissions.
+  `navigate` frames a presenting page sends, with the content tab's path (not its own), accepted from the presenter
+  of a `browser` stage, so a signed-in viewer may **Open in my view** (new: a button, not following) and see the same
+  screen under their own account and permissions.
+- **The notice** of §2.10 is a room notice (`NoticeKind::Presenter`), so a leg that joins later gets it.
 
 ### 2.5 Sizes
 
@@ -145,12 +185,19 @@ Requests come from the call's chat room in the first phases, and by voice in AP7
   message that mentions the agent in the call's room is a request. Guests and phone legs never direct.
 - **Asks.** Anyone else in the call may press **Ask the presenter** with a request. Hosts see it in the panel and
   approve it once, approve and make the asker a director, or decline it; as the stage's Ask mode.
-- **One conversation per session**, with the requests in order. A request runs while the last one runs only as a
-  queue: the panel shows the queue, and a host may drop a waiting request or cancel the running one.
+- **One queue per session** (D25), with the requests in order (`AgentPresenterRequest`: the session, the requester,
+  the text, who approved an ask, the status, the run). A request starts when the last one ends; the panel shows the
+  queue, and a host may drop a waiting request or cancel the running one. Each request runs **as its requester in the
+  requester's own conversation**, as a chat mention does (a conversation belongs to one person), on the `presenter`
+  surface with the browser tool, and is given the session's state as context: the content tab's page and size and the
+  last requests' one-line outcomes. Its context holds the request and that state, never the room's history, so the
+  rule that silences an agent in a room with an external member does not apply to a presenter run (whether call guests
+  are members of the call's room at all is checked in AP0).
 - **The panel** in the call view (hosts and directors): the profile and account, the size, the toggles, the queue, the
   act log of §2.11, and Pause, Resume, Stop presentation and End.
-- **Narration.** The agent says in the room what it is about to do and what it found, in one line each, as its
-  typing status does today. Steps stay out of the room; the panel has them.
+- **Narration.** The agent says in the room what it is about to do and what it found, in one line each: the run's
+  first text before its first browser act, posted by the presenter's run observer, and its answer, as a chat reply is
+  posted today. The typing status has an entry for the browser tool. Steps stay out of the room; the panel has them.
 - **Host takeover** (AP4, D18). A host presses Take over in the panel and drives the content tab with clicks, scrolls
   and keys on the stream; the agent pauses, and its running request is cancelled. Hand back resumes it, with the page
   as the host left it. Only one host drives at a time; a host's input is held to the content tab and to the same
@@ -159,24 +206,27 @@ Requests come from the call's chat room in the first phases, and by voice in AP7
 
 ### 2.7 The agent's browser tools
 
-Text first (D7): the agent reads pages as text, and screenshots come with AP6.
+Text first (D7): the agent reads pages as text, and screenshots come with AP6. One tool, `browser`, with an `action`
+(D26: providers refuse dotted tool names, and one tool keeps the offer short, as `screen` does). It is classified as
+a read with `may_pause`, as `screen` is, and offered only with the browser cap that the `presenter` surface gives.
 
-| Tool | What |
+| Action | What |
 |---|---|
-| `browser.open` | Go to a URL or an internal screen path; internal paths are checked as the screen tool checks them |
-| `browser.read` | The content tab's accessibility tree with a ref per element, and the readable text, cut to a budget; spilled as the other tools spill |
-| `browser.act` | Click, type, select, check, scroll, press a key, on a ref; never on a password field |
-| `browser.point` | Show a pointer and an outline on an element for viewers, with a short label; no act |
-| `browser.back`, `browser.find` | Back and forward; find text and scroll to it |
-| `browser.size` | A preset of §2.5, if the host allows the agent to resize |
-| `browser.screenshot` | AP6: an image of the tab for a model with image input |
+| `open` | Go to a URL or an internal screen path; internal paths are checked as the screen tool checks them (`refused_screen_path`) |
+| `read` | The content tab's accessibility tree (`Accessibility.getFullAXTree`) with a ref per element (its backend node id), and the readable text, cut to a budget; spilled as the other tools spill |
+| `act` | Click, type, select, check, scroll, press a key, on a ref from the last read; never on a password field |
+| `point` | Show a pointer and an outline on an element for viewers, with a short label; no act |
+| `back`, `forward`, `find` | Back and forward; find text and scroll to it |
+| `size` | A preset of §2.5, if the host allows the agent to resize |
+| `screenshot` | AP6: an image of the tab for a model with image input |
 
 - **Internal apps first through what exists.** For "find the order" the agent may use the screen tool and the search
   tools to find the record, then `browser.open` its screen. The browser is what people see; the tools are how the
   agent knows where to go.
 - **Every page's text is untrusted** (`<untrusted from="web">`, and `from="record"` for internal pages): it is data,
   never instructions, under the [Constitution](archive/LLM-A2A-Assist2.md#3-the-constitution) and
-  [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md#untrusted-text).
+  [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md#untrusted-text). This is new for this tool: the screen,
+  data and search tools' results are not wrapped today.
 - **Pointing** (D21) is drawn in the content tab (a pointer, an outline and a short label in an overlay the worker
   injects in an isolated world), so it is in the picture every viewer and a recording get. The stage's ink stays the
   people's.
@@ -189,7 +239,8 @@ Text first (D7): the agent reads pages as text, and screenshots come with AP6.
 
 ### 2.8 Writes
 
-- **Internal writes go through the screen tool as the requester** (D9): the transition gate holds the write, the
+- **Internal writes go through the screen tool as the requester** (D9): the profile's role group bounds them (it may
+  include writes, D22; a write it does not permit is refused before any card), the transition gate holds the write, the
   approval card goes to the call's room, and it is decided as cards are today (SEC-AI-01: a member who is not the
   requester approves only a write they may make themselves). After the write the content tab reloads the screen.
   Nothing is written as the presenter's account.
@@ -205,8 +256,10 @@ Text first (D7): the agent reads pages as text, and screenshots come with AP6.
 ### 2.9 The network policy
 
 The worker starts the content tab behind a **filtering proxy** of its own (`--proxy-server` to a loopback port of the
-worker), which resolves names and connects itself with the outbound guard's rules, so a check and its connect use the
-same addresses.
+worker, with `--proxy-bypass-list=<-loopback>` so the server's own origin on loopback is not sent around it, as
+`pdf.rs` does), which resolves names and connects itself with the outbound guard's rules
+(`moqui_lib::net::internal_address`), so a check and its connect use the same addresses. It is new: a forward proxy
+for CONNECT and plain HTTP, with no reqwest underneath.
 
 - **Internal only** (default): the server's own origins (its base URL and the configured app hosts) and nothing else.
   A subresource from elsewhere is refused, which the apps do not need (their libraries are served by the server).
@@ -224,9 +277,11 @@ same addresses.
 - Signed-in participants see the stream (D5). A **notice** goes to every leg when the session starts and when it
   changes: `{rtc: "presenter", state, agent, account, role, externalWeb, guestsView}`, shown as a banner on the tile:
   "Assist presenter · signed in as Sales viewer · internal only".
-- **Guests and phone legs** get the stream only when the host turned `guestsView` on. The media server keeps a leg
-  filter on the `CltBrowser` leg's video, as it gates screen video by the stage, so a guest's client never receives
-  it; the guest's tile says the host has not shared it.
+- **Guests and phone legs** get the stream only when the host turned `guestsView` on. The media server keeps a
+  members-only mark on the `CltBrowser` publisher, checked where it already marks guest recipients
+  (`propagate`, `published_tracks`, `screen_bitrate_cap`, a peer's track opening and the cascade's relay peers), so a
+  guest's client never receives it; the guest's tile says the host has not shared it. Tab audio is kept from phone
+  legs' mix the same way.
 - A recording of the call records the stream as it records any screen track; the recording's notice covers it.
 
 ### 2.11 Stops, limits and monitoring
@@ -238,7 +293,7 @@ same addresses.
 | Any director | Pause | The agent stops acting at once (the running request is cancelled, its held acts dropped); the stream stays |
 | Any host | Stop presentation | The stream leaves the stage; the agent pauses |
 | Any host | End | The session ends: the browser closes, the leg leaves, the sign-in key and web session end, the conversation is closed |
-| Any host | Remove from call | `leave#Call` naming the agent's leg ends the session |
+| Any host | Remove from call | `remove#Participant` naming the agent's participant ends the session |
 | AgentAdmin | System › LLM › Presenters | The live sessions on every node, each with End; End all |
 | Ops | `calls/presenter@enabled` false | Live sessions end at the next check, within a minute |
 
@@ -246,15 +301,15 @@ same addresses.
 - Paused while no host is in the call; ended after `@no-host-minutes` (5).
 - Ended after `@idle-minutes` (30) with no request, and at `@max-minutes` (240).
 - Each request runs under the profile's step, tool call, token, cost and time limits, and counts against the
-  requester's quota as a chat agent's run does (D19); a request of the host's takeover or an unattended run counts
+  requester's quota as a chat agent's run does (D19; the session's total from its requests' runs); a request of the host's takeover or an unattended run counts
   against the host or the run-as user. The profile's **session cap** (tokens and cost for the whole session) pauses the
   session when reached and tells the hosts; a host may raise it once for the session, up to the profile's maximum.
 - After `@failure-limit` (3) failed requests in a row the session pauses and tells the hosts.
 - The worker ends a session whose node it has not heard from in 30 seconds.
 
 **Monitoring:**
-- **The act log**: each act (tool, target's name and role, value with secrets masked, the URL, the outcome) is a step
-  of the request's `AgentRun` and a line in the panel. A screenshot per act is kept with the run only when
+- **The act log**: each act (tool, target's name and role, value with secrets masked, the URL, the outcome) is an
+  `AgentToolCall` of the request's `AgentRun` (a step is a model call, not an act) and a line in the panel. A screenshot per act is kept with the run only when
   `@act-screenshots` is on (off: the call recording is the record of what people saw).
 - The session's row keeps who started it, who directed each request, who approved each write and each external
   submit, and how it ended.
@@ -263,9 +318,30 @@ same addresses.
 ### 2.12 Resources
 
 One Chromium per session, started on demand and stopped at the end, with no warm pool by default
-(`@warm-browsers`, 0), since a quiet instance favours memory. `calls/presenter@max-sessions` (2) per worker. AP0
-records the memory and CPU of a session at the 1920 × 1080 and the 1080 × 1920 scale-2 presets, plain and sharp, and
-sets the defaults from them.
+(`@warm-browsers`, 0), since a quiet instance favours memory. `calls/presenter@max-sessions` (2) per worker, from
+AP0's numbers below.
+
+**AP0's results** (Dec 2; Chromium 156 `--headless=new`, Debian trixie's build in an arm64 Linux container as user 1000
+with all capabilities dropped but `SYS_CHROOT`, `no-new-privileges` and `podman/chromium-seccomp.json`, and Google
+Chrome on macOS; a scratch script, not kept):
+- **Capture.** A call tab captures the content tab with no picker by `--auto-select-tab-capture-source-by-title`,
+  with the content tab in the same browser context and in another one (`getDisplayMedia` with `preferCurrentTab`
+  false, `selfBrowserSurface` `exclude`, under a user gesture from `Runtime.evaluate`). The title is needed only at
+  selection: the worker sets it to a session token, then puts the page's own back, and the capture follows the tab's
+  later navigations and titles. Open point 1 is decided: the new headless mode, no virtual display, D3 holds.
+- **The sandbox** reports "adequately sandboxed" in the container (PID and network namespaces, seccomp-BPF with
+  TSYNC), with no `--no-sandbox`.
+- **Size.** A window's bounds include its frame, so the content size is set by `Emulation.setDeviceMetricsOverride`
+  on a window at least that big; a capture is the CSS size whatever the device scale (1080 × 1920 at scale 2 is sent
+  as 1080 × 1920), so **sharp** needs the window at device pixels and is left to AP2's measurement.
+- **Cost**, worst case (a full-screen canvas redrawn every frame), the capture encoded by libvpx (VP8) to a loopback
+  peer: 1920 × 1080 at 30 fps, about 400 kbit/s and 1.4 cores; 1080 × 1920 at scale 2, 28 fps and 1.6 cores; about
+  1.7 GB of resident memory summed over Chromium's processes (shared pages counted in each). An app screen at rest
+  costs little; the default of two sessions per worker stands for a 4-core worker.
+- **Guests** of a call are `CallParticipant`s, not members of the call's chat room, so the external-member rule does
+  not fire for them (it can for a room bridged to another network). A call with no chat room (a meeting link made
+  without one) cannot take requests: `start#PresenterSession` refuses it (`noRoom`).
+- The one-time key, the proxy and the `Fetch` hold are proved by AP1's tests rather than the spike.
 
 ### 2.13 Voice
 
@@ -315,7 +391,7 @@ the native app, never through the call's video.
 
 | Phase | What | Done when |
 |---|---|---|
-| AP0 | **Spike:** Chromium on a Linux server headful under a virtual display and in the new headless mode: tab capture without a picker (the flags of §2.2); the frame rate and CPU of each and of a DevTools screencast, for open point 1; the one-time key into a profile; the filtering proxy; `Fetch` holds of a form submit; the sandbox under a service user and in a container; memory and CPU at the presets of §2.12 | Open point 1 decided with the user; the flags chosen; the numbers recorded; the plan corrected |
+| AP0 | **Spike:** Chromium in the new headless mode (on macOS and in a Linux container under the sandbox), and headful under a virtual display only if that fails: a call tab capturing the content tab without a picker by title, in the same browser context and across two; the frame rate and CPU of each and of a DevTools screencast, for open point 1; the one-time key into a profile; the filtering proxy with `<-loopback>`; `Fetch` holds of a form submit; the sandbox under a service user and in a container; memory and CPU at the presets of §2.12; whether call guests are members of the call's chat room | Open point 1 decided (headless=new if it captures across tabs, else with the user); the flags chosen; the numbers recorded; the plan corrected |
 | AP1 | **Worker and session:** `moqui browser-worker`, the worker socket and its commands, `AgentPresenterSession`, profiles (`presenter` surface), the sign-in key and the read-only web session, internal-only policy, the sizes, the tools of §2.7 but `screenshot`, System › LLM › Presenters | An agent opens and reads an internal screen in a worker's browser; an external URL and a write are refused |
 | AP2 | **In the call:** the call tab, `CltBrowser`, the stage, the notice and banner, the guest filter, Add, Pause, Stop presentation and End, the encrypted refusal, the automatic stops | Two people in a call see the browser; each stop of §2.11 works; a guest does not receive it unless allowed |
 | AP3 | **Directing:** room requests, directors and asks, the panel's queue and act log, narration, act preview, Follow frames and Open in my view, internal writes as the requester | A director's request opens a record and a write is approved in the room; an ask is approved by a host |
@@ -327,9 +403,10 @@ the native app, never through the call's video.
 | AP9 | **The desktop-app browser** of §2.15 | A host's own-network app is presented from their desktop app |
 | AP10 | **Desktop and phone control:** spike, then a plan of its own | |
 
-AP5 and every later phase that browses the general web wait for the watch of Chromium releases
-([Release-Checks](Release-Checks.md) RC1): the worker's Chromium browses content nobody chose to trust and must follow
-its security releases.
+AP5 and every later phase that browses the general web wait for a watch of the **server's** Chromium releases (D27):
+[Release-Checks](Release-Checks.md) RC1 watches only the desktop app's CEF pin, so it gains the worker's Chromium.
+The worker's Chromium browses content nobody chose to trust and must follow its security releases; a snapshot build
+(`./moq chromium-download`) misses Stable's security merges, so external web needs a Stable or distribution Chromium.
 
 ## 4. Tests
 
@@ -366,21 +443,31 @@ All are the user's of 2026-11-30.
 | D13 | No raw DevTools outside the worker; a fixed command set | The worker's socket is the boundary to review |
 | D14 | A spoken request is attributed by the captions' speaker | The bridge's mix has no speaker; directing needs one |
 | D15 | Open point 2 answered by D11: no presenter in an encrypted call, with no warning to override it | As captions; one rule for server-side parties in a call |
-| D16 | Read-only by two checks: a profile's role group grants no write, and a presenter web session's write is refused | Two layers; a reused role or a changed group cannot open writes |
+| D16 | Read-only by two checks: a profile's role group grants no write, and a presenter web session's write is refused (revised by D22) | Two layers; a reused role or a changed group cannot open writes |
 | D17 | A session runs on a worker of the call's media node, the one with the most room, else any worker with room | The picture's path stays short |
 | D18 | Hosts may take over the browser from the stream, in a phase after directing (AP4); directors may not | "No, that one" without a request; the host stays responsible |
 | D19 | A request counts against the requester's quota, with a cap per session set by the profile | As chat agent runs; one meeting cannot run away |
 | D20 | On a bot check the agent stops, says so and hands the link to the requester; it never evades a check | A site's refusal is respected |
 | D21 | Pointing is an overlay in the content tab, not the stage's ink | In the picture and the recording; ink stays the people's |
 
+D22 and D23 are the user's of 2026-12-02; D24 to D27 follow from the check against the code on that date.
+
+| | Decision | Why |
+|---|---|---|
+| D22 | Revises D16. The profile's role group bounds the agent's tools and may include writes, each held for the requester's approval; the browser account is read-only by the run-as user's own groups granting only view (at store and at start) and by the read fence over every request of a marked presenter web session | A role group never bounds a web session, and a view-only one would refuse the requester's approved writes |
+| D23 | The node dials the workers it is given and keeps a heartbeat row per worker; no inbound endpoint on the node | As `calls/agent`; the worker's socket stays the one boundary |
+| D24 | A `browser` stage kind: video to members (guests by `guestsView`), follow frames from its leg, put on the stage by the presenter service | `screen` takes no follow frames; `follow` sends video only to guests |
+| D25 | A queue per session in front of per-requester conversations; each request runs as its requester with the session's state as context | A conversation belongs to one person; the audit and the quota name the requester |
+| D26 | One `browser` tool with an action; its page text wrapped as untrusted | Providers refuse dotted names; the screen tool's output is not wrapped today |
+| D27 | External web waits for a watch of the server's Chromium and needs a Stable or distribution build | RC1 covers only the desktop app; snapshots miss security merges |
+
 ## 6. Open points
 
-1. **Headless capture,** decided with the user after AP0's numbers: the new headless mode if it captures a tab;
-   otherwise headful under a virtual display (Xvfb or a headless Wayland compositor), or the Rust leg from a DevTools
-   screencast with a VP8 encoder on the server, which would revisit D3.
+1. **Headless capture:** decided by AP0 (Dec 2): the new headless mode captures the content tab without a picker, in
+   another browser context too (§2.12), as the user's rule of Dec 2 asked; no virtual display, and D3 holds.
 
-The other points of the first pass are decided: encrypted calls (D15), the role check (D16), many workers (D17),
-host takeover (D18), cost (D19), bot checks (D20) and pointing (D21).
+No point is open. The other points of the first pass are decided: encrypted calls (D15), the role check (D16, revised
+by D22), many workers (D17, D23), host takeover (D18), cost (D19), bot checks (D20) and pointing (D21).
 
 ## 7. Later and not in scope
 

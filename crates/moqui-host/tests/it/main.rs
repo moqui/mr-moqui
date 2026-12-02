@@ -115,6 +115,7 @@ mod notws;
 mod opensearch_start;
 mod pdf;
 mod pg_external;
+mod presenter_worker;
 mod query_rest;
 mod qvt_report;
 mod report_alerts;

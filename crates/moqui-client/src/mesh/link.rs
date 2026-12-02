@@ -33,8 +33,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use moqui_mesh::meshcore::{hex, unhex, SecretKey};
-use moqui_mesh::MeshNetwork;
+use moqui_mesh::{hex, unhex, MeshError, PrivateKey};
 use serde_json::{json, Value};
 
 use super::radio::RadioLink;
@@ -227,10 +226,14 @@ pub fn restore_key(client: &Client, account: &str, radio_name: &str) -> Result<(
         .keys()
         .get(&radio_key_entry(account))
         .ok_or("No radio key is kept on this device")?;
-    let bytes: [u8; 64] = unhex(&kept)
-        .and_then(|bytes| bytes.try_into().ok())
+    // the radio's network refuses a key that is not one of its own
+    let bytes = unhex(&kept)
+        .filter(|bytes| !bytes.is_empty())
         .ok_or("The kept radio key is not a key")?;
     link.core
-        .import_private_key(SecretKey::new(bytes))
-        .map_err(|err| err.to_string())
+        .import_private_key(PrivateKey::from_slice(&bytes))
+        .map_err(|err| match err {
+            MeshError::InvalidKey => "The kept radio key is not a key of this radio's network".to_string(),
+            err => err.to_string(),
+        })
 }

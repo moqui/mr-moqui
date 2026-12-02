@@ -32,7 +32,7 @@ mod event;
 mod frame;
 mod session;
 
-pub use client::{hashtag_secret, mesh_contact, mesh_event, MeshCore, PrefixMatch};
+pub use client::{hashtag_secret, mesh_contact, mesh_event, MeshCore, PrefixMatch, TRAITS};
 pub use command::{Command, DataRoute, RawCommand, StatsKind};
 pub use connection::{ConnectOptions, Connection, LinkEvent, Status};
 pub use event::{

@@ -97,19 +97,22 @@ pub enum Surface {
     Mcp,
     Job,
     Tui,
+    /// A call's presenter (plans/Assist-Presenter.md §2.6): a room request run as chat is, with the browser tool.
+    Presenter,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 6] = [
+    pub const ALL: [Surface; 7] = [
         Surface::Drawer,
         Surface::Chat,
         Surface::A2a,
         Surface::Mcp,
         Surface::Job,
         Surface::Tui,
+        Surface::Presenter,
     ];
 
-    /// The `enumCode`: drawer, chat, a2a, mcp, job, tui.
+    /// The `enumCode`: drawer, chat, a2a, mcp, job, tui, presenter.
     pub fn as_str(self) -> &'static str {
         match self {
             Surface::Drawer => "drawer",
@@ -118,6 +121,7 @@ impl Surface {
             Surface::Mcp => "mcp",
             Surface::Job => "job",
             Surface::Tui => "tui",
+            Surface::Presenter => "presenter",
         }
     }
 
@@ -129,6 +133,7 @@ impl Surface {
             Surface::Mcp => "AgsfMcp",
             Surface::Job => "AgsfJob",
             Surface::Tui => "AgsfTui",
+            Surface::Presenter => "AgsfPresenter",
         }
     }
 
@@ -169,6 +174,7 @@ pub struct PromptTexts {
     pub drawer: String,
     pub headless: String,
     pub chat: String,
+    pub presenter: String,
     pub job: String,
     pub small: String,
     pub language: String,
@@ -215,6 +221,7 @@ impl PromptTexts {
             drawer: read("drawer.md"),
             headless: read("headless.md"),
             chat: read("chat.md"),
+            presenter: read("presenter.md"),
             job: read("job.md"),
             small: read("small.md"),
             language: read("language.md"),
@@ -231,12 +238,13 @@ impl PromptTexts {
     }
 
     /// The surface addenda of `surface`, in order: headless surfaces get the headless addendum, chat and jobs theirs
-    /// after it.
+    /// after it, and a presenter the chat's and its own.
     pub fn addenda(&self, surface: Surface) -> Vec<&str> {
         match surface {
             Surface::Drawer | Surface::Tui => vec![&self.drawer],
             Surface::A2a | Surface::Mcp => vec![&self.headless],
             Surface::Chat => vec![&self.headless, &self.chat],
+            Surface::Presenter => vec![&self.headless, &self.chat, &self.presenter],
             Surface::Job => vec![&self.headless, &self.job],
         }
     }

@@ -17,12 +17,13 @@
 //!
 //! - **The key.** A radio's identity is its private key: a dead radio otherwise means new addresses everywhere (each
 //!   person's radio knows the server's radio by its key). An administrator asks for it (`MeshRadioServices
-//!   keep#RadioKey`: offered, never done by itself); the node holding the radio reads it (MeshCore's key export, in the
-//!   default builds; another build answers "disabled", said as such), seals it under the keyring's `mesh-radio-key`
+//!   keep#RadioKey`: offered, never done by itself); the node holding the radio reads it (its network's key export,
+//!   [`moqui_mesh::NetworkTraits::custody`]: MeshCore's default builds; another build answers "disabled", said as
+//!   such), seals it under the keyring's `mesh-radio-key`
 //!   purpose bound to the radio's id ([`seal`]) and keeps it on the radio's row (`keySealed`, with the public key it
 //!   belongs to). `give#RadioKey` gives it to the radio attached now (a replacement, through key import), whose identity
 //!   is then the old one, so every registered address and every person's radio still knows it. The key is never
-//!   logged, shown or answered: only [`SecretKey`] holds it, whose `Debug` does not print it, and the outcomes name
+//!   logged, shown or answered: only [`PrivateKey`] holds it, whose `Debug` does not print it, and the outcomes name
 //!   none of it. With no keyring (a server with no seal) nothing is kept.
 //! - **Only over a link that cannot be read.** The key crosses the link to the radio in the clear: a request is done
 //!   only for a radio on serial (USB) or on TCP at a loopback address literal ([`link_safe`]), never on another host,
@@ -40,8 +41,7 @@
 use moqui_core::entity::EntityFacade;
 use moqui_core::seal::keyring::{open_value, seal_value, MESH_RADIO_KEY};
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_mesh::meshcore::SecretKey;
-use moqui_mesh::{MeshError, MeshNetwork};
+use moqui_mesh::{MeshError, PrivateKey};
 use serde_json::Value as Json;
 
 use super::now_millis;
@@ -79,7 +79,7 @@ pub fn link_safe(reach: Option<&Reach>) -> bool {
 /// # Errors
 ///
 /// The keyring's refusal (sealed, no active version).
-pub fn seal(radio_id: &str, key: &SecretKey) -> Result<Option<String>, String> {
+pub fn seal(radio_id: &str, key: &PrivateKey) -> Result<Option<String>, String> {
     seal_value(MESH_RADIO_KEY, LABEL, &[BOUND, radio_id.as_bytes()], key.expose()).map_err(|error| error.to_string())
 }
 
@@ -89,14 +89,18 @@ pub fn seal(radio_id: &str, key: &SecretKey) -> Result<Option<String>, String> {
 ///
 /// The keyring's refusal, a version it no longer holds, or a value that does not open as this radio's (changed, or
 /// copied from another row).
-pub fn open(radio_id: &str, sealed: &str) -> Result<Option<(SecretKey, bool)>, String> {
+pub fn open(radio_id: &str, sealed: &str) -> Result<Option<(PrivateKey, bool)>, String> {
     let Some((bytes, active)) =
         open_value(MESH_RADIO_KEY, LABEL, &[BOUND, radio_id.as_bytes()], sealed).map_err(|error| error.to_string())?
     else {
         return Ok(None);
     };
-    // straight from the opened (zeroed on drop) bytes into the key's own block
-    let key = SecretKey::from_slice(&bytes).ok_or_else(|| "the kept key is not a radio's private key".to_string())?;
+    // straight from the opened (zeroed on drop) bytes into the key's own block, refused by the radio when it is not
+    // its network's
+    if bytes.is_empty() {
+        return Err("the kept key is not a radio's private key".to_string());
+    }
+    let key = PrivateKey::from_slice(&bytes);
     Ok(Some((key, active)))
 }
 
@@ -247,6 +251,9 @@ fn give(session: &Session, row: &moqui_core::entity::EntityValue) -> Vec<(String
     };
     match radio.core.import_private_key(key) {
         Ok(()) => {}
+        Err(MeshError::InvalidKey) => {
+            return result("Not given: the kept key is not a key of this radio's network; nothing was sent to it")
+        }
         Err(MeshError::Unsupported) => {
             return result("Not given: this radio's firmware does not take a key (only its default builds do)")
         }
@@ -323,14 +330,16 @@ fn degrees_e6(row: &moqui_core::entity::EntityValue, name: &str) -> Option<i32> 
 /// The position the row asks the radio's advert to carry, set on the radio when it says another (none: 0, 0).
 fn set_position(session: &mut Session, row: &moqui_core::entity::EntityValue) {
     let wanted = degrees_e6(row, "advertLatitude").zip(degrees_e6(row, "advertLongitude"));
-    let Some(info) = session.radio.core.self_info() else {
+    if !session.radio.traits().positions {
+        return;
+    }
+    let Some(has) = session.radio.core.advert_position() else {
         return;
     };
-    let has = (info.lat_e6 != 0 || info.lon_e6 != 0).then_some((info.lat_e6, info.lon_e6));
     if has == wanted {
         return;
     }
-    let link = session.radio.core.connection().status().connects;
+    let link = session.radio.core.link_status().connects;
     if session
         .care
         .position_tried

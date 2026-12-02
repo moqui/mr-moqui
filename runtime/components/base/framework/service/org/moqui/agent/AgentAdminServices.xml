@@ -214,7 +214,9 @@ along with this software (see the LICENSE.md file). If not, see
             user), so naming one needs ADMIN_LOGIN_AS and an account holding nothing the caller lacks; a change of
             either is logged to moqui.monitor.audit. A new agent's id is a letter, then letters, digits, _ and -.
             lastUpdatedStamp is the one the editor read: a row changed since is not overwritten. Nothing is stored when
-            any check fails. An agent is disabled, not deleted.</description>
+            any check fails. An agent is disabled, not deleted. A presenter profile (surfaces has presenter;
+            plans/Assist-Presenter.md §2.1) needs a chat user and a run-as user with no password whose own groups only
+            view (D22).</description>
         <in-parameters>
             <parameter name="agentId" required="true"/>
             <parameter name="agentName"/>
@@ -243,6 +245,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="exposeMcp"/>
             <parameter name="a2aSkillsJson" allow-html="any"/>
             <parameter name="disabled"/>
+            <parameter name="usePermissionId"><description>A presenter profile: who may pick it besides AgentUse</description></parameter>
+            <parameter name="sessionMaxTokens"/>
+            <parameter name="sessionMaxCost"/>
+            <parameter name="sessionCapMaxTokens"/>
+            <parameter name="sessionCapMaxCost"/>
             <parameter name="lastUpdatedStamp"><description>The stamp the editor read; empty for a new agent</description></parameter>
         </in-parameters>
         <out-parameters>

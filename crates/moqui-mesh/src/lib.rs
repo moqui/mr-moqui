@@ -16,20 +16,26 @@
 //! to a radio (serial, TCP) and a fake radio for tests. No framework dependency: the server's adapter, the desktop
 //! app and the Android app (through moqui-client) all use it.
 //!
-//! - [`MeshNetwork`]: what any network offers (src/network.rs).
+//! - [`MeshNetwork`]: what any network offers, and [`NetworkTraits`], how networks differ (src/network.rs).
+//!   [`ConnectOptions`] are a connection's, whatever its network.
 //! - [`airtime`]: a LoRa packet's time on air and a MeshCore text packet's size, for the airtime budget.
 //! - [`meshcore`]: MeshCore's companion protocol, the first network.
 //! - [`link`]: serial (feature `serial`) and TCP (feature `tcp`) links.
 //! - `fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them.
+//! - `helper::proto` (feature `helper-proto`): the JSON lines to a helper process that drives a radio (§4.9).
 
 pub mod airtime;
 #[cfg(feature = "fake")]
 pub mod fake;
+#[cfg(feature = "helper-proto")]
+pub mod helper;
 pub mod link;
 pub mod meshcore;
 mod network;
 
+pub use meshcore::ConnectOptions;
 pub use network::{
-    AuthorPrefix, DirectSend, Identity, MeshContact, MeshError, MeshEvent, MeshNetwork, NodeKey, NodeKind,
-    RadioSettings, RadioState,
+    hex, unhex, AckModel, AirtimeSource, AuthorPrefix, ChannelRef, DirectSend, Identity, LinkStatus, MeshContact,
+    MeshError, MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeAddress, NodeKey, NodeKind, PrivateKey,
+    RadioSettings, RadioState, SenderMatch,
 };

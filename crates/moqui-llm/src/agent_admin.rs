@@ -64,6 +64,11 @@ pub(crate) const FIELDS: &[&str] = &[
     "exposeMcp",
     "a2aSkillsJson",
     "disabled",
+    "usePermissionId",
+    "sessionMaxTokens",
+    "sessionMaxCost",
+    "sessionCapMaxTokens",
+    "sessionCapMaxCost",
 ];
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
@@ -180,7 +185,7 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             let mut names = Vec::new();
             for name in list_of(text) {
                 let surface = Surface::parse(name)
-                    .ok_or_else(|| format!("{name} is not a surface: drawer, chat, a2a, mcp, job or tui"))?;
+                    .ok_or_else(|| format!("{name} is not a surface: drawer, chat, a2a, mcp, job, tui or presenter"))?;
                 if !names.contains(&surface.as_str()) {
                     names.push(surface.as_str());
                 }
@@ -232,11 +237,13 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             names.join(",")
         }
-        "maxSteps" | "maxToolCalls" | "maxTokens" | "maxRunSeconds" => positive(text)?,
-        "maxCost" => {
-            let cost: f64 = text.parse().map_err(|_| format!("maxCost is an amount, not {text}"))?;
+        "maxSteps" | "maxToolCalls" | "maxTokens" | "maxRunSeconds" | "sessionMaxTokens" | "sessionCapMaxTokens" => {
+            positive(text)?
+        }
+        "maxCost" | "sessionMaxCost" | "sessionCapMaxCost" => {
+            let cost: f64 = text.parse().map_err(|_| format!("{field} is an amount, not {text}"))?;
             if !cost.is_finite() || cost <= 0.0 {
-                return Err(format!("maxCost is an amount above 0, not {text}"));
+                return Err(format!("{field} is an amount above 0, not {text}"));
             }
             text.to_string()
         }
@@ -397,6 +404,31 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         }
         if let Some(reason) = moqui_core::user::held_beyond(&user)? {
             problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
+        }
+    }
+    // a presenter profile (plans/Assist-Presenter.md §2.1, D22): a chat user to join the call as, and a run-as user
+    // that is a service user whose own groups only view, since the browser is signed in as it
+    let presenter = text_of(&row, "surfaces").is_some_and(|names| list_of(&names).contains(&"presenter"));
+    if presenter {
+        match text_of(&row, "runAsUserId") {
+            None => problems.push("a presenter needs runAsUserId, the account its browser signs in as".to_string()),
+            Some(user) => {
+                if let Some(problem) = moqui_core::user::view_only_problem(&user)? {
+                    problems.push(format!("runAsUserId: {problem}"));
+                }
+            }
+        }
+        if text_of(&row, "chatUserId").is_none() {
+            problems.push("a presenter needs chatUserId, the member it joins the call as".to_string());
+        }
+        if let Some(permission) = text_of(&row, "usePermissionId") {
+            let found = facade
+                .find("moqui.security.UserPermission")?
+                .eq("userPermissionId", Value::string(&permission))
+                .count()?;
+            if found == 0 {
+                problems.push(format!("usePermissionId: there is no permission {permission}"));
+            }
         }
     }
     for worker in text_of(&row, "allowedWorkers").as_deref().map(list_of).unwrap_or_default() {

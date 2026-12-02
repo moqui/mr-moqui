@@ -144,7 +144,8 @@ A person without a registered address reaches only what an external user may: th
   whose acknowledgement the radio still awaits when a round ends is not sent again until the radio stops waiting.
 - **A direct send** waits for the radio's acknowledgement up to its suggested timeout (2 to 15 s): acknowledged is accepted. No
   acknowledgement is tried again: the first attempt by the route the radio knows, the next ones by flood (the route
-  reset). At most 8 direct sends wait for an acknowledgement at once, the size of the radio's own table (CM0). A
+  reset). At most 8 direct sends wait for an acknowledgement at once, the size of the radio's own table
+  (CM0; the network's window in its traits), one more answering Wait. A
   message in parts sends, on a retry, the parts not yet acknowledged.
 - **A channel send** is accepted when the radio takes it; a channel has no acknowledgement.
 - **Not connected** (no radio on this node, and no other node holds it) is tried again with the bridge marked not
@@ -392,8 +393,11 @@ in forms a person does not type.
 ## Code and tests
 
 - moqui-channels `src/mesh` (feature `mesh`, on in moqui-host's `channels`): `mod.rs` (the adapter, capabilities, the
-  schedule, `deliver`), `coordinator.rs` (the node's leases and workers), `radio.rs` (the connection, its pump and the
-  acknowledgement book, the session's events, the row and the heard list), `inbound.rs` (a direct message and a
+  schedule, `deliver`), `drivers/` (CM13: the adapter works through moqui-mesh's `MeshNetwork` and its
+  `NetworkTraits`; a driver per network gives the adapter's name, bridge type and address network and opens a radio,
+  and holds what is its network's own: `drivers/meshcore.rs`, the channel slots and their secrets, the airtime estimate
+  and the radio's own count, the advert position and a node's heard one; the networks to come register there),
+  `coordinator.rs` (the node's leases and workers), `radio.rs` (the connection, its pump and the acknowledgement book, the session's events, the row and the heard list), `inbound.rs` (a direct message and a
   channel message), `line.rs` (the line), `fit.rs` (parts and stubs), `policy.rs` (a mapping's filter, priority and
   digest, and what a short budget does), `budget.rs` (a radio's budget and meter), `custody.rs` (the key kept and
   given, the advert's position), `health.rs` (the health fields and the gauges), `positions.rs` (an address's advert
