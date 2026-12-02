@@ -285,6 +285,32 @@ and 26 are built; guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). After v0.1.0 ([§
   key (`appKey`) for a Smithy server: the user's decision, under PASS's device-key rule (mr-pass `plan/design-smithy.md`
   §5.5; question 18).
 
+## Agents: A2A, MCP, remote clients and the gateway
+
+From [LLM-A2A-Assist2](LLM-A2A-Assist2.md#a2a-server-mcp-server-remote-clients-and-the-gateway), moved Dec 2, 2026; each
+item was checked in the code on Nov 28. Guides [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md) and
+[Gateway](../docs/ai/Gateway.md). Built there: the A2A tasks screen, CORS for `/a2a`, a gateway client's key shown once,
+the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `LlmApiClient`.
+- **A2A server**: OIDC JWT authentication, and with it `openIdConnect` on the card (large: `a2a/mod.rs`,
+  `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
+- **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
+  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, resources and prompts, progress
+  notifications, SSE answers (medium each, `mcp/server.rs`); the legacy `initialize` protocol (2025-11-25 and earlier)
+  for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
+  a write approved (needs a design, `mcp/tools.rs`).
+- **Remote clients**: a long remote A2A task as a `RemoteTask` pause resumed by the remote's push, where a delegation
+  now waits within its timeout and then cancels (large: `tools/delegate.rs`, `a2a/client.rs`, a push receiver);
+  per-user OAuth sign-in for remote MCP servers, where an admin now sets each user's token as a row (large:
+  `mcp/client.rs`, `remote.rs`, a sign-in screen); form elicitations, a legacy server's in-stream requests, and remote
+  resources and prompts (medium to large, `mcp/client.rs`, `tools/mcp_client.rs`).
+- **Gateway**: protocol translation, Chat Completions to a Responses or Anthropic Messages model and back (large,
+  `gateway.rs`); cluster-wide requests per minute, now counted per node in memory (needs a design and a shared store,
+  `usage.rs`); the legacy `/completions`, files, batches, images, audio and stored-response APIs (medium each,
+  `gateway.rs`).
+- **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
+  server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
+  gateway limits need a shared store, and the first plan chose none.
+
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
 

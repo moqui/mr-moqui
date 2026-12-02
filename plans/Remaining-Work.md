@@ -16,13 +16,11 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 
 | Area | Open | Source |
 |---|---|---|
-| Drawer | The drawer's labels in the language packs; the smaller drawer extras (record chips, "Let Assist save it" and decisions from the terminal pane over `--server` built Dec 1, AS16 to AS18) | [Assist2 §1](LLM-A2A-Assist2.md#drawer) |
-| Canvas | The Wide, Page and phone modes; the worker renderer that `vue-sfc` needs before it is on for untrusted content | [Assist2 §1](LLM-A2A-Assist2.md#canvas) |
-| Agents and tools | Nothing left of the first release: retention built Dec 1 (AS13); `allow-remote` kept as a marker that nothing reads (AS21) | [Assist2 §1](LLM-A2A-Assist2.md#window-tools-and-models) |
-| Learning and chat | Lessons from fail-then-succeed and repeated Adjust; reactions as feedback; manager and worker agents | [Assist2 §1](LLM-A2A-Assist2.md#learning-and-chat-agents) |
-| Protocols | A2A: OIDC JWT, tenants. MCP: OAuth, subscriptions, resources and prompts, SSE, legacy clients, approvals without URL elicitation. Remote clients: push-resumed tasks, per-user OAuth, form elicitations. Gateway: protocol translation, cluster-wide limits | [Assist2 §1](LLM-A2A-Assist2.md#a2a-server) |
-| Constitution | The live-model evaluation (Testing-Needed) | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution) |
-| Apps | The skills that replace the Java prompt's Mantle rules, in mr-mantle and mr-marble | [Assist2 §1](LLM-A2A-Assist2.md#apps) |
+| Drawer | The labels in the language packs (AS22); Translate's language picker (AS23); the history's filters, rename, export and attach (AS24); the phone's View page pill (AS25) | [Assist2 §2](LLM-A2A-Assist2.md#2-phases) |
+| Canvas | The phone tabs, Page mode and the Wide border (AS26); `vue-sfc` refused for agents that read untrusted content, in place of the worker renderer (AS27) | [Assist2 §2](LLM-A2A-Assist2.md#2-phases) |
+| Learning and chat | Lessons from fail-then-succeed and a repeated Adjust (AS28); reactions as feedback (AS29); manager and worker agents (AS30) | [Assist2 §2](LLM-A2A-Assist2.md#2-phases) |
+| Constitution | The sales notes from the app's screens (AS31); a compact Constitution for small windows (AS32); the live-model evaluation (Testing-Needed) | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution) |
+| Protocols | After the first release: A2A, MCP, remote clients and the gateway | [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway) |
 
 ## Mail
 
