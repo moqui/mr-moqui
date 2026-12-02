@@ -202,6 +202,7 @@ fn an_apps_message_goes_by_its_mesh_radio_and_is_one_message_once_ip_returns() {
                 port: mine.port(),
                 poll: true,
                 poll_seconds: 2,
+                ..RadioSetting::default()
             }),
             ..Default::default()
         });

@@ -76,11 +76,17 @@ pub struct Account {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RadioSetting {
-    /// `serial` (a USB companion, by its device path) or `tcp` (a Wi-Fi companion on the local network).
+    /// `serial` (a USB companion, by its device path) or `tcp` (a Wi-Fi companion on the local network); on a phone
+    /// also `usb` (a USB companion through Android's USB host API) and `ble` (a Bluetooth companion), the host app's
+    /// own links (plans/Chat-Mesh.md §4.7, CM10).
     pub kind: String,
-    /// The serial device: `/dev/ttyACM0`, `COM5`.
+    /// The serial device (`/dev/ttyACM0`, `COM5`); for `usb` the device's vendor and product ids (`6790:29987`), for
+    /// `ble` the radio's Bluetooth address.
     #[serde(default)]
     pub path: String,
+    /// A USB or Bluetooth radio's name as the phone found it, for the dialog.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// The Wi-Fi companion's host and port (5000 by default).
     #[serde(default)]
     pub host: String,
@@ -93,6 +99,26 @@ pub struct RadioSetting {
     /// The timer's period, seconds.
     #[serde(default = "default_poll_seconds")]
     pub poll_seconds: u32,
+    /// On a phone: the radio is kept, and polled, while the app is in the background, by a foreground service with
+    /// its notification (off by default, plans/Chat-Mesh.md §4.7); off, it is read only while the app is in front,
+    /// and not polled.
+    #[serde(default)]
+    pub background: bool,
+}
+
+impl Default for RadioSetting {
+    fn default() -> Self {
+        RadioSetting {
+            kind: "tcp".to_string(),
+            path: String::new(),
+            name: String::new(),
+            host: String::new(),
+            port: default_radio_port(),
+            poll: true,
+            poll_seconds: default_poll_seconds(),
+            background: false,
+        }
+    }
 }
 
 fn default_poll_seconds() -> u32 {

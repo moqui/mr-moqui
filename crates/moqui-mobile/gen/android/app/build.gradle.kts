@@ -182,6 +182,9 @@ dependencies {
     // UnifiedPush on a phone without Google Play (plans/archive/Comms-Messaging.md §7.4): a distributor's endpoint per account,
     // its pushes opened with the account's own push keys in Rust (RustKeyManager.kt)
     implementation("org.unifiedpush.android:connector:3.3.5")
+    // the account's own mesh radio over USB (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10): USB serial drivers on
+    // Android's USB host API (CDC-ACM, CP210x, CH340 and others), MIT, from JitPack (below)
+    implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
     if (fcm) {
         implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
         implementation("com.google.firebase:firebase-messaging")
@@ -206,6 +209,13 @@ repositories {
         )
         content {
             includeGroup("org.rustls")
+        }
+    }
+    // usb-serial-for-android is published on JitPack only; this repository serves only its group
+    maven {
+        url = uri("https://jitpack.io")
+        content {
+            includeModule("com.github.mik3y", "usb-serial-for-android")
         }
     }
 }

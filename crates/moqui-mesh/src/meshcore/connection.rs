@@ -13,9 +13,9 @@
  */
 
 //! A companion radio on a link of its own threads (plans/Chat-Mesh.md §4.1, §4.12): a driver thread owns the
-//! [`Session`] and the link, a reader thread per link feeds it bytes, and callers on any thread send commands and
-//! read events, so a server thread, moqui-client's threads and a desktop app use it alike. A lost link is opened
-//! again with backoff; at each connect the driver asks the device query and app start, sets the radio's clock if
+//! [`Session`] and the link, a reader thread per link feeds it bytes (or, on Bluetooth, whole frames), and callers
+//! on any thread send commands and read events, so a server thread, moqui-client's threads and the apps use it
+//! alike. A lost link is opened again with backoff; at each connect the driver asks the device query and app start, sets the radio's clock if
 //! asked, and drains waiting messages if asked. A radio that stops answering (its keepalive, or a command and the
 //! probe after it) counts as lost. The driver also keeps the contact cache that resolves message prefixes current
 //! with the radio's new-contact and deleted-contact pushes.
@@ -566,6 +566,8 @@ struct Live {
     closer: Box<dyn FnMut() + Send>,
     id: u64,
     session: Session<Tag>,
+    /// Bytes in any pieces (serial, TCP), or one whole frame per read (Bluetooth).
+    framing: Framing,
     device_info: Option<DeviceInfo>,
     /// When the app start was answered.
     connected_at: Option<Instant>,
@@ -653,7 +655,12 @@ impl Driver {
     /// Serves one link until it ends; true with it when it had been up for [`STABLE_LINK`].
     fn serve(&mut self, link: Link) -> (End, bool) {
         self.link_id += 1;
-        let Link { reader, writer, closer } = link;
+        let Link {
+            reader,
+            writer,
+            closer,
+            framing,
+        } = link;
         let id = self.link_id;
         let tx = self.input_tx.clone();
         let spawned = thread::Builder::new()
@@ -667,7 +674,8 @@ impl Driver {
             writer,
             closer,
             id,
-            session: Session::with_timeout(Framing::Stream, self.options.command_timeout),
+            session: Session::with_timeout(framing, self.options.command_timeout),
+            framing,
             device_info: None,
             connected_at: None,
             syncing: false,
@@ -755,7 +763,10 @@ impl Driver {
                     let now = Instant::now();
                     live.last_activity = now;
                     self.update(|s| s.last_frame = Some(now));
-                    live.session.handle_bytes(&bytes, now);
+                    match live.framing {
+                        Framing::Stream => live.session.handle_bytes(&bytes, now),
+                        Framing::Datagram => live.session.handle_frame(&bytes, now),
+                    }
                 }
                 Ok(Input::ReadEnded { link, reason }) if link == live.id => return End::Lost(reason),
                 Ok(Input::ResumeSync) => {

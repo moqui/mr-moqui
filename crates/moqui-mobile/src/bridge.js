@@ -237,6 +237,10 @@
         kinds: () => ask("outbox_kinds"),
         retry: (id) => ask("outbox_retry", { id: String(id || "") }),
         discard: (id) => ask("outbox_discard", { id: String(id || "") }),
+        // what came by the account's mesh radio, and the mesh's limit while it is the path (plans/Chat-Mesh.md §4.7):
+        // {messages: [{id, chatRoomId, source, senderName, text, sentAt, heardMs}], mesh: {connected, linked, directMax,
+        // follows, peerRooms}}
+        mesh: () => ask("outbox_mesh"),
         on: (fn) => {
             if (typeof fn !== "function") return () => {};
             outboxListeners.push(fn);
@@ -464,6 +468,11 @@
             password: String(given.password || ""), factor: String(given.factor || "") }),
         signOut: (forget) => shellAsk("client_sign_out", { forget: forget === true }),
         switchAccount: (id) => shellAsk("client_switch_account", { id: String(id) }),
+        // the current account's mesh radio (plans/Chat-Mesh.md §4.7, CM10): action status, set (setting {kind: usb, ble
+        // or tcp, path (the USB device's ids, the Bluetooth address), name, host, port, background}, or null for none),
+        // link, keepKey, restoreKey or devices ({kind}: the USB devices, or the Bluetooth radios a scan finds); answers
+        // {status, linked, devices}
+        mesh: (action, setting) => shellAsk("client_mesh", { action: String(action || "status"), setting: setting === undefined ? null : setting }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),

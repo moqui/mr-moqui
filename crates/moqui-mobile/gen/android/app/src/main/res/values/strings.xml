@@ -93,4 +93,19 @@
     <!-- the vault's device memory (KeyVault.authenticated, plans/archive/Vault-Instances.md V5) -->
     <string name="vault_unlock_title">Open your vault key</string>
     <string name="vault_unlock_reason">Confirm it is you to use the vault key this phone remembers</string>
+    <!-- the account's own mesh radio (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10) -->
+    <string name="ask_bluetooth_title">Your mesh radio</string>
+    <string name="ask_bluetooth_reason">Allow nearby devices so the app can find your mesh radio over Bluetooth and connect to it. The app looks only for mesh radios, never for where you are. When the radio asks to pair, type the PIN it shows, or its default 123456.</string>
+    <string name="mesh_bluetooth_refused">Bluetooth is not allowed for the app: allow nearby devices in its settings to use a Bluetooth radio</string>
+    <string name="mesh_bluetooth_off">Bluetooth is off: turn it on to use the radio</string>
+    <string name="mesh_no_bluetooth">This phone has no Bluetooth</string>
+    <string name="mesh_usb_gone">The USB radio is not plugged in</string>
+    <string name="mesh_usb_refused">The app may not use the USB radio: allow it when Android asks</string>
+    <string name="mesh_usb_permission_needed">USB permission needed: open the app and allow the radio when Android asks (after a No, unplug the radio and plug it in again to be asked)</string>
+    <string name="mesh_bluetooth_unpaired">The radio is not paired: pair it with its PIN (open the app to be asked)</string>
+    <string name="mesh_mtu_too_small">The phone and the radio agreed a Bluetooth MTU of %1$d; a whole frame needs 179</string>
+    <string name="mesh_mtu_given_up">The radio\'s Bluetooth MTU is too small for a whole frame: not tried again until it is saved again</string>
+    <string name="channel_mesh_radio">Mesh radio</string>
+    <string name="mesh_radio_kept_title">Mesh radio connected</string>
+    <string name="mesh_radio_kept_text">Kept in the background, so messages by your mesh radio still come</string>
 </resources>

@@ -166,6 +166,43 @@ object Native {
         }
     }
 
+    /** What the mesh radio of connection `conn` read ([MeshRadio]): bytes from USB, or one Bluetooth notification. */
+    @JvmStatic external fun meshData(conn: Long, data: ByteArray)
+
+    /** The mesh radio of connection `conn` was lost: unplugged, out of range. */
+    @JvmStatic external fun meshClosed(conn: Long, reason: String)
+
+    /** The activity started or stopped: a mesh radio not kept in the background is open only while it is started. */
+    @JvmStatic external fun meshForeground(inFront: Boolean)
+
+    fun meshDataSafe(conn: Long, data: ByteArray) {
+        if (ready != true) return
+        try {
+            meshData(conn, data)
+        } catch (err: Throwable) {
+            Log.w(MeshRadio.TAG, "The mesh radio's data was not passed on", err)
+        }
+    }
+
+    fun meshClosedSafe(conn: Long, reason: String) {
+        if (ready != true) return
+        try {
+            meshClosed(conn, reason)
+        } catch (err: Throwable) {
+            Log.w(MeshRadio.TAG, "The mesh radio's loss was not passed on", err)
+        }
+    }
+
+    /** The activity started or stopped; nothing before the library is loaded (its setup opens the radios). */
+    fun meshForegroundSafe(inFront: Boolean) {
+        if (ready != true) return
+        try {
+            meshForeground(inFront)
+        } catch (err: Throwable) {
+            Log.w(MeshRadio.TAG, "The mesh radio was not told the app's ${if (inFront) "start" else "stop"}", err)
+        }
+    }
+
     @JvmStatic external fun siteSignInDone(site: String, cookie: String)
 
     /** The sign-in screen of a site closed ([SiteSignIn]): the page that asked hears the cookie, or none (""). */

@@ -339,7 +339,8 @@
         signOut: (forget) => shellAsk("client_sign_out", { forget: forget === true }),
         switchAccount: (id) => shellAsk("client_switch_account", { id: String(id) }),
         // the current account's mesh radio (plans/Chat-Mesh.md §4.7): action status, set (setting {kind: serial or tcp,
-        // path, host, port, poll}, or null for none), link, keepKey, restoreKey or ports; answers {status, linked, ports}
+        // path, host, port, poll}, or null for none), link, keepKey, restoreKey, ports or devices ({kind}); answers
+        // {status, linked, ports, devices}
         mesh: (action, setting) => shellAsk("client_mesh", { action: String(action || "status"), setting: setting === undefined ? null : setting }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),

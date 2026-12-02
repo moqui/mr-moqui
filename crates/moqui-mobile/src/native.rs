@@ -231,6 +231,14 @@ pub(crate) fn vault_lock() {
     }
 }
 
+/// The process's client while it runs, if one was made.
+pub(crate) fn current_core() -> Option<Arc<Client>> {
+    moqui_lib::sync::lock(&CORE)
+        .as_ref()
+        .filter(|core| !core.is_stopped())
+        .cloned()
+}
+
 /// The client of `dir` (the app's data directory's `client`): the one this process has, unless it was stopped, else
 /// a new one.
 pub(crate) fn core_in(dir: &Path) -> Result<Arc<Client>, String> {

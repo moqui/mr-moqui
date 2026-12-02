@@ -26,8 +26,10 @@ use crate::commands::blocking;
 use crate::state;
 
 /// The shell's radio of the current account: `action` is `status`, `set` (with `setting`, or null for none), `link`,
-/// `keepKey`, `restoreKey` (with `setting` `{radioName}`, the radio the user confirmed) or `ports`. Each answers the radio's status, `link` with the link's answer as `linked`,
-/// `ports` the serial ports.
+/// `keepKey`, `restoreKey` (with `setting` `{radioName}`, the radio the user confirmed), `ports` or `devices` (with
+/// `setting` `{kind}`). Each answers the radio's status, `link` with the link's answer as `linked`, `ports` the serial
+/// ports, `devices` the radios of a kind there to choose (`{devices: [{address, name}]}`: the serial ports, or on a
+/// phone its USB devices and the Bluetooth radios a scan found, CM10).
 #[tauri::command]
 pub async fn client_mesh(
     app: AppHandle,
@@ -52,6 +54,13 @@ pub async fn client_mesh(
         match action.as_str() {
             "status" => {}
             "ports" => return Ok(json!({ "ports": moqui_client::mesh::ports() })),
+            "devices" => {
+                let kind = setting
+                    .as_ref()
+                    .and_then(|value| value["kind"].as_str())
+                    .unwrap_or_default();
+                return moqui_client::mesh::devices(&core, kind);
+            }
             "set" => {
                 let setting: Option<RadioSetting> = match setting {
                     None | Some(Value::Null) => None,

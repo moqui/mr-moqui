@@ -16,8 +16,10 @@
 //! docs/ui/Desktop-Client.md "The mesh radio"; the line's text is [`line`]). Feature `mesh`; without it
 //! `mesh_off.rs` answers that there is no radio.
 //!
-//! - **The radio** is an account's setting ([`crate::account::RadioSetting`]: a serial path or a TCP host and port),
-//!   opened by [`apply`] on a thread of its own ([`radio`]), with reconnect, while the app runs.
+//! - **The radio** is an account's setting ([`crate::account::RadioSetting`]: a serial path or a TCP host and port,
+//!   and on a phone a USB device or a Bluetooth radio through the app's own links, [`HostRadios`]), opened by [`apply`]
+//!   on a thread of its own ([`radio`]), with reconnect, while the app runs; on a phone only while the app is in front
+//!   unless the radio is kept in the background ([`foreground`], CM10).
 //! - **Linking** ([`link`]), once and online: the server's radio and its user's follows come in the client config
 //!   (`server.features.mesh`, [`config_seen`]); the app sends a link code from its radio (so the server knows the radio
 //!   is the user's: a key alone is public), gets a command key over IP where the sign-in is strong enough, and keeps
@@ -40,8 +42,10 @@ mod radio;
 mod send;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use moqui_mesh::link::HostConnector;
 use serde_json::{json, Value};
 
 use crate::account::RadioSetting;
@@ -67,11 +71,46 @@ pub(crate) fn radio_key_entry(account: &str) -> String {
     format!("{account}.mesh-radio")
 }
 
+/// What a host app does for radios on links of its own (plans/Chat-Mesh.md §4.7, CM10): the Android app's USB host
+/// and Bluetooth LE, whose device I/O is Kotlin's and whose codec and session are moqui-mesh's
+/// ([`moqui_mesh::link::HostPort`]). A host with them is a phone: its radios poll only while kept in the background.
+pub trait HostRadios: Send + Sync {
+    /// The kinds of radio the dialog offers, in its order (`usb`, `ble`, `tcp`).
+    fn kinds(&self) -> Vec<String>;
+
+    /// The radios of one of its kinds there to choose, `[{address, name}]`: the USB devices attached, or the
+    /// Bluetooth radios a short scan found (after asking its permissions).
+    ///
+    /// # Errors
+    ///
+    /// What stopped the look (a permission refused, Bluetooth off).
+    fn devices(&self, kind: &str) -> Result<Vec<Value>, String>;
+
+    /// What the platform asks before a radio of one of its kinds is saved: the USB device's permission, Bluetooth's
+    /// permissions.
+    ///
+    /// # Errors
+    ///
+    /// The person refused, or the device is not there.
+    fn prepare(&self, setting: &RadioSetting) -> Result<(), String>;
+
+    /// The link of a radio of one of its kinds.
+    fn connector(&self, setting: &RadioSetting) -> Option<HostConnector>;
+
+    /// A radio is (or none is any more) kept while the app is in the background: the host holds what keeps the
+    /// process for it (Android's foreground service of type connectedDevice), or lets it go.
+    fn keep_in_background(&self, wanted: bool);
+}
+
 /// The accounts' radios while the app runs.
 #[derive(Default)]
 pub struct Radios {
     links: Mutex<HashMap<String, Arc<RadioLink>>>,
     host: OnceLock<Arc<dyn ClientHost>>,
+    /// The host app's own links (a phone's), when it has them.
+    host_radios: OnceLock<Arc<dyn HostRadios>>,
+    /// The app is in the background (a phone's): only the radios kept in the background are open.
+    in_background: AtomicBool,
 }
 
 impl Radios {
@@ -94,6 +133,68 @@ impl Radios {
     fn host(&self) -> Option<Arc<dyn ClientHost>> {
         self.host.get().cloned()
     }
+
+    pub(crate) fn host_radios(&self) -> Option<Arc<dyn HostRadios>> {
+        self.host_radios.get().cloned()
+    }
+
+    /// Tells the host whether a radio open now is kept in the background.
+    fn keep_background(&self) {
+        let Some(radios) = self.host_radios() else { return };
+        let wanted = moqui_lib::sync::lock(&self.links)
+            .values()
+            .any(|link| link.setting.background);
+        radios.keep_in_background(wanted);
+    }
+}
+
+/// The host app's own radio links (a phone's USB host and Bluetooth, CM10), set once before [`start`].
+pub fn set_host_radios(client: &Client, radios: Arc<dyn HostRadios>) {
+    if client.mesh.host_radios.set(radios).is_err() {
+        tracing::warn!("The host's mesh radio links were already set");
+    }
+}
+
+/// The kinds of radio this app offers, in the dialog's order.
+fn kinds(client: &Client) -> Vec<String> {
+    match client.mesh.host_radios() {
+        Some(radios) => radios.kinds(),
+        None if cfg!(feature = "mesh-serial") => vec!["serial".to_string(), "tcp".to_string()],
+        None => vec!["tcp".to_string()],
+    }
+}
+
+/// The app came to the front or went to the back (a phone's activity started or stopped, plans/Chat-Mesh.md §4.7):
+/// in the back only the radios kept in the background stay open; in front every account's radio opens again.
+pub fn foreground(client: &Arc<Client>, in_front: bool) {
+    client.mesh.in_background.store(!in_front, Ordering::SeqCst);
+    if in_front {
+        let ids: Vec<String> = moqui_lib::sync::lock(client.accounts())
+            .list()
+            .iter()
+            .filter(|account| account.radio.is_some())
+            .map(|account| account.id.clone())
+            .collect();
+        for id in ids {
+            if client.mesh.link_of(&id).is_none() {
+                apply(client, &id);
+            }
+        }
+    } else {
+        let closed: Vec<Arc<RadioLink>> = {
+            let mut links = moqui_lib::sync::lock(&client.mesh.links);
+            let ids: Vec<String> = links
+                .iter()
+                .filter(|(_, link)| !link.setting.background)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| links.remove(id)).collect()
+        };
+        for link in closed {
+            link.stop();
+        }
+    }
+    client.mesh.keep_background();
 }
 
 /// A server's mesh part of its client config (`server.features.mesh`), as the radio uses it.
@@ -281,19 +382,25 @@ pub fn apply(client: &Arc<Client>, account: &str) {
     if let Some(old) = old {
         old.stop();
     }
-    let (Some(setting), Some(host)) = (setting, client.mesh.host()) else {
-        return;
+    let opened = match (setting, client.mesh.host()) {
+        // a radio is the account's while it is signed in here: none for an account signed out; and on a phone in the
+        // background only one kept there
+        (Some(setting), Some(host))
+            if client.keys().get(account).is_some()
+                && (setting.background || !client.mesh.in_background.load(Ordering::SeqCst)) =>
+        {
+            RadioLink::open(client, host, account, setting).map(Some)
+        }
+        _ => Ok(None),
     };
-    // a radio is the account's while it is signed in here: none for an account signed out
-    if client.keys().get(account).is_none() {
-        return;
-    }
-    match RadioLink::open(client, host, account, setting) {
-        Ok(link) => {
+    match opened {
+        Ok(Some(link)) => {
             moqui_lib::sync::lock(&client.mesh.links).insert(account.to_string(), link);
         }
+        Ok(None) => {}
         Err(err) => tracing::warn!("The mesh radio of {account} was not opened: {err}"),
     }
+    client.mesh.keep_background();
 }
 
 /// Set an account's radio (none: no radio), save the accounts and open it.
@@ -303,8 +410,16 @@ pub fn apply(client: &Arc<Client>, account: &str) {
 /// Returns an error for an account not here, a setting with no path or host, or accounts that cannot be saved.
 pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetting>) -> Result<(), String> {
     if let Some(setting) = &setting {
+        let offered = kinds(client).contains(&setting.kind);
         match setting.kind.as_str() {
+            _ if !offered => return Err(format!("This app has no {} radios", setting.kind)),
             "serial" if !setting.path.trim().is_empty() => {}
+            // the phone's own links: a USB device or a Bluetooth radio, with what the platform asks first (the USB
+            // permission, Bluetooth's permissions) asked now that the radio is added
+            "usb" | "ble" if !setting.path.trim().is_empty() => match client.mesh.host_radios() {
+                Some(radios) => radios.prepare(setting)?,
+                None => return Err(format!("This app has no {} radios", setting.kind)),
+            },
             "tcp" if !setting.host.trim().is_empty() && setting.port > 0 => {
                 // a Wi-Fi radio has no password or encryption: anyone on its network can use it, so only a local one
                 // (plans/Chat-Mesh.md §4.2, as the server's radios)
@@ -316,7 +431,7 @@ pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetti
                     );
                 }
             }
-            _ => return Err("A radio needs its serial port, or its host and port".to_string()),
+            _ => return Err("A radio needs its port or device, or its host and port".to_string()),
         }
     }
     {
@@ -382,11 +497,12 @@ pub(crate) fn local_ip(ip: &std::net::IpAddr) -> bool {
     }
 }
 
-/// Whether the radio's link is one its private key may cross: serial, or TCP to this machine written as a loopback
-/// address (the server's rule for its radios' keys, CM8): another host's network could read it.
+/// Whether the radio's link is one its private key may cross: serial or a phone's USB, or TCP to this machine written as
+/// a loopback address (the server's rule for its radios' keys, CM8): another host's network could read it, and so
+/// could a Bluetooth link whose pairing was not a secure one.
 pub(crate) fn key_link(setting: &RadioSetting) -> bool {
     match setting.kind.as_str() {
-        "serial" => true,
+        "serial" | "usb" => true,
         "tcp" => setting
             .host
             .trim()
@@ -409,6 +525,7 @@ pub fn signed_out(client: &Client, account: &str) -> bool {
     if let Some(link) = link {
         link.stop();
     }
+    client.mesh.keep_background();
     if let Err(err) = client.keys().delete(&command_key_entry(account)) {
         tracing::warn!("The mesh command key of {account} was not removed from the key store: {err}");
     }
@@ -420,6 +537,7 @@ pub fn forget(client: &Client, account: &str) {
     if let Some(link) = moqui_lib::sync::lock(&client.mesh.links).remove(account) {
         link.stop();
     }
+    client.mesh.keep_background();
     for entry in [command_key_entry(account), radio_key_entry(account)] {
         if let Err(err) = client.keys().delete(&entry) {
             tracing::warn!("The mesh key {entry} was not removed from the key store: {err}");
@@ -427,9 +545,30 @@ pub fn forget(client: &Client, account: &str) {
     }
 }
 
-/// The serial ports this computer lists, for the radio's setting.
+/// The serial ports this computer lists, for the radio's setting (none in a build without `mesh-serial`).
 pub fn ports() -> Vec<String> {
-    moqui_mesh::link::available_ports()
+    #[cfg(feature = "mesh-serial")]
+    return moqui_mesh::link::available_ports();
+    #[cfg(not(feature = "mesh-serial"))]
+    Vec::new()
+}
+
+/// The radios of `kind` there to choose, `{devices: [{address, name}]}`: the serial ports, or the host's USB devices
+/// and Bluetooth radios (a phone's, CM10).
+///
+/// # Errors
+///
+/// A kind this app does not offer, or what stopped the host's look (a permission refused, Bluetooth off).
+pub fn devices(client: &Client, kind: &str) -> Result<Value, String> {
+    let devices = match (kind, client.mesh.host_radios()) {
+        ("serial", None) => ports()
+            .into_iter()
+            .map(|port| json!({ "address": port, "name": port }))
+            .collect(),
+        (kind, Some(radios)) if kind != "tcp" && radios.kinds().iter().any(|k| k == kind) => radios.devices(kind)?,
+        (kind, _) => return Err(format!("This app has no {kind} radios to look for")),
+    };
+    Ok(json!({ "devices": devices }))
 }
 
 /// The radio of an account as the shell shows it: `{available, configured, setting, connected, link, radioName,
@@ -442,12 +581,18 @@ pub fn status(client: &Client, account: &str) -> Value {
     let config = config_of(client, account);
     let key_kept = client.keys().get(&radio_key_entry(account)).is_some();
     let command_key = client.keys().get(&command_key_entry(account)).is_some();
+    let kinds = kinds(client);
+    // a phone keeps a radio in the background only with its foreground service, and polls only then
+    let background_service = client.mesh.host_radios().is_some();
     let Some(link) = client.mesh.link_of(account) else {
         return json!({ "available": true, "configured": setting.is_some(), "setting": setting, "connected": false,
-            "keyKept": key_kept, "commandKey": command_key, "directMax": config.direct_max });
+            "keyKept": key_kept, "commandKey": command_key, "directMax": config.direct_max, "kinds": kinds,
+            "backgroundService": background_service });
     };
     let mut status = link.status(&config);
     status["available"] = json!(true);
+    status["kinds"] = json!(kinds);
+    status["backgroundService"] = json!(background_service);
     status["configured"] = json!(true);
     status["setting"] = json!(setting);
     status["keyKept"] = json!(key_kept);
@@ -458,3 +603,7 @@ pub fn status(client: &Client, account: &str) -> Value {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod host_tests;

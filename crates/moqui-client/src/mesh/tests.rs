@@ -356,6 +356,7 @@ fn app(name: &str, radio: &FakeRadio, mesh: &Value, poll: bool) -> App {
                 port: radio.port(),
                 poll,
                 poll_seconds: 1,
+                ..RadioSetting::default()
             }),
             ..Default::default()
         });
@@ -843,6 +844,7 @@ fn a_wi_fi_radio_is_local_and_its_key_crosses_only_a_local_link() {
         port: 5000,
         poll: true,
         poll_seconds: 30,
+        ..RadioSetting::default()
     };
     assert!(key_link(&tcp("127.0.0.1")) && key_link(&tcp("::1")));
     assert!(!key_link(&tcp("192.168.1.40")) && !key_link(&tcp("radio.local")));

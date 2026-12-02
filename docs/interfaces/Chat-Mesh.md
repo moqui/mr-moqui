@@ -332,7 +332,8 @@ otherwise means a new address to all of them.
 ## An app's radio
 
 The desktop and Android apps attach a radio of their own and use it when the server cannot be reached over IP (plan
-§4.7, CM9; the app's side is [Desktop-Client, The mesh radio](../ui/Desktop-Client.md#the-mesh-radio)). The app's radio is a registered
+§4.7, CM9 and CM10; the app's side is [Desktop-Client, The mesh radio](../ui/Desktop-Client.md#the-mesh-radio), and on the
+phone, over USB and Bluetooth too, [Mobile-Client, The mesh radio](../ui/Mobile-Client.md#the-mesh-radio)). The app's radio is a registered
 address linked as any other (a code from `/qapps/meshLinkCode`, sent from the radio), and the server answers the app
 in forms a person does not type.
 

@@ -25,6 +25,8 @@
     "allow-outbox-retry",
     "allow-outbox-discard",
     "allow-outbox-unsent",
+    "allow-outbox-mesh",
+    "allow-client-mesh",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",

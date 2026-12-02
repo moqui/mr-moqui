@@ -1271,7 +1271,8 @@ module.exports = {
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
-            meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [] }
+            meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
+                device: '', name: '', devices: [], looking: false, background: false }
         };
     },
     computed: {
@@ -1290,7 +1291,22 @@ module.exports = {
         meshIntro() {
             return t('A mesh radio of yours reaches the server radio when the server cannot be reached over the internet or the local network: messages go as text, and the rooms you follow on the mesh come to it.');
         },
-        meshKinds() { return [{ label: t('USB'), value: 'serial' }, { label: t('Wi-Fi'), value: 'tcp' }]; },
+        // the kinds the host offers: serial and Wi-Fi on the desktop; USB, Bluetooth and Wi-Fi on a phone
+        meshKinds() {
+            const labels = { serial: t('USB'), usb: t('USB'), ble: t('Bluetooth'), tcp: t('Wi-Fi') };
+            const kinds = (this.meshStatus && this.meshStatus.kinds) || ['serial', 'tcp'];
+            return kinds.map((value) => ({ label: labels[value] || value, value }));
+        },
+        // a phone's USB or Bluetooth radio, chosen from what the phone finds
+        meshOwnLink() { return this.meshBox.kind === 'usb' || this.meshBox.kind === 'ble'; },
+        meshDeviceOptions() {
+            const label = (name, address) => (name && name !== address ? name + ' (' + address + ')' : address);
+            const list = this.meshBox.devices.map((device) => ({ label: label(device.name, device.address), value: device.address }));
+            if (this.meshBox.device && !list.some((option) => option.value === this.meshBox.device)) {
+                list.unshift({ label: label(this.meshBox.name, this.meshBox.device), value: this.meshBox.device });
+            }
+            return list;
+        },
         meshKeyTip() {
             return t('A radio is known by its private key: kept here, a replacement radio can take the old one\u2019s place. Whoever can read this computer\u2019s key store could use it too.');
         },
@@ -1769,9 +1785,34 @@ module.exports = {
         },
         openMesh() {
             const setting = (this.meshStatus && this.meshStatus.setting) || {};
-            Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || 'tcp', path: setting.path || '', host: setting.host || '',
-                port: setting.port || 5000, poll: setting.poll !== false });
-            host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            const own = setting.kind === 'usb' || setting.kind === 'ble';
+            // a new radio: Bluetooth on a phone (the radio a person carries), Wi-Fi on the desktop
+            const first = this.meshKinds.some((kind) => kind.value === 'ble') ? 'ble' : 'tcp';
+            Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || first, path: own ? '' : setting.path || '',
+                host: setting.host || '', port: setting.port || 5000, poll: setting.poll !== false, background: setting.background === true,
+                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false });
+            if (this.meshBox.kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            if (this.meshBox.kind === 'usb') this.meshLook();
+        },
+        meshKindChanged(kind) {
+            const setting = (this.meshStatus && this.meshStatus.setting) || {};
+            Object.assign(this.meshBox, { devices: [], result: '', device: setting.kind === kind ? setting.path || '' : '', name: setting.kind === kind ? setting.name || '' : '' });
+            if (kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            // a USB radio is listed at once; a Bluetooth scan asks its permissions first, so it waits for Look for radios
+            if (kind === 'usb') this.meshLook();
+        },
+        // the phone's USB radios, or the Bluetooth radios a short scan finds (its permissions asked the first time)
+        meshLook() {
+            const box = this.meshBox;
+            box.looking = true;
+            box.result = box.kind === 'ble' ? t('Looking for mesh radios nearby') : '';
+            return host().mesh('devices', { kind: box.kind }).then((answer) => {
+                box.devices = (answer && answer.devices) || [];
+                if (!box.device && box.devices.length) box.device = box.devices[0].address;
+                if (box.devices.length) box.result = '';
+                else if (box.kind === 'ble') box.result = t('No mesh radio found nearby: is its Bluetooth on, and is it not connected to another app?');
+                else box.result = t('No USB radio found: plug it in and look again.');
+            }, (err) => { box.result = String((err && err.message) || err || t('That did not work')); }).then(() => { box.looking = false; });
         },
         // the kept key goes only to the radio the user confirms by its name
         meshRestore() {
@@ -1781,7 +1822,10 @@ module.exports = {
         },
         saveMesh() {
             const box = this.meshBox;
-            this.meshAction('set', { kind: box.kind, path: String(box.path || ''), host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll });
+            const own = this.meshOwnLink;
+            const found = box.devices.find((device) => device.address === box.device);
+            this.meshAction('set', { kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
+                host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
         // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
         meshAction(action, setting) {
@@ -2671,7 +2715,7 @@ module.exports = {
                                 default: _withCtx(() => [
                                   _createVNode(_component_q_btn_toggle, {
                                     modelValue: _ctx.meshBox.kind,
-                                    "onUpdate:modelValue": $event => ((_ctx.meshBox.kind) = $event),
+                                    "onUpdate:modelValue": [$event => ((_ctx.meshBox.kind) = $event), _ctx.meshKindChanged],
                                     "no-caps": "",
                                     dense: "",
                                     unelevated: "",
@@ -2692,41 +2736,88 @@ module.exports = {
                                         label: _ctx.t('Serial port'),
                                         class: "m-shell-mesh-path"
                                       }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                                    : (_openBlock(), _createElementBlock("div", {
-                                        key: 1,
-                                        class: "row q-col-gutter-sm"
-                                      }, [
-                                        _createVNode(_component_q_input, {
-                                          modelValue: _ctx.meshBox.host,
-                                          "onUpdate:modelValue": $event => ((_ctx.meshBox.host) = $event),
-                                          dense: "",
-                                          outlined: "",
-                                          class: "col m-shell-mesh-host",
-                                          label: _ctx.t('Host on the local network')
-                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
-                                        _createVNode(_component_q_input, {
-                                          modelValue: _ctx.meshBox.port,
-                                          "onUpdate:modelValue": $event => ((_ctx.meshBox.port) = $event),
-                                          modelModifiers: { number: true },
-                                          dense: "",
-                                          outlined: "",
-                                          type: "number",
-                                          style: {"width":"100px"},
-                                          label: _ctx.t('Port')
-                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
-                                      ])),
+                                    : (_ctx.meshOwnLink)
+                                      ? (_openBlock(), _createElementBlock("div", {
+                                          key: 1,
+                                          class: "row items-center q-col-gutter-sm"
+                                        }, [
+                                          _createVNode(_component_q_select, {
+                                            modelValue: _ctx.meshBox.device,
+                                            "onUpdate:modelValue": $event => ((_ctx.meshBox.device) = $event),
+                                            dense: "",
+                                            outlined: "",
+                                            "emit-value": "",
+                                            "map-options": "",
+                                            class: "col m-shell-mesh-device",
+                                            options: _ctx.meshDeviceOptions,
+                                            label: _ctx.meshBox.kind === 'ble' ? _ctx.t('Bluetooth radio') : _ctx.t('USB radio')
+                                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                                          _createElementVNode("div", null, [
+                                            _createVNode(_component_q_btn, {
+                                              flat: "",
+                                              dense: "",
+                                              "no-caps": "",
+                                              icon: "sym_o_search",
+                                              class: "m-shell-mesh-look",
+                                              label: _ctx.meshBox.kind === 'ble' ? _ctx.t('Look for radios') : _ctx.t('Look again'),
+                                              loading: _ctx.meshBox.looking,
+                                              onClick: _ctx.meshLook
+                                            }, null, 8, ["label", "loading", "onClick"])
+                                          ])
+                                        ]))
+                                      : (_openBlock(), _createElementBlock("div", {
+                                          key: 2,
+                                          class: "row q-col-gutter-sm"
+                                        }, [
+                                          _createVNode(_component_q_input, {
+                                            modelValue: _ctx.meshBox.host,
+                                            "onUpdate:modelValue": $event => ((_ctx.meshBox.host) = $event),
+                                            dense: "",
+                                            outlined: "",
+                                            class: "col m-shell-mesh-host",
+                                            label: _ctx.t('Host on the local network')
+                                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                          _createVNode(_component_q_input, {
+                                            modelValue: _ctx.meshBox.port,
+                                            "onUpdate:modelValue": $event => ((_ctx.meshBox.port) = $event),
+                                            modelModifiers: { number: true },
+                                            dense: "",
+                                            outlined: "",
+                                            type: "number",
+                                            style: {"width":"100px"},
+                                            label: _ctx.t('Port')
+                                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                                        ])),
                                   (_ctx.meshBox.kind === 'tcp')
                                     ? (_openBlock(), _createElementBlock("div", {
-                                        key: 2,
+                                        key: 3,
                                         class: "text-caption text-warning m-shell-mesh-tcp"
                                       }, _toDisplayString(_ctx.t('A Wi-Fi radio has no password: anyone on its network can use it. Only a local address or name is taken, and its key never goes over it.')), 1))
                                     : _createCommentVNode("", true),
-                                  _createVNode(_component_q_toggle, {
-                                    modelValue: _ctx.meshBox.poll,
-                                    "onUpdate:modelValue": $event => ((_ctx.meshBox.poll) = $event),
-                                    dense: "",
-                                    label: _ctx.t('Check the radio for messages while the app runs')
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                                  (_ctx.meshBox.kind === 'ble')
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 4,
+                                        class: "text-caption m-muted m-shell-mesh-pin"
+                                      }, _toDisplayString(_ctx.t('When the radio asks to pair, type the PIN it shows, or its default 123456.')), 1))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.meshStatus && _ctx.meshStatus.backgroundService)
+                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 5 }, [
+                                        _createVNode(_component_q_toggle, {
+                                          modelValue: _ctx.meshBox.background,
+                                          "onUpdate:modelValue": $event => ((_ctx.meshBox.background) = $event),
+                                          dense: "",
+                                          class: "m-shell-mesh-background",
+                                          label: _ctx.t('Keep the radio connected while the app is in the background')
+                                        }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                        _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('A notification shows while it is, and the radio is checked for messages. Off, the radio is read only while the app is open.')), 1)
+                                      ], 64))
+                                    : (_openBlock(), _createBlock(_component_q_toggle, {
+                                        key: 6,
+                                        modelValue: _ctx.meshBox.poll,
+                                        "onUpdate:modelValue": $event => ((_ctx.meshBox.poll) = $event),
+                                        dense: "",
+                                        label: _ctx.t('Check the radio for messages while the app runs')
+                                      }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
                                 ]),
                                 _: 1
                               }),

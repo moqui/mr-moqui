@@ -69,6 +69,15 @@ pub fn ports() -> Vec<String> {
     Vec::new()
 }
 
+/// # Errors
+///
+/// Always: there is no radio in this build.
+pub fn devices(_client: &Client, _kind: &str) -> Result<Value, String> {
+    Err(NOT_BUILT.to_string())
+}
+
+pub fn foreground(_client: &Arc<Client>, _in_front: bool) {}
+
 pub fn status(_client: &Client, _account: &str) -> Value {
     json!({ "available": false })
 }

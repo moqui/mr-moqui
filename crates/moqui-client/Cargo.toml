@@ -10,11 +10,12 @@ publish.workspace = true
 # client), no moqui-core, no platform key store (the host supplies one through keys::KeyStore). rusqlite's bundled
 # SQLite compiles with the target's C compiler (the NDK's clang for Android).
 # mesh: the account's own mesh radio as a path to its server when IP cannot reach it (plans/Chat-Mesh.md §4.7, CM9,
-# src/mesh): moqui-mesh's codec with its serial and TCP links, and the command MAC's HMAC. Off by default, as the
-# Android build has been; the desktop app turns it on (its default features), and the Android app's radio (CM10) passes
-# frames from the shell.
+# src/mesh): moqui-mesh's codec with its TCP link, and the command MAC's HMAC. Off by default; the desktop app and the
+# Android app turn it on. mesh-serial adds the serial link (serialport, MPL-2.0), the desktop's USB radios; the Android
+# app leaves it out, its USB and Bluetooth radios being the shell's own links (CM10, moqui-mesh's host link).
 [features]
-mesh = ["dep:moqui-mesh", "moqui-mesh/serial", "moqui-mesh/tcp", "dep:hmac"]
+mesh = ["dep:moqui-mesh", "moqui-mesh/tcp", "dep:hmac"]
+mesh-serial = ["mesh", "moqui-mesh/serial"]
 
 [dependencies]
 base64 = { workspace = true }

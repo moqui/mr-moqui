@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use moqui_mesh::link::{Connector, Link, SerialConnector, TcpConnector};
-use moqui_mesh::meshcore::{consts::DEFAULT_BAUD, ConnectOptions, Connection, MeshCore};
+use moqui_mesh::link::{Connector, Link, TcpConnector};
+use moqui_mesh::meshcore::{ConnectOptions, Connection, MeshCore};
 use moqui_mesh::{MeshEvent, MeshNetwork, NodeKey};
 use serde_json::{json, Value};
 
@@ -92,7 +92,11 @@ impl RadioLink {
             ..ConnectOptions::default()
         };
         let connection = match setting.kind.as_str() {
-            "serial" => Connection::start(SerialConnector::new(setting.path.trim(), DEFAULT_BAUD), options),
+            #[cfg(feature = "mesh-serial")]
+            "serial" => Connection::start(
+                moqui_mesh::link::SerialConnector::new(setting.path.trim(), moqui_mesh::meshcore::consts::DEFAULT_BAUD),
+                options,
+            ),
             "tcp" => Connection::start(
                 LocalTcp {
                     host: setting.host.trim().to_string(),
@@ -100,7 +104,11 @@ impl RadioLink {
                 },
                 options,
             ),
-            other => return Err(format!("No radio of kind {other}")),
+            // a phone's USB device or Bluetooth radio, on the app's own link (CM10)
+            other => match client.mesh.host_radios().and_then(|radios| radios.connector(&setting)) {
+                Some(connector) => Connection::start(connector, options),
+                None => return Err(format!("No radio of kind {other}")),
+            },
         };
         let link = Arc::new(RadioLink {
             account: account.to_string(),
@@ -315,6 +323,9 @@ pub(crate) fn fingerprint(key: &str) -> String {
 fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
     let mut last_fetch: Option<Instant> = None;
     let poll = Duration::from_secs(u64::from(link.setting.poll_seconds.max(1)));
+    // a phone polls only with its foreground service, the radio kept in the background (plans/Chat-Mesh.md §4.7,
+    // decided 2026-12-01); otherwise its radio is read when it says messages wait
+    let polls = link.setting.poll && (client.mesh.host_radios().is_none() || link.setting.background);
     while !link.stopped() && !client.is_stopped() {
         let mut fetch = false;
         match link.core.next_event(TICK) {
@@ -331,7 +342,7 @@ fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
             }) => heard(client, host, link, &from, sent_at, &text),
             Some(_) | None => {}
         }
-        let due = link.setting.poll && last_fetch.is_none_or(|at| at.elapsed() >= poll);
+        let due = polls && last_fetch.is_none_or(|at| at.elapsed() >= poll);
         if (fetch || due) && link.core.is_connected() {
             last_fetch = Some(Instant::now());
             match link.core.fetch_waiting() {

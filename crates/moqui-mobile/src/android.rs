@@ -21,7 +21,8 @@
 //!
 //! The call path's call into the native code: the page's call state to `CallManager` ([`page_call_state`]); the
 //! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`]) and the calling account of the phone's
-//! dialer (`DialAccount`, [`dial_account`]).
+//! dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
+//! plans/Chat-Mesh.md §4.7, CM10; `src/radio.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -1002,4 +1003,131 @@ pub(crate) fn screen_state() -> Result<String, String> {
         let state = env.cast_local::<jni::objects::JString>(state)?;
         state.try_to_string(env)
     })
+}
+
+/// A Kotlin answer of the mesh radio's (`MeshRadio`) as a string: empty (or null) for done, else what went wrong.
+fn mesh_answer(env: &mut Env<'_>, answer: JObject<'_>) -> Result<String, Error> {
+    if answer.is_null() {
+        return Ok(String::new());
+    }
+    let answer = env.cast_local::<jni::objects::JString>(answer)?;
+    answer.try_to_string(env)
+}
+
+/// Done for an empty answer, else the answer as the error.
+fn mesh_done(answer: String) -> Result<(), String> {
+    if answer.is_empty() {
+        Ok(())
+    } else {
+        Err(answer)
+    }
+}
+
+/// Opens the mesh radio `address` of `kind` (`usb`, `ble`) as connection `conn` (`MeshRadio.open`), returning once it
+/// is connected or failed; what it reads comes back by `Native.meshData` and `Native.meshClosed`. Waits for the device
+/// (a Bluetooth connection, its MTU and notifications), so never on the main thread.
+pub(crate) fn mesh_open(conn: i64, kind: &str, address: &str) -> Result<(), String> {
+    mesh_done(with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let kind = env.new_string(kind)?;
+        let address = env.new_string(address)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("open"),
+                jni_sig!("(Landroid/content/Context;JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                &[
+                    JValue::Object(app),
+                    JValue::Long(conn),
+                    JValue::Object(&kind),
+                    JValue::Object(&address),
+                ],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })?)
+}
+
+/// Writes to the radio of `conn` (`MeshRadio.write`): bytes on USB, one whole frame on Bluetooth (written with
+/// response, so it returns once the radio took it).
+pub(crate) fn mesh_write(conn: i64, data: &[u8]) -> Result<(), String> {
+    mesh_done(with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let data = env.byte_array_from_slice(data)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("write"),
+                jni_sig!("(J[B)Ljava/lang/String;"),
+                &[JValue::Long(conn), JValue::Object(&data)],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })?)
+}
+
+/// Closes the radio of `conn` (`MeshRadio.close`); nothing more comes from it.
+pub(crate) fn mesh_close(conn: i64) {
+    if let Err(err) = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        env.call_static_method(&class, jni_str!("close"), jni_sig!("(J)V"), &[JValue::Long(conn)])?;
+        Ok(())
+    }) {
+        log::warn!("Mesh radio: connection {conn} was not closed: {err}");
+    }
+}
+
+/// The radios of `kind` there to choose (`MeshRadio.devices`), as JSON `{devices: [{address, name}]}` or `{error}`: the
+/// USB serial devices attached, or the Bluetooth radios a short scan found, its permissions asked first with the
+/// app's dialog that says why. Waits for the scan and the answer, so never on the main thread.
+pub(crate) fn mesh_devices(kind: &str) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let kind = env.new_string(kind)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("devices"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&kind)],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })
+}
+
+/// What Android asks before a radio is added (`MeshRadio.prepare`): the USB device's permission, Bluetooth's
+/// permissions. Waits for the person's answer, so never on the main thread.
+pub(crate) fn mesh_prepare(kind: &str, address: &str) -> Result<(), String> {
+    mesh_done(with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let kind = env.new_string(kind)?;
+        let address = env.new_string(address)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("prepare"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&kind), JValue::Object(&address)],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })?)
+}
+
+/// A radio is (or none is any more) kept while the app is in the background (`MeshRadio.keepInBackground`): the
+/// foreground service of type connectedDevice, with its notification, starts or stops.
+pub(crate) fn mesh_keep_in_background(wanted: bool) {
+    if let Err(err) = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("keepInBackground"),
+            jni_sig!("(Landroid/content/Context;Z)V"),
+            &[JValue::Object(app), JValue::Bool(wanted)],
+        )?;
+        Ok(())
+    }) {
+        log::warn!("Mesh radio: the background service was not told: {err}");
+    }
 }

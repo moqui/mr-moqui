@@ -512,6 +512,46 @@ fn frame(payload: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn session_on_bluetooth_takes_the_largest_frame_whole() {
+    // A v3 direct message with 160 bytes of text is 16 + 160 = 176 bytes, the largest frame (CM0): on Bluetooth one
+    // notification, which a 179-byte MTU carries whole.
+    let mut message = fixtures::CONTACT_MSG_V3[..16].to_vec();
+    message.extend(std::iter::repeat_n(b'x', 160));
+    assert_eq!(message.len(), consts::MAX_FRAME_SIZE);
+    let t0 = Instant::now();
+    let mut session: Session<u32> = Session::new(Framing::Datagram);
+    session.submit(Command::SyncNextMessage, 1, t0);
+    assert_eq!(
+        session.poll_transmit(),
+        Some(vec![0x0a]),
+        "a Bluetooth write has no stream header"
+    );
+    session.handle_frame(&message, t0);
+    match session.poll_output() {
+        Some(Output::Reply {
+            tag: 1,
+            result: Ok(Reply::Frame(Event::ContactMessage(got))),
+        }) => assert_eq!(got.text, "x".repeat(160)),
+        other => panic!("unexpected {other:?}"),
+    }
+    // and a send of 160 bytes of text is written as one frame
+    session.submit(
+        Command::SendText {
+            kind: TextType::Plain,
+            attempt: 0,
+            timestamp: 1,
+            to: [0; 6],
+            text: "y".repeat(160),
+        },
+        2,
+        t0,
+    );
+    let written = session.poll_transmit().unwrap();
+    assert!(written.len() <= consts::MAX_FRAME_SIZE);
+    assert_eq!(written.first(), Some(&consts::cmd::SEND_TXT_MSG));
+}
+
+#[test]
 fn session_one_command_at_a_time_with_pushes_apart() {
     let t0 = Instant::now();
     let mut session: Session<u32> = Session::new(Framing::Stream);

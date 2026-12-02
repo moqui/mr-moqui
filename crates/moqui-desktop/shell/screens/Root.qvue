@@ -153,22 +153,35 @@ along with this software (see the LICENSE.md file). If not, see
         </q-list>
     </q-drawer>
     <!-- The account's mesh radio (plans/Chat-Mesh.md §4.7): a USB radio by its serial port or a Wi-Fi radio by its host and
-        port, linked once while online (its code goes from the radio to the server's), its waiting messages read on a timer,
-        and its key kept on this computer if the user chooses (§4.12). -->
+        port, and on a phone a USB radio or a Bluetooth radio the phone finds (CM10; the host's status names the kinds),
+        linked once while online (its code goes from the radio to the server's), its waiting messages read on a timer
+        (on a phone only while it is kept in the background, by a service with its notification), and its key kept on
+        this computer if the user chooses (§4.12). -->
     <q-dialog v-model="meshBox.open">
         <q-card class="m-shell-mesh-box" style="min-width:320px;max-width:480px">
             <q-card-section class="text-h6">{{t('Mesh radio')}}</q-card-section>
             <q-card-section class="q-pt-none text-body2 m-muted">{{meshIntro}}</q-card-section>
             <q-card-section class="q-pt-none q-gutter-sm">
-                <q-btn-toggle v-model="meshBox.kind" no-caps dense unelevated toggle-color="primary" :options="meshKinds"></q-btn-toggle>
+                <q-btn-toggle v-model="meshBox.kind" no-caps dense unelevated toggle-color="primary" :options="meshKinds" @update:model-value="meshKindChanged"></q-btn-toggle>
                 <q-select v-if="meshBox.kind === 'serial'" v-model="meshBox.path" dense outlined use-input new-value-mode="add-unique" hide-dropdown-icon
                     :options="meshBox.ports" :label="t('Serial port')" class="m-shell-mesh-path"></q-select>
+                <div v-else-if="meshOwnLink" class="row items-center q-col-gutter-sm">
+                    <q-select v-model="meshBox.device" dense outlined emit-value map-options class="col m-shell-mesh-device" :options="meshDeviceOptions"
+                        :label="meshBox.kind === 'ble' ? t('Bluetooth radio') : t('USB radio')"></q-select>
+                    <div><q-btn flat dense no-caps icon="sym_o_search" class="m-shell-mesh-look" :label="meshBox.kind === 'ble' ? t('Look for radios') : t('Look again')"
+                        :loading="meshBox.looking" @click="meshLook"></q-btn></div>
+                </div>
                 <div v-else class="row q-col-gutter-sm">
                     <q-input v-model="meshBox.host" dense outlined class="col m-shell-mesh-host" :label="t('Host on the local network')"></q-input>
                     <q-input v-model.number="meshBox.port" dense outlined type="number" style="width:100px" :label="t('Port')"></q-input>
                 </div>
                 <div v-if="meshBox.kind === 'tcp'" class="text-caption text-warning m-shell-mesh-tcp">{{t('A Wi-Fi radio has no password: anyone on its network can use it. Only a local address or name is taken, and its key never goes over it.')}}</div>
-                <q-toggle v-model="meshBox.poll" dense :label="t('Check the radio for messages while the app runs')"></q-toggle>
+                <div v-if="meshBox.kind === 'ble'" class="text-caption m-muted m-shell-mesh-pin">{{t('When the radio asks to pair, type the PIN it shows, or its default 123456.')}}</div>
+                <template v-if="meshStatus && meshStatus.backgroundService">
+                    <q-toggle v-model="meshBox.background" dense class="m-shell-mesh-background" :label="t('Keep the radio connected while the app is in the background')"></q-toggle>
+                    <div class="text-caption m-muted">{{t('A notification shows while it is, and the radio is checked for messages. Off, the radio is read only while the app is open.')}}</div>
+                </template>
+                <q-toggle v-else v-model="meshBox.poll" dense :label="t('Check the radio for messages while the app runs')"></q-toggle>
             </q-card-section>
             <q-list v-if="meshStatus && meshStatus.configured" dense class="m-shell-mesh-status">
                 <q-item><q-item-section>{{meshConnectedText}}</q-item-section></q-item>
@@ -381,7 +394,8 @@ module.exports = {
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
-            meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [] }
+            meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
+                device: '', name: '', devices: [], looking: false, background: false }
         };
     },
     computed: {
@@ -400,7 +414,22 @@ module.exports = {
         meshIntro() {
             return t('A mesh radio of yours reaches the server radio when the server cannot be reached over the internet or the local network: messages go as text, and the rooms you follow on the mesh come to it.');
         },
-        meshKinds() { return [{ label: t('USB'), value: 'serial' }, { label: t('Wi-Fi'), value: 'tcp' }]; },
+        // the kinds the host offers: serial and Wi-Fi on the desktop; USB, Bluetooth and Wi-Fi on a phone
+        meshKinds() {
+            const labels = { serial: t('USB'), usb: t('USB'), ble: t('Bluetooth'), tcp: t('Wi-Fi') };
+            const kinds = (this.meshStatus && this.meshStatus.kinds) || ['serial', 'tcp'];
+            return kinds.map((value) => ({ label: labels[value] || value, value }));
+        },
+        // a phone's USB or Bluetooth radio, chosen from what the phone finds
+        meshOwnLink() { return this.meshBox.kind === 'usb' || this.meshBox.kind === 'ble'; },
+        meshDeviceOptions() {
+            const label = (name, address) => (name && name !== address ? name + ' (' + address + ')' : address);
+            const list = this.meshBox.devices.map((device) => ({ label: label(device.name, device.address), value: device.address }));
+            if (this.meshBox.device && !list.some((option) => option.value === this.meshBox.device)) {
+                list.unshift({ label: label(this.meshBox.name, this.meshBox.device), value: this.meshBox.device });
+            }
+            return list;
+        },
         meshKeyTip() {
             return t('A radio is known by its private key: kept here, a replacement radio can take the old one\u2019s place. Whoever can read this computer\u2019s key store could use it too.');
         },
@@ -879,9 +908,34 @@ module.exports = {
         },
         openMesh() {
             const setting = (this.meshStatus && this.meshStatus.setting) || {};
-            Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || 'tcp', path: setting.path || '', host: setting.host || '',
-                port: setting.port || 5000, poll: setting.poll !== false });
-            host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            const own = setting.kind === 'usb' || setting.kind === 'ble';
+            // a new radio: Bluetooth on a phone (the radio a person carries), Wi-Fi on the desktop
+            const first = this.meshKinds.some((kind) => kind.value === 'ble') ? 'ble' : 'tcp';
+            Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || first, path: own ? '' : setting.path || '',
+                host: setting.host || '', port: setting.port || 5000, poll: setting.poll !== false, background: setting.background === true,
+                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false });
+            if (this.meshBox.kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            if (this.meshBox.kind === 'usb') this.meshLook();
+        },
+        meshKindChanged(kind) {
+            const setting = (this.meshStatus && this.meshStatus.setting) || {};
+            Object.assign(this.meshBox, { devices: [], result: '', device: setting.kind === kind ? setting.path || '' : '', name: setting.kind === kind ? setting.name || '' : '' });
+            if (kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            // a USB radio is listed at once; a Bluetooth scan asks its permissions first, so it waits for Look for radios
+            if (kind === 'usb') this.meshLook();
+        },
+        // the phone's USB radios, or the Bluetooth radios a short scan finds (its permissions asked the first time)
+        meshLook() {
+            const box = this.meshBox;
+            box.looking = true;
+            box.result = box.kind === 'ble' ? t('Looking for mesh radios nearby') : '';
+            return host().mesh('devices', { kind: box.kind }).then((answer) => {
+                box.devices = (answer && answer.devices) || [];
+                if (!box.device && box.devices.length) box.device = box.devices[0].address;
+                if (box.devices.length) box.result = '';
+                else if (box.kind === 'ble') box.result = t('No mesh radio found nearby: is its Bluetooth on, and is it not connected to another app?');
+                else box.result = t('No USB radio found: plug it in and look again.');
+            }, (err) => { box.result = String((err && err.message) || err || t('That did not work')); }).then(() => { box.looking = false; });
         },
         // the kept key goes only to the radio the user confirms by its name
         meshRestore() {
@@ -891,7 +945,10 @@ module.exports = {
         },
         saveMesh() {
             const box = this.meshBox;
-            this.meshAction('set', { kind: box.kind, path: String(box.path || ''), host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll });
+            const own = this.meshOwnLink;
+            const found = box.devices.find((device) => device.address === box.device);
+            this.meshAction('set', { kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
+                host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
         // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
         meshAction(action, setting) {
