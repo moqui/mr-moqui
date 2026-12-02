@@ -168,6 +168,11 @@ fn run_sql(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     if !may_run_sql() {
         return none();
     }
+    // a command over a mesh reads with SQL, never changes (plans/Chat-Mesh.md §4.6): no write, no DDL
+    if flag(parameters, "allowChanges") && moqui_core::service::mesh_admin::mesh_origin().is_some() {
+        add_error("SQL that changes the database is not run by a command over a mesh");
+        return none();
+    }
     let Some(group) = group_of(parameters, facade) else {
         return none();
     };

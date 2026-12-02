@@ -25,6 +25,7 @@ use serde_json::{json, Value as Json};
 use super::schema::{object, Property};
 use super::*;
 use crate::run::context::TurnContext;
+use moqui_core::context::ExecutionContext;
 
 /// The capability of the test tools; a test run adds it with `StartRequest.extra_caps`.
 pub(crate) const TEST_CAP: &str = "test.tools";
@@ -240,6 +241,7 @@ fn approving(name: &str, classification: Classification) -> ToolSpec {
                 Property::optional("handoff", "boolean", ""),
                 Property::optional("hold", "boolean", ""),
                 Property::optional("panic", "boolean", ""),
+                Property::optional("member", "boolean", ""),
             ]),
             classification,
         )
@@ -309,6 +311,27 @@ fn approved_run(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> To
     }
     let key = key_of(args);
     note(&key, Instant::now());
+    // a write that would widen its user's access (a group of the sealed permissions): noted as written or refused
+    if args.get("member").and_then(Json::as_bool).unwrap_or(false) {
+        let user_id = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+        let written = ExecutionContext::with_current(|ec| ec.factory().entity())
+            .flatten()
+            .ok_or_else(|| "no facade".to_string())
+            .and_then(|facade| {
+                let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+                let mut member = facade
+                    .make_value("moqui.security.UserGroupMember")
+                    .map_err(|e| e.to_string())?;
+                member.set("userGroupId", Value::string("ADMIN_ADV"));
+                member.set("userId", Value::string(&user_id));
+                member.set("fromDate", Value::I64(0));
+                member.create(&facade).map_err(|e| e.to_string())
+            });
+        note(
+            &format!("{key}:member-{}", if written.is_ok() { "written" } else { "refused" }),
+            Instant::now(),
+        );
+    }
     // a write that stops after it began: it blocks until the test releases it, or panics
     if args.get("hold").and_then(Json::as_bool).unwrap_or(false) {
         wait_released(&key);

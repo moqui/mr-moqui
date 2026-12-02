@@ -446,6 +446,15 @@ fn set_with(
     set_with_holding(factory, settings, persist, inputs, None)
 }
 
+/// No conf setting, the mesh admin switches among them, is changed or reloaded by a command over a mesh
+/// (plans/Chat-Mesh.md §4.6).
+fn refuse_over_mesh() -> Result<(), Error> {
+    if crate::service::mesh_admin::mesh_origin().is_some() {
+        return Err(Error::new("the conf is not changed by a command over a mesh"));
+    }
+    Ok(())
+}
+
 /// [`set_with`], running no hook of `holding`.
 fn set_with_holding(
     factory: &ExecutionContextFactory,
@@ -454,6 +463,7 @@ fn set_with_holding(
     inputs: &Inputs<'_>,
     holding: Option<Group>,
 ) -> Result<Vec<SetOutcome>, Error> {
+    refuse_over_mesh()?;
     let applying = factory.extension(|_| Applying::default());
     let held = lock(&applying.0);
     let running = MNode::parse_text("running", &factory.conf_text())?;
@@ -842,6 +852,7 @@ pub fn preview(factory: &ExecutionContextFactory) -> Result<ConfReport, Error> {
 ///
 /// When a conf file does not parse; the running conf stays.
 pub fn apply(factory: &ExecutionContextFactory) -> Result<ConfReport, Error> {
+    refuse_over_mesh()?;
     let applying = factory.extension(|_| Applying::default());
     let held = lock(&applying.0);
     let disk = merged_from_files(factory, &factory.components())?;
@@ -865,6 +876,7 @@ pub fn preview_conf(factory: &ExecutionContextFactory, disk: &MNode) -> Result<C
 ///
 /// When the running conf does not parse.
 pub fn apply_conf(factory: &ExecutionContextFactory, disk: &MNode) -> Result<ConfReport, Error> {
+    refuse_over_mesh()?;
     let applying = factory.extension(|_| Applying::default());
     let held = lock(&applying.0);
     run(factory, disk, Some(held))

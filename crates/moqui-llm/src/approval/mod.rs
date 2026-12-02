@@ -1004,6 +1004,9 @@ pub enum Channel {
     Policy,
     /// The user's click on a Button a canvas drew (open question 13: the click is the approval).
     Canvas,
+    /// A confirmation number from a registered mesh address inside its unlocked admin session (plans/Chat-Mesh.md
+    /// §4.5, §4.6): [`Decider::mesh`] only.
+    Mesh,
 }
 
 impl Channel {
@@ -1015,6 +1018,7 @@ impl Channel {
             Channel::Link => "link",
             Channel::Policy => "policy",
             Channel::Canvas => "canvas",
+            Channel::Mesh => "mesh",
         }
     }
 
@@ -1025,8 +1029,8 @@ impl Channel {
     }
 }
 
-/// Who decides an approval, and through what. Made only from the request in progress ([`Decider::from_request`]), or
-/// by the evaluation harness and the tests for a scripted user.
+/// Who decides an approval, and through what. Made only from the request in progress ([`Decider::from_request`]), from
+/// an unlocked mesh admin session ([`Decider::mesh`]), or by the evaluation harness and the tests for a scripted user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decider {
     user_id: String,
@@ -1034,6 +1038,32 @@ pub struct Decider {
 }
 
 impl Decider {
+    /// The holder of mesh admin session `session_id` deciding by a confirmation number from its registered address
+    /// (plans/Chat-Mesh.md §4.5, decided 2026-12-01): only while the session is open and its address has admin on
+    /// (`moqui_core::service::mesh_admin::session_holder`), so it lapses with the session; never in an agent's run's
+    /// context. The decision is the session's user's, on their own approvals.
+    ///
+    /// # Errors
+    ///
+    /// Why it may not decide.
+    pub fn mesh(facade: &EntityFacade, session_id: &str) -> Result<Self, String> {
+        let refused = || "an approval is decided over a mesh only inside an unlocked admin session".to_string();
+        if ExecutionContext::with_current(|ec| ec.agent_origin().is_some() || ec.mesh_origin().is_some())
+            .unwrap_or(true)
+        {
+            return Err(refused());
+        }
+        let now = jiff::Timestamp::now().as_millisecond();
+        match moqui_core::service::mesh_admin::session_holder(facade, session_id, now) {
+            Ok(Some((user_id, _address))) if !user_id.is_empty() => Ok(Self {
+                user_id,
+                channel: Channel::Mesh,
+            }),
+            Ok(_) => Err(refused()),
+            Err(error) => Err(format!("the mesh admin session was not read: {error}")),
+        }
+    }
+
     /// The current user deciding through the request in progress: a browser render authenticated by its session
     /// cookie whose transition presented a valid session token (the drawer, a chat card, a link; `channel` says
     /// which, the drawer by default), or the terminal client. Refused for a header-authenticated request (Basic,
@@ -1047,7 +1077,9 @@ impl Decider {
     pub fn from_request(channel: Option<Channel>) -> Result<Self, String> {
         let refused =
             || "an approval is decided only by its user in the app: a browser session or the terminal".to_string();
-        if ExecutionContext::with_current(|ec| ec.agent_origin().is_some()).unwrap_or(true) {
+        if ExecutionContext::with_current(|ec| ec.agent_origin().is_some() || ec.mesh_origin().is_some())
+            .unwrap_or(true)
+        {
             return Err(refused());
         }
         let user_id = moqui_core::user::current_user_id()

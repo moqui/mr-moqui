@@ -2460,6 +2460,16 @@ along with this software (see the LICENSE.md file). If not, see
                         Whether a mesh radio's TCP host may be any address. False keeps it to loopback and private
                         addresses: a TCP companion radio has no authentication, and anyone on its network can use
                         it (plans/Chat-Mesh.md §4.2).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="admin-commands" type="xs:string" default="off"><xs:annotation><xs:documentation>
+                        Commands from a bridged sender (a registered mesh address; plans/Chat-Mesh.md §4.6): off (none),
+                        registered (the registered commands only) or admin (also the command line's commands and assist,
+                        for a holder of MESH_ADMIN inside an unlocked admin session of an address they turned it on for;
+                        logged at start). Any other value is off, logged as an error.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="admin-session-minutes" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
+                        How long an admin session a registered address unlocked lasts.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="confirm-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>
+                        How long a changing command over a mesh waits for the same address to send its confirmation
+                        number.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="server-name" type="xs:string" default="localhost"/>

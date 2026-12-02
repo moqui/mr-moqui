@@ -478,6 +478,7 @@ fn a_run_started_from_a_narrowed_session_is_narrowed_on_any_surface() {
     let origin = |run_id: Option<String>| {
         bed.ctx
             .set_agent_origin(run_id.map(|run_id| moqui_core::context::AgentOrigin {
+                mesh_session: None,
                 floor_scope: None,
                 agent_id: "assist".to_string(),
                 run_id: Some(run_id),
@@ -780,6 +781,7 @@ fn a_run_started_under_a_narrow_credential_keeps_its_scope() {
     assert_eq!(full, ["conf=true gateway=true"], "a run of a full sign-in");
     // the request's sign-in by an app password taken for `ai`: its floor, as the origin of carried work sets it
     bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+        mesh_session: None,
         agent_id: String::new(),
         run_id: None,
         withheld: None,

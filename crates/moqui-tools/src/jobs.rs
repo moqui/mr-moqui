@@ -513,6 +513,11 @@ pub(crate) fn run_database_job(
     if !require_admin("Running a database job") {
         return Ok(Out::new());
     }
+    // a plan's statements change the database: never from a command over a mesh (plans/Chat-Mesh.md §4.6)
+    if moqui_core::service::mesh_admin::mesh_origin().is_some() {
+        add_error("a database job is not run by a command over a mesh");
+        return Ok(Out::new());
+    }
     recover_stale(facade);
     let job_id = text(parameters, "jobId");
     let Some(job) = find_job(facade, &job_id)? else {

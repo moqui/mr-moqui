@@ -99,7 +99,7 @@ fn an_external_actor_is_refused() {
 #[test]
 fn the_command_line_waits_for_an_admin_session_over_a_bridge() {
     assert!(admin_open(&Origin::Local));
-    // CM6 opens it inside an unlocked admin session; until then a verified sender is refused too
+    // a bridged line, verified or not, goes through the mesh admin gate (super::mesh_admin::gate), never this
     assert!(!admin_open(&bridged(true)));
 }
 
@@ -136,6 +136,7 @@ fn registered(verb: &str, permission: &str) -> Registered {
         required_permission: permission.to_string(),
         description: String::new(),
         args_hint: String::new(),
+        changing: false,
     }
 }
 

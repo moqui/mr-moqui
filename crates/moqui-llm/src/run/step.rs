@@ -970,8 +970,12 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     // what the user turned off for agents narrows every check of a drawer or terminal run; the others keep the user's
     // full authority (plans: assist agent security granularity, phase 2)
     let withheld = narrow::for_run(&run)?;
+    // a run a line over a mesh started runs marked, so its tools are refused what the command line is
+    // (plans/Chat-Mesh.md §4.6)
+    let mesh_session = quietly(|| moqui_core::service::mesh_admin::run_mark(&facade, run_id));
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
+            mesh_session,
             floor_scope: run.narrow_scope.clone(),
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
@@ -2796,6 +2800,8 @@ impl Turn {
         }
         let this = &*self;
         let can_ask = this.run.caps.has(caps::APPROVAL_INLINE) || this.run.caps.has(caps::APPROVAL_LINK);
+        // the step's mark of a run over a mesh, kept in each tool call's own context
+        let mesh_session = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
         let results: Vec<(ToolOutcome, EventSink, Budget)> = std::thread::scope(|scope| {
             let handles: Vec<_> = prepared
                 .iter()
@@ -2803,12 +2809,14 @@ impl Turn {
                     let mut sink = this.sink.detached();
                     let mut budget = this.budget.clone();
                     let args = args.clone();
+                    let mesh_session = mesh_session.clone();
                     scope.spawn(framework_thread(move || {
                         let context = this.factory.new_context();
                         let _entered = context.enter();
                         let outcome = match login(&this.user) {
                             Ok(()) => {
                                 context.set_agent_origin(Some(AgentOrigin {
+                                    mesh_session: mesh_session.clone(),
                                     floor_scope: this.run.narrow_scope.clone(),
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),

@@ -58,6 +58,13 @@ moqui_entity::hooks::submit! {
         disable_authz: || ExecutionContext::with_current(|ec| Box::new(ec.disable_authz()) as Guard),
         push_entity: |name, action, requires_authz, sub_type| {
             ExecutionContext::with_current(|ec| {
+                // a command over a mesh never widens its own access (plans/Chat-Mesh.md §4.6), authorization or not
+                if action != "view" && ec.mesh_origin().is_some() && crate::service::mesh_admin::guarded_write(name) {
+                    tracing::warn!(entity = %name, "a {action} of {name} was refused: not offered over a mesh");
+                    return Err(crate::context::Error::new(format!(
+                        "{name} is not changed by a command over a mesh"
+                    )));
+                }
                 ec.push_checked("AT_ENTITY", name, action, Authz::required_if(requires_authz), Tarpit::Skip, None)?;
                 ec.set_hit_detail(Some(sub_type), None);
                 Ok(())

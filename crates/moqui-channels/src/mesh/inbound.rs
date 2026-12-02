@@ -27,6 +27,13 @@
 //! - **A channel message** of a channel a room is mapped to is posted through `ingest#Event` as the name before its
 //!   colon, an external actor with no key behind it (`name:<name>`): nothing verifies it.
 //!
+//! - **Admin over a mesh** (plans/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered address,
+//!   every command line (`!<command>`, and a confirmation number when one waits for the address) passes the replay
+//!   checks first (`MeshAdminServices.accept#Line`: the sender timestamp, the line's hash, an app's command MAC, the
+//!   wait after failures) and is posted under the event id it was accepted with, by which the node finds it; `unlock`
+//!   and `where` pass them too and are answered here, never posted to a room (a code stays out of the room); `lock` and
+//!   `lock all` are taken whatever the address's state, since they only take access away.
+//!
 //! The answers go back as direct messages, fitted ([`super::fit`]), with no wait for their acknowledgements.
 
 use std::collections::BTreeMap;
@@ -41,8 +48,10 @@ use super::line::{bare_code, parse, Line};
 use super::radio::{fingerprint, Session, REPLY_FLIGHT_WAIT};
 use super::{Inner, LinkTry};
 use crate::sms::with_mark;
+use moqui_core::service::mesh_admin;
 
 const MESH: &str = "org.moqui.chat.MeshServices";
+const MESH_ADMIN: &str = "org.moqui.chat.MeshAdminServices";
 /// The one answer of a refusal, as chat commands give it.
 pub const REFUSED: &str = "That is not available here.";
 /// The most strangers a radio answers an hour, whatever their keys.
@@ -92,6 +101,8 @@ struct Incoming<'a> {
     hex: String,
     name: String,
     sent_at: u32,
+    /// The line as it came, with an app's MAC suffix: what the replay checks read.
+    raw: String,
     sender: Json,
 }
 
@@ -122,6 +133,65 @@ impl Incoming<'_> {
 
     fn call(&self, service: &str, values: Json) -> Result<Json, String> {
         crate::call(&format!("{MESH}.{service}"), params(values)).map(|out| json_of(&out))
+    }
+
+    fn call_admin(&self, service: &str, values: Json) -> Result<Json, String> {
+        crate::call(&format!("{MESH_ADMIN}.{service}"), params(values)).map(|out| json_of(&out))
+    }
+
+    /// The id a line of this message is posted under.
+    fn event_id(&self, text: &str) -> String {
+        format!(
+            "dm:{}:{}:{}",
+            self.hex.get(..12).unwrap_or_default(),
+            self.sent_at,
+            short_hash(text)
+        )
+    }
+
+    /// The replay checks of this message's line (§4.6 item 6), kept under `event_id` when it is to be posted: true
+    /// when accepted. A refusal is answered vaguely; a line seen before is dropped with no answer.
+    fn accepted(&self, event_id: Option<&str>) -> bool {
+        let out = self.call_admin(
+            "accept#Line",
+            json!({"externalKey": self.hex, "senderStamp": i64::from(self.sent_at), "text": self.raw,
+                "externalEventId": event_id, "chatBridgeId": self.bridge()}),
+        );
+        match out.as_ref().ok().and_then(|out| word(out, "outcome")) {
+            Some("accepted") => true,
+            // seen before, a counter used before, an earlier timestamp: dropped with no answer
+            Some("dropped") => false,
+            // a radio whose clock is ahead is told so, and its line not taken
+            Some("clockAhead") => {
+                self.reply(out.as_ref().ok().and_then(|out| word(out, "text")).unwrap_or(REFUSED));
+                false
+            }
+            _ => {
+                if let Err(error) = &out {
+                    tracing::warn!(
+                        "Mesh radio of bridge {}: a line from {} was not checked: {error}",
+                        self.bridge(),
+                        fingerprint(&self.key)
+                    );
+                }
+                self.reply(REFUSED);
+                false
+            }
+        }
+    }
+
+    /// An admin line answered here: `service` of MeshAdminServices, with the bridge it came through, its answer sent
+    /// back; an empty answer (a `lock` dropped as a replay) sends nothing.
+    fn admin(&self, service: &str, mut values: Json) {
+        values["chatBridgeId"] = json!(self.bridge());
+        match self.call_admin(service, values) {
+            Ok(out) => match out.get("text").and_then(Json::as_str) {
+                Some("") => {}
+                Some(text) => self.reply(text),
+                None => self.reply(REFUSED),
+            },
+            Err(error) => self.failed(service, &error),
+        }
     }
 
     /// The service run as the address's user (their room with the node, a direct room they make).
@@ -244,13 +314,33 @@ impl Incoming<'_> {
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
             ) {
                 Ok(out) if word(&out, "reasonCode").is_none() => {
-                    self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command)
+                    // the replay checks first, under the id it is posted as, so the node finds it accepted
+                    if self.accepted(Some(&self.event_id(&command))) {
+                        self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
+                    }
                 }
                 Ok(_) => self.reply(REFUSED),
                 Err(error) => self.failed("command", &error),
             },
-            // what an external person may not: a person to write to, a command
-            Line::To { .. } | Line::Command(_) => self.reply(REFUSED),
+            Line::Unlock(code) if linked => {
+                if self.accepted(None) {
+                    self.admin("unlock#Session", json!({"externalKey": self.hex, "code": code}));
+                }
+            }
+            // it only takes access away: taken whatever the address's state
+            Line::Lock { all } if linked => self.admin(
+                "lock#Session",
+                json!({"externalKey": self.hex, "all": all, "text": self.raw, "senderStamp": i64::from(self.sent_at)}),
+            ),
+            Line::Where if linked => {
+                if self.accepted(None) {
+                    self.admin("get#Where", json!({"externalKey": self.hex}));
+                }
+            }
+            // what an external person may not: a person to write to, a command, admin
+            Line::To { .. } | Line::Command(_) | Line::Unlock(_) | Line::Lock { .. } | Line::Where => {
+                self.reply(REFUSED);
+            }
             Line::Link(_) => self.reply(&format!(
                 "This radio is linked to {} already",
                 word(&self.sender, "userName").unwrap_or("you")
@@ -288,12 +378,7 @@ impl Incoming<'_> {
 
     /// A line to a followed room: tag `tag`, else the room used last.
     fn post(&self, tag: Option<i64>, text: &str) {
-        let event = format!(
-            "dm:{}:{}:{}",
-            self.hex.get(..12).unwrap_or_default(),
-            self.sent_at,
-            short_hash(text)
-        );
+        let event = self.event_id(text);
         let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "tagNum": tag, "text": text,
             "externalEventId": event, "originDate": i64::from(self.sent_at) * 1000, "displayName": self.name});
         // the bridge's transport mark: the radio authenticated the sender, for ingest#Event's external path
@@ -418,6 +503,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
         hex,
         name: resolved.name.clone(),
         sent_at,
+        raw: text.to_string(),
         sender,
     };
     let parsed = parse(text);
@@ -425,7 +511,7 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
         if line.sender.get("accountOpen").and_then(Json::as_bool) != Some(true) {
             line.reply(REFUSED);
         } else {
-            line.dispatch(parsed);
+            line.dispatch(admin_parse(&line, parsed));
         }
         return resolved.name;
     }
@@ -450,6 +536,42 @@ pub fn direct(inner: &Inner, session: &Session, from: &NodeKey, sent_at: u32, te
         }
     }
     resolved.name
+}
+
+/// A registered address's line read for the admin path (§4.6): an app's ` ~<counter>.<mac>` suffix is taken off a
+/// command or admin line before it is read (the replay checks verify it on the line as it came), and a bare
+/// confirmation number (`4821`, `no 4821`) goes to the node's room when one waits for the address.
+fn admin_parse(line: &Incoming<'_>, parsed: Line) -> Line {
+    let (bare, suffix) = mesh_admin::split_mac(&line.raw);
+    if suffix.is_some() {
+        let read = parse(bare);
+        let admin = matches!(
+            read,
+            Line::Command(_) | Line::Unlock(_) | Line::Lock { .. } | Line::Where
+        );
+        if !admin && mesh_admin::confirmation_of(bare).is_none() {
+            return parsed;
+        }
+        return confirmation_or(line, bare, read);
+    }
+    confirmation_or(line, bare, parsed)
+}
+
+/// `parsed`, or the confirmation number in `bare` as a command to the node when one waits for the address.
+fn confirmation_or(line: &Incoming<'_>, bare: &str, parsed: Line) -> Line {
+    if mesh_admin::confirmation_of(bare).is_none() {
+        return parsed;
+    }
+    let waiting = line
+        .call_admin("check#ConfirmPending", json!({"externalKey": line.hex}))
+        .ok()
+        .and_then(|out| out.get("waiting").and_then(Json::as_bool))
+        == Some(true);
+    if waiting {
+        Line::Command(bare.trim().to_string())
+    } else {
+        parsed
+    }
 }
 
 /// A channel message on slot `slot`: to the room mapped to that channel, as the name before its colon.

@@ -5142,7 +5142,7 @@ along with this software (see the LICENSE.md file). If not, see
             calling the service its agentRef names with chatRoomId, eventSeq, agentUserId, senderUserId, senderActorId,
             senderName, body, bodyText and threadRootEventSeq (the message is in the parameters, so the agent need not read
             it; an external actor's message, which only a room whose agentsReadExternal is Y hands on, has no senderUserId). send#Message runs it
-            asynchronously for each agent member of the room but the sender. Without an agentRef nothing is done (logged).
+            asynchronously for each agent member of the room but the sender. Without an agentRef nothing is done (logged), and nor with one chat@agent-entry-services does not name (reasonCode notEntryService).
             The agent replies with send#Message and senderUserId (authorization disabled). Failure tolerant: an error is
             logged.</description>
         <in-parameters>
@@ -5157,7 +5157,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bodyText" allow-html="any"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
         </in-parameters>
+        <out-parameters><parameter name="reasonCode"><description>notEntryService: the member's agentRef is no service
+            chat@agent-entry-services names, so nothing ran</description></parameter></out-parameters>
         <actions><script><![CDATA[
+            reasonCode = null
             if (ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).condition('encrypted', 'Y').disableAuthz().count()) {
                 ec.logger.warn(`Chat message ${chatRoomId}::${eventSeq} of an encrypted room not handed to agent ${agentUserId}`); return }
             if (!agentRef) {
@@ -5165,6 +5168,13 @@ along with this software (see the LICENSE.md file). If not, see
                 agentRef = row ? row.agentRef : null
             }
             if (!agentRef) { ec.logger.info(`Chat agent ${agentUserId} of room ${chatRoomId} has no agentRef; no agent runs in the framework`); return }
+            // the service a member row names runs only when the conf names it too: a row written another way (a script,
+            // a command over a mesh) never picks the service a message runs (plans/Chat-Mesh.md §4.6)
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+                    .split(',').map((name) => name.trim()).filter((name) => name)
+            if (!AGENT_REFS.includes(String(agentRef))) {
+                reasonCode = 'notEntryService'
+                ec.logger.error(`Chat agent ${agentUserId} of room ${chatRoomId} names ${agentRef}, which chat@agent-entry-services does not: not run`); return }
             ec.message.pushErrors()
             try {
                 const parameters = {chatRoomId: chatRoomId, eventSeq: eventSeq, agentUserId: agentUserId,

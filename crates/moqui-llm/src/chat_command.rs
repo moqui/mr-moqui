@@ -18,7 +18,9 @@
 //! more, on the chat surface, in the user's conversation of that room; the observer ([`crate::chat`]) posts the run's
 //! answer, its cards and, when it takes long, a line that it is working, as the node. The agent is the one the user
 //! chose (the preference [`AGENT_PREFERENCE`]) among those serving chat, else `assist`, else the first that serves chat.
-//! An approval is decided from a browser session, as everywhere (the card in the room, or the drawer).
+//! An approval is decided from a browser session, as everywhere (the card in the room, or the drawer); a run started
+//! from an unlocked mesh admin session also asks its address for a confirmation number ([`crate::chat`],
+//! `decide#MeshApproval`, [`crate::approval::Decider::mesh`]; plans/Chat-Mesh.md §4.5).
 
 use std::collections::BTreeMap;
 
@@ -157,6 +159,12 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
     };
     if conversation_id.is_none() && !started.existing && !started.queued {
         crate::chat::tie_conversation(facade, &started, &room_id, None, &text);
+    }
+    // a line over a mesh: the run is noted on it before it is handed on, so every step and tool call runs marked
+    // (plans/Chat-Mesh.md §4.6)
+    if let Some(line_hash) = param(parameters, "meshLineHash") {
+        moqui_core::service::mesh_admin::note_run(facade, &line_hash, &started.run_id);
+        moqui_core::service::mesh_admin::mark_run(facade, &started.run_id, &format!("assist line {line_hash}"))?;
     }
     run::submit_started(&factory, &started)?;
     Ok(BTreeMap::from([("runId".to_string(), Value::string(&started.run_id))]))

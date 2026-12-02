@@ -624,6 +624,22 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 },
             )
         });
+        // under the mark of a command over a mesh, the conversation's active run is marked before the message is
+        // queued to it, so no step of it reads the message unmarked (plans/Chat-Mesh.md §4.6)
+        let mesh_mark = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
+        if let (Some(mark), Some(conversation_id)) = (&mesh_mark, &request.conversation_id) {
+            let active = quietly(|| {
+                facade
+                    .find(CONVERSATION)?
+                    .eq("conversationId", Value::string(conversation_id))
+                    .disable_authz()
+                    .one()
+            })?
+            .and_then(|row| text_of(&row, "activeRunId"));
+            if let Some(active) = active {
+                quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &active, mark))?;
+            }
+        }
         // one try, and one more when the active run the conversation names turns out to have ended
         for _ in 0..2 {
             let outcome = in_tx(&facade, || {
@@ -648,6 +664,10 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                     conversation_id,
                     state,
                 } => {
+                    // the run the message went to keeps the mark before it is resumed
+                    if let Some(mark) = &mesh_mark {
+                        quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &run_id, mark))?;
+                    }
                     if state.is_paused() {
                         resume(factory, &facade, &run_id)?;
                     }
@@ -681,6 +701,13 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         }
         sink.signal(payload);
         quietly(|| sink.flush_logged());
+    }
+    // a run started, or a message queued to one, under the mark of a command over a mesh keeps the mark for its whole
+    // life, its resumes and its child runs included (plans/Chat-Mesh.md §4.6); before it is handed to the pool
+    if let Some(mark) = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten() {
+        if !started.existing {
+            quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &started.run_id, &mark))?;
+        }
     }
     if !request.defer_submit {
         submit_started(factory, &started)?;

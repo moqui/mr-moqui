@@ -143,8 +143,19 @@ struct Bed {
 /// alice and bob, alice's room Ops; the server's radio HQ as bridge MB1 (radio MR1, on loopback TCP) and Ann's radio,
 /// each a contact of the other; the radio's session opened and connected.
 fn bed() -> Bed {
+    bed_with("")
+}
+
+/// [`bed`] with `chat/mesh@admin-commands` at `level` (off, registered, admin).
+fn bed_at(level: &str) -> Bed {
+    bed_with(&format!(
+        r#"<moqui-conf><chat><mesh admin-commands="{level}" admin-session-minutes="10" confirm-seconds="60"/></chat></moqui-conf>"#
+    ))
+}
+
+fn bed_with(conf: &str) -> Bed {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         moqui_core::service::ServicePools::inline(),
         moqui_core::context::framework_dir(),
     );
@@ -737,7 +748,7 @@ fn a_stranger_is_answered_once_a_day_when_the_radio_says_so_and_silence_otherwis
 
 #[test]
 fn a_registered_keys_command_reaches_the_command_dispatch_as_its_user() {
-    let bed = bed();
+    let bed = bed_at("registered");
     let _entered = bed.ctx.enter();
     for (entity, fields) in [
         ("moqui.security.UserGroup", vec![("userGroupId", text("COMMANDERS"))]),
@@ -1250,3 +1261,6 @@ fn the_mesh_says_what_it_carries() {
     assert!(total > 7 * 24 * 3_600_000 && total < 8 * 24 * 3_600_000, "{total}");
     assert_eq!(RETRY.wait_after(1), 60_000);
 }
+
+#[path = "admin_tests.rs"]
+mod admin;

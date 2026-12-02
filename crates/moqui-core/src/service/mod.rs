@@ -66,6 +66,7 @@ mod job_lease;
 mod jobs;
 mod listeners;
 pub mod mail_capture;
+pub mod mesh_admin;
 mod outbox;
 pub mod overlay;
 pub mod pool;

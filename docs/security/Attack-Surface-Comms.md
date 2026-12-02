@@ -829,14 +829,14 @@ plans/Chat-Mesh.md §4.5). `ChatCommand.secas.xml` queues each message of a room
 `ChatCommandServices.handle#NodeLine` (`type="rust"`, `allow-remote="false"`, granted to nobody) runs it after the commit,
 reading the message, its sender, the room's members and its `ChatEventExternal` origin from the database. It takes a line
 only from a local user's message in a direct room of exactly the user and the node, sent from a local session or through
-a bridge whose adapter declares `sender_verified` (none does yet); everything else gets one vague line. A registered
+a bridge whose adapter declares `sender_verified` (a mesh radio on a trusted link); everything else gets one vague line. A registered
 command (`moqui.chat.ChatCommand`, seed rows only) runs as the user, with authorization on, under its service's own
 grants, after the node checks the row's permission. The `moqui>` command line's `service`, `entity`, `js`, `cache clear` and
 `status` run through moqui-host's `Extension::chat_command_line` with the prompt's gates (the dev tools,
 `terminal@command-line`, `SSH_SHELL`) and its place rule, asked of the sender's request when the message is sent
 (`Extension::chat_command_place`, from `queue#NodeLine`, which passes it to `handle#NodeLine`; no HTTP request, as from
 XMPP, an API key or a scheduled send, never meets it), inside the Tools app's screen as at the prompt; from a bridge they
-and `assist` are refused until the admin session of §4.6, and `js` from a bridge beyond it. From any origin an `entity`
+and `assist` run only inside the admin session of §4.6 (below). From any origin an `entity`
 find of an entity with an encrypted field is refused, and a JSON answer with a secret-named field or a field named as some
 entity's encrypted field is withheld; a plain value of a local `js` line is not filtered. Answers are kept out of snippets, pushes and the search index
 (`send#Message` `privateText`). A sender must hold `CHAT_COMMAND` or `SSH_SHELL`; a forwarded message and a message of an
@@ -844,6 +844,67 @@ agent's run are never commands. `assist` starts an agent run as the user (`Agent
 and refusal is a `TerminalSession` row of kind `chat`, with the prompt's audit text (no arguments, `js` as a digest).
 `open#NodeRoom` and the framework's commands (`run#Help`, `run#Status`, `run#Jobs`) are granted to `ALL_USERS` and check
 `CHAT_COMMAND`, `SSH_SHELL` or `ADMIN_OPERATION_VIEW` themselves.
+
+### Admin commands over a mesh
+
+From a bridged sender (a registered mesh address; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh),
+plans/Chat-Mesh.md §4.6) every command waits on `chat/mesh@admin-commands` (`off` by default: none; `registered`; `admin`,
+logged at start), and the command line's commands and `assist` on the gate of `crates/moqui-core/src/service/mesh_admin.rs`,
+which holds the seven checks in one function: the instance at `admin`; `MESH_ADMIN` (sealed, `ADMIN_ADV`), and
+`SSH_SHELL` for the command line; admin turned on for that address by its user (`enable#AddressAdmin`: their own address,
+a signed-in request over IP, and a strong sign-in, a password and a second factor or SSO, in the last hour; never from an
+agent's run or a mesh line); an unlocked session of that address (`unlock <code>` through
+`validate#UserAuthcFactorCode`, which takes the code, or `unlock` alone with the trusted mark `MeshAdminTrust`, set only
+by another holder of the sealed `MESH_ADMIN_TRUST`); the replay checks passed (the adapter's `accept#Line` before it posts
+the line: not earlier than the last accepted sender timestamp, its hash not seen, an app's ` ~<counter>.<mac>` good with a
+counter past the last; the node finds the accepted line by the event id it was posted under, so a line through any other
+way in, another bridge or a forged post, meets none); a direct message over a trusted link (the adapter's
+`sender_verified`; a channel never posts as a user, a shared prefix is refused); and, for `service`, `cache clear`, `js`
+and a registered command marked `changing`, the confirmation number from the same address within
+`chat/mesh@confirm-seconds`. The receiving bridge's trusted link is checked for `unlock`, `lock` and `where` too. A
+refusal ends the session; a wrong code, a bad MAC or a wrong number doubles the wait (30 s to an hour, never a lockout),
+and every tenth tells the user and `ADMIN`; a replay (a line seen before, an earlier timestamp, a counter not past the
+last) is dropped and audited, never counted, so a recorded line cannot lock its holder out; each unlock is told to the
+user and `ADMIN`; `lock all` from any of the user's radios, or by a holder of `MESH_ADMIN_TRUST`, ends the sessions and turns admin
+off until it is turned on again over IP. `js` from a bridge runs only inside such a session, and its plain answer is
+withheld when it looks like a key or a token (a heuristic). Within a session the command line otherwise has the user's
+full authority, as the plan intends, and `js` can do what the server can. The mark is defence in depth: it closes the
+known paths to widening the session's own access, not every path a script with the server's power has. A command runs
+marked as a command over a mesh (`ExecutionContext::mesh_origin`, never cleared by a script), and the mark goes with the
+work it hands on: other contexts, async calls, worker closures, stored queued calls and outbox rows (`meshSession`), and
+an `assist` run a line started (its steps and tool calls). Under the mark, whatever the authorization: the entity layer
+refuses every write of an entity of `use="configuration"` and of `mesh_admin::GUARDED_ENTITIES` by name (the mesh
+admin entities
+and radios and a run's mark, an account's sign-in and credentials, group membership, permissions, capability bundles,
+artifact grants and filters, sign-in providers, the keyring and vault access, service jobs, the outbox, scheduled chat
+messages, and the rows that hold code: wiki spaces, database resource rows, agent code policies and scripts, webhooks,
+git rules, report definition versions, email rules, and the nontransactional entities that grant access or run later:
+drives and shares, wiki space users, git repositories, mirrors, leases, CI environments, runners and secrets,
+deployments, data sources, a managed instance's actions and shares); the resource facade refuses writes, deletes and moves of any file
+on the server's disk but under the runtime's tmp (the location resolved to its path, `..` and `scheme:` forms
+included), every `git://` location, any location with a `.` or `..` segment and, in any segment, `.env`, keys and
+certificates and any file the server runs or compiles (`.fancy` templates among them), each change of a change set
+checked; a member's `agentRef` and a conversation's service names run only when the server lists them for that use; an agent run started under the mark keeps it on its `MeshAdminRun` row for every step, tool
+call and resume; the conf is not changed or
+reloaded; SQL that changes the database and database jobs are refused; `require#RecentAuth` is not passed for disabled
+authorization; the `MeshAdminServices` writes need a signed-in request over IP; and a `service` line is a generic call.
+A sender timestamp more than 10 minutes ahead of the server is refused and not kept, so a radio whose clock ran ahead
+cannot lock its own address out. An agent's write over a mesh becomes a confirmation, decided by
+`Decider::mesh` (moqui-llm, channel `mesh`), made only from the open session of the run's address and never in an agent's
+context. The unlock code, `lock` and `where` are answered by the adapter and never posted to a room. Each session,
+command, confirmation and refusal is a `TerminalSession` row (`mesh-session`, `mesh-command`, and the node's `chat`), with
+names and targets, never arguments.
+
+| Threat | Answer |
+| --- | --- |
+| A replayed message | Single-use unlock codes (a TOTP step is used once too), the sender timestamp and line hash rules, the confirmation echo, the app's counter |
+| A stolen or copied radio (its key can be exported) | The unlock needs the person's second factor; `lock all`; notices of each unlock. For a user an admin marked trusted, only `lock all` and the notices: the mark trades this defence for access, and the dialog that grants it says so |
+| A forged sender | Direct messages are authenticated by the radios; ambiguous prefixes refused; channels never post as a user; a line not accepted by the adapter meets no replay check |
+| Someone on the radio's TCP network | Local addresses only by default; a TCP radio away from this machine verifies its senders only when an administrator trusts its network |
+| Someone reading the traffic later with a captured key | Not defended (no forward secrecy is documented): answers carry no sealed values, a confirmation names a command's target and never its arguments, and a command's arguments should not carry secrets |
+| Guessing codes from a stolen radio | The doubling wait (at most one try an hour after eight), the administrators told at ten, the session's end on any refusal |
+| Jamming or flooding | Not defended; commands have the first priority in the airtime budget |
+| A flaw in the mesh's own cryptography or its closed apps | The unlock and the app's MAC do not rest on it; registered-address identity does |
 
 ## Conf-level shell providers
 

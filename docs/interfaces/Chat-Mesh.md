@@ -95,6 +95,10 @@ A direct message to the server's radio is a line:
 | `help` | The lines, in one message |
 | `!status` | A chat command ([Chat-Commands](../tools/Chat-Commands.md)): it goes to your room with the node, tag 0 (as `0 status`), and the node's answer comes back as `0 <answer>` |
 | `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give |
+| `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
+| `lock`, `lock all` | End this radio's admin session; or every session of yours, with admin turned off for all your radios until you turn it on again in Settings |
+| `4821`, `no 4821` | Confirm or decline the command the node asked about (`confirm 4821: ...`), while one waits for this radio |
+| `where` | The server's local addresses and port (§4.8), for an app to reach it on the network when the internet is down |
 
 **Commands beside the line.** The node's room is a room like the others, followed as tag 0, so `!<command>` (short
 for `0 <command>`) reaches CM5's command dispatch as a bridged sender. It is a verified one only where the link to the
@@ -103,8 +107,12 @@ address (`127.0.0.1`, `::1`, written as such); a TCP radio on another host only 
 this network for it (`MeshRadio.trustNetwork`, off by default), since anyone on that network can take the radio over
 (CM0) and post as any of its registered users. Otherwise a command is refused, as from SMS. Only a registered
 address's direct message posts as a local user; a channel's sender is never one. A user without
-`CHAT_COMMAND` or `SSH_SHELL` gets the vague refusal. The command line's commands and `assist` are refused over the
-mesh until the admin session of [Chat-Mesh §4.6](../../plans/Chat-Mesh.md#46-admin-commands-over-a-mesh) (CM6).
+`CHAT_COMMAND` or `SSH_SHELL` gets the vague refusal. Every command over the mesh waits on `chat/mesh@admin-commands`
+(`off` by default; `registered` for the registered commands), and the command line's commands and `assist` on an
+unlocked admin session of the radio (`admin`; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)).
+Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, its
+hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
+event id it was accepted with, by which the node finds it.
 
 A person without a registered address reaches only what an external user may: the rooms they were added to.
 
@@ -257,16 +265,18 @@ hour for the radio. A link code from a stranger is always read.
   air and a MeshCore text packet's bytes).
 - Framework: `ChatEntities.xml` (the Mesh block: `MeshRadio`, `ChatAddress`, `ChatAddressLinkCode`, `MeshFollow`;
   `CbtMeshCore`, `MnMeshCore`; the outbound policy and airtime block: `ChatRoomBridge`'s policy, `MeshRadio`'s budget,
-  `ChatBridgeFilter`, `ChatBridgePriority`), `org.moqui.chat.MeshServices` (`MeshServices.xml`, `Mesh.js`),
-  `ChatBridgeServices.store#RoomBridgePolicy`, the setting `chat/mesh@tcp-public-hosts`. Screens: basic-comms
-  `System/ChatBridges.xml` (Mesh radios), `BasicComms/Settings/Chat.xml` (Mesh) and `BasicComms/Chat.qvue` (a room's
-  bridges).
+  `ChatBridgeFilter`, `ChatBridgePriority`; the Mesh admin block of CM6), `org.moqui.chat.MeshServices`
+  (`MeshServices.xml`, `Mesh.js`), `org.moqui.chat.MeshAdminServices` (moqui-core `service/mesh_admin.rs`),
+  `ChatBridgeServices.store#RoomBridgePolicy`, the settings `chat/mesh@tcp-public-hosts`, `@admin-commands`,
+  `@admin-session-minutes` and `@confirm-seconds`. Screens: basic-comms `System/ChatBridges.xml` (Mesh radios),
+  `BasicComms/Settings/Chat.xml` (Mesh) and `BasicComms/Chat.qvue` (a room's bridges).
 - Tests: `cargo test -p moqui-channels mesh` (fake radios on loopback: linking with a code, a line to a room, a room's
   message to a follower and quiet, a lost acknowledgement and no radio, a shared prefix refused, a stranger, a command
   to the node and the bridge verified only on a trusted link, `to` only to a person the sender could find, an unlinked
   radio in a room with neither `!` nor `to`, a channel line named as a local user posted as an outside name, a room on a channel and another bridge relaying
   both ways once with the mark, the
-  line, fitting; and in `tests/airtime.rs` a flood within the budget whose rest comes as a digest when the budget has
+  line, fitting; `mesh::tests::admin`, admin over the mesh: the unlock, confirmations, replays, the app's MAC,
+  `lock all`, the wait after failures, `where`, a session that cannot widen its access; and in `tests/airtime.rs` a flood within the budget whose rest comes as a digest when the budget has
   room, a command's answer going while the room's messages wait, the oldest over the queue cap dropped and counted, a
   tagged filter with its mark stripped, a burst of commands stopped at the answers' limit with one busy line; the
   region's sub-bands, the budget's window, ceilings, the answers' limit, the radio's own count and the session's seed,
@@ -275,9 +285,12 @@ hour for the radio. A link code from a stranger is always read.
   `cargo test -p moqui-mesh --test fake_mesh a_kept_contact`,
   `cargo test -p moqui-core --lib chat_bridge::tests::an_adapters_retry`, and `./moq test basic-comms --spec
   BasicCommsMesh` (link and unlink through the services, another user refused and an administrator allowed, a follow
-  stopped by its own user only, a public TCP host refused), with the
+  stopped by its own user only, a public TCP host refused, admin turned on only with a strong sign-in, the trusted
+  mark never one's own), with the
   Mesh sections' renders in `BasicComms` (Settings › Chat) and `BasicCommsBridges` (System › Chat Bridges).
 - **Not checked live:** no radio. Open for one: the stock MeshCore app and a handheld against the node with the
   server's internet off (link, post to a room, get a room's message), real timeouts and hop counts, the channel name
   prefix as the firmware writes it, a full contact table, and for the airtime budget (CM4) MeshCore's preamble and the
-  radio's own count against the estimate.
+  radio's own count against the estimate; CM6's admin commands from a handheld (each check refused when missing, a
+  confirmed `service` call and an `assist` write, a trusted user's unlock, the audit rows and notices), and whether
+  the stock app's sender timestamps only rise.

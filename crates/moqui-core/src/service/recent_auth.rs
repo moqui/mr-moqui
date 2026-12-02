@@ -70,9 +70,10 @@ pub(in crate::service) fn register(
 /// False when refused: the error asking the user to confirm who they are is added and the response carries
 /// [`REAUTH_HEADER`].
 pub(crate) fn require_recent_auth() -> bool {
-    if ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false)
-        || crate::user::recent_auth(DEFAULT_MAX_AGE_SECONDS * 1000)
-    {
+    // a command over a mesh (plans/Chat-Mesh.md §4.6) answers for nothing by disabling authorization: its script could
+    let over_mesh = super::mesh_admin::mesh_origin().is_some();
+    let authz_disabled = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
+    if (authz_disabled && !over_mesh) || crate::user::recent_auth(DEFAULT_MAX_AGE_SECONDS * 1000) {
         return true;
     }
     add_error(localized(REAUTH_TEXT));

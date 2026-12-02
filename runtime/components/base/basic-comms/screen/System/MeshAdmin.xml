@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Admin: Mesh Admin (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh), for a holder of
+    MESH_ADMIN_TRUST (org.moqui.chat.MeshAdminServices find#MeshAdmins, grant#AdminTrust, end#AdminTrust,
+    disable#AddressAdmin, lock#AllAddresses): the users marked trusted to unlock admin commands from their radios without a
+    second factor (Mark a user trusted, never oneself, with a reason and an end date, saying what the mark trades away;
+    Remove), and the radios with admin commands on, with Turn off and Lock all of their user. basic-comms' MoquiConf.xml
+    mounts this in the tools System app. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Mesh Admin" default-menu-index="24" menu-image="sym_o_admin_panel_settings" menu-image-type="icon">
+
+    <transition name="grantTrust">
+        <actions>
+            <entity-find-one entity-name="moqui.security.UserAccount" value-field="account" disable-authz="true">
+                <field-map field-name="username"/></entity-find-one>
+            <if condition="!account"><message error="true">No user ${username}</message><return/></if>
+            <service-call name="org.moqui.chat.MeshAdminServices.grant#AdminTrust" in-map="{userId:account.userId, reason:reason, thruDate:thruDate}"/>
+            <if condition="!ec.message.hasError()"><message type="success">Marked trusted</message></if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="endTrust">
+        <service-call name="org.moqui.chat.MeshAdminServices.end#AdminTrust" in-map="{userId:userId}"/>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disableAddress">
+        <service-call name="org.moqui.chat.MeshAdminServices.disable#AddressAdmin" in-map="{chatAddressId:chatAddressId}"/>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="lockAllOf">
+        <service-call name="org.moqui.chat.MeshAdminServices.lock#AllAddresses" in-map="{userId:userId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Locked: admin commands are off for all of that user's radios</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions><script><![CDATA[
+        const L = (text) => ec.l10n.localize(text)
+        const out = ec.service.sync().name('org.moqui.chat.MeshAdminServices.find#MeshAdmins').call() || {}
+        allowed = !ec.message.hasError()
+        ec.message.clearErrors()
+        const when = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, yyyy h:mm a') : '')
+        trustList = Array.from(out.trustList || []).map((row) => Object.assign({}, row, {sinceText: when(row.fromDate),
+            untilText: row.thruDate ? when(row.thruDate) : L('Until removed')}))
+        addressList = Array.from(out.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
+            untilText: row.adminThruDate ? when(row.adminThruDate) : L('Until turned off'),
+            sessionText: row.sessionOpen ? L('Unlocked now') : ''}))
+        grantForm = {username: '', reason: '', thruDate: ''}
+    ]]></script></actions>
+
+    <widgets>
+        <container style="row items-center q-mb-sm"><label type="h6" text="Mesh admin" style="q-my-none"/></container>
+        <section name="NotAllowed" condition="!allowed"><widgets>
+            <label type="p" style="m-muted" text="Mesh admin is for those who hold MESH_ADMIN_TRUST."/>
+        </widgets><fail-widgets>
+            <label type="p" style="m-muted" text="Admin commands from a registered radio, for an emergency with no network but the mesh: each user turns them on for a radio of theirs, with a strong sign-in; here you mark who may unlock without a second factor, and stop anyone's."/>
+            <container-box><box-header title="Trusted to unlock without a second factor"/><box-body>
+                <container-dialog id="GrantTrustDialog" button-text="Mark a user trusted" icon="sym_o_verified_user" width="560" title="Mark a user trusted">
+                    <label type="p" style="text-body2" text="Their radios will open an admin session with unlock alone. This trades away the defence of a stolen or copied radio: whoever holds one of their radios can then run admin commands as them, stopped only by lock all and seen only in the notices of each unlock. Mark only someone who must have access when they cannot reach a code, and give it an end date."/>
+                    <form-single name="GrantTrust" transition="grantTrust" map="grantForm">
+                        <field name="username"><default-field title="Username"><text-line size="30"/></default-field></field>
+                        <field name="reason"><default-field title="Why"><text-line size="50" maxlength="250"/></default-field></field>
+                        <field name="thruDate"><default-field title="Until" tooltip="Empty: until removed"><date-time type="timestamp"/></default-field></field>
+                        <field name="submitButton"><default-field title="Mark trusted"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <form-list name="TrustList" list="trustList" skip-form="true" paginate="false">
+                    <field name="userName"><default-field title="User"><display style="text-weight-medium"/></default-field></field>
+                    <field name="grantedByName"><default-field title="Marked by"><display/></default-field></field>
+                    <field name="reason"><default-field title="Why"><display/></default-field></field>
+                    <field name="sinceText"><default-field title="Since"><display style="text-caption"/></default-field></field>
+                    <field name="untilText"><default-field title="Until"><display style="text-caption"/></default-field></field>
+                    <field name="removeLink" align="right"><default-field title="">
+                        <link url="endTrust" link-type="hidden-form-link" icon="sym_o_close" text="Remove" style="m-btn-flat"
+                                parameter-map="{userId:userId}" confirmation="Remove the trusted mark of ${userName}? Their radios will need a code to unlock."/></default-field></field>
+                </form-list>
+            </box-body></container-box>
+            <container-box><box-header title="Radios with admin commands on"/><box-body>
+                <form-list name="AddressList" list="addressList" skip-form="true" paginate="false">
+                    <field name="userName"><default-field title="User"><display style="text-weight-medium"/></default-field></field>
+                    <field name="nameText"><default-field title="Radio"><display/></default-field></field>
+                    <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                    <field name="untilText"><default-field title="Until"><display style="text-caption"/></default-field></field>
+                    <field name="sessionText"><default-field title=""><display style="text-caption text-warning"/></default-field></field>
+                    <field name="tools" align="right"><default-field title="">
+                        <link url="disableAddress" link-type="hidden-form-link" icon="sym_o_block" text="Turn off" style="m-btn-flat"
+                                parameter-map="{chatAddressId:chatAddressId}"/>
+                        <link url="lockAllOf" link-type="hidden-form-link" icon="sym_o_lock" text="Lock all" style="m-btn-flat"
+                                parameter-map="{userId:userId}" confirmation="End every admin session of ${userName} and turn admin commands off for all their radios?"/>
+                    </default-field></field>
+                </form-list>
+            </box-body></container-box>
+        </fail-widgets></section>
+    </widgets>
+</screen>

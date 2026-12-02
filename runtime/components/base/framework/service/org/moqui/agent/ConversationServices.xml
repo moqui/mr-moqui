@@ -85,6 +85,15 @@ along with this software (see the LICENSE.md file). If not, see
             // implementations first, or any owner could run any service through here (docs/security/Attack-Surface-AI.md).
             const [field, nativeService] = operations[operation], service = row.get(field) || nativeService;
             if (service.startsWith('org.moqui.agent.ConversationServices.')) throw new Error('Name an implementation service for ' + field);
+            // the list of implementations: the native service, or a service that declares it implements it; a row written
+            // another way (a script, a command over a mesh) never names another service to run (plans/Chat-Mesh.md §4.6)
+            if (service !== nativeService) {
+                const definition = ec.service.getServiceDefinition(service);
+                const implemented = definition && definition.serviceNode
+                    ? Array.from(definition.serviceNode.children('implements') || []).some((node) => node.attribute('service') === nativeService)
+                    : false;
+                if (!implemented) throw new Error(`${service} does not implement ${nativeService}; set ${field} to an implementation`);
+            }
             const input = Object.assign({}, context);
             // Custom services need no local AgentRun. Native services accept the explicit run or the active one.
             if (operation !== 'start' && service === nativeService) {

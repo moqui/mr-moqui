@@ -28,8 +28,9 @@
 //! that names a secret or is an encrypted field of some entity (`configJson`) is withheld after it
 //! ([`json_shows_sealed`]); the command's one audit row says so. That is all: a plain value `js` gives (a string, a
 //! number) is not filtered for a local session, whose answer is private (no snippet, push text or search document). `js`
-//! from a bridge (which the handler passes only inside an unlocked admin session, CM6) is refused outright, since its
-//! answer cannot be checked.
+//! from a bridge is offered only inside an unlocked admin session of a registered address (`CommandLineCall`'s
+//! `admin_session`, plans/Chat-Mesh.md §4.6), and its plain answer is withheld too when it looks like a key or a token
+//! ([`plain_looks_sealed`]): a field name cannot say so there.
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::service::chat_command::{CommandLineAnswer, CommandLineCall, COMMAND_LINE};
@@ -80,8 +81,10 @@ fn run_line(factory: &ExecutionContextFactory, call: &CommandLineCall<'_>) -> Co
         return CommandLineAnswer::NotAvailable;
     }
     let bridged = call.chat_bridge_id.is_some();
-    // a plain value cannot be checked by its field names: no js for a bridge (the rule CM6 builds on)
-    if bridged && command == "js" {
+    // a plain value cannot be checked by its field names: js from a bridge only inside an unlocked admin session of a
+    // registered address, whose gate the line passed (plans/Chat-Mesh.md §4.6), its answer checked below as far as it
+    // can be
+    if bridged && command == "js" && !call.admin_session {
         return CommandLineAnswer::NotAvailable;
     }
     let from = match call.chat_bridge_id {
@@ -101,8 +104,12 @@ fn run_line(factory: &ExecutionContextFactory, call: &CommandLineCall<'_>) -> Co
     }
     let ran = shell::execute_as(factory, call.username, command, rest);
     let status = ran.as_ref().map_or(1, |outcome| outcome.status);
+    // from a bridge, a plain js value that looks like a key or a token is withheld too: it cannot be told by a field name
+    let looks_sealed = |text: &str| bridged && command == "js" && plain_looks_sealed(text);
     match ran {
-        Ok(outcome) if answer_shows_sealed(&outcome.text, &encrypted_field_names(factory)) => {
+        Ok(outcome)
+            if answer_shows_sealed(&outcome.text, &encrypted_field_names(factory)) || looks_sealed(&outcome.text) =>
+        {
             shell::record_line(
                 call.username,
                 &audit,
@@ -171,6 +178,18 @@ fn answer_shows_sealed(text: &str, encrypted: &std::collections::HashSet<String>
     }
 }
 
+/// Whether a plain answer (a `js` value that is no JSON object) looks like a key, a token or a password hash: a word of
+/// 24 or more characters of a key's alphabet (letters, digits, `+/=_-.$`) with both letters and digits, alone or as a
+/// quoted string. A heuristic for a bridge's `js` inside an admin session, where a field name cannot say it.
+pub(crate) fn plain_looks_sealed(text: &str) -> bool {
+    let word = text.trim().trim_matches('"');
+    word.len() >= 24
+        && !word.contains(char::is_whitespace)
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || "+/=_-.$".contains(c))
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| c.is_ascii_alphabetic())
+}
+
 /// Whether `value` has, at any depth, a field with a value that is not empty whose name names a secret
 /// (`moqui_core::context::secret_parameter`: a password, a token, a key) or is one of `encrypted`.
 pub(crate) fn json_shows_sealed(value: &serde_json::Value, encrypted: &std::collections::HashSet<String>) -> bool {
@@ -188,8 +207,17 @@ pub(crate) fn json_shows_sealed(value: &serde_json::Value, encrypted: &std::coll
 
 #[cfg(test)]
 mod tests {
-    use super::json_shows_sealed;
+    use super::{json_shows_sealed, plain_looks_sealed};
     use serde_json::json;
+
+    #[test]
+    fn a_plain_value_that_looks_like_a_key_is_sealed_from_a_bridge() {
+        assert!(plain_looks_sealed(concat!("\"sk_", "live_51Hc9aZ2eZvKYlo2C0aBcDeFg\"")));
+        assert!(plain_looks_sealed("dGhpcyBpcyBhIHNlY3JldCBrZXkgMTIzNDU2"));
+        assert!(!plain_looks_sealed("42"));
+        assert!(!plain_looks_sealed("\"the gate is open at 7\""));
+        assert!(!plain_looks_sealed("org.moqui.chat.ChatServices"));
+    }
 
     #[test]
     fn a_secret_or_encrypted_field_at_any_depth_is_sealed() {

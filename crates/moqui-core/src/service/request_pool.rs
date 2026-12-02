@@ -358,9 +358,14 @@ where
     F: FnOnce() -> Result<T, Error> + Send + 'static,
     D: FnOnce(Result<T, Error>) + Send + 'static,
 {
+    // a command over a mesh keeps its mark in the work it hands on (plans/Chat-Mesh.md §4.6)
+    let mesh = super::mesh_admin::mesh_origin();
     Work {
         factory,
-        run: Box::new(move || job().map(|value| Box::new(value) as JobOutput)),
+        run: Box::new(move || {
+            super::mesh_admin::carry_mark(mesh.as_deref());
+            job().map(|value| Box::new(value) as JobOutput)
+        }),
         finish: Box::new(move |result| done(map_job_result(result))),
     }
 }

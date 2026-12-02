@@ -1,6 +1,7 @@
 // Mesh (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): a person's radio is linked to their account
 // with a one-time code and unlinked at once, through org.moqui.chat.MeshServices as the screens and the adapter call
-// them; another user cannot unlink it; a radio's TCP host is a local address. The radio itself (the line grammar, what
+// them; another user cannot unlink it; a radio's TCP host is a local address; admin commands over the mesh are turned on
+// only with a strong sign-in, and the trusted mark only by another holder of MESH_ADMIN_TRUST (CM6). The radio itself (the line grammar, what
 // goes out, delivery) is crates/moqui-channels/src/mesh/tests.rs against fake radios. Settings, Chat is rendered once,
 // in BasicComms.spec.js (its Mesh section with it), and System, Chat Bridges in BasicCommsBridges.spec.js.
 // Run: ./moq test basic-comms --spec BasicCommsMesh
@@ -160,5 +161,105 @@ feature("an administrator unlinks another user's radio; only a follow's own user
         strangerEnd.reasonCode == "notFound" && strangerEnd.errors != ""
         ownEnd.errors == ""
         ended.thruDate != null
+    }
+})
+
+// Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; org.moqui.chat.MeshAdminServices). The radio's side (the
+// unlock, the confirmations, the replay checks, lock all) is crates/moqui-channels/src/mesh/admin_tests.rs.
+const ADMIN = "org.moqui.chat.MeshAdminServices"
+
+feature("turning admin commands on for a radio needs its own user's strong sign-in in the last hour", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const code = call(MESH + ".create#LinkCode", {}).linkCode
+        const linked = call(MESH + ".link#Address", {externalKey: KEY, addressName: "Spec radio", linkCode: code})
+        // an internal login is no sign-in at all, let alone one with a second factor
+        const enabled = call(ADMIN + ".enable#AddressAdmin", {chatAddressId: linked.chatAddressId})
+        const mine = call(ADMIN + ".get#MyMeshAdmin", {})
+        ec.user.internalLoginUser("basic.comms.mesh")
+        const other = call(ADMIN + ".enable#AddressAdmin", {chatAddressId: linked.chatAddressId})
+        ec.user.internalLoginUser("john.doe")
+        call(MESH + ".unlink#Address", {chatAddressId: linked.chatAddressId})
+        return {linked, enabled, mine, other}
+    },
+    then({linked, enabled, mine, other}) {
+        enabled.reasonCode == "reauthRequired" && enabled.errors.includes("second factor")
+        mine.mayAdmin === true
+        mine.addressList.some(address => address.chatAddressId == linked.chatAddressId && address.adminOn === false)
+        // another user's radio is not named
+        other.reasonCode == "notFound"
+    }
+})
+
+feature("the trusted mark is set by another holder of MESH_ADMIN_TRUST, never by oneself, only over IP", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const self = call(ADMIN + ".grant#AdminTrust", {userId: "EX_JOHN_DOE", reason: "spec"})
+        ec.user.internalLoginUser("basic.comms.mesh")
+        const noPermission = call(ADMIN + ".grant#AdminTrust", {userId: "EX_JOHN_DOE", reason: "spec"})
+        // a call with no signed-in request (a job, a script, a command over a mesh) never sets or ends one
+        ec.user.internalLoginUser("john.doe")
+        const noRequest = call(ADMIN + ".grant#AdminTrust", {userId: OTHER, reason: "the site's only admin"})
+        // a mark as System, Mesh Admin sets it
+        sys(() =>
+            ec.entity
+                .makeValue("moqui.chat.MeshAdminTrust")
+                .setAll({meshAdminTrustId: "SPEC_MESH_TRUST", userId: OTHER, grantedByUserId: "EX_JOHN_DOE",
+                    reason: "the site's only admin", fromDate: ec.user.nowTimestamp})
+                .create()
+        )
+        const listed = call(ADMIN + ".find#MeshAdmins", {})
+        ec.user.internalLoginUser("basic.comms.mesh")
+        const theirs = call(ADMIN + ".get#MyMeshAdmin", {})
+        const notListed = call(ADMIN + ".find#MeshAdmins", {})
+        ec.user.internalLoginUser("john.doe")
+        const endNoRequest = call(ADMIN + ".end#AdminTrust", {userId: OTHER})
+        sys(() => ec.entity.find("moqui.chat.MeshAdminTrust").condition("meshAdminTrustId", "SPEC_MESH_TRUST").deleteAll())
+        return {self, noPermission, noRequest, listed, theirs, notListed, endNoRequest}
+    },
+    then({self, noPermission, noRequest, listed, theirs, notListed, endNoRequest}) {
+        self.reasonCode == "selfGrant" && self.errors != ""
+        noPermission.reasonCode == "notAllowed"
+        noRequest.reasonCode == "notOverIp"
+        listed.trustList.some(trust => trust.userId == OTHER && trust.grantedByName == "John Doe")
+        // shown to its user, with who set it and why
+        theirs.trust.grantedByName == "John Doe" && theirs.trust.reason == "the site's only admin"
+        notListed.reasonCode == "notAllowed"
+        endNoRequest.reasonCode == "notOverIp"
+    }
+})
+
+// A service a row names runs only when it is one the server names: a member's agentRef must be a
+// chat@agent-entry-services service, a conversation's *ServiceName an implementation of its operation. A row written
+// another way (a script, a command over a mesh) never picks the service a message or an operation runs.
+feature("a service a row names runs only when it is one the server lists for that use", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const delivered = call("org.moqui.chat.ChatServices.deliver#AgentMessage", {
+            chatRoomId: "SPEC_NO_ROOM",
+            eventSeq: 1,
+            agentUserId: "SPEC_NO_AGENT",
+            agentRef: "org.moqui.chat.MeshAdminServices.lock#AllAddresses"
+        })
+        sys(() =>
+            ec.entity
+                .makeValue("moqui.agent.AgentConversation")
+                .setAll({conversationId: "SPEC_MESH_CONV", userId: "EX_JOHN_DOE",
+                    cancelServiceName: "org.moqui.chat.MeshAdminServices.lock#AllAddresses"})
+                .createOrUpdate()
+        )
+        let cancelled
+        try {
+            cancelled = call("org.moqui.agent.ConversationServices.cancel#Run", {conversationId: "SPEC_MESH_CONV"})
+        } catch (err) {
+            ec.message.clearErrors()
+            cancelled = {errors: String(err && err.message ? err.message : err)}
+        }
+        sys(() => ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", "SPEC_MESH_CONV").deleteAll())
+        return {delivered, cancelled}
+    },
+    then({delivered, cancelled}) {
+        delivered.reasonCode == "notEntryService"
+        cancelled.errors.includes("does not implement")
     }
 })

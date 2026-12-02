@@ -39,4 +39,28 @@ along with this software (see the LICENSE.md file). If not, see
             description="the server, the instance, and you" sequenceNum="2"/>
     <moqui.chat.ChatCommand verb="jobs" serviceName="org.moqui.chat.ChatCommandServices.run#Jobs" requiredPermission="ADMIN_OPERATION_VIEW"
             description="the last service job runs" argsHint="[failed]" sequenceNum="3"/>
+
+    <!-- Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; org.moqui.chat.MeshAdminServices). Sealed
+        (MoquiDefaultConf authz sealed-permissions), so only a holder grants them. MESH_ADMIN: the command line's commands
+        and assist from a registered address of the user, inside an unlocked admin session (the command line's commands
+        still need SSH_SHELL); MESH_ADMIN_TRUST: set or remove the trusted mark on another user (unlock without a second
+        factor), and lock all of anyone's addresses. -->
+    <moqui.security.UserPermission userPermissionId="MESH_ADMIN" description="Chat Mesh: admin commands from a registered radio, in an unlocked session"/>
+    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN" fromDate="0"/>
+    <moqui.security.UserPermission userPermissionId="MESH_ADMIN_TRUST" description="Chat Mesh: mark another user trusted to unlock admin commands without a second factor"/>
+    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN_TRUST" fromDate="0"/>
+    <!-- The user's own (Settings, Chat, Mesh) and the administration (System, Mesh Admin): each checks its own rule -->
+    <moqui.security.ArtifactGroup artifactGroupId="MeshAdminServices" description="Mesh admin services"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="MeshAdminServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.chat\.MeshAdminServices\.(get#MyMeshAdmin|enable#AddressAdmin|disable#AddressAdmin|lock#AllAddresses|create#CommandKey|find#MeshAdmins|grant#AdminTrust|end#AdminTrust)"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MeshAdminServicesALL" userGroupId="ALL_USERS" artifactGroupId="MeshAdminServices"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- An unlock over a mesh, to the user's other devices and to the administrators; ten failures in a row from an
+        address, to the administrators -->
+    <moqui.security.user.NotificationTopic topic="MeshAdminUnlock" inboxEnumId="NinNotifications"
+            description="Chat Mesh: an admin session was unlocked from a radio" typeString="warning" showAlert="Y"
+            persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" linkTemplate="/qapps/BasicComms/Settings/Chat"/>
+    <moqui.security.user.NotificationTopic topic="MeshAdminFailures" inboxEnumId="NinNotifications"
+            description="Chat Mesh: ten failed admin tries from a radio" typeString="danger" showAlert="Y"
+            persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>
 </entity-facade-xml>
