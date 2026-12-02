@@ -212,6 +212,7 @@ fn the_xmpp_domains_client_srv_records_name_the_edge_node_and_its_tunnel_ports()
             hosts: vec!["edge.example.net".to_string(), "Edge2.example.net.".to_string()],
             port,
             tls_port,
+            s2s_port: 0,
         },
         ..expected()
     };
@@ -252,8 +253,33 @@ fn the_xmpp_domains_client_srv_records_name_the_edge_node_and_its_tunnel_ports()
         .unwrap();
     assert!(
         server.later && server.note.contains("federation"),
-        "the server record is C3b's, for later: {server:?}"
+        "with the edge node's federation off, the server record is for later: {server:?}"
     );
+    // with its federation port on (J4), the domain's and its rooms' server records name it
+    fixed.srv.insert(
+        "_xmpp-server._tcp.chat.example.com".into(),
+        vec![srv(0, 5269, "edge.example.net")],
+    );
+    fixed.srv.insert(
+        "_xmpp-server._tcp.rooms.chat.example.com".into(),
+        vec![srv(0, 5269, "office.example.com")],
+    );
+    let mut federated = xmpp("chat.example.com", 5222, 5223);
+    federated.xmpp.s2s_port = 5269;
+    let rows = check(&[], &[], &federated, &fixed);
+    let server = rows
+        .iter()
+        .find(|row| row.name == "_xmpp-server._tcp.chat.example.com")
+        .unwrap();
+    assert!(
+        !server.later && server.ok && server.expected == "0 5 5269 edge.example.net",
+        "{server:?}"
+    );
+    let rooms = rows
+        .iter()
+        .find(|row| row.name == "_xmpp-server._tcp.rooms.chat.example.com")
+        .unwrap();
+    assert!(!rooms.ok, "a rooms record past the edge node fails: {rooms:?}");
     let rows = check(&[], &[], &xmpp("other.example.com", 5222, 5223), &fixed);
     let wrong_port = rows
         .iter()

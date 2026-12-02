@@ -781,6 +781,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="xmppHosts" type="List"/>
             <parameter name="xmppPort" type="Integer"/>
             <parameter name="xmppTlsPort" type="Integer"/>
+            <parameter name="xmppS2sPort" type="Integer"><description>The edge node's XMPP federation port
+                (edge@xmpp-s2s-port), for the domain's and its rooms' _xmpp-server._tcp; 0 while off</description></parameter>
             <parameter name="turnHosts" type="List"><description>The hosts of the edge node's TURN URLs, when calls
                 go through it</description></parameter>
             <parameter name="mediaAddress"><description>The edge node's media address (ip:port), which its TURN host

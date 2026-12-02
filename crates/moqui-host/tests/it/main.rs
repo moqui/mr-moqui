@@ -78,6 +78,7 @@ mod edge_sip;
 mod edge_web;
 mod edge_work;
 mod edge_xmpp;
+mod edge_xmpp_s2s;
 mod entity_cache;
 mod entity_db;
 mod etl_runs;

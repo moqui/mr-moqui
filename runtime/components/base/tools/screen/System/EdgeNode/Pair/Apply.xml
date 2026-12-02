@@ -136,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
                     mailMta: offer.mail?.mta || '',
                     xmppDomain: choices.xmppOn ? choices.xmppDomain || '' : '', xmppHosts,
                     xmppPort: offer.xmpp?.port || 0, xmppTlsPort: offer.xmpp?.tlsPort || 0,
+                    xmppS2sPort: offer.xmpp?.s2sPort || 0,
                     turnHosts, mediaAddress: choices.callsOn ? offer.calls?.mediaAddress || '' : '',
                     // the SIP domain's SRV records name the edge node's names (as XMPP's) and its SIP ports
                     sipDomain: choices.sipOn && offer.sip?.available ? offer.sip.domain || '' : '', sipHosts: xmppHosts,

@@ -389,6 +389,9 @@ pub static CATALOG: &[Unit] = &[
             ("xmpp-port", LISTENERS),
             ("xmpp-tls-port", LISTENERS),
             ("xmpp-host", LISTENERS),
+            // the paired nodes' XMPP federation (plans/JMP-Chat.md J4)
+            ("xmpp-s2s-port", LISTENERS),
+            ("xmpp-s2s-host", LISTENERS),
             ("smtp-tunnel-host", Class::Live),
         ])
         .secrets(&[("link-key", Secret::Generated)])
@@ -548,6 +551,7 @@ pub static CATALOG: &[Unit] = &[
             ("s2s-ca-file", LISTENERS),
             ("s2s-require-valid-certs", LISTENERS),
             ("s2s-hosts", LISTENERS),
+            ("s2s-through-edge", LISTENERS),
             ("pep-max-bytes", Class::Live),
             ("block-max-jids", Class::Live),
             ("push-max-registrations", Class::Live),

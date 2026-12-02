@@ -254,15 +254,17 @@
         are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
         xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once; at most xmpp-server@s2s-max-domains remote
         domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
-        s2s setting starts the node again. Behind an edge node the edge node will take 5269 (plans/archive/Edge-Node.md §5.4,
-        JMP-Chat J4). On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
+        s2s setting starts the node again. Behind an edge node (plans/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
+        federates through it: no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut), and the
+        edge node takes 5269 for its paired nodes' domains on edge@xmpp-s2s-port (on edge@xmpp-s2s-host), with its own
+        certificates and these s2s settings; an all-in-one node's own s2s port takes its paired nodes' domains too. On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
         server starts: its edge@xmpp-port and edge@xmpp-tls-port tunnel clients to the local node. An all-in-one node
         (moqui_conf__instance__node_role=all-in-one) starts its own on these ports, and tunnels the paired node's domain on edge@xmpp-port and
         edge@xmpp-tls-port, which must differ from them (a tunnel port on the same port is off, logged). -->
     <xmpp-server enabled="false" domain="" rooms-domain="" upload-domain="" port="5222" host="0.0.0.0" tls-port="5223"
             tls-host="" s2s-enabled="false" s2s-port="5269" s2s-host="" dialback-secret="CHANGEME" s2s-rate="50"
             s2s-burst="500" s2s-max-domains="1000" s2s-idle-seconds="600" s2s-allow-internal="false" s2s-ca-file=""
-            s2s-require-valid-certs="false" s2s-hosts=""
+            s2s-require-valid-certs="false" s2s-hosts="" s2s-through-edge="false"
             websocket-enabled="false" resume-seconds="300" fast-token-days="14" pep-max-bytes="20971520"
             block-max-jids="1000" push-max-registrations="50" turn-enabled="false" turn-per-hour="30"
             routed-rate="20" routed-burst="200" scram-decoy-key="CHANGEME">
@@ -1608,7 +1610,7 @@
             content-calls="4" content-call-seconds="900" up-refusals="30" queue-max-attempts="10"
             queue-retry-seconds="5" replica-max-rows="1000000" link-key="CHANGEME" link-url="" offline-page=""
             ssh-tunnel-port="" ssh-tunnel-host="" smtp-tunnel-host="" xmpp-port="" xmpp-tls-port="" xmpp-host=""
-            call-legs-per-pairing=""
+            xmpp-s2s-port="" xmpp-s2s-host="" call-legs-per-pairing=""
             public-addresses="">
         <node url="" key="" pin="" id="" pairing="" calls-enabled="" sip-enabled="" pass-client=""/>
         <front-node url="" key="" pin="" id=""/>
@@ -1632,6 +1634,17 @@
         <!-- attaching a local node (E10): the round trips of the Edge Node wizard's Test step, which the edge node
             answers back on the queue -->
         <queue-kind name="edgeEcho" service="org.moqui.edge.EdgeServices.receive#EdgeEcho"/>
+        <!-- XMPP federation through the edge node (plans/JMP-Chat.md J4): what other servers send the local node's domains,
+            from the edge node's streams (xmppIn, keyed by the local bare JID), and the local node's stanzas for them
+            (xmppOut, keyed by the remote bare JID); the edge node takes only what names one of these JIDs: the users, the
+            rooms open to other servers and the JMP numbers -->
+        <queue-kind name="xmppIn" service="org.moqui.chat.XmppServices.receive#QueuedStanza"/>
+        <queue-kind name="xmppOut" service="org.moqui.chat.XmppServices.send#QueuedStanza"/>
+        <replicate set="xmppJids">
+            <entity name="moqui.security.UserAccount" fields="username,disabled"/>
+            <entity name="moqui.chat.ChatRoom" fields="federationEnabled"/>
+            <entity name="moqui.call.PhoneNumber" fields="messagingBridgeId"/>
+        </replicate>
         <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link

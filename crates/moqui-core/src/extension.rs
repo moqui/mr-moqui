@@ -123,6 +123,8 @@ const LOCATIONS: &[(&str, &str)] = &[
     ("moqui_mail::test_server", "smtp"),
     ("moqui_mail::push_remote_changes", "smtp"),
     ("moqui_mail::", "imap"),
+    // XMPP federation through an edge node (moqui-host src/xmpp/wire.rs), the xmpp feature
+    ("moqui_host::xmpp::", "xmpp"),
     // the host's SIP engine (moqui-host src/sip/audio.rs), the sip feature
     ("moqui_host::sip::", "sip"),
     // the host's load runs from Tools (moqui-host src/load_runner), the test-client feature

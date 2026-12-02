@@ -633,6 +633,15 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity, a nickname
   clash is refused, and its messages are reflected only to the room's remote occupants. Stanzas are not logged; a
   refusal is logged at debug with the domain and reason.
+- **Federation behind an edge node** (J4, host `src/xmpp/edge_s2s.rs`, `src/xmpp/wire.rs`; off by default,
+  `edge@xmpp-s2s-port`). The edge node's 5269 takes any server's stream for its paired nodes' domains, with the same
+  stream checks, limits and dialback as above, under its own certificates and dialback secret. What names a JID its
+  pairing does not replicate (`xmppJids`: users not disabled, rooms open to other servers, numbers with messaging) is
+  answered `item-not-found` or dropped there, so a stranger cannot fill the queue with stanzas for invented users once
+  the set is whole; before it is, stanzas are queued and the local node decides as above. Each item names the
+  authenticated domain, and the local node's `receive#QueuedStanza` takes only the queue's own call (the edge user, an
+  item with its receipt). Outbound, `send#QueuedStanza` refuses a stanza not from the sending pairing's domains, so one
+  paired node cannot send as another. The queue's size caps and retention bound what waits for an away node.
 - **Upload files** (XEP-0363; the route's row is in
   [Attack-Surface-Routes.md](Attack-Surface-Routes.md#host-routes-and-servlets)). An upload is stored at
   `dbresource://xmpp-upload/<xmppUploadId>/<name>` (`xmpp-server/upload@root` names another root). The token is 32 random

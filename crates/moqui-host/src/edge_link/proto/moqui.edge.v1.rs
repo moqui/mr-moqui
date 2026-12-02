@@ -528,6 +528,10 @@ pub struct XmppOffer {
     /// edge_xmpp_node names one.
     #[prost(bool, tag = "5")]
     pub needs_node: bool,
+    /// The edge node's XMPP federation port of its paired nodes' domains (edge@xmpp-s2s-port, or an all-in-one node's own
+    /// xmpp-server@s2s-port; plans/JMP-Chat.md J4); 0 while off.
+    #[prost(uint32, tag = "6")]
+    pub s2s_port: u32,
 }
 /// The edge node as media node of the local node's calls (E7), as its Hello advertises it: the media socket and TURN.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

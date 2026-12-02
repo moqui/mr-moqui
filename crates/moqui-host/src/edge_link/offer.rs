@@ -170,6 +170,7 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
             tls_port: xmpp_tls_tunnel.map_or(0, |address| u32::from(address.port())),
             other_node: false,
             needs_node: false,
+            s2s_port: s2s_port(factory).map_or(0, u32::from),
         }),
         // the media node as it advertises itself while it runs (E7), the address and TURN's URLs its Hello carries
         calls: Some(
@@ -351,6 +352,27 @@ pub(crate) fn xmpp_node(factory: &ExecutionContextFactory, node: &str, xmpp: &mu
         xmpp.needs_node = domain.is_empty() && !matches!(active.as_slice(), [only] if only == node);
     }
     xmpp.available = xmpp.port > 0 || xmpp.tls_port > 0;
+    xmpp.s2s_port = s2s_port(factory).map_or(0, u32::from);
+}
+
+/// The XMPP federation port the paired nodes' domains are served on (J4): an all-in-one node's own s2s port, else the
+/// edge node's `edge@xmpp-s2s-port` while it runs.
+fn s2s_port(factory: &ExecutionContextFactory) -> Option<u16> {
+    if moqui_core::edge::settings(factory).all_in_one() {
+        #[cfg(feature = "xmpp")]
+        return crate::xmpp::s2s_address(factory).map(|address| address.port());
+        #[cfg(not(feature = "xmpp"))]
+        return None;
+    }
+    #[cfg(feature = "xmpp")]
+    {
+        factory
+            .extension_if_present::<crate::listeners::Addresses>()?
+            .get(crate::listeners::xmpp_s2s_name())
+            .map(|address| address.port())
+    }
+    #[cfg(not(feature = "xmpp"))]
+    None
 }
 
 /// The SSH part of the offer to local node `node` (E16): the port of its own `EdgePort` row of kind ssh when it has
@@ -820,6 +842,7 @@ pub(crate) fn offer_of(offer: Offer) -> EdgeOffer {
             tls_port: port(xmpp.tls_port),
             other_node: xmpp.other_node,
             needs_node: xmpp.needs_node,
+            s2s_port: port(xmpp.s2s_port),
         },
         calls: CallsOffer {
             available: calls.available && !calls.media_address.is_empty(),

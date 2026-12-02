@@ -668,3 +668,23 @@ fn certificates_prove_the_domains_they_name_under_the_roots() {
     ));
     assert!(!super::cert::valid_for("a.example", &[], &roots));
 }
+
+#[tokio::test]
+async fn the_domains_served_change_while_it_runs() {
+    let net = Arc::new(Net::default());
+    let a = node(&net, "a.example", "a", |_| {});
+    assert_eq!(a.s2s.primary(), "a.example");
+    assert!(a.s2s.is_local("rooms.a.example") && !a.s2s.is_local("c.example"));
+    // an edge node's pairings came and went: another domain served, the first opening outbound streams
+    a.s2s
+        .set_domains(vec![" C.example ".to_string(), "rooms.c.example".to_string()]);
+    assert_eq!(a.s2s.primary(), "c.example");
+    assert_eq!(a.s2s.domains(), ["c.example", "rooms.c.example"]);
+    assert!(a.s2s.is_local("c.example") && !a.s2s.is_local("a.example"));
+    // a stanza from a domain no longer served is refused, as one from another server's
+    let refused = a.s2s.send(message("ann@a.example", "bob@b.example", "hi"));
+    assert!(refused.is_err_and(|err| err.contains("not a domain of this server")));
+    // an empty list keeps the domains served
+    a.s2s.set_domains(Vec::new());
+    assert_eq!(a.s2s.primary(), "c.example");
+}

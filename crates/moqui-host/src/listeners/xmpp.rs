@@ -60,7 +60,7 @@ const EDGE_NODE: &str = "an edge node starts no XMPP server";
 
 /// The settings the entry reads: what its node is started for (federation's too), then what applies to the next
 /// session.
-const SELECTORS: [&str; 28] = [
+const SELECTORS: [&str; 29] = [
     ENABLED,
     moqui_core::comms::XMPP_DOMAIN,
     "xmpp-server@rooms-domain",
@@ -89,6 +89,7 @@ const SELECTORS: [&str; 28] = [
     crate::xmpp::s2s::SELECTORS[6],
     crate::xmpp::s2s::SELECTORS[7],
     crate::xmpp::s2s::SELECTORS[8],
+    crate::xmpp::s2s::THROUGH_EDGE,
 ];
 
 /// What the XMPP server wants of the running conf `setting` reads (by selector, trimmed, empty when unset), with its

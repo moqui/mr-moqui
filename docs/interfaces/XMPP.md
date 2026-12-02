@@ -134,8 +134,7 @@ A local server behind an edge node ([Run-Deploy](../Run-Deploy.md), [plans/archi
   node's domain goes down its link, the rest are the server's own. The offer gives a local node these ports when no
   tunnel ports are set. Tunnel ports of their own are an option, and they too take the server's own domain; one the
   same as the server's is not opened again.
-- Federation (C3b) will take 5269 (`xmpp-server@s2s-port`, off) on the edge node, with stanzas to local users queued while
-  the local node is away ([plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md) §4.3).
+- Federation goes through the edge node too: [Federation behind an edge node](#federation-behind-an-edge-node).
 
 ## Federation
 
@@ -199,6 +198,30 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 - **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
   every node verifies the others' keys. Without it each process makes its own and warns.
 
+
+### Federation behind an edge node
+
+J4 ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) §4.4; host `src/xmpp/wire.rs`, `src/xmpp/edge_s2s.rs`,
+`src/listeners/xmpp_s2s.rs`): the edge node keeps one s2s identity for its paired nodes' domains, answers other
+servers whether a local node is up or away, and the stanzas cross the link on the edge queue.
+
+- **The local node** sets `xmpp-server@s2s-through-edge` (with `s2s-enabled`): it opens no s2s port and no stream. Its
+  stanzas for other servers (messages, presence, receipts, push, the JMP bridge's texts) go up as `xmppOut` items, keyed
+  by the remote bare JID, and what other servers send it comes down as `xmppIn` items, keyed by its own bare JID, which
+  `XmppServices.receive#QueuedStanza` routes as its own streams' (the conversations, rooms and JMP numbers), in order and
+  once. An iq's answer does not come back through the queue, so `XmppLink::request` is refused there.
+- **The edge node** listens on `edge@xmpp-s2s-port` (5269; on `edge@xmpp-s2s-host`) for every pairing's domain, its
+  `rooms.` and `upload.` (each pairing's last Configure), with its own certificates (`runtime/cert`, ACME on System,
+  Certificates) and the `xmpp-server` stream settings (`dialback-secret`, `s2s-rate`, `s2s-ca-file`, `s2s-hosts` and the
+  rest); its row is "XMPP federation (edge)". It answers the domains' ping and disco#info itself. Each paired node
+  replicates its users, its rooms open to other servers and its JMP numbers (set `xmppJids`), so a stanza to anyone else
+  is not found at the edge node, up or away. While the node is away: messages and subscriptions wait on the queue and
+  arrive in order, once; an iq to a JID and a room join are refused `recipient-unavailable`; other presence is not kept.
+  Nothing is sent out, as the local node is the source. `send#QueuedStanza` sends a node's `xmppOut` only from that
+  pairing's domains.
+- **DNS.** `_xmpp-server._tcp.<domain>` and `_xmpp-server._tcp.rooms.<domain>` name the edge node and its s2s port; the
+  Edge Node wizard's Apply checks them once the edge node offers the port.
+- **An all-in-one node** serves its paired nodes' domains on its own `xmpp-server@s2s-port`, beside its own.
 ## Addresses
 
 - A user is `username@<domain>`, in lower case. The characters a localpart cannot hold are escaped as XEP-0106 has
