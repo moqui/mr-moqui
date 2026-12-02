@@ -20,6 +20,11 @@
 //! name: BoringSSL, the TLS of grpcio and so of the Python, Ruby, PHP and C++ OTLP/gRPC exporters, cannot check an IP
 //! address against the intermediate's IP constraints and refuses a leaf that carries one, even for `localhost`.
 //! `default` (served when a client sends no SNI, as for `https://127.0.0.1`) adds the loopback addresses.
+//!
+//! The leaves' key is a file, `<stem>.key` of mode 0600 beside each certificate, never a secret of the seal: the
+//! intermediate's signing key is a file too and can make another leaf for the same names, and a dev runtime's seal key
+//! is in its `.env`, so the seal would guard nothing. With everything in `runtime/cert`, removing the directory or the
+//! database (`./moq clean-dev`) each leave a state the next issue mends.
 use moqui_lib::{error::Error, private_fs};
 use rcgen::{
     BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
@@ -40,10 +45,6 @@ const ROOT_DAYS: u64 = 3652;
 const ISSUER_DAYS: u64 = 730;
 /// The localhost and default stems that [`issue`] manages in `runtime/cert`.
 const STEMS: [&str; 2] = ["localhost", "default"];
-/// The stems whose key the seal may still hold under `tls-key/<stem>` from a pair that is gone: one `moqui dev-cert
-/// --replace` moved aside, or one issued while the leaves had no record and the seal took no key (`moqui dev-cert`
-/// runs with no server). That key is replaced at the next issue the seal takes, not a reason to refuse.
-const REPLACED_HELD: &str = "replaced-held";
 
 /// What `moqui dev-cert` asks of [`ensure`] beyond a boot's issue.
 #[derive(Clone, Copy, Default)]
@@ -157,8 +158,8 @@ fn promote(local: &Path, shared: &Path) -> io::Result<()> {
     fs::remove_dir_all(source)
 }
 
-/// Move the unmanaged localhost and default pairs of `dir` aside into `dir/replaced-<seconds>`, and name their stems
-/// in [`REPLACED_HELD`]. Returns the directory, or `None` when there was nothing to move.
+/// Move the unmanaged localhost and default pairs of `dir` aside into `dir/replaced-<seconds>`. Returns the directory, or
+/// `None` when there was nothing to move.
 fn replace(dir: &Path, local: &Path, at: SystemTime) -> io::Result<Option<PathBuf>> {
     let known = read_optional(&local.join("managed-leaves"))?.unwrap_or_default();
     let managed = |path: &Path| {
@@ -169,7 +170,7 @@ fn replace(dir: &Path, local: &Path, at: SystemTime) -> io::Result<Option<PathBu
     };
     let seconds = at.duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_secs();
     let aside = dir.join(format!("replaced-{seconds}"));
-    let mut moved = Vec::new();
+    let mut moved = false;
     for stem in STEMS {
         let crt = dir.join(format!("{stem}.crt"));
         if crt.is_file() && managed(&crt) {
@@ -188,25 +189,10 @@ fn replace(dir: &Path, local: &Path, at: SystemTime) -> io::Result<Option<PathBu
             let Some(name) = path.file_name() else { continue };
             private_fs::create_dir_all(&aside)?;
             fs::rename(&path, aside.join(name))?;
-            if !moved.contains(&stem) {
-                moved.push(stem);
-            }
+            moved = true;
         }
     }
-    if moved.is_empty() {
-        return Ok(None);
-    }
-    private_fs::create_dir_all(local)?;
-    let mut held: Vec<String> = read_optional(&local.join(REPLACED_HELD))?
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect();
-    held.extend(moved.iter().map(|stem| (*stem).to_string()));
-    held.sort();
-    held.dedup();
-    publish(&local.join(REPLACED_HELD), &held.join("\n"))?;
-    Ok(Some(aside))
+    Ok(moved.then_some(aside))
 }
 
 fn publish(path: &Path, text: &str) -> io::Result<()> {
@@ -237,11 +223,21 @@ fn until(cert: &str) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("invalid certificate expiry"))
 }
 
+/// Whether `key_pem` is the key of the leaves the dev issuer made in `dir` (`dev-ca/managed-leaves` names it): a file
+/// it wrote with mode 0600 for a name-constrained loopback leaf, not a key for the seal.
+pub(super) fn manages_key(dir: &Path, key_pem: &str) -> bool {
+    let id = format!("key {}", fingerprint(key_pem));
+    read_optional(&dir.join("dev-ca/managed-leaves"))
+        .ok()
+        .flatten()
+        .is_some_and(|known| known.lines().any(|line| line == id))
+}
+
 fn fingerprint(cert: &str) -> String {
     crate::tls_pin::hex(&Sha256::digest(cert.as_bytes()).into())
 }
 
-fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Result<()> {
+fn issue(dir: &Path, source: &Path, at: SystemTime) -> io::Result<()> {
     let local = dir.join("dev-ca");
     private_fs::create_dir_all(source)?;
     let signer_dir = source.join("signer");
@@ -269,20 +265,15 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
     }
     let marker = local.join("managed-leaves");
     let known = read_optional(&marker)?.unwrap_or_default();
-    // with no record of the leaves it issued (runtime/cert removed while the database kept the seal's rows), a key the
-    // seal holds under a stem is an earlier issue's as far as anything here can tell: it is replaced, not refused. A
-    // certificate file there still is: it has nothing to say it is this issuer's.
-    let no_record = known.trim().is_empty();
-    let replaced_held = read_optional(&local.join(REPLACED_HELD))?.unwrap_or_default();
     let mut existing = Vec::new();
     let mut unmanaged = Vec::new();
     for stem in STEMS {
         let path = dir.join(format!("{stem}.crt"));
         let cert = read_optional(&path)?;
+        // only a key file counts: a key the seal holds under tls-key/<stem> (from a build that kept the leaves' key there)
+        // is never this issuer's, and a key file beside the certificate wins over it when the pair is read
         let disk_key = read_optional(&dir.join(format!("{stem}.key")))?.map(zeroize::Zeroizing::new);
-        // a held key of a pair --replace moved aside, or with no record, is replaced below, not refused
-        let held = super::held_key(dir, stem).filter(|_| !no_record && !replaced_held.lines().any(|s| s == stem));
-        let unknown_key = [disk_key.as_deref(), held.as_deref()].into_iter().flatten().any(|key| {
+        let unknown_key = disk_key.as_deref().is_some_and(|key| {
             let id = format!("key {}", fingerprint(key));
             !known.lines().any(|hash| hash == id)
         });
@@ -306,26 +297,12 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
     if existing.iter().all(|c| {
         c.as_ref()
             .is_some_and(|c| c.ends_with(&issuer_cert) && until(c).is_ok_and(|t| t > now + 30 * DAY))
-    }) && STEMS
-        .iter()
-        .all(|stem| super::find_pair(dir, stem).is_some_and(|(c, k)| super::read_certified_key(&c, &k).is_ok()))
-    {
+    }) && STEMS.iter().all(|stem| {
+        // the pair as files: a managed certificate whose key file is gone (the leaves' key lost) is issued again
+        super::find_files(dir, stem)
+            .is_some_and(|(c, k)| super::read_certified_key(&c, &super::KeyFrom::File(k)).is_ok())
+    }) {
         return Ok(());
-    }
-    if !known.is_empty()
-        && STEMS.iter().any(|stem| {
-            dir.join(format!("{stem}.crt")).is_file()
-                && !dir.join(format!("{stem}.key")).is_file()
-                && super::held_key(dir, stem).is_none()
-        })
-    {
-        let message =
-            "A managed TLS key is unavailable offline. Start the server with its seal unlocked to renew the identity.";
-        if establish {
-            eprintln!("{message}");
-            return Ok(());
-        }
-        return Err(io::Error::other(message));
     }
     let key = KeyPair::generate().map_err(io::Error::other)?;
     let issuer_pem = zeroize::Zeroizing::new(fs::read(signer_dir.join("issuer.key"))?);
@@ -351,29 +328,9 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
     hash.push(format!("key {}", fingerprint(&key)));
     let hash = hash.join("\n");
     publish(&marker, &format!("{known}\n{hash}"))?;
-    let mut on_disk = Vec::new();
     for (stem, chain) in STEMS.into_iter().zip(&chains) {
-        let name = format!("{}{stem}", moqui_core::seal::secrets::TLS_KEY_PREFIX);
-        let disk_key = dir.join(format!("{stem}.key"));
-        if moqui_core::seal::secrets::put_named(&name, &key).is_err() {
-            on_disk.push(stem);
-            publish(&disk_key, &key)?;
-        } else if disk_key.is_file() {
-            fs::remove_file(&disk_key)?;
-        }
+        publish(&dir.join(format!("{stem}.key")), &key)?;
         publish(&dir.join(format!("{stem}.crt")), chain)?;
-    }
-    if on_disk.is_empty() {
-        if !replaced_held.is_empty() {
-            // the seal now holds this issue's key under each stem
-            fs::remove_file(local.join(REPLACED_HELD))?;
-        }
-    } else if no_record {
-        // a key the seal holds from before the record was lost is not this issue's: the server replaces it
-        let mut held: Vec<&str> = replaced_held.lines().chain(on_disk).collect();
-        held.sort_unstable();
-        held.dedup();
-        publish(&local.join(REPLACED_HELD), &held.join("\n"))?;
     }
     publish(&marker, &hash)
 }
@@ -428,12 +385,12 @@ pub(super) fn ensure_with(dir: &Path, shared: Option<PathBuf>, options: Options)
             if rotating {
                 rotate(&shared)?;
             }
-            return issue(&dir, &shared, establish, SystemTime::now());
+            return issue(&dir, &shared, SystemTime::now());
         }
         if rotating {
             rotate(&local)?;
         }
-        issue(&dir, &local, establish, SystemTime::now())
+        issue(&dir, &local, SystemTime::now())
     };
     run().map_err(|e| Error::new(format!("dev certificate in {}: {e}", dir.display())))
 }

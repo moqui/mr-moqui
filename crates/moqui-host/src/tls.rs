@@ -684,8 +684,13 @@ fn scan(dir: &Path, previous: Option<&Index>, self_signed: bool) -> Index {
         let Some((cert, from)) = find_pair(dir, &name) else {
             continue;
         };
+        // a key file the dev issuer wrote for its loopback leaves is no key for the seal (dev_issuer's module doc), as
+        // the self-signed one below is not: only another key file is named in the warning
         if let KeyFrom::File(key) = &from {
-            warn_key_file(key, &name);
+            let dev_leaf = std::fs::read_to_string(key).is_ok_and(|pem| dev_issuer::manages_key(dir, &pem));
+            if !dev_leaf {
+                warn_key_file(key, &name);
+            }
         }
         let name = name.to_ascii_lowercase();
         let before = previous.and_then(|index| index.pairs.get(&name));
