@@ -279,6 +279,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Clears the request and response content of calls older than the llm-facade content-log retention-days -->
     <moqui.service.job.ServiceJob jobName="clean_LlmCallContent_daily" description="Clear old LLM call content"
             serviceName="org.moqui.agent.AgentAdminServices.clean#LlmCallContent" cronExpression="0 0 2 * * ?" paused="N"/>
+    <!-- Deletes the conversations and runs older than the llm-facade retention days -->
+    <moqui.service.job.ServiceJob jobName="clean_AgentData_daily" description="Delete old agent conversations and runs"
+            serviceName="org.moqui.agent.AgentAdminServices.clean#AgentData" cronExpression="0 30 2 * * ?" paused="N"/>
 
     <!-- ========== Triggers ========== -->
     <!-- The record changes of document triggers: store#AgentTrigger links each trigger's DataDocument to this feed, whose

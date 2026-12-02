@@ -340,6 +340,12 @@ once; one working stops at its next check, and the text streamed so far is kept.
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
+Archived or not, a conversation is deleted with its runs, messages and files 365 days after its last message
+(`llm-facade/retention@conversation-days`, the daily `clean#AgentData`), unless a run of it has not ended or an
+evaluation cites one; a run with no conversation (a trigger's, an A2A task's) goes 90 days after it ended
+(`run-days`). The audit log, lessons, memories and usage stay, their reference to it left as it was. A harness
+engine's conversations are Agent Code's to keep.
+
 ### `POST summarize`
 
 `conversationId` (required), `summarize` (true by default; false takes the request back). The user's own conversation

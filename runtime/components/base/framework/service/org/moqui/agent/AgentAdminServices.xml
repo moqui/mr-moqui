@@ -97,6 +97,26 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="clearedCount" type="Long"/></out-parameters>
     </service>
 
+    <service verb="clean" noun="AgentData" type="rust" location="moqui_llm::services::clean_agent_data"
+            authenticate="false" transaction="ignore">
+        <description>Delete the agent conversations whose last message is older than conversationDays and the runs with
+            no conversation that ended more than runDays before (default the llm-facade retention element; 0 keeps),
+            with what they wrote and their files, each in its own transaction, until maxSeconds. A conversation with a
+            run that has not ended, or with a run an evaluation cites, is kept, as are the audit log, lessons, memories
+            and usage. The job clean_AgentData_daily runs it.</description>
+        <in-parameters>
+            <parameter name="runDays" type="Integer"/>
+            <parameter name="conversationDays" type="Integer"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="deletedConversations" type="Long"/>
+            <parameter name="deletedRuns" type="Long"/>
+            <parameter name="failedCount" type="Long"/>
+            <parameter name="stoppedEarly" type="Boolean"/>
+        </out-parameters>
+    </service>
+
     <service verb="check" noun="LlmQuota" type="rust" location="moqui_llm::services::check_quota" transaction="ignore">
         <description>Whether a user (default the current one; another user's needs AgentAdmin) may make more calls in a
             scope (all, agent, gateway, api): the user's LlmQuota row, else the largest of their groups', else the
