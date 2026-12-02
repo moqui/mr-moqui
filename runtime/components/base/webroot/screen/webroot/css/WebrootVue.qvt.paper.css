@@ -1,0 +1,29 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The Paper theme (PAPER_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after WebrootVue.qvt.css in that
+   theme only: a page to read, as on paper. No shadows, hairline rules, a header flush with the page, serif headings (its schemes' Book
+   Serif, the system's own) and a relaxed line height. Links underlined as in print are the user's Readability choice
+   (THEME_LINKS_UNDERLINE), which suits it. Its schemes are Paper (ivory and ink) and Sepia; their dark
+   modes are dim and warm, for night reading and e-ink.
+
+   The line height is on :root, as in WebrootVue.qvt.css, so the user's Readability choice (on the html element) still wins. */
+:root { --m-line-height:1.65; }
+body.m-theme-paper {
+    --m-card-shadow:none; --m-header-shadow:none;
+    --m-card-radius:2px; --m-btn-radius:2px; --m-field-radius:2px;
+    --m-card-border:1px solid var(--m-border);
+    --m-header-border:1px solid var(--m-border);
+    --m-drawer-current-bg:transparent;
+    --m-drawer-current-fg:var(--m-text);
+    --m-drawer-path-bg:transparent;
+    --m-selection-bg:color-mix(in srgb, var(--m-text) 8%, transparent); }
+
+/* panels are leaves on the desk: a hairline, no lift */
+body.m-theme-paper :is(.m-container-box, .m-number-card, .m-nav-card, .m-card, .q-table__card) { border:1px solid var(--m-border); }
+/* the menu's current screen is marked by a rule, not a fill */
+body.m-theme-paper .m-drawer > .q-item.m-drawer-current { box-shadow:inset 2px 0 0 var(--m-text); font-weight:600; }
+/* headings set in the serif with tighter tracking; table headers spaced a little, as a book's running heads (no small capitals or
+   upper case: the sort arrows are icon ligatures, and either would spell them out) */
+body.m-theme-paper :is(h1, h2, h3, .text-h4, .text-h5, .text-h6) { letter-spacing:-.01em; font-weight:600; }
+body.m-theme-paper .q-table .th { letter-spacing:.03em; }
+body.m-theme-paper .q-btn { letter-spacing:.01em; }

@@ -627,7 +627,9 @@ Quasar's own look, and the user's corners (`THEME_RADIUS`) win over the radii:
 - `--m-header-bg-image`, `--m-header-border`, `--m-header-shadow`, `--m-page-bg-image`
 - `--m-btn-radius`, `--m-btn-border`, `--m-btn-primary-bg` (a `bg-primary` button, so a gradient)
 - `--m-card-radius`, `--m-card-border`, `--m-card-shadow`
-- `--m-drawer-current-bg`, `--m-drawer-current-fg` (the menu's current screen)
+- `--m-drawer-current-bg`, `--m-drawer-current-fg` (the menu's current screen), `--m-drawer-path-bg` (the open app's rows)
+- `--m-selection-bg`, `--m-selection-fg` (a table's selected rows; any background, such as a gradient), `--m-field-radius`
+  (outlined fields)
 
 A scheme sets them as it sets its colors (a `ScreenColorSchemeColor` per mode); the value may be any CSS value the color check
 lets through, such as a gradient or a shadow.
@@ -639,9 +641,16 @@ and token name without its prefix (`primary`, `page-bg`, ...).
   - In dark mode, `panel-bg` and `page-bg` are also `--q-dark` and `--q-dark-page`, which Quasar's dark components use.
   - A name or value with a character that could end its declaration is logged and left out.
 - The scheme's `extraCss` comes after the colors, for what is not a color. An administrator writes it; nothing a user enters goes there.
-- `WebrootQuasarThemeData.xml` seeds Default (no colors), Slate, Forest, Warm and High Contrast for `DEFAULT_QUASAR`, and Phosphor and
-  Amber for `GREEN_SCREEN_QUASAR`, whose list then goes on with the Default's (Themes).
-- The fonts are `ScreenFontOption` rows: a sans, serif or mono kind, a `font-family` stack and an optional style sheet.
+- `WebrootQuasarThemeData.xml` seeds for `DEFAULT_QUASAR` Default (no colors), Slate, Forest, Warm, High Contrast, Ocean, Indigo,
+  Crimson, Teal, Graphite, Rainbow (the pride flag, mostly shape tokens) and the open palettes Nord, Solarized, Dracula and Gruvbox;
+  the other themes' own schemes are under Themes.
+- **Contrast.** `org.moqui.ui.ShellServices.get#SchemeContrast` gives the WCAG 2 ratio of the pairs that must read, per mode: text,
+  muted text, link and negative text on the panel, text on the page, the header's text on the header (4.5), a white label on the
+  primary (3). A pair is checked when the scheme sets both colors as `#hex` or `rgb()`. Every seeded scheme passes
+  (`webroot/test/QuasarThemes.spec.js`, with its short list of reasoned exceptions); the Themes screen shows it for a scheme.
+- The fonts are `ScreenFontOption` rows: a sans, serif or mono kind, a `font-family` stack and an optional style sheet. Besides the
+  Atkinson defaults, Noto Sans, Barlow and Orbitron are served from this server (`css/font-*.css` over `libs/`), Segoe UI and Book
+  Serif are the system's own, and the rest load from Google Fonts only once a user chooses one.
 - A scheme names its own fonts in `defaultFontBodyId`, `defaultFontHeadingId` and `defaultFontMonoId`, used for a role the user
   has chosen no font for. Set a scheme's font there, not as `--m-font-*` in its `extraCss`: there its style sheet is never linked.
 
@@ -657,7 +666,8 @@ and token name without its prefix (`primary`, `page-bg`, ...).
 After the services, the policy is normalized (its `lockedKeys` is every key it locks), the locked values are left out, `schemeId`
 is the user's scheme or else the default, and `links` are the sheets of that scheme and of each role's font (the user's, else the
 scheme's). `ec.user.setPreference` refuses a key the same policy locks, so `/apps/setPreference` answers 403; a locked mode or
-density is the shell's default, and a forced mode is `config.darkMode`. `moqui.appearanceAllowed(key)` is the page's check. `get#AppearancePolicy` answers the policy alone, as JSON text, for a component's own appearance form.
+density is the shell's default, and a forced mode is `config.darkMode`. `moqui.appearanceAllowed(key)` is the page's check, and
+`moqui.applyPreference` ignores a locked key. `get#AppearancePolicy` answers the policy alone, as JSON text, for a component's own appearance form.
 
 **At page load:**
 - `includes/QvtConfig.js` (the pre-actions of `qapps.xml` and the `clientConfig` transition) fills `config.appearance` from `get#Appearance`.
@@ -703,6 +713,29 @@ a component. It has `DEFAULT_QUASAR` as parent and sets only:
 The style sheet takes its colors only from the tokens, so a Default scheme (Slate, Forest, ...) makes it a modern terminal in that
 scheme's colors. The glow, the scan lines (none under reduced motion or `prefers-contrast: more`) and the paper bands are in the
 Phosphor and Amber `extraCss`.
+
+**The other framework themes** (`WebrootQuasarThemesData.xml`) follow the same pattern: parent `DEFAULT_QUASAR`, the Default's style
+sheets then `css/WebrootVue.qvt.<theme>.css` (scoped by the body class `m-theme-<theme>`, drawn from the tokens, so another scheme
+recolors it), a Quasar brand, their own schemes and a default one.
+
+| Theme | Look | Schemes |
+|---|---|---|
+| Corporate | a brand-gradient header with light text (`--m-corporate-header-fg`), a page wash, gradient primary buttons, the accent on the menu's current screen, all from the scheme's brand colors | none: Slate by default, any Default scheme |
+| NeXT style | a late-80s workstation: blue-grey desktop, charcoal title bar, square beveled buttons, white selection with black text | NeXT Gray |
+| Windows style | the grey window ground, 8px surfaces with soft depth, 4px controls, flat grey buttons with a thin border, the accent's tint on the selection; Segoe UI from the system | Windows |
+| KDE style | Breeze: 3px surfaces, 2px controls, thin-bordered flat buttons, a solid blue selection with white text; Noto Sans | Breeze |
+| Lab | the Moqui Labs look: near black with hot pink and cyan, a gradient underline under the header, glowing primary buttons; Orbitron headings, Barlow text | Lab |
+| Paper | no shadows, hairline rules, Book Serif headings, a relaxed line height (on `:root`, so the user's choice wins) | Paper, Sepia |
+| Kiosk | the handheld sizes on every page (48px controls and rows, 18px text), a wide focus ring, a solid selection | Kiosk |
+
+Kiosk's policy is `{"density": false, "sizes": false, "fonts": false, "motion": false}`: the theme choice stays open, so a user who
+picked it can leave. A station locks the rest with a child theme of its own, assigned to the station's user or group, whose
+`STRT_APPEARANCE_POLICY` is for example `{"appearance": false, "theme": false, "mode": "light"}` (the data file has it as a comment).
+
+**System › Settings › Themes** (`tools/screen/System/Settings/Themes.xml`) edits them without code: a theme picker (by default the one
+the shell renders for the current user) with its parent, default scheme and locked keys; its own resources, and each type it takes
+from a parent with Override, which copies the parent's rows of that type into the theme; its schemes with their fonts and extra
+CSS; and one scheme's colors, a `#hex` value as a color picker, with the scheme's contrast. A change shows on the next page load.
 
 ## Record panels, rich text, avatars and record cards
 

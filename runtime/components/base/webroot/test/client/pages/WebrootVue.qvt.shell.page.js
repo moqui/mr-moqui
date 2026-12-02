@@ -824,8 +824,16 @@ test("the theme's appearance: its default scheme and the scheme's fonts, the use
             "html body.body--dark { --m-link:var(--m-accent-dark-link, #9cf); --m-panel-bg:#101010; --q-dark:#101010 !important; }\n");
         moqui.applyPreference("THEME_COLOR_OVERRIDES", "not json");
         assert.equal(realGet("m-scheme-colors"), null);
-        // what the policy locks
+        // a shape token such as the selected rows' background is a token like the colors
+        moqui.applyPreference("THEME_COLOR_OVERRIDES", JSON.stringify({ "selection-bg": { light: "linear-gradient(90deg, #e40303, #24408e)" } }));
+        assert.equal(realGet("m-scheme-colors").textContent,
+            "html body:not(.body--dark) { --m-selection-bg:linear-gradient(90deg, #e40303, #24408e); }\n");
+        moqui.applyPreference("THEME_COLOR_OVERRIDES", "");
+        // what the policy locks: no control, and a locked value is neither applied nor kept
         assert.ok(!moqui.appearanceAllowed("THEME_PRIMARY_COLOR") && !moqui.appearanceAllowed("THEME_PRIMARY_COLOR_DARK"));
+        moqui.applyPreference("THEME_PRIMARY_COLOR", "#c00");
+        assert.equal(qvt.config.preferences.THEME_PRIMARY_COLOR, undefined);
+        assert.ok(!(realGet("m-accent") && realGet("m-accent").textContent.includes("#c00")));
         assert.ok(moqui.appearanceAllowed("THEME_COLOR_SCHEME") && moqui.appearanceAllowed("QUASAR_DARK"));
         assert.match(qvt.components["m-qapps-root"].template, /v-if="appearanceMenuAllowed\(\)" id="m-account-appearance"/);
         assert.match(qvt.components["m-appearance-dialog"].template, /v-if="allowed\('QUASAR_DARK'\)"/);

@@ -1,0 +1,39 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The Windows style theme (WINDOWS_STYLE_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after
+   WebrootVue.qvt.css in that theme only: the look of a current Windows desktop app. The grey window ground, white surfaces with 8px
+   corners and a soft depth, 4px controls, flat grey buttons with a thin border, the accent's tint on what is selected and a ring of
+   the accent on focus. Its Windows scheme's colors and Segoe UI (the system's, where Windows has it) come with the theme; the shapes
+   are here, from the tokens. */
+body.m-theme-windows-style {
+    --m-card-radius:8px; --m-btn-radius:4px; --m-field-radius:4px;
+    --m-card-border:1px solid var(--m-divider);
+    --m-card-shadow:0 1.6px 3.6px rgba(0,0,0,.08), 0 .3px .9px rgba(0,0,0,.05);
+    --m-header-border:1px solid var(--m-divider);
+    --m-selection-bg:color-mix(in srgb, var(--q-primary) 12%, transparent);
+    --m-drawer-current-bg:color-mix(in srgb, var(--q-primary) 10%, var(--m-drawer-bg));
+    --m-drawer-current-fg:var(--m-text);
+    --m-drawer-path-bg:color-mix(in srgb, var(--m-text) 4%, transparent);
+    --m-windows-control-bg:color-mix(in srgb, var(--m-text) 4%, var(--m-panel-bg)); }
+body.m-theme-windows-style:where(.body--dark) {
+    --m-card-shadow:0 1.6px 3.6px rgba(0,0,0,.45), 0 .3px .9px rgba(0,0,0,.35);
+    --m-selection-bg:color-mix(in srgb, var(--q-primary) 22%, transparent); }
+
+/* the 8px surfaces beyond the cards the tokens reach: menus, tables, pickers, the record and board panels */
+body.m-theme-windows-style:not(.m-radius-square):not(.m-radius-round) :is(.q-menu, .q-table__card, .q-date, .q-time, .m-record-header, .m-board-card, .m-board-col,
+    .m-rich-text-box) { border-radius:8px; }
+body.m-theme-windows-style:not(.m-radius-square):not(.m-radius-round) .q-chip { border-radius:4px; }
+/* header buttons are flat with a hover fill */
+body.m-theme-windows-style .q-header .q-btn { border:0; }
+body.m-theme-windows-style .q-header .q-btn:hover { background:color-mix(in srgb, currentColor 8%, transparent); }
+/* a flat button on the page is a quiet grey button with a thin border; a link stays a link */
+body.m-theme-windows-style :is(.q-page-container, .q-dialog) .q-btn--flat:not(.m-link):not(.q-btn--round) {
+    background:var(--m-windows-control-bg); border:1px solid var(--m-border); }
+body.m-theme-windows-style :is(.q-page-container, .q-dialog) .q-btn--flat:not(.m-link):not(.q-btn--round):hover {
+    background:color-mix(in srgb, var(--m-text) 8%, var(--m-panel-bg)); }
+/* the selected item: the accent's tint, and a short bar in the accent where a list marks it */
+body.m-theme-windows-style :is(.q-page-container, .q-dialog, .q-menu) .q-item:is(.q-item--active, .q-router-link--active),
+body.m-theme-windows-style .q-tree__node--selected > .q-tree__node-header { background:var(--m-selection-bg); }
+body.m-theme-windows-style .m-board-card--selected { background:var(--m-selection-bg); }
+body.m-theme-windows-style .m-drawer > .q-item.m-drawer-current { box-shadow:inset 3px 0 0 var(--q-primary); border-radius:4px; }
+body.m-theme-windows-style :focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }

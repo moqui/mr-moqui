@@ -1,0 +1,30 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The Kiosk theme (KIOSK_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after WebrootVue.qvt.css in that
+   theme only: a touch station, a POS terminal or a shared screen read at arm's length. Every page is as a handheld screen is
+   (density="handheld" in WebrootVue.qvt.css: 48px fields, buttons, rows and items, 18px text), with larger corners, a wide focus ring
+   and a solid selection. Its appearance policy (the theme's STRT_APPEARANCE_POLICY) keeps the sizes, density, fonts and motion as the
+   theme sets them. */
+body.m-theme-kiosk {
+    --m-btn-radius:8px; --m-card-radius:10px; --m-field-radius:8px;
+    --m-card-border:1px solid var(--m-border);
+    --m-selection-bg:color-mix(in srgb, var(--q-primary) 18%, transparent);
+    --m-drawer-current-bg:var(--q-primary); --m-drawer-current-fg:#ffffff; }
+/* the handheld density's sizes, on every page of the theme */
+body.m-theme-kiosk { font-size:18px; }
+body.m-theme-kiosk :is(.q-field--dense .q-field__control, .q-field--dense .q-field__marginal, .q-field__control, .q-field__marginal) {
+    height:48px; min-height:48px; font-size:18px; }
+body.m-theme-kiosk .q-field--dense.q-field--labeled .q-field__native { padding-top:18px; }
+body.m-theme-kiosk :is(.q-field__native, .q-field__input) { font-size:18px; }
+body.m-theme-kiosk .q-field--dense .q-field__label { font-size:14px; }
+body.m-theme-kiosk :is(.q-page-container, .q-dialog) .q-btn:not(.q-btn--round) { min-height:48px; font-size:18px; padding-left:20px; padding-right:20px; }
+body.m-theme-kiosk :is(.q-page-container, .q-dialog) .q-btn.q-btn--round { min-width:48px; min-height:48px; }
+body.m-theme-kiosk :is(.q-item, .q-list--dense > .q-item, .q-item--dense) { min-height:48px; }
+body.m-theme-kiosk :is(.q-checkbox__inner, .q-radio__inner) { font-size:48px; }
+body.m-theme-kiosk .q-table--dense .q-table .tbody :is(.tr, .td) { height:48px; }
+body.m-theme-kiosk .q-table .tbody .td { font-size:16px; }
+body.m-theme-kiosk .q-header .q-toolbar { min-height:56px; }
+body.m-theme-kiosk .q-header .q-btn { min-width:48px; min-height:48px; }
+/* the focus is plain to see from a step back */
+body.m-theme-kiosk :focus-visible { outline:4px solid var(--q-primary) !important; outline-offset:3px; }
+body.m-theme-kiosk :is(.q-page-container, .q-dialog, .q-menu) .q-item:is(.q-item--active, .q-router-link--active) { background:var(--m-selection-bg); }

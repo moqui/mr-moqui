@@ -298,6 +298,8 @@
     };
     moqui.applyPreference = (key, value) => {
         if (!key) return;
+        // a key the theme's policy locks keeps the theme's value: the server refuses to save it, so the page does not show it either
+        if (!moqui.appearanceAllowed(key)) { console.info("The " + key + " preference is locked by the theme, not applied"); return; }
         const text = value === null || value === undefined ? null : String(value);
         const config = qvt.config || moqui.config;
         if (config) {

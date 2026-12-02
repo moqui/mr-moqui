@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "04cc39574ef6ecb74256d17e51d29be1d4a835d55f2e1f58884e3f40f9dc2b33"
+    "sha256": "17a60afd036db2243cfdbbf1cf3440e64d60b63480ef26036cdc64e8e75ac584"
   },
   "libraries": [
     {
@@ -480,6 +480,94 @@
           "from": "files/atkinson-hyperlegible-mono-latin-ext-wght-italic.woff2",
           "size": 11440,
           "sha256": "05c9dc1f015daa3e4773fc34385e689e9d2c6d2405d92efea3cd34f7ef21f952"
+        }
+      ]
+    },
+    {
+      "id": "orbitron",
+      "name": "Orbitron (variable, latin)",
+      "version": "5.3.0",
+      "license": "OFL-1.1",
+      "source": "https://registry.npmjs.org/@fontsource-variable/orbitron/-/orbitron-5.3.0.tgz",
+      "npm": "@fontsource-variable/orbitron@5.3.0",
+      "tarballIntegrity": "sha512-KwW0YX1DJNqF0v86W1hZonuauypCFaltGdpB6qwCeu5bUyHoFpeZ84aAjChZSRF7RWZFithg/il0nMwYxJgqDA==",
+      "files": [
+        {
+          "path": "orbitron/orbitron-latin-wght-normal.woff2",
+          "from": "files/orbitron-latin-wght-normal.woff2",
+          "size": 11800,
+          "sha256": "c25a9f9da5d9f3db1bf2a01474722dc9b377675b7bbab6d0dfda6902794fd1ed"
+        }
+      ]
+    },
+    {
+      "id": "barlow",
+      "name": "Barlow (400 to 700 and 400 italic, latin and latin-ext)",
+      "version": "5.3.0",
+      "license": "OFL-1.1",
+      "source": "https://registry.npmjs.org/@fontsource/barlow/-/barlow-5.3.0.tgz",
+      "npm": "@fontsource/barlow@5.3.0",
+      "tarballIntegrity": "sha512-tGR0y6QObRtKv71MOth44222+mdNFM/ZWFWDV1VLzNbG4oK9PNRlyJzmkck4vHAi9ibHBXgt4SlY51amFP55CA==",
+      "files": [
+        {
+          "path": "barlow/barlow-latin-400-normal.woff2",
+          "from": "files/barlow-latin-400-normal.woff2",
+          "size": 22196,
+          "sha256": "b0a8ad37ac45f5fb22ced461576db72e44e295107aad7a9c8a7a4bad728fd03b"
+        },
+        {
+          "path": "barlow/barlow-latin-ext-400-normal.woff2",
+          "from": "files/barlow-latin-ext-400-normal.woff2",
+          "size": 14268,
+          "sha256": "122b24bc2a90b0abe189f5229768bf2e9ba641324fe2459b48850079625934f1"
+        },
+        {
+          "path": "barlow/barlow-latin-400-italic.woff2",
+          "from": "files/barlow-latin-400-italic.woff2",
+          "size": 24484,
+          "sha256": "7a306c56f630df002deeafbd521738e20795d765feea65030def2e80f9a3d62f"
+        },
+        {
+          "path": "barlow/barlow-latin-ext-400-italic.woff2",
+          "from": "files/barlow-latin-ext-400-italic.woff2",
+          "size": 15300,
+          "sha256": "dcc40914416cf9c17ca57deeed46b2eea1749b2b3a57db34147ed0ee004b866b"
+        },
+        {
+          "path": "barlow/barlow-latin-500-normal.woff2",
+          "from": "files/barlow-latin-500-normal.woff2",
+          "size": 22008,
+          "sha256": "cd759df8ef9efc98fee14307b4eb5ba27f08b1f8f2f3ad2872432e25c89907a8"
+        },
+        {
+          "path": "barlow/barlow-latin-ext-500-normal.woff2",
+          "from": "files/barlow-latin-ext-500-normal.woff2",
+          "size": 14416,
+          "sha256": "3facdf66b60778c7e64693013be7799e6686b2488dad65525b4036e211ab03e0"
+        },
+        {
+          "path": "barlow/barlow-latin-600-normal.woff2",
+          "from": "files/barlow-latin-600-normal.woff2",
+          "size": 22772,
+          "sha256": "4b52ddd4836b592df0e4832b8286956883cdc651b015126bdd18f184b7f90cc3"
+        },
+        {
+          "path": "barlow/barlow-latin-ext-600-normal.woff2",
+          "from": "files/barlow-latin-ext-600-normal.woff2",
+          "size": 14968,
+          "sha256": "b7f099c421968b583734bc631e6706bff8fc23908112a219f5f0e37f59b03b32"
+        },
+        {
+          "path": "barlow/barlow-latin-700-normal.woff2",
+          "from": "files/barlow-latin-700-normal.woff2",
+          "size": 22788,
+          "sha256": "2d797dd8b35dcb3413e1af9d7052b3f4f8c341a147cdcb01f4f06af80db53289"
+        },
+        {
+          "path": "barlow/barlow-latin-ext-700-normal.woff2",
+          "from": "files/barlow-latin-ext-700-normal.woff2",
+          "size": 14836,
+          "sha256": "88c786d5fa8700a201615bc7b8ede09d209ec5d08cc3dd0a30ea1c4baff3476f"
         }
       ]
     },

@@ -27,6 +27,8 @@
 //! - The extension point: each `STRT_APPEARANCE_SERVICE` of the theme is called with `userId`, `screenThemeId` and the
 //!   `appearance` built so far, and answers `appearance`, so a component decides by station, tenant or host without
 //!   framework code. The locked values, the effective scheme and the style sheets the page links are worked out after it.
+//! - The contrast of a scheme's text and surfaces ([`scheme_contrast`]): the WCAG 2 ratio of each pair that must read, so
+//!   the Theme screen and the seed data's test flag a scheme that does not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -112,6 +114,10 @@ pub const SHAPE_TOKENS: &[&str] = &[
     "card-shadow",
     "drawer-current-bg",
     "drawer-current-fg",
+    "drawer-path-bg",
+    "selection-bg",
+    "selection-fg",
+    "field-radius",
 ];
 
 /// True for a preference the appearance policy governs: one of [`APPEARANCE_KEYS`], or any other `THEME_*` key.
@@ -759,6 +765,91 @@ pub fn appearance_policy_for_user(user_id: Option<&str>) -> AppearancePolicy {
             AppearancePolicy::default()
         }
     }
+}
+
+/// The pairs of a scheme's tokens that must read, foreground on background, and the least WCAG 2 ratio of each: 4.5 for
+/// text, 3 for the white label of a primary button (large or bold text and the parts of an interface). `white` is the
+/// label Quasar writes on a `bg-primary` button.
+pub const CONTRAST_PAIRS: &[(&str, &str, f64)] = &[
+    ("text", "panel-bg", 4.5),
+    ("text", "page-bg", 4.5),
+    ("text-muted", "panel-bg", 4.5),
+    ("header-fg", "header-bg", 4.5),
+    ("link", "panel-bg", 4.5),
+    ("negative-text", "panel-bg", 4.5),
+    ("white", "primary", 3.0),
+];
+
+/// The contrast of one pair of a scheme's tokens in one mode ([`scheme_contrast`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContrastCheck {
+    /// `light` or `dark`.
+    pub mode: &'static str,
+    pub foreground: &'static str,
+    pub background: &'static str,
+    pub foreground_value: String,
+    pub background_value: String,
+    /// The WCAG 2 contrast ratio, 1 to 21.
+    pub ratio: f64,
+    pub minimum: f64,
+}
+
+impl ContrastCheck {
+    pub fn passes(&self) -> bool {
+        self.ratio >= self.minimum
+    }
+
+    pub fn as_value(&self) -> Value {
+        let mut map = IndexMap::default();
+        map.insert("mode".to_string(), Value::string(self.mode));
+        map.insert("foreground".to_string(), Value::string(self.foreground));
+        map.insert("background".to_string(), Value::string(self.background));
+        map.insert("foregroundValue".to_string(), Value::string(&self.foreground_value));
+        map.insert("backgroundValue".to_string(), Value::string(&self.background_value));
+        map.insert("ratio".to_string(), Value::F64((self.ratio * 100.0).round() / 100.0));
+        map.insert("minimum".to_string(), Value::F64(self.minimum));
+        map.insert("passes".to_string(), Value::Bool(self.passes()));
+        Value::Map(map)
+    }
+}
+
+/// The contrast of each of [`CONTRAST_PAIRS`] the scheme sets both colors of, in light and then dark mode. A pair with a
+/// color the scheme leaves to the style sheet, or one that is not a `#hex` or `rgb()` value (a `var()`, a `color-mix()`,
+/// an alpha), is not checked: what it reads as depends on what is behind it.
+pub fn scheme_contrast(scheme: &ColorScheme) -> Vec<ContrastCheck> {
+    let mut checks = Vec::new();
+    for (mode, colors) in [("light", &scheme.light), ("dark", &scheme.dark)] {
+        let value_of = |name: &str| -> Option<String> {
+            if name == "white" {
+                return Some("#ffffff".to_string());
+            }
+            colors
+                .iter()
+                .find(|(color_name, _)| color_name == name)
+                .map(|(_, value)| value.trim().to_string())
+        };
+        for (foreground, background, minimum) in CONTRAST_PAIRS {
+            let (Some(foreground_value), Some(background_value)) = (value_of(foreground), value_of(background)) else {
+                continue;
+            };
+            let (Some(fg), Some(bg)) = (
+                moqui_lib::color::parse_rgb(&foreground_value),
+                moqui_lib::color::parse_rgb(&background_value),
+            ) else {
+                continue;
+            };
+            checks.push(ContrastCheck {
+                mode,
+                foreground,
+                background,
+                foreground_value,
+                background_value,
+                ratio: moqui_lib::color::contrast_ratio(fg, bg),
+                minimum: *minimum,
+            });
+        }
+    }
+    checks
 }
 
 #[cfg(test)]

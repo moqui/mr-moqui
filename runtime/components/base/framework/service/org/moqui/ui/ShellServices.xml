@@ -164,4 +164,17 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="colorSchemeId" required="true"/></in-parameters>
         <out-parameters><parameter name="css"/></out-parameters>
     </service>
+    <service verb="get" noun="SchemeContrast" type="rust" location="moqui_core::service::shell::get_scheme_contrast"
+            transaction="ignore">
+        <description>The WCAG 2 contrast of the pairs of a color scheme's tokens that must read (text, muted text, link and
+            negative text on the panel, text on the page, the header's text on the header, a white label on the primary), in
+            light and then dark mode, for the Theme screen and the seed data's test. A pair is checked only when the scheme sets
+            both colors as a #hex or rgb() value; an unknown scheme has no checks.</description>
+        <in-parameters><parameter name="colorSchemeId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="checks" type="List"><description>A map per pair: mode (light, dark), foreground, background,
+                foregroundValue, backgroundValue, ratio (1 to 21, two decimals), minimum and passes</description></parameter>
+            <parameter name="passes" type="Boolean"><description>True when every check passes</description></parameter>
+        </out-parameters>
+    </service>
 </services>
