@@ -39,11 +39,14 @@ allow = [
 # No other crate may be MPL-2.0. plans/archive/License-Review.md records the exception.
 # The XMPP server (moqui-xmpp, D-C3) links minidom and jid, MPL-2.0, unmodified: each its own named exception with a
 # License-Review row. Its test client (tokio-xmpp, xmpp-parsers, xso, sasl) is a dev-dependency, outside this graph.
+# Mesh radios (moqui-mesh's serial feature, plans/Chat-Mesh.md §4.1, CM0) link serialport, MPL-2.0, unmodified: a named
+# exception with its License-Review row.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
     { allow = ["MPL-2.0"], crate = "minidom" },
     { allow = ["MPL-2.0"], crate = "jid" },
+    { allow = ["MPL-2.0"], crate = "serialport" },
 ]
 
 [bans]
