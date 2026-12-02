@@ -382,7 +382,7 @@ impl Session {
         let header = if self.is_websocket() {
             framing::open_frame(&domain, &self.stream_id)
         } else {
-            framing::stream_header(&domain, &self.stream_id, to)
+            framing::stream_header(ns::CLIENT, &domain, &self.stream_id, to)
         };
         self.raw(header);
     }

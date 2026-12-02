@@ -16,6 +16,12 @@
 
 pub const STREAM: &str = "http://etherx.jabber.org/streams";
 pub const CLIENT: &str = "jabber:client";
+/// The content namespace of a server-to-server stream (RFC 6120 §4.8.2).
+pub const SERVER: &str = "jabber:server";
+/// Server dialback (XEP-0220): its elements, prefixed `db:` in the stream header.
+pub const DIALBACK: &str = "jabber:server:dialback";
+/// The stream feature that advertises dialback with its error conditions (XEP-0220 §2.4).
+pub const DIALBACK_FEATURE: &str = "urn:xmpp:features:dialback";
 pub const FRAMING: &str = "urn:ietf:params:xml:ns:xmpp-framing";
 pub const STREAMS_ERROR: &str = "urn:ietf:params:xml:ns:xmpp-streams";
 pub const STANZAS: &str = "urn:ietf:params:xml:ns:xmpp-stanzas";

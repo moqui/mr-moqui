@@ -4,7 +4,8 @@
 # stream management with resumption (XEP-0198); and the mapping of rooms, messages, history, presence and PEP onto
 # Moqui chat. On Tokio. It knows no ExecutionContext: what it reads and writes it asks of a `Backend` by service name
 # (org.moqui.chat.ChatServices, org.moqui.chat.XmppServices), which moqui-host implements on its request workers;
-# moqui-host owns the listeners, the certificates and the notification bus.
+# moqui-host owns the listeners, the certificates and the notification bus. Server-to-server (C3b, plans/JMP-Chat.md §4.2) is
+# here too: STARTTLS or direct TLS, SASL EXTERNAL with the peer's certificate checked by rustls-webpki, and dialback.
 
 [package]
 name = "moqui-xmpp"
@@ -30,6 +31,7 @@ sha2 = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 tokio-rustls = { workspace = true }
 tracing = { workspace = true }
+webpki = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

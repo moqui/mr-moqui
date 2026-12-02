@@ -1,0 +1,283 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Server-to-server streams: federation, C3b (plans/JMP-Chat.md §4.2; RFC 6120, XEP-0220, XEP-0185, XEP-0368). Like
+//! the rest of the crate it knows no ExecutionContext: what arrives goes to a [`Router`], and what leaves comes
+//! through [`crate::Outbound`], which [`S2s`] implements.
+//!
+//! - [`stream`] negotiates a stream each way: TLS always (STARTTLS or direct), then SASL EXTERNAL when the peer's
+//!   certificate proves its domain and dialback when not; the RFC 6120 domain checks on each stanza; and the content
+//!   namespace turned from `jabber:server` to `jabber:client` on the way in and back on the way out.
+//! - [`dialback`] is XEP-0220 with XEP-0185 keys.
+//! - [`cert`] is the TLS setup and the check of a peer's certificate for a domain.
+//! - [`resolve`] finds a remote domain's servers by SRV, through the host's [`resolve::Resolver`].
+//! - [`pool`] keeps one outbound stream per remote domain.
+//! - [`limits`] is the per-domain rate and block list.
+
+pub mod cert;
+pub mod dialback;
+pub mod limits;
+pub mod pool;
+pub mod resolve;
+pub mod stream;
+
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use minidom::Element;
+use tokio::runtime::Handle;
+use tokio::sync::watch;
+
+use crate::conn::ByteStream;
+use crate::session::xml::{attr, stanza_error};
+use crate::{jids, Outbound, Router};
+
+/// The settings of federation (the `s2s-*` attributes of `xmpp-server`, which moqui-host reads).
+#[derive(Debug, Clone)]
+pub struct S2sConfig {
+    /// The domains served here: the first is the one outbound streams are opened from, the others (the rooms and
+    /// upload services) are authenticated on them by dialback as they are used.
+    pub domains: Vec<String>,
+    /// The key dialback keys are made with (`xmpp-server@dialback-secret`): the same on every node of a domain.
+    pub dialback_secret: Vec<u8>,
+    /// The longest stanza a remote server may send, in bytes.
+    pub max_stanza_bytes: usize,
+    /// The stanzas one remote domain may send a second (`s2s-rate`), and at once (`s2s-burst`).
+    pub rate: f64,
+    pub burst: f64,
+    /// The most remote domains with an outbound stream at once (`s2s-max-domains`).
+    pub max_domains: usize,
+    /// A stream with nothing on it this long is closed (`s2s-idle-seconds`).
+    pub idle: Duration,
+    /// How long an outbound stream may take to connect and authenticate, and a dialback key to be verified; a stanza
+    /// that waited longer is returned `remote-server-timeout`.
+    pub timeout: Duration,
+}
+
+impl S2sConfig {
+    /// The defaults for the domains served here (the first opens outbound streams).
+    pub fn for_domains(domains: Vec<String>, dialback_secret: Vec<u8>) -> S2sConfig {
+        S2sConfig {
+            domains: domains.into_iter().map(|domain| domain.trim().to_lowercase()).collect(),
+            dialback_secret,
+            max_stanza_bytes: 256 * 1024,
+            rate: 50.0,
+            burst: 500.0,
+            max_domains: 1000,
+            idle: Duration::from_secs(600),
+            timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+/// A connection being opened ([`Connector::connect`]).
+pub type Connecting<'a> = Pin<Box<dyn Future<Output = io::Result<Box<dyn ByteStream>>> + Send + 'a>>;
+
+/// Opens a connection to a host and port (its A and AAAA records looked up as it does): plain TCP by
+/// [`TcpConnector`]; the host may give one that keeps to public addresses.
+pub trait Connector: Send + Sync {
+    fn connect<'a>(&'a self, host: &'a str, port: u16) -> Connecting<'a>;
+}
+
+/// Connections over TCP.
+pub struct TcpConnector;
+
+impl Connector for TcpConnector {
+    fn connect<'a>(&'a self, host: &'a str, port: u16) -> Connecting<'a> {
+        Box::pin(async move {
+            let stream = tokio::net::TcpStream::connect((host, port)).await?;
+            let _ = stream.set_nodelay(true);
+            let stream: Box<dyn ByteStream> = Box::new(stream);
+            Ok(stream)
+        })
+    }
+}
+
+/// What the streams have done since the node started, for the host's status rows.
+#[derive(Debug, Default)]
+pub struct Counters {
+    /// Inbound streams open now.
+    pub inbound_open: AtomicUsize,
+    /// Remote domains authenticated on inbound streams by their certificate (SASL EXTERNAL, or a dialback request
+    /// the certificate already proves).
+    pub inbound_by_cert: AtomicU64,
+    /// Remote domains authenticated on inbound streams by asking their authoritative server (dialback).
+    pub inbound_by_dialback: AtomicU64,
+    /// Outbound streams authenticated by SASL EXTERNAL.
+    pub outbound_external: AtomicU64,
+    /// Our domains authenticated on outbound streams by dialback.
+    pub outbound_dialback: AtomicU64,
+    /// Inbound streams closed for a stream error of ours (a domain check, a limit, bad XML).
+    pub refused: AtomicU64,
+    /// Inbound stanzas dropped past their domain's rate.
+    pub rate_limited: AtomicU64,
+}
+
+impl Counters {
+    pub(crate) fn add(counter: &AtomicU64) {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Federation on one node: the settings, the TLS, the outbound streams and the limits every stream shares.
+pub struct S2s {
+    config: S2sConfig,
+    tls: cert::Tls,
+    router: Arc<dyn Router>,
+    resolver: Arc<dyn resolve::Resolver>,
+    connector: Arc<dyn Connector>,
+    pub limits: limits::Limits,
+    pool: pool::Pool,
+    pub counters: Counters,
+    stopping: watch::Sender<bool>,
+    /// Where outbound streams run: [`Outbound::send`] may be called from a thread outside the runtime.
+    runtime: Handle,
+}
+
+impl S2s {
+    /// Federation for `config`'s domains, started from within the Tokio runtime its streams run on.
+    pub fn new(
+        config: S2sConfig,
+        tls: cert::Tls,
+        router: Arc<dyn Router>,
+        resolver: Arc<dyn resolve::Resolver>,
+        connector: Arc<dyn Connector>,
+    ) -> Result<Arc<S2s>, String> {
+        if config.domains.is_empty() {
+            return Err("federation needs a domain".to_string());
+        }
+        let runtime =
+            Handle::try_current().map_err(|err| format!("federation starts within a Tokio runtime: {err}"))?;
+        Ok(Arc::new(S2s {
+            limits: limits::Limits::new(config.rate, config.burst),
+            config,
+            tls,
+            router,
+            resolver,
+            connector,
+            pool: pool::Pool::default(),
+            counters: Counters::default(),
+            stopping: watch::Sender::new(false),
+            runtime,
+        }))
+    }
+
+    pub fn config(&self) -> &S2sConfig {
+        &self.config
+    }
+
+    /// The domain outbound streams are opened from.
+    pub fn primary(&self) -> &str {
+        // S2s::new refuses a config with no domain
+        self.config.domains.first().map_or("", String::as_str)
+    }
+
+    /// Whether `domain` is served here.
+    pub fn is_local(&self, domain: &str) -> bool {
+        self.config.domains.iter().any(|local| local == domain)
+    }
+
+    /// The remote domains with an outbound stream (open or opening), sorted.
+    pub fn outbound_domains(&self) -> Vec<String> {
+        self.pool.domains()
+    }
+
+    /// Close every stream, inbound and outbound, with `system-shutdown`; a stream that starts after this ends at once.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    pub(crate) fn stopping(&self) -> watch::Receiver<bool> {
+        self.stopping.subscribe()
+    }
+
+    /// Send a stanza in the client namespace to the remote domain of its `to`, from one of ours: over that domain's
+    /// stream, opened when there is none, and returned to its sender as an error when it cannot go.
+    pub fn send(self: &Arc<S2s>, stanza: Element) -> Result<(), String> {
+        let Some(to) = jids::parse(&attr(&stanza, "to")) else {
+            return Err("a stanza for another server needs a 'to' JID".to_string());
+        };
+        let Some(from) = jids::parse(&attr(&stanza, "from")) else {
+            return Err("a stanza for another server needs a 'from' JID".to_string());
+        };
+        if !self.is_local(&from.domain) {
+            return Err(format!("{} is not a domain of this server", from.domain));
+        }
+        if self.is_local(&to.domain) {
+            return Err(format!("{} is a domain of this server", to.domain));
+        }
+        if self.limits.is_blocked(&to.domain) {
+            return Err(format!("{} is blocked", to.domain));
+        }
+        self.pool
+            .submit(self, &to.domain, pool::Cmd::Stanza(stanza, std::time::Instant::now()))
+    }
+
+    /// Ask `originating`'s authoritative server whether `key` is its dialback key for our `receiving` domain and the
+    /// stream `stream_id` (XEP-0220 §2.1.2): false when it says not, or does not answer within the timeout.
+    pub(crate) async fn verify_key(
+        self: &Arc<S2s>,
+        receiving: &str,
+        originating: &str,
+        stream_id: &str,
+        key: &str,
+    ) -> bool {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let verify = pool::Cmd::Verify {
+            from: receiving.to_string(),
+            id: stream_id.to_string(),
+            key: key.to_string(),
+            reply,
+        };
+        if let Err(err) = self.pool.submit(self, originating, verify) {
+            tracing::debug!("XMPP s2s: the dialback key of {originating} cannot be verified: {err}");
+            return false;
+        }
+        matches!(tokio::time::timeout(self.config.timeout, answer).await, Ok(Ok(true)))
+    }
+
+    /// Hand a stanza from `domain`, in the client namespace, to the router.
+    pub(crate) fn deliver(&self, domain: &str, stanza: Element) {
+        self.router.route(domain, stanza);
+    }
+
+    /// Return `stanza`, which could not go to `domain`, to its sender as a stanza error (RFC 6120 §8.3.3), unless it
+    /// is an error or a result itself.
+    pub(crate) fn bounce(&self, domain: &str, stanza: &Element, condition: &str) {
+        let kind = attr(stanza, "type");
+        if kind == "error" || (stanza.name() == "iq" && kind == "result") {
+            return;
+        }
+        let wait = if condition == "remote-server-timeout" {
+            "wait"
+        } else {
+            "cancel"
+        };
+        self.deliver(domain, stanza_error(stanza, wait, condition, None));
+    }
+}
+
+/// Federation as the server's [`Outbound`]: stanzas for other servers leave through [`S2s::send`].
+impl Outbound for Arc<S2s> {
+    fn send(&self, stanza: Element) -> Result<(), String> {
+        S2s::send(self, stanza)
+    }
+}
