@@ -1010,3 +1010,21 @@ test("the phone's View page pill: a navigation or a hand-off folds the open draw
     assert.equal(assist.shouldFold("ui.navigate", { phone: true, open: false }), false, "nothing to fold");
     assert.equal(assist.shouldFold("handoff.started", { phone: true, open: true, floated: true }), false);
 });
+
+test("the canvas's modes: Wide lets the drawer reach 45% of the window, the Canvas tab and Open in page put the drawer aside", () => {
+    assert.deepEqual(assist.widthLimits(1280, false), { min: 320, max: 720 });
+    assert.deepEqual(assist.widthLimits(1280, true), { min: 320, max: 720 }, "45% of 1280 is less than 720");
+    assert.deepEqual(assist.widthLimits(2560, true), { min: 320, max: 1152 });
+    const s = assist.state;
+    const saved = { open: s.open, folded: s.folded, canvasPage: s.canvasPage };
+    try {
+        s.open = true;
+        assist.canvasTab();
+        assert.deepEqual([s.open, s.folded], [false, "canvas"], "the phone's Canvas tab folds the drawer to the tabs");
+        s.open = true; s.folded = false;
+        assist.canvasPageMode();
+        assert.deepEqual([s.open, s.canvasPage], [false, true], "Open in page");
+    } finally {
+        Object.assign(s, saved);
+    }
+});

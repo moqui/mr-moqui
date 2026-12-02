@@ -102,7 +102,7 @@
             replace: "Replace", insertBelow: "Insert below", discard: "Discard", language: "Language", translateAgain: "Translate again",
             filterAll: "All", thisRecord: "This record", filterRunning: "Running", filterWaiting: "Waiting", rename: "Rename",
             attachRecord: "Attach to this record", detachRecord: "Detach from its record", exportMarkdown: "Export as Markdown",
-            showMore: "Show more", aboutRecord: "About a record", proposing: "Assist is writing", textEmpty: "No text to work on",
+            showMore: "Show more", aboutRecord: "About a record", chat: "Chat", openInPage: "Open in page", backToChat: "Back to chat", proposing: "Assist is writing", textEmpty: "No text to work on",
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
@@ -1545,7 +1545,7 @@
     // ---- the drawer in the page (assist.start; nothing below runs under Node) ----
 
     // the state the components draw
-    assist.state = reactive({ available: false, bootstrap: null, open: false, folded: false, mounted: false, pane: "chat", width: 420, followOn: true,
+    assist.state = reactive({ available: false, bootstrap: null, open: false, folded: false, canvasPage: false, canvasWidth: null, mounted: false, pane: "chat", width: 420, followOn: true,
         convo: assist.emptyState(), draft: "", tier: null, agentId: null, tasks: null, taskCount: 0, history: { list: [], search: "", loading: false, hasMore: false, filter: "all", pageIndex: 0, editing: null },
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
@@ -1647,6 +1647,8 @@
             if (vm.labels) Object.assign(assist.labels, pick(vm.labels));
             const width = Number(kept("localStorage", "ASSIST_WIDTH"));
             if (width >= 320 && width <= 720) S().width = width;
+            const canvasWidth = Number(kept("localStorage", "ASSIST_CANVAS_WIDTH"));
+            if (canvasWidth >= 320) S().canvasWidth = canvasWidth;
             S().followOn = kept("localStorage", "ASSIST_FOLLOW") !== "false";
             if (vm.urlListeners) vm.urlListeners.push((url) => assist.onUrl(url));
             assist.formAnswerOff = moqui.onFormAnswer ? moqui.onFormAnswer((answer) => assist.onFormAnswer(answer)) : null;
@@ -1700,6 +1702,7 @@
         openDrawer(focus) {
             S().mounted = true;
             S().folded = false;
+            S().canvasPage = false;
             const float = assist.floatOf();
             if (float) moqui.floats.focus(float.id);
             else {
@@ -1709,7 +1712,7 @@
             assist.schedulePrompts();
             if (focus) assist.focusComposer();
         },
-        closeDrawer() { S().open = false; S().folded = false; keep("sessionStorage", "moqui.assist.open", "false"); },
+        closeDrawer() { S().open = false; S().folded = false; S().canvasPage = false; keep("sessionStorage", "moqui.assist.open", "false"); },
         // The phone's View page pill (AS25): below 600 px the docked drawer covers the page, so while the agent shows the
         // user a page (a navigation it applied, a hand-off's form) it folds into a bar at the bottom with the status; a tap
         // opens it again. Never for a float, nor wider screens, where the page is beside the drawer.
@@ -1718,7 +1721,7 @@
             const at = where || {};
             return !!(at.phone && at.open && !at.floated && (type === "ui.navigate" || type === "handoff.started"));
         },
-        fold() { S().folded = true; S().open = false; },
+        fold(kind) { S().folded = kind || "page"; S().open = false; },
         unfold() { S().folded = false; assist.openDrawer(); },
         // the hand-off the pill acts on: the conversation's one still watching a form
         watchingHandoff() {
@@ -1808,9 +1811,24 @@
                 if (el && el.focus) el.focus();
             }, 60);
         },
-        setWidth(width) {
-            S().width = Math.max(320, Math.min(720, Math.round(width)));
+        // The drawer's width bounds: 320 to 720, and beside a canvas (Wide) up to 45% of the window when that is more.
+        widthLimits(viewport, wide) {
+            const max = wide ? Math.max(720, Math.round((Number(viewport) || 0) * 0.45)) : 720;
+            return { min: 320, max };
+        },
+        // the drawer's width from its handle: its own (ASSIST_WIDTH), or beside a canvas the canvas's (ASSIST_CANVAS_WIDTH)
+        setWidth(width, wide) {
+            const limits = assist.widthLimits(root.innerWidth, wide);
+            const value = Math.max(limits.min, Math.min(limits.max, Math.round(width)));
+            if (wide) { S().canvasWidth = value; keep("localStorage", "ASSIST_CANVAS_WIDTH", value); return; }
+            S().width = value;
             keep("localStorage", "ASSIST_WIDTH", S().width);
+        },
+        // the drawer's width now: beside a shown canvas the Wide one, within today's window
+        drawerWidth() {
+            if (!assist.canvasShown() || !S().canvasWidth) return S().width;
+            const limits = assist.widthLimits(root.innerWidth, true);
+            return Math.max(limits.min, Math.min(limits.max, S().canvasWidth));
         },
         setFollowOn(on) {
             S().followOn = !!on;
@@ -1877,8 +1895,15 @@
         // whether the canvas covers the page now: the drawer open on a conversation with a canvas the user has not hidden
         canvasShown() {
             const view = assist.canvasView(S().convo);
-            return !!(assist.shown() && view && !(S().convo.canvas && S().convo.canvas.hidden && !view.streaming));
+            // the drawer folded to the Canvas tab (a phone) or put aside by Open in page still shows its canvas
+            const visible = assist.shown() || S().folded === "canvas" || S().canvasPage;
+            return !!(visible && view && !(S().convo.canvas && S().convo.canvas.hidden && !view.streaming));
         },
+        // The canvas's modes (AS26), none of which moves the canvas (its frame would reload): a phone's Canvas tab folds the
+        // drawer to a bar with the Chat and Canvas tabs; Open in page puts the drawer aside while the canvas has the page,
+        // with Back to chat on its bar.
+        canvasTab() { assist.fold("canvas"); },
+        canvasPageMode() { S().canvasPage = true; S().open = false; },
         showCanvas() {
             const canvas = S().convo.canvas;
             if (canvas) canvas.hidden = false;
@@ -1978,6 +2003,7 @@
             const canvas = S().convo.canvas;
             if (!canvas) return;
             canvas.closed = true;
+            if (S().folded === "canvas" || S().canvasPage) assist.openDrawer();
             assist.canvasCall("canvasState", { closed: true }).catch(() => {});
         },
         // the page's problems once a render settles: the server maps them to the skill's sections, keeps the new ones and
@@ -3057,7 +3083,7 @@
             s() { return st(); },
             open: { get() { return st().open; }, set(value) { if (value) assist.openDrawer(); else assist.closeDrawer(); } },
             phone() { return this.$q.screen.width < 600; },
-            width() { return this.phone ? this.$q.screen.width : st().width; },
+            width() { return this.phone ? this.$q.screen.width : assist.drawerWidth(); },
             // a canvas takes the page beside the drawer, so the drawer pushes it rather than covering its right side
             overlay() { return this.$q.screen.width < 1440 && !(this.$q.screen.width >= 600 && assist.canvasShown()); },
             // the float's body while Assist floats, else null (the teleport is off: the body is in the drawer)
@@ -3087,11 +3113,14 @@
             '</q-drawer>' +
             '<div v-if="s.folded && phone" id="m-assist-pill" class="m-assist-pill row items-center no-wrap q-pa-xs shadow-4 rounded-borders" data-assist-self role="status"' +
                 ' :class="$q.dark.isActive ? \'bg-grey-10\' : \'bg-white\'" style="position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 3000" @click="unfold">' +
-                '<q-icon name="sym_o_auto_awesome" color="primary" size="sm" class="q-mx-xs"></q-icon>' +
+                '<template v-if="s.folded === \'canvas\'"><q-btn-toggle :model-value="\'canvas\'" dense unelevated no-caps class="col" toggle-color="primary" spread data-assist-canvas-tabs' +
+                    ' :options="[{label: labels.chat, value: \'chat\', attrs: {\'data-assist-tab\': \'chat\'}}, {label: labels.canvas, value: \'canvas\', attrs: {\'data-assist-tab\': \'canvas\'}}]"' +
+                    ' @update:model-value="(tab) => tab === \'chat\' && unfold()" @click.stop></q-btn-toggle></template>' +
+                '<template v-else><q-icon name="sym_o_auto_awesome" color="primary" size="sm" class="q-mx-xs"></q-icon>' +
                 '<div class="col text-caption" data-assist-pill-status><div class="ellipsis">{{pillText}}</div><div v-if="confirmReturn" class="text-warning">{{labels.returnEdited}}</div></div>' +
                 '<template v-if="handoff"><q-btn dense flat no-caps color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="handoff.status === \'returning\'" data-assist-pill-action="return" @click.stop="returnIt"></q-btn>' +
                     '<q-btn dense flat no-caps :label="labels.skip" :loading="handoff.status === \'abandoning\'" data-assist-pill-action="skip" @click.stop="skipIt"></q-btn></template>' +
-                '<q-btn dense flat round icon="sym_o_expand_less" :aria-label="labels.open" data-assist-pill-action="open" @click.stop="unfold"></q-btn>' +
+                '<q-btn dense flat round icon="sym_o_expand_less" :aria-label="labels.open" data-assist-pill-action="open" @click.stop="unfold"></q-btn></template>' +
             '</div>'
     };
 
@@ -3125,6 +3154,8 @@
             questions() { return Object.keys(this.convo.questions).map((key) => this.convo.questions[key]).filter((card) => card.status === "open" || card.local); },
             handoffs() { return Object.keys(this.convo.handoffs).map((key) => this.convo.handoffs[key]).filter((card) => card.status === "watching" || card.status === "failed" || card.status === "abandoning"); },
             canvasHidden() { return !!(this.convo.canvas && !this.convo.canvas.closed && this.convo.canvas.hidden); },
+            // a canvas the phone's tabs switch to: one there and not closed
+            canvasView() { return !!(assist.canvasView(this.convo) && !(this.convo.canvas && this.convo.canvas.closed)); },
             meter() { return assist.contextMeter(this.convo.context); },
             memoryOn() { return assist.featureOn("memory"); },
             skillsOn() { return assist.featureOn("saveSkill") && !st().off.skills; },
@@ -3217,11 +3248,13 @@
                 this.escHeld = false;
                 event.stopPropagation();
             },
+            canvasTab() { if (this.canvasHidden) assist.showCanvas(); assist.canvasTab(); },
             startResize(event) {
                 event.preventDefault();
                 const startX = event.clientX;
-                const startWidth = st().width;
-                const move = (e) => assist.setWidth(startWidth + (startX - e.clientX));
+                const wide = assist.canvasShown();
+                const startWidth = assist.drawerWidth();
+                const move = (e) => assist.setWidth(startWidth + (startX - e.clientX), wide);
                 const up = () => { root.document.removeEventListener("mousemove", move); root.document.removeEventListener("mouseup", up); };
                 root.document.addEventListener("mousemove", move);
                 root.document.addEventListener("mouseup", up);
@@ -3266,6 +3299,9 @@
                     '<div v-if="convo.summarizeNext" class="row items-center no-wrap q-px-sm q-pb-xs text-caption m-assist-summarize-next" id="m-assist-summarize-next">' +
                         '<q-icon name="sym_o_compress" size="xs" class="q-mr-xs"></q-icon><span class="col">{{labels.summarizeNext}}</span>' +
                         '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-summarize-undo" :label="labels.undo" @click="summarize(false)"></q-btn></div>' +
+                    '<q-btn-toggle v-if="phone && !floated && canvasView" :model-value="\'chat\'" dense unelevated no-caps spread toggle-color="primary" class="q-mx-sm q-mb-xs" data-assist-canvas-tabs' +
+                        ' :options="[{label: labels.chat, value: \'chat\', attrs: {\'data-assist-tab\': \'chat\'}}, {label: labels.canvas, value: \'canvas\', attrs: {\'data-assist-tab\': \'canvas\'}}]"' +
+                        ' @update:model-value="(tab) => tab === \'canvas\' && canvasTab()"></q-btn-toggle>' +
                     '<div v-if="canvasHidden" class="q-px-sm q-pb-xs"><q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_dashboard" id="m-assist-show-canvas"' +
                         ' :label="labels.showCanvas + \': \' + convo.canvas.title" @click="showCanvas"></q-btn></div>' +
                     '<div v-if="convo.status || elsewhere || convo.chips.length" class="q-px-sm q-pb-xs m-assist-subheader">' +
@@ -3312,11 +3348,14 @@
             view() { return assist.canvasView(st().convo) || {}; },
             canvas() { return st().convo.canvas || {}; },
             dialect() { const found = assist.dialects.get(this.view.kind); return found ? found.component : null; },
-            problems() { return (this.canvas.problems || []).slice(0, 5); }
+            problems() { return (this.canvas.problems || []).slice(0, 5); },
+            phone() { return this.$q.screen.width < 600; }
         },
         watch: { shown: { immediate: true, handler(value) { if (value) assist.loadCanvas(); } } },
         methods: {
-            back() { assist.hideCanvas(); },
+            back() { assist.hideCanvas(); if (st().canvasPage || st().folded === "canvas") assist.openDrawer(); },
+            inPage() { assist.canvasPageMode(); },
+            backToChat() { assist.openDrawer(); },
             close() { assist.closeCanvas(); },
             onProblems(list) { if (!this.view.streaming) assist.canvasProblems(list); },
             onState(values) { if (!this.view.streaming) assist.canvasState(values); },
@@ -3332,6 +3371,8 @@
                     '<q-badge outline color="primary" class="q-ml-sm">v{{view.version}}</q-badge>' +
                     '<q-spinner-dots v-if="view.streaming || view.updating" size="18px" class="q-ml-sm" :aria-label="labels.canvasUpdating"></q-spinner-dots>' +
                     '<q-space></q-space>' +
+                    '<q-btn v-if="s.canvasPage" flat dense no-caps icon="sym_o_chat" :label="labels.backToChat" id="m-assist-canvas-chat" @click="backToChat"></q-btn>' +
+                    '<q-btn v-else-if="s.open && !phone" flat round dense icon="sym_o_open_in_full" id="m-assist-canvas-page" :aria-label="labels.openInPage" @click="inPage"><q-tooltip>{{labels.openInPage}}</q-tooltip></q-btn>' +
                     '<q-btn flat dense no-caps icon="sym_o_arrow_back" :label="labels.backToPage" id="m-assist-canvas-back" @click="back"></q-btn>' +
                     '<q-btn flat round dense icon="sym_o_close" id="m-assist-canvas-close" :aria-label="labels.closeCanvas" @click="close"></q-btn>' +
                 '</div>' +

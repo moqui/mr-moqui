@@ -1018,8 +1018,6 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
-**Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
-beside the docked drawer, "The canvas").
 The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
 work on its text.
 
@@ -1035,6 +1033,18 @@ list, a dashboard of several lists, a batch confirm. The agent writes it with `w
 page while the drawer stays docked beside it (the drawer pushes the page rather than covering it while a canvas is
 shown, from 600 px), and Back to the page shows the screen again, which stayed mounted under it; Show canvas in the
 drawer brings it back.
+
+**Modes** (plans/LLM-A2A-Assist2.md AS26). The canvas is never moved to another parent, since its frame would reload;
+each mode changes the drawer around it:
+
+- **Wide**: beside a canvas, the drawer's handle (the border between them) sets a width of its own, kept as
+  `localStorage` `ASSIST_CANVAS_WIDTH`, from 320 px to 720 px or 45% of the window when that is more; without a canvas
+  the drawer keeps `ASSIST_WIDTH`. The sides do not swap.
+- **Page**: Open in page on the canvas's bar (`#m-assist-canvas-page`, from 600 px) puts the drawer aside while the
+  canvas has the page; Back to chat (`#m-assist-canvas-chat`) opens it again, as Back to the page and Close do.
+- **Phone** (below 600 px, where the drawer is the screen's width): the drawer has Chat and Canvas tabs
+  (`[data-assist-canvas-tabs]`, `[data-assist-tab=chat|canvas]`); Canvas folds the drawer to a bar at the bottom with the
+  same tabs, the canvas under it, and Chat opens the drawer again.
 
 **`write_ui`** (`crates/moqui-llm/src/tools/ui.rs`: `kind` openui, `title`, `program` the whole program, `patch` only
 the changed statements, `run` a Mutation of the canvas to run) is in the tool list from the start with a small schema
