@@ -1,7 +1,7 @@
 # LLM, A2A and Assist 2
 
-Status 2026-12-01: the first batch, AS1 to AS12, is built; the second, AS13 to AS21, is chosen and open
-([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
+Status 2026-12-01: the first batch, AS1 to AS12, is built; of the second, AS13 to AS21, AS13 and AS16 to AS18 are
+built and the rest open ([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
 [LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
@@ -28,10 +28,10 @@ its own. Items an AS phase takes are marked with it.
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label (AS16) | partial | medium | `assist/read.rs`, the core prompt |
-| "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17) | not built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
+| Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label (AS16, built) | partial | medium | `assist/read.rs`, the core prompt |
+| "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17, built) | not built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
 | "Summarize earlier messages" beside the context meter (AS10) | built | | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
-| Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18) | not built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
+| Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18, built) | not built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
 | A language picker for Translate; the history's filters, rename, export and attach; the phone's "View page" pill; `m-rich-text` as the composer | not built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
 | The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10) | not built | small | `WebrootAssist.js`, mr-l10n |
 
@@ -50,7 +50,7 @@ its own. Items an AS phase takes are marked with it.
 | Did-you-mean when the `screen` tool gets a path that is not a screen; the `data` tool already suggests the nearest screens (AS5) | built | | `screen.rs` `check_screen_path`, `tools/screen.rs`, `tools/data.rs` `no_screen` |
 | The context length a model server reports (llama.cpp, LM Studio) read by `probe#Model`; today only the configured window is used (AS6) | built | | `services.rs` `probe_model`, `registry.rs`, `System/Llm/Models` |
 | An AgentDefinition editor: nothing creates or updates an agent outside seed data, so `canvasDialects` and `constitutionDomains` are set only there (AS4) | built | | `System/Llm/Agents`, `AgentAdminServices` |
-| Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound (AS13) | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
+| Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound (AS13, built) | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
 | `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) (AS21) | open | small | `moqui-core` service definition |
 
 ### Learning and chat agents
@@ -131,15 +131,15 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS10 | Summarize earlier messages, on the next run | mr-moqui | built Nov 28 |
 | AS11 | Agent cards in rooms, and form questions answered there | mr-moqui, mr-l10n | built Nov 28 |
 | AS12 | Agent security granularity: the Settings dialog and terminal overlay turn tools, permissions and authorizations off for agents (drawer and terminal runs narrowed); `discover`; prompts and refusals that say what is off or what would grant it | mr-moqui | built Nov 30 |
-| AS13 | Retention of runs and conversations (`clean#AgentData`) | mr-moqui | open |
+| AS13 | Retention of runs and conversations (`clean#AgentData`) | mr-moqui | built Dec 1 |
 | AS14 | Interrupting a blocked upstream call: the connection closed on cancel, so the endpoint slot is freed | mr-moqui | open |
 | AS15 | The canvas frame in Chromium 156: fixed, or the oldest Chromium named | mr-moqui | open |
-| AS16 | Record chips from the server | mr-moqui | open |
-| AS17 | "Let Assist save it" on a hand-off | mr-moqui | open |
-| AS18 | Decisions from the terminal pane over `--server`, with a sign-in ticket | mr-moqui | open |
+| AS16 | Record chips from the server | mr-moqui | built Dec 1 |
+| AS17 | "Let Assist save it" on a hand-off | mr-moqui | built Dec 1 |
+| AS18 | Decisions from the terminal pane over `--server`, with a sign-in ticket | mr-moqui | built Dec 1 |
 | AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | open |
 | AS20 | BOSS's drawer design brought up to date | mr-boss | open |
-| AS21 | `allow-remote="false"` refused on REST and agent tool exposures | mr-moqui, the components | open |
+| AS21 | `allow-remote="false"` refused on REST and agent tool exposures | mr-moqui, the components | open: the user's decision (below) |
 
 The second batch, AS13 to AS21, was chosen Dec 1, 2026: §5's first-release list and `allow-remote`. AS13, AS14,
 AS15, AS19, AS20 and AS21 touch separate files; AS16, AS17 and AS18 share the drawer, its guide and `approval/mod.rs`,
@@ -222,10 +222,11 @@ the task and the endpoint slot is freed at once rather than when the server answ
 **AS15 The canvas frame in Chromium 156.** Reproduced in the `localhost/moqui-build` image, then either fixed or the
 oldest Chromium the canvases need named in the guide, with the canvas saying so in place of its render timeout.
 
-**AS16 Record chips.** `search` writes a row with a palette record as `[[record:Entity:id|title]]`, and `data` names
-its list's entity and key with its link template. The model is told to write a record a tool showed that way; the
-reply's chips (`{"Entity:id": {label, url}}`) are built only for records a tool showed, stored in the message's
-metadata, returned by the conversation read and sent live as `answer.chips`.
+**AS16 Record chips.** `search` writes a hit of a palette source that names its record as `[[record:Entity:id|title]]
+→ /apps/...`. The model is told to write a record a tool wrote that way; the reply's chips (`{"Entity:id": {label,
+url}}`) are built only for records a tool result in the window named with a path, stored in the message's metadata,
+returned by the conversation read and sent live as `answer.chips`. A `data` list names no entity (the `tui` form-list
+carries none), so its rows stay links; naming it would need the entity in the `tui` render.
 
 **AS17 Let Assist save it.** A drawer call `returnHandoff` turns a watched hand-off back into its approval (approval
 Handed Off → Approved, watch → Returned) for the user it was handed to, and the run resumes and saves what the agent
@@ -235,8 +236,16 @@ proposed under the stored hash. The card says that edits made in the page are no
 ten-minute ticket bound to the user and that key; a decision or Skip that carries it is the terminal's (`Tui`).
 Without it, or with another user's or key's, a key login stays a program's.
 
-**AS21 `allow-remote`.** An explicit `allow-remote="false"` is refused by a REST resource and by an agent tool
-exposure; an unset one is allowed as before.
+**AS21 `allow-remote`.** Proposed: an explicit `allow-remote="false"` refused by a REST resource and by an agent tool
+exposure. Checked first (Dec 1): 4175 services say `false`, as Java's habit marks a service not for its JSON-RPC and
+XML-RPC dispatchers (Java's REST never read it); 15 REST resources (mr-mantle's prices, `moqui.rest.xml`'s
+`send#Email`, `create#UserAccount`, `update#Password` and the dev tools' artifacts) and 21 of BOSS's seeded agent tool
+exposures (`get#MyBalances`, `find#Opportunities`, Insights' queries) name one, so enforcing it would break them. Waits
+on the user's decision.
+
+As built, where it differs: AS16's `data` lists name no entity (the `tui` form-list has none), so only `search` hits
+give chips; AS17 and AS18 are one commit (they share the decider and the call list); a decider ticket is held in the
+node's memory, so a client sent to another node confirms again.
 
 ## 3. The Constitution
 
