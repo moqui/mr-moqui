@@ -26,7 +26,12 @@ along with this software (see the LICENSE.md file). If not, see
     status dialog offer (Use sets one now). The Chat screens read these when they open. GroupMe: the user's own GroupMe
     account as a bridge (org.moqui.chat.GroupMeServices get#MyGroupMe, connect#MyGroupMe, disconnect#MyGroupMe;
     docs/interfaces/GroupMe.md): its status, the token (write-only) and Disconnect, unless the property
-    chat@groupme-self-service is false. -->
+    chat@groupme-self-service is false. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
+    get#MyJmp, connect#MyJmp, disconnect#MyJmp; docs/interfaces/SMS.md#jmp): each number, whether its texts come through
+    JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false. Mesh, when the server has a mesh radio or the user an address
+    (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, end#MyFollow; docs/interfaces/Chat-Mesh.md):
+    a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
+    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet) with Stop. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
@@ -95,6 +100,41 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="connectJmp">
+        <service-call name="org.moqui.chat.JmpServices.connect#MyJmp" in-map="{phoneNumber:phoneNumber}" out-map="jmpOut"/>
+        <actions><if condition="!ec.message.hasError()"><script><![CDATA[
+            ec.message.addMessage(ec.resource.expand('Connected. Now text JMP\'s bot "change jabber id" and give it ${jid}', '', {jid: jmpOut.jid}), 'success')
+        ]]></script></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disconnectJmp">
+        <service-call name="org.moqui.chat.JmpServices.disconnect#MyJmp" in-map="{phoneNumber:phoneNumber}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">JMP disconnected: the number's rooms keep their history</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="newMeshCode">
+        <service-call name="org.moqui.chat.MeshServices.create#LinkCode" out-map="codeOut"/>
+        <!-- the code is shown this once: the server keeps only its hash -->
+        <actions><if condition="!ec.message.hasError()"><script><![CDATA[
+            ec.message.addMessage(ec.resource.expand('Your code is ${code}. Send it from your radio, as a direct message, to the server\'s radio within 15 minutes. It is shown only now.', '',
+                {code: codeOut.linkCode}), 'success')
+        ]]></script></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="unlinkMeshAddress">
+        <service-call name="org.moqui.chat.MeshServices.unlink#Address" in-map="{chatAddressId:chatAddressId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Radio unlinked</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="endMeshFollow">
+        <service-call name="org.moqui.chat.MeshServices.end#MyFollow" in-map="{meshFollowId:meshFollowId}"/>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="addPreset">
         <service-call name="org.moqui.comms.ChatScreenServices.store#StatusPreset" in-map="{action:'add', emoji:emoji, text:text, clearAfter:clearAfter}"/>
         <default-response url="."/>
@@ -116,6 +156,8 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.comms.ChatScreenServices.get#ChatPrefs" out-map="prefsOut"/>
         <service-call name="org.moqui.chat.ChatBlockServices.find#BlockedUsers" out-map="blockedOut"/>
         <service-call name="org.moqui.chat.GroupMeServices.get#MyGroupMe" out-map="groupMe"/>
+        <service-call name="org.moqui.chat.MeshServices.get#MyMesh" out-map="mesh"/>
+        <service-call name="org.moqui.chat.JmpServices.get#MyJmp" out-map="jmp"/>
         <script><![CDATA[
             const L = (text) => ec.l10n.localize(text)
             const prefs = prefsOut.prefs
@@ -148,6 +190,26 @@ along with this software (see the LICENSE.md file). If not, see
             groupMeError = groupMe.hasBridge ? (groupMe.errorText || '') : ''
             groupMeForm = {accessToken: ''}
             groupMeButton = groupMe.hasBridge ? L('Connect again') : L('Connect')
+            // JMP: the numbers routed to the user, and which text through JMP (docs/interfaces/SMS.md#jmp)
+            jmpNumberList = Array.from(jmp.numberList || []).filter((row) => row.jmp || (jmp.enabled && row.available)).map((row) => Object.assign({}, row,
+                {stateText: !row.jmp ? L('Not connected') : row.statusId === 'CbsConnected' ? L('Connected') : L('Connected, waiting for the first message'),
+                    jidText: row.jid || '', canConnect: !row.jmp && !!row.available && !!jmp.enabled && !!row.jid}))
+            showJmp = jmpNumberList.length > 0
+            jmpText = jmp.federation ? L('Your JMP number\'s texts in Chat, in the number\'s rooms beside its calls. Connect a number, then text JMP\'s bot "change jabber id" with its address here.')
+                : L('This server\'s XMPP federation is off, so a JMP number\'s texts cannot come here yet: ask an administrator.')
+            // Mesh: the user's own radios and what they follow (docs/interfaces/Chat-Mesh.md)
+            const meshWhen = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : L('Not yet'))
+            showMesh = !!mesh.enabled
+            const radios = Array.from(mesh.radioList || []).map((radio) => radio.name + (radio.fingerprint ? ' (' + radio.fingerprint + ')' : ''))
+            meshCodeText = mesh.codeExpireDate ? ec.resource.expand('A code is in force until ${time}: send it from your radio, as a direct message, to ${radios}. Get a new one if you do not have it.', '',
+                {radios: radios.join(L(' or ')) || L("the server's radio"), time: ec.l10n.format(new Date(Number(mesh.codeExpireDate)), 'h:mm a')})
+                : L("Link your own radio: get a code here and send it from the radio to the server's radio. Its messages then post as you.")
+            meshAddressList = Array.from(mesh.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
+                linkedText: meshWhen(row.linkedDate), heardText: meshWhen(row.lastHeardDate)}))
+            meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
+                roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
+                quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
+                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : ''}))
         ]]></script>
     </actions>
 
@@ -212,6 +274,64 @@ along with this software (see the LICENSE.md file). If not, see
                                     confirmation="Disconnect GroupMe? Its rooms keep their history and stop syncing, and the token is forgotten."/>
                         </widgets></section>
                         <label type="p" text="Get your token at dev.groupme.com: sign in, then Access Token. GroupMe has no end-to-end encryption, and this server reads the messages it passes on."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="JmpSection" condition="showJmp"><widgets>
+                    <container-box><box-header title="JMP"/><box-body>
+                        <label type="p" text="${jmpText}" style="text-body2"/>
+                        <form-list name="JmpNumberList" list="jmpNumberList" skip-form="true" paginate="false">
+                            <field name="phoneNumber"><default-field title="Number"><display style="text-weight-medium"/></default-field></field>
+                            <field name="stateText"><default-field title="Texts"><display style="text-caption"/></default-field></field>
+                            <field name="jidText"><default-field title="Address for JMP"><display style="text-caption"/></default-field></field>
+                            <field name="actionLink"><conditional-field condition="canConnect" title="">
+                                    <link url="connectJmp" link-type="hidden-form-link" icon="sym_o_link" text="Connect" style="m-btn-flat"
+                                            parameter-map="{phoneNumber:phoneNumber}"/></conditional-field>
+                                <conditional-field condition="jmp" title="">
+                                    <link url="disconnectJmp" link-type="hidden-form-link" icon="sym_o_link_off" text="Disconnect" style="m-btn-flat"
+                                            parameter-map="{phoneNumber:phoneNumber}" confirmation="Disconnect JMP for ${phoneNumber}? Its rooms keep their history, and its texts stop coming here."/></conditional-field>
+                                <default-field title=""><display text=""/></default-field></field>
+                            <columns type="mobile">
+                                <column><field-ref name="phoneNumber"/><field-ref name="stateText"/></column>
+                                <column><field-ref name="jidText"/><field-ref name="actionLink"/></column>
+                            </columns>
+                        </form-list>
+                        <label type="p" text="JMP's texts pass through JMP and this server unencrypted end to end. The number stays yours alone: it cannot be the system's text sender or a room's text member."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="MeshSection" condition="showMesh"><widgets>
+                    <container-box><box-header title="Mesh"/><box-body>
+                        <label type="p" text="${meshCodeText}" style="text-body2"/>
+                        <link url="newMeshCode" link-type="hidden-form-link" text="Get a code" icon="sym_o_key"/>
+                        <section name="MeshAddresses" condition="meshAddressList.length"><widgets>
+                            <label type="h6" text="Your radios" style="q-mt-md q-mb-none"/>
+                            <form-list name="MeshAddressList" list="meshAddressList" skip-form="true" paginate="false">
+                                <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
+                                <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                                <field name="linkedText"><default-field title="Linked"><display style="text-caption"/></default-field></field>
+                                <field name="heardText"><default-field title="Last heard"><display style="text-caption"/></default-field></field>
+                                <field name="unlinkLink"><default-field title="">
+                                    <link url="unlinkMeshAddress" link-type="hidden-form-link" icon="sym_o_link_off" text="Unlink" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId}" confirmation="Unlink ${nameText}? Its messages stop posting as you at once."/></default-field></field>
+                                <columns type="mobile">
+                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/></column>
+                                    <column><field-ref name="heardText"/><field-ref name="unlinkLink"/></column>
+                                </columns>
+                            </form-list>
+                        </widgets></section>
+                        <section name="MeshFollows" condition="meshFollowList.length"><widgets>
+                            <label type="h6" text="Rooms on your radio" style="q-mt-md q-mb-none"/>
+                            <form-list name="MeshFollowList" list="meshFollowList" skip-form="true" paginate="false">
+                                <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
+                                <field name="roomText"><default-field title="Room"><display/></default-field></field>
+                                <field name="quietText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                                <field name="stopLink"><default-field title="">
+                                    <link url="endMeshFollow" link-type="hidden-form-link" icon="sym_o_close" text="Stop" style="m-btn-flat"
+                                            parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
+                            </form-list>
+                        </widgets></section>
+                        <label type="p" text="From your radio, send the server's radio: rooms (the rooms you follow, numbered), follow ROOM, 1 text (to room 1), a line alone (to the room you used last), to NAME text, quiet 2h, more, help, and !status for server commands. Mesh messages are short: a long one comes in parts, and files come as a note."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
                     </box-body></container-box>
                 </widgets></section>

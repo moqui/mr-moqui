@@ -449,6 +449,22 @@ impl State {
                 }
                 None => vec![err(ErrorCode::NotFound)],
             },
+            Command::AddUpdateContact(mut contact) => {
+                // as the firmware: a known key is changed in place, a new one added while there is room
+                contact.last_modified = self.now();
+                let room = self.contacts.len() < usize::from(self.config.max_contacts);
+                match self.contacts.iter_mut().find(|c| c.key == contact.key) {
+                    Some(known) => {
+                        *known = *contact;
+                        vec![ok()]
+                    }
+                    None if room => {
+                        self.contacts.push(*contact);
+                        vec![ok()]
+                    }
+                    None => vec![err(ErrorCode::TableFull)],
+                }
+            }
             Command::RemoveContact(key) => {
                 let before = self.contacts.len();
                 self.contacts.retain(|c| c.key != key);

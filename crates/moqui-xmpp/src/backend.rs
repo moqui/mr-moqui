@@ -103,6 +103,8 @@ pub mod services {
     pub const ROSTER_SUBSCRIPTION: &str = "org.moqui.chat.XmppServices.note#RosterSubscription";
     pub const RECEIVE_REMOTE: &str = "org.moqui.chat.XmppServices.receive#RemoteStanza";
     pub const FEDERATION_BRIDGE: &str = "org.moqui.chat.XmppServices.ensure#FederationBridge";
+    /// A JMP number's stanza from its gateway (plans/JMP-Chat.md J3): the `sms-jmp` bridge of the number takes it
+    pub const RECEIVE_JMP: &str = "org.moqui.call.SmsServices.receive#JmpStanza";
 
     /// A user location (XEP-0080) publish as a report of the user's location shares with XMPP contacts
     /// (plans/archive/Location-Sharing.md §3.6).

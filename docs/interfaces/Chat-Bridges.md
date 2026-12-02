@@ -4,7 +4,7 @@ A chat room can reach outside Moqui: a connector maps it to a room or conversati
 Telegram, Slack and others), and a native endpoint (XMPP, Matrix) serves Moqui rooms to their clients. This is the layer
 under both: chat actors, the input from a network, and the durable delivery of what goes out. The design is
 [plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md) §4.1, §4.3 and §4.4, milestone C1. C1 has no network adapter
-of its own: C4-SMS adds the SMS adapters, one for each provider (`sms` on Telnyx, `sms-twilio` on Twilio, not yet tested with Twilio; [SMS](SMS.md)), and business RCS on the same core (`rcs-twilio`, `rcs-sinch`, bridges of network RCS, not yet tested with the provider; [RCS](RCS.md)). The GroupMe adapter (`groupme`, network GroupMe, not yet tested with GroupMe; [GroupMe](GroupMe.md)) is one person's account, which connects out to GroupMe's push channel. The user guide is [Comms](../tools/Comms.md#bridged-rooms).
+of its own: C4-SMS adds the SMS adapters, one for each provider (`sms` on Telnyx, `sms-twilio` on Twilio, not yet tested with Twilio; [SMS](SMS.md)), and business RCS on the same core (`rcs-twilio`, `rcs-sinch`, bridges of network RCS, not yet tested with the provider; [RCS](RCS.md)). The GroupMe adapter (`groupme`, network GroupMe, not yet tested with GroupMe; [GroupMe](GroupMe.md)) is one person's account, which connects out to GroupMe's push channel. The mesh adapter (`meshcore`, network MeshCore, not yet checked with a radio; [Chat-Mesh](Chat-Mesh.md)) is a radio attached to the server. The user guide is [Comms](../tools/Comms.md#bridged-rooms).
 
 - **Entities:** the C1 block at the end of `framework/entity/ChatEntities.xml` (`ChatActor`, `ChatExternalUser`,
   `ChatBridge`, `ChatRoomBridge`, `ChatEventExternal`, `ChatBridgeInbound`, `ChatBridgeDelivery`), with
@@ -46,10 +46,11 @@ A network adapter implements `ChatBridgeAdapter` (moqui-core `service/chat_bridg
 | Part | What it does |
 | --- | --- |
 | `name` | The name a `ChatBridge` row selects it by: its `adapterName`, else its network's enumeration code (`sms`, `whatsapp`, `xmpp` and so on). |
-| `capabilities` | `edit`, `delete`, `reaction`, `idempotent` (the network dedupes a send by its idempotency key), `sends_per_minute` (0: no limit), `encryption` (below), `group_max` (the most outside numbers of a group text: Telnyx 8, Twilio 9; 0 for none, and a group room then refuses to send, `groupTextsNotSupported`), `media_max_bytes`, `sender_verified` (the network proves who sent a message, so a chat command is taken from it: false for SMS, GroupMe and any channel, and by default; [Chat-Commands](../tools/Chat-Commands.md#sender-verification)), `text_max` (the most characters of one message; 0 for no limit known: a chat command's answer is cut to it, with `more` for the rest). Each implementation narrows these to the API version it verified. `get#BridgeCapabilities` gives them as `senderVerified` and `textMax` too. |
+| `capabilities` | `edit`, `delete`, `reaction`, `idempotent` (the network dedupes a send by its idempotency key), `sends_per_minute` (0: no limit), `encryption` (below), `group_max` (the most outside numbers of a group text: Telnyx 8, Twilio 9; 0 for none, and a group room then refuses to send, `groupTextsNotSupported`), `media_max_bytes`, `sender_verified` (the network proves who sent a message, so a chat command is taken from it: false for SMS, GroupMe and any channel, and by default; [Chat-Commands](../tools/Chat-Commands.md#sender-verification)), `text_max` (the most characters of one message; 0 for no limit known: a chat command's answer is cut to it, with `more` for the rest), `relay_marks` (the adapter sends and reads relay origin marks, [Relays](#relays): only one whose network rooms other servers relay too; false by default). Each implementation narrows these to the API version it verified. `get#BridgeCapabilities` gives them as `senderVerified` and `textMax` too. |
 | `start`, `stop` | Connect the bridge on this node, or disconnect it. An error marks the bridge not connected, with the error as its last error, and the next round tries again. An adapter that keeps a connection of its own (GroupMe's push channel) starts its node's coordinator here, which holds a lease per bridge so one node of a cluster connects (`moqui.edge.EdgeSenderLock`), and keeps the bridge's status itself (`chat_bridge::note_status`). |
 | `keeps_status` | True for an adapter whose own connection's outcome is the bridge's status (GroupMe): a `start` that succeeds then does not mark the bridge connected. The default is false. |
-| `deliver` | Send one event (`DeliveryRequest`: the idempotency key, the external room and the network's own conversation of it when the adapter stored one (`external_thread_id`, `store#MappingThread`), the kind, the text and HTML, the sender's name and local user, the message's files (`attachments`, its `ChatAttachment` rows in order), the network id of the message an edit, reaction or delete is about, the reaction key, a rich message's cards and buttons (`rich`, its `content.rich`: an adapter that cannot send them sends the text, their text form), the attempt) and answer `Accepted` (the network's id), `Retry` (with `not_connected`), `Failed` (a reason code) or `Uncertain`. A request with no room is a direct send (`send#BridgeDirect`, below). |
+| `retry_schedule` | When a delivery that answered `Retry` is tried again, and its attempts in all (`RetrySchedule`): the default is `BACKOFF` and `MAX_ATTEMPTS` (below); the mesh's is longer, minutes, hours, then daily for a week ([Chat-Mesh](Chat-Mesh.md#delivery)). |
+| `deliver` | Send one event (`DeliveryRequest`: the idempotency key, the external room and the network's own conversation of it when the adapter stored one (`external_thread_id`, `store#MappingThread`), the kind, the text and HTML, the sender's name and local user, the sender's network when they are on another bridge (`origin_network`; `sender_label` gives `Ana (XMPP)`) and a relayed message's origin mark (`relay_mark`), both under [Relays](#relays), the message's files (`attachments`, its `ChatAttachment` rows in order), the network id of the message an edit, reaction or delete is about, the reaction key, a rich message's cards and buttons (`rich`, its `content.rich`: an adapter that cannot send them sends the text, their text form), the attempt) and answer `Accepted` (the network's id), `Retry` (with `not_connected`), `Failed` (a reason code) or `Uncertain`. A request with no room is a direct send (`send#BridgeDirect`, below). |
 | `webhook` | A request to the bridge's webhook route, `POST /channels/{chatBridgeId}/webhook` (C4-SMS): the raw body, read within its bound, and the headers. The adapter checks the network's signature over those bytes and its replay window before it parses anything, then hands what came to `ingest#Event`. The default answers as an unsigned request (`WebhookResponse::not_signed`). |
 | `verify_webhook` | The signature step alone, for a disabled bridge and behind an edge node: whether the request is the network's. It keeps no replay state. The default refuses every request. |
 | `webhook_verification` | Where `verify_webhook` runs behind an edge node: `Edge` (the default; with the bridge's replicated copy, a public key) or `Core { signature_header }` (a secret only the local node holds: the edge node checks the header is there and queues). The local node checks every queued request again, either way. |
@@ -83,7 +84,7 @@ whose answer was lost is uncertain, never sent again), and the webhook's POST, r
 `SmsProvider`: its settings, its send request (endpoint, auth, a JSON or form body) and how it reads the answer, its
 group maximum, its webhook signature (and whether an edge node can check it), its event key and its events, and its
 files' fetch auth. Each provider is one adapter, chosen by `ChatBridge.adapterName` (`sms` is Telnyx's,
-`sms-twilio` Twilio's, `sms-sinch` Sinch's Conversation API: [SMS](SMS.md#providers); `rcs-twilio` and `rcs-sinch` the
+`sms-twilio` Twilio's, `sms-sinch` Sinch's Conversation API, `sms-jmp` a JMP number's over XMPP federation: [SMS](SMS.md#providers); `rcs-twilio` and `rcs-sinch` the
 same providers' business RCS: [RCS](RCS.md)), so an edge node,
 which sees no `configJson`, picks it too. A provider that signs the URL it posted to checks it against
 `chat_bridge::webhook_public_url`: the bridge's `webhookUrl`, else `channels@public-url` and the request's path and query
@@ -152,7 +153,8 @@ contract:
    be fetched is named in the message's text and the rest go on. An `attachments` list is still refused.
 4. **Mapped once.** An item maps to a local event through `ChatEventExternal`, unique on the bridge, the external room
    and the external event id, written before the event: one seen before is a `duplicate`, and one this server sent there
-   (origin outbound) is an `echo`. Both change nothing.
+   (origin outbound) is an `echo`. Both change nothing. A message another server relayed is an `echo` or a `duplicate`
+   by its origin mark too ([Relays](#relays)).
 5. **Edits wait for their message.** An edit, reaction or delete whose target has no mapping yet is `waiting`; the batch
    stays `CbiWaiting` and is worked again when later input maps its target, so an edit stays behind its send. One that
    waits more than a day is rejected (`targetMissing`). An edit older (by its `originDate`) than the last one applied is
@@ -173,7 +175,8 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   reaction or delete goes out on (direction both or out), in the event's transaction, unique on the event and mapping.
   Nothing goes back to the bridge an event came from (`sourceChatBridgeId`, an external actor's only; a local user's
   event goes to every bridge): with echo suppression by the external
-  mapping, a relay between two networks does not loop. An edit, reaction or delete goes only where its target went or
+  mapping, a relay between two networks does not loop, and with the origin mark neither does one between two servers
+  ([Relays](#relays)). An edit, reaction or delete goes only where its target went or
   came from; its row depends on the target's delivery (`dependsOnDeliveryId`) for the network's id.
 - **A scheduled message** (plans/archive/Comms-Messaging.md phase 15) is an ordinary message of its sender at its time:
   `ChatScheduleServices.send#DueMessages` sends it through `send#Message` as the sender, so its delivery rows are written
@@ -210,7 +213,7 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   ran out with no outcome (a crash, or an adapter that panicked) is sent again to a network that dedupes, and ends
   `CdsUncertain` (`lostInFlight`) on one that cannot. Nothing claims exactly-once delivery.
 - **Failures.** A retry waits 5 s, 30 s, 2 min, 10 min, 30 min, then an hour, up to 8 attempts in all, then fails
-  (`attempts`). A permanent failure fails at once with its reason. A failed or uncertain row stays visible, with
+  (`attempts`); an adapter with a schedule of its own (`retry_schedule`: the mesh's) waits and stops by it. A permanent failure fails at once with its reason. A failed or uncertain row stays visible, with
   `retry#Delivery` for the message's sender, a moderator of the room or a user with `ChatBridgeAdmin` (the same key; an
   uncertain one may then arrive twice).
 - **Rate limits.** A node sends at most the bridge's `sendsPerMinute` (else the adapter's) to it a minute; the rest wait
@@ -221,6 +224,65 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
 - **Status.** A bridge is `CbsConnected` once a send gets through or its adapter starts, `CbsNotConnected` when the
   adapter is missing or will not start or a send reports `not_connected` (its rooms show "not connected" and keep their
   local timeline), and `CbsDisabled` when an administrator disables it (no deliveries, no input).
+
+## Relays
+
+A room mapped to several bridges relays between them (plans/Chat-Mesh.md §4.13, CM7;
+`crates/moqui-core/src/service/chat_bridge_relay.rs`): a message one brings in goes out on each of the room's other
+mappings that carry out (`CrbBoth`, `CrbOut`), once each and never back to the bridge it came from; a `CrbIn` mapping
+gets nothing, and a `CrbOut` one takes nothing in (`notInbound`).
+
+- **Named with its network.** A delivery of an external actor's event to another bridge has `origin_network`, the
+  short label of the sender's network: the bridge type's `optionValue`, else its `description` (`XMPP`, `SMS`,
+  `Teams`, `Matrix`). `DeliveryRequest::sender_label(max)` is `Ana (XMPP)` for it and the name alone for a local user
+  or a person on the same bridge (a room's text members). An adapter that puts its sender's name in the text uses it:
+  the SMS adapter's text to a text member is `Ana (XMPP): ...`; a mesh shortens it to fit (§4.3 there).
+- **The origin mark.** It is the contract between adapters that declare `relay_marks` in their `Capabilities`: an
+  adapter whose network rooms other servers may relay too (a mesh channel). The mesh
+  adapter does ([Chat-Mesh](Chat-Mesh.md#rooms-on-the-mesh)). For every other adapter (SMS, GroupMe, XMPP federation) a mark is neither sent nor read, so a person
+  there cannot append one to keep their message out of this server's record or away from a mapping. A message
+  relayed from another bridge to an adapter that declares it carries `relay_mark`: the tag of the external room it
+  began in, then the mark of each server that relayed it, this one last, joined by `.`, each six characters of
+  lower-case base32 (`a`–`z`, `2`–`7`, 30 bits). The room tag is from the SHA-256 of
+  `moqui-chat-relay room\n<typeEnumId>\n<externalRoomId>`, so two servers that map one room (a mesh channel) give it
+  the same tag; a server's mark is from the SHA-256 of `moqui-chat-relay server\n<id>`, a random id made at the
+  first relay and kept in the database (`moqui.chat.ChatRelayIdentity`, one row; a node that loses the race to make
+  it reads the other's back), so every node of a cluster has the same mark, it never changes with a key rotation, and
+  it says nothing of any key. A database copied to another deployment (a staging copy) carries the same id, and the
+  two would take each other's relays for their own: delete the row on the copy and it makes its own once its nodes
+  restart (each keeps the mark it read). A local user's message carries none. Edits, reactions and deletes go only
+  where their target went, so they need none.
+- **How it travels.** Where a network carries metadata the adapter sends the mark there and hands it back as the
+  inbound item's `relayMark`. Where it carries only text, the adapter appends the text form,
+  `DeliveryRequest::with_relay_mark`, after fitting the text to the network so the mark is never cut: a space, `§`
+  and the mark, as `Ana (XMPP): hello §q7kab2.m3xdf5` (one hop) or `... §q7kab2.m3xdf5.b4tzc7` (two). `§` is in the
+  GSM 7-bit alphabet, so an SMS that carries it is not sent as UCS-2, and the mark is plain visible text that every
+  network keeps (a zero-width character is not kept by all).
+- **On the way in** (`ChatBridgeServices.read#RelayMark`, called by `process#InboundItem` for a message or an edit,
+  and reading marks only from a bridge whose adapter declares them): a well-formed text form at the end of the text,
+  after a space, is taken out (a text that is only a mark, or a `§` that is no mark, stays whole), and the mark kept
+  in the item's `ChatEventExternal.metadataJson` as `relayMark`, beside the network's own metadata, from which a
+  `relayMark` or `relayDrop` of its own is dropped (over 4000 characters the network's part is left out and
+  `metadataCut` set). A delivery reads that mark back only when the bridge it came from declares marks. Then by the
+  mark:
+  - it holds this server's mark: an `echo` (this server relayed it before; it came back through another);
+  - its origin is an external room this room takes in directly (an active `CrbBoth` or `CrbIn` mapping on a bridge
+    that is not disabled): a `duplicate`, a copy of what came from there. A bridge not connected for its sends still
+    takes input (a webhook), so it counts; on a disabled bridge, or an ended mapping, the direct copy never comes, so
+    the copy is posted;
+  - it has passed 4 servers or more (a mark is read with any number): posted, and relayed nowhere;
+  - otherwise posted and relayed, but never into the room it began in.
+
+  An echo or a duplicate is kept as a `ChatEventExternal` with no event and `relayDrop` in its metadata, so a repeat is
+  a duplicate and its edits, reactions and deletes are dropped the same way, and each is logged at info with the
+  room, the bridge and the mark. The deliveries it is not to have are taken out in the item's transaction, before the
+  worker is woken.
+
+Two servers that map the same pair of rooms each relay a message once: the other room sees it from each, each server's
+room has it once, and nothing comes back (the copy from the other server is a duplicate there). Map a pair of rooms on
+one server to have one copy. Across a chain of servers (one on XMPP and a mesh, another on the mesh and SMS) a message
+reaches each end once, named at each network it passed (`Server A (Mesh): Ana (XMPP): ...`). Both hold only between
+adapters that declare marks.
 
 ## Administration
 
@@ -269,6 +331,14 @@ name it.
   admin list and sent again), duplicate batches and echo loops between two networks, reordered edits, a reaction and a
   stale edit, a whole batch refused for security and malformed items rejected by name, an unsupported edit refused before
   the change.
+- `crates/moqui-core/src/service/chat_bridge_relay_tests.rs` (relays, on the same bed): a message from one of five
+  bridges going once to each other outbound mapping, named `Ana (XMPP)` with its mark, and not to the inbound-only
+  one; the mark's text form taken out and kept, carried on with this server's, an echo, a duplicate and their edits,
+  not back to the room it began in, the hop limit, a mark as metadata, none read from or sent to an adapter that does
+  not declare marks (SMS), a duplicate while its direct bridge is not connected and a copy posted while it is
+  disabled; the relay keys in the metadata this server's alone, and too long a metadata left out; one relay mark for
+  every node on a database; two servers in one process relaying the same pair of networks (each crossing once, no
+  loop) and a chain of two (each end reached once).
 - `crates/moqui-channels/src/tests.rs`: an unknown and a disabled bridge answering as an unsigned request, the
   disabled one its network 503; a webhook's replay held in the shared replay cache; a group room on a bridge whose
   provider carries no group texts refused at the send and at Text a number. Its bed takes the provider under test
@@ -281,6 +351,10 @@ name it.
   signature, the network's answer shape, the cap on what waits); the rate per client address and per bridge; a
   mapping's thread kept once and carried by its sends.
 - `crates/moqui-channels/src/groupme/tests.rs`: the GroupMe adapter against a fake GroupMe ([GroupMe, Tests](GroupMe.md#tests)).
+- `crates/moqui-channels/src/jmp_tests.rs`: a JMP number's adapter against a recording federation link ([SMS, JMP](SMS.md#jmp)).
+- `crates/moqui-channels/src/mesh/tests.rs`: the mesh adapter against fake radios ([Chat-Mesh, Code and tests](Chat-Mesh.md#code-and-tests));
+  `chat_bridge_tests.rs` `an_adapters_retry_schedule_decides_its_waits_and_attempts`: an adapter's own schedule, the
+  others' unchanged.
 - `crates/moqui-channels/src/tests.rs` also: a provider's opt-out signal kept once per event; a provider's opt-out
   refusal marking the pair; a text in a provider's conversation coming to its room.
 - `crates/moqui-host/tests/it/lock_then_insert.rs`: racing first joins make one actor.

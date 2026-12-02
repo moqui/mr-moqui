@@ -464,6 +464,22 @@ const instanceChecks = {
                     protocol.reason || protocol.stateText
                 )
             )
+        // XMPP reads a localpart beginning with + as a phone number's (plans/JMP-Chat.md J2e): a user named so has no
+        // XMPP address, so name them for an administrator to rename
+        if (switchOnText(ec.factory.getConfValue("xmpp-server@enabled"))) {
+            const numbered = ec.entity.find("moqui.security.UserAccount").condition("username", "like", "+%").disableAuthz().count()
+            if (numbered > 0) found.push(check("admin.protocols.xmppNumberUsernames", "XMPP usernames", "warning", "XMPP_NUMBER_USERNAME",
+                ec.resource.expand(numbered === 1 ? "${count} username begins with +, which XMPP reads as a phone number: rename it"
+                    : "${count} usernames begin with +, which XMPP reads as phone numbers: rename them", "", {count: numbered})))
+        }
+        // a JMP number's texts are XMPP messages with JMP's gateway (plans/JMP-Chat.md J3): without federation none comes
+        if (!switchOnText(ec.factory.getConfValue("xmpp-server@enabled")) || !switchOnText(ec.factory.getConfValue("xmpp-server@s2s-enabled"))) {
+            const jmp = ec.entity.find("moqui.chat.ChatBridge").condition("typeEnumId", "CbtSms").condition("adapterName", "sms-jmp")
+                .condition("statusId", "not-equals", "CbsDisabled").disableAuthz().count()
+            if (jmp > 0) found.push(check("admin.protocols.jmpFederation", "JMP numbers", "warning", "JMP_NEEDS_FEDERATION",
+                ec.resource.expand(jmp === 1 ? "${count} JMP number texts over XMPP federation, which is off (xmpp-server@s2s-enabled)"
+                    : "${count} JMP numbers text over XMPP federation, which is off (xmpp-server@s2s-enabled)", "", {count: jmp})))
+        }
         const running = protocols.filter(protocol => protocol.state === "ready").length
         return found.length
             ? found
@@ -473,6 +489,10 @@ const instanceChecks = {
                   {count: running}
               ))]
     }
+}
+/** A conf switch's text as on (true, Y, yes, on). */
+function switchOnText(value) {
+    return ["true", "y", "yes", "on"].includes(String(value || "").trim().toLowerCase())
 }
 // the checks that ask no permission here: the service each reads checks the caller itself
 const ownPermission = ["admin.protocols"]

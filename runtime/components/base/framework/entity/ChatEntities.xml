@@ -708,20 +708,23 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="ChatBridge" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
         <seed-data>
+            <!-- a type's optionValue, else its description, is the network's short label a relayed message names its
+                sender with: Ana (XMPP) (plans/Chat-Mesh.md §4.13) -->
             <moqui.basic.EnumerationType description="Chat Bridge Type" enumTypeId="ChatBridgeType"/>
             <moqui.basic.Enumeration description="XMPP" enumId="CbtXmpp" enumCode="xmpp" enumTypeId="ChatBridgeType" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Matrix" enumId="CbtMatrix" enumCode="matrix" enumTypeId="ChatBridgeType" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Matrix appservice" enumId="CbtMatrixAppservice" enumCode="matrix-appservice" enumTypeId="ChatBridgeType" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="Matrix appservice" optionValue="Matrix" enumId="CbtMatrixAppservice" enumCode="matrix-appservice" enumTypeId="ChatBridgeType" sequenceNum="3"/>
             <moqui.basic.Enumeration description="SMS" enumId="CbtSms" enumCode="sms" enumTypeId="ChatBridgeType" sequenceNum="4"/>
             <moqui.basic.Enumeration description="WhatsApp" enumId="CbtWhatsApp" enumCode="whatsapp" enumTypeId="ChatBridgeType" sequenceNum="5"/>
             <moqui.basic.Enumeration description="Messenger" enumId="CbtMessenger" enumCode="messenger" enumTypeId="ChatBridgeType" sequenceNum="6"/>
             <moqui.basic.Enumeration description="Instagram" enumId="CbtInstagram" enumCode="instagram" enumTypeId="ChatBridgeType" sequenceNum="7"/>
             <moqui.basic.Enumeration description="Telegram" enumId="CbtTelegram" enumCode="telegram" enumTypeId="ChatBridgeType" sequenceNum="8"/>
             <moqui.basic.Enumeration description="Slack" enumId="CbtSlack" enumCode="slack" enumTypeId="ChatBridgeType" sequenceNum="9"/>
-            <moqui.basic.Enumeration description="Microsoft Teams" enumId="CbtTeams" enumCode="teams" enumTypeId="ChatBridgeType" sequenceNum="10"/>
+            <moqui.basic.Enumeration description="Microsoft Teams" optionValue="Teams" enumId="CbtTeams" enumCode="teams" enumTypeId="ChatBridgeType" sequenceNum="10"/>
             <moqui.basic.Enumeration description="Discord" enumId="CbtDiscord" enumCode="discord" enumTypeId="ChatBridgeType" sequenceNum="11"/>
             <moqui.basic.Enumeration description="RCS" enumId="CbtRcs" enumCode="rcs" enumTypeId="ChatBridgeType" sequenceNum="12"/>
             <moqui.basic.Enumeration description="GroupMe" enumId="CbtGroupMe" enumCode="groupme" enumTypeId="ChatBridgeType" sequenceNum="13"/>
+            <moqui.basic.Enumeration description="MeshCore" optionValue="Mesh" enumId="CbtMeshCore" enumCode="meshcore" enumTypeId="ChatBridgeType" sequenceNum="14"/>
 
             <moqui.basic.StatusType description="Chat Bridge" statusTypeId="ChatBridge"/>
             <moqui.basic.StatusItem statusId="CbsConnected" statusTypeId="ChatBridge" sequenceNum="1" description="Connected"/>
@@ -827,6 +830,18 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="From the network" enumId="CeoInbound" enumCode="inbound" enumTypeId="ChatEventOrigin" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Sent to the network" enumId="CeoOutbound" enumCode="outbound" enumTypeId="ChatEventOrigin" sequenceNum="2"/>
         </seed-data>
+    </entity>
+
+    <entity entity-name="ChatRelayIdentity" package="moqui.chat" use="configuration" cache="never">
+        <description>This server's identity in relayed messages (plans/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md
+            Relays): one row, identityKey "server", made at the first relay with a random relayServerId and kept, so every
+            node of a cluster, sharing the database, has the same relay mark (chat_bridge_relay.rs server_mark). Not a
+            secret. A database copied to another deployment (a staging copy) carries the same id, and the two would take
+            each other's relays for their own: delete the row on the copy, and it makes its own once its nodes restart
+            (each node keeps the mark it read).</description>
+        <field name="identityKey" type="id" is-pk="true"/>
+        <field name="relayServerId" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="ChatBridgeMediaDay" package="moqui.chat" use="transactional" cache="never">
@@ -1082,4 +1097,131 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="room"/>
     </entity>
     <!-- ========== end chat commands ========== -->
+
+    <!-- ========== Mesh (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md) ==========
+        A mesh radio attached to the server is a chat bridge of type CbtMeshCore (adapter meshcore,
+        crates/moqui-channels/src/mesh), one radio per bridge. A person's own radio is a registered address of their
+        user (ChatAddress), linked with a one-time code (ChatAddressLinkCode); its direct messages to the server's radio
+        post as that user, and the rooms it follows on the mesh (MeshFollow) come back to it. The services are
+        org.moqui.chat.MeshServices. -->
+    <entity entity-name="MeshRadio" package="moqui.chat" use="transactional" cache="never">
+        <description>A radio attached to this server, the one radio of its bridge (chatBridgeId): how it is reached
+            (connectionKind serial with serialPath, or tcp with tcpHost and tcpPort: a TCP companion has no authentication,
+            so its host is a loopback or private address unless chat/mesh@tcp-public-hosts is true), and what the adapter
+            last read of it: its key and name, its region preset (never changed from here), its status, last error, last
+            frame and battery, and what it hears (heardJson: the latest contacts and messages, for the Mesh section).
+            strangersEnabled Y: a key linked to no one and added to nothing gets one line of help at most once a day;
+            else (the default) the node stays silent to it. testRequestJson is a test send an administrator asked for,
+            which the node holding the radio sends and answers in testResultText.</description>
+        <field name="meshRadioId" type="id" is-pk="true"/>
+        <field name="chatBridgeId" type="id"/>
+        <field name="networkEnumId" type="id"/>
+        <field name="connectionKind" type="text-short"><description>serial or tcp</description></field>
+        <field name="serialPath" type="text-medium"/>
+        <field name="tcpHost" type="text-medium"/>
+        <field name="tcpPort" type="number-integer"/>
+        <field name="publicKey" type="text-medium"><description>The radio's public key in hex, as it last said</description></field>
+        <field name="radioName" type="text-medium"><description>The name the radio advertises (and puts before each of
+            our channel messages)</description></field>
+        <field name="frequencyKhz" type="number-integer"/>
+        <field name="bandwidthHz" type="number-integer"/>
+        <field name="spreadingFactor" type="number-integer"/>
+        <field name="codingRate" type="number-integer"/>
+        <field name="txPowerDbm" type="number-integer"/>
+        <field name="strangersEnabled" type="text-indicator"/>
+        <field name="trustNetwork" type="text-indicator"><description>Y: an administrator trusts the network of this TCP
+            radio, so its registered addresses' lines count as verified senders (a chat command), as a serial radio's and
+            one on a loopback address do; anyone on that network can take the radio over and post as any registered
+            user</description></field>
+        <field name="statusId" type="id"/>
+        <field name="lastStatusDate" type="date-time"/>
+        <field name="lastErrorText" type="text-long"/>
+        <field name="lastErrorDate" type="date-time"/>
+        <field name="lastFrameDate" type="date-time"/>
+        <field name="batteryMv" type="number-integer"/>
+        <field name="heardJson" type="text-very-long"/>
+        <field name="heardDate" type="date-time"/>
+        <field name="testRequestJson" type="text-medium"/>
+        <field name="testResultText" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
+        <relationship type="one" title="MeshNetwork" related="moqui.basic.Enumeration" short-alias="network">
+            <key-map field-name="networkEnumId"/></relationship>
+        <relationship type="one" title="MeshRadio" related="moqui.basic.StatusItem" short-alias="status">
+            <key-map field-name="statusId"/></relationship>
+        <index name="MESH_RADIO_BRIDGE" unique="true"><index-field name="chatBridgeId"/></index>
+        <seed-data>
+            <moqui.basic.EnumerationType description="Mesh Network" enumTypeId="MeshNetwork"/>
+            <moqui.basic.Enumeration description="MeshCore" enumId="MnMeshCore" enumCode="meshcore" enumTypeId="MeshNetwork" sequenceNum="1"/>
+            <moqui.basic.StatusType description="Mesh Radio" statusTypeId="MeshRadio"/>
+            <moqui.basic.StatusItem statusId="MrsConnected" statusTypeId="MeshRadio" sequenceNum="1" description="Connected"/>
+            <moqui.basic.StatusItem statusId="MrsNotConnected" statusTypeId="MeshRadio" sequenceNum="2" description="Not connected"/>
+        </seed-data>
+    </entity>
+    <entity entity-name="ChatAddress" package="moqui.chat" use="transactional" cache="never">
+        <description>A registered address of a user: in the first version a mesh radio's key (networkEnumId MnMeshCore,
+            externalKey its full public key in hex), linked by its holder with a one-time code. Its direct messages to the
+            server's radio post as the user, and the server's radios keep it as a favourite contact. Unlinking sets
+            thruDate, at once. The record names its network, so an address on another sender-verified network can follow
+            (plans/Chat-Mesh.md §8); the admin switches of §4.6 (CM6) are added to it.</description>
+        <field name="chatAddressId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="networkEnumId" type="id"/>
+        <field name="externalKey" type="text-medium"/>
+        <field name="addressName" type="text-medium"><description>The radio's name when it was linked</description></field>
+        <field name="fingerprint" type="text-short"><description>The key's first 8 bytes in hex, in groups of 4, as a
+            person compares it with their radio's</description></field>
+        <field name="chatBridgeId" type="id"><description>The bridge whose radio it was linked through</description></field>
+        <field name="linkedDate" type="date-time"/>
+        <field name="lastHeardDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="AddressNetwork" related="moqui.basic.Enumeration" short-alias="network">
+            <key-map field-name="networkEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatBridge" short-alias="bridge"/>
+        <index name="CHAT_ADDRESS_KEY"><index-field name="networkEnumId"/><index-field name="externalKey"/><index-field name="thruDate"/></index>
+        <index name="CHAT_ADDRESS_USER"><index-field name="userId"/><index-field name="thruDate"/></index>
+    </entity>
+    <entity entity-name="ChatAddressLinkCode" package="moqui.chat" use="transactional" cache="never">
+        <description>A one-time code Settings › Chat › Mesh shows the user once, which the person sends from their radio
+            to the server's radio to link it (link#Address): good once, until expireDate (15 minutes), kept only as its
+            SHA-256 (codeHash). A new code replaces the user's earlier unused ones.</description>
+        <field name="linkCodeId" type="id" is-pk="true"/>
+        <field name="codeHash" type="text-medium"/>
+        <field name="userId" type="id"/>
+        <field name="networkEnumId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="usedDate" type="date-time"/>
+        <field name="chatAddressId" type="id"><description>The address it linked</description></field>
+        <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="CHAT_ADDRESS_CODE"><index-field name="codeHash"/></index>
+    </entity>
+    <entity entity-name="MeshFollow" package="moqui.chat" use="transactional" cache="never">
+        <description>A room a radio's holder follows on the mesh, with its short tag (tagNum: the 1 of "1 Ops"; 0 is the
+            user's room with the node, for commands). Each follow has a room mapping of its own (chatRoomBridgeId: a
+            ChatRoomBridge of the radio's bridge, externalRoomId follow:(key)#(chatRoomId), memberChatActorId the
+            follower's actor), so the room's messages go to the radio through the delivery queue as "tag sender: text",
+            never the follower's own. The follower is a registered address's user (chatAddressId) or, for a key linked to
+            no one, its external actor in a room it was added to. quietUntil: nothing goes out on it until then;
+            lastUsedDate: when the holder last posted to it (a line with no tag goes to the latest).</description>
+        <field name="meshFollowId" type="id" is-pk="true"/>
+        <field name="chatBridgeId" type="id"/>
+        <field name="externalKey" type="text-medium"/>
+        <field name="chatAddressId" type="id"/>
+        <field name="chatActorId" type="id"/>
+        <field name="chatRoomId" type="id"/>
+        <field name="chatRoomBridgeId" type="id"/>
+        <field name="tagNum" type="number-integer"/>
+        <field name="quietUntil" type="date-time"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
+        <index name="MESH_FOLLOW_KEY"><index-field name="chatBridgeId"/><index-field name="externalKey"/><index-field name="thruDate"/></index>
+        <index name="MESH_FOLLOW_MAPPING"><index-field name="chatRoomBridgeId"/></index>
+    </entity>
+    <!-- ========== end mesh ========== -->
 </entities>

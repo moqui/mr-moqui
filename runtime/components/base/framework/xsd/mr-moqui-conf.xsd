@@ -2464,6 +2464,12 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="user-pack-max" type="non-neg-int-expandable" default="100"/>
                     <xs:attribute name="uploads-per-hour" type="non-neg-int-expandable" default="60"/>
                 </xs:complexType></xs:element>
+                <xs:element name="mesh" minOccurs="0"><xs:complexType>
+                    <xs:attribute name="tcp-public-hosts" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                        Whether a mesh radio's TCP host may be any address. False keeps it to loopback and private
+                        addresses: a TCP companion radio has no authentication, and anyone on its network can use
+                        it (plans/Chat-Mesh.md §4.2).</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="server-name" type="xs:string" default="localhost"/>
             <xs:attribute name="store-key-secret" type="xs:string"/>
@@ -2483,6 +2489,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="schedule-user-per-run" type="non-neg-int-expandable" default="20"/>
             <xs:attribute name="groupme-node-max" type="non-neg-int-expandable" default="50"/>
             <xs:attribute name="groupme-self-service" type="boolean-expandable" default="true"/>
+            <xs:attribute name="jmp-self-service" type="boolean-expandable" default="true">
+                <xs:annotation><xs:documentation>Whether users connect the texts of their own JMP number (one routed to them)
+                    in Settings, Chat; false leaves it to an administrator.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="view-once-days" type="non-neg-int-expandable" default="14"/>
             <xs:attribute name="expiry-round-limit" type="non-neg-int-expandable" default="2000"/>
             <xs:attribute name="contact-service" type="xs:string"/>

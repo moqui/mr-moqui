@@ -18,7 +18,7 @@
 use std::fmt;
 
 use super::consts::{cmd, stats, APP_PROTOCOL_VERSION, CHANNEL_SECRET_SIZE, NAME_FIELD_SIZE, PATH_LEN_NONE};
-use super::event::{PublicKey, SecretKey, TextType};
+use super::event::{Contact, PublicKey, SecretKey, TextType};
 
 /// Which of the radio's statistics `GetStats` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,10 @@ pub enum Command {
         since: Option<u32>,
     },
     GetContactByKey(PublicKey),
+    /// `CMD_ADD_UPDATE_CONTACT`: adds a contact, or changes the one with its key (its flags, name and route), in the
+    /// layout of a contact frame. The server's radio keeps every registered address so (plan CM0: a direct message
+    /// from a key not in the contacts cannot be decrypted), marked a favourite so a full table does not overwrite it.
+    AddUpdateContact(Box<Contact>),
     /// `CMD_SEND_TXT_MSG` to a contact by its key's first 6 bytes; answered by `Sent` with the expected
     /// acknowledgement and a suggested timeout. `attempt` (0 to 3) makes a resend's packet hash differ.
     SendText {
@@ -149,6 +153,7 @@ impl Command {
             Command::DeviceQuery { .. } => cmd::DEVICE_QUERY,
             Command::GetContacts { .. } => cmd::GET_CONTACTS,
             Command::GetContactByKey(_) => cmd::GET_CONTACT_BY_KEY,
+            Command::AddUpdateContact(_) => cmd::ADD_UPDATE_CONTACT,
             Command::SendText { .. } => cmd::SEND_TXT_MSG,
             Command::SendChannelText { .. } => cmd::SEND_CHANNEL_TXT_MSG,
             Command::SendChannelData { .. } => cmd::SEND_CHANNEL_DATA,
@@ -196,6 +201,7 @@ impl Command {
             Command::GetContactByKey(key) | Command::ResetPath(key) | Command::RemoveContact(key) => {
                 out.extend_from_slice(&key.0)
             }
+            Command::AddUpdateContact(contact) => out.extend_from_slice(&contact.encode_body()),
             Command::SendText {
                 kind,
                 attempt,
@@ -291,6 +297,7 @@ fn decode_body(code: u8, body: &[u8]) -> Option<Command> {
         },
         cmd::GET_CONTACTS => Command::GetContacts { since: u32_at(0) },
         cmd::GET_CONTACT_BY_KEY => Command::GetContactByKey(key_at(0)?),
+        cmd::ADD_UPDATE_CONTACT => Command::AddUpdateContact(Box::new(Contact::decode_body(body)?)),
         cmd::SEND_TXT_MSG => Command::SendText {
             kind: TextType::from_code(*body.first()?),
             attempt: *body.get(1)?,

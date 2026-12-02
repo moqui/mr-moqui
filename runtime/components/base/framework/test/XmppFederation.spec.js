@@ -40,6 +40,11 @@ function from(from, fields) {
         username: "fed.spec.a", stanza: "message", type: "chat"}, fields))
 }
 const presence = (jid, type) => from(jid, {stanza: "presence", type})
+/** update#Room as the room's owner, as the Chat screen's transition calls it (logged in, authorization off). */
+function owner(parameters) {
+    ec.user.internalLoginUser("fed.spec.a")
+    return as(null, "org.moqui.chat.ChatServices.update#Room", parameters)
+}
 const item = (jid) => sys(() => ec.entity.find("moqui.xmpp.XmppRosterItem").condition({userId: A, jid}).one())
 function setPolicy(value) {
     sys(() => {
@@ -201,5 +206,59 @@ feature("get#RemoteRoom refuses this server's JIDs and a blocked domain, and giv
         blocked.reasonCode == "domainBlocked"
         pair.errors == ""
         pair.chatRoomId == room
+    }
+})
+
+feature("a room its owner opens to other servers takes joins with a free nickname, an occupant's message, and a leave", {
+    when() {
+        const made = sys(() => {
+            ec.user.internalLoginUser("fed.spec.a")
+            return ec.service.sync().name("org.moqui.chat.ChatServices.create#Room").parameters({roomTypeEnumId: "CrtPrivate", roomName: "Fed room"}).call()
+        })
+        const id = made.chatRoomId
+        const roomJid = id + "@rooms.moqui.local"
+        const join = (fromJid, nick, type) => as(null, "receive#RemoteStanza", {domain: fromJid.split("@").pop().split("/")[0], from: fromJid,
+            to: roomJid + "/" + nick, stanza: "presence", type: type || "", chatRoomId: id, roomJid, nick})
+        const say = (fromJid, body, msgId) => as(null, "receive#RemoteStanza", {domain: fromJid.split("@").pop().split("/")[0], from: fromJid,
+            to: roomJid, stanza: "message", type: "groupchat", id: msgId, body, chatRoomId: id, roomJid})
+        const closed = join("guest@remote.test/phone", "Guest")
+        const opened = owner({chatRoomId: id, federationEnabled: true})
+        const joined = join("guest@remote.test/phone", "Guest")
+        const taken = join("other@else.test/pc", "guest")
+        const local = join("other@else.test/pc", "fed.spec.a")
+        const other = join("other@else.test/pc", "Other")
+        const stranger = say("nobody@remote.test/x", "hi", "g0")
+        const said = say("guest@remote.test/phone", "Hello room", "g1")
+        const stored = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: id, originEnumId: "CeoInbound"}).count())
+        const left = join("guest@remote.test/phone", "Guest", "unavailable")
+        const occupantsLeft = sys(() => ec.entity.find("moqui.xmpp.XmppRemoteOccupant").condition("chatRoomId", id).count())
+        const closedAgain = owner({chatRoomId: id, federationEnabled: false})
+        const occupantsClosed = sys(() => ec.entity.find("moqui.xmpp.XmppRemoteOccupant").condition("chatRoomId", id).count())
+        // a room with disappearing messages is not opened
+        sys(() => {
+            const row = ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", id).one()
+            row.set("messageTimerSeconds", 3600)
+            row.update()
+        })
+        const timed = owner({chatRoomId: id, federationEnabled: true})
+        return {closed, opened, joined, taken, local, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}
+    },
+    then({closed, opened, joined, taken, local, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}) {
+        closed.reasonCode == "notFederated"
+        opened.errors == ""
+        joined.outcome == "joined"
+        joined.occupantList.some((occupant) => occupant.jid == "guest@remote.test/phone" && occupant.nick == "Guest")
+        taken.reasonCode == "nickTaken"
+        local.reasonCode == "nickTaken"
+        other.outcome == "joined"
+        stranger.reasonCode == "notOccupant"
+        said.outcome == "reflect" && said.nick == "Guest"
+        said.occupantList.length == 2
+        stored == 1
+        left.outcome == "left"
+        occupantsLeft == 1
+        closedAgain.errors == ""
+        occupantsClosed == 0
+        timed.errors.includes("disappearing")
     }
 })

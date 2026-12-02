@@ -363,12 +363,13 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         keys(&["email-client", "oauth-provider"]),
         None,
     );
-    // chat (docs/interfaces/Chat-Keys.md), its stickers merged as one element
+    // chat (docs/interfaces/Chat-Keys.md), its stickers and mesh each merged as one element
     if let Some(over_chat) = over.first_named("chat") {
         match base.first_named("chat") {
             Some(base_chat) => {
                 base_chat.copy_attributes_from(&over_chat);
                 base_chat.merge_single_child(&over_chat, "stickers");
+                base_chat.merge_single_child(&over_chat, "mesh");
             }
             None => base.append_node(over_chat.deep_copy()),
         }

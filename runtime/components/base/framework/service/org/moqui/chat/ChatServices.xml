@@ -257,7 +257,8 @@ along with this software (see the LICENSE.md file). If not, see
                 lastEventSeq: Number(row.lastEventSeq || 0), lastEventDate: toMillis(row.lastEventDate), lastChangeSeq: Number(row.lastChangeSeq || 0),
                 lastMessageSeq: row.lastMessageSeq != null ? Number(row.lastMessageSeq) : null, lastMessageUserId: row.lastMessageUserId ?? null,
                 lastMessageDate: toMillis(row.lastMessageDate), lastMessageSnippet: row.lastMessageSnippet ?? null,
-                callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y'}
+                callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y',
+                federationEnabled: row.federationEnabled === 'Y'}
             if (memberRow) member = {chatRoomId: memberRow.chatRoomId, userId: memberRow.userId, chatActorId: memberRow.chatActorId ?? null,
                 roleEnumId: memberRow.roleEnumId ?? null,
                 agentRef: memberRow.agentRef ?? null, joinedDate: toMillis(memberRow.joinedDate), leftDate: toMillis(memberRow.leftDate),
@@ -1122,7 +1123,8 @@ along with this software (see the LICENSE.md file). If not, see
                 for (const row of ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
                         .condition('memberChatActorId', 'in', ids).disableAuthz().list()) {
                     const actor = actorMap[row.memberChatActorId]
-                    if (!actor) continue
+                    // a radio following the room on the mesh (MeshFollow, follow:...) is no text member
+                    if (!actor || String(row.externalRoomId || '').startsWith('follow:')) continue
                     actor.phoneNumber = (externals[actors.find((a) => a.chatActorId === row.memberChatActorId)?.chatExternalUserId] || {}).externalUserId || null
                     actor.textMember = true
                     if (row.memberName) actor.name = row.memberName
@@ -1137,7 +1139,10 @@ along with this software (see the LICENSE.md file). If not, see
             outbound, encryption}], the active mappings (encryption: its adapter's, None, Transport, BridgeDecrypted or
             EndToEnd, for the room's label: plans/archive/Comms-Messaging.md §6.2); and capabilityMap chatRoomId to {edit, delete, reaction}: what every outbound
             bridge of the room carries (all true for a room with none). A room's text members (plans/archive/Comms-Messaging.md §18.3
-            phase 18) are in neither: they get messages only; textMemberMap counts them. The caller has checked access.</description>
+            phase 18) are in neither: they get messages only; textMemberMap counts them. Radios that follow the room on a
+            mesh (MeshFollow: mappings follow:...) are one entry of bridgeMap for each mesh bridge, with followerCount and
+            no chatRoomBridgeId of its own (meshFollow true: not changed or ended here), so the room shows it is carried
+            there and its encryption; they get messages only, so they narrow no capability. The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1148,14 +1153,22 @@ along with this software (see the LICENSE.md file). If not, see
             bridgeMap = {}; capabilityMap = {}; textMemberMap = {}
             const ids = Array.from(new Set(Array.from(chatRoomIdList || []).map((id) => String(id || '').trim()).filter((id) => id)))
             if (!ids.length) return
+            // a mesh radio's follow of the room (Mesh.js): counted for each room and bridge, shown as one entry below
+            const followers = {}
             const mappings = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', 'in', ids).condition('thruDate', null)
                     .disableAuthz().list()).filter((row) => {
                 if (!row.memberChatActorId) return true
+                if (String(row.externalRoomId || '').startsWith('follow:')) {
+                    const key = row.chatRoomId + '\n' + row.chatBridgeId
+                    followers[key] = (followers[key] || 0) + 1
+                    return false
+                }
                 textMemberMap[row.chatRoomId] = (textMemberMap[row.chatRoomId] || 0) + 1
                 return false
             })
-            if (!mappings.length) return
-            const bridgeIds = Array.from(new Set(mappings.map((row) => row.chatBridgeId)))
+            const followed = Object.keys(followers).map((key) => ({chatRoomId: key.split('\n')[0], chatBridgeId: key.split('\n')[1], followerCount: followers[key]}))
+            if (!mappings.length && !followed.length) return
+            const bridgeIds = Array.from(new Set(mappings.map((row) => row.chatBridgeId).concat(followed.map((row) => row.chatBridgeId))))
             const bridges = {}
             for (const row of ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) bridges[row.chatBridgeId] = row
             const types = {}
@@ -1178,6 +1191,16 @@ along with this software (see the LICENSE.md file). If not, see
                     room.reaction = room.reaction && cap.reaction === true }
                 // the smallest file limit of the room's networks, which the composer fits a photo under (phase 21)
                 if (outbound && Number(cap.mediaMaxBytes) > 0) room.mediaMaxBytes = room.mediaMaxBytes ? Math.min(room.mediaMaxBytes, Number(cap.mediaMaxBytes)) : Number(cap.mediaMaxBytes)
+            }
+            for (const row of followed) {
+                const bridge = bridges[row.chatBridgeId] || {}
+                const cap = caps[row.chatBridgeId] || {}
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push({chatRoomBridgeId: null, meshFollow: true,
+                    followerCount: row.followerCount, chatBridgeId: row.chatBridgeId, name: bridge.name ?? null,
+                    network: types[bridge.typeEnumId]?.enumCode || null, networkName: types[bridge.typeEnumId]?.description || null,
+                    statusId: bridge.statusId ?? null, connected: bridge.statusId === 'CbsConnected',
+                    externalRoomName: ec.resource.expand(row.followerCount === 1 ? '1 radio follows it' : '${count} radios follow it', '', {count: row.followerCount}),
+                    externalRoomUrl: null, directionEnumId: 'CrbBoth', outbound: true, encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null})
             }
         ]]></script></actions>
     </service>
@@ -1779,7 +1802,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="update" noun="Room">
         <description>Change a room (not a direct room): its name, topic and avatar (a moderator or owner), its visibility
-            (CrvMembers or CrvUsers, CrvRecord for a record room), retention and archive (the owner). A change of name,
+            (CrvMembers or CrvUsers, CrvRecord for a record room), retention, archive and federationEnabled (the owner: users
+            of other XMPP servers may join it, XEP-0045 over federation; refused for an encrypted room, a room with a message
+            timer, a direct or an external room, as a room of another network keeps no timer). A change of name,
             topic or archive is a system event; the members' room lists hear of it on chatUser:userId.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -1789,6 +1814,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="visibilityEnumId"/>
             <parameter name="retentionDays" type="Integer"/>
             <parameter name="archived" type="Boolean"/>
+            <parameter name="federationEnabled" type="Boolean"/>
         </in-parameters>
         <actions><script><![CDATA[
             const VISIBILITIES = {members: 'CrvMembers', users: 'CrvUsers', record: 'CrvRecord'}
@@ -1808,6 +1834,18 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (given(topic) && (topic || null) !== (room.topic || null)) { room.set('topic', topic || null); changes.push({action: 'topic', topic: topic || null}) }
                 if (given(avatarLocation)) room.set('avatarLocation', avatarLocation || null)
+            }
+            if (given(federationEnabled) && federationEnabled !== (room.federationEnabled === 'Y')) {
+                if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may open the room to other servers')); return }
+                if (federationEnabled) {
+                    if (room.roomTypeEnumId === 'CrtExternal') { ec.message.addError(ec.l10n.localize('A room of another network is not opened to other servers')); return }
+                    if (room.encrypted === 'Y') { ec.message.addError(ec.l10n.localize('An encrypted room is for its members only')); return }
+                    // as a bridge: a room with a timer is not federated, and a federated one gets no timer (ChatExpiry.js)
+                    if (Number(room.messageTimerSeconds) > 0) { ec.message.addError(ec.l10n.localize('A room with disappearing messages is not opened to other servers')); return }
+                }
+                room.set('federationEnabled', federationEnabled ? 'Y' : 'N')
+                // closed: its remote occupants are out
+                if (!federationEnabled) ec.entity.find('moqui.xmpp.XmppRemoteOccupant').condition('chatRoomId', chatRoomId).disableAuthz().deleteAll()
             }
             if (given(visibilityEnumId) || given(retentionDays) || given(archived)) {
                 if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may change who may join, the retention or the archive')); return }

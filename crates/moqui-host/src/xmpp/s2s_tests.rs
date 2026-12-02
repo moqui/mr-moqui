@@ -97,7 +97,11 @@ fn a_setting_that_is_not_what_it_should_be_is_named() {
 #[test]
 fn an_answer_goes_to_the_request_that_asked() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let router = HostRouter::new("chat.example".to_string(), runtime.handle().clone());
+    let router = HostRouter::new(
+        "chat.example".to_string(),
+        "rooms.chat.example".to_string(),
+        runtime.handle().clone(),
+    );
     let (answer, answered) = mpsc::channel();
     router
         .pending

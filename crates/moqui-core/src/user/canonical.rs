@@ -158,6 +158,13 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
             return Ok((!form.is_empty()).then_some(form));
         }
     }
+    // XMPP reads a localpart beginning with + as a phone number's (plans/JMP-Chat.md D-J3): a new or changed username
+    // never begins so, and an account that has one keeps it (its own name, above), which System's readiness names
+    if canonical.starts_with('+') {
+        return Err(Error::new(format!(
+            "The username {username} begins with +, which an XMPP address reads as a phone number's: choose another"
+        )));
+    }
     fill_once(facade);
     let others = others_with_form(facade, &canonical, user_id)?;
     if others.is_empty() {

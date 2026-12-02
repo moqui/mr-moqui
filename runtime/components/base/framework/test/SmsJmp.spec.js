@@ -1,0 +1,212 @@
+// A JMP number (plans/JMP-Chat.md J3, D-J6; Voice.js, Sms.js, SmsRoom.js, ChatBridgeServices store#Bridge, Jmp.js): a
+// person's own number, never automation. A number on an sms-jmp bridge is refused jmpNoAutomation as the system's text
+// sender (store#PhoneNumber, update#VoicePolicy, store#Bridge) and as a rooms' text member (store#PhoneNumber,
+// check#SmsSend); and the user's own: connect#MyJmp makes the bridge
+// of a number routed to them and gives the address to register at JMP, refused for another's number, one on another
+// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it. Every refusal has its positive case.
+// The adapter itself is crates/moqui-channels/src/jmp_tests.rs. Run: ./moq test framework --spec SmsJmp
+const ADMIN = "SMS_JMP_ADMIN"
+const OWNER = "SMS_JMP_OWNER"
+const OTHER_USER = "SMS_JMP_OTHER"
+const USERS = [ADMIN, OWNER, OTHER_USER]
+const SMS = "SMS_JMP_SMS"
+const JMP = "SMS_JMP_JMP"
+const NUM_JMP = "+15550009101"
+const NUM_SMS = "+15550009102"
+const NUM_MINE = "+15550009103"
+const NUM_THEIRS = "+15550009104"
+const NUMBERS = [NUM_JMP, NUM_SMS, NUM_MINE, NUM_THEIRS]
+const VOICE = "org.moqui.call.VoiceServices."
+const JMPS = "org.moqui.chat.JmpServices."
+
+function sys(run) {
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return run()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+const username = (userId) => userId.toLowerCase().replace(/_/g, ".")
+function as(userId, name, parameters) {
+    ec.user.internalLoginUser(username(userId))
+    let out = {}
+    let thrown = ""
+    try {
+        out = sys(() => ec.service.sync().name(name).parameters(parameters || {}).call()) || {}
+    } catch (err) {
+        thrown = String(err.message || err)
+    }
+    const errors = thrown + (ec.message.hasError() ? ec.message.errorsString : "")
+    ec.message.clearErrors()
+    return Object.assign({errors}, out)
+}
+const admin = (name, parameters) => as(ADMIN, name, parameters)
+const make = (entity, fields) => sys(() => ec.entity.makeValue(entity).setFields(fields, true, null, null).createOrUpdate())
+const numberRow = (phoneNumber) => sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", phoneNumber).one())
+const bridgeRow = (chatBridgeId) => sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", chatBridgeId).one())
+const systemNumber = () => (sys(() => ec.entity.find("moqui.call.VoicePolicy").condition("voicePolicyId", "DEFAULT").one()) || {}).smsSystemNumber || null
+function setSystemNumber(number) {
+    sys(() => {
+        const row = ec.entity.find("moqui.call.VoicePolicy").condition("voicePolicyId", "DEFAULT").one()
+        if (row) { row.set("smsSystemNumber", number); row.update() }
+        else make("moqui.call.VoicePolicy", {voicePolicyId: "DEFAULT", smsSystemNumber: number})
+    })
+}
+const shared = {}
+// the server's XMPP domain, which a number's JID is on
+const xmpp = (run) => withConf("xmpp-server@enabled", "true", () => withConf("xmpp-server@domain", "moqui.test", run))
+
+function clean() {
+    sys(() => {
+        for (const phoneNumber of NUMBERS) {
+            ec.entity.find("moqui.call.PhoneNumberUser").condition("phoneNumber", phoneNumber).deleteAll()
+            ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", phoneNumber).deleteAll()
+        }
+        const owned = Array.from(ec.entity.find("moqui.chat.ChatBridge").condition("ownerUserId", OWNER).list()).map((row) => row.chatBridgeId)
+        for (const chatBridgeId of [SMS, JMP].concat(owned)) {
+            ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", chatBridgeId).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", chatBridgeId).deleteAll()
+        }
+    })
+}
+
+spec({
+    stepwise: true,
+    setupSpec() {
+        for (const userId of USERS) make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "JMP " + userId.slice(8), disabled: "N"})
+        make("moqui.security.UserGroupMember", {userId: ADMIN, userGroupId: "ADMIN", fromDate: new Date(Date.now() - 60000)})
+        clean()
+        shared.system = systemNumber()
+        make("moqui.chat.ChatBridge", {chatBridgeId: SMS, typeEnumId: "CbtSms", adapterName: "sms", name: "JMP spec SMS",
+            configJson: JSON.stringify({apiKey: "spec", apiBaseUrl: "http://127.0.0.1:9", allowInternalAddresses: true})})
+        make("moqui.chat.ChatBridge", {chatBridgeId: JMP, typeEnumId: "CbtSms", adapterName: "sms-jmp", name: "JMP spec",
+            configJson: JSON.stringify({number: NUM_JMP, gateway: "cheogram.com"})})
+        make("moqui.call.PhoneNumber", {phoneNumber: NUM_SMS, messagingBridgeId: SMS, routeTypeEnumId: "PnrUser", routeId: OWNER})
+        make("moqui.call.PhoneNumber", {phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser", routeId: OWNER})
+        make("moqui.call.PhoneNumber", {phoneNumber: NUM_THEIRS, routeTypeEnumId: "PnrUser", routeId: OTHER_USER})
+    },
+    cleanupSpec() {
+        setSystemNumber(shared.system)
+        clean()
+        ec.user.logoutUser()
+    }
+})
+
+feature("a number on a JMP bridge carries no rooms' text members, and one with none saves", {
+    when() {
+        const refused = admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_JMP, messagingBridgeId: JMP, routeTypeEnumId: "PnrUser", routeId: OWNER, roomTextsEnabled: "Y"})
+        const saved = admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_JMP, messagingBridgeId: JMP, routeTypeEnumId: "PnrUser", routeId: OWNER, roomTextsEnabled: "N"})
+        // on an SMS bridge the same number may carry them
+        const onSms = admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_SMS, messagingBridgeId: SMS, routeTypeEnumId: "PnrUser", routeId: OWNER, roomTextsEnabled: "Y"})
+        return {refused, saved, onSms, row: numberRow(NUM_JMP)}
+    },
+    then({refused, saved, onSms, row}) {
+        refused.reasonCode == "jmpNoAutomation"
+        saved.errors == ""
+        onSms.errors == ""
+        row.messagingBridgeId == JMP
+        row.roomTextsEnabled != "Y"
+    }
+})
+
+feature("the system never texts from a JMP number: the policy, the number and the bridge each refuse it", {
+    when() {
+        const policyRefused = admin(VOICE + "update#VoicePolicy", {smsSystemNumber: NUM_JMP})
+        const policySaved = admin(VOICE + "update#VoicePolicy", {smsSystemNumber: NUM_SMS})
+        // the system's number moved onto the JMP bridge
+        const moveRefused = admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_SMS, messagingBridgeId: JMP, routeTypeEnumId: "PnrUser", routeId: OWNER, roomTextsEnabled: "N"})
+        // a row put there by hand: the bridge's change is refused while it holds the system's number
+        sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_SMS).updateAll({messagingBridgeId: JMP, roomTextsEnabled: "N"}))
+        const bridgeRefused = admin("org.moqui.chat.ChatBridgeServices.store#Bridge", {chatBridgeId: JMP, name: "JMP spec renamed"})
+        sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_SMS).updateAll({messagingBridgeId: SMS}))
+        const bridgeSaved = admin("org.moqui.chat.ChatBridgeServices.store#Bridge", {chatBridgeId: JMP, name: "JMP spec renamed"})
+        return {policyRefused, policySaved, moveRefused, bridgeRefused, bridgeSaved, system: systemNumber()}
+    },
+    then({policyRefused, policySaved, moveRefused, bridgeRefused, bridgeSaved, system}) {
+        policyRefused.reasonCode == "jmpNoAutomation"
+        policySaved.errors == ""
+        moveRefused.reasonCode == "jmpNoAutomation"
+        bridgeRefused.errors.includes("JMP")
+        bridgeSaved.errors == ""
+        system == NUM_SMS
+    }
+})
+
+feature("a room's texts never go from a JMP number, whatever its row says", {
+    when() {
+        // a row set by hand past store#PhoneNumber's check
+        sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_JMP).updateAll({roomTextsEnabled: "Y"}))
+        make("moqui.call.PhoneNumberUser", {phoneNumber: NUM_JMP, userId: OWNER, fromDate: new Date(Date.now() - 60000)})
+        make("moqui.call.PhoneNumberUser", {phoneNumber: NUM_SMS, userId: OWNER, fromDate: new Date(Date.now() - 60000)})
+        const check = (fromNumber) => sys(() => ec.service.sync().name("org.moqui.call.SmsServices.check#SmsSend").parameters({fromNumber,
+            toNumber: "+15552229101", userId: OWNER, chatRoomId: "SMS_JMP_ROOM"}).call()) || {}
+        const jmp = check(NUM_JMP)
+        const sms = check(NUM_SMS)
+        ec.message.clearErrors()
+        sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_JMP).updateAll({roomTextsEnabled: "N"}))
+        return {jmp, sms}
+    },
+    then({jmp, sms}) {
+        jmp.allowed == false
+        jmp.reasonCode == "jmpNoAutomation"
+        sms.reasonCode != "jmpNoAutomation"
+    }
+})
+
+function connectAll() {
+    const listed = as(OWNER, JMPS + "get#MyJmp")
+    const notMine = as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_THEIRS})
+    const taken = as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_SMS})
+    setSystemNumber(NUM_MINE)
+    const system = as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})
+    setSystemNumber(NUM_SMS)
+    const connected = as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})
+    const bridge = connected.chatBridgeId ? bridgeRow(connected.chatBridgeId) : null
+    const after = as(OWNER, JMPS + "get#MyJmp")
+    const again = as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})
+    return {listed, notMine, taken, system, connected, bridge, number: numberRow(NUM_MINE), after, again}
+}
+
+feature("a user connects their own number's texts through JMP and gets its address; another's, one on another bridge or the system's is refused", {
+    when() {
+        const xmppOff = withConf("xmpp-server@enabled", "false", () => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE}))
+        return Object.assign({xmppOff}, xmpp(() => connectAll()))
+    },
+    then({xmppOff, listed, notMine, taken, system, connected, bridge, number, after, again}) {
+        xmppOff.reasonCode == "xmppOff"
+        listed.numberList.some((row) => row.phoneNumber == NUM_MINE && row.available && !row.jmp)
+        listed.numberList.some((row) => row.phoneNumber == NUM_SMS && !row.available)
+        !listed.numberList.some((row) => row.phoneNumber == NUM_THEIRS)
+        notMine.reasonCode == "notMine"
+        taken.reasonCode == "numberTaken"
+        system.reasonCode == "jmpNoAutomation"
+        connected.errors == ""
+        connected.jid == NUM_MINE + "@moqui.test"
+        bridge.typeEnumId == "CbtSms"
+        bridge.adapterName == "sms-jmp"
+        bridge.ownerUserId == OWNER
+        JSON.parse(bridge.configJson).number == NUM_MINE
+        number.messagingBridgeId == connected.chatBridgeId
+        after.numberList.some((row) => row.phoneNumber == NUM_MINE && row.jmp)
+        again.chatBridgeId == connected.chatBridgeId
+    }
+})
+
+feature("disconnecting ends the number's JMP texts, and self-service off refuses a connect", {
+    when() {
+        const bridgeId = numberRow(NUM_MINE).messagingBridgeId
+        const notMine = as(OTHER_USER, JMPS + "disconnect#MyJmp", {phoneNumber: NUM_MINE})
+        const done = as(OWNER, JMPS + "disconnect#MyJmp", {phoneNumber: NUM_MINE})
+        const after = {number: numberRow(NUM_MINE), bridge: bridgeRow(bridgeId)}
+        const off = withConf("chat@jmp-self-service", "false", () => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE}))
+        return {notMine, done, after, off}
+    },
+    then({notMine, done, after, off}) {
+        notMine.reasonCode == "notMine"
+        done.errors == ""
+        !after.number.messagingBridgeId
+        after.bridge.statusId == "CbsDisabled"
+        off.reasonCode == "selfServiceOff"
+    }
+})

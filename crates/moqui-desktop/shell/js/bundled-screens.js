@@ -6512,6 +6512,11 @@ const roomTemplate = `
         <template v-if="isOwner">
             <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
+        <!-- XMPP federation (plans/JMP-Chat.md J2d): users of other servers may join, while this server federates -->
+        <template v-if="isOwner && me && me.xmppFederation && !sealed && !isDirect && room && room.roomTypeEnumId !== 'CrtExternal'">
+            <q-toggle v-model="settings.federated" :label="t('Open to people on other XMPP servers')" class="q-mt-sm m-chat-room-federated"></q-toggle>
+            <div class="text-caption m-muted">{{t('They join by its address from their own XMPP apps; they see what is said while they are in it. A room with disappearing messages cannot be opened.')}}</div>
+        </template>
         <div v-if="sealed" class="q-mt-sm q-pa-sm rounded-borders m-tonal text-body2 m-chat-encrypted-note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('Messages here are end-to-end encrypted, and that cannot be turned off. Only the devices of its members read them; the server keeps ciphertext. So this room has no server search, link previews, agents, polls, bridges, forwards or filing on records, and the terminal cannot read it. A new device reads older messages only from your key backup (Settings, My devices) or from another of your devices.')}}</div>
         <template v-if="sealed">
             <q-toggle v-model="settings.verifiedOnly" :label="t('Messages only to verified devices')" class="q-mt-sm m-chat-room-verified-only"></q-toggle>
@@ -6521,13 +6526,13 @@ const roomTemplate = `
         <template v-if="!sealed && !isDirect && (roomBridges.length || (me && me.bridgeAdmin))">
             <div class="text-subtitle2 q-mt-md">{{t('Bridges')}}</div>
             <q-list dense separator class="m-chat-room-bridges">
-                <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId">
+                <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)">
                     <q-item-section>
                         <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption)}}</q-item-label>
                     </q-item-section>
-                    <q-item-section v-if="me && me.bridgeAdmin" side class="row no-wrap">
+                    <q-item-section v-if="me && me.bridgeAdmin && !bridge.meshFollow" side class="row no-wrap">
                         <div class="row no-wrap">
                             <q-btn flat dense round icon="sym_o_edit" @click="editBridge(bridge)"><q-tooltip>{{t('Change')}}</q-tooltip></q-btn>
                             <q-btn flat dense round icon="sym_o_link_off" color="negative" @click="endBridge(bridge)"><q-tooltip>{{t('End')}}</q-tooltip></q-btn>
@@ -7000,6 +7005,8 @@ const chatRoom = {
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
+        // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
+        meshFollowed() { return this.roomBridges.some((bridge) => bridge.meshFollow); },
         textCostLine() { return moqui.chat && moqui.chat.texts ? moqui.chat.texts.costLine(this.textMemberCount) : ''; },
         roomBridges() { return (this.room && this.room.bridges) || []; },
         directionOptions() {
@@ -8643,7 +8650,8 @@ const chatRoom = {
         },
         redact(item) {
             if (!this.queues('chat-redact') && needsConnection()) return;
-            const message = t('It is removed for everyone; the room shows that a message was removed.') + (this.textMemberCount ? ' ' + t('Text members already got it as a text.') : '');
+            const message = t('It is removed for everyone; the room shows that a message was removed.') + (this.textMemberCount ? ' ' + t('Text members already got it as a text.') : '')
+                + (this.meshFollowed ? ' ' + t('Radios that follow the room on the mesh already got it.') : '');
             // through the app's outbox it shows as waiting under the message until it is answered
             const remove = () => this.change('chat-redact', 'redact', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then((json) => {
                 if (!(json && json.queued)) this.applyRedaction(item.eventSeq);
@@ -9499,7 +9507,7 @@ const chatRoom = {
         openSettings() {
             if (needsConnection()) return;
             this.settings = { open: true, roomName: this.room.roomName || '', topic: this.room.topic || '', visibility: this.room.visibilityEnumId || '',
-                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, busy: false };
+                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled, busy: false };
         },
         // ---- the room's bridges (C1, a bridge administrator) ----
         directionText(direction) {
@@ -9539,6 +9547,7 @@ const chatRoom = {
         saveSettings() {
             const params = { chatRoomId: this.roomId, roomName: this.settings.roomName, topic: this.settings.topic || '' };
             if (this.isOwner && this.settings.visibility && this.settings.visibility !== this.room.visibilityEnumId) params.visibilityEnumId = this.settings.visibility;
+            if (this.isOwner && !!this.settings.federated !== !!this.room.federationEnabled) params.federationEnabled = this.settings.federated ? 'true' : 'false';
             this.settings.busy = true;
             // the calls' encryption (W8) is its own setting, saved first
             const e2ee = !this.sealed && !!this.settings.callE2ee !== !!this.room.callE2eeRequired
@@ -10369,6 +10378,15 @@ module.exports = {
                 this.openRoom(json.chatRoomId);
             }, () => { this.newDirect.busy = false; });
         },
+        // the user's room with the node, where a line is a command (docs/tools/Chat-Commands.md)
+        openNodeRoom() {
+            if (needsConnection()) return;
+            this.post('nodeRoom').then((json) => {
+                if (!json || !json.chatRoomId) return;
+                this.scheduleRooms();
+                this.openRoom(json.chatRoomId);
+            }, () => {});
+        },
         openNewRoom() {
             if (needsConnection()) return;
             this.newRoom = { open: true, type: 'private', name: '', topic: '', userIds: [], busy: false, encrypted: false, touched: false };
@@ -10837,6 +10855,32 @@ module.exports = {
                                       }, 8, ["onClick"])), [
                                         [_directive_close_popup]
                                       ]),
+                                      (_ctx.me.nodeCommands)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 0,
+                                            clickable: "",
+                                            class: "m-chat-node-room",
+                                            onClick: $event => (_ctx.openNodeRoom())
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_terminal" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.t('Server commands')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
                                       _createVNode(_component_q_separator),
                                       _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                         clickable: "",
@@ -15545,9 +15589,20 @@ module.exports = {
                               class: "q-mt-xs"
                             }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
                           : _createCommentVNode("", true),
+                        (_ctx.isOwner && _ctx.me && _ctx.me.xmppFederation && !_ctx.sealed && !_ctx.isDirect && _ctx.room && _ctx.room.roomTypeEnumId !== 'CrtExternal')
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                              _createVNode(_component_q_toggle, {
+                                modelValue: _ctx.settings.federated,
+                                "onUpdate:modelValue": $event => ((_ctx.settings.federated) = $event),
+                                label: _ctx.t('Open to people on other XMPP servers'),
+                                class: "q-mt-sm m-chat-room-federated"
+                              }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                              _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('They join by its address from their own XMPP apps; they see what is said while they are in it. A room with disappearing messages cannot be opened.')), 1)
+                            ], 64))
+                          : _createCommentVNode("", true),
                         (_ctx.sealed)
                           ? (_openBlock(), _createElementBlock("div", {
-                              key: 1,
+                              key: 2,
                               class: "q-mt-sm q-pa-sm rounded-borders m-tonal text-body2 m-chat-encrypted-note"
                             }, [
                               _createVNode(_component_q_icon, {
@@ -15558,7 +15613,7 @@ module.exports = {
                             ]))
                           : _createCommentVNode("", true),
                         (_ctx.sealed)
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
                               _createVNode(_component_q_toggle, {
                                 modelValue: _ctx.settings.verifiedOnly,
                                 "onUpdate:modelValue": $event => ((_ctx.settings.verifiedOnly) = $event),
@@ -15569,7 +15624,7 @@ module.exports = {
                             ], 64))
                           : _createCommentVNode("", true),
                         (!_ctx.sealed && !_ctx.isDirect && (_ctx.roomBridges.length || (_ctx.me && _ctx.me.bridgeAdmin)))
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 4 }, [
                               _createElementVNode("div", { class: "text-subtitle2 q-mt-md" }, _toDisplayString(_ctx.t('Bridges')), 1),
                               _createVNode(_component_q_list, {
                                 dense: "",
@@ -15579,7 +15634,7 @@ module.exports = {
                                 default: _withCtx(() => [
                                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.roomBridges, (bridge) => {
                                     return (_openBlock(), _createBlock(_component_q_item, {
-                                      key: bridge.chatRoomBridgeId
+                                      key: bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)
                                     }, {
                                       default: _withCtx(() => [
                                         _createVNode(_component_q_item_section, null, {
@@ -15627,7 +15682,7 @@ module.exports = {
                                           ]),
                                           _: 2
                                         }, 1024),
-                                        (_ctx.me && _ctx.me.bridgeAdmin)
+                                        (_ctx.me && _ctx.me.bridgeAdmin && !bridge.meshFollow)
                                           ? (_openBlock(), _createBlock(_component_q_item_section, {
                                               key: 0,
                                               side: "",
@@ -15787,11 +15842,11 @@ module.exports = {
                         }, null, 8, ["model-value", "disable", "label", "onUpdate:modelValue"]),
                         (_ctx.sealed)
                           ? (_openBlock(), _createElementBlock("div", {
-                              key: 4,
+                              key: 5,
                               class: "text-caption m-muted"
                             }, _toDisplayString(_ctx.t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')), 1))
                           : (_openBlock(), _createElementBlock("div", {
-                              key: 5,
+                              key: 6,
                               class: "text-caption m-muted"
                             }, _toDisplayString(_ctx.t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')), 1)),
                         _createElementVNode("div", { class: "row q-gutter-sm q-mt-md items-center" }, [

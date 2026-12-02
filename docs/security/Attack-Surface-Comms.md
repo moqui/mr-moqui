@@ -626,8 +626,13 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event` as the federation
   bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is a
   `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a
-  probe is answered only for a contact subscribed to them. Stanzas are not logged; a refusal is logged at debug with
-  the domain and reason.
+  probe is answered only for a contact subscribed to them. A remote file link is fetched by the federation bridge's
+  adapter with the SMS adapters' guards: public addresses over HTTPS only (`s2s-allow-internal` lifts both, never for
+  link-local or metadata), three redirects, the bridge's size cap, an unsafe content type stored as
+  `application/octet-stream`. A room is reached from another server only when its owner opened it
+  (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity, a nickname
+  clash is refused, and its messages are reflected only to the room's remote occupants. Stanzas are not logged; a
+  refusal is logged at debug with the domain and reason.
 - **Upload files** (XEP-0363; the route's row is in
   [Attack-Surface-Routes.md](Attack-Surface-Routes.md#host-routes-and-servlets)). An upload is stored at
   `dbresource://xmpp-upload/<xmppUploadId>/<name>` (`xmpp-server/upload@root` names another root). The token is 32 random

@@ -20,9 +20,14 @@
 //! the remote asking the host back through its s2s port. The host answers the remote's ping, and a request through
 //! `moqui_core::comms::XmppLink` gets the remote's answer. Then remote users in chat (J2c): a contact's message lands in
 //! Ann's conversation with it, her answer from the web goes out through the federation bridge asking for a receipt,
-//! and the remote's receipt marks her delivery; a stranger's message is not taken.
+//! and the remote's receipt marks her delivery; a stranger's message is not taken. Files (J2d): the remote's file
+//! link is fetched into her conversation, and a file she sends goes out as a link to its signed URL (XEP-0066). A room
+//! she opens to other servers: the remote joins it by presence, gets its own presence and the subject, her message
+//! there, and its own message reflected and stored. A number's JID (J2e) is not a user's: not found while no JMP
+//! bridge takes it; Ann's JMP number (J3), the remote standing in for JMP's gateway, gets a text in its pair room, and
+//! her reply goes out from the number's JID asking for a receipt.
 
-#![cfg(all(unix, feature = "embedded-postgres", feature = "xmpp"))]
+#![cfg(all(unix, feature = "embedded-postgres", feature = "xmpp", feature = "channels"))]
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -47,9 +52,15 @@ use tokio::sync::mpsc;
 /// How long a stanza may take to come back.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Ann, a user of the host.
+/// Ann, a user of the host, and her JMP number (J3), its gateway the remote: `+15550100002`, its texts through an
+/// `sms-jmp` bridge.
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
+    <moqui.chat.ChatBridge chatBridgeId="XMPP_JMP" typeEnumId="CbtSms" adapterName="sms-jmp" name="Ann's JMP" ownerUserId="XMPP_ANN"
+        statusId="CbsNotConnected" configJson="{&quot;number&quot;:&quot;+15550100002&quot;,&quot;gateway&quot;:&quot;b.example&quot;}"/>
+    <moqui.call.PhoneNumber phoneNumber="+15550100002" messagingBridgeId="XMPP_JMP" routeTypeEnumId="PnrUser" routeId="XMPP_ANN"/>
+    <moqui.call.PhoneNumberUser phoneNumber="+15550100002" userId="XMPP_ANN" fromDate="2026-01-01 00:00:00"/>
+    <moqui.call.VoicePolicy voicePolicyId="DEFAULT" homeCountryCode="1"/>
 </entity-facade-xml>"#;
 
 fn testdata(name: &str) -> PathBuf {
@@ -96,16 +107,18 @@ impl Resolver for HostAt {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Srv>, String>> + Send + 'a>> {
         let address = self.0;
         Box::pin(async move {
-            Ok(if name == "_xmpp-server._tcp.moqui.local" {
-                vec![Srv {
-                    priority: 0,
-                    weight: 0,
-                    port: address.port(),
-                    target: address.ip().to_string(),
-                }]
-            } else {
-                Vec::new()
-            })
+            Ok(
+                if name == "_xmpp-server._tcp.moqui.local" || name == "_xmpp-server._tcp.rooms.moqui.local" {
+                    vec![Srv {
+                        priority: 0,
+                        weight: 0,
+                        port: address.port(),
+                        target: address.ip().to_string(),
+                    }]
+                } else {
+                    Vec::new()
+                },
+            )
         })
     }
 }
@@ -370,6 +383,241 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+
+    // the remote's file: its link (XEP-0066, the body the link) fetched into Ann's conversation
+    let files = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let file_address = files.local_addr().unwrap();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for stream in files.incoming().take(3) {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request);
+            let body = "a remote note";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let link = format!("http://{file_address}/remote-note.txt");
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='chat' id='f2' from='friend@b.example/phone' to='xmpp.ann@moqui.local'><body>{link}</body><x xmlns='jabber:x:oob'><url>{link}</url></x></message>"
+        )))
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !timeline().contains("remote-note.txt") {
+        assert!(
+            Instant::now() < deadline,
+            "the remote's file in Ann's conversation: {}",
+            timeline()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // her file: put over the XMPP upload route, sent in the conversation, out as a link to its signed URL
+    let slot = crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::call(
+            "org.moqui.chat.XmppServices.create#UploadSlot",
+            &[
+                ("fileName", Value::string("ann-note.txt")),
+                ("fileSize", Value::I64(11)),
+                ("contentType", Value::string("text/plain")),
+            ],
+        )
+    });
+    let path = format!(
+        "/xmpp-upload/{}/{}",
+        crate::xmpp::get(&slot, "token"),
+        crate::xmpp::get(&slot, "urlName")
+    );
+    {
+        use std::io::{Read, Write};
+        let mut put = std::net::TcpStream::connect(gate.server.address()).unwrap();
+        write!(
+            put,
+            "PUT {path} HTTP/1.1\r\nHost: moqui.local\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello world"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _ = put.read_to_string(&mut answer);
+        assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
+    }
+    crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        let attached = crate::xmpp::call(
+            "org.moqui.chat.XmppServices.attach#Upload",
+            &[
+                ("chatRoomId", Value::string(&room)),
+                ("url", Value::string(format!("https://moqui.local{path}"))),
+            ],
+        );
+        crate::xmpp::call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", Value::string(&room)),
+                (
+                    "chatAttachmentIdList",
+                    Value::List(vec![Value::string(crate::xmpp::get(&attached, "chatAttachmentId"))]),
+                ),
+            ],
+        )
+    });
+    let file = runtime.block_on(next(&mut inbox, |stanza| {
+        stanza.name() == "message" && stanza.has_child("x", "jabber:x:oob")
+    }));
+    let url = file
+        .get_child("x", "jabber:x:oob")
+        .and_then(|oob| oob.get_child("url", "jabber:x:oob"))
+        .map(Element::text)
+        .unwrap_or_default();
+    assert!(url.contains("/xmpp-upload/") && url.ends_with("/ann-note.txt"), "{url}");
+    assert_eq!(file.get_child("body", "jabber:client").map(Element::text), Some(url));
+
+    // a room Ann opens to other servers: the remote joins, hears her, and its message is reflected and kept
+    let federated = crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        let made = crate::xmpp::call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[
+                ("roomTypeEnumId", Value::string("CrtPrivate")),
+                ("roomName", Value::string("Open room")),
+            ],
+        );
+        let id = crate::xmpp::get(&made, "chatRoomId");
+        crate::xmpp::call(
+            "org.moqui.chat.ChatServices.update#Room",
+            &[
+                ("chatRoomId", Value::string(&id)),
+                ("federationEnabled", Value::Bool(true)),
+            ],
+        );
+        id
+    });
+    let room_jid = format!("{}@rooms.moqui.local", moqui_xmpp::jids::room_node(&federated));
+    remote
+        .send(stanza(&format!(
+            "<presence xmlns='jabber:client' from='friend@b.example/phone' to='{room_jid}/Friend'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+        )))
+        .unwrap();
+    let own = runtime.block_on(next(&mut inbox, |stanza| {
+        stanza.name() == "presence" && stanza.attr("from") == Some(&format!("{room_jid}/Friend"))
+    }));
+    assert!(
+        moqui_xmpp::framing::write(&own).contains("code='110'"),
+        "{}",
+        moqui_xmpp::framing::write(&own)
+    );
+    runtime.block_on(next(&mut inbox, |stanza| stanza.has_child("subject", "jabber:client")));
+    crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", Value::string(&federated)),
+                ("body", Value::string("<p>Welcome</p>")),
+            ],
+        )
+    });
+    let heard = runtime.block_on(next(&mut inbox, |stanza| {
+        stanza.attr("type") == Some("groupchat") && stanza.has_child("body", "jabber:client")
+    }));
+    assert_eq!(heard.attr("from"), Some(format!("{room_jid}/Ann Xmpp").as_str()));
+    assert_eq!(
+        heard.get_child("body", "jabber:client").map(Element::text).as_deref(),
+        Some("Welcome")
+    );
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g1' from='friend@b.example/phone' to='{room_jid}'><body>Thanks</body></message>"
+        )))
+        .unwrap();
+    let reflected = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g1")));
+    assert_eq!(reflected.attr("from"), Some(format!("{room_jid}/Friend").as_str()));
+    let room_timeline = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            format!(
+                "{:?}",
+                crate::xmpp::call(
+                    "org.moqui.chat.ChatServices.get#Timeline",
+                    &[("chatRoomId", Value::string(&federated))]
+                )
+                .get("eventList")
+            )
+        })
+    };
+    assert!(room_timeline().contains("Thanks"), "{}", room_timeline());
+
+    // Ann's JMP number (J3): a text from the gateway's outside number reaches the pair room, and her reply goes back
+    remote
+        .send(stanza(
+            "<message xmlns='jabber:client' type='chat' id='j1' from='+15557778888@b.example/phone' to='+15550100002@moqui.local'><body>Are you open?</body></message>",
+        ))
+        .unwrap();
+    let pair = crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::get(
+            &crate::xmpp::call(
+                "org.moqui.call.SmsServices.open#PairRoom",
+                &[
+                    ("fromNumber", Value::string("+15550100002")),
+                    ("toNumber", Value::string("+15557778888")),
+                ],
+            ),
+            "chatRoomId",
+        )
+    });
+    let pair_timeline = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            format!(
+                "{:?}",
+                crate::xmpp::call(
+                    "org.moqui.chat.ChatServices.get#Timeline",
+                    &[("chatRoomId", Value::string(&pair))]
+                )
+                .get("eventList")
+            )
+        })
+    };
+    let deadline = Instant::now() + WAIT;
+    while !pair_timeline().contains("Are you open?") {
+        assert!(
+            Instant::now() < deadline,
+            "the text in the pair room: {}",
+            pair_timeline()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", Value::string(&pair)),
+                ("body", Value::string("<p>Until six</p>")),
+            ],
+        )
+    });
+    let reply = runtime.block_on(next(&mut inbox, |stanza| {
+        stanza.attr("to") == Some("+15557778888@b.example")
+    }));
+    assert_eq!(reply.attr("from"), Some("+15550100002@moqui.local"));
+    assert_eq!(
+        reply.get_child("body", "jabber:client").map(Element::text).as_deref(),
+        Some("Until six")
+    );
+    assert!(reply.has_child("request", "urn:xmpp:receipts"));
+
+    // a localpart beginning with + is a phone number's (J2e): with no JMP bridge for it, not found, never a user
+    remote
+        .send(stanza(
+            "<message xmlns='jabber:client' type='chat' id='n1' from='+15557778888@b.example/phone' to='+15550100001@moqui.local'><body>Hi</body></message>",
+        ))
+        .unwrap();
+    let not_found = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("n1")));
+    assert_eq!(not_found.attr("type"), Some("error"));
+    assert!(
+        moqui_xmpp::framing::write(&not_found).contains("item-not-found"),
+        "{}",
+        moqui_xmpp::framing::write(&not_found)
+    );
 
     remote.stop();
     drop(gate);

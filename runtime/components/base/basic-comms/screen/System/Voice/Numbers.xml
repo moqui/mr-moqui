@@ -51,7 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
         // C4-SMS: the SMS and RCS bridges a number's texts can go through (an RCS one's go RCS first, from the brand's agent)
         const bridges = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.find#Bridges').requireNewTransaction(true).disableAuthz().call() || {}
         messagingOptions = Array.from(bridges.bridgeList || []).filter((b) => b.typeEnumId === 'CbtSms' || b.typeEnumId === 'CbtRcs')
-            .map((b) => ({key: b.chatBridgeId, text: (b.name || b.chatBridgeId) + (b.typeEnumId === 'CbtRcs' ? ' · ' + ec.l10n.localize('RCS') : '')}))
+            .map((b) => ({key: b.chatBridgeId, text: (b.name || b.chatBridgeId) + (b.typeEnumId === 'CbtRcs' ? ' · ' + ec.l10n.localize('RCS')
+                : /^sms-jmp(-client)?$/.test(String(b.adapterName || '')) ? ' · ' + ec.l10n.localize('JMP') : '')}))
         routeOptions = [{key: 'PnrUser', text: ec.l10n.localize('A user')}, {key: 'PnrRingGroup', text: ec.l10n.localize('A ring group')},
             {key: 'PnrIvr', text: ec.l10n.localize('An IVR menu')}, {key: 'PnrQueue', text: ec.l10n.localize('A queue')},
             {key: 'PnrVoicemail', text: ec.l10n.localize('Voicemail access')}]

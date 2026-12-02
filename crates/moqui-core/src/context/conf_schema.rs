@@ -431,7 +431,7 @@ pub static CATALOG: &[Unit] = &[
     single("board", Class::Live),
     single("chat", Class::Live)
         .secrets(&[("store-key-secret", Secret::Generated)])
-        .children(&[single("stickers", Class::Live)]),
+        .children(&[single("stickers", Class::Live), single("mesh", Class::Live)]),
     single("load-runner", Class::Live),
     // Maps (plans/archive/Maps.md §4.2): read on each request, import and viewport query; the offline packages' caps and
     // how long their files are kept (package-max-bytes, package-user-max-bytes, package-concurrent-builds,

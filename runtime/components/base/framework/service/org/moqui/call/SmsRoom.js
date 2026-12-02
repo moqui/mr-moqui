@@ -113,6 +113,8 @@ function roomNumbersOf(userId) {
   if (!granted.length) return []
   return Array.from(find(NUMBER).condition('phoneNumber', 'in', granted).condition('roomTextsEnabled', 'Y').orderBy('phoneNumber').list())
     .filter((row) => !blank(row.messagingBridgeId))
+    // never a JMP number's (plans/JMP-Chat.md D-J6)
+    .filter((row) => !/^sms-jmp(-client)?$/.test(String((find('moqui.chat.ChatBridge').condition('chatBridgeId', row.messagingBridgeId).one() || {}).adapterName || '')))
 }
 
 /** Why the user may not add a text member to room now, as a refusal, or null (the room's rules, before any number). */

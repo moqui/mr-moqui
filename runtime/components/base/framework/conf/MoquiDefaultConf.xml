@@ -96,7 +96,8 @@
         services a message to an agent goes to, comma separated. held-overdue-days: a held message due longer is failed
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
-        connecting their own GroupMe.
+        connecting their own GroupMe. jmp-self-service false keeps users from connecting their own JMP number's texts
+        (Settings, Chat; plans/JMP-Chat.md J3).
         view-once-days (§18.3 phase 16; ChatExpiryServices): a view-once photo or video not opened by everyone goes this
         many days after it is sent; expiry-round-limit: the due events the expiry worker deletes in a round, which runs
         again at once while more are due. contact-service: the contacts hook of chat's people (§11.1,
@@ -106,7 +107,10 @@
         stickers (§18.3 phase 20, ChatStickerServices): root, where sticker pictures are kept; max-bytes and max-side, the
         largest picture and its longest side in pixels; pack-max, the stickers of a server pack, server-packs-max the
         server packs; user-packs-max and user-pack-max, the packs a user makes and the stickers in each; uploads-per-hour,
-        the stickers a user adds an hour. -->
+        the stickers a user adds an hour.
+        mesh (plans/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md): tcp-public-hosts true lets a mesh radio's TCP host
+        be any address; false (the default) keeps it to loopback and private addresses, as a TCP companion radio has no
+        authentication and anyone on its network can use it. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->
@@ -117,10 +121,11 @@
             attachment-max-bytes="26214400" attachment-daily-bytes="1073741824" changes-keep-days="30"
             edit-window-minutes="1440" link-previews="true" link-preview-service=""
             agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage" held-overdue-days="7"
-            schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" view-once-days="14"
+            schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" jmp-self-service="true" view-once-days="14"
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
+        <mesh tcp-public-hosts="false"/>
     </chat>
 
     <!-- Texts (C4-SMS; plans/archive/Comms-Framework.md §5.6, docs/interfaces/SMS.md): a number's SMS and MMS go through its

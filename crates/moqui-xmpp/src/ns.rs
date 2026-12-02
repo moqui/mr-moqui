@@ -72,6 +72,8 @@ pub const OMEMO2_DEVICES: &str = "urn:xmpp:omemo:2:devices";
 pub const OMEMO2_BUNDLES: &str = "urn:xmpp:omemo:2:bundles";
 pub const UPLOAD: &str = "urn:xmpp:http:upload:0";
 pub const OOB: &str = "jabber:x:oob";
+/// Extended stanza addressing (XEP-0033): a group text's numbers at a gateway.
+pub const ADDRESSES: &str = "http://jabber.org/protocol/address";
 pub const EXTDISCO: &str = "urn:xmpp:extdisco:2";
 pub const PUSH: &str = "urn:xmpp:push:0";
 pub const CHATSTATES: &str = "http://jabber.org/protocol/chatstates";

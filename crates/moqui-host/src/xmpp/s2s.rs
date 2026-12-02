@@ -23,7 +23,9 @@
 //!   configuration), connected only at public addresses ([`GuardedConnector`]) unless `xmpp-server@s2s-allow-internal`.
 //! - **What comes in** goes to [`HostRouter`]: the answer to an iq this node asked ([`HostLink::request`]), the
 //!   server's own iqs (ping, disco), and a message or presence to a user, which `XmppServices.receive#RemoteStanza`
-//!   takes as the user does (J2c): stored in their conversation, passed to their sessions, or answered.
+//!   takes as the user does (J2c): stored in their conversation, passed to their sessions, or answered; and a message
+//!   to a phone number's JID (`+15551234567@<domain>`), which its JMP bridge takes (`SmsServices.receive#JmpStanza`,
+//!   plans/JMP-Chat.md J3).
 //! - **What goes out** of a conversation with a remote JID: the bridge `XMPP_FEDERATION`'s adapter, [`XmppAdapter`].
 //! - **The link.** [`HostLink`] is installed as `moqui_core::comms::XmppLink` while the node federates, so the chat
 //!   bridge adapters and the SIP engine send stanzas through it.
@@ -38,6 +40,7 @@ use moqui_core::comms::XmppLink;
 use moqui_core::context::conf_env::switch_on;
 use moqui_core::service::chat_bridge::{
     BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest, Encryption,
+    FetchedMedia,
 };
 use moqui_lib::sync::lock;
 use moqui_xmpp::backend::{services, Backend, Caller};
@@ -51,7 +54,7 @@ use rustls::client::ResolvesClientCert;
 use rustls::pki_types::CertificateDer;
 use rustls::sign::CertifiedKey;
 use rustls::{RootCertStore, SignatureScheme};
-use serde_json::json;
+use serde_json::{json, Value as Json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -213,6 +216,8 @@ pub(crate) struct Federation {
     pub(crate) s2s: Arc<S2s>,
     router: Arc<HostRouter>,
     link: Arc<dyn XmppLink>,
+    /// Remote files may be fetched from internal addresses (`s2s-allow-internal`).
+    allow_internal: bool,
     address: Mutex<Option<SocketAddr>>,
 }
 
@@ -237,7 +242,14 @@ impl Federation {
             domain: primary,
         });
         let tls = Tls::new(store, Some(client), roots);
-        let router = Arc::new(HostRouter::new(primary_domain(&domains), runtime.clone()));
+        let router = Arc::new(HostRouter::new(
+            primary_domain(&domains),
+            domains
+                .get(1)
+                .map(|rooms| rooms.trim().to_lowercase())
+                .unwrap_or_default(),
+            runtime.clone(),
+        ));
         let connector: Arc<dyn Connector> = Arc::new(GuardedConnector {
             allow_internal: bind.allow_internal,
         });
@@ -265,6 +277,7 @@ impl Federation {
             s2s,
             router,
             link,
+            allow_internal: bind.allow_internal,
             address: Mutex::new(None),
         })
     }
@@ -290,6 +303,7 @@ impl Federation {
     pub(crate) fn adapter(&self) -> Arc<dyn ChatBridgeAdapter> {
         Arc::new(XmppAdapter {
             s2s: Arc::downgrade(&self.s2s),
+            allow_internal: self.allow_internal,
         })
     }
 
@@ -465,6 +479,8 @@ fn primary_domain(domains: &[String]) -> String {
 pub(crate) struct HostRouter {
     /// The users' domain.
     domain: String,
+    /// The rooms' domain.
+    rooms_domain: String,
     runtime: tokio::runtime::Handle,
     s2s: OnceLock<Weak<S2s>>,
     server: OnceLock<Weak<Server>>,
@@ -474,9 +490,10 @@ pub(crate) struct HostRouter {
 
 impl HostRouter {
     /// A router for the users of `domain`, its service calls spawned on `runtime`.
-    fn new(domain: String, runtime: tokio::runtime::Handle) -> HostRouter {
+    fn new(domain: String, rooms_domain: String, runtime: tokio::runtime::Handle) -> HostRouter {
         HostRouter {
             domain,
+            rooms_domain,
             runtime,
             s2s: OnceLock::new(),
             server: OnceLock::new(),
@@ -542,6 +559,22 @@ impl Router for HostRouter {
         }
         let to = jids::parse(&attr(&stanza, "to"));
         let to_server = to.as_ref().is_some_and(|to| to.node.is_none() && to.resource.is_none());
+        // a localpart beginning with + is a phone number's (plans/JMP-Chat.md D-J3), never a user's: the JMP bridge (J3)
+        // takes its number's stanzas; any other is not found
+        let to_number = to
+            .as_ref()
+            .is_some_and(|to| to.domain == self.domain && to.node.as_deref().is_some_and(|node| node.starts_with('+')));
+        if to_number {
+            if stanza.name() == "message" && kind != "error" {
+                if let Some(to) = to {
+                    self.to_number(domain, to, stanza);
+                }
+            } else if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
+                // Jingle and the bot's commands are J5's and J7's
+                self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
+            }
+            return;
+        }
         if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
             if to_server {
                 return self.server_iq(&stanza);
@@ -549,17 +582,18 @@ impl Router for HostRouter {
             // an iq to a user's client (a disco, Jingle) is not passed on yet
             return self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
         }
-        let user = to.filter(|to| to.domain == self.domain && to.node.is_some());
-        let (Some(user), "message" | "presence") = (user, stanza.name()) else {
-            // the rooms' are J2d's (plans/JMP-Chat.md §4.2)
-            tracing::debug!(
+        if !matches!(stanza.name(), "message" | "presence") {
+            return;
+        }
+        match to {
+            Some(user) if user.domain == self.domain && user.node.is_some() => self.to_user(domain, user, stanza),
+            Some(room) if room.domain == self.rooms_domain && room.node.is_some() => self.to_room(domain, room, stanza),
+            _ => tracing::debug!(
                 "XMPP s2s: a {} from {domain} to {} is not taken",
                 stanza.name(),
                 attr(&stanza, "to")
-            );
-            return;
-        };
-        self.to_user(domain, user, stanza);
+            ),
+        }
     }
 }
 
@@ -578,10 +612,16 @@ impl HostRouter {
             .get_child("body", ns::CLIENT)
             .map(Element::text)
             .unwrap_or_default();
+        let links: Vec<String> = stanza
+            .children()
+            .filter(|child| child.is("x", ns::OOB))
+            .filter_map(|oob| oob.get_child("url", ns::OOB).map(Element::text))
+            .take(10)
+            .collect();
         let parameters = json!({
             "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "username": jids::unescape_node(&node),
             "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body,
-            "receivedId": receipt,
+            "receivedId": receipt, "oobList": links,
         });
         let server = self.server.get().cloned();
         let s2s = self.s2s.get().cloned();
@@ -628,6 +668,202 @@ impl HostRouter {
     }
 }
 
+impl HostRouter {
+    /// A message from `domain` to a phone number's JID: the number's `sms-jmp` bridge takes it
+    /// (`SmsServices.receive#JmpStanza`, on a request worker); a number no JMP bridge has is not found.
+    fn to_number(&self, domain: &str, number: jids::Address, stanza: Element) {
+        let Some(backend) = self.backend.get().cloned() else {
+            return;
+        };
+        let text_of =
+            |name: &str, namespace: &str| stanza.get_child(name, namespace).map(Element::text).unwrap_or_default();
+        let receipt = stanza
+            .get_child("received", ns::RECEIPTS)
+            .map(|received| attr(received, "id"))
+            .unwrap_or_default();
+        let links: Vec<String> = stanza
+            .children()
+            .filter(|child| child.is("x", ns::OOB))
+            .filter_map(|oob| oob.get_child("url", ns::OOB).map(Element::text))
+            .take(10)
+            .collect();
+        // a group text's numbers (XEP-0033)
+        let addresses: Vec<String> = stanza
+            .get_child("addresses", ns::ADDRESSES)
+            .map(|list| {
+                list.children()
+                    .filter(|address| address.is("address", ns::ADDRESSES))
+                    .map(|address| attr(address, "jid"))
+                    .filter(|jid| !jid.is_empty())
+                    .take(20)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parameters = json!({
+            "domain": domain, "from": attr(&stanza, "from"), "number": number.node.clone().unwrap_or_default(),
+            "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"),
+            "body": text_of("body", ns::CLIENT), "receivedId": receipt, "oobList": links, "addressList": addresses,
+        });
+        let s2s = self.s2s.get().cloned();
+        self.runtime.spawn(async move {
+            let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            let answer = match backend
+                .call(Caller::Internal, client, services::RECEIVE_JMP, parameters)
+                .await
+            {
+                Ok(answer) => answer,
+                Err(err) => {
+                    tracing::warn!("XMPP s2s: a text from {} was not taken: {err}", attr(&stanza, "from"));
+                    return;
+                }
+            };
+            let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
+            if text("outcome") == "accepted" {
+                return;
+            }
+            tracing::debug!(
+                "XMPP s2s: a message from {} to a number: {}",
+                attr(&stanza, "from"),
+                text("reasonCode")
+            );
+            if text("reasonCode") == "notFound" {
+                if let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) {
+                    let _ = s2s.send(stanza_error(&stanza, "cancel", "item-not-found", None));
+                }
+            }
+        });
+    }
+
+    /// A presence or groupchat message from `domain` to a room (XEP-0045): `receive#RemoteStanza` decides, then the
+    /// joiner gets the occupants' presence, its own and the subject; a leaver its unavailable presence; a refused join
+    /// its error; an occupant's message goes to every occupant from its nickname.
+    fn to_room(&self, domain: &str, room: jids::Address, stanza: Element) {
+        let (Some(backend), Some(node)) = (self.backend.get().cloned(), room.node.clone()) else {
+            return;
+        };
+        let Some(chat_room_id) = jids::room_id(&node) else {
+            return;
+        };
+        let room_jid = room.bare();
+        let body = stanza
+            .get_child("body", ns::CLIENT)
+            .map(Element::text)
+            .unwrap_or_default();
+        let links: Vec<String> = stanza
+            .children()
+            .filter(|child| child.is("x", ns::OOB))
+            .filter_map(|oob| oob.get_child("url", ns::OOB).map(Element::text))
+            .take(10)
+            .collect();
+        let parameters = json!({
+            "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "stanza": stanza.name(),
+            "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body, "oobList": links,
+            "chatRoomId": chat_room_id, "roomJid": room_jid, "nick": room.resource.clone().unwrap_or_default(),
+        });
+        let s2s = self.s2s.get().cloned();
+        self.runtime.spawn(async move {
+            let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) else {
+                return;
+            };
+            let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            let answer = match backend
+                .call(Caller::Internal, client, services::RECEIVE_REMOTE, parameters)
+                .await
+            {
+                Ok(answer) => answer,
+                Err(err) => {
+                    tracing::debug!("XMPP s2s: a stanza to a room was not taken: {err}");
+                    return;
+                }
+            };
+            for out in room_answer(&stanza, &room_jid, &answer) {
+                if let Err(err) = s2s.send(out) {
+                    tracing::debug!("XMPP s2s: a room's stanza did not go: {err}");
+                }
+            }
+        });
+    }
+}
+
+/// A room's presence of `nick` to `to` (XEP-0045 §7): `own` with status 110, `gone` unavailable.
+fn occupant_presence(room_jid: &str, nick: &str, to: &str, own: bool, gone: bool) -> Element {
+    let role = if gone { "none" } else { "participant" };
+    let mut x = E::new("x", ns::MUC_USER).c(E::new("item", ns::MUC_USER).a("affiliation", "none").a("role", role));
+    if own {
+        x = x.c(E::new("status", ns::MUC_USER).a("code", "110"));
+    }
+    let mut out = E::new("presence", ns::CLIENT)
+        .a("from", format!("{room_jid}/{nick}"))
+        .a("to", to);
+    if gone {
+        out = out.a("type", "unavailable");
+    }
+    out.c(x).build()
+}
+
+/// What a room sends for `receive#RemoteStanza`'s `answer` to `stanza` (XEP-0045 §7).
+fn room_answer(stanza: &Element, room_jid: &str, answer: &Json) -> Vec<Element> {
+    let text = |field: &str| moqui_xmpp::backend::text(answer, field);
+    let from = attr(stanza, "from");
+    let nick = jids::parse(&attr(stanza, "to"))
+        .and_then(|to| to.resource)
+        .unwrap_or_default();
+    let occupants = moqui_xmpp::backend::list(answer, "occupantList");
+    match text("outcome").as_str() {
+        "joined" => {
+            let mut out: Vec<Element> = occupants
+                .iter()
+                .filter(|occupant| moqui_xmpp::backend::text(occupant, "jid") != from.to_lowercase())
+                .map(|occupant| {
+                    occupant_presence(
+                        room_jid,
+                        &moqui_xmpp::backend::text(occupant, "nick"),
+                        &from,
+                        false,
+                        false,
+                    )
+                })
+                .collect();
+            out.push(occupant_presence(room_jid, &nick, &from, true, false));
+            out.push(
+                E::new("message", ns::CLIENT)
+                    .a("type", "groupchat")
+                    .a("from", room_jid)
+                    .a("to", from.clone())
+                    .c(moqui_xmpp::session::xml::text_el(
+                        "subject",
+                        ns::CLIENT,
+                        text("subject"),
+                    ))
+                    .build(),
+            );
+            out
+        }
+        "left" => vec![occupant_presence(room_jid, &nick, &from, true, true)],
+        "reflect" => {
+            let sender = text("nick");
+            occupants
+                .iter()
+                .map(|occupant| {
+                    let mut copy = stanza.clone();
+                    moqui_xmpp::session::xml::set_attr(&mut copy, "from", format!("{room_jid}/{sender}"));
+                    moqui_xmpp::session::xml::set_attr(&mut copy, "to", moqui_xmpp::backend::text(occupant, "jid"));
+                    copy
+                })
+                .collect()
+        }
+        "refused" if stanza.name() == "presence" && attr(stanza, "type").is_empty() => {
+            let (kind, condition) = match text("reasonCode").as_str() {
+                "nickTaken" => ("cancel", "conflict"),
+                "badNick" => ("modify", "jid-malformed"),
+                _ => ("auth", "registration-required"),
+            };
+            vec![stanza_error(stanza, kind, condition, None)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The presence `receive#RemoteStanza` answers a presence with: `subscribed` from the user's bare JID, or the user's
 /// availability (`available` with `show`, or `unavailable`) from their JID's `moqui` resource.
 fn presence_reply(presence: &Element, reply: &str, show: &str) -> Element {
@@ -652,10 +888,147 @@ fn presence_reply(presence: &Element, reply: &str, show: &str) -> Element {
 }
 
 /// The adapter of `XMPP_FEDERATION`: a message of a conversation with a remote JID goes to it from the user's bare JID
-/// (the mapping's `externalRoomId`, `local/remote`), asking for a receipt (XEP-0184), whose answer marks the delivery.
-/// Edits, deletes, reactions and files are not carried yet (J2d).
+/// (the mapping's `externalRoomId`, `local/remote`), asking for a receipt (XEP-0184), whose answer marks the delivery;
+/// each of its files after it as a link to the file's signed URL (XEP-0066, the body the link, as XMPP apps show a
+/// file). A remote's file links are fetched at public addresses only, as the SMS adapters fetch theirs. Edits,
+/// deletes and reactions are not carried.
 struct XmppAdapter {
     s2s: Weak<S2s>,
+    allow_internal: bool,
+}
+
+/// The longest a remote file fetch may take.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl XmppAdapter {
+    /// A `chat` message from `local` to `remote` with `id`: its text, or a file's link.
+    fn message(id: &str, local: &str, remote: &str, body: &str, link: bool) -> Element {
+        let mut message = E::new("message", ns::CLIENT)
+            .a("type", "chat")
+            .a("id", id)
+            .a("from", local)
+            .a("to", remote)
+            .c(moqui_xmpp::session::xml::text_el("body", ns::CLIENT, body));
+        if link {
+            message = message.c(E::new("x", ns::OOB).c(moqui_xmpp::session::xml::text_el("url", ns::OOB, body)));
+        }
+        message.c(E::new("request", ns::RECEIPTS)).build()
+    }
+
+    /// A federated room's message (its mapping is the room's JID): to each user of another server in it, from the
+    /// sender's nickname, its text and its files' links.
+    fn deliver_room(&self, request: &DeliveryRequest) -> DeliveryOutcome {
+        let room_jid = request.external_room_id.as_str();
+        let mut parameters = std::collections::BTreeMap::new();
+        parameters.insert(
+            "chatRoomId".to_string(),
+            moqui_lib::object::Value::string(&request.chat_room_id),
+        );
+        let occupants: Vec<String> =
+            match moqui_core::service::sync("org.moqui.chat.XmppServices.get#RemoteOccupants", &parameters) {
+                Ok(out) => match out.get("occupantList") {
+                    Some(moqui_lib::object::Value::List(list)) => list
+                        .iter()
+                        .filter_map(|occupant| match occupant {
+                            moqui_lib::object::Value::Map(map) => {
+                                map.get("jid").and_then(|jid| jid.as_str()).map(str::to_string)
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                Err(err) => {
+                    return DeliveryOutcome::Retry {
+                        error: format!("the room's occupants: {err}"),
+                        not_connected: false,
+                    }
+                }
+            };
+        let id = format!("moqui-{}", request.chat_bridge_delivery_id);
+        if occupants.is_empty() {
+            // nobody of another server is in it now: nothing to send, done
+            return DeliveryOutcome::Accepted { remote_event_id: id };
+        }
+        let text = request.text.as_deref().unwrap_or("").trim().to_string();
+        let links = match Self::file_links(request) {
+            Ok(links) => links,
+            Err(err) => {
+                return DeliveryOutcome::Retry {
+                    error: format!("the files' links: {err}"),
+                    not_connected: false,
+                }
+            }
+        };
+        let Some(s2s) = self.s2s.upgrade() else {
+            return DeliveryOutcome::Retry {
+                error: "XMPP federation is off".to_string(),
+                not_connected: true,
+            };
+        };
+        let nick: String = request
+            .sender_name
+            .as_deref()
+            .unwrap_or("someone")
+            .chars()
+            .filter(|c| !c.is_control() && *c != '/')
+            .take(64)
+            .collect();
+        let nick = if nick.trim().is_empty() { "someone" } else { nick.trim() };
+        let from = format!("{room_jid}/{nick}");
+        let bodies: Vec<(String, bool)> = std::iter::once(text)
+            .filter(|text| !text.is_empty())
+            .map(|text| (text, false))
+            .chain(links.into_iter().map(|link| (link, true)))
+            .collect();
+        for occupant in &occupants {
+            for (index, (body, link)) in bodies.iter().enumerate() {
+                let message_id = if index == 0 {
+                    id.clone()
+                } else {
+                    format!("{id}-{index}")
+                };
+                let mut message = E::new("message", ns::CLIENT)
+                    .a("type", "groupchat")
+                    .a("id", message_id)
+                    .a("from", from.clone())
+                    .a("to", occupant.clone())
+                    .c(moqui_xmpp::session::xml::text_el("body", ns::CLIENT, body.clone()));
+                if *link {
+                    message = message.c(E::new("x", ns::OOB).c(moqui_xmpp::session::xml::text_el(
+                        "url",
+                        ns::OOB,
+                        body.clone(),
+                    )));
+                }
+                if let Err(err) = s2s.send(message.build()) {
+                    tracing::debug!("XMPP s2s: a room's message to {occupant} did not go: {err}");
+                }
+            }
+        }
+        DeliveryOutcome::Accepted { remote_event_id: id }
+    }
+
+    /// The signed URLs of the files of the event `request` sends.
+    fn file_links(request: &DeliveryRequest) -> Result<Vec<String>, String> {
+        if request.attachments.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut parameters = std::collections::BTreeMap::new();
+        parameters.insert(
+            "chatRoomId".to_string(),
+            moqui_lib::object::Value::string(&request.chat_room_id),
+        );
+        parameters.insert("eventSeq".to_string(), moqui_lib::object::Value::I64(request.event_seq));
+        let out = moqui_core::service::sync("org.moqui.chat.XmppServices.get#BridgeAttachmentUrls", &parameters)
+            .map_err(|err| err.to_string())?;
+        Ok(match out.get("urlList") {
+            Some(moqui_lib::object::Value::List(urls)) => {
+                urls.iter().filter_map(|url| url.as_str().map(str::to_string)).collect()
+            }
+            _ => Vec::new(),
+        })
+    }
 }
 
 impl ChatBridgeAdapter for XmppAdapter {
@@ -678,6 +1051,9 @@ impl ChatBridgeAdapter for XmppAdapter {
                 error: "XMPP federation carries messages only".to_string(),
             };
         }
+        if !request.external_room_id.contains('/') {
+            return self.deliver_room(request);
+        }
         let Some((local, remote)) = request.external_room_id.split_once('/') else {
             return DeliveryOutcome::Failed {
                 reason_code: "badMapping".to_string(),
@@ -685,10 +1061,19 @@ impl ChatBridgeAdapter for XmppAdapter {
             };
         };
         let text = request.text.as_deref().unwrap_or("").trim();
-        if text.is_empty() {
+        let links = match Self::file_links(request) {
+            Ok(links) => links,
+            Err(err) => {
+                return DeliveryOutcome::Retry {
+                    error: format!("the files' links: {err}"),
+                    not_connected: false,
+                }
+            }
+        };
+        if text.is_empty() && links.is_empty() {
             return DeliveryOutcome::Failed {
                 reason_code: "bridgeUnsupported".to_string(),
-                error: "XMPP federation carries no files yet".to_string(),
+                error: "nothing XMPP carries: no text, and no file with a link".to_string(),
             };
         }
         let Some(s2s) = self.s2s.upgrade() else {
@@ -697,22 +1082,66 @@ impl ChatBridgeAdapter for XmppAdapter {
                 not_connected: true,
             };
         };
+        // the text first, whose id the receipt answers, then each file as its own link
         let id = format!("moqui-{}", request.chat_bridge_delivery_id);
-        let message = E::new("message", ns::CLIENT)
-            .a("type", "chat")
-            .a("id", id.clone())
-            .a("from", local)
-            .a("to", remote)
-            .c(moqui_xmpp::session::xml::text_el("body", ns::CLIENT, text))
-            .c(E::new("request", ns::RECEIPTS))
-            .build();
-        match s2s.send(message) {
-            Ok(()) => DeliveryOutcome::Accepted { remote_event_id: id },
-            Err(err) => DeliveryOutcome::Retry {
-                error: err,
-                not_connected: false,
-            },
+        let mut stanzas = Vec::new();
+        if !text.is_empty() {
+            stanzas.push(Self::message(&id, local, remote, text, false));
         }
+        for (index, link) in links.iter().enumerate() {
+            let file_id = if stanzas.is_empty() {
+                id.clone()
+            } else {
+                format!("{id}-{index}")
+            };
+            stanzas.push(Self::message(&file_id, local, remote, link, true));
+        }
+        for stanza in stanzas {
+            if let Err(err) = s2s.send(stanza) {
+                return DeliveryOutcome::Retry {
+                    error: err,
+                    not_connected: false,
+                };
+            }
+        }
+        DeliveryOutcome::Accepted { remote_event_id: id }
+    }
+
+    fn fetch_media(&self, _bridge: &BridgeInfo, url: &str, max_bytes: u64) -> Result<FetchedMedia, String> {
+        // another server's file store, named by a remote user: public addresses over https only, unless
+        // s2s-allow-internal (a private federation, a test)
+        let deny = !self.allow_internal;
+        let response = moqui_lib::http::RestClient::new()
+            .timeout(FETCH_TIMEOUT)
+            .connect_timeout(Duration::from_secs(10))
+            .max_response_bytes(max_bytes)
+            .redirects(3, true)
+            .deny_internal_addresses(deny)
+            .https_only(deny)
+            .get(url)
+            .send(false)
+            .map_err(|error| {
+                if error.message().contains("larger than the limit") {
+                    format!("the file is over {max_bytes} bytes")
+                } else {
+                    error.message().to_string()
+                }
+            })?;
+        if response.status() != 200 {
+            return Err(format!("the file's address answered {}", response.status()));
+        }
+        if u64::try_from(response.bytes().len()).unwrap_or(u64::MAX) > max_bytes {
+            return Err(format!("the file is over {max_bytes} bytes"));
+        }
+        let content_type = response
+            .response_headers()
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.clone());
+        Ok(FetchedMedia {
+            bytes: response.bytes().to_vec(),
+            content_type,
+        })
     }
 }
 

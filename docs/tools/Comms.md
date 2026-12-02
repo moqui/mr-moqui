@@ -182,13 +182,22 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   so and keeps its messages, which go out once it is back. An edit, a delete or a reaction the network cannot carry is
   not offered. The terminal shows the same, with Send again. Room settings, Bridges lists where the room goes; a bridge
   administrator connects it to another network there (the bridge, the room or conversation there, which way messages
-  go), changes or ends it. See [Chat bridges](../interfaces/Chat-Bridges.md).
+  go), changes or ends it. A room connected to several networks relays between them: a message from one goes to the
+  others named with its sender and network (`Ana (XMPP): ...`). See [Chat bridges](../interfaces/Chat-Bridges.md).
 - <a id="groupme"></a>**GroupMe** (not yet tested with GroupMe). Settings, Chat, GroupMe connects your own GroupMe
   account with its access token (from dev.groupme.com): each of your groups, Topics ("Group › Topic") and direct
   conversations becomes a room you own, under Bridged. A heart is a like there and back, `@room` is `@all`, and pictures
   go both ways; other files and reactions are not sent. Only your own messages go out, from your account. Disconnect
   stops the syncing and forgets the token; the rooms keep their history. GroupMe has no end-to-end encryption, and the
   room says so. See [GroupMe](../interfaces/GroupMe.md).
+- <a id="mesh"></a>**Mesh** (not yet checked with a radio). When the server has a mesh radio, Settings, Chat, Mesh
+  links your own radio: Get a code (shown once), and send its 8 digits from the radio to the server's radio as a
+  direct message.
+  From then on what your radio sends posts as you: `follow ops` follows a room (it gets a number), `1 running late`
+  posts to room 1, a line alone to the room you used last, `to maria ...` writes to a person, `rooms`, `quiet 2h`,
+  `more` and `help`, and `!status` is a server command (where the server trusts its radio's link). The rooms you follow come to the radio as `1 Bob: ...`, never
+  your own messages, cut to the mesh's short messages (files as a note). The section lists your radios (Unlink, at
+  once) and the rooms on them (Stop). See [Chat Mesh](../interfaces/Chat-Mesh.md).
 - <a id="texts"></a>**Texts** (C4-SMS). A number of ours with messaging has one room for each outside number it texts
   with (the SMS icon, named their number): its texts, pictures, calls and voicemail are there, and everyone our number
   reaches is in it. Calls, Text a number opens it for a number you are granted; a reply goes from that number. A person

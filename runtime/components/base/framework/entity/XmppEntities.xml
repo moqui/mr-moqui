@@ -93,6 +93,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
 
+    <entity entity-name="XmppRemoteOccupant" package="moqui.xmpp" use="transactional" cache="never">
+        <description>A user of another server in a federated room (ChatRoom.federationEnabled, XEP-0045 over federation,
+            plans/JMP-Chat.md J2d): the full JID it joined from and its nickname. The room's messages go to each, from any
+            node; it goes when it leaves.</description>
+        <field name="chatRoomId" type="id" is-pk="true"/>
+        <field name="occupantJid" type="text-medium" is-pk="true"><description>The full JID, in lower case</description></field>
+        <field name="nick" type="text-medium"/>
+        <field name="joinedDate" type="date-time"/>
+    </entity>
+
     <entity entity-name="XmppRemoteDomain" package="moqui.xmpp" use="configuration" cache="never">
         <description>A remote XMPP domain an administrator blocked (federation): nothing from it reaches a user, and no
             conversation with it starts here. blockedDate empty: listed, not blocked.</description>
