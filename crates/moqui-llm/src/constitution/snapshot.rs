@@ -202,6 +202,57 @@ pub fn load(facade: &EntityFacade, hash: &str) -> Result<Option<Arc<Value>>, Err
     Ok(Some(document))
 }
 
+/// The domains a conversation started on `path` carries (plans/LLM-A2A-Assist2.md AS31): the agent's own, then those
+/// `AgentScreenDomain` names for a screen path the path is under (`/qapps` read as `/apps`), each once.
+#[must_use]
+pub fn conversation_domains(facade: &EntityFacade, agent_domains: &[String], path: Option<&str>) -> Vec<String> {
+    let mut out = agent_domains.to_vec();
+    let Some(path) = path.map(|path| path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/')) else {
+        return out;
+    };
+    let path = path.strip_prefix("/qapps").map_or_else(|| path.to_string(), |rest| format!("/apps{rest}"));
+    let rows = crate::run::quietly(|| {
+        facade
+            .find("moqui.agent.AgentScreenDomain")?
+            .use_cache(true)
+            .disable_authz()
+            .list()
+    });
+    let rows = match rows {
+        Ok(rows) => rows.values().to_vec(),
+        Err(error) => {
+            tracing::error!("the screen domains of the Constitution could not be read: {error}");
+            return out;
+        }
+    };
+    for row in rows {
+        let (Some(prefix), Some(domain)) = (crate::text_of(&row, "screenPath"), crate::text_of(&row, "domain")) else {
+            continue;
+        };
+        let prefix = prefix.trim_end_matches('/');
+        let under = path == prefix || path.starts_with(&format!("{prefix}/"));
+        if under && super::document::is_domain(&domain) && !out.contains(&domain) {
+            out.push(domain);
+        }
+    }
+    out
+}
+
+/// The domains a conversation keeps (`constitutionDomains`, set at its start), else `None` for one made before.
+#[must_use]
+pub fn kept_domains(facade: &EntityFacade, conversation_id: &str) -> Option<Vec<String>> {
+    let row = crate::run::quietly(|| {
+        facade
+            .find("moqui.agent.AgentConversation")?
+            .eq("conversationId", moqui_lib::object::Value::string(conversation_id))
+            .disable_authz()
+            .one()
+    })
+    .ok()
+    .flatten()?;
+    crate::text_of(&row, "constitutionDomains").map(|list| super::document::domains_of(&list))
+}
+
 /// The prompt section of a run's Constitution, from its snapshot, with the application notes of the agent's
 /// `domains`; `None` when it has none or it cannot be read.
 pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[String]) -> Option<String> {

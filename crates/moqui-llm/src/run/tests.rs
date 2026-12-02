@@ -2546,3 +2546,37 @@ fn a_steps_internal_error_text_is_not_stored_or_sent() {
         assert!(!payload.contains("NO_SUCH_USER_7QX"), "{payload}");
     }
 }
+
+#[test]
+fn a_conversation_started_on_a_mapped_screen_carries_its_domain_and_one_elsewhere_its_agents_only() {
+    let bed = bed("screen-domain");
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.agent.AgentScreenDomain",
+        &[("screenPath", "/apps/marble/Order"), ("domain", "sales")],
+    );
+    bed.facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"))
+        .update_all([("constitutionDomains".to_string(), Value::string("dev"))])
+        .unwrap();
+    let domains_of = |path: Option<&str>| {
+        fake::script(&bed.endpoint, vec![fake::Reply::text("Hi.")]);
+        let mut asked = request("Hello");
+        asked.screen_state = path.map(|path| serde_json::from_value(json!({"path": path})).unwrap());
+        let started = start_run(&bed.factory, &asked).unwrap();
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+        bed.facade
+            .find(CONVERSATION)
+            .unwrap()
+            .eq("conversationId", Value::string(&started.conversation_id))
+            .one()
+            .unwrap()
+            .and_then(|row| text_of(&row, "constitutionDomains"))
+    };
+    assert_eq!(domains_of(Some("/qapps/marble/Order/OrderDetail?orderId=1")).as_deref(), Some("dev,sales"));
+    assert_eq!(domains_of(Some("/apps/marble/OrderX")).as_deref(), Some("dev"), "a prefix is a whole path segment");
+    assert_eq!(domains_of(None).as_deref(), Some("dev"));
+}

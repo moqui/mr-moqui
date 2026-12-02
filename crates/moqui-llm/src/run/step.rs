@@ -1491,7 +1491,10 @@ impl Turn {
                     .constitution
                     .as_ref()
                     .and_then(|picked| {
-                        crate::constitution::snapshot::section(facade, picked, &self.agent.constitution_domains)
+                        // the conversation's domains, set at its start (its agent's and its screen's, AS31)
+                        let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
+                            .unwrap_or_else(|| self.agent.constitution_domains.clone());
+                        crate::constitution::snapshot::section(facade, picked, &domains)
                     })
                     .unwrap_or_default();
                 let instructions = self

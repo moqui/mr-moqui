@@ -879,6 +879,15 @@ fn begin_run(
             if let Some(parent) = &request.parent_run_id {
                 row.set("parentRunId", Value::string(parent));
             }
+            // the Constitution's notes it carries: its agent's domains and its screen's (AS31)
+            let domains = crate::constitution::snapshot::conversation_domains(
+                facade,
+                &agent.constitution_domains,
+                request.screen_state.as_ref().map(|state| state.path.as_str()),
+            );
+            if !domains.is_empty() {
+                row.set("constitutionDomains", Value::string(domains.join(",")));
+            }
             row.set("createdDate", stamp(now));
             if let Some(state) = &request.screen_state {
                 if let Ok(text) = serde_json::to_string(state) {

@@ -130,6 +130,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Conversations and runs ========== -->
 
+    <entity entity-name="AgentScreenDomain" package="moqui.agent" use="configuration" cache="true">
+        <description>A Constitution domain (its application notes, such as sales) that a conversation started on a screen
+            under screenPath (an /apps path prefix) carries beside its agent's own (plans/LLM-A2A-Assist2.md AS31); an
+            app's seed data names its screens.</description>
+        <field name="screenPath" type="text-medium" is-pk="true"/>
+        <field name="domain" type="id" is-pk="true"/>
+    </entity>
+
     <entity entity-name="AgentConversation" package="moqui.agent" use="transactional" cache="never">
         <description>A conversation of a user with an agent on one surface; it is an A2A context (conversationId is the
             contextId). A chat-room conversation names its room and thread root. One run at a time is active
@@ -181,6 +189,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="recordId" type="text-medium"/>
         <!-- a worker's conversation: the manager run that started it (AS30); the user's history leaves it out -->
         <field name="parentRunId" type="id"/>
+        <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
+        <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
         <field name="contextVersion" type="number-integer"/>
         <field name="memoryCreate" type="text-indicator"><description>The temporary memory gate of this conversation: Y

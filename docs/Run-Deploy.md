@@ -1815,6 +1815,10 @@ OpenSearch, and `podman/quadlet/` runs the single container as a systemd service
 
 ### Upgrading
 
+A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
+organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels
+([Constitution](ai/Constitution.md#which-document-applies)).
+
 1. Back up. For embedded Postgres, the backup job's latest archive, or a dump taken with the server stopped:
 
    ```sh
