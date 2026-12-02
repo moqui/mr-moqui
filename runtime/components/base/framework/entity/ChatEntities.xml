@@ -1426,7 +1426,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="filedDate" type="date-time"/>
         <field name="confirmedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
-        <index name="MESH_DIRECT_FILED" unique="true"><index-field name="chatRoomId"/><index-field name="senderKey"/>
+        <index name="MESH_DIRECT_FILED_ONCE" unique="true"><index-field name="chatRoomId"/><index-field name="senderKey"/>
             <index-field name="senderStamp"/><index-field name="textHash"/></index>
         <index name="MESH_DIRECT_FILED_REF"><index-field name="chatRoomId"/><index-field name="senderKey"/>
             <index-field name="reference"/></index>
