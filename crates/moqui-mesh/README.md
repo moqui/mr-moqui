@@ -10,7 +10,11 @@ app (through moqui-client) all link it.
   `Session` the exchange (one command in flight, pushes apart, time passed in), `Connection` a session on threads of
   its own with reconnect and backoff, `MeshCore` the `MeshNetwork` trait over it. `fixtures.rs` holds the hand-written
   frames the tests decode, each naming its source.
-- `src/network.rs`: the `MeshNetwork` trait, the same for MeshCore and the networks to come.
+- `src/network.rs`: the `MeshNetwork` trait, the same for MeshCore and the networks to come (CM13), with what every
+  network shares: `NetworkId`, a node's `NodeKey` and its `NodeAddress` with its network, a `ChannelRef` (a slot or a
+  named group), and `NetworkTraits`, how networks differ (text limits, the acknowledgement model and its window,
+  whether a channel's sender rides in its text, custody, positions, where airtime comes from, signed senders), which
+  the server's adapter and the apps read in place of a network's constants. `meshcore::TRAITS` are MeshCore's.
 - `src/airtime.rs`: a LoRa packet's time on air (Semtech's formula) and a MeshCore text packet's bytes, for the
   server's airtime budget ([Chat-Mesh, Airtime](../../docs/interfaces/Chat-Mesh.md#airtime)).
 - `src/link.rs`: serial (feature `serial`, the `serialport` crate, MPL-2.0) and TCP (feature `tcp`) links; both are

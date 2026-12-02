@@ -253,7 +253,8 @@ fn answers_name_their_command() {
 
 #[test]
 fn unknown_fields_are_passed_over() {
-    let line = r#"{"type":"message","from":"!1","text":"hi","pkc":true,"public_key":"ab","emoji":7,"via_mqtt":{"x":[1,2]}}"#;
+    let line =
+        r#"{"type":"message","from":"!1","text":"hi","pkc":true,"public_key":"ab","emoji":7,"via_mqtt":{"x":[1,2]}}"#;
     let FromHelper::Message(message) = FromHelper::decode(line).unwrap() else {
         panic!("not a message")
     };
@@ -614,4 +615,96 @@ fn the_splitter_bounds_lines_fed_in_any_pieces() {
         );
         assert_eq!(splitter.finish(), None);
     }
+}
+
+#[test]
+fn one_bad_contact_does_not_cost_its_line() {
+    let good = |n: u32| Contact {
+        address: format!("!{n:08x}"),
+        name: format!("Node {n}"),
+        ..Contact::default()
+    };
+    let bad = Contact {
+        position: Some(Position {
+            lat: 95.0,
+            lon: 0.0,
+            ..Position::default()
+        }),
+        ..good(9)
+    };
+    let lines = contacts_lines(2, vec![good(1), bad, good(3)]);
+    assert_eq!(lines.len(), 1);
+    let text = lines[0].encode().unwrap();
+    let FromHelper::Contacts(part) = FromHelper::decode(&text).unwrap() else {
+        panic!()
+    };
+    assert_eq!(part.contacts, vec![good(1), good(3)]);
+}
+
+#[test]
+fn the_collector_holds_the_total_to_the_cap() {
+    let contacts = |count: usize| {
+        (0..count)
+            .map(|n| Contact {
+                address: format!("!{n:08x}"),
+                ..Contact::default()
+            })
+            .collect::<Vec<_>>()
+    };
+    let part = |id, count, more| Contacts {
+        id,
+        contacts: contacts(count),
+        more,
+    };
+    let mut collector = ContactsCollector::new(4);
+    assert_eq!(collector.add(part(5, 1, false)), Collected::OtherId);
+    assert_eq!(collector.add(part(4, 600, true)), Collected::More);
+    let Collected::Done(all) = collector.add(part(4, MAX_CONTACTS - 600, false)) else {
+        panic!()
+    };
+    assert_eq!(all.len(), MAX_CONTACTS);
+    // nothing after the last part
+    assert_eq!(collector.add(part(4, 1, false)), Collected::Ended);
+    let mut collector = ContactsCollector::new(4);
+    assert_eq!(collector.add(part(4, 600, true)), Collected::More);
+    assert_eq!(collector.add(part(4, 600, true)), Collected::TooMany);
+    assert_eq!(
+        collector.add(part(4, 1, false)),
+        Collected::TooMany,
+        "given up for good"
+    );
+}
+
+#[test]
+fn keys_are_lowercase_and_open_values_bounded() {
+    let upper = format!(r#"{{"type":"node","address":"!1","public_key":"{}"}}"#, "AB".repeat(32));
+    assert!(matches!(FromHelper::decode(&upper), Err(ProtoError::Field { .. })));
+    let lower = format!(r#"{{"type":"node","address":"!1","public_key":"{}"}}"#, "ab".repeat(32));
+    assert!(FromHelper::decode(&lower).is_ok());
+    let long = "x".repeat(MAX_NAME + 1);
+    let outcome = format!(r#"{{"type":"delivery","id":1,"outcome":"{long}"}}"#);
+    assert!(matches!(FromHelper::decode(&outcome), Err(ProtoError::Field { .. })));
+    let code = format!(r#"{{"type":"error","code":"{long}"}}"#);
+    assert!(matches!(FromHelper::decode(&code), Err(ProtoError::Field { .. })));
+    assert!(matches!(
+        FromHelper::decode(r#"{"type":"delivery","id":1,"outcome":""}"#),
+        Err(ProtoError::Field { .. })
+    ));
+    assert!(matches!(
+        FromHelper::decode(r#"{"type":"hello","id":1,"protocol":1,"network":""}"#),
+        Err(ProtoError::Field { .. })
+    ));
+}
+
+#[test]
+fn an_unknown_type_is_kept_bounded() {
+    let long = "t".repeat(1000);
+    let line = FromHelper::decode(&format!(r#"{{"type":"{long}","x":1}}"#)).unwrap();
+    assert_eq!(line.type_name().len(), 64);
+    let request = Request::decode(&format!(r#"{{"type":"{long}","id":2}}"#)).unwrap();
+    assert_eq!(request.command.type_name().len(), 64);
+    let err = Request::decode(&format!(r#"{{"type":"{long}"}}"#)).unwrap_err();
+    assert!(matches!(err, ProtoError::Field { ref type_name, .. } if type_name.len() == 64));
+    assert_eq!(logged("ééé"), "ééé");
+    assert_eq!(logged(&"é".repeat(40)).len(), 64);
 }

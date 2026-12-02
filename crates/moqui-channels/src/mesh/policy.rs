@@ -258,11 +258,16 @@ fn is_direct_room(facade: &EntityFacade, room_id: &str) -> bool {
 
 /// Whether user `user_id` has a mesh address this radio reaches: one linked through it, or one that follows a room on
 /// it.
-fn reached_by(facade: &EntityFacade, bridge_id: &str, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+fn reached_by(facade: &EntityFacade, bridge: &BridgeInfo, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+    let bridge_id = bridge.chat_bridge_id.as_str();
+    // the addresses of the bridge's network
+    let network = super::drivers::by_bridge_type(&bridge.type_enum_id)
+        .unwrap_or(&super::drivers::meshcore::MESHCORE)
+        .network_enum();
     let addresses = facade
         .find("moqui.chat.ChatAddress")?
         .eq("userId", Value::string(user_id))
-        .eq("networkEnumId", Value::string("MnMeshCore"))
+        .eq("networkEnumId", Value::string(network))
         .condition(Condition::is_null("thruDate"))
         .disable_authz()
         .list()?;
@@ -289,7 +294,8 @@ fn reached_by(facade: &EntityFacade, bridge_id: &str, user_id: &str) -> Result<b
 
 /// Whether the message mentions someone this radio reaches: a user with a mesh address it reaches ([`reached_by`]), or
 /// an outside person of this bridge (a channel's sender, a radio added to a room). A failed read is no mention.
-fn mentions_reached(facade: &EntityFacade, bridge_id: &str, request: &DeliveryRequest) -> bool {
+fn mentions_reached(facade: &EntityFacade, bridge: &BridgeInfo, request: &DeliveryRequest) -> bool {
+    let bridge_id = bridge.chat_bridge_id.as_str();
     let read = || -> Result<bool, moqui_lib::error::Error> {
         let mentions = facade
             .find("moqui.chat.ChatEventMention")?
@@ -299,7 +305,7 @@ fn mentions_reached(facade: &EntityFacade, bridge_id: &str, request: &DeliveryRe
             .list()?;
         for mention in mentions.values() {
             if let Some(user_id) = text(mention, "userId") {
-                if reached_by(facade, bridge_id, &user_id)? {
+                if reached_by(facade, bridge, &user_id)? {
                     return Ok(true);
                 }
                 continue;
@@ -381,9 +387,7 @@ pub(crate) fn classify(bridge: &BridgeInfo, request: &DeliveryRequest, tag: Opti
     let priority = priority_of(kind, policy.as_ref().map_or(Priority::Rest, |policy| policy.floor));
     if let Some(policy) = &policy {
         let filter = policy.filter;
-        if !passes(filter, kind, || {
-            mentions_reached(&facade, &bridge.chat_bridge_id, &request)
-        }) {
+        if !passes(filter, kind, || mentions_reached(&facade, bridge, &request)) {
             let id = &request.chat_bridge_delivery_id;
             if policy.digest_minutes > 0 {
                 count_digest(&policy.chat_room_bridge_id, at);
@@ -665,7 +669,7 @@ fn digest_to_channel(radio: &Radio, row: &EntityValue, line: &str, at: i64) -> b
         return false;
     };
     let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-    match radio.send_channel(slot, line, sent_at) {
+    match radio.send_channel(&slot, line, sent_at) {
         Ok(()) => true,
         Err(error) => {
             tracing::info!("Mesh bridge {}: a digest did not go: {error}", radio.bridge_id);

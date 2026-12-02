@@ -63,8 +63,8 @@ pub fn negotiate(ours: (u32, u32), theirs: (u32, u32)) -> Option<u32> {
 
 // ---- Values shared by both directions ----
 
-/// A channel, by the radio's index for it (MeshCore's slot, Meshtastic's channel index) or by its name (an LXMF
-/// group). On the line a number or a string.
+/// A channel, by the radio's index for it (MeshCore's slot, Meshtastic's channel index) or by its name (a group a
+/// network names). On the line a number or a string.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelRef {
     Index(u32),
@@ -400,7 +400,7 @@ impl Request {
         let id = fields.get("id").and_then(Value::as_u64);
         let Some(id) = id else {
             return Err(ProtoError::Field {
-                type_name,
+                type_name: logged(&type_name),
                 id: None,
                 message: "no id".to_string(),
             });
@@ -420,7 +420,10 @@ impl Request {
                 let mut fields = fields;
                 fields.remove("type");
                 fields.remove("id");
-                Command::Unknown { type_name, fields }
+                Command::Unknown {
+                    type_name: logged(&type_name),
+                    fields,
+                }
             }
         };
         Ok(Request { id, command })
@@ -728,7 +731,10 @@ impl FromHelper {
             _ => {
                 let mut fields = fields;
                 fields.remove("type");
-                FromHelper::Unknown { type_name, fields }
+                FromHelper::Unknown {
+                    type_name: logged(&type_name),
+                    fields,
+                }
             }
         })
     }
@@ -744,14 +750,19 @@ impl FromHelper {
 }
 
 /// The answer to `list_contacts` as lines within [`MAX_LINE`], all but the last with `more`: always at least one,
-/// empty for no contacts. At most [`MAX_CONTACTS`] in all, the first as given; a contact too long for a line of its
-/// own is left out.
+/// empty for no contacts. At most [`MAX_CONTACTS`] in all, the first as given; a contact that breaks a check (a name
+/// too long, a position out of range) or too long for a line of its own is left out, so one bad node does not cost the
+/// line it would be in.
 pub fn contacts_lines(id: u64, contacts: Vec<Contact>) -> Vec<FromHelper> {
     let mut lines = Vec::new();
     let mut part: Vec<Contact> = Vec::new();
     // The envelope with room to spare: {"type":"contacts","id":...,"contacts":[],"more":false}.
     let mut size = 96;
-    for contact in contacts.into_iter().take(MAX_CONTACTS) {
+    for contact in contacts
+        .into_iter()
+        .filter(|contact| contact.check().is_ok())
+        .take(MAX_CONTACTS)
+    {
         let len = serde_json::to_string(&contact).map_or(usize::MAX, |text| text.len() + 1);
         if len > MAX_LINE - 96 {
             continue;
@@ -773,6 +784,65 @@ pub fn contacts_lines(id: u64, contacts: Vec<Contact>) -> Vec<FromHelper> {
         more: false,
     }));
     lines
+}
+
+/// What [`ContactsCollector::add`] made of a `contacts` line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Collected {
+    /// More parts are to come.
+    More,
+    /// The last part came: every contact of the answer.
+    Done(Vec<Contact>),
+    /// Past [`MAX_CONTACTS`] in all: the answer is given up.
+    TooMany,
+    /// A part of another command's answer, not taken.
+    OtherId,
+    /// A part after the answer's last, not taken.
+    Ended,
+}
+
+/// The parts of one `list_contacts` answer gathered on mr-moqui's side, with [`MAX_CONTACTS`] the most in all.
+/// Parts with no contacts and `more` set could come without end: the caller's timeout for the command bounds them.
+#[derive(Clone, Debug)]
+pub struct ContactsCollector {
+    id: u64,
+    contacts: Vec<Contact>,
+    over: bool,
+    done: bool,
+}
+
+impl ContactsCollector {
+    /// For the answer to the `list_contacts` of id `id`.
+    pub fn new(id: u64) -> ContactsCollector {
+        ContactsCollector {
+            id,
+            contacts: Vec::new(),
+            over: false,
+            done: false,
+        }
+    }
+
+    /// Takes a part. Once past the most in all every later part answers [`Collected::TooMany`].
+    pub fn add(&mut self, part: Contacts) -> Collected {
+        if part.id != self.id {
+            return Collected::OtherId;
+        }
+        if self.done {
+            return Collected::Ended;
+        }
+        if self.over || self.contacts.len().saturating_add(part.contacts.len()) > MAX_CONTACTS {
+            self.over = true;
+            self.contacts.clear();
+            return Collected::TooMany;
+        }
+        self.contacts.extend(part.contacts);
+        if part.more {
+            Collected::More
+        } else {
+            self.done = true;
+            Collected::Done(std::mem::take(&mut self.contacts))
+        }
+    }
 }
 
 // ---- Lines ----
@@ -868,7 +938,7 @@ pub fn read_line<R: BufRead>(reader: &mut R) -> io::Result<ReadLine> {
             break;
         }
     }
-    if buf.last() == Some(&b'\r') {
+    if len <= MAX_LINE + 1 && buf.last() == Some(&b'\r') {
         buf.pop();
         len -= 1;
     }
@@ -1009,8 +1079,8 @@ fn serde_message(err: &serde_json::Error) -> String {
     }
 }
 
-/// At most [`LOGGED_TYPE`] bytes of a `type`, for an error or a log.
-fn logged(type_name: &str) -> String {
+/// At most [`LOGGED_TYPE`] bytes of a `type` (cut on a character), as an error, a log or an `Unknown` line keeps it.
+pub fn logged(type_name: &str) -> String {
     let mut end = type_name.len().min(LOGGED_TYPE);
     while !type_name.is_char_boundary(end) {
         end -= 1;
@@ -1082,9 +1152,11 @@ fn public_key(key: Option<&String>) -> Result<(), &'static str> {
             if key.is_empty()
                 || key.len() > MAX_PUBLIC_KEY_HEX
                 || !key.len().is_multiple_of(2)
-                || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
         {
-            Err("a public key is not hex of at most 64 bytes")
+            Err("a public key is not lowercase hex of at most 64 bytes")
         }
         _ => Ok(()),
     }
@@ -1170,6 +1242,9 @@ impl Check for SetName {
 
 impl Check for HelperHello {
     fn check(&self) -> Result<(), &'static str> {
+        if self.network.is_empty() {
+            return Err("a hello names no network");
+        }
         names(&[Some(&self.helper), Some(&self.helper_version), Some(&self.network)])?;
         self.identity.as_ref().map_or(Ok(()), Check::check)
     }
@@ -1228,8 +1303,18 @@ impl Check for Message {
     }
 }
 
+/// A value of an open set this side does not know: no longer than a name.
+fn open_value(value: &str) -> Result<(), &'static str> {
+    if value.is_empty() || value.len() > MAX_NAME {
+        Err("a code or outcome is empty or too long")
+    } else {
+        Ok(())
+    }
+}
+
 impl Check for Delivery {
     fn check(&self) -> Result<(), &'static str> {
+        open_value(self.outcome.as_str())?;
         self.reason.as_deref().map_or(Ok(()), text)
     }
 }
@@ -1268,6 +1353,7 @@ impl Check for LinkState {
 
 impl Check for ErrorReport {
     fn check(&self) -> Result<(), &'static str> {
+        open_value(self.code.as_str())?;
         text(&self.message)
     }
 }

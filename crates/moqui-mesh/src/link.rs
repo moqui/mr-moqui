@@ -42,6 +42,17 @@ pub trait Connector: Send + 'static {
     fn describe(&self) -> String;
 }
 
+/// A connector chosen at run time (a driver's, of a link the caller picked).
+impl Connector for Box<dyn Connector> {
+    fn connect(&mut self) -> io::Result<Link> {
+        (**self).connect()
+    }
+
+    fn describe(&self) -> String {
+        (**self).describe()
+    }
+}
+
 #[cfg(feature = "tcp")]
 pub use tcp::TcpConnector;
 

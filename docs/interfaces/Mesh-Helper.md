@@ -44,7 +44,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   101 (Meshtastic's mark for outside power), a voltage 0 to 100; an address 1 to 128 bytes, a name (long name, role,
   firmware, region, preset, a channel's name) at most 40 bytes (`MAX_NAME`; Meshtastic's long name is 39), a short
   name at most 4 characters (`MAX_SHORT_NAME`, as Meshtastic's), a text or a reason at most 1,024 bytes (`MAX_TEXT`),
-  a public key hex of at most 64 bytes, at most 1,024 contacts in a line (`MAX_CONTACTS`) and 64 channels
+  a public key lowercase hex of at most 64 bytes, an error's `code` or a delivery's `outcome` 1 to 40 bytes,
+  a hello's `network` not empty, at most 1,024 contacts in a line (`MAX_CONTACTS`) and 64 channels
   (`MAX_CHANNELS`); a `pkc` message carries its `public_key` and no `channel`.
 - **A `type` a reader does not know decodes as `Unknown`**, kept whole, never an error that ends the link: mr-moqui
   logs it and goes on; a helper answers an unknown command with an `error` of code `unsupported`. A value of an open
@@ -115,7 +116,7 @@ The helper to mr-moqui:
 ## Values
 
 - **An address** is the network's text form of a node (Meshtastic: `!a1b2c3d4`, the node number in hex).
-- **A public key** is lowercase hex, at most 64 bytes.
+- **A public key** is lowercase hex, at most 64 bytes; uppercase is refused, not folded.
 - **A channel** is a number (the radio's index for it) or a string (a named group).
 - **Times** are Unix seconds; positions are degrees on WGS 84, altitude in metres, with an optional `precision_m`
   where the radio blurs it.
@@ -134,10 +135,11 @@ The helper to mr-moqui:
   of the wrong kind or breaking a check) is logged by its reader and dropped; the link goes on. When it was a command
   with a readable `id`, the helper answers `bad_request` to that id.
 - **A log never holds a line's content.** A bad line is logged by what was wrong with it, never whole: the errors
-  name a missing field or the rule broken, not the value, and show at most 64 bytes of an unknown `type`. A message's
+  name a missing field or the rule broken, not the value, and show at most 64 bytes of an unknown `type` (`logged`, cut so in an `Unknown` line too). A message's
   text is not logged at all.
-- **mr-moqui reads at most 1,024 contacts** in all the `contacts` lines answering one `list_contacts` (the
-  helper's `contacts_lines` sends no more), and gives up on the answer past them.
+- **mr-moqui reads at most 1,024 contacts** in all the `contacts` lines answering one `list_contacts`
+  (`ContactsCollector`; the helper's `contacts_lines` sends no more), and gives up on the answer past them. The
+  helper leaves out a contact that breaks a check, so one bad node never costs the line it would be in.
 - **The helper ending** (its standard output closed, or the process gone) is the radio's link lost: mr-moqui marks
   the radio not connected and starts the helper again with backoff, as it reconnects a radio of its own.
 - **A command with no answer** in its time is a timeout for mr-moqui, which goes on; a late answer to it is dropped.
@@ -145,8 +147,8 @@ The helper to mr-moqui:
 ## Code and tests
 
 - `crates/moqui-mesh/src/helper/proto.rs`: the types, `Request` and `FromHelper` with their `encode` and `decode`,
-  `read_line`, `LineSplitter` and `write_line`, `negotiate` and `HelperHello::agreed`, `contacts_lines`, and the
-  checks of each line. The dispatch on `type` is written out rather than left
+  `read_line`, `LineSplitter` and `write_line`, `negotiate` and `HelperHello::agreed`, `contacts_lines` and
+  `ContactsCollector`, and the checks of each line. The dispatch on `type` is written out rather than left
   to serde's tagged enums, which do not read numbers back under serde_json's `arbitrary_precision`.
 - `crates/moqui-mesh/src/helper/proto_tests.rs`: every command and line round-tripped, unknown fields and types, bad
   lines, the line limit and the bounded reader and splitter, version agreement, a long contact list split and capped,
