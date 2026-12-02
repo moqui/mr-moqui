@@ -132,7 +132,13 @@
         // the mobile app's native call (plans/archive/Comms-Messaging.md §8.3 items 4, 5): its audio route through Telecom
         // ({route, routes}: earpiece, speaker, wired, bluetooth), and the app in picture-in-picture
         hostAudio: null,
-        hostPip: false
+        hostPip: false,
+        // the Assist presenter of the current call (plans/Assist-Presenter.md §2.10): its last notice ({presenterSessionId,
+        // state, agentName, account, externalWeb, guestsView, size, pauseReason, directors, queue, acts}) or null; the
+        // internal screen its browser shows, for Open in my view ({path, params}); the Add Assist presenter dialog
+        presenter: null,
+        presenterPage: null,
+        presenterDialog: false
     });
     const landscapeQuery = root.matchMedia ? root.matchMedia("(orientation: landscape) and (max-height: 32rem)") : null;
     if (landscapeQuery) {
@@ -1091,7 +1097,10 @@
             }
             // the call on hold joined again (its lobby's Join): it is held no more
             if (state.held && state.held.callSessionId === callSessionId) state.held = null;
-            const video = options.video !== false && !state.settings.cameraOff;
+            // the presenter's call tab (plans/Assist-Presenter.md §2.4): no camera or microphone, only its capture
+            const publishOnly = !!options.publishOnly;
+            if (publishOnly) call.presenterTab = true;
+            const video = !publishOnly && options.video !== false && !state.settings.cameraOff;
             state.current = callSessionId;
             state.legId = legId;
             if (state.calls[callSessionId]) call.stageFrame(state.calls[callSessionId]);
@@ -1104,17 +1113,17 @@
             state.error = "";
             state.audioOnly = !video;
             state.startedAt = state.startedAt || Date.now();
-            const keep = options.stream || state.localStream;
+            const keep = publishOnly ? null : options.stream || state.localStream;
             return call.prepareKeys(callSessionId, legId).then(() => {
-                const media = keep ? Promise.resolve(keep) : call.getMedia(video);
+                const media = keep ? Promise.resolve(keep) : publishOnly ? Promise.resolve(null) : call.getMedia(video);
                 return media.then((stream) => {
                     if (state.current !== callSessionId) return;
-                    if (!stream) state.error = t("No microphone or camera: you can hear and see the others, they cannot hear or see you.");
+                    if (!stream && !publishOnly) state.error = t("No microphone or camera: you can hear and see the others, they cannot hear or see you.");
                     state.localStream = stream;
                     if (stream && (state.settings.joinMuted || state.muted)) stream.getAudioTracks().forEach((track) => (track.enabled = false));
                     state.muted = !!(stream && stream.getAudioTracks().some((track) => !track.enabled));
                     return call.connect(stream).then((done) => {
-                        if (state.current === callSessionId) {
+                        if (state.current === callSessionId && !publishOnly) {
                             // the mobile app's native call, with its name for a car or a watch; then its kind (the default
                             // audio route), after it, and its audio routes
                             call.tellJoined(callSessionId, call.hasVideo() && !state.cameraOff ? "video" : "voice");
@@ -1209,11 +1218,15 @@
             call.chain = Promise.resolve();
             call.sentLayers = {};
             ++call.captureEpoch;
-            if (call.screenStream) call.screenStream.getTracks().forEach(track => track.stop());
-            call.screenStream = call.captureController = null;
-            state.capture = null;
+            // the presenter's call tab keeps its capture of the content tab through a rejoin: it is its only media
+            const presenting = call.presenterTab && call.screenStream;
+            if (!presenting) {
+                if (call.screenStream) call.screenStream.getTracks().forEach(track => track.stop());
+                call.screenStream = call.captureController = null;
+                state.capture = null;
+                state.sharing = false;
+            }
             call.screenTx = call.screenAudioTx = null;
-            state.sharing = false;
             call.pendingOffer = true;
             call.endDirect();
             state.path = "relay";
@@ -1223,6 +1236,11 @@
             const videoTx = camera ? pc.addTransceiver(camera, { direction: "sendonly", streams: [stream], sendEncodings: LAYERS }) : null;
             // the camera's transceiver: video turned on later (addVideo) uses it again
             call.cameraTx = videoTx;
+            if (presenting) {
+                const screen = call.screenStream.getVideoTracks()[0], screenAudio = call.screenStream.getAudioTracks()[0];
+                if (screen) call.screenTx = pc.addTransceiver(screen, { direction: "sendonly", streams: [call.screenStream] });
+                if (screenAudio) call.screenAudioTx = pc.addTransceiver(screenAudio, { direction: "sendonly", streams: [call.screenStream] });
+            }
             call.audioCodecs(audioTx, id);
             // W8: what an encrypted call's page sends goes through its SFrame worker
             if (call.keysOn(id)) {
@@ -1242,7 +1260,9 @@
             pc.onconnectionstatechange = () => call.onConnectionState(pc);
             call.watch(pc);
             return pc.createOffer().then((offer) => pc.setLocalDescription(offer)).then(() => {
-                call.publish = [audioTx, videoTx].filter((tx) => tx && tx.mid).map((tx) => ({ mid: tx.mid, source: tx === videoTx ? "camera" : "microphone" }));
+                call.publish = [audioTx, videoTx].filter((tx) => tx && tx.mid).map((tx) => ({ mid: tx.mid, source: tx === videoTx ? "camera" : "microphone" }))
+                    .concat([[call.screenTx, "screen"], [call.screenAudioTx, "screenAudio"]].filter(([tx]) => presenting && tx && tx.mid)
+                        .map(([tx, source]) => ({ mid: tx.mid, source })));
                 if (pc !== call.pc) return;
                 // the join's id: its "joined" (which carries it) is applied to this pc only, not to a later one's
                 call.joinId = call.nextId++;
@@ -1375,6 +1395,9 @@
                 case "agent":
                     call.agentFrame(frame);
                     break;
+                case "presenter":
+                    call.presenterFrame(frame);
+                    break;
                 case "caption":
                 case "captions":
                     call.onCaption(frame);
@@ -1467,7 +1490,7 @@
             const legs = Object.keys(state.remotes);
             // the direct path has no layers to choose: the other page sends one
             if (!state.current || !legs.length || call.direct) return;
-            const sharing = (state.stage.kind === "screen" || (state.stage.kind==="follow" && call.guest)) && state.stage.callLegId;
+            const sharing = (call.shareKind(state.stage.kind) || (state.stage.kind==="follow" && call.guest)) && state.stage.callLegId;
             const main = sharing || state.speaker || legs[0];
             const layers = {};
             for (const leg of legs) {
@@ -1495,6 +1518,67 @@
         // ---- screen share: a track of its own, offered by the page; the SFU answers ----
         // The engine grants a leg the stage before it can publish. The browser's picker is
         // opened by a second user gesture after the grant, including an asynchronous host approval.
+        // ---- the Assist presenter (plans/Assist-Presenter.md §2.4, §2.6, §2.10) ----
+        // A share's kinds: a person's screen, and the presenter's browser.
+        shareKind(kind) { return kind === "screen" || kind === "browser"; },
+        presenterFrame(frame) {
+            state.presenter = frame.state === "ended" ? null : Object.assign({}, frame);
+            if (!state.presenter) state.presenterPage = null;
+        },
+        isBrowserLeg(legId) {
+            const view = state.calls[state.current];
+            return !!legId && !!view && (view.participants || []).some((p) => (p.legs || []).some((leg) => leg.callLegId === legId && leg.type === "browser"));
+        },
+        // a presenter service of the current call's presenter (the transitions of BasicComms Calls.xml)
+        presenterRequest(name, params) {
+            return call.request(name, Object.assign({ callSessionId: state.current,
+                presenterSessionId: state.presenter ? state.presenter.presenterSessionId : null }, params || {}));
+        },
+        // Open in my view: the screen the presenter's browser shows, in this member's own shell under their own account
+        openPresenterPage() {
+            const target = state.presenterPage;
+            if (!target || !call.vm || call.guest) return;
+            const query = new URLSearchParams(target.params || {}).toString();
+            if (call.wide()) state.panel = state.current;
+            call.vm.setUrl(target.path + (query ? "?" + query : ""));
+        },
+        // The call tab's capture of the content tab: the worker's Chromium picks the tab by its title, with no picker
+        // (--auto-select-tab-capture-source-by-title), and the capture is this leg's screen from its first packet; the
+        // server puts it on the stage (kind browser) once this resolves.
+        async presenterCapture(callSessionId, legId, withAudio) {
+            const media = root.navigator && root.navigator.mediaDevices;
+            if (!media || !media.getDisplayMedia) throw new Error("no getDisplayMedia");
+            const stream = await media.getDisplayMedia({ video: { frameRate: 30, width: { max: 3840 }, height: { max: 3840 } },
+                audio: !!withAudio, preferCurrentTab: false, selfBrowserSurface: "exclude" });
+            const video = stream.getVideoTracks()[0];
+            if (!video) throw new Error("the capture has no video");
+            video.contentHint = "detail";
+            // the content tab closed or crashed: nothing more to send; the page says so to the worker
+            video.onended = () => {
+                state.sharing = false;
+                if (root.presenterCall) Object.assign(root.presenterCall, { state: "failed", error: "the capture ended" });
+            };
+            call.presenterTab = true;
+            call.screenStream = stream;
+            state.capture = { surface: "tab", crop: "", audio: !!stream.getAudioTracks().length, ownTab: false };
+            state.sharing = true;
+            await call.join(callSessionId, legId, { publishOnly: true });
+            const settings = (video.getSettings && video.getSettings()) || {};
+            return { width: settings.width || null, height: settings.height || null };
+        },
+        // what the presenter's call tab reports to its worker
+        presenterStatus() {
+            return { phase: state.phase, sharing: state.sharing, error: state.error, current: state.current, legId: state.legId,
+                onStage: state.stage.kind === "browser" && !!state.legId && state.stage.callLegId === state.legId };
+        },
+        // the content tab's internal screen, as a presenting page's follow navigate: to member pages only
+        presenterFollow(path, params) {
+            if (call.guest || !state.current || state.stage.kind !== "browser" || state.stage.callLegId !== state.legId) return false;
+            const target = call.followPath(String(path || "") + "?" + new URLSearchParams(params || {}));
+            if (!target) return false;
+            call.send({ rtc: "follow", action: "navigate", callSessionId: state.current, callLegId: state.legId, path: target.path, params: target.params });
+            return true;
+        },
         stageCommand(action, options) {
             if (!call.pc || !state.current) return;
             call.send(Object.assign({rtc:"stage", action, kind:"screen", id:call.nextId++,
@@ -1643,6 +1727,13 @@
             return root.document.querySelectorAll(".q-dialog").length>followShown;
         },
         async followFrame(frame) {
+            if(state.stage.kind==="browser"){
+                // the presenter's browser on an internal screen: offered as Open in my view, never followed
+                if(call.guest || frame.action!=="navigate" || frame.from!==state.stage.callLegId || frame.from===state.legId)return;
+                const target=call.followPath(String(frame.path || "")+"?"+new URLSearchParams(frame.params || {}));
+                state.presenterPage=target && target.path===frame.path ? target : null;
+                return;
+            }
             if(call.guest || (frame.followEpoch && frame.followEpoch!==state.stage.followEpoch) || frame.action!=="navigate" || state.stage.kind!=="follow" || frame.from!==state.stage.callLegId ||
                 frame.from===state.legId || !state.following || !call.vm)return;
             const target=call.followPath(frame.path);
@@ -1691,7 +1782,7 @@
             state.inkStrokes=[];moqui.ink?.embedded(null,[]);
         },
         drawInk(action, fields) {
-            if (state.current && state.stage.kind==="screen") call.send({rtc:"ink",action,...fields,id:call.nextId++,
+            if (state.current && call.shareKind(state.stage.kind)) call.send({rtc:"ink",action,...fields,id:call.nextId++,
                 callSessionId:state.current,callLegId:state.legId});
         },
         syncEmbeddedInk() {
@@ -1702,7 +1793,7 @@
             if(call.overlayShown)root.moquiDesktop?.captureInk?.(state.inkStrokes.map(({id,kind,tool,color,width,points})=>({id,kind,tool,color,width,points})));
         },
         inkFrame(frame) {
-            if (state.stage.kind!=="screen" || frame.inkEpoch!==state.stage.inkEpoch) return;
+            if (!call.shareKind(state.stage.kind) || frame.inkEpoch!==state.stage.inkEpoch) return;
             if (frame.action==="snapshot") {
                 if (state.stage.callLegId===state.legId && !call.guest && !call.snapshotPending) {
                     const video=root.document.querySelector(".m-present-preview video");
@@ -1739,7 +1830,7 @@
             call.snapshotPending=true;
             try {
                 const {frame,scene}=await moqui.ink.snapshot(video,state.inkStrokes.slice(),state.stage.inkEmbedded);
-                if(session!==state.current || leg!==state.stage.callLegId || state.stage.kind!=="screen")return;
+                if(session!==state.current || leg!==state.stage.callLegId || !call.shareKind(state.stage.kind))return;
                 const form=new FormData();
                 form.append("callSessionId",session);form.append("pageName",t("Presentation snapshot"));
                 form.append("frameFile",frame,"capture.png");form.append("scene",JSON.stringify(scene));
@@ -1765,6 +1856,7 @@
                 moqui.notifyMessages?.([{type:"info",message:t("{name} took over the stage").replace("{name}",call.nameOf(frame.stage.callLegId))}]);
             if(old.kind!==frame.stage.kind || old.callLegId!==frame.stage.callLegId || old.followEpoch!==frame.stage.followEpoch){
                 call.followStart(frame.stage);
+                if(frame.stage.kind!=="browser")state.presenterPage=null;
                 if(!call.native && (old.kind==="follow" || frame.stage.kind==="follow")){
                     // A picker opened on the earlier stage cannot become guest video after its consent returns.
                     if(state.picking)++call.captureEpoch;
@@ -1773,11 +1865,14 @@
             }
             state.shareMode = frame.shareModeEnumId || state.shareMode;
             if (state.stage.callLegId === state.legId && state.sharing && call.screenStream) {
-                const onStage = ["screen","follow"].includes(state.stage.kind);
+                const onStage = ["screen","follow","browser"].includes(state.stage.kind);
                 call.screenStream.getTracks().forEach(track=>{ track.enabled=onStage; });
             }
             if (call.native) call.nativeStageFrame();
-            else if (state.stage.callLegId !== state.legId || !["screen","board","follow"].includes(state.stage.kind)) {
+            // the presenter's call tab keeps its capture of the content tab off the stage: a host's Stop pauses the agent,
+            // and the stage comes back to the same capture
+            else if (call.presenterTab) state.presenterPage = null;
+            else if (state.stage.callLegId !== state.legId || !["screen","board","follow","browser"].includes(state.stage.kind)) {
                 call.captureEpoch++;
                 if (state.sharing || call.screenStream) call.stopShare(false);
             }
@@ -2523,7 +2618,7 @@
         // keys (moqui.callKeys), each track decrypted with the keys of the other leg.
         useDirect(callSessionId) {
             const view = state.calls[callSessionId];
-            return !!(view && view.direct && !call.guest && root.RTCPeerConnection && !(call.relayOnly || {})[callSessionId]);
+            return !!(view && view.direct && !call.guest && !call.presenterTab && root.RTCPeerConnection && !(call.relayOnly || {})[callSessionId]);
         },
         otherLeg(view) {
             const legs = ((view && view.participants) || []).filter((p) => p.userId !== call.me).flatMap((p) => p.legs || []);
@@ -2777,7 +2872,18 @@
             native() { return call.nativeShareSupported(); },
             sealable() { return call.nativeSealSupported(); },
             host() { return !!this.view?.participants?.some(p => p.userId && p.userId === call.me && p.role === "host"); },
-            sharing() { return this.call.stage.kind === "screen"; },
+            sharing() { return call.shareKind(this.call.stage.kind); },
+            // the Assist presenter's browser on the stage (plans/Assist-Presenter.md §2.4, §2.10)
+            browserStage() { return this.call.stage.kind === "browser"; },
+            presenterNotice() { return this.browserStage ? this.call.presenter : null; },
+            presenterBanner() {
+                const n = this.presenterNotice;
+                if (!n) return t("Assist presenter");
+                return [t("Assist presenter"), n.account ? t("signed in as {account}").replace("{account}", n.account) : "",
+                    n.externalWeb ? t("external sites on") : t("internal only")].filter((part) => part).join(" · ");
+            },
+            presenterPaused() { return !!this.presenterNotice && this.presenterNotice.state === "paused"; },
+            guestHidden() { return this.guest && this.browserStage && !this.stream && !(this.presenterNotice && this.presenterNotice.guestsView); },
             inkAllowed() {return this.mine || this.call.stage.inkMode==="everyone" || (this.call.stage.inkMode==="hosts" && this.host);},
             boardId() { return this.call.stage.kind === "board" ? this.call.stage.wikiPageId : null; },
             guest() { return call.guest; },
@@ -2787,7 +2893,10 @@
             supported() { return !!root.navigator?.mediaDevices?.getDisplayMedia || call.nativeShareSupported(); },
             tabControls() { return this.mine && this.call.capture?.surface === "tab" && !!call.captureController?.forwardWheel; },
             modes() { return [{value:"CsmAnyone",label:t("Anyone")},{value:"CsmHosts",label:t("Hosts only")},{value:"CsmAsk",label:t("Ask a host")}]; },
-            presenter() { return this.mine ? t("You are presenting") : t("{name} is presenting").replace("{name}",call.nameOf(this.owner)); },
+            presenter() {
+                if (this.browserStage) return t("{name} is presenting a browser").replace("{name}", (this.call.presenter && this.call.presenter.agentName) || call.nameOf(this.owner));
+                return this.mine ? t("You are presenting") : t("{name} is presenting").replace("{name}",call.nameOf(this.owner));
+            },
             boardPresenter() { return this.mine ? t("You are presenting a board") : t("{name} is presenting a board").replace("{name}",call.nameOf(this.owner)); },
             landscape() { return this.call.phoneLandscape && !this.mine; }
         },
@@ -2796,6 +2905,7 @@
             t, name:call.nameOf, command:call.stageCommand, ask:call.requestPresentation, capture:call.shareScreen, stop:call.stopShare,
             shareNative:call.shareNative,
             setFollowing:call.setFollowing,
+            openPresenterPage:call.openPresenterPage,
             drawInk:call.drawInk,
             async snapshot(){try{await call.snapshotBoard(this.$refs.viewport?.querySelector("video"));}catch(e){this.notice=String(e.message || e);}},
             async boardPicker() {
@@ -2886,7 +2996,9 @@
         template:`<section class="m-call-presentation q-mb-xs">
             <div class="row items-center q-gutter-xs">
                 <span v-if="sharing && (!mine || call.sharing)" role="status" class="text-subtitle2">{{presenter}}</span>
-                <q-btn v-if="sharing && (host || mine)" flat dense color="negative" :label="mine && !call.sharing ? t('Cancel') : t('Stop sharing')" @click="mine ? stop() : command('stop',{previousLegId:owner})"/>
+                <q-btn v-if="sharing && !browserStage && (host || mine)" flat dense color="negative" :label="mine && !call.sharing ? t('Cancel') : t('Stop sharing')" @click="mine ? stop() : command('stop',{previousLegId:owner})"/>
+                <q-btn v-if="browserStage && host" flat dense color="negative" :label="t('Stop presentation')" @click="command('stop',{previousLegId:owner})"/>
+                <q-btn v-if="browserStage && call.presenterPage && !guest" flat dense icon="sym_o_open_in_new" :label="t('Open in my view')" @click="openPresenterPage"/>
                 <q-btn v-if="eligible && !(mine && followStage)" flat dense icon="sym_o_present_to_all" :disable="!host && call.shareMode==='CsmHosts'" :label="t('Present this screen')" @click="ask('follow')"/>
                 <q-btn v-if="!guest" flat dense icon="sym_o_draw" :disable="!host && call.shareMode==='CsmHosts'" :label="t('Whiteboard')" @click="boardPicker"/>
                 <q-btn v-if="supported && (!mine || (boardId && !call.sharing)) && !asking" flat dense icon="sym_o_present_to_all" :disable="(!host && call.shareMode === 'CsmHosts') || (native && !!view?.e2ee && !sealable) || call.picking" :title="native && view?.e2ee && !sealable ? t('Sharing the phone screen in an end-to-end encrypted call needs a newer app') : undefined" :label="t('Share the screen')" @click="native ? shareNative() : ask()"/>
@@ -2943,6 +3055,10 @@
                 <q-btn unelevated color="primary" :disable="call.picking" :label="t('This tab')" @click="capture('tab',motion)"/>
                 <q-btn outline :disable="call.picking" :label="t('A window or screen')" @click="capture('window',motion)"/>
             </div>
+            <div v-if="browserStage" role="status" class="m-call-presenter-banner row items-center q-gutter-xs text-caption">
+                <q-icon name="sym_o_smart_toy"/><span>{{presenterBanner}}</span>
+                <q-chip v-if="presenterPaused" dense square color="warning" text-color="black">{{t('Paused')}}</q-chip></div>
+            <p v-if="guestHidden" class="text-caption">{{t('The host has not shared the presenter with guests')}}</p>
             <div v-if="sharing && stream" class="row items-center q-gutter-xs m-stage-ink-tools">
                 <q-btn-dropdown v-if="mine || host" dense flat :label="t('Annotation permissions')"><q-list dense>
                     <q-item v-for="mode in ['off','hosts','everyone']" :key="mode" clickable v-close-popup :active="(call.stage.inkMode || 'off')===mode" @click="command('inkMode',{mode})">
@@ -2977,6 +3093,164 @@
             </div>
             <div v-if="notice" role="status" class="text-caption">{{notice}}</div>
         </section>`
+    };
+
+    // The Assist presenter of a call (plans/Assist-Presenter.md §2.1, §2.6, §2.11): a host's dialog that starts one, and the
+    // panel of a live one for the call's hosts and its directors (its queue, asks, directors, acts, Pause, Resume, Stop
+    // presentation and End), and Ask the presenter for the rest of the signed-in members. The services are
+    // org.moqui.agent.PresenterServices through the transitions of BasicComms Calls.xml.
+    const PRESENTER_SIZES = ["390", "390-tall", "1024", "1024-tall", "1440", "1440-tall", "1920", "1920-tall", "2560", "3840"];
+    const PRESENTER_REFUSALS = {
+        presenterOff: "The Assist presenter is turned off on this server",
+        notFound: "That presenter profile is not one you may use here",
+        encrypted: "The presenter cannot join an end-to-end encrypted call",
+        noRoom: "This call has no chat room for the presenter's requests",
+        profile: "That presenter profile cannot be used: its account may do more than view",
+        notYet: "External sites are not available to the presenter yet",
+        busy: "No browser worker can take a presenter now",
+        exists: "This call already has a presenter",
+        failed: "The presenter's browser did not start"
+    };
+    components["m-call-presenter"] = {
+        name: "mCallPresenter",
+        props: { view: Object },
+        data() {
+            return { call: state, profiles: [], agentId: null, size: "1440", guestsView: false, agentMayResize: false,
+                busy: false, refusal: "", requestText: "", askText: "", directorId: null };
+        },
+        computed: {
+            p() { return this.call.presenter; },
+            me() { return moqui.call.me; },
+            host() { return !!this.view && (this.view.participants || []).some((x) => x.userId && x.userId === this.me && x.role === "host"); },
+            director() { return !!this.p && (this.p.directors || []).includes(this.me); },
+            // the panel: the call's hosts and the users a host named (§2.6)
+            panel() { return !!this.p && (this.host || this.director); },
+            // Ask the presenter: a signed-in member who does not direct it; guests and phones never direct or ask
+            canAsk() { return !!this.p && !this.panel && !moqui.call.guest && this.p.state !== "ended"; },
+            paused() { return !!this.p && this.p.state === "paused"; },
+            queue() { return ((this.p && this.p.queue) || []).filter((r) => ["queued", "running"].includes(r.status)); },
+            asks() { return ((this.p && this.p.queue) || []).filter((r) => r.status === "asked"); },
+            acts() { return ((this.p && this.p.acts) || []).slice(-20); },
+            directors() { return (this.p && this.p.directors) || []; },
+            // the signed-in people in the call a host may name: not hosts, not agents or the presenter, not directors yet
+            candidates() {
+                return ((this.view && this.view.participants) || []).filter((x) => x.userId && x.identity === "local" && x.role !== "host" &&
+                    !x.agent && !x.browser && !this.directors.includes(x.userId)).map((x) => ({ value: x.userId, label: x.displayName }));
+            },
+            onStage() { return this.call.stage.kind === "browser"; },
+            sizeOptions() { return PRESENTER_SIZES.map((value) => ({ value, label: value.replace("-tall", " " + t("tall")) })); },
+            pauseText() {
+                const why = this.p && this.p.pauseReason;
+                return why === "sessionCap" ? t("Paused: the presenter reached its limit for this call")
+                    : why === "failures" ? t("Paused: its last requests failed") : t("Paused");
+            }
+        },
+        watch: {
+            "call.presenterDialog"(open) { if (open) this.loadProfiles(); }
+        },
+        methods: {
+            t,
+            nameOf(userId) {
+                const found = ((this.view && this.view.participants) || []).find((x) => x.userId === userId);
+                return found ? found.displayName : userId;
+            },
+            loadProfiles() {
+                this.refusal = "";
+                moqui.call.request("presenterProfiles", { callSessionId: this.call.current }, "GET", true).then((json) => {
+                    this.profiles = (json.profiles || []).map((x) => ({ value: x.agentId, label: x.agentName || x.agentId, caption: x.description || "" }));
+                    if (!this.agentId && this.profiles.length) this.agentId = this.profiles[0].value;
+                }, () => (this.profiles = []));
+            },
+            start() {
+                if (!this.agentId || this.busy) return;
+                this.busy = true;
+                this.refusal = "";
+                moqui.call.request("startPresenter", { callSessionId: this.call.current, agentId: this.agentId, size: this.size,
+                    guestsView: this.guestsView, agentMayResize: this.agentMayResize }, "POST", true).then((json) => {
+                    this.busy = false;
+                    if (json.reasonCode) this.refusal = t(PRESENTER_REFUSALS[json.reasonCode] || "The presenter could not start");
+                    else this.call.presenterDialog = false;
+                }, (err) => { this.busy = false; this.refusal = String((err && err.message) || err); });
+            },
+            act(name, params) {
+                return moqui.call.presenterRequest(name, params).then((json) => {
+                    if (json.reasonCode && json.errors) this.refusal = json.errors;
+                    return json;
+                });
+            },
+            stopPresentation() { moqui.call.stageCommand("stop", { previousLegId: this.call.stage.callLegId }); },
+            end() {
+                const text = t("End the Assist presenter? Its browser closes and its requests are dropped.");
+                const ok = moqui.confirmAction ? moqui.confirmAction(text) : Promise.resolve(root.confirm(text));
+                Promise.resolve(ok).then((yes) => { if (yes) this.act("endPresenter"); });
+            },
+            sendRequest() {
+                const text = this.requestText.trim();
+                if (!text) return;
+                this.act("requestPresenter", { requestText: text }).then((json) => { if (!json.reasonCode) this.requestText = ""; });
+            },
+            sendAsk() {
+                const text = this.askText.trim();
+                if (!text) return;
+                this.act("askPresenter", { requestText: text }).then((json) => { if (!json.reasonCode) this.askText = ""; });
+            },
+            grant() {
+                if (!this.directorId) return;
+                this.act("grantPresenterDirector", { userId: this.directorId }).then(() => (this.directorId = null));
+            }
+        },
+        template:
+            '<div class="m-call-presenter-host">' +
+            // the start dialog (§2.1)
+            '<q-dialog v-model="call.presenterDialog"><q-card style="width:min(30rem,95vw)" class="m-call-presenter-start">' +
+            '<q-card-section><h2 class="text-h6 q-my-none">{{t(\'Add Assist presenter\')}}</h2>' +
+            '<p class="text-caption">{{t(\'Assist shows a browser on the stage, signed in to an account that only reads, and works it on the requests of the hosts and the people they name.\')}}</p></q-card-section>' +
+            '<q-card-section class="q-gutter-sm">' +
+            '<q-select dense outlined emit-value map-options v-model="agentId" :options="profiles" :label="t(\'Presenter profile\')">' +
+            '<template v-slot:no-option><q-item><q-item-section class="text-grey">{{t(\'No presenter profile you may use\')}}</q-item-section></q-item></template></q-select>' +
+            '<q-select dense outlined emit-value map-options v-model="size" :options="sizeOptions" :label="t(\'Size\')"></q-select>' +
+            '<q-toggle v-model="guestsView" :label="t(\'Guests may watch\')"></q-toggle>' +
+            '<q-toggle v-model="agentMayResize" :label="t(\'Let the presenter change its size\')"></q-toggle>' +
+            '<q-toggle :model-value="false" disable :label="t(\'External sites (not available yet)\')"></q-toggle>' +
+            '<div v-if="refusal" role="alert" class="text-negative text-caption">{{refusal}}</div></q-card-section>' +
+            '<q-card-actions align="right"><q-btn flat no-caps v-close-popup :label="t(\'Cancel\')"></q-btn>' +
+            '<q-btn unelevated no-caps color="primary" :disable="!agentId || busy" :loading="busy" :label="t(\'Start\')" @click="start"></q-btn></q-card-actions>' +
+            '</q-card></q-dialog>' +
+            // the panel (§2.6, §2.11)
+            '<q-card v-if="panel" flat bordered class="m-call-presenter-panel q-pa-sm q-mb-sm">' +
+            '<div class="row items-center q-gutter-xs"><q-icon name="sym_o_smart_toy"></q-icon>' +
+            '<span class="text-subtitle2">{{p.agentName || t(\'Assist presenter\')}}</span>' +
+            '<span v-if="p.account" class="text-caption m-muted">· {{t(\'signed in as {account}\').replace(\'{account}\', p.account)}}</span>' +
+            '<span class="text-caption m-muted">· {{p.size}} · {{p.externalWeb ? t(\'external sites on\') : t(\'internal only\')}}{{p.guestsView ? \' · \' + t(\'guests may watch\') : \'\'}}</span>' +
+            '<q-chip v-if="paused" dense square color="warning" text-color="black">{{pauseText}}</q-chip><q-space></q-space>' +
+            '<q-btn v-if="!paused" flat dense no-caps icon="sym_o_pause" :label="t(\'Pause\')" @click="act(\'pausePresenter\')"></q-btn>' +
+            '<q-btn v-if="paused && host" flat dense no-caps icon="sym_o_play_arrow" :label="t(\'Resume\')" @click="act(\'resumePresenter\')"></q-btn>' +
+            '<q-btn v-if="host && onStage" flat dense no-caps icon="sym_o_cancel_presentation" :label="t(\'Stop presentation\')" @click="stopPresentation"></q-btn>' +
+            '<q-btn v-if="host" flat dense no-caps color="negative" icon="sym_o_stop_circle" :label="t(\'End\')" @click="end"></q-btn></div>' +
+            '<form class="row q-gutter-xs q-mt-xs" @submit.prevent="sendRequest"><q-input dense outlined class="col" v-model="requestText" :label="t(\'Ask Assist to…\')"></q-input>' +
+            '<q-btn unelevated no-caps color="primary" type="submit" :disable="!requestText.trim()" :label="t(\'Send\')"></q-btn></form>' +
+            '<q-list v-if="queue.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Requests\')}}</q-item-label>' +
+            '<q-item v-for="r in queue" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label>' +
+            '<q-item-label caption>{{r.requestedBy}} · {{r.status === \'running\' ? t(\'running\') : t(\'waiting\')}}</q-item-label></q-item-section>' +
+            '<q-item-section v-if="host" side><q-btn flat dense no-caps :label="r.status === \'running\' ? t(\'Cancel\') : t(\'Drop\')" @click="act(r.status === \'running\' ? \'cancelPresenterRequest\' : \'dropPresenterRequest\', {presenterRequestId: r.presenterRequestId})"></q-btn></q-item-section></q-item></q-list>' +
+            '<q-list v-if="host && asks.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Asks\')}}</q-item-label>' +
+            '<q-item v-for="r in asks" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label><q-item-label caption>{{r.requestedBy}}</q-item-label></q-item-section>' +
+            '<q-item-section side class="row no-wrap"><q-btn flat dense no-caps :label="t(\'Approve once\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'once\'})"></q-btn>' +
+            '<q-btn flat dense no-caps :label="t(\'Approve and make director\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'director\'})"></q-btn>' +
+            '<q-btn flat dense no-caps color="negative" :label="t(\'Decline\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'decline\'})"></q-btn></q-item-section></q-item></q-list>' +
+            '<div v-if="host" class="row items-center q-gutter-xs q-mt-xs"><span class="text-caption">{{t(\'Directors\')}}:</span>' +
+            '<q-chip v-for="userId in directors" :key="userId" dense removable @remove="act(\'revokePresenterDirector\', {userId})">{{nameOf(userId)}}</q-chip>' +
+            '<q-select v-if="candidates.length" dense outlined emit-value map-options v-model="directorId" :options="candidates" :label="t(\'Name a director\')" style="min-width:12rem"></q-select>' +
+            '<q-btn v-if="directorId" flat dense no-caps :label="t(\'Add\')" @click="grant"></q-btn></div>' +
+            '<q-expansion-item v-if="acts.length" dense :label="t(\'What it did\')" class="q-mt-xs"><q-list dense>' +
+            '<q-item v-for="(a, i) in acts" :key="i"><q-item-section><q-item-label class="text-caption">{{a.summary || (a.tool + \' \' + (a.action || \'\'))}}</q-item-label>' +
+            '<q-item-label caption>{{a.by ? a.by + \' · \' : \'\'}}{{a.url}}</q-item-label></q-item-section></q-item></q-list></q-expansion-item>' +
+            '<div v-if="refusal" role="alert" class="text-negative text-caption">{{refusal}}</div></q-card>' +
+            // Ask the presenter (§2.6): a host approves it in the panel
+            '<form v-if="canAsk" class="m-call-presenter-ask row q-gutter-xs q-mb-sm" @submit.prevent="sendAsk">' +
+            '<q-input dense outlined class="col" v-model="askText" :label="t(\'Ask the presenter\')"></q-input>' +
+            '<q-btn flat no-caps type="submit" :disable="!askText.trim()" :label="t(\'Ask\')"></q-btn></form>' +
+            '</div>'
     };
 
     // A video element bound to a stream; muted for the user's own.
@@ -3355,7 +3629,7 @@
         },
         computed: {
             inThis() { return this.call.current === this.callSessionId; },
-            remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId)); },
+            remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
             known() { return this.call.calls[this.callSessionId] || this.view; },
             // a phone's width: the call in the compact layout, full screen; the side panel has the same layout
             phone() { return ((this.$q && this.$q.screen && this.$q.screen.width) || root.innerWidth || 0) < 600; },
@@ -3652,10 +3926,11 @@
             '<div v-if="elsewhereLive" class="text-caption m-muted">{{t(\'You are in this call on another device. Moving it here keeps it going: the other device leaves once this one is connected.\')}}</div>' +
             '<q-btn v-else unelevated color="primary" icon="sym_o_call" :disable="e2eeUnsupported || offline" :label="known.myLegStatus === \'offered\' ? t(\'Answer\') : t(\'Join\')" @click="join"></q-btn></div></div>' +
             '<m-call-presentation v-if="inThis && !compactLayout" :view="known"></m-call-presentation>' +
+            '<m-call-presenter v-if="inThis && known" :view="known"></m-call-presenter>' +
             // in the call, a phone's width or the side panel: the compact call screen
             '<m-call-compact v-if="inThis && compactLayout && known" :view="known" :panel="panel || float" :float="float" :label="label"></m-call-compact>' +
             // the call view: the grid, or the speaker (or a screen share) large over a strip of the rest
-            '<div v-if="inThis && !compactLayout && mainTile && !(call.stage.kind === \'screen\' && call.stage.callLegId !== call.legId)" style="height:60vh" class="q-mb-sm">' +
+            '<div v-if="inThis && !compactLayout && mainTile && !(moquiCall().shareKind(call.stage.kind) && call.stage.callLegId !== call.legId)" style="height:60vh" class="q-mb-sm">' +
             '<div v-for="tile in [mainTile]" :key="\'main\' + tile.key" class="fit">' + '<div class="m-call-tile" :style="tileStyle(tile)">' +
             '<m-call-video v-if="tile.stream" :stream="tile.stream" muted :mirror="!!tile.mirror" :style="tile.screen ? \'width:100%;height:100%;object-fit:contain\' : \'width:100%;height:100%;object-fit:cover\'"></m-call-video>' +
             '<m-call-agent-face v-else-if="tile.agent && call.agentFaceVersion" :leg-id="tile.legId" :name="tile.name" :version="call.agentFaceVersion" class="fit"></m-call-agent-face>' +
@@ -3719,7 +3994,7 @@
         computed: {
             others() { return (this.view.participants || []).filter((p) => p.userId !== moqui.call.me); },
             title() { return this.others.map((p) => p.displayName).join(", ") || t("Call"); },
-            remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId)); },
+            remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
             seen() { return this.remotes.filter((r) => r.stream && r.stream.getVideoTracks().length && !r.cameraOff); },
             // the stage: a screen share, else the speaker's video, else anyone's
             main() {
@@ -3792,7 +4067,7 @@
             '<div v-show="!call.hostPip" class="row q-mb-xs"><q-chip dense square :icon="label.icon" class="m-call-encryption m-tonal" :class="label.lock ? \'m-call-e2ee text-positive\' : \'\'" :data-e2ee="label.state">{{label.short}}<q-tooltip max-width="320px">{{label.banner}}</q-tooltip></q-chip></div>' +
             '<m-call-presentation :view="view"></m-call-presentation>' +
             // the stage
-            '<div v-if="call.stage.kind !== \'board\' && !(call.stage.kind === \'screen\' && call.stage.callLegId !== call.legId)" class="col relative-position m-call-stage" style="min-height:240px;background:#000;border-radius:12px;overflow:hidden">' +
+            '<div v-if="call.stage.kind !== \'board\' && !(moquiCall().shareKind(call.stage.kind) && call.stage.callLegId !== call.legId)" class="col relative-position m-call-stage" style="min-height:240px;background:#000;border-radius:12px;overflow:hidden">' +
             '<div v-if="main" :key="main.key" class="m-call-tile absolute-full"><m-call-video :stream="main.stream" muted :style="main.screen ? \'width:100%;height:100%;object-fit:contain\' : \'width:100%;height:100%;object-fit:cover\'"></m-call-video>' +
             '<div class="absolute-bottom-left q-pa-sm text-white text-caption">{{main.name}}</div></div>' +
             '<div v-else class="absolute-full column flex-center text-white m-call-voice">' +
@@ -3860,6 +4135,9 @@
         },
         computed: {
             phoneParticipants() { return (this.view.participants || []).filter((p) => p.identity === "phone" && p.inCall); },
+            host() { return (this.view.participants || []).some((p) => p.userId && p.userId === moqui.call.me && p.role === "host"); },
+            // a host adds the Assist presenter (plans/Assist-Presenter.md §2.1): not in an encrypted call, one at a time
+            canAddPresenter() { return this.host && !this.view.e2ee && !this.state.presenter; },
             hasPhone() { return this.phoneParticipants.length > 0; },
             held() { return this.phoneParticipants.some((p) => p.onHold); },
             myConsult() { const x = this.view.transfer; return x && x.mine && x.status === "consulting" ? x : null; },
@@ -3918,6 +4196,7 @@
             '<q-item clickable v-close-popup @click="open(\'add\')"><q-item-section avatar><q-icon name="sym_o_person_add"></q-icon></q-item-section><q-item-section>{{t(\'Add a participant\')}}</q-item-section></q-item>' +
             '<q-item v-if="otherCalls.length && !view.e2ee" clickable v-close-popup @click="open(\'merge\')"><q-item-section avatar><q-icon name="sym_o_call_merge"></q-icon></q-item-section><q-item-section>{{t(\'Merge another call\')}}</q-item-section></q-item>' +
             '<q-item v-if="view.kind !== \'meeting\'" clickable v-close-popup @click="meeting"><q-item-section avatar><q-icon name="sym_o_groups"></q-icon></q-item-section><q-item-section>{{t(\'Make it a meeting\')}}</q-item-section></q-item>' +
+            '<q-item v-if="canAddPresenter" clickable v-close-popup class="m-call-add-presenter" @click="state.presenterDialog = true"><q-item-section avatar><q-icon name="sym_o_smart_toy"></q-icon></q-item-section><q-item-section>{{t(\'Add Assist presenter\')}}</q-item-section></q-item>' +
             '</q-list></q-menu></q-btn>' +
             '<q-banner v-if="myConsult" dense rounded class="m-tonal q-mt-sm"><template v-slot:avatar><q-icon name="sym_o_phone_forwarded"></q-icon></template>' +
             '{{t(\'Transferring to\')}} {{myConsult.targetName}}: {{t(\'the caller is on hold\')}}' +
@@ -3972,7 +4251,7 @@
         },
         computed: {
             inCall() { return this.call.current && this.call.current === this.callSessionId; },
-            remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId)); },
+            remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
             // live captions (W6): a guest gets the notice and the lines as every leg does, by its socket
             captionNotice() { return captionNotice(this.call.captions); },
             rec() { return this.callSessionId ? this.call.recordingOf[this.callSessionId] || null : null; },

@@ -1,0 +1,91 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Assist presenter's call tab (plans/Assist-Presenter.md §2.4), which PresenterCall.xml serves in the qvue render
+    mode. It is driven by its browser worker over window.presenterCall:
+      state    joining (the call store and the notification socket are not ready), joined (ready to capture), capturing,
+               live (the capture is this leg's screen and the join is sent), failed (error says why)
+      capture(withAudio)  the content tab, picked by its title (the worker sets it), published as the leg's screen;
+               resolves {width, height}
+      navigate(path, params)  the content tab's internal screen, sent as the follow frame member pages offer as
+               Open in my view; false while the stage is not this leg's
+      status() the call store's view of this leg: phase, sharing, onStage -->
+<template><div class="m-presenter-call q-pa-sm">
+    <p role="status">{{text}}</p>
+</div></template>
+
+<script>
+const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+module.exports = {
+    name: 'PresenterCall',
+    data() { return { phase: 'joining', error: '', timer: null }; },
+    computed: {
+        parameters() { return (this.$root && this.$root.currentParameters) || {}; },
+        callSessionId() { return String(this.parameters.callSessionId || ''); },
+        callLegId() { return String(this.parameters.callLegId || ''); },
+        text() {
+            if (this.phase === 'failed') return t('The presenter could not join the call') + (this.error ? ': ' + this.error : '');
+            if (this.phase === 'live') return t('Presenting');
+            return t('Joining the call');
+        }
+    },
+    mounted() {
+        const self = this;
+        const api = {
+            state: 'joining',
+            error: '',
+            capture(withAudio) {
+                if (api.state !== 'joined') return Promise.reject(new Error('not ready: ' + api.state));
+                self.set('capturing');
+                return moqui.call.presenterCapture(self.callSessionId, self.callLegId, !!withAudio).then((size) => {
+                    if (api.state === 'capturing') self.set('live');
+                    return size;
+                }, (err) => {
+                    self.set('failed', String((err && err.message) || err));
+                    throw err;
+                });
+            },
+            navigate(path, params) { return !!moqui.call && moqui.call.presenterFollow(path, params); },
+            status() { return moqui.call ? moqui.call.presenterStatus() : null; }
+        };
+        window.presenterCall = api;
+        this.api = api;
+        if (!this.callSessionId || !this.callLegId) { this.set('failed', 'no call or leg'); return; }
+        // ready once the call store is started and the notification socket is open, and the call is known
+        let asked = false;
+        this.timer = setInterval(() => {
+            const call = moqui.call, client = call && call.vm && call.vm.notificationClient;
+            if (!call || !call.started || !client || (client.isOpen && !client.isOpen()) || asked) return;
+            asked = true;
+            call.request('callState', { callSessionId: this.callSessionId }, 'GET', true).then((json) => {
+                clearInterval(this.timer);
+                this.timer = null;
+                if (json && json.call && json.call.status !== 'ended') this.set('joined');
+                else this.set('failed', (json && (json.errors || json.reasonCode)) || 'the call is not there');
+            }, (err) => { asked = false; this.error = String((err && err.message) || err); });
+        }, 250);
+    },
+    beforeUnmount() {
+        if (this.timer) clearInterval(this.timer);
+        if (window.presenterCall === this.api) window.presenterCall = null;
+    },
+    methods: {
+        t,
+        set(phase, error) {
+            this.phase = phase;
+            this.error = error || '';
+            if (this.api) Object.assign(this.api, { state: phase, error: this.error });
+        }
+    }
+};
+</script>

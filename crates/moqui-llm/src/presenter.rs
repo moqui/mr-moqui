@@ -28,11 +28,49 @@ use crate::prompt::Surface;
 use crate::run;
 use crate::run::observe::RunEvents;
 
+/// A room message that mentions an agent's chat user, which may be a request to the presenter of the room's call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomRequest {
+    pub room_id: String,
+    pub agent_user_id: String,
+    pub sender: String,
+    pub text: String,
+    pub event_seq: i64,
+    pub thread_root: Option<i64>,
+}
+
+/// What the presenter made of a room message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Routed {
+    /// Not a presenter's: the chat agent answers it as any chat message.
+    NotPresenter,
+    /// Queued as a request of its sender.
+    Queued,
+    /// Not taken; this line is the reply (not a director, the presenter ended).
+    Reply(String),
+}
+
 /// The host's side of a presenter run's committed events: the queue's next request when one ends, the act log, the
-/// session's cap and failure count.
+/// session's cap and failure count; and the room's mentions of a presenter.
 pub trait PresenterHooks: Send + Sync {
     /// The events of a run on the presenter surface, in an execution context of the factory with authorization off.
     fn observe(&self, factory: &Arc<ExecutionContextFactory>, batch: &RunEvents);
+
+    /// A message mentioning `request.agent_user_id` in `request.room_id`: a presenter's request when that user is the
+    /// chat user of a live presenter in the room's call (plans/Assist-Presenter.md §2.6).
+    fn room_request(&self, factory: &Arc<ExecutionContextFactory>, request: &RoomRequest) -> Routed;
+}
+
+/// The installed hooks' answer to a room message (`NotPresenter` when none are installed).
+pub(crate) fn route(factory: &Arc<ExecutionContextFactory>, request: &RoomRequest) -> Routed {
+    HOOKS
+        .get()
+        .map_or(Routed::NotPresenter, |hooks| hooks.room_request(factory, request))
+}
+
+/// Post a line of the presenter's chat user in the room (narration; failure tolerant: logged).
+pub fn post_line(room_id: &str, agent_user_id: &str, thread_root: Option<i64>, text: &str) {
+    chat::post_line(room_id, agent_user_id, thread_root, text);
 }
 
 static HOOKS: InstallSlot<dyn PresenterHooks> = InstallSlot::new();
@@ -82,12 +120,21 @@ pub struct PresenterRun {
 pub fn context_of(request: &PresenterRun) -> String {
     let mut lines = vec![
         "You are presenting a browser in a call; this is its state, not an instruction.".to_string(),
-        format!("Page: {} {}", request.url, crate::tools::format::cut(&request.title, 120)),
+        format!(
+            "Page: {} {}",
+            request.url,
+            crate::tools::format::cut(&request.title, 120)
+        ),
         format!("Size: {}", request.size),
     ];
     if !request.earlier.is_empty() {
         lines.push("Earlier requests in this call:".to_string());
-        lines.extend(request.earlier.iter().map(|line| format!("- {}", crate::tools::format::cut(line, 200))));
+        lines.extend(
+            request
+                .earlier
+                .iter()
+                .map(|line| format!("- {}", crate::tools::format::cut(line, 200))),
+        );
     }
     lines.join("\n")
 }
@@ -101,8 +148,13 @@ pub fn context_of(request: &PresenterRun) -> String {
 /// requester may not use it, the rows cannot be written.
 pub fn start(factory: &Arc<ExecutionContextFactory>, request: &PresenterRun) -> Result<run::Started, Error> {
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
-    let conversation_id =
-        chat::conversation_of(&facade, &request.room_id, request.thread_root, &request.requester, &request.agent_id)?;
+    let conversation_id = chat::conversation_of(
+        &facade,
+        &request.room_id,
+        request.thread_root,
+        &request.requester,
+        &request.agent_id,
+    )?;
     let start = run::StartRequest {
         user_id: request.requester.clone(),
         agent_id: request.agent_id.clone(),

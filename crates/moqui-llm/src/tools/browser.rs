@@ -42,8 +42,16 @@ impl Default for BrowserTool {
              check, scroll or press; value), point (ref, label: show people an element), back, forward, find (text), \
              size (a preset 390, 1024, 1440, 1920, with -tall, or WIDTHxHEIGHT). Never types passwords or codes.",
             object(&[
-                Property::required("action", "string", "open, read, act, point, back, forward, find or size"),
-                Property::optional("url", "string", "For open: a screen path (/qapps/...) or an http(s) URL"),
+                Property::required(
+                    "action",
+                    "string",
+                    "open, read, act, point, back, forward, find or size",
+                ),
+                Property::optional(
+                    "url",
+                    "string",
+                    "For open: a screen path (/qapps/...) or an http(s) URL",
+                ),
                 Property::optional("ref", "string", "For act and point: an element ref from the last read"),
                 Property::optional("kind", "string", "For act: click, type, select, check, scroll or press"),
                 Property::optional("value", "string", "For act: text, option, key, up/down, true/false"),
@@ -109,7 +117,9 @@ fn refused_open(url: &str) -> Option<String> {
     let url = url.trim();
     if url.starts_with('/') {
         let factory: Arc<ExecutionContextFactory> = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
-        return screen::refused_screen_path(&factory, url).err().map(|refused| refused.message);
+        return screen::refused_screen_path(&factory, url)
+            .err()
+            .map(|refused| refused.message);
     }
     let lower = url.to_ascii_lowercase();
     (!(lower.starts_with("https://") || lower.starts_with("http://")))

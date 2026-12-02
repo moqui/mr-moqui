@@ -1818,7 +1818,9 @@ pub fn make_presenter_key(user_id: &str, mark: &str) -> Result<String, Error> {
     row.set("scope", Value::string(PRESENTER_KEY_SCOPE));
     row.set("description", Value::string(mark));
     let tx = facade.transactions_for(USER_LOGIN_KEY)?;
-    tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || row.create(&facade))?;
+    tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+        row.create(&facade)
+    })?;
     Ok(login_key)
 }
 

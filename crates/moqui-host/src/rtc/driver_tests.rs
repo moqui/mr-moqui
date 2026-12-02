@@ -57,6 +57,7 @@ fn driver(factory: &Arc<ExecutionContextFactory>) -> Driver<'_> {
         notices: RoomNotices::default(),
         stages: HashMap::new(),
         follows: HashMap::new(),
+        presenter_guests: std::collections::HashSet::new(),
         ink: HashMap::new(),
         origins: HashMap::new(),
         pairing_legs: 0,
@@ -319,4 +320,32 @@ fn a_tcp_command_told_later_takes_tcp_in_and_offers_the_candidate() {
             .any(|line| line.contains("127.0.0.1 10001 typ host") && line.contains("tcptype passive")),
         "{late:?}"
     );
+}
+
+/// The Assist presenter's stage (kind `browser`, plans/Assist-Presenter.md §2.4): its leg's call tab sends follow
+/// frames for the content tab's screens, which member pages get and a guest's does not; a `screen` stage takes none.
+#[test]
+fn a_browser_stage_takes_follow_frames_from_its_leg_and_a_screen_stage_none() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    add_leg(&mut d, "P", 1, true, false);
+    add_leg(&mut d, "M", 2, true, false);
+    add_leg(&mut d, "G", 3, false, true);
+    let stage = |revision: u64, kind: &str| json!({"rtc":"stage","revision":revision,"stage":{"kind":kind,"callLegId":"P","followEpoch":7,"requests":[]}});
+    d.stage(ROOM, &stage(2, "browser"));
+    take_sent();
+    d.frame(route(1), ROOM, "P", 1, "", &navigate(1));
+    let sent = take_sent();
+    assert_eq!(
+        to(&sent, 2, "follow").len(),
+        1,
+        "the member page gets the presenter's screen"
+    );
+    assert!(to(&sent, 3, "follow").is_empty(), "a guest's page does not");
+    d.stage(ROOM, &stage(3, "screen"));
+    take_sent();
+    d.frame(route(1), ROOM, "P", 1, "", &navigate(2));
+    let sent = take_sent();
+    assert_eq!(to(&sent, 1, "error")[0]["code"], "stageUnavailable");
+    assert!(to(&sent, 2, "follow").is_empty());
 }

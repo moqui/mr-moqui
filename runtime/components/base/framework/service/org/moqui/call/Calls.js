@@ -37,7 +37,7 @@ const QUEUE_ENTRY = 'moqui.call.CallQueueEntry'
 const OPEN_TRANSFER = ['CtsRinging', 'CtsConsulting']
 const TRANSFER_CODES = { CtsRinging: 'ringing', CtsConsulting: 'consulting', CtsCompleted: 'completed', CtsCanceled: 'canceled', CtsFailed: 'failed' }
 const IDENTITY_CODES = { CikLocal: 'local', CikGuest: 'guest', CikPhone: 'phone' }
-const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDevice', CltPstn: 'pstn', CltScreen: 'screen', CltAgent: 'agent' }
+const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDevice', CltPstn: 'pstn', CltScreen: 'screen', CltAgent: 'agent', CltBrowser: 'browser' }
 
 /** Seconds a call rings before it is missed. */
 const ringSeconds = () => Math.max(10, Number(ec.factory.getConfValue('calls@ring-seconds') || 45))
@@ -77,9 +77,11 @@ const rows = (entity, fields) => Array.from(find(entity).condition(fields).list(
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
-const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent'].includes(leg.legTypeEnumId)
+const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent', 'CltBrowser'].includes(leg.legTypeEnumId)
 /** A voice agent's leg (join#AgentLeg): its media is the media node's own, not a socket's. */
 const isAgentLeg = (leg) => leg.legTypeEnumId === 'CltAgent'
+/** The Assist presenter's call tab (join#BrowserLeg, plans/Assist-Presenter.md §2.4): publish-only, never a person in the call. */
+const isBrowserLeg = (leg) => leg.legTypeEnumId === 'CltBrowser'
 /** A native screen share's leg (add#ScreenLeg): it publishes the screen of its page leg's participant and ends with that leg. */
 const isScreenLeg = (leg) => leg.legTypeEnumId === 'CltScreen'
 /**
@@ -320,8 +322,9 @@ function view(session, forUserId) {
       role: p.roleEnumId === 'CprHost' ? 'host' : p.roleEnumId === 'CprGuest' ? 'guest' : 'member',
       identity: IDENTITY_CODES[p.identityKindEnumId] || 'local',
       admission: ADMISSION_CODES[p.admissionStatusId] || null,
-      inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg)),
+      inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg) && !isBrowserLeg(leg)),
       agent: own.some(isAgentLeg),
+      browser: own.some((leg) => isBrowserLeg(leg) && leg.statusId === 'ClsAnswered'),
       ringing: own.some((leg) => leg.statusId === 'ClsOffered'),
       legs: own.map((leg) => Object.assign({ callLegId: leg.callLegId, status: LEG_CODES[leg.statusId] || null,
         type: LEG_TYPE_CODES[leg.legTypeEnumId] || 'web', held: !!leg.heldDate && leg.statusId === 'ClsAnswered',
@@ -715,7 +718,7 @@ function answeredLegCount(callSessionId) {
   // a screen leg is its participant's share, not a way they are in the call; a voice agent is not a person in it, so
   // the call ends when the last person leaves
   return find(LEG).condition('callSessionId', callSessionId).condition('statusId', 'ClsAnswered')
-    .condition('legTypeEnumId', 'not-in', ['CltScreen', 'CltAgent']).count()
+    .condition('legTypeEnumId', 'not-in', ['CltScreen', 'CltAgent', 'CltBrowser']).count()
 }
 
 // ---------- voice agents (docs/interfaces/Call-Agent.md) ----------
@@ -774,6 +777,8 @@ function joinAgent(p) {
     .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
   if (!member || member.roleEnumId !== 'CmrAgent' || member.leftDate) return refuse('notAllowed', 'Only an agent of the call\'s room can join it as an agent')
   let participant = participantOf(session.callSessionId, p.agentUserId)
+  // a participant a host removed stays out
+  if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId)) return refuse('notAllowed', 'This agent was removed from the call')
   if (participant) {
     const open = rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }).find(isAgentLeg)
     if (open) return { callLegId: open.callLegId, callParticipantId: participant.callParticipantId, repeated: true }
@@ -793,6 +798,77 @@ function joinAgent(p) {
   })
   pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
   return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }
+}
+
+/**
+ * Internal (join#BrowserLeg; plans/Assist-Presenter.md §2.4): the presenter's chat user, an agent member of the call's
+ * room, gets an answered CltBrowser leg for its call tab, which binds it from the worker's browser as a publish-only leg.
+ * Its own leg again when it has one. Never in an encrypted call (D11).
+ */
+function joinBrowser(p) {
+  const session = p.callSessionId ? lockSession(p.callSessionId) : null
+  if (!session) return refuse('notFound', 'Call not found')
+  if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
+  if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so the presenter cannot join it')
+  if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
+  const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
+    .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
+  if (!member || member.roleEnumId !== 'CmrAgent' || member.leftDate) return refuse('notAllowed', 'Only an agent of the call\'s room can present in it')
+  let participant = participantOf(session.callSessionId, p.agentUserId)
+  if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId)) return refuse('notAllowed', 'This agent was removed from the call')
+  if (participant) {
+    const open = rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }).find(isBrowserLeg)
+    if (open) return { callLegId: open.callLegId, callParticipantId: participant.callParticipantId, repeated: true }
+  } else {
+    participant = makeParticipant(session, p.agentUserId, 'CprMember', 'CasAdmitted')
+  }
+  const leg = makeLeg(session, participant, 'ClsAnswered', 'CltBrowser')
+  bump(session)
+  session.update()
+  pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
+  return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }
+}
+
+/**
+ * Internal (present#BrowserLeg): the presenter's call tab, now sending the content tab, takes the stage (kind browser),
+ * unless another presenter holds it. Out: presented.
+ */
+function presentBrowser(p) {
+  const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
+  if (!leg || !isBrowserLeg(leg) || leg.statusId !== 'ClsAnswered') return refuse('notFound', 'Leg not found')
+  const session = lockSession(leg.callSessionId)
+  if (!session || session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
+  const before = session.stageState || null
+  const presented = stageRules.presentFor(session, leg.callLegId)
+  if ((session.stageState || null) !== before) {
+    const published = bump(session)
+    session.update()
+    if (!published) publishStage(session)
+  }
+  return { presented }
+}
+
+/**
+ * Internal (notice#Presenter): the presenter's notice to every leg of the call, kept for legs that join later
+ * (plans/Assist-Presenter.md §2.10); guestsView also tells the media node whether guests get the presenter's video.
+ */
+function noticePresenter(p) {
+  const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
+  if (!session || session.statusId === 'CssEnded') return {}
+  mediaControl(session, { action: 'presenterNotice', presenterLegId: p.callLegId || null, guestsView: truthy(p.guestsView),
+    frame: Object.assign({ rtc: 'presenter' }, p.notice || {}) })
+  return {}
+}
+
+/** Internal (leave#BrowserLeg): the presenter's call tab leaves (its session ended); the call goes on. */
+function leaveBrowser(p) {
+  const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
+  if (!leg || !isBrowserLeg(leg)) return refuse('notFound', 'Leg not found')
+  const session = lockSession(leg.callSessionId)
+  if (!session || leg.statusId !== 'ClsAnswered' || session.statusId === 'CssEnded') return { repeated: true }
+  const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
+  leaveLeg(session, leg, p.reason === 'removed' ? 'CerRemoved' : 'CerHangup', participant?.userId || null)
+  return {}
 }
 
 /** Internal (send#AgentLeg): a JSON message to the agent leg's speech worker (say, clear), after the commit. */
@@ -1332,6 +1408,17 @@ function leaveLeg(session, leg, reason, userId) {
     pushState(session, 'screenEnded', { callLegId: leg.callLegId, screenOfLegId: leg.screenOfLegId || null })
     return { call: view(session, userId) }
   }
+  if (isBrowserLeg(leg)) {
+    // the presenter's call tab left (its End, a host's removal, its socket lost): its session ends, after the commit
+    // so the presenter's rows see this leg gone; the call goes on
+    stageRules.leave(session, leg.callLegId)
+    bump(session)
+    session.update()
+    pushState(session, 'presenterLeft', { callLegId: leg.callLegId })
+    ec.service.special().name('org.moqui.agent.PresenterServices.legLeft#Presenter')
+      .parameters({ callLegId: leg.callLegId, reason }).registerOnCommit()
+    return { call: view(session, userId) }
+  }
   const remaining = answeredLegCount(session.callSessionId)
   // a leg of the same person that is in the call: one whose media connected or that a socket holds, not a move to
   // another device that never bound (move#Call)
@@ -1603,7 +1690,10 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
   return {
     isHost: participant.roleEnumId === 'CprHost',
     screenLeg: isScreenLeg(leg), screenOfLegId: isScreenLeg(leg) ? leg.screenOfLegId || null : null,
-    memberScreen: !!forUserId && leg.legTypeEnumId === 'CltWeb' && participant.identityKindEnumId === 'CikLocal',
+    // the presenter's call tab: offered no tracks, its video the screen from its first packet (plans/Assist-Presenter.md §2.4)
+    publishOnly: isBrowserLeg(leg),
+    // a member's page may follow and send follow frames; so does the presenter's call tab, for its content tab's screens
+    memberScreen: !!forUserId && (leg.legTypeEnumId === 'CltWeb' || isBrowserLeg(leg)) && participant.identityKindEnumId === 'CikLocal',
     ...stageInfo(session),
     callConnectionId: conn.callConnectionId, generation, mediaNodeId: node, originNodeId: session.mediaNodeId,
     callLegId: leg.callLegId, call: forUserId ? view(session, forUserId) : null,
@@ -3100,7 +3190,7 @@ const operations = {
   addPhoneLeg, offerUsers, closeUserLegs, closePhoneLeg, transferLeave, setHeld, setKind, mergeInto, context,
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
-  joinAgent, sendAgent, leaveAgent,
+  joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

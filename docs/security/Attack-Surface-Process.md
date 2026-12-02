@@ -37,6 +37,14 @@ The desktop app (`crates/moqui-desktop`) starts the sidecar `moqui` with the app
 
 The development tools start `ffmpeg` from the `PATH` with fixed arguments (`crates/moqui-host/src/test_client/video.rs`); the test client's browser (`test_client/cdp.rs`) with `launch_args`, DevTools on a loopback port, a fake camera and microphone, autoplay, `--ignore-certificate-errors` with `--insecure`, a process group of its own, the developer's whole environment (no `limit_child_env`) and its profile in a new directory of the system temp directory (`private_fs::new_dir_in`: mode 0700, a random name, never one already there); test workers, which are this binary with their output in `runtime/tmp/test-workers-<pid>` (`test_cmd/workers.rs`); and, for `test-client --serve`, `moqui test <components> --spec ... --db snapshot --serve 127.0.0.1:0 --ready-file <dir>/<n>.url`, the ready file in a new directory made the same way and removed when the server ends, with `MOQUI_CONF` and the suite's declared settings in its environment (`test_client/serve.rs`).
 
+`moqui browser-worker` (the `presenter` feature) runs a Chromium per presenter session with its sandbox (it refuses
+sessions when the sandbox will not start), DevTools on its pipe, a private profile removed at the end, and a forward
+proxy on a loopback port that reaches only the server's origins; its socket is `ws://` with a bearer token, compared in
+constant time. A node with no `calls/presenter@worker-urls` starts one as a child, as the node's user and with the
+node's files in reach, which is for development; production runs it under a user of its own or in a container. The
+content tab has no WebRTC (taken away in its pages); the call tab's media goes to the media server, so the browser has
+no `--force-webrtc-ip-handling-policy`.
+
 ## Local sockets and secret files
 
 | Thing | Where | Mode or binding | Code |

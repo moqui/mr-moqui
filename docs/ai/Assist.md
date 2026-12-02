@@ -1596,7 +1596,7 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   the same binary that loads no conf. The node dials the workers of `calls/presenter@worker-urls` with the bearer token
   of `@token` or `@token-file`, or starts a child worker on a loopback port when none is named (development: a child
   runs as the node's user). Each session gets its own Chromium with a fresh profile, its sandbox on, DevTools over a
-  pipe, and a filtering proxy that lets it reach only this server's origin (`calls/presenter@server-url`, else
+  pipe, WebRTC taken away in the content tab's pages, and a filtering proxy that lets it reach only this server's origin (`calls/presenter@server-url`, else
   `https://localhost` and the HTTPS port). The workers and their room are in System › LLM › Presenters.
 - **Signing in.** `start#PresenterSession` mints a one-time key of scope `presenter` (a minute, taken once, refused by
   every key login); the worker posts it in the body of `/presenter/signin`, and the web session is marked
@@ -1608,9 +1608,30 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   refused `presenterOff`, `notFound`, `encrypted`, `noRoom`, `profile`, `notYet` (external sites), `busy`, `exists`,
   `failed`. `pause#`, `resume#` and `end#PresenterSession` by a host or an AgentAdmin; Pause cancels the running
   request. `endAll#PresenterSessions` and the list of `get#PresenterSessions` are System › LLM › Presenters'.
-- **Requests** (`request#Presenter`, a host's for now) are queued; one runs at a time, as its requester, in the
-  requester's own conversation with the profile in the call's room, on the `presenter` surface: the chat surface's
-  capabilities and the `browser` tool. Its context block names the page, the size and the last requests' outcomes.
+- **In the call.** The profile's chat user joins the call's room as an agent member (added as the host, so the room's
+  rules decide) and the call as a `CltBrowser` leg (`join#BrowserLeg`), never a person: it does not keep the call
+  going, rings no one, and a recording neither tells it nor waits for it. After the start commits the worker opens the
+  call tab in a browser context of its own, signed in as the chat user by a second one-time key, at
+  `/qapps/BasicComms/Calls/PresenterCall`, so the chat user must open the comms app (`BASIC_COMMS_USERS`); the tab joins
+  publish-only and captures the content tab by title, and the leg takes a `browser` stage (`present#BrowserLeg`, any
+  mode, never over another presenter). The session is then live. A host's Stop presentation, or another presenter
+  taking the stage, pauses it (`stageLost#Presenter`); Resume puts it back when the stage is free. A host's Remove ends
+  it (`legLeft#Presenter`). Every leg gets the `presenter` notice ([WebRTC](../interfaces/WebRTC.md)), sent again on each
+  change; guests get the picture only with `guestsView`.
+- **Automatic stops**, checked each minute on the node that owns the session: it ends when `@enabled` is turned off, its
+  call ends, at `@max-minutes`, after `@idle-minutes` with no request, or after `@no-host-minutes` with no host in the
+  call; it pauses while no host is in the call and goes on when one is back.
+- **Requests** come from the call's hosts and the directors a host names (`grant#`, `revoke#PresenterDirector`): a
+  mention of the presenter's chat user in the call's room (`handle#ChatMessage` hands it to the presenter, which
+  answers anyone else with how to ask), or `request#Presenter`. Anyone else signed in to the call uses `ask#Presenter`;
+  a host decides it (`decide#PresenterAsk`: `once`, `director`, `decline`), drops a waiting one
+  (`drop#PresenterRequest`) or cancels the running one (`cancel#PresenterRequest`). Requests are queued; one runs at a
+  time, as its requester, in the requester's own conversation with the profile in the call's room (a mention's thread),
+  on the `presenter` surface: approvals by the room's cards and the `browser` tool, and no form questions (a request answers
+  in text rather than holding the call's queue). The run's first line before its
+  first browser act is posted in the room as the presenter's; its answer is its reply. After a write the room approved
+  the content tab opens its page again. The notice carries the queue, the directors and the act log (the runs'
+  `AgentToolCall` rows). Its context block names the page, the size and the last requests' outcomes.
   When a run ends its request is done or failed with a one-line outcome, the session's token and cost totals move, and
   the next request starts; three failures in a row (`@failure-limit`) or the session cap pause the session.
 - **The `browser` tool** has an `action`: `open` (a screen path, checked as the screen tool checks one, or an http(s)

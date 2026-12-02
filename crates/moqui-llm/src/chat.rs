@@ -477,6 +477,11 @@ pub(crate) fn html_of(text: &str) -> String {
         .join("")
 }
 
+/// [`post_reply`] with no card, for the presenter's narration.
+pub(crate) fn post_line(room_id: &str, agent_user_id: &str, thread_root: Option<i64>, text: &str) {
+    post_reply(room_id, agent_user_id, thread_root, text, None);
+}
+
 /// Post a plain reply of the agent in a thread (failure tolerant: logged).
 fn post_reply(room_id: &str, agent_user_id: &str, thread_root: Option<i64>, text: &str, assist: Option<Json>) {
     let mut parameters = json!({"chatRoomId": room_id, "senderUserId": agent_user_id, "body": html_of(text),
@@ -531,6 +536,25 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
             None,
         );
         return Ok(BTreeMap::new());
+    }
+    // a mention of a presenter's chat user in its call's room is a request to the presenter (plans/Assist-Presenter.md
+    // §2.6): queued as its sender's, or answered with why not; its run holds only the request and the session's state,
+    // never the room's history, so the external-member rule below is not its
+    let room_request = crate::presenter::RoomRequest {
+        room_id: room_id.clone(),
+        agent_user_id: agent_user_id.clone(),
+        sender: prepared.sender.clone(),
+        text: prepared.text.clone(),
+        event_seq: seq,
+        thread_root: prepared.thread_root,
+    };
+    match crate::presenter::route(&factory, &room_request) {
+        crate::presenter::Routed::NotPresenter => {}
+        crate::presenter::Routed::Queued => return Ok(BTreeMap::new()),
+        crate::presenter::Routed::Reply(line) => {
+            post_reply(&room_id, &agent_user_id, prepared.thread_root, &line, None);
+            return Ok(BTreeMap::new());
+        }
     }
     // nor does an agent act in a room an external user (EXTERNAL_USER: a client contact) is in: its replies, cards and
     // the data its tools read with the sender's authority would reach them

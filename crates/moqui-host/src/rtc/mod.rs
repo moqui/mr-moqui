@@ -154,6 +154,11 @@ pub(crate) enum Command {
         room: String,
         frame: Json,
     },
+    /// Whether guests get the Assist presenter's video in a room (plans/Assist-Presenter.md §2.10).
+    PresenterGuests {
+        room: String,
+        guests: bool,
+    },
     /// The call engine's committed stage, for every local leg and the SFU forwarding gate.
     Stage {
         room: String,
@@ -171,6 +176,12 @@ pub(crate) enum Command {
     Stop,
 }
 
+/// Whether `stage` takes follow frames from its presenter: a follow stage, or the Assist presenter's (kind `browser`),
+/// whose call tab sends its content tab's screens (plans/Assist-Presenter.md §2.4).
+pub(crate) fn follows_frames(stage: &Json) -> bool {
+    stage["kind"] == "follow" || stage["kind"] == "browser"
+}
+
 /// What a room's notice is about. A room keeps one notice of each kind, and a joining leg gets them in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum NoticeKind {
@@ -178,6 +189,8 @@ pub(crate) enum NoticeKind {
     Recording,
     /// The `captions` frame (`captions.rs`, W6).
     Captions,
+    /// The `presenter` frame of the Assist presenter (plans/Assist-Presenter.md §2.10).
+    Presenter,
 }
 
 impl NoticeKind {
@@ -185,6 +198,7 @@ impl NoticeKind {
         match self {
             NoticeKind::Recording => "recording",
             NoticeKind::Captions => "captions",
+            NoticeKind::Presenter => "presenter",
         }
     }
 
@@ -192,6 +206,7 @@ impl NoticeKind {
         match text {
             "recording" => Some(NoticeKind::Recording),
             "captions" => Some(NoticeKind::Captions),
+            "presenter" => Some(NoticeKind::Presenter),
             _ => None,
         }
     }

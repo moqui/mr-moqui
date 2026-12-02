@@ -1,0 +1,32 @@
+# The Assist presenter's browser worker (plans/Assist-Presenter.md §2.2) under a user of its own, with nothing of the
+# server's: no conf, no database, no runtime. The node dials it (calls/presenter@worker-urls, ws://, on a private
+# network) with the token in /etc/moqui-browser-worker/token (calls/presenter@token-file on the node).
+# Create the user first: systemd-sysusers systemd/moqui.sysusers
+# Then: install -d -m 700 -o moqui-browser /etc/moqui-browser-worker, write the token there (mode 600),
+#   cp systemd/moqui-browser-worker.service /etc/systemd/system/ && systemctl daemon-reload \
+#   && systemctl enable --now moqui-browser-worker
+# A Chromium is needed: the distribution's (Debian's chromium), which follows Stable's security releases (D27).
+
+[Unit]
+Description=MR Moqui browser worker (Assist presenter)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=moqui-browser
+Group=moqui-browser
+ExecStart=/opt/moqui/moqui browser-worker --listen 10.0.0.2:9480 --token-file /etc/moqui-browser-worker/token --max-sessions 2 --chromium /usr/bin/chromium --temp /var/tmp/moqui-browser-worker
+RuntimeDirectory=moqui-browser-worker
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# the server's runtime is out of reach; only the worker's temporary profiles are written
+InaccessiblePaths=-/opt/moqui/runtime -/opt/moqui/conf -/opt/moqui/.env -/var/lib/moqui -/etc/moqui
+ReadWritePaths=/var/tmp
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -113,7 +113,9 @@ function canRead(recording, userId) {
 }
 
 function currentLegs(callSessionId) {
-  return rows(LEG, { callSessionId, statusId: 'ClsAnswered' })
+  // the presenter's call tab is no one to tell or to wait for: the recording's notice to the people covers its picture
+  // (plans/Assist-Presenter.md §2.10)
+  return rows(LEG, { callSessionId, statusId: 'ClsAnswered' }).filter((leg) => leg.legTypeEnumId !== 'CltBrowser')
 }
 
 function activeRecording(callSessionId) {

@@ -858,6 +858,13 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentMcpServerTool",
         "moqui.agent.AgentMcpUserToken",
         "moqui.agent.AgentMemory",
+        // the presenter's sessions, requests and directors (plans/Assist-Presenter.md), written by its services, never
+        // by a run's sim
+        "moqui.agent.AgentPresenterDirector",
+        "moqui.agent.AgentPresenterRequest",
+        "moqui.agent.AgentPresenterSession",
+        // configuration (AS31), read by the Constitution's notes
+        "moqui.agent.AgentScreenDomain",
         "moqui.agent.AgentPushConfig",
         "moqui.agent.AgentPushDelivery",
         "moqui.agent.AgentQuestion",
@@ -875,6 +882,7 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentTrigger",
         "moqui.agent.AgentTriggerEvent",
         "moqui.agent.AgentUserWithhold",
+        "moqui.agent.BrowserWorker",
         "moqui.llm.LlmApiClient",
         "moqui.llm.LlmCallSummary",
         "moqui.llm.LlmEndpoint",

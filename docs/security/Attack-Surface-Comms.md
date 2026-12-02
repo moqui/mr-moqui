@@ -110,6 +110,13 @@ A board element that runs a page (`iframe`, `embeddable`, a magic frame) or carr
 
 The guest page’s POST transitions `boardFile` and `uploadBoardFile` check the link token against the guest credential’s link, then require a live board grant with view or edit access respectively. Revoking a link ends its guest credentials and schedules the grant recheck. A replacement link uses a new token.
 
+The Assist presenter's call tab binds a `CltBrowser` leg of the profile's chat user, an agent member of the room; it is
+publish-only at the media node (its own leg named as `screen_of`), never a person in the call, and refused in an
+end-to-end encrypted call. Its stage kind `browser` is set only by `present#BrowserLeg` (internal, after a host started
+the presenter), and takes follow frames from that leg alone. While the host has not let guests watch, the SFU keeps the
+presenter's screen from guest recipients (`set_members_screen_only`, checked where guest screens are gated). The
+`presenter` notice reaches every leg; its queue names requesters by display name.
+
 ## Call captions
 
 Call captions (W6, [WebRTC](../interfaces/WebRTC.md#captions)) send call audio out to a speech provider, so they are off

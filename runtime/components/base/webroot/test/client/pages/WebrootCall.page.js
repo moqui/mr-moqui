@@ -852,3 +852,68 @@ test("an encrypted call's native share asks for a sealed screen leg and gives th
         reset();
     }
 });
+
+test("the Assist presenter: a browser stage is a share, its notice and Open in my view, and its call tab captures with no camera and keeps the capture off the stage", async () => {
+    const prior = {send: call.send, vm: call.vm, guest: call.guest, join: call.join, pc: call.pc, presenterTab: call.presenterTab,
+        capture: navigator.mediaDevices.getDisplayMedia, camera: navigator.mediaDevices.getUserMedia};
+    const sent = [], navigations = [];
+    let options = null, joined = null, cameraAsked = false, stopped = 0;
+    const live = stream("video");
+    live.getTracks().forEach(track => { track.stop = () => { stopped++; }; track.getSettings = () => ({width: 1440, height: 900}); });
+    const stage = (kind, leg, revision) => call.handleFrame({rtc: "stage", callSessionId: "PR", revision, shareModeEnumId: "CsmAnyone",
+        stage: {kind, callLegId: leg, requests: []}});
+    try {
+        reset();
+        Object.assign(state, {current: "PR", legId: "ME", stageRevision: -1, stage: {kind: null, callLegId: null, requests: []}});
+        call.pc = {}; call.chain = Promise.resolve(); call.guest = null;
+        call.send = frame => sent.push(frame);
+        call.vm = {setUrl(url) { navigations.push(url); }, activeContainers: {}};
+        // the notice, and its end
+        call.handleFrame({rtc: "presenter", callSessionId: "PR", presenterSessionId: "P1", state: "live", agentName: "Assist",
+            account: "Sales viewer", externalWeb: false, guestsView: false, directors: ["ann"]});
+        assert.equal(state.presenter.account, "Sales viewer");
+        assert.ok(call.shareKind("browser") && call.shareKind("screen") && !call.shareKind("follow"));
+        // a member page: the presenter's internal screen is offered as Open in my view, never followed
+        stage("browser", "BROWSER", 1);
+        await call.followFrame({rtc: "follow", action: "navigate", from: "OTHER", path: "/qapps/BasicComms/Home", params: {}});
+        assert.equal(state.presenterPage, null, "only the presenter's leg");
+        await call.followFrame({rtc: "follow", action: "navigate", from: "BROWSER", path: "/qapps/BasicComms/Chat",
+            params: {chatRoomId: "R1", sessionToken: "x"}});
+        assert.deepEqual(state.presenterPage, {path: "/qapps/BasicComms/Chat", params: {chatRoomId: "R1"}});
+        assert.equal(state.following, false);
+        call.openPresenterPage();
+        assert.deepEqual(navigations, ["/qapps/BasicComms/Chat?chatRoomId=R1"]);
+        assert.equal(call.presenterFollow("/qapps/BasicComms/Home", {}), false, "not this leg's stage: nothing sent");
+        call.handleFrame({rtc: "presenter", callSessionId: "PR", presenterSessionId: "P1", state: "ended"});
+        assert.equal(state.presenter, null);
+        assert.equal(state.presenterPage, null);
+        // the call tab: the content tab picked with no picker and no camera, joined publish-only
+        navigator.mediaDevices.getDisplayMedia = async opts => { options = opts; return live; };
+        navigator.mediaDevices.getUserMedia = async () => { cameraAsked = true; return stream("audio"); };
+        call.join = async (id, leg, opts) => { joined = {id, leg, opts}; };
+        const size = await call.presenterCapture("PR", "ME", false);
+        assert.deepEqual(size, {width: 1440, height: 900});
+        assert.equal(options.preferCurrentTab, false);
+        assert.equal(options.selfBrowserSurface, "exclude");
+        assert.equal(options.audio, false);
+        assert.deepEqual(joined, {id: "PR", leg: "ME", opts: {publishOnly: true}});
+        assert.equal(cameraAsked, false);
+        assert.equal(call.presenterTab, true);
+        // on its own browser stage it sends the content tab's screen; off the stage (a host's Stop) the capture stays
+        stage("browser", "ME", 2);
+        assert.equal(call.presenterFollow("/qapps/BasicComms/Home", {chatRoomId: "R1"}), true);
+        assert.deepEqual(sent.filter(f => f.rtc === "follow").map(f => [f.action, f.path, f.params.chatRoomId]), [["navigate", "/qapps/BasicComms/Home", "R1"]]);
+        assert.ok(call.presenterStatus().onStage);
+        stage(null, null, 3);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.equal(stopped, 0, "the capture outlives a Stop presentation");
+        assert.equal(state.sharing, true);
+    } finally {
+        Object.assign(call, {send: prior.send, vm: prior.vm, guest: prior.guest, join: prior.join, pc: prior.pc, presenterTab: prior.presenterTab});
+        navigator.mediaDevices.getDisplayMedia = prior.capture;
+        navigator.mediaDevices.getUserMedia = prior.camera;
+        call.screenStream = null;
+        Object.assign(state, {presenter: null, presenterPage: null, sharing: false, capture: null, stage: {kind: null, callLegId: null, requests: []}, stageRevision: -1});
+        reset();
+    }
+});

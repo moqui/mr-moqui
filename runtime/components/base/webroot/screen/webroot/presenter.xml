@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="signin" method="post" require-session-token="false">
         <parameter name="key"/>
         <actions>
-            <service-call name="org.moqui.agent.PresenterServices.signIn#Presenter" in-map="{key:key}"/>
+            <service-call name="org.moqui.agent.PresenterServices.signIn#Presenter" in-map="{key: key}"/>
         </actions>
         <default-response type="none"/>
         <error-response type="none"/>

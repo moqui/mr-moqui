@@ -361,6 +361,9 @@ pub type TapId = u64;
 #[derive(Default)]
 struct Room {
     guest_screen_only: bool,
+    /// The opposite: only the members, never a guest, receive the presenter's screen (the Assist presenter's video
+    /// while its host has not let guests watch).
+    members_screen_only: bool,
     screen_leg: Option<Arc<str>>,
     peers: Vec<PeerId>,
     injected: Vec<Injected>,
@@ -547,7 +550,8 @@ impl Sfu {
                 track.leg != subscriber.leg
                     && (!track.source().is_screen()
                         || (room.screen_leg.as_ref() == Some(&track.leg)
-                            && (!room.guest_screen_only || (guest && track.source() == Source::Screen))))
+                            && (!room.guest_screen_only || (guest && track.source() == Source::Screen))
+                            && !(room.members_screen_only && guest)))
             })
             .map(|track| track.description(track.mid))
             .collect()
@@ -641,6 +645,7 @@ impl Sfu {
         peer.screen_of = screen_of.map(Arc::from);
         let room = self.rooms.entry(key.room.clone()).or_default();
         peer.guest_screen_only = room.guest_screen_only;
+        peer.members_screen_only = room.members_screen_only;
         peer.screen_leg.clone_from(&room.screen_leg);
         for other in room.peers.iter().filter_map(|pid| self.peers.get(pid)) {
             for t in other.tracks_in() {
@@ -722,6 +727,19 @@ impl Sfu {
                 if let Some(peer) = self.peers.get_mut(id) {
                     peer.guest_screen_only = room.guest_screen_only;
                     peer.screen_leg.clone_from(&room.screen_leg);
+                }
+            }
+        }
+    }
+
+    /// Whether only members, never guests, get the room's presenter screen (the Assist presenter, plans/Assist-Presenter.md
+    /// §2.10).
+    pub fn set_members_screen_only(&mut self, room: &str, on: bool) {
+        if let Some(room) = self.rooms.get_mut(room) {
+            room.members_screen_only = on;
+            for id in &room.peers {
+                if let Some(peer) = self.peers.get_mut(id) {
+                    peer.members_screen_only = on;
                 }
             }
         }
@@ -1029,7 +1047,8 @@ impl Sfu {
                 peer.relay.is_some()
                     || (peer.screen_of.is_none()
                         && publisher.screen_of.as_ref() != Some(&peer.key.leg)
-                        && (!room.guest_screen_only || peer.guest_video_recipient))
+                        && (!room.guest_screen_only || peer.guest_video_recipient)
+                        && !(room.members_screen_only && peer.guest_video_recipient))
             })
             .filter_map(|peer| {
                 // The relay's local subscription does not express all of its remote viewers' needs.
@@ -1252,8 +1271,8 @@ impl Sfu {
         let config = &self.config;
         for &pid in &room.peers {
             let Some(p) = self.peers.get_mut(&pid) else { continue };
-            if room.guest_screen_only
-                && !p.guest_video_recipient
+            if (room.guest_screen_only && !p.guest_video_recipient
+                || room.members_screen_only && p.guest_video_recipient)
                 && p.relay.is_none()
                 && matches!(&item,Propagated::MediaData(_,_,t) if t.source().is_screen())
             {

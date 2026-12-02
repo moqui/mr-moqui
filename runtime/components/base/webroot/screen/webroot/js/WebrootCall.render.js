@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "46ef0dcd", make: function (Vue) {
+        "m-call": { hash: "8ae75411", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -23,6 +23,7 @@
               const _component_q_select = _resolveComponent("q-select")
               const _component_q_toggle = _resolveComponent("q-toggle")
               const _component_m_call_presentation = _resolveComponent("m-call-presentation")
+              const _component_m_call_presenter = _resolveComponent("m-call-presenter")
               const _component_m_call_compact = _resolveComponent("m-call-compact")
               const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
               const _component_q_menu = _resolveComponent("q-menu")
@@ -479,18 +480,24 @@
                       view: _ctx.known
                     }, null, 8, ["view"]))
                   : _createCommentVNode("", true),
+                (_ctx.inThis && _ctx.known)
+                  ? (_openBlock(), _createBlock(_component_m_call_presenter, {
+                      key: 15,
+                      view: _ctx.known
+                    }, null, 8, ["view"]))
+                  : _createCommentVNode("", true),
                 (_ctx.inThis && _ctx.compactLayout && _ctx.known)
                   ? (_openBlock(), _createBlock(_component_m_call_compact, {
-                      key: 15,
+                      key: 16,
                       view: _ctx.known,
                       panel: _ctx.panel || _ctx.float,
                       float: _ctx.float,
                       label: _ctx.label
                     }, null, 8, ["view", "panel", "float", "label"]))
                   : _createCommentVNode("", true),
-                (_ctx.inThis && !_ctx.compactLayout && _ctx.mainTile && !(_ctx.call.stage.kind === 'screen' && _ctx.call.stage.callLegId !== _ctx.call.legId))
+                (_ctx.inThis && !_ctx.compactLayout && _ctx.mainTile && !(_ctx.moquiCall().shareKind(_ctx.call.stage.kind) && _ctx.call.stage.callLegId !== _ctx.call.legId))
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 16,
+                      key: 17,
                       style: {"height":"60vh"},
                       class: "q-mb-sm"
                     }, [
@@ -579,7 +586,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 17,
+                      key: 18,
                       style: _normalizeStyle(_ctx.gridStyle)
                     }, [
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.stripTiles, (tile) => {
@@ -666,13 +673,13 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && !_ctx.remotes.length)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 18,
+                      key: 19,
                       class: "m-muted"
                     }, _toDisplayString(_ctx.call.phase === 'connected' ? _ctx.t('Waiting for the others') : _ctx.t('Connecting')), 1))
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && (_ctx.call.captions.on || _ctx.call.captions.unavailable))
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 19,
+                      key: 20,
                       class: "m-call-captions q-pa-sm rounded-borders",
                       style: {"background":"rgba(0,0,0,.78)","color":"#fff"},
                       "aria-live": "polite"
@@ -715,7 +722,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 20,
+                      key: 21,
                       class: "row justify-center q-gutter-sm q-mt-sm"
                     }, [
                       _createVNode(_component_q_btn, {
@@ -1050,7 +1057,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && _ctx.call.participantsOpen && _ctx.known)
                   ? (_openBlock(), _createBlock(_component_q_list, {
-                      key: 21,
+                      key: 22,
                       bordered: "",
                       separator: "",
                       dense: "",
@@ -1156,7 +1163,7 @@
               ], 6))
             }
         } },
-        "m-call-actions": { hash: "5200a217", make: function (Vue) {
+        "m-call-actions": { hash: "fcd6c410", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, createElementBlock: _createElementBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -1306,6 +1313,32 @@
                                     _createVNode(_component_q_item_section, null, {
                                       default: _withCtx(() => [
                                         _createTextVNode(_toDisplayString(_ctx.t('Make it a meeting')), 1)
+                                      ]),
+                                      _: 1
+                                    })
+                                  ]),
+                                  _: 1
+                                }, 8, ["onClick"])), [
+                                  [_directive_close_popup]
+                                ])
+                              : _createCommentVNode("", true),
+                            (_ctx.canAddPresenter)
+                              ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                  key: 3,
+                                  clickable: "",
+                                  class: "m-call-add-presenter",
+                                  onClick: $event => (_ctx.state.presenterDialog = true)
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_item_section, { avatar: "" }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_icon, { name: "sym_o_smart_toy" })
+                                      ]),
+                                      _: 1
+                                    }),
+                                    _createVNode(_component_q_item_section, null, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.t('Add Assist presenter')), 1)
                                       ]),
                                       _: 1
                                     })
@@ -1500,7 +1533,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "f9ee8c95", make: function (Vue) {
+        "m-call-compact": { hash: "ef2304a4", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -1661,7 +1694,7 @@
                   [_vShow, !_ctx.call.hostPip]
                 ]),
                 _createVNode(_component_m_call_presentation, { view: _ctx.view }, null, 8, ["view"]),
-                (_ctx.call.stage.kind !== 'board' && !(_ctx.call.stage.kind === 'screen' && _ctx.call.stage.callLegId !== _ctx.call.legId))
+                (_ctx.call.stage.kind !== 'board' && !(_ctx.moquiCall().shareKind(_ctx.call.stage.kind) && _ctx.call.stage.callLegId !== _ctx.call.legId))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 1,
                       class: "col relative-position m-call-stage",
@@ -3155,7 +3188,7 @@
               ]))
             }
         } },
-        "m-call-presentation": { hash: "9f65979f", make: function (Vue) {
+        "m-call-presentation": { hash: "c353b42d", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withModifiers: _withModifiers, vModelSelect: _vModelSelect, vModelText: _vModelText, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -3173,6 +3206,7 @@
               const _component_q_card_actions = _resolveComponent("q-card-actions")
               const _component_q_card = _resolveComponent("q-card")
               const _component_q_dialog = _resolveComponent("q-dialog")
+              const _component_q_chip = _resolveComponent("q-chip")
               const _component_m_ink_layer = _resolveComponent("m-ink-layer")
               const _directive_close_popup = _resolveDirective("close-popup")
 
@@ -3185,7 +3219,7 @@
                         class: "text-subtitle2"
                       }, _toDisplayString(_ctx.presenter), 1))
                     : _createCommentVNode("", true),
-                  (_ctx.sharing && (_ctx.host || _ctx.mine))
+                  (_ctx.sharing && !_ctx.browserStage && (_ctx.host || _ctx.mine))
                     ? (_openBlock(), _createBlock(_component_q_btn, {
                         key: 1,
                         flat: "",
@@ -3195,9 +3229,29 @@
                         onClick: $event => (_ctx.mine ? _ctx.stop() : _ctx.command('stop',{previousLegId:_ctx.owner}))
                       }, null, 8, ["label", "onClick"]))
                     : _createCommentVNode("", true),
-                  (_ctx.eligible && !(_ctx.mine && _ctx.followStage))
+                  (_ctx.browserStage && _ctx.host)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
                         key: 2,
+                        flat: "",
+                        dense: "",
+                        color: "negative",
+                        label: _ctx.t('Stop presentation'),
+                        onClick: $event => (_ctx.command('stop',{previousLegId:_ctx.owner}))
+                      }, null, 8, ["label", "onClick"]))
+                    : _createCommentVNode("", true),
+                  (_ctx.browserStage && _ctx.call.presenterPage && !_ctx.guest)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 3,
+                        flat: "",
+                        dense: "",
+                        icon: "sym_o_open_in_new",
+                        label: _ctx.t('Open in my view'),
+                        onClick: _ctx.openPresenterPage
+                      }, null, 8, ["label", "onClick"]))
+                    : _createCommentVNode("", true),
+                  (_ctx.eligible && !(_ctx.mine && _ctx.followStage))
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 4,
                         flat: "",
                         dense: "",
                         icon: "sym_o_present_to_all",
@@ -3208,7 +3262,7 @@
                     : _createCommentVNode("", true),
                   (!_ctx.guest)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 3,
+                        key: 5,
                         flat: "",
                         dense: "",
                         icon: "sym_o_draw",
@@ -3219,7 +3273,7 @@
                     : _createCommentVNode("", true),
                   (_ctx.supported && (!_ctx.mine || (_ctx.boardId && !_ctx.call.sharing)) && !_ctx.asking)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 4,
+                        key: 6,
                         flat: "",
                         dense: "",
                         icon: "sym_o_present_to_all",
@@ -3231,7 +3285,7 @@
                     : _createCommentVNode("", true),
                   (_ctx.asking)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 5,
+                        key: 7,
                         flat: "",
                         dense: "",
                         label: _ctx.t('Cancel presentation request'),
@@ -3240,7 +3294,7 @@
                     : _createCommentVNode("", true),
                   (_ctx.host)
                     ? (_openBlock(), _createBlock(_component_q_btn_dropdown, {
-                        key: 6,
+                        key: 8,
                         flat: "",
                         dense: "",
                         label: _ctx.t('Who can present')
@@ -3590,9 +3644,39 @@
                       }, null, 8, ["disable", "label", "onClick"])
                     ]))
                   : _createCommentVNode("", true),
-                (_ctx.sharing && _ctx.stream)
+                (_ctx.browserStage)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 5,
+                      role: "status",
+                      class: "m-call-presenter-banner row items-center q-gutter-xs text-caption"
+                    }, [
+                      _createVNode(_component_q_icon, { name: "sym_o_smart_toy" }),
+                      _createElementVNode("span", null, _toDisplayString(_ctx.presenterBanner), 1),
+                      (_ctx.presenterPaused)
+                        ? (_openBlock(), _createBlock(_component_q_chip, {
+                            key: 0,
+                            dense: "",
+                            square: "",
+                            color: "warning",
+                            "text-color": "black"
+                          }, {
+                            default: _withCtx(() => [
+                              _createTextVNode(_toDisplayString(_ctx.t('Paused')), 1)
+                            ]),
+                            _: 1
+                          }))
+                        : _createCommentVNode("", true)
+                    ]))
+                  : _createCommentVNode("", true),
+                (_ctx.guestHidden)
+                  ? (_openBlock(), _createElementBlock("p", {
+                      key: 6,
+                      class: "text-caption"
+                    }, _toDisplayString(_ctx.t('The host has not shared the presenter with guests')), 1))
+                  : _createCommentVNode("", true),
+                (_ctx.sharing && _ctx.stream)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 7,
                       class: "row items-center q-gutter-xs m-stage-ink-tools"
                     }, [
                       (_ctx.mine || _ctx.host)
@@ -3703,7 +3787,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.sharing && _ctx.stream)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 6,
+                      key: 8,
                       ref: "viewport",
                       class: _normalizeClass(["m-present-viewport relative-position", {'m-present-preview':_ctx.mine}]),
                       style: _normalizeStyle({height:_ctx.mine?'8rem':_ctx.landscape?'calc(100dvh - 3rem)':'min(58dvh,48rem)',maxWidth:_ctx.mine?'15rem':'100%',background:'#121212',borderRadius:'8px',overflow:'hidden',touchAction:'none'}),
@@ -3736,7 +3820,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.sharing && _ctx.stream && !_ctx.mine)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 7,
+                      key: 9,
                       class: "row items-center q-gutter-xs"
                     }, [
                       _createVNode(_component_q_btn, {
@@ -3762,7 +3846,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.tabControls)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 8,
+                      key: 10,
                       class: "row items-center q-gutter-xs"
                     }, [
                       _createVNode(_component_q_btn, {
@@ -3789,10 +3873,495 @@
                   : _createCommentVNode("", true),
                 (_ctx.notice)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 9,
+                      key: 11,
                       role: "status",
                       class: "text-caption"
                     }, _toDisplayString(_ctx.notice), 1))
+                  : _createCommentVNode("", true)
+              ]))
+            }
+        } },
+        "m-call-presenter": { hash: "217341f8", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createBlock: _createBlock, withModifiers: _withModifiers, renderList: _renderList, Fragment: _Fragment } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_card_section = _resolveComponent("q-card-section")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
+              const _component_q_select = _resolveComponent("q-select")
+              const _component_q_toggle = _resolveComponent("q-toggle")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_card_actions = _resolveComponent("q-card-actions")
+              const _component_q_card = _resolveComponent("q-card")
+              const _component_q_dialog = _resolveComponent("q-dialog")
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_chip = _resolveComponent("q-chip")
+              const _component_q_space = _resolveComponent("q-space")
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_q_item_label = _resolveComponent("q-item-label")
+              const _component_q_list = _resolveComponent("q-list")
+              const _component_q_expansion_item = _resolveComponent("q-expansion-item")
+              const _directive_close_popup = _resolveDirective("close-popup")
+
+              return (_openBlock(), _createElementBlock("div", { class: "m-call-presenter-host" }, [
+                _createVNode(_component_q_dialog, {
+                  modelValue: _ctx.call.presenterDialog,
+                  "onUpdate:modelValue": $event => ((_ctx.call.presenterDialog) = $event)
+                }, {
+                  default: _withCtx(() => [
+                    _createVNode(_component_q_card, {
+                      style: {"width":"min(30rem,95vw)"},
+                      class: "m-call-presenter-start"
+                    }, {
+                      default: _withCtx(() => [
+                        _createVNode(_component_q_card_section, null, {
+                          default: _withCtx(() => [
+                            _createElementVNode("h2", { class: "text-h6 q-my-none" }, _toDisplayString(_ctx.t('Add Assist presenter')), 1),
+                            _createElementVNode("p", { class: "text-caption" }, _toDisplayString(_ctx.t('Assist shows a browser on the stage, signed in to an account that only reads, and works it on the requests of the hosts and the people they name.')), 1)
+                          ]),
+                          _: 1
+                        }),
+                        _createVNode(_component_q_card_section, { class: "q-gutter-sm" }, {
+                          default: _withCtx(() => [
+                            _createVNode(_component_q_select, {
+                              dense: "",
+                              outlined: "",
+                              "emit-value": "",
+                              "map-options": "",
+                              modelValue: _ctx.agentId,
+                              "onUpdate:modelValue": $event => ((_ctx.agentId) = $event),
+                              options: _ctx.profiles,
+                              label: _ctx.t('Presenter profile')
+                            }, {
+                              "no-option": _withCtx(() => [
+                                _createVNode(_component_q_item, null, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_item_section, { class: "text-grey" }, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.t('No presenter profile you may use')), 1)
+                                      ]),
+                                      _: 1
+                                    })
+                                  ]),
+                                  _: 1
+                                })
+                              ]),
+                              _: 1
+                            }, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                            _createVNode(_component_q_select, {
+                              dense: "",
+                              outlined: "",
+                              "emit-value": "",
+                              "map-options": "",
+                              modelValue: _ctx.size,
+                              "onUpdate:modelValue": $event => ((_ctx.size) = $event),
+                              options: _ctx.sizeOptions,
+                              label: _ctx.t('Size')
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                            _createVNode(_component_q_toggle, {
+                              modelValue: _ctx.guestsView,
+                              "onUpdate:modelValue": $event => ((_ctx.guestsView) = $event),
+                              label: _ctx.t('Guests may watch')
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                            _createVNode(_component_q_toggle, {
+                              modelValue: _ctx.agentMayResize,
+                              "onUpdate:modelValue": $event => ((_ctx.agentMayResize) = $event),
+                              label: _ctx.t('Let the presenter change its size')
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                            _createVNode(_component_q_toggle, {
+                              "model-value": false,
+                              disable: "",
+                              label: _ctx.t('External sites (not available yet)')
+                            }, null, 8, ["label"]),
+                            (_ctx.refusal)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  role: "alert",
+                                  class: "text-negative text-caption"
+                                }, _toDisplayString(_ctx.refusal), 1))
+                              : _createCommentVNode("", true)
+                          ]),
+                          _: 1
+                        }),
+                        _createVNode(_component_q_card_actions, { align: "right" }, {
+                          default: _withCtx(() => [
+                            _withDirectives(_createVNode(_component_q_btn, {
+                              flat: "",
+                              "no-caps": "",
+                              label: _ctx.t('Cancel')
+                            }, null, 8, ["label"]), [
+                              [_directive_close_popup]
+                            ]),
+                            _createVNode(_component_q_btn, {
+                              unelevated: "",
+                              "no-caps": "",
+                              color: "primary",
+                              disable: !_ctx.agentId || _ctx.busy,
+                              loading: _ctx.busy,
+                              label: _ctx.t('Start'),
+                              onClick: _ctx.start
+                            }, null, 8, ["disable", "loading", "label", "onClick"])
+                          ]),
+                          _: 1
+                        })
+                      ]),
+                      _: 1
+                    })
+                  ]),
+                  _: 1
+                }, 8, ["modelValue", "onUpdate:modelValue"]),
+                (_ctx.panel)
+                  ? (_openBlock(), _createBlock(_component_q_card, {
+                      key: 0,
+                      flat: "",
+                      bordered: "",
+                      class: "m-call-presenter-panel q-pa-sm q-mb-sm"
+                    }, {
+                      default: _withCtx(() => [
+                        _createElementVNode("div", { class: "row items-center q-gutter-xs" }, [
+                          _createVNode(_component_q_icon, { name: "sym_o_smart_toy" }),
+                          _createElementVNode("span", { class: "text-subtitle2" }, _toDisplayString(_ctx.p.agentName || _ctx.t('Assist presenter')), 1),
+                          (_ctx.p.account)
+                            ? (_openBlock(), _createElementBlock("span", {
+                                key: 0,
+                                class: "text-caption m-muted"
+                              }, "· " + _toDisplayString(_ctx.t('signed in as {account}').replace('{account}', _ctx.p.account)), 1))
+                            : _createCommentVNode("", true),
+                          _createElementVNode("span", { class: "text-caption m-muted" }, "· " + _toDisplayString(_ctx.p.size) + " · " + _toDisplayString(_ctx.p.externalWeb ? _ctx.t('external sites on') : _ctx.t('internal only')) + _toDisplayString(_ctx.p.guestsView ? ' · ' + _ctx.t('guests may watch') : ''), 1),
+                          (_ctx.paused)
+                            ? (_openBlock(), _createBlock(_component_q_chip, {
+                                key: 1,
+                                dense: "",
+                                square: "",
+                                color: "warning",
+                                "text-color": "black"
+                              }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.pauseText), 1)
+                                ]),
+                                _: 1
+                              }))
+                            : _createCommentVNode("", true),
+                          _createVNode(_component_q_space),
+                          (!_ctx.paused)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 2,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                icon: "sym_o_pause",
+                                label: _ctx.t('Pause'),
+                                onClick: $event => (_ctx.act('pausePresenter'))
+                              }, null, 8, ["label", "onClick"]))
+                            : _createCommentVNode("", true),
+                          (_ctx.paused && _ctx.host)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 3,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                icon: "sym_o_play_arrow",
+                                label: _ctx.t('Resume'),
+                                onClick: $event => (_ctx.act('resumePresenter'))
+                              }, null, 8, ["label", "onClick"]))
+                            : _createCommentVNode("", true),
+                          (_ctx.host && _ctx.onStage)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 4,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                icon: "sym_o_cancel_presentation",
+                                label: _ctx.t('Stop presentation'),
+                                onClick: _ctx.stopPresentation
+                              }, null, 8, ["label", "onClick"]))
+                            : _createCommentVNode("", true),
+                          (_ctx.host)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 5,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                color: "negative",
+                                icon: "sym_o_stop_circle",
+                                label: _ctx.t('End'),
+                                onClick: _ctx.end
+                              }, null, 8, ["label", "onClick"]))
+                            : _createCommentVNode("", true)
+                        ]),
+                        _createElementVNode("form", {
+                          class: "row q-gutter-xs q-mt-xs",
+                          onSubmit: _withModifiers(_ctx.sendRequest, ["prevent"])
+                        }, [
+                          _createVNode(_component_q_input, {
+                            dense: "",
+                            outlined: "",
+                            class: "col",
+                            modelValue: _ctx.requestText,
+                            "onUpdate:modelValue": $event => ((_ctx.requestText) = $event),
+                            label: _ctx.t('Ask Assist to…')
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "primary",
+                            type: "submit",
+                            disable: !_ctx.requestText.trim(),
+                            label: _ctx.t('Send')
+                          }, null, 8, ["disable", "label"])
+                        ], 40, ["onSubmit"]),
+                        (_ctx.queue.length)
+                          ? (_openBlock(), _createBlock(_component_q_list, {
+                              key: 0,
+                              dense: "",
+                              class: "q-mt-xs"
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_item_label, { header: "" }, {
+                                  default: _withCtx(() => [
+                                    _createTextVNode(_toDisplayString(_ctx.t('Requests')), 1)
+                                  ]),
+                                  _: 1
+                                }),
+                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.queue, (r) => {
+                                  return (_openBlock(), _createBlock(_component_q_item, {
+                                    key: r.presenterRequestId
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_label, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(r.text), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          _createVNode(_component_q_item_label, { caption: "" }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(r.requestedBy) + " · " + _toDisplayString(r.status === 'running' ? _ctx.t('running') : _ctx.t('waiting')), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024)
+                                        ]),
+                                        _: 2
+                                      }, 1024),
+                                      (_ctx.host)
+                                        ? (_openBlock(), _createBlock(_component_q_item_section, {
+                                            key: 0,
+                                            side: ""
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_btn, {
+                                                flat: "",
+                                                dense: "",
+                                                "no-caps": "",
+                                                label: r.status === 'running' ? _ctx.t('Cancel') : _ctx.t('Drop'),
+                                                onClick: $event => (_ctx.act(r.status === 'running' ? 'cancelPresenterRequest' : 'dropPresenterRequest', {presenterRequestId: r.presenterRequestId}))
+                                              }, null, 8, ["label", "onClick"])
+                                            ]),
+                                            _: 2
+                                          }, 1024))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 2
+                                  }, 1024))
+                                }), 128))
+                              ]),
+                              _: 1
+                            }))
+                          : _createCommentVNode("", true),
+                        (_ctx.host && _ctx.asks.length)
+                          ? (_openBlock(), _createBlock(_component_q_list, {
+                              key: 1,
+                              dense: "",
+                              class: "q-mt-xs"
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_item_label, { header: "" }, {
+                                  default: _withCtx(() => [
+                                    _createTextVNode(_toDisplayString(_ctx.t('Asks')), 1)
+                                  ]),
+                                  _: 1
+                                }),
+                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.asks, (r) => {
+                                  return (_openBlock(), _createBlock(_component_q_item, {
+                                    key: r.presenterRequestId
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_label, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(r.text), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          _createVNode(_component_q_item_label, { caption: "" }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(r.requestedBy), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024)
+                                        ]),
+                                        _: 2
+                                      }, 1024),
+                                      _createVNode(_component_q_item_section, {
+                                        side: "",
+                                        class: "row no-wrap"
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_btn, {
+                                            flat: "",
+                                            dense: "",
+                                            "no-caps": "",
+                                            label: _ctx.t('Approve once'),
+                                            onClick: $event => (_ctx.act('decidePresenterAsk', {presenterRequestId: r.presenterRequestId, decision: 'once'}))
+                                          }, null, 8, ["label", "onClick"]),
+                                          _createVNode(_component_q_btn, {
+                                            flat: "",
+                                            dense: "",
+                                            "no-caps": "",
+                                            label: _ctx.t('Approve and make director'),
+                                            onClick: $event => (_ctx.act('decidePresenterAsk', {presenterRequestId: r.presenterRequestId, decision: 'director'}))
+                                          }, null, 8, ["label", "onClick"]),
+                                          _createVNode(_component_q_btn, {
+                                            flat: "",
+                                            dense: "",
+                                            "no-caps": "",
+                                            color: "negative",
+                                            label: _ctx.t('Decline'),
+                                            onClick: $event => (_ctx.act('decidePresenterAsk', {presenterRequestId: r.presenterRequestId, decision: 'decline'}))
+                                          }, null, 8, ["label", "onClick"])
+                                        ]),
+                                        _: 2
+                                      }, 1024)
+                                    ]),
+                                    _: 2
+                                  }, 1024))
+                                }), 128))
+                              ]),
+                              _: 1
+                            }))
+                          : _createCommentVNode("", true),
+                        (_ctx.host)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 2,
+                              class: "row items-center q-gutter-xs q-mt-xs"
+                            }, [
+                              _createElementVNode("span", { class: "text-caption" }, _toDisplayString(_ctx.t('Directors')) + ":", 1),
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.directors, (userId) => {
+                                return (_openBlock(), _createBlock(_component_q_chip, {
+                                  key: userId,
+                                  dense: "",
+                                  removable: "",
+                                  onRemove: $event => (_ctx.act('revokePresenterDirector', {userId}))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createTextVNode(_toDisplayString(_ctx.nameOf(userId)), 1)
+                                  ]),
+                                  _: 2
+                                }, 1032, ["onRemove"]))
+                              }), 128)),
+                              (_ctx.candidates.length)
+                                ? (_openBlock(), _createBlock(_component_q_select, {
+                                    key: 0,
+                                    dense: "",
+                                    outlined: "",
+                                    "emit-value": "",
+                                    "map-options": "",
+                                    modelValue: _ctx.directorId,
+                                    "onUpdate:modelValue": $event => ((_ctx.directorId) = $event),
+                                    options: _ctx.candidates,
+                                    label: _ctx.t('Name a director'),
+                                    style: {"min-width":"12rem"}
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                                : _createCommentVNode("", true),
+                              (_ctx.directorId)
+                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                    key: 1,
+                                    flat: "",
+                                    dense: "",
+                                    "no-caps": "",
+                                    label: _ctx.t('Add'),
+                                    onClick: _ctx.grant
+                                  }, null, 8, ["label", "onClick"]))
+                                : _createCommentVNode("", true)
+                            ]))
+                          : _createCommentVNode("", true),
+                        (_ctx.acts.length)
+                          ? (_openBlock(), _createBlock(_component_q_expansion_item, {
+                              key: 3,
+                              dense: "",
+                              label: _ctx.t('What it did'),
+                              class: "q-mt-xs"
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_list, { dense: "" }, {
+                                  default: _withCtx(() => [
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.acts, (a, i) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, { key: i }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_label, { class: "text-caption" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(a.summary || (a.tool + ' ' + (a.action || ''))), 1)
+                                                ]),
+                                                _: 2
+                                              }, 1024),
+                                              _createVNode(_component_q_item_label, { caption: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(a.by ? a.by + ' · ' : '') + _toDisplayString(a.url), 1)
+                                                ]),
+                                                _: 2
+                                              }, 1024)
+                                            ]),
+                                            _: 2
+                                          }, 1024)
+                                        ]),
+                                        _: 2
+                                      }, 1024))
+                                    }), 128))
+                                  ]),
+                                  _: 1
+                                })
+                              ]),
+                              _: 1
+                            }, 8, ["label"]))
+                          : _createCommentVNode("", true),
+                        (_ctx.refusal)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 4,
+                              role: "alert",
+                              class: "text-negative text-caption"
+                            }, _toDisplayString(_ctx.refusal), 1))
+                          : _createCommentVNode("", true)
+                      ]),
+                      _: 1
+                    }))
+                  : _createCommentVNode("", true),
+                (_ctx.canAsk)
+                  ? (_openBlock(), _createElementBlock("form", {
+                      key: 1,
+                      class: "m-call-presenter-ask row q-gutter-xs q-mb-sm",
+                      onSubmit: _withModifiers(_ctx.sendAsk, ["prevent"])
+                    }, [
+                      _createVNode(_component_q_input, {
+                        dense: "",
+                        outlined: "",
+                        class: "col",
+                        modelValue: _ctx.askText,
+                        "onUpdate:modelValue": $event => ((_ctx.askText) = $event),
+                        label: _ctx.t('Ask the presenter')
+                      }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                      _createVNode(_component_q_btn, {
+                        flat: "",
+                        "no-caps": "",
+                        type: "submit",
+                        disable: !_ctx.askText.trim(),
+                        label: _ctx.t('Ask')
+                      }, null, 8, ["disable", "label"])
+                    ], 40, ["onSubmit"]))
                   : _createCommentVNode("", true)
               ]))
             }
