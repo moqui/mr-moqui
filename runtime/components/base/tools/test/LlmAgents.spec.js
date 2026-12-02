@@ -94,7 +94,7 @@ feature("an agent is stored as the runtime reads it, and a field that would not 
         badId.errors.includes("cannot name an agent")
         another.errors.includes("ADMIN_LOGIN_AS")
         own.errors == ""
-        sfc.errors == "" && sfc.messages.includes("worker renderer")
+        sfc.errors == "" && sfc.messages.includes("Vue SFC canvases")
         // the refused changes left the row as the accepted ones made it
         after.agentName == "Fresh" && after.surfaces == "drawer,chat" && after.instructionsLocation == null
         after.runAsUserId == ADMIN_ID && after.canvasDialects == "openui,vue-sfc"

@@ -1281,9 +1281,12 @@ action name; a height clamped to 60–4000). What fails is dropped (a read or su
   and revalidated once a version like any other.
 
 **Residual risks**, accepted (answered open question 2: the watchdog and the link and resource restrictions). These are
-why the dialect is **off by default per agent**, and why **the worker renderer is required before Vue SFC is enabled for
-any agent that reads untrusted content** (a component in a worker that sends DOM operations to an allowlist applier with
-no `href`, `action`, `<meta>` or navigation; the watchdog and the checks are not a substitute for it). A component the
+why the dialect is **off by default per agent**, and why **an agent that reads untrusted content never has it**
+(decided Dec 2, 2026, plans/LLM-A2A-Assist2.md AS27, in place of a worker renderer: a component in a worker sending DOM
+operations to an allowlist applier, which Quasar's components, needing the real DOM, could not run in). Saving an agent
+that names `vue-sfc` while it answers A2A or MCP clients, is a chat member, may call a remote A2A agent or MCP server,
+or has a document trigger is refused; a run of such an agent made so by seed data or a later remote row gets no Vue SFC
+canvases, and an error names the agent once. A component the
 model wrote, perhaps steered by text in data it read, can still move data it read out of the page through channels CSP
 does not close, and the watchdog catches a navigation only after the request has left:
 
@@ -1292,11 +1295,13 @@ does not close, and the watchdog catches a navigation only after the request has
   `load` nor a `pagehide`, so it leaves **no watchdog signal at all**; even an ordinary navigation leaves only after the
   request, carrying whatever the component put in the URL, has gone. CSP ships no navigation directive (`navigate-to` was
   dropped) and the Navigation API's `navigate` event does not fire in an opaque-origin document, so the frame cannot be
-  made to cancel it.
+  made to cancel it. The frame is framed by `/assist/sandboxHost`, whose `frame-src` allows only this site's
+  `/assist/sandbox`, so the frame's own navigation cannot load another site's page (a request to this site, a 204 and
+  a download still go unseen).
 - **WebRTC.** `connect-src 'none'` does **not** govern `RTCPeerConnection`, so a STUN/TURN server URL could carry data
   out over DNS/UDP. The runtime deletes `RTCPeerConnection`, `webkitRTCPeerConnection` and `RTCDataChannel` before the
-  component runs and the server's check refuses them, but a renderer the model replaced could restore them; only the
-  worker renderer removes the capability for good.
+  component runs and the server's check refuses them, but a renderer the model replaced could restore them, which is
+  why an agent that reads untrusted content does not write Vue SFC (above).
 - **Other sites' images.** The "Other sites" option adds `https:` to `img-src`, so `new Image().src` could carry a
   read's data to any host. That is why a Vue SFC canvas **cannot read through the proxy while other sites are on** (above):
   the two are mutually exclusive, which closes this channel but does not remove the toggle's own risk for content the
@@ -1552,7 +1557,8 @@ dialects and Constitution domains, a New agent dialog, and each agent's page wit
 Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
 `org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each
 field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
-dialects of this server (naming `vue-sfc` saves with a warning: [the worker renderer](#the-canvas) is not built),
+dialects of this server (naming `vue-sfc` is refused for an agent that reads content other people wrote, as
+[Vue SFC canvases](#vue-sfc-canvases) says, and saves with a warning otherwise),
 Constitution domains, budgets above 0, a start path on this server, a2aSkillsJson a JSON list, and the role group and
 users existing. Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
 `chatUserId` (its chat member) other than the caller need `ADMIN_LOGIN_AS` and an account holding nothing the caller

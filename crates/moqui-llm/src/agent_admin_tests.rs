@@ -98,3 +98,36 @@ fn a_new_agent_has_a_plain_id_and_the_editor_sets_neither_its_key_nor_the_seed_m
     }
     assert!(!FIELDS.contains(&"agentId") && !FIELDS.contains(&"isSystem"));
 }
+
+#[test]
+fn an_agent_that_reads_what_others_wrote_is_named_with_why_and_a_plain_one_is_not() {
+    use moqui_lib::object::Value;
+    let facade = moqui_core::testing::open();
+    let make = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+        row
+    };
+    let plain = make("moqui.agent.AgentDefinition", &[("agentId", "UT_PLAIN"), ("canvasDialects", "vue-sfc")]);
+    assert!(super::untrusted_sources(&facade, &plain).unwrap().is_empty());
+    let member = make(
+        "moqui.agent.AgentDefinition",
+        &[("agentId", "UT_MEMBER"), ("chatUserId", "EX_JOHN_DOE"), ("exposeMcp", "Y")],
+    );
+    let sources = super::untrusted_sources(&facade, &member).unwrap();
+    assert_eq!(sources, vec!["it answers MCP clients", "it is a chat member"]);
+    make("moqui.agent.AgentRemoteA2a", &[("remoteId", "UT_REMOTE"), ("allowedAgents", "OTHER, UT_PLAIN")]);
+    make(
+        "moqui.agent.AgentTrigger",
+        &[("triggerId", "UT_TRIG"), ("agentId", "UT_PLAIN"), ("triggerTypeEnumId", "AgttDocument")],
+    );
+    let sources = super::untrusted_sources(&facade, &plain).unwrap();
+    assert_eq!(sources, vec!["it delegates to remote A2A agents", "a document trigger starts it"]);
+    make("moqui.agent.AgentMcpServer", &[("mcpServerId", "UT_MCP"), ("allowedAgents", "*")]);
+    assert!(super::untrusted_sources(&facade, &member)
+        .unwrap()
+        .contains(&"it calls remote MCP servers".to_string()));
+}

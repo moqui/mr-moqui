@@ -73,6 +73,50 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, Error>;
 
+/// What makes an agent read content other people wrote (plans/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,
+/// it is a chat member, a remote A2A agent or MCP server lets it call it, or a document trigger starts it. Such an agent
+/// may not write Vue SFC canvases, which run the code it writes as the user (the worker renderer is not built).
+///
+/// # Errors
+///
+/// A read failed.
+pub(crate) fn untrusted_sources(facade: &EntityFacade, agent: &moqui_core::entity::EntityValue) -> Result<Vec<String>, Error> {
+    let agent_id = text_of(agent, "agentId").unwrap_or_default();
+    let flag = |field: &str| text_of(agent, field).as_deref() == Some("Y");
+    let mut sources = Vec::new();
+    if flag("exposeA2a") {
+        sources.push("it answers A2A clients".to_string());
+    }
+    if flag("exposeMcp") {
+        sources.push("it answers MCP clients".to_string());
+    }
+    if text_of(agent, "chatUserId").is_some() {
+        sources.push("it is a chat member".to_string());
+    }
+    for (entity, what) in [
+        ("moqui.agent.AgentRemoteA2a", "it delegates to remote A2A agents"),
+        ("moqui.agent.AgentMcpServer", "it calls remote MCP servers"),
+    ] {
+        let rows = facade.find(entity)?.disable_authz().list()?;
+        let names_it = rows.values().iter().any(|row| {
+            text_of(row, "allowedAgents").is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
+        });
+        if names_it {
+            sources.push(what.to_string());
+        }
+    }
+    let documents = facade
+        .find("moqui.agent.AgentTrigger")?
+        .eq("agentId", Value::string(&agent_id))
+        .eq("triggerTypeEnumId", Value::string("AgttDocument"))
+        .disable_authz()
+        .count()?;
+    if documents > 0 {
+        sources.push("a document trigger starts it".to_string());
+    }
+    Ok(sources)
+}
+
 fn add_error(text: impl Into<String>) {
     let text = text.into();
     ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
@@ -347,17 +391,25 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
             problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
         }
     }
+    let vue_sfc = text_of(&row, "canvasDialects").is_some_and(|names| list_of(&names).contains(&"vue-sfc"));
+    if vue_sfc {
+        let sources = untrusted_sources(facade, &row)?;
+        if !sources.is_empty() {
+            problems.push(format!(
+                "canvasDialects: an agent that reads content other people wrote ({}) may not write Vue SFC canvases, \
+                 which run the code it writes as the user; take vue-sfc out, or what it reads",
+                sources.join("; ")
+            ));
+        }
+    }
     if !problems.is_empty() {
         for problem in problems {
             add_error(problem);
         }
         return Ok(BTreeMap::new());
     }
-    if text_of(&row, "canvasDialects").is_some_and(|names| list_of(&names).contains(&"vue-sfc")) {
-        add_warning(
-            "This agent may write Vue SFC canvases, which run code it writes as the user: the worker renderer is not \
-             built, so keep it off for an agent that reads content other people wrote",
-        );
+    if vue_sfc {
+        add_warning("This agent may write Vue SFC canvases, which run code it writes as the user");
     }
     let created = existing.is_none();
     if created {

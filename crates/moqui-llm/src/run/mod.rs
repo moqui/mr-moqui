@@ -317,6 +317,13 @@ pub(crate) fn quietly<T>(body: impl FnOnce() -> T) -> T {
 }
 
 /// `body` in a transaction of its own, or the one in place.
+/// Whether this is the first time this process refuses Vue SFC to `agent_id` (its error is logged once).
+fn first_refusal(agent_id: &str) -> bool {
+    static REFUSED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut guard = REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.get_or_insert_with(Default::default).insert(agent_id.to_string())
+}
+
 pub(crate) fn in_tx<T>(facade: &EntityFacade, body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     facade
         .transactions_for(RUN)?
@@ -607,8 +614,23 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 caps = caps.with([crate::tools::caps::UI_SCREEN_XML, crate::tools::caps::UI_QVUE_SCREEN]);
             }
         }
-        // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default)
-        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect));
+        // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
+        // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
+        // row made it (AS27), with an error naming it once
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
+            && agent.row.as_ref().is_some_and(|row| {
+                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+                if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                    tracing::error!(
+                        agent = agent.agent_id.as_str(),
+                        "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
+                        agent.agent_id,
+                        sources.join("; ")
+                    );
+                }
+                !sources.is_empty()
+            });
+        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
         let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits);
         let quota = crate::usage::check_quota(&facade, &llm.conf().limits, &request.user_id, "agent", now_millis())?;
