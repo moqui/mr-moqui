@@ -25,9 +25,13 @@ along with this software (see the LICENSE.md file). If not, see
     answered with the outcomes it had and does nothing again. Each item is worked in a transaction of its own
     (process#InboundItem), in order: a malformed item is rejected by its itemId and the rest go on. An item maps to a local
     event once (ChatEventExternal, unique on the bridge, the external room and the external event id): one seen before is a
-    duplicate, and one this server sent there (origin outbound) is an echo; both change nothing. An edit, reaction or delete
-    whose target has no mapping yet waits (CbiWaiting) and is worked again when later input maps it, so an edit stays behind
-    its send; one older than a day is rejected (targetMissing). An edit older than the last one applied is stale.
+    duplicate, and one this server sent there (origin outbound) is an echo; both change nothing. A message another server
+    relayed carries an origin mark between adapters that declare it (read#RelayMark; plans/Chat-Mesh.md §4.13): it is
+    taken out of the text and kept in the mapping's metadata; one that holds this server's mark is an echo, and one that
+    began in an external room this room takes in directly (on a bridge that is not disabled) is a duplicate, both kept so
+    a repeat and their edits change nothing. An edit, reaction or delete whose target has no mapping yet waits
+    (CbiWaiting) and is worked again when later input maps it, so an edit stays behind its send; one older than a day is
+    rejected (targetMissing). An edit older than the last one applied is stale.
     Accepted items go through ChatServices' shared send, edit, reaction and redaction logic as the external actor
     (senderActorId), so unread counts, threads and agent dispatch work as for local events, and nothing goes back to the bridge
     it came from.
@@ -346,9 +350,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="process" noun="InboundItem" allow-remote="false" transaction="cache">
         <description>Internal: one item of a batch, in the caller's new transaction: checked, deduped, its external user and
             actor found or made (a member of the room from its first item on), then sent, edited, reacted or deleted through
-            ChatServices as that actor with the bridge as its source. Out: outcome (accepted, duplicate, echo, waiting, stale,
-            rejected), reasonCode (malformed, attachmentsUnsupported, noMapping, notInbound, notMember, archived, notOwn) and
-            message, and the local eventSeq. An error the shared logic adds (a refusal) rolls this item back.</description>
+            ChatServices as that actor with the bridge as its source. A message's or edit's origin mark is read first
+            (read#RelayMark): taken out of the text and kept in the mapping's metadataJson (relayMark); a message whose mark
+            holds this server's is an echo, and one that began in a room this room takes in directly a duplicate (kept with
+            relayDrop, so its edits, reactions and deletes are dropped as it was); its deliveries to the room it began in, or
+            to every mapping once it has passed the most servers, are taken out. Out: outcome (accepted, duplicate, echo,
+            waiting, stale, rejected), reasonCode (malformed, attachmentsUnsupported, noMapping, notInbound, notMember,
+            archived, notOwn) and message, and the local eventSeq. An error the shared logic adds (a refusal) rolls this item back.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="item" type="Map" required="true"/>
@@ -376,13 +384,14 @@ along with this software (see the LICENSE.md file). If not, see
             const type = field('type', 32)
             const externalRoomId = field('externalRoomId'), externalEventId = field('externalEventId'), externalUserId = field('externalUserId')
             const displayName = field('displayName'), avatarUrl = field('avatarUrl', 1024), relatesTo = field('relatesToExternalEventId')
-            const text = field('text', 65536), key = field('key', 64), replyTo = field('replyToExternalEventId')
+            let text = field('text', 65536)
+            const key = field('key', 64), replyTo = field('replyToExternalEventId'), relayMark = field('relayMark', 128)
             // a mention of the whole room from the network (GroupMe's @all): only @room, made of the text's first @all or @everyone
             const mentions = item.mentions == null ? [] : Array.isArray(item.mentions) || (item.mentions && typeof item.mentions.length === 'number') ? Array.from(item.mentions) : null
             if (mentions === null || mentions.some((value) => value !== '@room')) { reject('malformed', 'A mention from a bridge is @room only'); return }
             if (!TYPES.includes(type)) { reject('malformed', 'An item is a message, edit, reaction or redaction'); return }
             if (!externalRoomId || !externalEventId || !externalUserId) { reject('malformed', 'An item names its room, its event and its sender'); return }
-            if ([displayName, avatarUrl, relatesTo, text, key, replyTo].some((value) => value === undefined)) { reject('malformed', 'A field of the item is too long'); return }
+            if ([displayName, avatarUrl, relatesTo, text, key, replyTo, relayMark].some((value) => value === undefined)) { reject('malformed', 'A field of the item is too long'); return }
             if (item.attachments != null && Array.from(item.attachments || []).length) { reject('attachmentsUnsupported', 'Files from a bridge come as media'); return }
             // a message's files (C4-SMS: MMS), fetched below by the bridge's adapter
             const media = item.media == null ? [] : Array.isArray(item.media) || (item.media && typeof item.media.length === 'number') ? Array.from(item.media) : null
@@ -405,11 +414,52 @@ along with this software (see the LICENSE.md file). If not, see
                     .condition('externalEventId', externalEventId).one()
             if (known) { outcome = known.originEnumId === 'CeoOutbound' ? 'echo' : 'duplicate'; eventSeq = known.eventSeq ?? null; return }
 
+            // a relayed message's origin mark (plans/Chat-Mesh.md §4.13): out of the text, into the mapping's metadata
+            let relay = null
+            if (type === 'message' || type === 'edit') {
+                relay = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.read#RelayMark').parameters({chatRoomId: mapping.chatRoomId,
+                    chatBridgeId: chatBridgeId, text: text, relayMark: relayMark}).call()
+                if (ec.message.hasError()) return
+                if (relay.text != null) text = relay.text
+            }
+            // the network's metadata with the relay's keys, which are this server's alone (a network's own relayMark or
+            // relayDrop is dropped); over 4000 characters the network's part is left out and metadataCut set
+            const metadataOf = (extra) => {
+                const given = item.metadata != null ? JSON.parse(JSON.stringify(item.metadata)) : null
+                const base = given && typeof given === 'object' && !Array.isArray(given) ? given : given != null ? {metadata: given} : {}
+                delete base.relayMark
+                delete base.relayDrop
+                const keys = Object.assign(relay?.relayMark ? {relayMark: relay.relayMark} : {}, extra || {})
+                if (!Object.keys(base).length && !Object.keys(keys).length) return null
+                const json = JSON.stringify(Object.assign(base, keys))
+                return json.length <= 4000 ? json : JSON.stringify(Object.assign({metadataCut: true}, keys))
+            }
+            // one this server relayed before (an echo), or a copy of what came in from a room this room takes in (a
+            // duplicate): kept, without an event, so a repeat and its edits change nothing
+            if (type === 'message' && (relay.verdict === 'own' || relay.verdict === 'origin')) {
+                const dropped = ec.entity.makeValue('moqui.chat.ChatEventExternal')
+                dropped.setSequencedIdPrimary()
+                dropped.setFields({chatRoomId: mapping.chatRoomId, chatBridgeId: chatBridgeId, chatRoomBridgeId: mapping.chatRoomBridgeId,
+                    externalRoomId: externalRoomId, externalEventId: externalEventId, originEnumId: 'CeoInbound',
+                    originDate: originMillis != null ? new Date(originMillis) : now, metadataJson: metadataOf({relayDrop: relay.verdict}),
+                    createdDate: now}, true, null, null)
+                dropped.create()
+                outcome = relay.verdict === 'own' ? 'echo' : 'duplicate'
+                ec.logger.info(`Chat room ${mapping.chatRoomId}: a relayed message from bridge ${chatBridgeId} (${externalEventId}) dropped as ${outcome}, mark ${relay.relayMark}`)
+                return
+            }
+
             // what an edit, reaction or delete is about: it waits for its mapping
             let target = null
             if (type !== 'message') {
                 target = ec.entity.find('moqui.chat.ChatEventExternal').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                         .condition('externalEventId', relatesTo).one()
+                // about a relayed copy kept without an event: as that copy was
+                let dropped = null
+                if (target && target.eventSeq == null && target.metadataJson) {
+                    try { dropped = JSON.parse(target.metadataJson)?.relayDrop ?? null } catch (err) { dropped = null }
+                }
+                if (dropped === 'own' || dropped === 'origin') { outcome = dropped === 'own' ? 'echo' : 'duplicate'; return }
                 if (!target || target.eventSeq == null) { outcome = 'waiting'; return }
             }
 
@@ -467,7 +517,7 @@ along with this software (see the LICENSE.md file). If not, see
             external.setFields({chatRoomId: chatRoomId, chatBridgeId: chatBridgeId, chatRoomBridgeId: mapping.chatRoomBridgeId,
                 externalRoomId: externalRoomId, externalEventId: externalEventId, originEnumId: 'CeoInbound',
                 originDate: originMillis != null ? new Date(originMillis) : now,
-                metadataJson: item.metadata ? JSON.stringify(item.metadata).slice(0, 4000) : null, createdDate: now}, true, null, null)
+                metadataJson: metadataOf(null), createdDate: now}, true, null, null)
             external.create()
 
             const common = {chatRoomId: chatRoomId, senderActorId: actor.chatActorId, sourceChatBridgeId: chatBridgeId}
@@ -508,6 +558,11 @@ along with this software (see the LICENSE.md file). If not, see
                     replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds}, common)).call()
                 if (ec.message.hasError()) return
                 eventSeq = out.eventSeq
+                // not back into the room it began in; nowhere once it has passed the most servers. append#Event wrote the
+                // rows in this transaction and the worker is woken after the commit, so none of these was sent
+                const skip = relay ? Array.from(relay.skipChatRoomBridgeIdList || []) : []
+                if (skip.length && eventSeq != null) ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatRoomId', chatRoomId)
+                        .condition('eventSeq', eventSeq).condition('chatRoomBridgeId', 'in', skip).disableAuthz().deleteAll()
             } else {
                 const targetEvent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', target.eventSeq).one()
                 if (!targetEvent) { reject('noMapping', 'What it is about is gone'); return }
@@ -550,6 +605,30 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!authzWasDisabled) ec.artifactExecution.enableAuthz()
             }
         ]]></script></actions>
+    </service>
+
+    <service verb="read" noun="RelayMark" type="rust" location="moqui_core::service::chat_bridge::relay::read_relay_mark"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (process#InboundItem; plans/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md#relays): the
+            origin mark of an item that came in on chatBridgeId for room chatRoomId, from the network's metadata (relayMark)
+            or the text form at the end of text (" §origin.hop..."), read only when the bridge's adapter declares
+            relay_marks (else text comes back whole and the verdict is relay). Out: text without the text form, relayMark
+            (the mark, or none), verdict (relay: post and relay it; own: it holds this server's mark, an echo; origin: it
+            began in an external room this room takes in directly on a bridge that is not disabled, a copy of what came
+            from there; last: it has passed the most servers, post it and relay it nowhere) and skipChatRoomBridgeIdList
+            (the mappings it does not go out on: the room it began in, or every one for last).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="text"/>
+            <parameter name="relayMark"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="text"/>
+            <parameter name="relayMark"/>
+            <parameter name="verdict"/>
+            <parameter name="skipChatRoomBridgeIdList" type="List"/>
+        </out-parameters>
     </service>
 
     <service verb="lookup" noun="BridgeNumber" type="rust" location="moqui_core::service::chat_bridge::lookup_bridge_number"

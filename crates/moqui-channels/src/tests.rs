@@ -2535,6 +2535,8 @@ fn a_member_mappings_room_id_reads_as_its_pair_and_its_text_names_its_sender() {
         html: None,
         sender_name: Some("A very long sender name that goes past thirty".to_string()),
         sender_user_id: None,
+        origin_network: None,
+        relay_mark: None,
         attachments: vec![
             moqui_core::service::chat_bridge::DeliveryAttachment {
                 chat_attachment_id: "a".to_string(),
@@ -2565,6 +2567,18 @@ fn a_member_mappings_room_id_reads_as_its_pair_and_its_text_names_its_sender() {
     let cut = member_request(&request, 20, 10, 5_000_000);
     assert_eq!(cut.text.as_deref().map(|text| text.chars().count()), Some(20));
     assert!(cut.text.unwrap().ends_with('…'));
+    // a sender on another network is named with it (plans/Chat-Mesh.md §4.13); a text member's text carries no mark
+    let relayed = moqui_core::service::chat_bridge::DeliveryRequest {
+        sender_name: Some("Ana".to_string()),
+        origin_network: Some("XMPP".to_string()),
+        relay_mark: Some("abcd.efgh".to_string()),
+        attachments: Vec::new(),
+        ..request
+    };
+    assert_eq!(
+        member_request(&relayed, 1600, 10, 5_000_000).text.as_deref(),
+        Some("Ana (XMPP): See the schedule")
+    );
 }
 
 mod rcs;

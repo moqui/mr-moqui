@@ -182,7 +182,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   so and keeps its messages, which go out once it is back. An edit, a delete or a reaction the network cannot carry is
   not offered. The terminal shows the same, with Send again. Room settings, Bridges lists where the room goes; a bridge
   administrator connects it to another network there (the bridge, the room or conversation there, which way messages
-  go), changes or ends it. See [Chat bridges](../interfaces/Chat-Bridges.md).
+  go), changes or ends it. A room connected to several networks relays between them: a message from one goes to the
+  others named with its sender and network (`Ana (XMPP): ...`). See [Chat bridges](../interfaces/Chat-Bridges.md).
 - <a id="groupme"></a>**GroupMe** (not yet tested with GroupMe). Settings, Chat, GroupMe connects your own GroupMe
   account with its access token (from dev.groupme.com): each of your groups, Topics ("Group › Topic") and direct
   conversations becomes a room you own, under Bridged. A heart is a like there and back, `@room` is `@all`, and pictures

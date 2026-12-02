@@ -631,6 +631,8 @@ fn send_mms(local: &Gate, telnyx: &str, bridge_id: &str, key: &str, attachment: 
             html: None,
             sender_name: None,
             sender_user_id: None,
+            origin_network: None,
+            relay_mark: None,
             attachments: vec![DeliveryAttachment {
                 chat_attachment_id: attachment.to_string(),
                 file_name: Some("photo.png".to_string()),

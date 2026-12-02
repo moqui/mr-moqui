@@ -72,6 +72,7 @@ pub(in crate::service) fn register(
     web::register(map)?;
     edge::register(map)?;
     provider::register(map)?;
+    relay::register(map)?;
     Ok(())
 }
 
@@ -138,6 +139,11 @@ pub struct Capabilities {
     /// The most characters of text one message carries on the network; 0 for no limit the adapter knows. A chat
     /// command's answer is cut to it, with `more` for the rest.
     pub text_max: u32,
+    /// The adapter carries relay origin marks (plans/Chat-Mesh.md §4.13, [`RelayMark`]): it sends a relayed message's
+    /// [`DeliveryRequest::relay_mark`] and its input's marks are read. Only an adapter whose network rooms other servers
+    /// relay too (a mesh channel) says so; for any other a mark is neither sent nor read, so a person cannot append one
+    /// to keep a message from this server. The default is false.
+    pub relay_marks: bool,
 }
 
 /// Where a bridge's webhook signature is checked when an edge node takes the network's requests (plans/archive/Edge-Node.md
@@ -228,6 +234,13 @@ pub struct DeliveryRequest {
     pub sender_name: Option<String>,
     /// The local user who sent it (none for an external actor's event); an adapter checks its own sending rules by it.
     pub sender_user_id: Option<String>,
+    /// The short label of the sender's network (`XMPP`, `SMS`) when they are on another bridge than this one: a
+    /// relayed message names them by [`DeliveryRequest::sender_label`] (plans/Chat-Mesh.md §4.13).
+    pub origin_network: Option<String>,
+    /// The origin mark of a message relayed from another bridge (`q7kab2.m3xdf5`, [`RelayMark`]), only for an adapter
+    /// that declares [`Capabilities::relay_marks`], to carry in its network's metadata, else by
+    /// [`DeliveryRequest::with_relay_mark`]; none for a local user's message.
+    pub relay_mark: Option<String>,
     /// The message's files, in order.
     pub attachments: Vec<DeliveryAttachment>,
     /// The network's id of the message an edit, reaction or delete is about (of the reaction a reaction delete takes
@@ -1702,6 +1715,7 @@ fn request_of(
         _ => None,
     };
     let sender_name = sender_name(facade, event)?;
+    let origin = relay::origin_of(facade, event, bridge_id)?;
     let attachments = match kind {
         DeliveryKind::Message => attachments_of(facade, &room_id, int_of(row, "eventSeq").unwrap_or(0))?,
         _ => Vec::new(),
@@ -1733,6 +1747,8 @@ fn request_of(
         html,
         sender_name,
         sender_user_id: text_of(event, "senderUserId"),
+        origin_network: origin.network,
+        relay_mark: origin.mark,
         attachments,
         target_remote_id,
         reaction_key,
@@ -1962,6 +1978,10 @@ pub use edge::{
 #[path = "chat_bridge_provider.rs"]
 mod provider;
 pub use provider::{CONTENT_SWEEP_AGE_MILLIS, TYPING_EVERY_MILLIS};
+
+#[path = "chat_bridge_relay.rs"]
+mod relay;
+pub use relay::{room_tag, server_mark, strip_mark, RelayMark, MARK_SIGN, MAX_HOPS};
 
 #[cfg(test)]
 #[path = "chat_bridge_tests.rs"]

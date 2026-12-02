@@ -708,17 +708,19 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="ChatBridge" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
         <seed-data>
+            <!-- a type's optionValue, else its description, is the network's short label a relayed message names its
+                sender with: Ana (XMPP) (plans/Chat-Mesh.md §4.13) -->
             <moqui.basic.EnumerationType description="Chat Bridge Type" enumTypeId="ChatBridgeType"/>
             <moqui.basic.Enumeration description="XMPP" enumId="CbtXmpp" enumCode="xmpp" enumTypeId="ChatBridgeType" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Matrix" enumId="CbtMatrix" enumCode="matrix" enumTypeId="ChatBridgeType" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Matrix appservice" enumId="CbtMatrixAppservice" enumCode="matrix-appservice" enumTypeId="ChatBridgeType" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="Matrix appservice" optionValue="Matrix" enumId="CbtMatrixAppservice" enumCode="matrix-appservice" enumTypeId="ChatBridgeType" sequenceNum="3"/>
             <moqui.basic.Enumeration description="SMS" enumId="CbtSms" enumCode="sms" enumTypeId="ChatBridgeType" sequenceNum="4"/>
             <moqui.basic.Enumeration description="WhatsApp" enumId="CbtWhatsApp" enumCode="whatsapp" enumTypeId="ChatBridgeType" sequenceNum="5"/>
             <moqui.basic.Enumeration description="Messenger" enumId="CbtMessenger" enumCode="messenger" enumTypeId="ChatBridgeType" sequenceNum="6"/>
             <moqui.basic.Enumeration description="Instagram" enumId="CbtInstagram" enumCode="instagram" enumTypeId="ChatBridgeType" sequenceNum="7"/>
             <moqui.basic.Enumeration description="Telegram" enumId="CbtTelegram" enumCode="telegram" enumTypeId="ChatBridgeType" sequenceNum="8"/>
             <moqui.basic.Enumeration description="Slack" enumId="CbtSlack" enumCode="slack" enumTypeId="ChatBridgeType" sequenceNum="9"/>
-            <moqui.basic.Enumeration description="Microsoft Teams" enumId="CbtTeams" enumCode="teams" enumTypeId="ChatBridgeType" sequenceNum="10"/>
+            <moqui.basic.Enumeration description="Microsoft Teams" optionValue="Teams" enumId="CbtTeams" enumCode="teams" enumTypeId="ChatBridgeType" sequenceNum="10"/>
             <moqui.basic.Enumeration description="Discord" enumId="CbtDiscord" enumCode="discord" enumTypeId="ChatBridgeType" sequenceNum="11"/>
             <moqui.basic.Enumeration description="RCS" enumId="CbtRcs" enumCode="rcs" enumTypeId="ChatBridgeType" sequenceNum="12"/>
             <moqui.basic.Enumeration description="GroupMe" enumId="CbtGroupMe" enumCode="groupme" enumTypeId="ChatBridgeType" sequenceNum="13"/>
@@ -827,6 +829,18 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="From the network" enumId="CeoInbound" enumCode="inbound" enumTypeId="ChatEventOrigin" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Sent to the network" enumId="CeoOutbound" enumCode="outbound" enumTypeId="ChatEventOrigin" sequenceNum="2"/>
         </seed-data>
+    </entity>
+
+    <entity entity-name="ChatRelayIdentity" package="moqui.chat" use="configuration" cache="never">
+        <description>This server's identity in relayed messages (plans/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md
+            Relays): one row, identityKey "server", made at the first relay with a random relayServerId and kept, so every
+            node of a cluster, sharing the database, has the same relay mark (chat_bridge_relay.rs server_mark). Not a
+            secret. A database copied to another deployment (a staging copy) carries the same id, and the two would take
+            each other's relays for their own: delete the row on the copy, and it makes its own once its nodes restart
+            (each node keeps the mark it read).</description>
+        <field name="identityKey" type="id" is-pk="true"/>
+        <field name="relayServerId" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="ChatBridgeMediaDay" package="moqui.chat" use="transactional" cache="never">

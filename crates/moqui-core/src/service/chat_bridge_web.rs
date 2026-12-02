@@ -818,6 +818,8 @@ fn send_bridge_direct(
         html: None,
         sender_name: None,
         sender_user_id: param(parameters, "senderUserId"),
+        origin_network: None,
+        relay_mark: None,
         attachments: Vec::new(),
         target_remote_id: None,
         reaction_key: None,

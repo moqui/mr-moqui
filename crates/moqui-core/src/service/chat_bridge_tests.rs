@@ -59,6 +59,10 @@ struct Sent {
     target: Option<String>,
     thread: Option<String>,
     rich: Option<serde_json::Value>,
+    /// The sender as the request names them (`Ana (XMPP)`).
+    label: Option<String>,
+    /// The origin mark it carried.
+    mark: Option<String>,
 }
 
 #[derive(Default)]
@@ -95,7 +99,21 @@ impl TestAdapter {
                 media_max_bytes: 0,
                 sender_verified: false,
                 text_max: 0,
+                relay_marks: false,
             },
+            network: Mutex::new(Network::default()),
+            start_fails: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    /// One that carries relay origin marks (a mesh channel's adapter), for the relay tests.
+    fn marking(name: &str) -> Arc<Self> {
+        let plain = Self::new(name, true, true);
+        let mut caps = plain.caps.clone();
+        caps.relay_marks = true;
+        Arc::new(Self {
+            name: name.to_string(),
+            caps,
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
         })
@@ -167,6 +185,8 @@ impl ChatBridgeAdapter for TestAdapter {
                     target: request.target_remote_id.clone(),
                     thread: request.external_thread_id.clone(),
                     rich: request.rich.clone(),
+                    label: request.sender_label(0),
+                    mark: request.relay_mark.clone(),
                 });
                 id
             }
@@ -472,6 +492,9 @@ fn quiet_panics() {
 }
 
 // ---- the tests ----
+
+#[path = "chat_bridge_relay_tests.rs"]
+mod relay;
 
 #[test]
 fn local_actors_are_their_users() {
@@ -1356,6 +1379,8 @@ fn a_refused_file_goes_as_the_messages_words() {
         html: None,
         sender_name: None,
         sender_user_id: Some("alice".to_string()),
+        origin_network: None,
+        relay_mark: None,
         attachments: vec![super::DeliveryAttachment {
             chat_attachment_id: "A1".to_string(),
             file_name: Some("sticker.webp".to_string()),
