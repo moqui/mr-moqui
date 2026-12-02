@@ -530,6 +530,23 @@ fn dev_cert_is_generated_once_and_loads() {
     let store = CertStore::new(dir.clone());
     assert!(store.lookup(Some("localhost")).is_some());
     assert!(store.lookup(None).is_some());
+    // one key for both leaves, a private file the issuer names (so no warning asks to seal it)
+    for stem in ["localhost", "default"] {
+        let key = dir.join(format!("{stem}.key"));
+        assert!(
+            dev_issuer::manages_key(&dir, &std::fs::read_to_string(&key).unwrap()),
+            "{stem}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{stem}"
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
