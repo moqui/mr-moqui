@@ -990,7 +990,13 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 beside the docked drawer, "The canvas"); a language picker for
 Translate (the user's language is the target); the history's filters, rename, export and attach; and the phone's "View
 page" pill.
-The composer is a plain text area rather than `m-rich-text`.
+The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
+work on its text.
+
+**Labels.** The drawer's labels (`moqui.assist.labels`) are English in the script and localized once when Assist starts,
+through the page's l10n catalog (`moqui.l10n.localize`, [Qvt-Client](../ui/Qvt-Client.md)), as the chat card's are; the
+English stays in `moqui.assist.labelsEn`. mr-l10n carries their es and zh rows (`EsWebrootDelta.xml`,
+`ZhWebrootDelta.xml`); a label's `{placeholders}` are kept in its translation.
 
 ## The canvas
 

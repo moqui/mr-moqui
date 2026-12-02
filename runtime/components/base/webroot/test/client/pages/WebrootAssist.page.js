@@ -956,3 +956,24 @@ test("Assist settings: a list filtered by every word, counted, and its rows turn
     const many = Array.from({ length: 1201 }, (_, at) => "T" + at);
     assert.deepEqual(assist.settingsChunks(many, assist.SETTINGS_MAX_IDS).map((chunk) => chunk.length), [500, 500, 201]);
 });
+
+test("the labels in the user's language: each English label through the catalog once, the English kept, a missing one left", () => {
+    const saved = Object.assign({}, assist.labels);
+    const savedEn = assist.labelsEn;
+    try {
+        assist.labelsEn = null;
+        const catalog = { "New conversation": "Nueva conversación", "At most {n} files": "Como máximo {n} archivos" };
+        assist.localizeLabels((text) => catalog[text] || text);
+        assert.equal(assist.labels.newConversation, "Nueva conversación");
+        assert.equal(assist.labels.attachTooMany.replace("{n}", 3), "Como máximo 3 archivos", "a placeholder survives");
+        assert.equal(assist.labels.history, "History", "a label the catalog lacks stays English");
+        assert.equal(assist.labelsEn.newConversation, "New conversation");
+        // again, from the English: a second catalog replaces the first rather than translating a translation
+        assist.localizeLabels((text) => (text === "New conversation" ? "新建对话" : ""));
+        assert.equal(assist.labels.newConversation, "新建对话");
+        assert.equal(assist.labels.attachTooMany, "At most {n} files", "an empty answer keeps the English");
+    } finally {
+        Object.assign(assist.labels, saved);
+        assist.labelsEn = savedEn;
+    }
+});

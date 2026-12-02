@@ -1616,6 +1616,18 @@
 
         // Start in the page: the tab's id, the bootstrap (which shows the button for a user who may use Assist), the keys, the
         // URL listener, the hand-off's form answers, the AgentRun signals and the page's visibility.
+        // The labels in the user's language, once: each English label through the l10n catalog (the app mounts once the
+        // catalog is in, as the chat card's localizeTree takes it), the English kept in labelsEn. In place, so the
+        // methods that read assist.labels directly get them too; mr-l10n carries the es and zh rows.
+        localizeLabels(localize) {
+            if (!assist.labelsEn) assist.labelsEn = Object.assign({}, assist.labels);
+            if (typeof localize !== "function") return;
+            Object.keys(assist.labelsEn).forEach((key) => {
+                const text = localize(assist.labelsEn[key]);
+                assist.labels[key] = typeof text === "string" && text ? text : assist.labelsEn[key];
+            });
+        },
+
         start(vm) {
             // the page's settings say whether the user may use Assist (qapps.xml: the llm feature on and AgentUse)
             if (assist.vm || !(moqui.config && moqui.config.assist)) return;
@@ -1623,6 +1635,7 @@
             if (moqui.previewToken) return;
             assist.vm = vm;
             assist.clientId = assist.clientIdOf(storage("sessionStorage"));
+            assist.localizeLabels(moqui.l10n && moqui.l10n.localize ? (text) => moqui.l10n.localize(text) : null);
             if (vm.labels) Object.assign(assist.labels, pick(vm.labels));
             const width = Number(kept("localStorage", "ASSIST_WIDTH"));
             if (width >= 320 && width <= 720) S().width = width;
