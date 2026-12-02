@@ -775,6 +775,12 @@ Markdown (the calls above). A row bound to a record has a link mark. Hooks: `[da
 `[data-assist-history-menu=<conversationId>]`, `[data-assist-history-action=rename|attach|export]`,
 `[data-assist-history-rename]`, `[data-assist-history-record]`, `[data-assist-history-more]`.
 
+**View page** (below 600 px, plans/LLM-A2A-Assist2.md AS25). On a phone the drawer covers the page, so when this tab
+applies an agent's navigation (`ui.navigate`) or a hand-off (`handoff.started`) while the drawer is open, the drawer
+folds into a bar at the bottom of the screen (`#m-assist-pill`): Assist's status, or for a hand-off "Review it, then
+Save" with Let Assist save it and Skip (`[data-assist-pill-action=return|skip|open]`; an edited form asks again first,
+as the card does). A tap on the bar opens the drawer again. A float and a wider screen never fold.
+
 **Undocked** (plans/archive/Terminal-Fancy.md §10.5, the floats of [Qvt-Client](../ui/Qvt-Client.md#floats)). Undock
 (`#m-assist-undock`, beside Close; not below 600 px nor on a handheld screen) shuts the drawer and shows the body in a
 float of kind `assist`, 420 by 640 at the right to start. The body is one instance in both places: the teleport moves it,
@@ -1013,8 +1019,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
-beside the docked drawer, "The canvas"); and the phone's "View
-page" pill.
+beside the docked drawer, "The canvas").
 The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
 work on its text.
 

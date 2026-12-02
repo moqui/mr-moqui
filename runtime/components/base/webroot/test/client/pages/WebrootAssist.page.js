@@ -1000,3 +1000,13 @@ test("the history's params: search, a filter, the page's record for This record,
     assert.equal(assist.historyParams({ filter: "record" }, null, 0), null, "This record with no record on the page asks nothing");
     assert.equal(assist.historyParams({ filter: "record" }, { entity: "x" }, 0), null);
 });
+
+test("the phone's View page pill: a navigation or a hand-off folds the open drawer below 600 px, never a float or a wide screen", () => {
+    const phone = { phone: true, open: true, floated: false };
+    assert.equal(assist.shouldFold("ui.navigate", phone), true);
+    assert.equal(assist.shouldFold("handoff.started", phone), true);
+    assert.equal(assist.shouldFold("ui.fill", phone), false, "a fill on the page shown keeps the drawer");
+    assert.equal(assist.shouldFold("ui.navigate", { phone: false, open: true }), false);
+    assert.equal(assist.shouldFold("ui.navigate", { phone: true, open: false }), false, "nothing to fold");
+    assert.equal(assist.shouldFold("handoff.started", { phone: true, open: true, floated: true }), false);
+});

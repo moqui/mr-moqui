@@ -1545,7 +1545,7 @@
     // ---- the drawer in the page (assist.start; nothing below runs under Node) ----
 
     // the state the components draw
-    assist.state = reactive({ available: false, bootstrap: null, open: false, mounted: false, pane: "chat", width: 420, followOn: true,
+    assist.state = reactive({ available: false, bootstrap: null, open: false, folded: false, mounted: false, pane: "chat", width: 420, followOn: true,
         convo: assist.emptyState(), draft: "", tier: null, agentId: null, tasks: null, taskCount: 0, history: { list: [], search: "", loading: false, hasMore: false, filter: "all", pageIndex: 0, editing: null },
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
@@ -1699,6 +1699,7 @@
         // Show Assist in whichever form is current (§10.5): the drawer, or the float shown and raised while it is undocked.
         openDrawer(focus) {
             S().mounted = true;
+            S().folded = false;
             const float = assist.floatOf();
             if (float) moqui.floats.focus(float.id);
             else {
@@ -1708,7 +1709,22 @@
             assist.schedulePrompts();
             if (focus) assist.focusComposer();
         },
-        closeDrawer() { S().open = false; keep("sessionStorage", "moqui.assist.open", "false"); },
+        closeDrawer() { S().open = false; S().folded = false; keep("sessionStorage", "moqui.assist.open", "false"); },
+        // The phone's View page pill (AS25): below 600 px the docked drawer covers the page, so while the agent shows the
+        // user a page (a navigation it applied, a hand-off's form) it folds into a bar at the bottom with the status; a tap
+        // opens it again. Never for a float, nor wider screens, where the page is beside the drawer.
+        isPhone() { return (Number(root.innerWidth) || 1024) < 600; },
+        shouldFold(type, where) {
+            const at = where || {};
+            return !!(at.phone && at.open && !at.floated && (type === "ui.navigate" || type === "handoff.started"));
+        },
+        fold() { S().folded = true; S().open = false; },
+        unfold() { S().folded = false; assist.openDrawer(); },
+        // the hand-off the pill acts on: the conversation's one still watching a form
+        watchingHandoff() {
+            const handoffs = S().convo.handoffs || {};
+            return Object.keys(handoffs).map((key) => handoffs[key]).find((one) => assist.watching(one)) || null;
+        },
         // Mod+J and the header button: open and focus the composer; from inside Assist it closes the drawer, or hides the float
         // (a hidden float is still a float: the next one shows it)
         toggle(fromKey) {
@@ -2531,6 +2547,7 @@
             const vm = assist.vm;
             const p = event.payload || {};
             const labels = labelsOf(vm);
+            if (assist.shouldFold(event.type, { phone: assist.isPhone(), open: S().open, floated: !!assist.floatOf() })) assist.fold();
             if (event.type === "ui.navigate") {
                 const checked = assist.safePath(p.path, p.parameters, { linkBase: vm.linkBasePath || "/qapps" });
                 if (!checked.ok) { console.warn("Assist navigation refused: " + checked.error, p.path); return null; }
@@ -3044,14 +3061,38 @@
             // a canvas takes the page beside the drawer, so the drawer pushes it rather than covering its right side
             overlay() { return this.$q.screen.width < 1440 && !(this.$q.screen.width >= 600 && assist.canvasShown()); },
             // the float's body while Assist floats, else null (the teleport is off: the body is in the drawer)
-            floatTarget() { return moqui.floats ? moqui.floats.target("assist", "") : null; }
+            floatTarget() { return moqui.floats ? moqui.floats.target("assist", "") : null; },
+            labels() { return labelsOf(this); },
+            // the folded drawer's bar (the View page pill): the hand-off it waits on, and the status it shows
+            handoff() { return st().folded ? assist.watchingHandoff() : null; },
+            pillText() { return this.handoff ? this.labels.handoff : (assist.statusOf(st().convo) || this.labels.assist); }
+        },
+        data() { return { confirmReturn: false }; },
+        methods: {
+            unfold() { this.confirmReturn = false; assist.unfold(); },
+            returnIt() {
+                const handoff = this.handoff;
+                if (!handoff) return;
+                if (!this.confirmReturn && assist.handoffEdited(handoff, assist.gatherForms())) { this.confirmReturn = true; return; }
+                this.confirmReturn = false;
+                assist.returnHandoff(handoff);
+            },
+            skipIt() { this.confirmReturn = false; if (this.handoff) assist.abandonHandoff(this.handoff, "skipped"); }
         },
         template:
             '<q-drawer v-model="open" side="right" bordered persistent :width="width" :breakpoint="0" :overlay="overlay" class="m-assist" id="m-assist-drawer" data-assist-drawer>' +
                 '<teleport :to="floatTarget || \'body\'" :disabled="!floatTarget">' +
                     '<m-assist-body v-if="s.mounted" :floated="!!floatTarget"></m-assist-body>' +
                 '</teleport>' +
-            '</q-drawer>'
+            '</q-drawer>' +
+            '<div v-if="s.folded && phone" id="m-assist-pill" class="m-assist-pill row items-center no-wrap q-pa-xs shadow-4 rounded-borders" data-assist-self role="status"' +
+                ' :class="$q.dark.isActive ? \'bg-grey-10\' : \'bg-white\'" style="position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 3000" @click="unfold">' +
+                '<q-icon name="sym_o_auto_awesome" color="primary" size="sm" class="q-mx-xs"></q-icon>' +
+                '<div class="col text-caption" data-assist-pill-status><div class="ellipsis">{{pillText}}</div><div v-if="confirmReturn" class="text-warning">{{labels.returnEdited}}</div></div>' +
+                '<template v-if="handoff"><q-btn dense flat no-caps color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="handoff.status === \'returning\'" data-assist-pill-action="return" @click.stop="returnIt"></q-btn>' +
+                    '<q-btn dense flat no-caps :label="labels.skip" :loading="handoff.status === \'abandoning\'" data-assist-pill-action="skip" @click.stop="skipIt"></q-btn></template>' +
+                '<q-btn dense flat round icon="sym_o_expand_less" :aria-label="labels.open" data-assist-pill-action="open" @click.stop="unfold"></q-btn>' +
+            '</div>'
     };
 
     // What is in the drawer, docked or floated (§10.5): the header, the panes, the thread, the cards and the composer. The root
