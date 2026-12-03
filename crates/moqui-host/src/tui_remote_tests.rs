@@ -304,5 +304,5 @@ fn the_tui_client_has_a_connect_timeout_shorter_than_the_request_one() {
         source.contains("client(\n            std::time::Duration::from_secs(CONNECT_SECONDS),"),
         "Http::new does not give its client CONNECT_SECONDS"
     );
-    assert!(CONNECT_SECONDS < TIMEOUT_SECONDS);
+    const { assert!(CONNECT_SECONDS < TIMEOUT_SECONDS) };
 }
