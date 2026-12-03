@@ -268,6 +268,11 @@ pub fn duration_text(minutes: u32) -> String {
 /// put the dialog up again and again until a tired person says yes.
 pub const DECLINE_PAUSE: Duration = Duration::from_secs(30);
 
+/// A restore the device's own prompt did not confirm (the phone's BiometricPrompt cancelled or failed): the key stays
+/// shut, and the memory is kept.
+pub const NOT_CONFIRMED_ON_DEVICE: &str =
+    "The key was not opened from this device: the device's lock or a biometric was not confirmed";
+
 /// The app's dialog of the vault's device memory, kept on the client's state: whether one is showing (one at a time,
 /// so a page cannot pile them up), and when the person last declined, by account ([`DECLINE_PAUSE`], on the monotonic
 /// clock, which a change of the wall clock does not move).
@@ -436,6 +441,9 @@ impl MemoryCall<'_> {
             Restore::Declined => Err(refused
                 .take()
                 .unwrap_or_else(|| "The key was not opened from this device".to_string())),
+            // the device's own prompt (the phone's lock or a biometric) answered no, or was cancelled: said as that,
+            // not as a device to unlock, which is what the page shows for the reason "unlock"
+            Restore::NeedsUnlock => Err(NOT_CONFIRMED_ON_DEVICE.to_string()),
             other => Ok(other.to_json()),
         }
     }

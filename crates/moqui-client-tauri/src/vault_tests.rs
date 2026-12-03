@@ -18,13 +18,14 @@ use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_client::keys::FileKeyStore;
-use moqui_client::vault::memory::{Key32, StoreMemoryKeys, KIND_OS};
+use moqui_client::vault::memory::{Key32, KeyError, MemoryKeys, StoreMemoryKeys, KIND_DEVICE_LOCK, KIND_OS};
 use moqui_client::vault::server::{MemoryServer, Registered, ServerError};
 use serde_json::{json, Value};
 use tauri::http::{HeaderMap, HeaderValue};
 
 use super::{
     account_text, duration_text, is_vault_screen, note_request, MemoryAsk, MemoryAsking, MemoryCall, DECLINE_PAUSE,
+    NOT_CONFIRMED_ON_DEVICE,
 };
 use crate::tests::{fixture, Fixture};
 
@@ -591,4 +592,62 @@ fn the_dialog_says_the_time_in_hours_and_minutes() {
     assert_eq!(duration_text(121), "2 hours 1 minute");
     assert_eq!(MemoryAsk::Remember { minutes: 90 }.action(), "remember");
     assert_eq!(MemoryAsk::Restore.minutes(), 0);
+}
+
+/// Memory keys as the phone's Keystore keeps them: each read needs the person's confirmation in the device's own prompt
+/// (`KeyVault.openAuth`), which this one never gets (the prompt cancelled).
+struct UnconfirmedKeys(Mutex<BTreeMap<String, [u8; 32]>>);
+
+impl MemoryKeys for UnconfirmedKeys {
+    fn kind(&self) -> &'static str {
+        KIND_DEVICE_LOCK
+    }
+    fn put(&self, entry: &str, key: &Key32) -> Result<(), String> {
+        moqui_lib::sync::lock(&self.0).insert(entry.to_string(), *key.as_bytes());
+        Ok(())
+    }
+    fn take(&self, _entry: &str) -> Result<Option<Key32>, KeyError> {
+        Err(KeyError::NeedsUnlock)
+    }
+    fn delete(&self, entry: &str) -> Result<(), String> {
+        moqui_lib::sync::lock(&self.0).remove(entry);
+        Ok(())
+    }
+}
+
+/// The Android emulator, 2026-12-03: the BiometricPrompt of a restore cancelled, the page said "Unlock this device to
+/// open your key from it" (the reason `unlock`), which is not what happened. A restore the device's prompt did not
+/// confirm is refused saying so; the key stays shut and the memory is kept.
+#[test]
+fn a_restore_the_devices_prompt_did_not_confirm_says_so() {
+    let page = "remote-1";
+    let fixture = fixture("vault-memory-unconfirmed", true);
+    let vault = fixture.state.core.vault();
+    vault.set_memory_keys(Box::new(UnconfirmedKeys(Mutex::new(BTreeMap::new()))));
+    vault
+        .call(
+            &fixture.account,
+            page,
+            "personal_make",
+            json!({ "personal_key_id": "pk-john", "user_id": "EX_JOHN_DOE", "passphrase": "pass phrase" }),
+        )
+        .unwrap();
+    *moqui_lib::sync::lock(&fixture.host.vault_answer) = true;
+    let server = FakeServer::default();
+    let still = || true;
+    let call = MemoryCall {
+        core: &fixture.state.core,
+        shell: fixture.state.shell.as_ref(),
+        asking: &fixture.state.vault_asking,
+        account: &fixture.account,
+        page,
+        still: &still,
+    };
+    call.remember(10, "a test", &server).unwrap();
+    vault.lock(&fixture.account);
+    assert_eq!(call.restore(true, &server).unwrap_err(), NOT_CONFIRMED_ON_DEVICE);
+    assert!(!vault.is_open(&fixture.account, page));
+    let until = vault.memory_state_at(&fixture.account, page, moqui_client::vault::now_ms())["until"].clone();
+    assert!(until.is_i64(), "the memory is kept: {until}");
+    let _ = std::fs::remove_dir_all(&fixture.dir);
 }
