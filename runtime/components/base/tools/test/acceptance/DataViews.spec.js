@@ -1,6 +1,8 @@
 // The data views (screen/Tools/Data/Views): Edit DB View renders the master entity's fields and saves the checked ones
 // as aliases, with a member and key map for a field of a related entity.
-// Run: ./moq test tools
+// The save makes the reverse relationships of every entity first (createAllAutoReverseManyRelationships), about 3 s,
+// so this walk is in the acceptance suite.
+// Run: ./moq accept tools --spec DataViews
 const viewName = "SpecDbView"
 const tools = () => ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml")
 const dbViewEntities = ["DbViewEntityAlias", "DbViewEntityKeyMap", "DbViewEntityMember", "DbViewEntity"]
