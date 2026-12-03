@@ -63,8 +63,9 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   (`ErrorClass::AuthenticationRequired`, `Unauthorized`), so the answer is 401 or 403, never a retried 500. An outbox
   holds a 401 (the session) until a sign-in, and fails a 403 that carries the application's reason (no permission,
   which a sign-in does not change). A delegated call's sign-in or authorization refusal is the local node's `_EDGE_`'s,
-  its configuration: a fault on the edge node (`edge::delegate::as_edge`). `sync_checked` with `throwOnError` gives a
-  permission refusal among refusals as Unprocessable, a sign-in refusal as AuthenticationRequired.
+  its configuration: a fault on the edge node (`edge::delegate::as_edge`). `sync_checked` with `throwOnError` keeps a
+  sign-in or a permission refusal as its kind. A screen request with no user that is refused authorization is a 401, as
+  a REST path's is; a shared device refused for now (its address, its display account) a 503 with `Retry-After`.
 
 Otherwise 401 and 403 are sign-in and authorization errors of their kind, as before. A transition
 that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for

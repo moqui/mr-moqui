@@ -216,16 +216,16 @@ pub fn sync_checked(
     if errors.is_empty() {
         Ok(results)
     } else {
-        // Unprocessable when the errors are all refusals, a permission refusal among them (the user's own, permanent: a
-        // sign-in does not change it, and a caller such as Maps' savePlace answers Unprocessable as a refusal); a sign-in
-        // refusal keeps its kind (the session, which a client holds for); a fault among them stays a general error (MD5-5)
+        // Unprocessable when the errors are all refusals; a sign-in or a permission refusal keeps its kind (a 401 a
+        // client holds for a sign-in, a 403 with its reason it fails as not allowed); a fault among them stays a general
+        // error (MD5-5)
         use crate::context::ErrorClass;
         Err(match class {
-            Some(ErrorClass::Refusal | ErrorClass::Unauthorized) if options.throw_on_error => {
+            Some(ErrorClass::Refusal) if options.throw_on_error => {
                 Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
             }
-            Some(ErrorClass::AuthenticationRequired) if options.throw_on_error => {
-                Error::of_kind(crate::context::ErrorKind::AuthenticationRequired, errors.join("\n"))
+            Some(class @ (ErrorClass::AuthenticationRequired | ErrorClass::Unauthorized)) if options.throw_on_error => {
+                Error::of_kind(class.kind(), errors.join("\n"))
             }
             _ => Error::new(errors.join("\n")),
         })

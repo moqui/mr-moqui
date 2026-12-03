@@ -375,6 +375,8 @@ test("the outbox: at most 50 items of 64 KB, by room and thread, files that wait
     // a 403 with the application's reason is a permission refusal: a sign-in does not change it (MD5-5)
     assert.equal(chat.classify(403, { errors: "You may not post in this room" }), "fail");
     assert.equal(chat.classify(403, {}), "hold");
+    assert.equal(chat.classify(403, { errors: "  " }), "hold", "an empty reason is none");
+    assert.equal(chat.classify(403, { errors: ["", " "] }), "hold");
     assert.deepEqual([400, 404, 200].map(chat.classify), ["fail", "fail", "fail"]);
     assert.deepEqual([1, 2, 3, 4, 9].map(chat.backoff), [2000, 5000, 15000, 60000, 60000]);
 });

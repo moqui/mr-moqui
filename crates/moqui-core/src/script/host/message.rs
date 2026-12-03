@@ -175,25 +175,19 @@ fn error_class(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `errorMark(errorClass)`: the marks for an error a script throws of that class, or of the errors now held, so a helper
-/// that clears the errors before its throw keeps their class: `{moquiRefusal: true}` for refusals (no kind of its own, so
-/// a catch that maps a refusal by its reason code still does), `{moquiErrorKind}` for a sign-in or an authorization
-/// refusal, nothing for a fault. `throw Object.assign(new Error(ec.message.errorsString), ec.message.errorMark())`.
+/// that clears the errors before its throw keeps them a refusal: `{moquiRefusal: true}` for refusals (no kind of its own,
+/// so a catch that maps a refusal by its reason code still does), nothing for a fault. A sign-in or an authorization
+/// refusal is marked a refusal too: thrown with its own kind it would be taken for the framework's authorization failure,
+/// which rolls back the caller's transaction and passes a caller's ignore-error (MD5-5); errors a throw restates while
+/// they are still held keep their class. `throw Object.assign(new Error(ec.message.errorsString), ec.message.errorMark())`.
 fn error_mark(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let class = match call.opt_text(0).filter(|name| !name.is_empty()) {
         Some(name) => class_named(&name),
         None => with_ec(|ec| ec.message().class_since(crate::context::ErrorMark::default()))?,
     };
     let mut mark = moqui_lib::object::ValueMap::default();
-    match class {
-        Some(ErrorClass::Refusal) => {
-            mark.insert(crate::script::runtime::REFUSAL_PROPERTY.to_string(), Value::Bool(true));
-        }
-        Some(class @ (ErrorClass::AuthenticationRequired | ErrorClass::Unauthorized)) => {
-            if let Some(name) = super::carried_kind_name(class.kind()) {
-                mark.insert(crate::script::runtime::KIND_PROPERTY.to_string(), Value::string(name));
-            }
-        }
-        Some(ErrorClass::Fault) | None => {}
+    if class.is_some_and(|class| class != ErrorClass::Fault) {
+        mark.insert(crate::script::runtime::REFUSAL_PROPERTY.to_string(), Value::Bool(true));
     }
     Ok(Ret::Value(Value::Map(mark)))
 }

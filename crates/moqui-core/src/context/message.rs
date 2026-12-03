@@ -97,7 +97,7 @@ impl ErrorClass {
         }
     }
 
-    /// The class of a [`Self::name`], `None` for another text.
+    /// The class of a [`Self::name`], its case aside (`Fault`, `Unauthorized` as a kind is written), `None` for another text.
     pub fn from_name(name: &str) -> Option<Self> {
         [
             Self::Refusal,
@@ -106,7 +106,7 @@ impl ErrorClass {
             Self::Unauthorized,
         ]
         .into_iter()
-        .find(|class| class.name() == name)
+        .find(|class| class.name().eq_ignore_ascii_case(name))
     }
 
     /// Which of two classes decides an answer: a fault, then a sign-in refusal, then an authorization refusal, then a

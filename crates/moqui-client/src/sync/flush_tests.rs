@@ -883,6 +883,62 @@ fn a_mail_state_change_sends_what_was_seen_and_keeps_a_conflict() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MD5-5: a thread that fails every time beside one that conflicts: after the sends in all the operation is a conflict
+/// that names both, the rows of both are put back, and the user's Retry starts the rounds again under a new ref.
+#[test]
+fn a_capped_fault_beside_a_conflict_is_shown_with_it_and_retried_from_the_start() {
+    let (store, dir) = store("state-fault-conflict");
+    {
+        let locked = store.lock().unwrap();
+        let row = |id: &str| crate::store::MailThread {
+            folder_id: "view=inbox".to_string(),
+            thread_id: format!("email:{id}"),
+            sort_ms: 1,
+            row: json!({ "threadId": id, "isUnread": true, "isArchived": false }).to_string(),
+        };
+        locked.put_mail_threads(&[row("T1"), row("T2")]).unwrap();
+    }
+    let targets = json!([{ "store": "email", "threadId": "T1", "rowKey": "email:T1" },
+        { "store": "email", "threadId": "T2", "rowKey": "email:T2" }]);
+    queue_md5(
+        &store,
+        outbox::MAIL_STATE,
+        json!({ "targets": targets, "action": "archive" }),
+        &[],
+        NOW,
+        false,
+    );
+    // archived at once: gone from the inbox
+    assert!(store.lock().unwrap().mail_threads("view=inbox", None, 10).is_empty());
+    let op = store.lock().unwrap().outbox_list().remove(0);
+    let server = Server::default();
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 0, "failedList": [
+            { "key": "email:T1", "message": "lock wait timeout", "fault": true },
+            { "key": "email:T2", "message": "Changed on the server", "reason": "conflict", "current": { "isArchived": false } }] })),
+    );
+    let mut now = NOW + 1;
+    for _ in 0..FAULT_ROUNDS {
+        run_md5(&server, &store, now);
+        let kept = store.lock().unwrap().outbox_get(&op.id).unwrap();
+        now = kept.next_ms.max(now) + 1;
+    }
+    let kept = store.lock().unwrap().outbox_get(&op.id).unwrap();
+    assert_eq!(kept.state, OutboxState::Conflict);
+    let current: Value = serde_json::from_str(kept.current.as_deref().unwrap()).unwrap();
+    assert_eq!(current["failed"][0]["key"], "email:T1");
+    assert_eq!(current["conflicts"][0]["key"], "email:T2");
+    // both threads' rows are back in the inbox
+    assert_eq!(store.lock().unwrap().mail_threads("view=inbox", None, 10).len(), 2);
+    let ref_before = outbox::payload_of(&kept)["requestRef"].as_str().unwrap().to_string();
+    outbox::retry(&store.lock().unwrap(), &op.id, now).unwrap();
+    let retried = outbox::payload_of(&store.lock().unwrap().outbox_get(&op.id).unwrap());
+    assert!(retried["faultRounds"].is_null(), "{retried}");
+    assert_ne!(retried["requestRef"].as_str(), Some(ref_before.as_str()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MD5-5: a thread whose change failed on the server (a lock timeout: a fault, not a refusal) is not lost: the operation
 /// keeps only that thread and sends it again after the backoff, under a request ref of its own (the first one would answer
 /// what it answered); a thread refused is left as it was.
@@ -1443,6 +1499,12 @@ fn a_chat_send_refused_by_a_403_with_its_reason_fails_and_a_bare_403_is_held() {
     server.answer(&send, Sent::Answer(403, b"Forbidden".to_vec()));
     run(&server, &store, NOW + 20);
     assert_eq!(state(&store, "c3"), Some(OutboxState::Held));
+    // a reason that is only white space is none, as WebrootChat.js reads it
+    chat(&store, "c4", "R3", NOW + 3);
+    server.answers.borrow_mut().clear();
+    server.answer(&send, Sent::Answer(403, br#"{"errors":["", "  "]}"#.to_vec()));
+    run(&server, &store, NOW + 30);
+    assert_eq!(state(&store, "c4"), Some(OutboxState::Held));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1568,5 +1630,103 @@ fn the_phones_sim_texts_and_a_sends_answer_are_posted_with_their_files() {
         mesh: None,
     });
     assert_eq!(state(&store, &held), Some(OutboxState::Held));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD5-5: a faulted thread's undo row is kept by the target's own row key (not the server's key), so when the rounds
+/// give up its row is put back, and the failed operation keeps no undo rows.
+#[test]
+fn a_faulted_thread_keeps_its_undo_by_its_row_key_and_gets_its_row_back_when_given_up() {
+    let (store, dir) = store("state-fault-row-key");
+    {
+        let locked = store.lock().unwrap();
+        let row = |id: &str, key: &str| crate::store::MailThread {
+            folder_id: "view=inbox".to_string(),
+            thread_id: key.to_string(),
+            sort_ms: 1,
+            row: json!({ "threadId": id, "isUnread": true }).to_string(),
+        };
+        locked.put_mail_threads(&[row("T1", "email:T1"), row("T2", "email:ROW2")]).unwrap();
+    }
+    let targets = json!([{ "store": "email", "threadId": "T1", "rowKey": "email:T1" },
+        { "store": "email", "threadId": "T2", "rowKey": "email:ROW2" }]);
+    queue_md5(
+        &store,
+        outbox::MAIL_STATE,
+        json!({ "targets": targets, "action": "archive" }),
+        &[],
+        NOW,
+        false,
+    );
+    assert!(store.lock().unwrap().mail_threads("view=inbox", None, 10).is_empty());
+    let op = store.lock().unwrap().outbox_list().remove(0);
+    let server = Server::default();
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 1, "failedList": [
+            { "key": "email:T2", "message": "lock wait timeout", "fault": true }] })),
+    );
+    let mut now = NOW + 1;
+    for round in 1..=FAULT_ROUNDS {
+        run_md5(&server, &store, now);
+        let kept = store.lock().unwrap().outbox_get(&op.id).unwrap();
+        if round == 1 {
+            let undo = outbox::payload_of(&kept)["undo"].clone();
+            assert!(
+                undo.as_array().is_some_and(|rows| rows.len() == 1 && rows[0]["threadId"] == "email:ROW2"),
+                "{undo}"
+            );
+        }
+        now = kept.next_ms.max(now) + 1;
+    }
+    let failed = store.lock().unwrap().outbox_get(&op.id).unwrap();
+    assert_eq!(failed.state, OutboxState::Failed);
+    assert!(outbox::payload_of(&failed)["undo"].is_null(), "the undo went with the rows put back");
+    let rows = store.lock().unwrap().mail_threads("view=inbox", None, 10);
+    assert_eq!(
+        rows.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(),
+        ["email:ROW2"],
+        "T1 is the server's; T2's row is back"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD5-5: an answer whose failed threads name none of the operation's (nothing of it to send again) is not taken as
+/// made: the operation is not made, with the server's message, and its rows are put back.
+#[test]
+fn failed_threads_that_name_none_of_the_operation_put_its_rows_back() {
+    let (store, dir) = store("state-fault-none");
+    {
+        let locked = store.lock().unwrap();
+        locked
+            .put_mail_threads(&[crate::store::MailThread {
+                folder_id: "view=inbox".to_string(),
+                thread_id: "email:T1".to_string(),
+                sort_ms: 1,
+                row: json!({ "threadId": "T1", "isUnread": true }).to_string(),
+            }])
+            .unwrap();
+    }
+    queue_md5(
+        &store,
+        outbox::MAIL_STATE,
+        json!({ "targets": [{ "store": "email", "threadId": "T1", "rowKey": "email:T1" }], "action": "archive" }),
+        &[],
+        NOW,
+        false,
+    );
+    assert!(store.lock().unwrap().mail_threads("view=inbox", None, 10).is_empty());
+    let op = store.lock().unwrap().outbox_list().remove(0);
+    let server = Server::default();
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 0, "failedList": [
+            { "key": "email:ELSEWHERE", "message": "lock wait timeout", "fault": true }] })),
+    );
+    run_md5(&server, &store, NOW + 1);
+    let failed = store.lock().unwrap().outbox_get(&op.id).expect("kept, not taken as made");
+    assert_eq!(failed.state, OutboxState::Failed);
+    assert!(failed.error.as_deref().unwrap_or("").contains("Not made"), "{:?}", failed.error);
+    assert_eq!(store.lock().unwrap().mail_threads("view=inbox", None, 10).len(), 1, "the row is back");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -432,6 +432,36 @@ fn a_status_the_actions_set_before_output_is_the_responses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MD5-5: an authorization refusal of a request with no user is a sign-in to ask for, 401 (a client's outbox holds it),
+/// as the REST paths answer it, not a 403 it would fail as not allowed.
+#[test]
+fn an_authorization_refusal_with_no_user_is_a_401() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-anon-refusal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Open.xml"),
+        r#"<screen require-authentication="anonymous-view">
+    <transition name="post" require-session-token="false"><actions><script>
+        ec.entity.makeValue('moqui.basic.Enumeration').setAll({enumId: 'MD55_ANON', description: 'x'}).create()
+    </script></actions><default-response type="none"/></transition>
+    <widgets><label text="the page"/></widgets>
+</screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Open.xml").to_string_lossy().into_owned();
+    // the entity the transition writes is under the artifact authorization, which a request with no user is refused
+    let world = World::open(
+        "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_ENTITY\" authz-enabled=\"true\"/>\
+         </artifact-execution-facade></moqui-conf>",
+    );
+    let mut post = request("POST", "/post");
+    post.set_header("accept", "application/json");
+    let answer = serve_at(&world.factory, post, &root);
+    assert_eq!(answer.status, 401, "{}", answer.body_text());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MD5-5: a JSON transition whose service refused (added an error, as a chat send to a room the user was taken out of)
 /// answers 400 with the errors, so a client's outbox shows it not sent; one whose service failed (its body threw) answers
 /// 500, which the outbox tries again. An error thrown with a client kind is a refusal, and so is a throw that restates

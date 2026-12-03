@@ -18,7 +18,7 @@
 //! and for an account that is not the current one.
 //!
 //! WebrootChat.js's rules: no answer, 408, 429 or 5xx is tried again after 2, 5, 15, then 60 seconds; 401, or a 403
-//! with no reason (a key the server no longer takes), is held until the user signs in again or the key is renewed
+//! with no reason (a proxy's, not the application's), is held until the user signs in again or the key is renewed
 //! (`Store::outbox_release_held`); a 403 with the application's reason (no permission: permanent) and another 4xx fail
 //! with the server's message, for the user to retry or discard. A chat send answered is acknowledged and kept for its pushed
 //! echo (`push::echo_ref`), which removes it; a mark-read, a mail send and a mail state change answered are removed. A
@@ -224,7 +224,8 @@ enum Outcome {
     GaveUp { payload: Value, message: String },
 }
 
-/// The sends of a mail state change's threads that failed on the server before they are taken as not changed (MD5-5):
+/// The sends in all of a mail state change's threads that failed on the server (the first and four again) before they
+/// are taken as not changed (MD5-5):
 /// a lock timeout clears in a send or two, a thread that fails every time must not hold up the account's later changes.
 pub(crate) const FAULT_ROUNDS: u64 = 5;
 
@@ -365,11 +366,15 @@ fn settle(job: &Job<'_>, op: &OutboxOp, outcome: Outcome, flushed: &mut Flushed)
             );
             with(job.store, |store| {
                 store.atomic(|store| {
-                    store.outbox_set_payload(&op.id, &payload.to_string())?;
-                    // the threads' rows as they were, read again
+                    // the threads' rows as they were, read again; the undo then goes, as a conflict's does
                     if let Err(err) = outbox::undo_mail_state(store, &payload, None) {
                         tracing::warn!("Outbox {}: the threads' rows were not put back: {err}", op.id);
                     }
+                    let mut kept = payload.clone();
+                    if let Some(map) = kept.as_object_mut() {
+                        map.remove("undo");
+                    }
+                    store.outbox_set_payload(&op.id, &kept.to_string())?;
                     store
                         .outbox_settle(&op.id, &update(OutboxState::Failed, now, Some(message)), 0, None)
                         .map(|_| ())
@@ -784,7 +789,7 @@ fn file_heard(job: &Job<'_>, flushed: &mut Flushed) {
 /// Maps' save of a place (`store#Place`), once by its `clientRef` (plans/archive/Maps-Offline.md §2.5): done when it was
 /// applied (or a duplicate of one that was), not sent with the server's reason when it was refused. A 403 with the
 /// server's JSON (the user may not use Maps) fails with its reason rather than waiting for a sign-in, so it holds up no
-/// later place; a 403 without one (a key the server no longer takes) is held as any other.
+/// later place; a 403 without one (a proxy's) is held as any other.
 fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
     if !job.server.place_queue() {
         return Outcome::NotSent(400, Some("A place saved offline needs a newer server".to_string()));
@@ -1004,6 +1009,8 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             .filter(|target| keys.contains(&key_of(target)))
             .cloned()
             .collect();
+        // the undo rows of the kept targets, by the targets' own row keys
+        let rows: Vec<String> = kept.iter().filter_map(outbox::target_key).collect();
         narrowed["targets"] = Value::Array(kept);
         if payload["undo"].is_array() {
             let undo: Vec<Value> = payload["undo"]
@@ -1013,7 +1020,7 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
                 .filter(|row| {
                     row["threadId"]
                         .as_str()
-                        .is_some_and(|id| keys.iter().any(|key| key == id))
+                        .is_some_and(|id| rows.iter().any(|key| key == id))
                 })
                 .cloned()
                 .collect();
@@ -1040,7 +1047,7 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             }
             let narrowed = narrowed_to(&faults);
             if narrowed["targets"].as_array().is_none_or(Vec::is_empty) {
-                return Outcome::Done(None);
+                return Outcome::NotSent(400, Some(format!("Not made: {message}")));
             }
             return Outcome::GaveUp {
                 payload: narrowed,
@@ -1053,8 +1060,9 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
         again.extend(conflicts.iter().cloned());
         let mut narrowed = narrowed_to(&again);
         if narrowed["targets"].as_array().is_none_or(Vec::is_empty) {
-            // no thread of the operation is named: nothing of it to send again
-            return Outcome::Done(None);
+            // no thread of the operation is named: nothing of it to send again, so it is not made: its rows are put back,
+            // as for a refusal
+            return Outcome::NotSent(400, Some(format!("Not made: {message}")));
         }
         let Ok(reference) = crate::store::new_client_ref() else {
             return Outcome::NotSent(0, Some("No random source for a request ref".to_string()));
@@ -1432,7 +1440,8 @@ fn is_ok(sent: &Sent) -> bool {
 fn not_sent(sent: &Sent) -> Outcome {
     let errors = errors_of(&sent.json());
     // a 403 the application answered with its reason is a permission refusal, permanent: not sent, shown, holding up
-    // nothing (MD5-5); a 403 with no reason (a key or a device the server no longer takes) is held for a sign-in, as a 401
+    // nothing (MD5-5); a 403 with no reason (a proxy's, not the application's) is held for a sign-in, as a 401 is (a key
+    // the server no longer takes, a request with no user); a device refused for now is a 503, tried again
     if sent.status() == 403 {
         if let Some(why) = errors {
             return Outcome::NotSent(400, Some(format!("Not sent: not allowed: {why}")));
@@ -1443,16 +1452,18 @@ fn not_sent(sent: &Sent) -> Outcome {
 
 /// The server's message in an answer's JSON (`errors`, text or a list), if any.
 fn errors_of(json: &Value) -> Option<String> {
-    match &json["errors"] {
-        Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
-        Value::Array(list) if !list.is_empty() => Some(
-            list.iter()
-                .map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string))
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        _ => None,
-    }
+    // as WebrootChat.js reads it: the text, or a list's texts joined, trimmed; none when that is empty
+    let text = match &json["errors"] {
+        Value::String(text) => text.clone(),
+        Value::Array(list) => list
+            .iter()
+            .map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// `POST` a form to `path`.

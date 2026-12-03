@@ -281,9 +281,15 @@
         classify(status, json) {
             const code = Number(status) || 0;
             if (code === 0 || code === 408 || code === 429 || code >= 500) return "retry";
-            if (code === 403 && json && json.errors) return "fail";
+            if (code === 403 && chat.errorsText(json)) return "fail";
             if (code === 401 || code === 403) return "hold";
             return "fail";
+        },
+        // The server's message in an answer's errors (a text, or a list's texts joined), trimmed; "" for none. As moqui-client's.
+        errorsText(json) {
+            const errors = json && json.errors;
+            if (errors == null) return "";
+            return (Array.isArray(errors) ? errors.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(" ") : String(errors)).trim();
         },
         // the wait before try number attempts + 1: 2, 5, 15, then 60 seconds
         backoff(attempts) { return BACKOFF[Math.min(Math.max(Number(attempts) || 1, 1), BACKOFF.length) - 1]; },

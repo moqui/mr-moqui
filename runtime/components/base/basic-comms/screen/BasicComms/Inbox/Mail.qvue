@@ -1411,7 +1411,11 @@ module.exports = {
             if (op.state === 'conflict' && change) {
                 const conflicts = (op.current && Array.isArray(op.current.conflicts)) ? op.current.conflicts : [];
                 const said = conflicts.map((entry) => entry && entry.message).filter((text) => text)[0];
-                return t('Changed on the server: the thread shows its state there') + (said ? ' (' + said + ')' : '');
+                // threads that failed on the server every time ride with the conflict (MD5-5): named with their reason
+                const failed = (op.current && Array.isArray(op.current.failed)) ? op.current.failed : [];
+                const why = failed.map((entry) => entry && entry.message).filter((text) => text)[0];
+                const failedText = failed.length ? (conflicts.length ? '; ' : '') + t('Not made:') + ' ' + (why || failed.length) : '';
+                return (conflicts.length ? t('Changed on the server: the thread shows its state there') + (said ? ' (' + said + ')' : '') : '') + failedText;
             }
             if (op.state === 'conflict') return t('Changed elsewhere: your version is kept as a copy');
             if (op.state === 'failed') return op.error ? (change ? t('Not made:') : t('Not sent:')) + ' ' + op.error : (change ? t('Not made') : t('Not sent'));
