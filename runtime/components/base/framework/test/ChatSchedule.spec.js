@@ -341,19 +341,24 @@ feature("the app's screens at its time: a sender who lost the app's grant sends 
         const due = new Date(clock - MINUTE)
         make("moqui.chat.ChatScheduledMessage", {chatScheduledMessageId: "CSM_SPEC_D", chatRoomId: shared.team, senderUserId: D, statusEnumId: "CsmScheduled",
             sendDate: due, body: "<p>from D</p>", bodyText: "from D", attemptCount: 0, screenPathJson: screens})
+        make("moqui.chat.ChatScheduledMessage", {chatScheduledMessageId: "CSM_SPEC_D2", chatRoomId: shared.team, senderUserId: D, statusEnumId: "CsmScheduled",
+            sendDate: due, body: "<p>from D, through the roots</p>", bodyText: "from D, through the roots", attemptCount: 0, screenPathJson: stack})
         make("moqui.chat.ChatScheduledMessage", {chatScheduledMessageId: "CSM_SPEC_A", chatRoomId: shared.team, senderUserId: A, statusEnumId: "CsmScheduled",
             sendDate: due, body: "<p>from A, through the app</p>", bodyText: "from A, through the app", attemptCount: 0, screenPathJson: stack})
         make("moqui.chat.ChatMessageReminder", {chatMessageReminderId: "CMR_SPEC_D", userId: D, chatRoomId: shared.team, eventSeq: shared.first,
             statusEnumId: "CrmPending", remindDate: due, screenPathJson: screens})
         const run = job("send#DueMessages")
         job("send#DueReminders")
-        return {run, d: scheduled("CSM_SPEC_D"), a: scheduled("CSM_SPEC_A"), reminder: row("moqui.chat.ChatMessageReminder", {chatMessageReminderId: "CMR_SPEC_D"}),
+        return {run, d: scheduled("CSM_SPEC_D"), d2: scheduled("CSM_SPEC_D2"), a: scheduled("CSM_SPEC_A"), reminder: row("moqui.chat.ChatMessageReminder", {chatMessageReminderId: "CMR_SPEC_D"}),
             fromD: messages(B, shared.team).filter((event) => event.senderUserId === D).length}
     },
-    then({run, d, a, reminder, fromD}) {
+    then({run, d, d2, a, reminder, fromD}) {
         a.statusEnumId == "CsmSent"
         d.statusEnumId == "CsmFailed"
         d.reasonCode == "noAccess"
+        // the roots that need no sign-in grant nothing: D is refused through them too
+        d2.statusEnumId == "CsmFailed"
+        d2.reasonCode == "noAccess"
         fromD == 0
         reminder.statusEnumId == "CrmDropped"
         reminder.reasonCode == "noAccess"

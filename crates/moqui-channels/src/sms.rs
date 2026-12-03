@@ -1310,6 +1310,10 @@ impl<P: SmsProvider> SmsAdapter<P> {
         // so a note the send makes (richRefused) is the one kept
         if rcs && !out.fallback {
             note_delivery(bridge, &request.chat_bridge_delivery_id, RCS_ONLY_NOTE, "");
+        } else if rcs && request.attempt > 1 {
+            // an earlier try was RCS only and this one may fall back (the room or the message changed): its note goes,
+            // so a failed report is not called RCS only
+            clear_delivery_note(bridge, &request.chat_bridge_delivery_id, RCS_ONLY_NOTE);
         }
         let config = self.provider.config(&bridge.config);
         let outcome = self
@@ -1618,6 +1622,21 @@ pub fn note_delivery(bridge: &BridgeInfo, delivery_id: &str, code: &str, text: &
     ]);
     if let Err(error) = crate::call("org.moqui.chat.ChatBridgeServices.note#DeliveryContent", parameters) {
         tracing::warn!("delivery {delivery_id}: its note {code} was not kept: {error}");
+    }
+}
+
+/// Clears the note `code` of delivery `delivery_id` when an earlier try left it (note#DeliveryContent clearNoteCode).
+fn clear_delivery_note(bridge: &BridgeInfo, delivery_id: &str, code: &str) {
+    if delivery_id.is_empty() {
+        return;
+    }
+    let parameters = BTreeMap::from([
+        ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
+        ("chatBridgeDeliveryId".to_string(), Value::string(delivery_id)),
+        ("clearNoteCode".to_string(), Value::string(code)),
+    ]);
+    if let Err(error) = crate::call("org.moqui.chat.ChatBridgeServices.note#DeliveryContent", parameters) {
+        tracing::warn!("delivery {delivery_id}: its note {code} was not cleared: {error}");
     }
 }
 

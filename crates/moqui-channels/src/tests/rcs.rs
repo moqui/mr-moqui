@@ -603,6 +603,30 @@ fn a_rooms_rcs_only_and_a_messages_own_choice_win_over_the_bridges_and_a_failure
 }
 
 #[test]
+fn a_retry_that_may_fall_back_drops_the_rcs_only_note_of_its_first_try() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.twilio_room();
+    // the first try RCS only, refused for now (503): noted RCS only, tried again later
+    set_rcs_only(&room, "Y");
+    bed.fake.script(&[Reply::Status(503, "{}".to_string())]);
+    let seq = send_way(&room, "RCS only at first", None);
+    bed.round(0);
+    assert_eq!(bed.delivery(&room, seq).0, "CdsPending");
+    assert_eq!(bed.delivery_field(&room, seq, "deliveryNote"), "rcsOnly");
+    // the room lets SMS through before the retry: the retry falls back, and its failure is not called RCS only
+    set_rcs_only(&room, "N");
+    bed.round(10 * 60_000);
+    assert_eq!(bed.delivery(&room, seq).0, "CdsAccepted");
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "FallbackFrom"), Some(OURS));
+    assert_eq!(bed.delivery_field(&room, seq, "deliveryNote"), "");
+    let remote = bed.delivery(&room, seq).3;
+    assert_eq!(status(&bed.rcs_status(&remote, "undelivered", AGENT)), 200);
+    assert_ne!(bed.delivery(&room, seq).1, "rcsOnlyFailed");
+}
+
+#[test]
 fn a_sinch_message_rcs_only_asks_for_the_rcs_channel_alone_and_its_failure_says_why() {
     let bed = sinch_bed();
     let _entered = bed.ctx.enter();

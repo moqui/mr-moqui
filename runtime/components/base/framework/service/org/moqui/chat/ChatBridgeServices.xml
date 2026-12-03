@@ -1012,7 +1012,8 @@ along with this software (see the LICENSE.md file). If not, see
             it; or deletedContentId, cleared from the delivery of remoteEventId (or chatBridgeDeliveryId) once deleted.
             Keeping a content, and renewLease, renew the lease of a delivery a worker holds (one more LEASE_MILLIS, 60 s),
             so a send of two steps is never taken for one cut off. noteCode and noteText say what the adapter changed of the
-            send (richRefused: the provider refused the cards and their text went), for its Info. In a transaction of its
+            send (richRefused: the provider refused the cards and their text went), for its Info; clearNoteCode clears a
+            note of that code left by an earlier try (rcsOnly, when a retry may fall back to SMS). In a transaction of its
             own. Out: found.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
@@ -1023,6 +1024,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="renewLease" type="Boolean" default="false"/>
             <parameter name="noteCode"/>
             <parameter name="noteText" allow-html="any"/>
+            <parameter name="clearNoteCode"/>
         </in-parameters>
         <out-parameters><parameter name="found" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[
@@ -1040,6 +1042,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (providerContentId) Object.assign(fields, {providerContentId: String(providerContentId).slice(0, 60), providerContentTries: null})
             else if (deletedContentId && row.providerContentId === deletedContentId) Object.assign(fields, {providerContentId: null, providerContentTries: null})
             if (noteCode) Object.assign(fields, {deliveryNote: String(noteCode).slice(0, 60), deliveryNoteText: noteText ? String(noteText).slice(0, 1000) : null})
+            else if (clearNoteCode && row.deliveryNote === clearNoteCode) Object.assign(fields, {deliveryNote: null, deliveryNoteText: null})
             if (!Object.keys(fields).length) return
             row.setFields(fields, true, null, null)
             row.update()
