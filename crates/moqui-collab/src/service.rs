@@ -30,7 +30,35 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, save_meeting_board)?;
     rust_service!(map, get_document)?;
     rust_service!(map, recheck_meeting_boards)?;
+    rust_service!(map, append_markdown)?;
     Ok(())
+}
+
+/// `append#CollabMarkdown`: append a markdown text to a wiki page open in the co-editor on this server, as the current
+/// user (`crate::append`). Out: `appended`, false when the page is not open here (the caller writes the page).
+fn append_markdown(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let mut out = BTreeMap::new();
+    let (Some(key), Some(markdown)) = (text(parameters, "documentKey"), text(parameters, "markdown")) else {
+        ExecutionContext::with_current(|ec| ec.message().add_error("documentKey and markdown are required"));
+        return Ok(out);
+    };
+    let user_id = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    if user_id.is_empty() {
+        ExecutionContext::with_current(|ec| ec.message().add_error("A page is changed by a signed-in user"));
+        return Ok(out);
+    }
+    match crate::append(&key, &user_id, &markdown) {
+        Ok(appended) => {
+            out.insert("appended".to_string(), Value::Bool(appended));
+        }
+        Err(refusal) => {
+            ExecutionContext::with_current(|ec| ec.message().add_error(refusal.message));
+        }
+    }
+    Ok(out)
 }
 
 fn text(parameters: &BTreeMap<String, Value>, key: &str) -> Option<String> {

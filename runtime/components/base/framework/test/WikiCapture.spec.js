@@ -1,0 +1,119 @@
+// Something read on the web kept in a page (org.moqui.resource.WikiServices capture#WikiPage, plans/Autofill-Tools.md
+// §3.10): with no page named it goes to today's note in the user's notes space, made on first use, and a second
+// capture follows the first; a page named takes it as a new version, and a new page is made under its parent; the
+// source's title is one line of text, its link kept only for http or https; another user's notes are not changed. A
+// page open in the co-editor takes it through its document: moqui-collab's
+// a_capture_appended_to_an_open_page_reaches_its_editors_and_the_next_save.
+// Run: ./moq test framework --spec WikiCapture
+const W = "org.moqui.resource.WikiServices."
+function invoke(verb, parameters) {
+    try {
+        const result =
+            ec.service
+                .sync()
+                .name(W + verb)
+                .parameters(parameters)
+                .call() || {}
+        const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
+        ec.message.clearErrors()
+        return Object.assign({}, result, {error})
+    } catch (e) {
+        ec.message.clearErrors()
+        return {error: String(e.message || e)}
+    }
+}
+const pageText = (wikiPageId) => {
+    const info = invoke("get#WikiPageInfo", {wikiPageId})
+    return info.pageReference ? String(info.pageReference.getText() ?? "") : null
+}
+const OTHER = "SPCAPOTHER"
+
+spec({
+    setupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        invoke("create#WikiSpace", {wikiSpaceId: "SPWKCAP", description: "Spec captures"})
+        invoke("update#WikiPage", {wikiSpaceId: "SPWKCAP", pageName: "Reading", pageText: "# Reading\n\nMy notes.\n"})
+        if (ec.entity.find("moqui.security.UserAccount").condition("userId", OTHER).disableAuthz().one() == null) {
+            const other = ec.entity.makeValue("moqui.security.UserAccount")
+            other.setFields({userId: OTHER, username: "spec.capture.other", userFullName: "Capture Other"}, true, null, null)
+            other.create()
+        }
+    },
+    setup() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+    }
+})
+
+feature("with no page named a capture goes to today's note, made on first use, and the next one follows it", {
+    when() {
+        const today = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd")
+        const first = invoke("capture#WikiPage", {markdown: "The **first** point.", sourceUrl: "https://example.com/a",
+            sourceTitle: "An article"})
+        const second = invoke("capture#WikiPage", {markdown: "A second one.", sourceUrl: "https://example.com/b",
+            sourceTitle: "Another"})
+        return {today, first, second, text: pageText(second.wikiPageId)}
+    },
+    then({today, first, second, text}) {
+        first.error == "" && first.wikiSpaceId == "NOTES_EX_JOHN_DOE" && first.pagePath == today && first.createdRecord
+        second.error == "" && second.wikiPageId == first.wikiPageId && !second.createdRecord && second.versionName
+        text.startsWith("# " + today + "\n")
+        text.includes("### An article\n\n[https://example.com/a](https://example.com/a) · ")
+        text.includes("The **first** point.")
+        text.indexOf("An article") < text.indexOf("### Another")
+        text.includes("A second one.")
+    }
+})
+
+feature("a page named takes the capture as a new version after its text, and a new page is made under its parent", {
+    when() {
+        const appended = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", markdown: "- one\n- two",
+            sourceUrl: "https://example.com/list", sourceTitle: "A list"})
+        const made = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", parentPath: "Reading", pageName: "Kept",
+            markdown: "Kept text.", sourceTitle: "Kept"})
+        return {appended, made, readingText: pageText(appended.wikiPageId), madeText: pageText(made.wikiPageId)}
+    },
+    then({appended, made, readingText, madeText}) {
+        appended.error == "" && appended.pagePath == "Reading" && appended.versionName && !appended.coEdited
+        readingText.startsWith("# Reading\n\nMy notes.\n\n### A list\n")
+        readingText.includes("- one\n- two")
+        made.error == "" && made.pagePath == "Reading/Kept" && made.createdRecord
+        madeText.startsWith("# Kept\n\n### Kept\n\n")
+        madeText.includes("Kept text.")
+    }
+})
+
+feature("the source's title is one line of text, and its link is kept only for http or https", {
+    when() {
+        const odd = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", markdown: "Body.",
+            sourceUrl: "javascript:alert(1)", sourceTitle: "Line one\n# [Click](javascript:x) <b>"})
+        return {odd, text: pageText(odd.wikiPageId)}
+    },
+    then({odd, text}) {
+        odd.error == ""
+        // the title's brackets and marks escaped, so it makes no link, no heading and no tag; the source made no link
+        text.includes("### Line one \\# \\[Click\\](javascript:x) \\<b\\>\n\n")
+        !/[^\\]\]\(javascript/.test(text)
+        !text.includes("(javascript:alert(1))")
+    }
+})
+
+feature("nothing is kept for an empty capture, nor in another user's notes", {
+    when() {
+        const empty = invoke("capture#WikiPage", {markdown: "  "})
+        const mine = invoke("capture#WikiPage", {markdown: "Mine."})
+        ec.user.internalLoginUser("spec.capture.other")
+        ec.artifactExecution.enableAuthz()
+        const theirs = invoke("capture#WikiPage", {wikiPageId: mine.wikiPageId, markdown: "Not yours."})
+        ec.artifactExecution.disableAuthz()
+        ec.user.internalLoginUser("john.doe")
+        return {empty, mine, theirs, text: pageText(mine.wikiPageId)}
+    },
+    then({empty, mine, theirs, text}) {
+        empty.error.includes("Nothing to keep")
+        mine.error == ""
+        theirs.error != ""
+        !text.includes("Not yours.")
+    }
+})

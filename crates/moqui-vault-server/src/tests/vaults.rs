@@ -499,3 +499,69 @@ fn a_rename_seals_the_header_again_for_a_manager_from_the_revision_read() {
         .contains("No vault"));
     assert_eq!(alice.call("update#VaultHeader", rename).unwrap()["revision"], json!(2));
 }
+
+/// plans/Autofill-Tools.md §3.4 and D8: a fill or a copy from a vault others share is an event with the item and its
+/// own URI; one from a vault the user holds alone is not sent; a non-member's ask names no item; only the two uses.
+#[test]
+fn a_use_is_recorded_for_a_vault_others_share_and_never_for_ones_own() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut ann = Client::new(&facade, "use-ann");
+    let mut ben = Client::new(&facade, "use-ben");
+    let carl = Client::new(&facade, "use-carl");
+    let shared = shared_vault(&mut ann, &mut [(&mut ben, "write")]);
+    let item = add_item(&mut ann, &shared, 1, &json!({ "type": "login", "name": "Router" }));
+    ben.call(
+        "record#VaultItemUse",
+        json!({ "vaultItemId": item, "useEnumId": "VeItemFill",
+                                            "uri": "https://example.com/login\u{7}" }),
+    )
+    .unwrap();
+    ann.call(
+        "record#VaultItemUse",
+        json!({ "vaultItemId": item, "useEnumId": "VeItemCopy" }),
+    )
+    .unwrap();
+    let kinds = event_kinds(&ann, &shared);
+    assert!(
+        kinds.ends_with(&["VeItemFill".to_string(), "VeItemCopy".to_string()]),
+        "{kinds:?}"
+    );
+    let events = ann.call("list#VaultEvents", json!({ "vaultId": shared })).unwrap();
+    let fill = events["eventList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["eventTypeEnumId"] == json!("VeItemFill"))
+        .unwrap();
+    assert_eq!(fill["userId"], json!("use-ben"));
+    assert_eq!(fill["detail"], json!("Item filled for https://example.com/login"));
+
+    // a vault only Ann holds: its use is not sent
+    let own = shared_vault(&mut ann, &mut []);
+    let mine = add_item(&mut ann, &own, 1, &json!({ "type": "login", "name": "Mine" }));
+    let refused = ann
+        .call(
+            "record#VaultItemUse",
+            json!({ "vaultItemId": mine, "useEnumId": "VeItemFill" }),
+        )
+        .unwrap_err();
+    assert!(refused.contains("only you hold"), "{refused}");
+    assert!(!event_kinds(&ann, &own).iter().any(|kind| kind == "VeItemFill"));
+
+    // a non-member learns nothing of the item; a use is only a fill or a copy
+    let unknown = carl
+        .call(
+            "record#VaultItemUse",
+            json!({ "vaultItemId": item, "useEnumId": "VeItemFill" }),
+        )
+        .unwrap_err();
+    assert!(unknown.contains("No item"), "{unknown}");
+    let wrong = ben
+        .call(
+            "record#VaultItemUse",
+            json!({ "vaultItemId": item, "useEnumId": "VeItemDeleted" }),
+        )
+        .unwrap_err();
+    assert!(wrong.contains("VeItemFill or VeItemCopy"), "{wrong}");
+}

@@ -10352,7 +10352,7 @@
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
-                quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", keysHelpShow: false, appearanceShow: false,
+                quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 shell: Object.assign({ logoUrl: "", title: "", logoutUrl: "/Login/logout", footerHtml: "" }, config.shell), labels: Object.assign({}, qvt.shellLabels, config.labels)
             };
         },
@@ -10666,6 +10666,14 @@
             closeTray() { this.trayOpen = false; this.saveTray(); },
             // key null: the one tray button of a phone header, which closes the tray, or opens it on its last tab (else the first)
             // A floated tab's button shows, raises or hides its window; with every tab floated the tray has nothing to open.
+            onPageContext(event) {
+                const detail = (event && event.detail) || {};
+                const url = String(detail.url || "");
+                if (!/^https?:\/\//i.test(url)) return;
+                this.pageContext = { url, title: String(detail.title || "").slice(0, 300), text: String(detail.text || "").slice(0, 4000), at: Date.now() };
+                const item = detail.open ? this.quickCreateItems.find((one) => one.kind === detail.open) : null;
+                if (item) this.openQuickCreate(item);
+            },
             onBrowse(event) {
                 const detail = (event && event.detail) || {};
                 if (detail.column) {
@@ -10768,6 +10776,14 @@
                     params.recordId = record.id;
                     if (record.title) params.recordTitle = record.title;
                 }
+                // a web page the desktop app handed over on the user's ask (moqui-page-context), once, for a while
+                const page = this.pageContext;
+                if (page && Date.now() - page.at < 600000) {
+                    params.pageUrl = page.url;
+                    if (page.title) params.pageTitle = page.title;
+                    if (page.text) params.pageText = page.text;
+                }
+                this.pageContext = null;
                 const search = moqui.objToSearch(params);
                 const url = this.shellLoadPath(item.url);
                 this.quickCreateTitle = item.label || "";
@@ -11377,6 +11393,8 @@
             // the tray opens (on a count's tab when one was picked, else its last); the whole window again, a tray it
             // opened closes
             root.addEventListener("moqui-browse", this.onBrowse);
+            // a web tab's page as quick create's context (the desktop app's chrome, plans/Autofill-Tools.md §3.10)
+            root.addEventListener("moqui-page-context", this.onPageContext);
             this.shellPollTimer = setInterval(() => this.pollShellCounts(), 5 * 60 * 1000);
             // the PWA's service worker and Web Push (js/WebrootPush.js); notification permission is asked only from the
             // account menu's toggle, a user's click. Not in an app around the page (window.moquiDesktop): it shows the
@@ -11400,6 +11418,7 @@
             (this.providerKeysOff || []).forEach((off) => off());
             root.document.removeEventListener("keydown", this.onShellKeydown);
             root.removeEventListener("moqui-browse", this.onBrowse);
+            root.removeEventListener("moqui-page-context", this.onPageContext);
             clearInterval(this.shellPollTimer);
             clearTimeout(this.indicatorTimer);
             clearTimeout(this.indicatorDebounce);

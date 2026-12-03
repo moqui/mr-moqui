@@ -91,6 +91,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
         .manage(crate::tools::call::Calls::default())
         .manage(crate::browser::Browser::default())
         .manage(crate::browser::chrome::Counts::default())
+        .manage(crate::browser::fill::Fills::default())
         .plugin(tauri_plugin_notification::init())
         // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -177,7 +178,17 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_history,
             crate::browser::chrome::browser_clear_history,
             crate::browser::chrome::browser_settings,
-            crate::browser::chrome::browser_call
+            crate::browser::chrome::browser_call,
+            crate::browser::chrome::browser_fill_scan,
+            crate::browser::chrome::browser_fill,
+            crate::browser::chrome::browser_fill_code,
+            crate::browser::chrome::browser_fill_add_site,
+            crate::browser::chrome::browser_fill_unlock,
+            crate::browser::chrome::browser_fill_profile,
+            crate::browser::chrome::browser_fill_save,
+            crate::browser::chrome::browser_fill_generate,
+            crate::browser::chrome::browser_keep,
+            crate::browser::chrome::browser_quick_create
         ])
 }
 
