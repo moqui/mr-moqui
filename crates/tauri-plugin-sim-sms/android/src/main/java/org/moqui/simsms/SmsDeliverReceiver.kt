@@ -18,9 +18,9 @@ import kotlin.concurrent.thread
  */
 class SmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Android sends SMS_DELIVER only to the default SMS app, and BROADCAST_SMS guards the receiver: no role check
+        // here, whose wrong answer would lose the text for good
         if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
-        // the role was taken by another app: it is the store now
-        if (!SimRole.held(context)) return
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
         val from = messages[0].displayOriginatingAddress ?: messages[0].originatingAddress ?: return

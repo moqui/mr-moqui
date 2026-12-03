@@ -104,9 +104,8 @@ object SimNotifications {
         val style = NotificationCompat.MessagingStyle(Person.Builder().setName(context.getString(R.string.sim_sms_me)).build())
             .setGroupConversation(group)
             .addMessage(text, row.optLong("date", System.currentTimeMillis()), person(context, sender))
-        val reply = SimSms.ownBroadcast(context, ACTION_REPLY, "$threadId") {
-            it.putExtra("threadId", threadId).putExtra("subId", subId)
-        }
+        // mutable for its RemoteInput: the thread and SIM are in its data URI, which a fill-in cannot change
+        val reply = SimSms.ownBroadcast(context, ACTION_REPLY, "$threadId/$subId") {}
         val read = PendingIntent.getBroadcast(
             context, threadId.toInt(),
             Intent(context, SimSentReceiver::class.java).setAction(ACTION_READ)

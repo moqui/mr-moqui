@@ -313,8 +313,15 @@ object SimProvider {
     fun partBytes(context: Context, partId: Long, max: Int = 25 * 1024 * 1024): ByteArray? {
         return try {
             context.contentResolver.openInputStream(Uri.withAppendedPath(MMS_PART, partId.toString()))?.use { input ->
-                val bytes = input.readBytes()
-                if (bytes.size > max) null else bytes
+                // read at most one byte past the cap, so a larger part is never held whole
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (out.size() <= max) {
+                    val read = input.read(buffer, 0, minOf(buffer.size, max + 1 - out.size()))
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                }
+                if (out.size() > max) null else out.toByteArray()
             }
         } catch (err: Exception) {
             Log.w(TAG, "An MMS part was not read: ${err.message}")

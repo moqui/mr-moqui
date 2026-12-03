@@ -73,12 +73,15 @@ class SimSentReceiver : BroadcastReceiver() {
             SimSms.ACTION_MMS_DOWNLOADED -> downloaded(context, intent, code, rowId)
             SimSms.ACTION_MMS_ACKED -> intent.getStringExtra("file")?.let { File(it).delete() }
             SimNotifications.ACTION_REPLY -> {
+                // only the RemoteInput's result is taken from the fill-in; the thread and SIM are the data URI's
+                // (simsms://<action>/<threadId>/<subId>), which a fill-in cannot change
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(SimNotifications.REPLY_KEY)?.toString()
-                val threadId = intent.getLongExtra("threadId", -1L)
+                val segments = intent.data?.pathSegments ?: emptyList()
+                val threadId = segments.getOrNull(0)?.toLongOrNull() ?: -1L
                 if (text.isNullOrBlank() || threadId < 0) return
                 val numbers = JSONArray()
                 SimProvider.recipients(context, threadId).forEach { numbers.put(it) }
-                val subId = intent.getIntExtra("subId", -1)
+                val subId = segments.getOrNull(1)?.toIntOrNull() ?: -1
                 SimSmsNative.reply(
                     JSONObject().put("threadId", threadId).put("numbers", numbers).put("text", text)
                         .put("subId", if (subId >= 0) subId else JSONObject.NULL).toString(),

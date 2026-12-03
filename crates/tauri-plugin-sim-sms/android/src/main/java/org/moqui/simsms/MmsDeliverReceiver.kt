@@ -19,8 +19,8 @@ import kotlin.concurrent.thread
  */
 class MmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // as SMS_DELIVER: only the default SMS app gets it, guarded by BROADCAST_WAP_PUSH; no role check to lose it by
         if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
-        if (!SimRole.held(context)) return
         val pdu = intent.getByteArrayExtra("data") ?: return
         val subId = SmsDeliverReceiver.subscriptionOf(intent)
         val app = context.applicationContext
