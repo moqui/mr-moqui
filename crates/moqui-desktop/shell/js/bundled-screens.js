@@ -30560,7 +30560,7 @@ module.exports = {
             queued: [], clientRef: null, offlineDraft: false, localEmailKey: null, offlineNote: null, refreshingIdentities: false, identityError: null,
             // MD5: the server's draftStamp of the draft as this composer last saw it (a queued send's baseStamp), whether the
             // app's outbox takes an internal message's send (its kinds().internalSend), and the conflict this copy was kept from
-            draftStamp: null, internalSend: false, copyOf: null,
+            draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null, saveUrl: null, composeBase: null, startSeq: 0, sendDone: null, leaving: null, unmounted: false,
             picker: { open: false, drives: [], driveId: null, path: '', crumbs: [], rows: [], loading: false, text: '', searching: false, chosen: {}, saving: false }
         };
     },
@@ -30640,7 +30640,25 @@ module.exports = {
         title(value) { if (this.mComposeHost && this.dockKey) this.mComposeHost.retitle(this.dockKey, value); },
         'draft.fromValue'(value, old) { if (this.state === 'ready' && !this.refreshingIdentities && old && value !== old) this.swapSignature(old, value); },
         // the page: a new query is a new message
-        'mScreen.parameters': { handler() { if (this.layout === 'page' && this.loadedOnce && this.queryChanged()) this.start(); }, deep: true }
+        // another query (a link, Back): what was written is saved and kept for offline (leave) before the page starts on it,
+        // the old draft shown loading meanwhile, so it is not edited under the new URL; and started again only while the
+        // screen is still Compose (on the web the leave may end before the view goes)
+        'mScreen.parameters': { handler() {
+            if (this.layout !== 'page' || !this.loadedOnce || !this.queryChanged()) return;
+            const leaving = this.leave();
+            const wasReady = this.state === 'ready';
+            if (wasReady) this.state = 'loading';
+            leaving.then(() => {
+                if (this.unmounted) return;
+                if (this.queryChanged() && this.base() === this.composeBase) this.start();
+                // the query back to this draft's before the save ended (Forward after Back): the same draft again, unless
+                // its send was made meanwhile (afterSend did not go to Sent while leaving): then Sent, as after any send
+                else if (!this.queryChanged() && wasReady && this.state === 'loading') {
+                    if (this.sent) this.$root.setUrl(this.appLink() + 'Inbox' + (this.mode === 'internal' ? '?view=internalSent' : '?view=sent'));
+                    else this.state = 'ready';
+                }
+            });
+        }, deep: true }
     },
     methods: {
         t,
@@ -30686,6 +30704,11 @@ module.exports = {
         start() {
             this.query = this.readQuery();
             this.state = 'loading';
+            // a new message: the old one's timed save, and its send (leave waited for it), are not this one's
+            if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+            this.sent = false;
+            this.sending = false;
+            this.sendDone = null;
             this.error = null;
             this.saveError = null;
             this.queued = [];
@@ -30703,7 +30726,15 @@ module.exports = {
             const params = {};
             ['emailMessageId', 'replyToEmailMessageId', 'forwardEmailMessageId', 'replyAll', 'replyToCommEventId', 'replyToSender', 'contactListId', 'to', 'cc',
                 'bcc', 'subject', 'body', 'recordEntity', 'recordId'].forEach((name) => { if (q[name] != null && q[name] !== '') params[name] = q[name]; });
-            moqui.request(this.url('composeData'), { params }).then((result) => {
+            // the screen's own composeData and saveDraft, kept for a save and keepForOffline as the page is left: the
+            // screen's path is then already the next one's
+            this.composeBase = this.base();
+            this.composeUrl = this.url('composeData');
+            this.saveUrl = this.url('saveDraft');
+            // the answer of this start only: one of an earlier start that comes last (two quick restarts) is dropped
+            const seq = ++this.startSeq;
+            moqui.request(this.composeUrl, { params }).then((result) => {
+                if (seq !== this.startSeq) return;
                 const json = result.json || {};
                 if (!json.compose) { this.state = 'failed'; return; }
                 // the desktop client's answer from its store (offline.rs compose_json): the message answered is not kept there,
@@ -30714,6 +30745,7 @@ module.exports = {
                     .replace('{count}', String(hint.forwardFilesMissing));
                 this.startWith(json.compose);
             }, (err) => {
+                if (seq !== this.startSeq) return;
                 // the desktop client with its server out of reach and nothing kept to start from: a new email, which waits in
                 // the outbox; still a reply or forward of the message, so it threads. A draft, an internal reply and a mailbox
                 // post need the server. Never on the web.
@@ -30740,7 +30772,9 @@ module.exports = {
             this.apply(compose);
             this.restoreLocal();
             this.loadedOnce = true;
-            this.$nextTick(() => { this.state = 'ready'; this.dirty = false; this.focusFirst(); });
+            // this start's only: a later start owns the page by then
+            const seq = this.startSeq;
+            this.$nextTick(() => { if (seq !== this.startSeq) return; this.state = 'ready'; this.dirty = false; this.focusFirst(); });
         },
         apply(compose) {
             this.identities = compose.identityList || [];
@@ -30869,6 +30903,8 @@ module.exports = {
             if (this.state !== 'ready' || this.sent) return;
             this.dirty = true;
             if (this.saveTimer) clearTimeout(this.saveTimer);
+            // a send under way: no timed save posting beside it; a send that fails arms it again
+            if (this.sending) { this.saveTimer = null; return; }
             this.saveTimer = setTimeout(() => { this.saveTimer = null; this.save(); }, this.mode === 'internal' ? 800 : 3000);
         },
         draftContent() {
@@ -30907,13 +30943,15 @@ module.exports = {
         save(force) {
             if (this.sent) return Promise.resolve(true);
             if (this.saving) return this.savePromise || Promise.resolve(false);
+            // a send under way makes the message; a saveDraft beside it would make a second (its callers wait for sendDone)
+            if (this.sending) return Promise.resolve(false);
             if (this.mode !== 'internal' && !force && this.isEmpty && !this.draftId && !this.offlineDraft) return Promise.resolve(true);
             if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
             // A connected email needs an identity to save. Offline desktop drafts retain their existing local fallback.
             if (this.mode !== 'internal' && this.noFrom && !this.noConnection) return Promise.resolve(this.saveFailed({message: this.fromMessage}));
             this.saving = true;
             const content = this.draftContent();
-            const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
+            const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
                 const json = result.json || {};
                 if (json.errors || json.conflict || !json.emailMessageId) {
                     throw { json, message: json.conflict ? t('This draft changed elsewhere. Your changes are still open here.') : null };
@@ -31001,7 +31039,10 @@ module.exports = {
             };
             const local = read();
             if (local) this.applyLocal(local);
-            else moqui.drafts.ready().then(() => { const later = read(); if (later && !this.dirty) this.applyLocal(later); });
+            else {
+                const seq = this.startSeq;
+                moqui.drafts.ready().then(() => { if (seq !== this.startSeq) return; const later = read(); if (later && !this.dirty) this.applyLocal(later); });
+            }
         },
         // The desktop client: the user's own version of a mail whose draft changed elsewhere, which the app kept as a copy
         // (its outbox's conflict, current.copyRef): a new email draft under its own clientRef, opened by copyRef. It is saved
@@ -31011,7 +31052,9 @@ module.exports = {
             // a clientRef, never a message's id: only a copy the app kept is opened, and nothing else is touched
             if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(ref)) { gone(); return; }
             const key = 'ironstone.compose.email.' + ref;
+            const seq = this.startSeq;
             moqui.drafts.fetch(key).then((text) => {
+                if (seq !== this.startSeq) return;
                 let saved = null;
                 try { saved = JSON.parse(text || 'null'); } catch (err) { saved = null; }
                 // a conflict's copy: an email of its own clientRef, not on the server (a draft of the server's kept offline is not one)
@@ -31023,8 +31066,8 @@ module.exports = {
                 this.copyOf = saved.conflictOf || { clientRef: null };
                 this.localEmailKey = key;
                 // after the identity's signature swap, so the copy's body is taken as it was written
-                this.$nextTick(() => this.applyLocal(saved));
-            }, () => { this.offlineNote = t('This copy is no longer kept on this computer.'); });
+                this.$nextTick(() => { if (seq === this.startSeq) this.applyLocal(saved); });
+            }, () => { if (seq === this.startSeq) this.offlineNote = t('This copy is no longer kept on this computer.'); });
         },
         applyLocal(saved) {
             if (!saved || !saved.draft) return;
@@ -31337,7 +31380,8 @@ module.exports = {
         // ---- sending ----
         send(options) {
             const opts = options || {};
-            if (this.sending) return;
+            // once made, never again from this composer (a second send would be a second message)
+            if (this.sending || this.sent) return;
             if (this.noFrom) { moqui.notifyMessages(null, this.fromMessage); return; }
             this.collectPending();
             const d = this.draft;
@@ -31356,7 +31400,7 @@ module.exports = {
             // files kept by the app offline go with the send from its outbox (MD4)
             if (this.queued.length && moqui.hostOutbox() && this.mode === 'email') {
                 const queue = () => this.queueSend(params);
-                if (this.saving && this.savePromise) this.savePromise.then(queue, queue); else queue();
+                this.sendDone = Promise.resolve(this.saving && this.savePromise ? this.savePromise.then(queue, queue) : queue()).then(() => {}, () => {});
                 return;
             }
             const go = () => moqui.request(this.url('send'), { method: 'POST', params }).then((result) => {
@@ -31374,7 +31418,7 @@ module.exports = {
             }, (err) => {
                 // the desktop client with no server: sent from the app's outbox when it is back
                 // (an internal message too where the server takes its send once by its clientRef: the app's kinds().internalSend)
-                if (this.unreachable(err) && this.clientRef && (this.mode === 'email' || this.internalSend)) { this.queueSend(params); return; }
+                if (this.unreachable(err) && this.clientRef && (this.mode === 'email' || this.internalSend)) return this.queueSend(params);
                 // a server that does not take an internal message's send once: kept here as a draft, to send online
                 if (this.unreachable(err) && this.mode === 'internal') {
                     this.sending = false;
@@ -31383,14 +31427,19 @@ module.exports = {
                     return;
                 }
                 this.sending = false;
+                // an edit made while it was sending waits for its timed save again
+                if (this.dirty && !this.leaving) this.onChange();
                 moqui.handleAjaxError(err);
                 // a refusal may be for the From (the right to send from it lowered meanwhile): the message stays here, and the
                 // identities are read again so the banner says so
                 if (this.mode === 'email') this.refreshIdentities(true);
             });
-            // a save that is running finishes first, so the send has the draft's id
-            if (this.saving && this.savePromise) this.savePromise.then(() => { if (this.draft.emailMessageId) params.emailMessageId = this.draft.emailMessageId; go(); });
-            else go();
+            // a save that is running finishes first, so the send has the draft's id. sendDone: the send answered, made or not,
+            // for what waits for it (leave, Close, minimize)
+            const sending = this.saving && this.savePromise
+                ? this.savePromise.then(() => { if (this.draft.emailMessageId) params.emailMessageId = this.draft.emailMessageId; return go(); })
+                : go();
+            this.sendDone = Promise.resolve(sending).then(() => {}, () => {});
         },
         schedule(at) {
             if (!at || at <= Date.now()) { moqui.notifyMessages(null, t('Pick a time in the future')); return; }
@@ -31420,19 +31469,61 @@ module.exports = {
             if (this.$q.notify) this.$q.notify({ message, timeout: held ? Math.max(4000, info.holdSeconds * 1000) : 8000, position: 'bottom-left', group: false,
                 actions: canUndo ? [{ label: t('Undo'), color: 'yellow', handler: undo }] : [] });
             if (this.mSubmitHide && this.mSubmitHide.hide) { this.mSubmitHide.hide(info); return; }
-            if (this.layout === 'page') this.$root.setUrl(this.appLink() + 'Inbox' + (info.mode === 'internal' ? '?view=internalSent' : '?view=sent'));
+            // the page left while its send was under way (leave waits for it): the person went elsewhere, so no going to Sent
+            if (this.layout === 'page' && !this.leaving) this.$root.setUrl(this.appLink() + 'Inbox' + (info.mode === 'internal' ? '?view=internalSent' : '?view=sent'));
         },
 
         // ---- the chrome ----
-        minimize(flag) { if (this.mComposeHost && this.dockKey) { if (!flag) this.save(); this.mComposeHost.minimize(this.dockKey, flag); } },
+        minimize(flag) {
+            if (!this.mComposeHost || !this.dockKey) return;
+            // its save waits for a send under way, and is none once it is made
+            if (!flag) {
+                if (this.sending && this.sendDone) this.sendDone.then(() => { if (!this.sent) this.save(); });
+                else this.save();
+            }
+            this.mComposeHost.minimize(this.dockKey, flag);
+        },
         popOut() { if (this.mComposeHost && this.dockKey) this.mComposeHost.popOut(this.dockKey, true); },
         popIn() {
             if (this.mComposeHost && this.dockKey) this.mComposeHost.popOut(this.dockKey, false);
             else this.close();
         },
+        // The desktop client, an email draft on the server: read once as Drafts opens it, so the app keeps that answer and
+        // the draft opens offline (MD4 check 4); the app's mirror reads the Drafts folder only at its next run.
+        // Once for each save it follows (keptFor): Close, Back and another screen all leave by it.
+        keepForOffline() {
+            const id = this.mode === 'email' ? this.draft.emailMessageId : null;
+            if (!id || this.sent || !moqui.hostOutbox() || this.offlineDraft || this.noConnection) return;
+            const kept = id + ':' + (this.savedAt || 0);
+            if (this.keptFor === kept) return;
+            this.keptFor = kept;
+            moqui.request(this.composeUrl || this.url('composeData'), { params: { emailMessageId: id } }).catch(() => {});
+        },
+        // The page left without Close (Back, a link, the view gone): its edit waiting for the timed save is saved now, a
+        // save under way (a new message's first, which gives it its id) is waited for, and then the draft on the server is
+        // kept for offline. One at a time; start() waits for it, so the old draft's save never lands on the next draft.
+        // A send under way is waited for first: made, nothing is saved beside it; refused or failed, what was written is saved
+        // as below.
+        leave() {
+            if (this.leaving) return this.leaving;
+            if (this.sent || this.state !== 'ready') return Promise.resolve();
+            const keep = () => {
+                if (this.sent) return undefined;
+                let saved = this.saving ? this.savePromise : null;
+                if (this.saveTimer || (this.dirty && !this.saving)) saved = this.save();
+                return Promise.resolve(saved).then((ok) => { if (ok !== false) this.keepForOffline(); });
+            };
+            const waited = this.sending && this.sendDone ? this.sendDone.then(keep) : keep();
+            this.leaving = Promise.resolve(waited).catch(() => {}).finally(() => { this.leaving = null; });
+            return this.leaving;
+        },
         close() {
+            // a send under way is waited for: made, it closes the composer itself (afterSend); failed, Close goes on
+            // (and Close again only once the send is over, so a send that ended oddly cannot loop here)
+            if (this.sending && this.sendDone) return this.sendDone.then(() => (this.sent || this.sending ? undefined : this.close()));
             // closing keeps the draft (it is saved first); Discard deletes it
             const finish = () => {
+                this.keepForOffline();
                 if (this.mComposeHost && this.dockKey) this.mComposeHost.close(this.dockKey);
                 else if (this.mSubmitHide && this.mSubmitHide.hide) this.mSubmitHide.hide();
                 else if (this.layout === 'page') this.$root.setUrl(this.appLink() + 'Inbox');
@@ -31478,8 +31569,10 @@ module.exports = {
     },
     mounted() { this.start(); this.checkDrive(); },
     beforeUnmount() {
-        // a dock closed or a page left: what was written is kept
-        if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; if (!this.sent && this.state === 'ready') this.save(); }
+        // a dock closed or a page left (Back, another screen, not Close): what was written is saved and kept for offline,
+        // as Close keeps it (a leave the parameters' watcher began goes on)
+        this.unmounted = true;
+        this.leave();
     }
 };
         })(module.exports);

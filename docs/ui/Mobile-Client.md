@@ -310,7 +310,8 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
 - **A network change in a call.** `MainActivity`'s `NetworkWatch` (a `ConnectivityManager` default-network callback,
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no
-  new join or ring ([WebRTC, On a bad network](../interfaces/WebRTC.md#on-a-bad-network)). Not yet checked on a device.
+  new join or ring ([WebRTC, On a bad network](../interfaces/WebRTC.md#on-a-bad-network)). On the emulator (Wi-Fi off
+  to its mobile data and back, in an encrypted video call) the audio did not drop; not yet checked on a phone.
   On WebView 124, starting the app without a default network can leave calls without ICE candidates after the network returns.
   If a call stays at Reconnecting, restore Wi-Fi or mobile data. Force stop MR Moqui in Android Settings, reopen it, and rejoin.
 - **The call in the app.** WebrootCall.js tells the host what the call does (`moquiDesktop.callState`, the shell's
@@ -348,8 +349,9 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   signed in; at the last sign-out the token is forgotten here and Firebase deletes it and then its installation
   (`Push.stopFcm`, `FcmPush.stop`), so the phone stays registered with Google for no account, and the next sign-in's
   new token registers (SEC-CLI-121).
-- **Permissions:** `POST_NOTIFICATIONS` (Android 13+) and `RECORD_AUDIO` are asked once an account is signed in, not at
-  the first start's sign-in, after a dialog that says why: the microphone so a call can be answered on a locked phone,
+- **Permissions:** `POST_NOTIFICATIONS` (Android 13+) and `RECORD_AUDIO` are asked once an account is signed in (at
+  the sign-in itself, `CallManager.accountSignedIn`, and at a resume while one is), not at the first start's sign-in
+  screen, after a dialog that says why: the microphone so a call can be answered on a locked phone,
   and notifications (messages, mentions and calls) when those are missing too; its Not now leaves out the
   notifications, and asks nothing when the dialog named the microphone alone (SEC-CLI-120). Android's permission
   dialog asks for the unlock first, so on a locked phone the Answer does not ask and the page asks after the unlock.
@@ -367,13 +369,15 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
 - **Versions.** The app's minimum is Android 8.0 (API 26), where self-managed Telecom calls start; the `phoneCall`
   foreground service type is Android 10+ (earlier it has none); the full-screen intent check is Android 14+. Calls need
   WebRTC in Android System WebView; end-to-end encrypted calls need WebView 141 or later (`RTCRtpScriptTransform`):
-  below it the ring screen says so, and the page refuses to join such a call (they fail closed). The emulator image's
-  WebView is 133.
+  below it the ring screen says so, and the page refuses to join such a call (they fail closed). The `moqui-36`
+  emulator's WebView is 157, where an encrypted call joins and decrypts.
 
 **A ring without Firebase (debug builds).** `src/debug`'s `DebugRingReceiver` runs the same handler as FCM's; only the
 adb shell may send it (it holds `DUMP`). The tempwhitelist stands for the start of a foreground service that a
 high-priority FCM message allows; `-f 32` reaches a force-stopped app, which FCM itself does not until the user starts
-it again:
+it again. Its ring is not sealed, so an account that registered push keys (every account signed in since the keys came)
+drops it ("A ring of … that is no one account's here"), as it drops its `ringEnded`; a real ring by UnifiedPush (ntfy)
+is what rings such an account:
 
 ```sh
 adb shell cmd deviceidle tempwhitelist -d 60000 org.moqui.mobile
@@ -664,8 +668,10 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   message and sends it at its time only while its WebView runs; closed, it sends it when it next opens Chat (the
   message is then marked sent late for the sender).
 - **Stopped.** A force-stopped app gets no push until it is opened again; the app says once, at the next open, that it
-  was stopped (Android 11+, `ApplicationExitInfo` `REASON_USER_REQUESTED`, which some makers also give for a swipe from
-  the recent apps, so the notice says "stopped", not "force-stopped").
+  was stopped (Android 11+, `ApplicationExitInfo` `REASON_USER_REQUESTED`). A swipe from the recent apps is
+  `REASON_USER_REQUESTED` too and leaves pushes working: on Android 15+ the notice is only for a start after a force stop
+  (`ApplicationStartInfo.wasForceStopped`); before 15 it shows after a swipe as well, so it says "stopped", not
+  "force-stopped".
 
 A chat push without Firebase (debug builds), an opened payload as Rust gives it:
 
@@ -883,8 +889,6 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   webroot's requests.
 - SSO is checked to the hand-back's intent and its refusal of an unknown sign-in; a sign-in through a provider waits
   for a server with one.
-- The emulator image's WebView (133) is below the 141 encrypted calls need: the ring screen says so, and the page
-  refuses such a call.
 - A media notification's artwork is fetched from any https host the page names (`MediaPlayback.kt`), not only the
   account's media hosts and with no address check. The fetch is blind (the page never reads it) and bounded (4 MiB,
   10 s, no redirects), but it reaches the phone's network.
@@ -1023,6 +1027,20 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   memory) and revoked with the app stopped. Each step keeps a screenshot, the logcat and its note in
   `target/android-checks/<date>-vault/`; it clears the screen lock at the end. Needs mr-boss and mr-mantle in
   `runtime/components/addon`, a `./moq build` binary and python3's websocket-client.
+- `scripts/android-md6.sh` (+ `.py`, `android_drop_relay.py`): the exit checks MD6 on the emulator
+  (Mobile-Desktop-Exit-Checks MD6), when asked (not in `./moq test-all` or `accept-all`; about half an hour). It serves
+  mr-boss's acceptance spec `MobileAndroidFixtures` (md6.droid with a password and single-use codes, md6.peer, their
+  rooms, Inbox threads and hosted mail accounts, the sends kept by the server) twice, on `127.0.0.1:18301` and `:18401`
+  with call media on; puts a relay before the first (`:18311`, through `adb reverse`) that cuts every connection for
+  offline, which airplane mode alone does not, or drops the answers of POSTs for MD5's lost answers; installs the debug
+  APK with its data cleared; signs Chromium in as md6.peer; and walks MD4 2, 3, 4, 5 and 8 and MD5 1, 5 and 6 offline
+  (airplane mode and the relay cut; a restart is a swipe from the recent apps), the process killed mid-queue and
+  WorkManager's background send with the app closed, a second account on the second server and the switch, rings on a
+  PIN-locked phone by UnifiedPush (ntfy: Answer and the audio each way, the hang-up, Decline swiped away, the caller's
+  cancel, Doze), the revocation offline, and with `MOQUI_MD6_UPGRADE_APK` an upgrade by `adb install -r`. Each step keeps
+  a screenshot, the logcat and its note in `target/android-checks/<date>-md6/`. Needs ntfy installed and opened once and
+  the internet (ntfy.sh), mr-boss and mr-mantle in `runtime/components/addon`, a `./moq build` binary and python3's
+  websocket-client.
 - `VaultConfirmTest` (instrumented, as above): the vault's device memory dialog (`VaultConfirm.kt`) over the app's
   activity: its words are the app's strings with the time and the account line, Remember is not enabled at first,
   Open is yes, Not now and no answer are no, and an action it does not know asks nothing. One test, last of the run
