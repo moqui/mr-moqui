@@ -85,6 +85,8 @@ object SimCallStore {
 
     val calls = ArrayList<Call>()
     var service: SimInCallService? = null
+    /** The application context, from the first call (for the emergency window's record). */
+    private var app: Context? = null
     private val callbacks = HashMap<Call, Call.Callback>()
     private val listeners = LinkedHashSet<() -> Unit>()
     private val names = HashMap<String, String>()
@@ -122,9 +124,15 @@ object SimCallStore {
         return SimCalls.isEmergency(context, number(call))
     }
 
-    /** Whether [call] is an incoming emergency callback: answered only, never declined. */
-    fun emergencyCallback(call: Call): Boolean =
-        call.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true && SimCallRules.ringing(state(call))
+    /**
+     * Whether [call] is an incoming emergency callback, answered only and never declined: a ring while Telecom is in
+     * emergency callback mode, or any ring within 30 minutes of an emergency call (the centre calling back).
+     */
+    fun emergencyCallback(call: Call): Boolean {
+        if (!SimCallRules.ringing(state(call))) return false
+        if (call.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true) return true
+        return app?.let { SimCalls.inEmergencyWindow(it) } == true
+    }
 
     /** The other side's name: Telecom's, else the phone's contacts' (cached per number); null for none. */
     fun name(context: Context, call: Call): String? {
@@ -162,7 +170,10 @@ object SimCallStore {
 
     fun added(context: Context, call: Call) {
         val app = context.applicationContext
+        this.app = app
         calls.add(call)
+        // an emergency call made (here, or by the phone's own dialer): the window of its callback begins
+        if (!SimCallRules.ringing(state(call)) && emergency(app, call)) SimCalls.noteEmergency(app)
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) = changed(app)
             override fun onDetailsChanged(call: Call, details: Call.Details) = changed(app)

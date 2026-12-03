@@ -886,8 +886,15 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 ## The default phone app (phone APK)
 
 `crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/Comms-Messaging2.md)): `SimInCallService` (managed
-calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring); `SimCalls.place`
-checks `isEmergencyNumber` first and places an emergency number with no account handle; `SimScreeningService` reads the
+calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
+ask every time offers the SIMs, `phoneAccountSelected`); `SimCalls.place` checks `isEmergencyNumber` first and places an
+emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
+that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
+the emergency call (the role not held, so no `CALL_PHONE`), the phone's own emergency dialer opens with the number
+(`createLaunchEmergencyDialerIntent` from Android 10, else `ACTION_DIAL` to a dialer that is not the app) and the page
+says so (`sim_dial` answers `dialer`). For 30 minutes after an emergency call every incoming call rings (no Blocked prefix
+or Silence unknown callers holds it) and a ring is answer-only, as in emergency callback mode; overlay taps are not
+dropped on an emergency call's screen (the overlay defence is below Android 12 only). `SimScreeningService` reads the
 Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
 `moqui-screening`); `SimDialActivity` hands DIAL to the shell's Dialer through `/dial?nonce=` with an account, else
 shows its own keypad; the role after the app's dialog. The Dialer's lines and Recents are `sim_lines` and

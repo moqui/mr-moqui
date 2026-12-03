@@ -5,6 +5,7 @@ package org.moqui.simdialer
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -29,7 +30,10 @@ import java.util.Locale
  * Emergency numbers: [place] asks [isEmergency] before anything else (`TelephonyManager.isEmergencyNumber` from
  * Android 10, `PhoneNumberUtils.isEmergencyNumber` below), and an emergency number goes to `placeCall` at once with no
  * account handle, whatever line was picked: Telecom gives it to the carrier. It never reaches the server, the page or
- * a wait, and needs no account or network.
+ * a wait, and needs no account or network. When Android does not place it (the role not held, so no `CALL_PHONE`; no
+ * Telecom; anything else), the phone's own emergency dialer opens with the number ([openEmergencyDialer]), which needs
+ * no permission, and the person presses Call there. Each emergency call is noted ([noteEmergency]): for the next 30
+ * minutes every incoming call rings and the emergency centre's callback is answered only (the screening, the screen).
  */
 object SimCalls {
     private const val TAG = "moqui-phone"
@@ -67,14 +71,16 @@ object SimCalls {
     /**
      * A call of the Dialer (Rust's `sim_dial`, the no-account keypad): an emergency number to the carrier at once with
      * no account handle; else, on the SIM of [subId] (-1: no SIM line, so the page places its provider or Moqui call:
-     * `goOn`). Answers `{state: placed | goOn | refused, emergency, reason}` as JSON.
+     * `goOn`). Answers `{state: placed | goOn | refused | dialer, emergency, reason}` as JSON: `dialer` when an
+     * emergency number was not placed and the phone's own emergency dialer opened with it instead.
      */
     @JvmStatic
     fun place(context: Context, number: String, subId: Long): String {
         val emergency = isEmergency(context, number)
         if (!emergency && subId < 0) return answer("goOn", false, null)
         val app = context.applicationContext
-        val telecom = app.getSystemService(TelecomManager::class.java) ?: return answer("refused", emergency, "noTelecom")
+        val telecom = app.getSystemService(TelecomManager::class.java)
+            ?: return if (emergency) toEmergencyDialer(app, number, "noTelecom") else answer("refused", false, "noTelecom")
         val extras = Bundle()
         if (!emergency) {
             val handle = handleOf(app, subId) ?: return answer("refused", false, "noSim")
@@ -83,21 +89,75 @@ object SimCalls {
         return try {
             telecom.placeCall(Uri.fromParts(PhoneAccount.SCHEME_TEL, number.trim(), null), extras)
             Log.i(TAG, if (emergency) "An emergency call went to the carrier" else "A call went on a SIM")
+            if (emergency) noteEmergency(app)
             answer("placed", emergency, null)
         } catch (err: SecurityException) {
             Log.w(TAG, "Telecom refused the call: ${err.message}")
-            answer("refused", emergency, "permission")
+            if (emergency) toEmergencyDialer(app, number, "permission") else answer("refused", false, "permission")
         } catch (err: Exception) {
             Log.w(TAG, "The call was not placed: ${err.message}")
-            answer("refused", emergency, "failed")
+            if (emergency) toEmergencyDialer(app, number, "failed") else answer("refused", false, "failed")
         }
     }
+
+    /** An emergency number Android did not place: the phone's own emergency dialer with it, or refused when none opens. */
+    private fun toEmergencyDialer(context: Context, number: String, reason: String): String {
+        noteEmergency(context)
+        return if (openEmergencyDialer(context, number)) answer("dialer", true, reason) else answer("refused", true, reason)
+    }
+
+    /**
+     * The phone's own emergency dialer with [number], which needs no permission: Telecom's from Android 10
+     * (`createLaunchEmergencyDialerIntent`), else `ACTION_DIAL` to a dialer that is not this app (the system's), so it
+     * never comes back here. Whether one opened.
+     */
+    fun openEmergencyDialer(context: Context, number: String): Boolean {
+        val plain = number.trim()
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                context.getSystemService(TelecomManager::class.java)?.createLaunchEmergencyDialerIntent(plain)
+            } catch (err: Exception) {
+                null
+            } ?: Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, plain, null))
+        } else {
+            val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, plain, null))
+            context.packageManager.queryIntentActivities(dial, 0)
+                .firstOrNull { it.activityInfo.packageName != context.packageName }
+                ?.let { dial.setClassName(it.activityInfo.packageName, it.activityInfo.name) }
+            dial
+        }
+        return try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Log.i(TAG, "The phone's own emergency dialer opened")
+            true
+        } catch (err: Exception) {
+            Log.e(TAG, "No emergency dialer opened: ${err.message}")
+            false
+        }
+    }
+
+    private const val PREFS = "org.moqui.simdialer"
+    private const val LAST_EMERGENCY = "lastEmergencyMs"
+
+    /** An emergency call was made now (placed here, handed to the emergency dialer, or shown on the call screen). */
+    fun noteEmergency(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(LAST_EMERGENCY, System.currentTimeMillis()).apply()
+    }
+
+    /** When the last emergency call was made, ms since the epoch; 0 for none. */
+    fun lastEmergencyMs(context: Context): Long =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(LAST_EMERGENCY, 0L)
+
+    /** Whether now is within [SimCallRules.EMERGENCY_WINDOW_MS] of the last emergency call. */
+    fun inEmergencyWindow(context: Context): Boolean =
+        SimCallRules.inEmergencyWindow(lastEmergencyMs(context), System.currentTimeMillis())
 
     private fun answer(state: String, emergency: Boolean, reason: String?): String =
         JSONObject().put("state", state).put("emergency", emergency).put("reason", reason ?: JSONObject.NULL).toString()
 
     /** The SIM accounts: the call-capable accounts that are a SIM's (not the app's own calling account). */
-    private fun simHandles(context: Context): List<PhoneAccountHandle> {
+    fun simHandles(context: Context): List<PhoneAccountHandle> {
         if (!granted(context, Manifest.permission.READ_PHONE_STATE)) return emptyList()
         val telecom = context.getSystemService(TelecomManager::class.java) ?: return emptyList()
         return try {

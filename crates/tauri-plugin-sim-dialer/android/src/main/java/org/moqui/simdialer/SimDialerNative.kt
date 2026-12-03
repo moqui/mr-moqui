@@ -38,8 +38,11 @@ object SimDialerNative {
         }
     }
 
-    /** The screening's first look at an incoming call ([SimScreeningService.LOOK_ALLOW] and the rest). */
-    @JvmStatic external fun screen(number: String): Int
+    /**
+     * The screening's first look at an incoming call ([SimScreeningService.LOOK_ALLOW] and the rest); [emergency] (a
+     * callback, the window after an emergency call) always rings.
+     */
+    @JvmStatic external fun screen(number: String, emergency: Boolean): Int
 
     /** A carrier call's state, for the shell's call bar (`simCall`). */
     @JvmStatic external fun callChanged(json: String)
@@ -54,8 +57,8 @@ object SimDialerNative {
     @JvmStatic external fun refreshScreening()
 
     /** [screen], or let it ring ([SimScreeningService.LOOK_ALLOW]) without the library. */
-    fun screenOr(context: Context, number: String): Int = try {
-        if (ensure(context)) screen(number) else SimScreeningService.LOOK_ALLOW
+    fun screenOr(context: Context, number: String, emergency: Boolean): Int = try {
+        if (emergency) SimScreeningService.LOOK_ALLOW else if (ensure(context)) screen(number, false) else SimScreeningService.LOOK_ALLOW
     } catch (err: Throwable) {
         Log.e(TAG, "The screening did not answer", err)
         SimScreeningService.LOOK_ALLOW

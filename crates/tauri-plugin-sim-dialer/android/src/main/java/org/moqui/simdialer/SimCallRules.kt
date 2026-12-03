@@ -10,8 +10,9 @@ import java.util.Locale
  * (the values are `android.telecom.Call`'s and `Call.Details`'s), and how its time and state read.
  *
  * An emergency call is handled in full: every control its capabilities allow, as any call, and an incoming emergency
- * callback (the carrier calling back while the phone is in emergency callback mode) cannot be declined or answered
- * with a text, only answered.
+ * callback (the carrier calling back while the phone is in emergency callback mode, or any call within
+ * [EMERGENCY_WINDOW_MS] of an emergency call) cannot be declined or answered with a text, only answered. A call waiting
+ * for its SIM (`STATE_SELECT_PHONE_ACCOUNT`, a dual-SIM phone set to ask every time) offers the SIMs.
  */
 object SimCallRules {
     // android.telecom.Call's states
@@ -36,6 +37,12 @@ object SimCallRules {
     const val CAPABILITY_RESPOND_VIA_TEXT = 0x20
     const val CAPABILITY_MUTE = 0x40
 
+    /** How long after an emergency call every incoming call rings and is answered only (the centre's callback). */
+    const val EMERGENCY_WINDOW_MS = 30 * 60 * 1000L
+
+    /** Whether [now] is within [EMERGENCY_WINDOW_MS] after an emergency call made at [lastMs] (0: none). */
+    fun inEmergencyWindow(lastMs: Long, now: Long): Boolean = lastMs > 0 && now >= lastMs && now - lastMs < EMERGENCY_WINDOW_MS
+
     /** The most calls the screen adds to (one on hold and one active). */
     const val CALLS_MAX = 2
 
@@ -53,6 +60,7 @@ object SimCallRules {
         val addCall: Boolean = false,
         val merge: Boolean = false,
         val swap: Boolean = false,
+        val pickSim: Boolean = false,
     )
 
     private fun has(capabilities: Int, capability: Int) = capabilities and capability != 0
@@ -84,6 +92,8 @@ object SimCallRules {
             )
         }
         if (ended(state)) return Controls()
+        // a dual-SIM phone set to ask every time: which SIM, or End
+        if (state == STATE_SELECT_PHONE_ACCOUNT) return Controls(end = true, pickSim = true)
         val live = state == STATE_ACTIVE
         val held = state == STATE_HOLDING
         val dialing = state == STATE_DIALING || state == STATE_CONNECTING || state == STATE_NEW || state == STATE_PULLING_CALL

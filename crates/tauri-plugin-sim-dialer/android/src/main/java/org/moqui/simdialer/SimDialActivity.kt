@@ -49,9 +49,11 @@ class SimDialActivity : Activity() {
         build()
         val app = applicationContext
         val given = number
+        // asked here, never behind the library's loading: an emergency number stays on this keypad
+        val givenEmergency = SimCalls.isEmergency(app, given)
         worker.execute {
             val signed = SimDialerNative.signedInOr(app)
-            val nonce = if (signed && given.isNotEmpty() && !SimCalls.isEmergency(app, given)) SimDialerNative.dialLinkOr(app, given) else null
+            val nonce = if (signed && given.isNotEmpty() && !givenEmergency) SimDialerNative.dialLinkOr(app, given) else null
             val lines = try { JSONArray(SimCalls.lines(app)) } catch (err: Exception) { JSONArray() }
             val log = try { JSONArray(SimCalls.log(app, -1, RECENTS)) } catch (err: Exception) { JSONArray() }
             val first = SimCalls.defaultSubId(app)
@@ -118,6 +120,7 @@ class SimDialActivity : Activity() {
             setBackgroundColor(Color.rgb(18, 24, 33))
             setPadding(dp(16), dp(32), dp(16), dp(24))
         }
+        ObscuredTouches.forCall(window.decorView, SimCalls.isEmergency(this, number))
         shown = TextView(this).apply {
             text = number
             setTextColor(Color.WHITE)
@@ -158,7 +161,7 @@ class SimDialActivity : Activity() {
         }
         column.addView(grid)
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        actions.addView(button(getString(R.string.simdialer_delete), dark) { number = number.dropLast(1); shown.text = number },
+        actions.addView(button(getString(R.string.simdialer_delete), dark) { number = number.dropLast(1); typed() },
             LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(6), dp(12), dp(6), 0) })
         actions.addView(button(getString(R.string.simdialer_call), Color.rgb(46, 125, 50)) { call() },
             LinearLayout.LayoutParams(0, dp(56), 2f).apply { setMargins(dp(6), dp(12), dp(6), 0) })
@@ -190,7 +193,7 @@ class SimDialActivity : Activity() {
                 setPadding(0, dp(10), 0, dp(10))
                 setOnClickListener {
                     number = callNumber
-                    shown.text = number
+                    typed()
                 }
             })
         }
@@ -200,7 +203,13 @@ class SimDialActivity : Activity() {
     private fun press(key: String) {
         if (number.length >= 40) return
         number += key
+        typed()
+    }
+
+    /** The number shown again, and an emergency number's Call taking every tap. */
+    private fun typed() {
         shown.text = number
+        ObscuredTouches.forCall(window.decorView, SimCalls.isEmergency(this, number))
     }
 
     /** The keypad's long 1: the SIM's voicemail number. */
@@ -215,16 +224,20 @@ class SimDialActivity : Activity() {
     }
 
     /**
-     * Call: an emergency number to the carrier at once; with an account signed in, any other number to the shell's
-     * Dialer; else on the SIM chosen.
+     * Call: an emergency number to the carrier at once, here on the main thread (never queued behind the library's
+     * loading); with an account signed in, any other number to the shell's Dialer; else on the SIM chosen.
      */
     private fun call() {
         val dialed = number.trim()
         if (dialed.isEmpty()) return
         val app = applicationContext
+        if (SimCalls.isEmergency(app, dialed)) {
+            answered(SimCalls.place(app, dialed, subId))
+            return
+        }
         val signed = signedIn
         worker.execute {
-            if (signed && !SimCalls.isEmergency(app, dialed)) {
+            if (signed) {
                 val nonce = SimDialerNative.dialLinkOr(app, dialed)
                 main.post { if (nonce != null) openShell(nonce) else place(dialed, subId) }
             } else {
@@ -237,13 +250,16 @@ class SimDialActivity : Activity() {
         val app = applicationContext
         worker.execute {
             val answer = SimCalls.place(app, dialed, sim)
-            main.post {
-                when {
-                    answer.contains("\"placed\"") -> finish()
-                    answer.contains("\"noSim\"") || answer.contains("\"goOn\"") -> toast(getString(R.string.simdialer_no_sim))
-                    else -> toast(getString(R.string.simdialer_not_placed))
-                }
-            }
+            main.post { answered(answer) }
+        }
+    }
+
+    /** What [SimCalls.place] answered: placed, or the phone's own emergency dialer opened, ends the keypad. */
+    private fun answered(answer: String) {
+        when {
+            answer.contains("\"placed\"") || answer.contains("\"dialer\"") -> finish()
+            answer.contains("\"noSim\"") || answer.contains("\"goOn\"") -> toast(getString(R.string.simdialer_no_sim))
+            else -> toast(getString(R.string.simdialer_not_placed))
         }
     }
 

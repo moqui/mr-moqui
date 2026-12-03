@@ -51,6 +51,22 @@ class SimCallRulesTest {
     }
 
     @Test
+    fun aCallWaitingForItsSimOffersTheSimsAndEnd() {
+        val waiting = SimCallRules.controls(SimCallRules.STATE_SELECT_PHONE_ACCOUNT, hold, false, 1, false, false)
+        assertEquals(SimCallRules.Controls(end = true, pickSim = true), waiting)
+    }
+
+    @Test
+    fun theEmergencyCentresCallbackWindowIsThirtyMinutes() {
+        val made = 1_700_000_000_000L
+        assertTrue(SimCallRules.inEmergencyWindow(made, made))
+        assertTrue(SimCallRules.inEmergencyWindow(made, made + 29 * 60_000L))
+        assertFalse(SimCallRules.inEmergencyWindow(made, made + 30 * 60_000L))
+        assertFalse(SimCallRules.inEmergencyWindow(made, made - 1))
+        assertFalse(SimCallRules.inEmergencyWindow(0, made))
+    }
+
+    @Test
     fun anEndedCallShowsNothing() {
         assertEquals(SimCallRules.Controls(), SimCallRules.controls(SimCallRules.STATE_DISCONNECTED, hold, false, 1, false, false))
     }

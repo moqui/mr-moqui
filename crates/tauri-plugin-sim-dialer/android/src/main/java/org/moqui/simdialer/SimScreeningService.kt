@@ -19,11 +19,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * while an account silences unknown callers, a number in no contact and not in the log of the last 90 days rings
  * silently (Android 10+, `setSilenceCall`). Without the copy, or after [ANSWER_MS], the call rings. Android's own
  * blocked numbers are left alone (Telecom applies them before this).
+ *
+ * Before anything else, an emergency callback always rings ([emergencyCallback]): Telecom's emergency callback mode,
+ * the network's emergency word, or any call within 30 minutes of an emergency call; no list or setting holds it.
  */
 class SimScreeningService : CallScreeningService() {
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun onScreenCall(callDetails: Call.Details) {
+        if (emergencyCallback(callDetails)) {
+            respond(callDetails, ALLOW)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && callDetails.callDirection != Call.Details.DIRECTION_INCOMING) {
             respond(callDetails, ALLOW)
             return
@@ -43,12 +50,21 @@ class SimScreeningService : CallScreeningService() {
         }
     }
 
+    /** Whether the call may be the emergency centre's callback: it rings, whatever the lists say. */
+    private fun emergencyCallback(details: Call.Details): Boolean {
+        if (details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            details.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL)
+        ) return true
+        return SimCalls.inEmergencyWindow(applicationContext)
+    }
+
     private fun verdictOf(details: Call.Details): Int {
         val app = applicationContext
         val handle = details.handle
         val withheld = handle == null || details.handlePresentation != TelecomManager.PRESENTATION_ALLOWED
         val number = if (withheld) "" else SimCalls.e164(app, handle?.schemeSpecificPart.orEmpty())
-        return when (SimDialerNative.screenOr(app, number)) {
+        return when (SimDialerNative.screenOr(app, number, emergencyCallback(details))) {
             LOOK_BLOCK -> BLOCK
             LOOK_SILENCE -> SILENCE
             LOOK_ASK_KNOWN -> if (known(number)) ALLOW else SILENCE
