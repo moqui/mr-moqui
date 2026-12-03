@@ -96,7 +96,7 @@
     <!-- the vault's device memory (KeyVault.authenticated, plans/archive/Vault-Instances.md V5) -->
     <string name="vault_unlock_title">Open your vault key</string>
     <string name="vault_unlock_reason">Confirm it is you to use the vault key this phone remembers</string>
-    <!-- the account's own mesh radio (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10) -->
+    <!-- the account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10) -->
     <string name="ask_bluetooth_title">Your mesh radio</string>
     <string name="ask_bluetooth_reason">Allow nearby devices so the app can find your mesh radio over Bluetooth and connect to it. The app looks only for mesh radios, never for where you are. When the radio asks to pair, type the PIN it shows, or its default 123456.</string>
     <string name="mesh_bluetooth_refused">Bluetooth is not allowed for the app: allow nearby devices in its settings to use a Bluetooth radio</string>

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The account's mesh radio in a build without the `mesh` feature (plans/Chat-Mesh.md §4.7; `mesh/mod.rs`): the same
-//! calls, and no radio.
+//! The account's mesh radio in a build without the `mesh` feature (plans/archive/Chat-Mesh.md §4.7; `mesh/mod.rs`): the
+//! same calls, and no radio.
 
 use std::sync::Arc;
 

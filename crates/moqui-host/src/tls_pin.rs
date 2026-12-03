@@ -13,7 +13,7 @@
  */
 
 //! The pinned-key TLS verifier the cluster listener, the edge link, the manager link and the LAN path use: moqui-lib's
-//! [`moqui_lib::tls_pin`], which the apps share for their LAN path (plans/Chat-Mesh.md §4.8).
+//! [`moqui_lib::tls_pin`], which the apps share for their LAN path (plans/archive/Chat-Mesh.md §4.8).
 
 // the public key pins and their hex form are the edge link's, the manager link's and the LAN path's; a deferred pin is
 // an accepting end's (an edge node, a manager)

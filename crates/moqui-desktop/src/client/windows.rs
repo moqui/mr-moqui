@@ -65,6 +65,7 @@ const SHELL_PERMISSIONS: [&str; 48] = [
     "allow-outbox-unsent",
     "allow-outbox-mesh",
     "allow-client-mesh",
+    "allow-client-lan",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",

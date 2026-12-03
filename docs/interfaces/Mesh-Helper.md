@@ -2,7 +2,7 @@
 
 A mesh radio whose client API mr-moqui cannot link is driven by a **helper**: a program of its own that speaks the
 radio's API on one side and JSON lines to mr-moqui on the other. The first is a radio running Meshtastic, whose
-client API is GPL-3.0 protobufs, through `mr-gpl-helper meshtastic` (plans/Chat-Mesh.md §4.9). The protocol is
+client API is GPL-3.0 protobufs, through `mr-gpl-helper meshtastic` (plans/archive/Chat-Mesh.md §4.9). The protocol is
 mr-moqui's (CC0): `moqui_mesh::helper::proto` (moqui-mesh's feature `helper-proto`), which the helper links too, so
 the types have one source. The protocol is defined and tested here; mr-moqui's side of it is moqui-mesh's
 `helper::network` (feature `helper`, CM11b), the radio's `MeshNetwork` over the helper's process, and the driver of a
@@ -116,7 +116,7 @@ The helper to mr-moqui:
 - **`pkc` is the trust mark.** A direct message is `pkc` only when it came encrypted to our radio's public key by the
   sender's (Meshtastic's PKC, firmware 2.5 and later), and it then carries `public_key`, the key the radio decrypted
   it with. A channel's message, and a direct message under a channel's shared key, is never `pkc`: anyone on the
-  channel can claim its sender. mr-moqui takes a sender as verified (plans/Chat-Mesh.md §4.5) only from a `pkc`
+  channel can claim its sender. mr-moqui takes a sender as verified (plans/archive/Chat-Mesh.md §4.5) only from a `pkc`
   message whose `public_key` is a registered address's, over a trusted link: verification binds to that key, never to
   a lookup of `from` in the radio's contacts, and a node number alone is never an identity.
 - **A `delivery` is final** for its send: one per `send_direct` with `want_ack`, after its `accepted`.

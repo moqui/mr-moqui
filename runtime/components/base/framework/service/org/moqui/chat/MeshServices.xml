@@ -12,11 +12,11 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Mesh (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): radios attached to the server, a person's
+<!-- Mesh (plans/archive/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): radios attached to the server, a person's
     own radio as a registered address of their user, and the rooms it follows on the mesh. The logic is Mesh.js beside
     this file; the adapter, which holds each radio's connection and reads each line a radio sends, is
     crates/moqui-channels/src/mesh. get#MyMesh, create#LinkCode, unlink#Address and end#MyFollow are the current user's
-    own (Settings, Chat, Mesh), and file#DirectMessages their app's (get#ClientMesh is the client config's: plans/Chat-Mesh.md
+    own (Settings, Chat, Mesh), and file#DirectMessages their app's (get#ClientMesh is the client config's: plans/archive/Chat-Mesh.md
     §4.7); find#Radios, store#Radio, send#RadioTest and add#ExternalMember need ChatBridgeAdmin
     (System, Chat Bridges, Mesh); the rest are internal, the adapter's, called with authorization off. No Java
     counterpart. -->
@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('endMyFollow', context))</script></actions>
     </service>
 
-    <!-- ========== An app's radio (plans/Chat-Mesh.md §4.7, CM9) ========== -->
+    <!-- ========== An app's radio (plans/archive/Chat-Mesh.md §4.7, CM9) ========== -->
 
     <service verb="get" noun="ClientMesh" allow-remote="false">
         <description>Internal (the client config, /qapps/clientConfig, for a device key's request): what an mr-moqui app
@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="file" noun="DirectMessages" transaction="ignore">
         <description>The current user's app files messages its radio and another app's carried between them in their
-            direct room with no server (plans/Chat-Mesh.md §4.7), once IP returns: messageList [{chatRoomId, senderKey
+            direct room with no server (plans/archive/Chat-Mesh.md §4.7), once IP returns: messageList [{chatRoomId, senderKey
             (hex), senderStamp (the sending radio's timestamp, Unix seconds), text, clientRef (the sender's own),
             reference (10 hex digits: the short form of the sender's clientRef, which the sending app puts before a peer's
             text as ~ref)}], at most 50, each on its own in a transaction of its own; out resultList [{index, outcome
@@ -225,7 +225,7 @@ along with this software (see the LICENSE.md file). If not, see
             key linked to no one posts through ingest#Event as its external actor (the caller holds the bridge's
             transport mark), outside any transaction, as ingest#Event stores its batch in one of its own first. One taken out of the room has its follow ended (notMember). Out outcome (accepted,
             duplicate, rejected), reasonCode (noTag, noRoom, notMember, accountClosed, malformed, refused), eventSeq,
-            chatRoomId, roomName, tagNum. clientRef: an app's line (plans/Chat-Mesh.md §4.7) is posted with mesh.(its
+            chatRoomId, roomName, tagNum. clientRef: an app's line (plans/archive/Chat-Mesh.md §4.7) is posted with mesh.(its
             ref), so the app's later send over IP is its duplicate (send#Message); a registered address's only, and a
             message sent before by it is a duplicate, its new mapping not kept.</description>
         <in-parameters>

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's addresses unasked and its clock against the fake radios (plans/Chat-Mesh.md §4.2, §4.8, CM15): a
-//! change of the local addresses reaching a linked app's radio, once in ten minutes and only for an app's radio; a
+//! The server's addresses unasked and its clock against the fake radios (plans/archive/Chat-Mesh.md §4.2, §4.8, CM15):
+//! a change of the local addresses reaching a linked app's radio, once in ten minutes and only for an app's radio; a
 //! radio's clock not set from an unsure clock unless an administrator sets it anyway.
 
 use std::sync::{Arc, Mutex};

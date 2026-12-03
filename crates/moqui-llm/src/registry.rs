@@ -513,8 +513,8 @@ impl Registry {
     }
 
     /// Where a call goes when `target`'s endpoint could not be reached at call time (a connect error or a timeout, not
-    /// an answer of the model; plans/Chat-Mesh.md §4.5): its binding's fallback when that is another model that can
-    /// take a call, else the first usable model on another endpoint marked `local`, of the same tier first. Its
+    /// an answer of the model; plans/archive/Chat-Mesh.md §4.5): its binding's fallback when that is another model that
+    /// can take a call, else the first usable model on another endpoint marked `local`, of the same tier first. Its
     /// `fell_back_from` names `target`'s model. None when there is nowhere else to go.
     pub fn unreachable_fallback(&self, target: &Target, local_only: bool) -> Option<Target> {
         let to = |model_id: &str| {

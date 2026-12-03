@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! CM2's command-line check (plans/Chat-Mesh.md §6): connect to a MeshCore companion over TCP or serial, print its
-//! identity, settings and contacts, send a direct or channel message, and print what comes in for a while.
+//! CM2's command-line check (plans/archive/Chat-Mesh.md §6): connect to a MeshCore companion over TCP or serial, print
+//! its identity, settings and contacts, send a direct or channel message, and print what comes in for a while.
 //!
 //! ```sh
 //! cargo run -p moqui-mesh --example meshcore -- --tcp 127.0.0.1:5000 --to Echo --text "hello"

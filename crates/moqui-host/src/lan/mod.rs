@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The apps' LAN path (plans/Chat-Mesh.md §4.8): with the public name out of reach (the provider down, the LAN up) an
-//! app connects to one of this server's local addresses, offering the ALPN `moqui-lan/1` beside `http/1.1`, and checks
-//! the key presented there against the pin it learned over the public name. On the HTTPS listener a ClientHello that
-//! offers `moqui-lan/1` gets the certificate of this node's link key (`edge@link-key`, generated on every node; on an
-//! edge node the same key its links present) through [`WebCerts`]; the connection is then served as HTTP/1.1 like any
-//! other, through the same guard, sign-in throttle and rate limits as a direct connection (it is one).
+//! The apps' LAN path (plans/archive/Chat-Mesh.md §4.8): with the public name out of reach (the provider down, the LAN
+//! up) an app connects to one of this server's local addresses, offering the ALPN `moqui-lan/1` beside `http/1.1`, and
+//! checks the key presented there against the pin it learned over the public name. On the HTTPS listener a ClientHello
+//! that offers `moqui-lan/1` gets the certificate of this node's link key (`edge@link-key`, generated on every node; on
+//! an edge node the same key its links present) through [`WebCerts`]; the connection is then served as HTTP/1.1 like
+//! any other, through the same guard, sign-in throttle and rate limits as a direct connection (it is one).
 //!
 //! [`start`] loads that certificate when the listener starts, publishes the pin and the local addresses for
 //! `/qapps/clientConfig` (`moqui_core::service::client_lan`, given to the apps' device keys alone), and starts the

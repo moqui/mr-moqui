@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Each radio's airtime budget (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Mesh.md#airtime): a share of time
-//! over a rolling window ([`Budget`]), and what the radio spent in it ([`Meter`]).
+//! Each radio's airtime budget (plans/archive/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Mesh.md#airtime): a share of
+//! time over a rolling window ([`Budget`]), and what the radio spent in it ([`Meter`]).
 //!
 //! - **The region** ([`legal_limit_pct`]): in the EU's 862 to 870 MHz the duty cycle of each sub-band of ETSI EN 300
 //!   220-2 V3.3.1 (2025-03) Table 1, for the whole channel (its centre ± half its bandwidth); a channel across two

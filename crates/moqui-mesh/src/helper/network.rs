@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio driven by a helper process (plans/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Mesh-Helper.md): the
+//! A radio driven by a helper process (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Mesh-Helper.md): the
 //! [`MeshNetwork`] over [`super::proto`], by starting and watching the helper as a process of its own. mr-moqui links
 //! nothing of the helper's: it starts the program the operator installed (`mr-gpl-helper meshtastic --serial ...`) and
 //! speaks JSON lines to it.

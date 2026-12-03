@@ -87,7 +87,7 @@ impl Outcome {
 }
 
 /// Who and where the audit row of a command line names (SEC-FIL-62): the prompt's (`command`, the client's address) or
-/// a chat command's (`chat`, its origin and room; plans/Chat-Mesh.md §4.5).
+/// a chat command's (`chat`, its origin and room; plans/archive/Chat-Mesh.md §4.5).
 pub(crate) struct Audit<'a> {
     /// `TerminalSession.kind`.
     pub kind: &'a str,
@@ -339,7 +339,8 @@ fn execute(factory: &ExecutionContextFactory, username: &str, command: &str, res
             }
             let parameters = json_map(json)?;
             // a command over a mesh calls a service as a generic call does (Tools › Service Run): an entity-auto write
-            // refuses the entities only their own services write and an account's credentials (plans/Chat-Mesh.md §4.6)
+            // refuses the entities only their own services write and an account's credentials
+            // (plans/archive/Chat-Mesh.md §4.6)
             let called = if moqui_core::service::mesh_admin::mesh_origin().is_some() {
                 let options = moqui_core::service::call::CallOptions {
                     generic: true,

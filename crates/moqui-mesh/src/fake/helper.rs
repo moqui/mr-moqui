@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A fake mesh helper of mr-moqui's own (plans/Chat-Mesh.md §4.9, CM11b): the helper's side of
+//! A fake mesh helper of mr-moqui's own (plans/archive/Chat-Mesh.md §4.9, CM11b): the helper's side of
 //! [`crate::helper::proto`] over in-memory pipes, started in place of the helper's process ([`Spawn`]), so the
 //! driver over a helper is tested with no helper installed and no radio. It answers each command as
 //! docs/interfaces/Mesh-Helper.md says a helper does, from what the test set ([`FakeHelperConfig`]); the test sends

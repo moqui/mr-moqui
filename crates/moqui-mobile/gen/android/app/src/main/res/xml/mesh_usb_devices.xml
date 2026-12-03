@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The USB devices Android offers the app for when one is plugged in (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10): the
+<!-- The USB devices Android offers the app for when one is plugged in (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10): the
     serial chips and native USB of MeshCore companions, each by its vendor and product id (decimal), never a whole
     vendor, whose other devices (keyboards, development boards) are no radio. A device not listed still works once added
     in the app's Mesh radio dialog, if usb-serial-for-android's prober knows it (any CDC-ACM device too). Each id is to be

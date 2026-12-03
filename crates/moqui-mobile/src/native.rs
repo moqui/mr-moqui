@@ -964,8 +964,8 @@ pub(crate) fn package_pause(account: &str, package_id: &str, runner: &str) {
 /// no TLS verifier yet the point waits.
 pub(crate) fn report_location(dir: &Path, account: &str, share_id: &str, fix: &str) -> String {
     let fix = Some(fix).filter(|fix| !fix.is_empty());
-    // the account's mesh radio's own advert position, where the user turned that on for it (plans/Chat-Mesh.md §4.11,
-    // CM16): the same fixes, with or without a network
+    // the account's mesh radio's own advert position, where the user turned that on for it (plans/archive/Chat-Mesh.md
+    // §4.11, CM16): the same fixes, with or without a network
     let point = fix
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
         .and_then(|json| moqui_client::location::Fix::from_json(&json));

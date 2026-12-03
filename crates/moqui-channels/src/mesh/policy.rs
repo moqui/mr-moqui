@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What goes out on a mesh mapping, and when (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Mesh.md#airtime).
-//! A mapping's policy is generic (`ChatRoomBridge`: `filterEnumId`, `digestMinutes`, `priorityEnumId`, kept for any
-//! bridge); only the mesh acts on it now.
+//! What goes out on a mesh mapping, and when (plans/archive/Chat-Mesh.md §4.4, CM4;
+//! docs/interfaces/Chat-Mesh.md#airtime). A mapping's policy is generic (`ChatRoomBridge`: `filterEnumId`,
+//! `digestMinutes`, `priorityEnumId`, kept for any bridge); only the mesh acts on it now.
 //!
 //! - **The filter** ([`Filter`]): all; mentions of someone this radio reaches (a user with a mesh address linked through
 //!   it or following a room on it, or an outside person of this bridge); tagged, a message that starts with [`MARK`];

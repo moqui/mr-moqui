@@ -48,12 +48,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The account's own mesh radio on the phone (plans/Chat-Mesh.md §4.7, CM10): the device I/O of a MeshCore companion on
- * USB (Android's USB host API with usb-serial-for-android: CDC-ACM, CP210x, CH340 and the rest of its prober) or on
- * Bluetooth LE (the Nordic UART service: frames written to RX with response, notified on TX, an MTU of 512 asked so a
- * 176-byte frame goes whole). The codec, the session and all that follows are Rust's (crates/moqui-mobile/src/radio.rs
- * and moqui-client's mesh): Rust opens, writes and closes a device by its connection number ([open], [write],
- * [close]); what the device reads goes back by `Native.meshData`, and its loss by `Native.meshClosed`.
+ * The account's own mesh radio on the phone (plans/archive/Chat-Mesh.md §4.7, CM10): the device I/O of a MeshCore
+ * companion on USB (Android's USB host API with usb-serial-for-android: CDC-ACM, CP210x, CH340 and the rest of its
+ * prober) or on Bluetooth LE (the Nordic UART service: frames written to RX with response, notified on TX, an MTU of
+ * 512 asked so a 176-byte frame goes whole). The codec, the session and all that follows are Rust's
+ * (crates/moqui-mobile/src/radio.rs and moqui-client's mesh): Rust opens, writes and closes a device by its connection
+ * number ([open], [write], [close]); what the device reads goes back by `Native.meshData`, and its loss by
+ * `Native.meshClosed`.
  *
  * The permissions are asked only when a radio is added ([devices], [prepare]): the USB device's (Android's own
  * question), and Bluetooth's (scan and connect on Android 12+, the precise location before), after the app's dialog
@@ -671,8 +672,8 @@ object MeshRadio {
 /**
  * Keeps the process, and so the mesh radio Rust holds open, while the app is in the background, when the person chose
  * that for the radio ([MeshRadio.keepInBackground]): a foreground service of type connectedDevice with its
- * notification. Rust polls the radio for waiting messages while it runs (plans/Chat-Mesh.md §4.7: only then). Not
- * sticky: a process Android ended does not start it again without the app.
+ * notification. Rust polls the radio for waiting messages while it runs (plans/archive/Chat-Mesh.md §4.7: only then).
+ * Not sticky: a process Android ended does not start it again without the app.
  */
 class MeshRadioService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null

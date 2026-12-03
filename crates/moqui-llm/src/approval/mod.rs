@@ -1060,8 +1060,8 @@ pub enum Channel {
     Policy,
     /// The user's click on a Button a canvas drew (open question 13: the click is the approval).
     Canvas,
-    /// A confirmation number from a registered mesh address inside its unlocked admin session (plans/Chat-Mesh.md
-    /// §4.5, §4.6): [`Decider::mesh`] only.
+    /// A confirmation number from a registered mesh address inside its unlocked admin session
+    /// (plans/archive/Chat-Mesh.md §4.5, §4.6): [`Decider::mesh`] only.
     Mesh,
 }
 
@@ -1095,8 +1095,8 @@ pub struct Decider {
 
 impl Decider {
     /// The holder of mesh admin session `session_id` deciding by a confirmation number from its registered address
-    /// (plans/Chat-Mesh.md §4.5, decided 2026-12-01): only while the session is open and its address has admin on
-    /// (`moqui_core::service::mesh_admin::session_holder`), so it lapses with the session; never in an agent's run's
+    /// (plans/archive/Chat-Mesh.md §4.5, decided 2026-12-01): only while the session is open and its address has admin
+    /// on (`moqui_core::service::mesh_admin::session_holder`), so it lapses with the session; never in an agent's run's
     /// context. The decision is the session's user's, on their own approvals.
     ///
     /// # Errors

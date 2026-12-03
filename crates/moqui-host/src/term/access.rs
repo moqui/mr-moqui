@@ -343,10 +343,10 @@ fn open_to(switches: Switches, kind: Kind, permitted: &dyn Fn(&str) -> bool) -> 
     Ok(())
 }
 
-/// May a chat command run one of the command line's commands (plans/Chat-Mesh.md §4.5)? The prompt's own gates for the
-/// user: a build with the dev tools, `terminal@command-line` on, and `SSH_SHELL`. [`check`]'s place and origin rules are
-/// asked of the request the message was sent in, when it is sent (`command::chat`'s `place`), since the line runs later
-/// on a worker with no request; from a bridge the line also needs an unlocked admin session (§4.6).
+/// May a chat command run one of the command line's commands (plans/archive/Chat-Mesh.md §4.5)? The prompt's own gates
+/// for the user: a build with the dev tools, `terminal@command-line` on, and `SSH_SHELL`. [`check`]'s place and origin
+/// rules are asked of the request the message was sent in, when it is sent (`command::chat`'s `place`), since the line
+/// runs later on a worker with no request; from a bridge the line also needs an unlocked admin session (§4.6).
 // used by `command::chat`, which is built with the dev tools and the terminal client, as this module is
 #[cfg_attr(not(all(feature = "devtools", feature = "tui")), allow(dead_code))]
 pub(crate) fn check_chat(switches: Switches, permitted: &dyn Fn(&str) -> bool) -> Result<(), Refusal> {

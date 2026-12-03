@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The desktop client's shell for a signed-in account (js/shell.js, plans/archive/Mobile-Desktop.md §4 configuration 3): the
     server's apps from its shellData, each opening in a window of its own (the server's page through the host); the account
     menu (switch, add, the account's apps and devices to sign out, the notification check of this device with its fixes and
-    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, the account's mesh radio, plans/Chat-Mesh.md
+    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, the account's mesh radio, plans/archive/Chat-Mesh.md
     §4.7, sign out, with what waits unsent listed first); how the server is reached (offline, on the local network, or by
     mesh with the radio's battery and when the server's radio was last heard); the counts
     and notifications of the account's /notws, which the host holds; the bundled BasicComms ChatPanel (its room opens in
@@ -37,10 +37,10 @@ along with this software (see the LICENSE.md file). If not, see
             <q-toolbar-title class="ellipsis">{{viewTitle ? viewTitle + ' · ' + serverName : serverName}}</q-toolbar-title>
             <q-chip v-if="isOffline" dense square color="warning" text-color="black" icon="sym_o_cloud_off" class="m-shell-offline">{{t('Offline: showing what was last seen')}}
                 <q-tooltip>{{shared ? t('A shared device keeps only the recent rooms and mail for offline use.') : t('What you send waits here and goes when the server can be reached.')}}<template v-if="meshDownText"> {{meshDownText}}</template></q-tooltip></q-chip>
-            <!-- offline, the account's mesh radio linked and connected: what is sent goes by it (plans/Chat-Mesh.md §4.7) -->
+            <!-- offline, the account's mesh radio linked and connected: what is sent goes by it (plans/archive/Chat-Mesh.md §4.7) -->
             <q-chip v-if="isOffline && meshUp" dense square color="secondary" text-color="white" icon="sym_o_cell_tower" class="m-shell-mesh"><span class="gt-xs">{{t('By mesh')}}</span>
                 <q-tooltip>{{meshTip}}</q-tooltip></q-chip>
-            <!-- the server reached on a local address, its name out of reach (plans/Chat-Mesh.md §4.8) -->
+            <!-- the server reached on a local address, its name out of reach (plans/archive/Chat-Mesh.md §4.8) -->
             <q-chip v-else-if="overLan" dense square color="info" text-color="white" icon="sym_o_lan" class="m-shell-lan"><span class="gt-xs">{{t('On the local network')}}</span>
                 <q-tooltip>{{t('The server cannot be reached by its internet name; this app is connected to it on the local network.')}}</q-tooltip></q-chip>
             <q-chip v-if="updateNeeded" dense square color="warning" text-color="black" icon="sym_o_system_update">{{t('The server is newer than this app: update the app')}}</q-chip>
@@ -94,6 +94,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <q-item v-if="meshOffered" clickable v-close-popup class="m-shell-mesh-radio" @click="openMesh">
                             <q-item-section avatar><q-icon name="sym_o_cell_tower"></q-icon></q-item-section>
                             <q-item-section>{{t('Mesh radio')}}</q-item-section>
+                        </q-item>
+                        <q-item v-if="lanOffered" clickable v-close-popup class="m-shell-lan-addresses" @click="openLan">
+                            <q-item-section avatar><q-icon name="sym_o_lan"></q-icon></q-item-section>
+                            <q-item-section>{{t('Local network addresses')}}</q-item-section>
                         </q-item>
                         <q-item clickable v-close-popup @click="openPrivacy">
                             <q-item-section avatar><q-icon name="sym_o_privacy_tip"></q-icon></q-item-section>
@@ -152,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
             </template>
         </q-list>
     </q-drawer>
-    <!-- The account's mesh radio (plans/Chat-Mesh.md §4.7): a USB radio by its serial port or a Wi-Fi radio by its host and
+    <!-- The account's mesh radio (plans/archive/Chat-Mesh.md §4.7): a USB radio by its serial port or a Wi-Fi radio by its host and
         port, and on a phone a USB radio or a Bluetooth radio the phone finds (CM10; the host's status names the kinds),
         linked once while online (its code goes from the radio to the server's), its waiting messages read on a timer
         (on a phone only while it is kept in the background, by a service with its notification), and its key kept on
@@ -182,7 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="text-caption m-muted">{{t('A notification shows while it is, and the radio is checked for messages. Off, the radio is read only while the app is open.')}}</div>
                 </template>
                 <q-toggle v-else v-model="meshBox.poll" dense :label="t('Check the radio for messages while the app runs')"></q-toggle>
-                <!-- the radio's own advert position (plans/Chat-Mesh.md §4.11, CM16): public to the mesh, so off unless turned on -->
+                <!-- the radio's own advert position (plans/archive/Chat-Mesh.md §4.11, CM16): public to the mesh, so off unless turned on -->
                 <q-toggle v-model="meshBox.positionOut" dense class="m-shell-mesh-position" :label="t('Send my position as this radio\'s advert')"></q-toggle>
                 <template v-if="meshBox.positionOut">
                     <div class="text-caption text-warning">{{t('Everyone on the mesh who hears the radio sees this position.')}}</div>
@@ -208,6 +212,28 @@ along with this software (see the LICENSE.md file). If not, see
                     @click="meshStatus.keyKept ? meshRestore() : meshAction('keepKey')"><q-tooltip>{{meshKeyTip}}</q-tooltip></q-btn>
                 <q-btn v-if="meshStatus && meshStatus.connected && !isOffline" flat no-caps color="primary" class="m-shell-mesh-link" :label="t('Link this radio')" :loading="meshBox.busy" @click="meshAction('link')"></q-btn>
                 <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="meshBox.busy" @click="saveMesh"></q-btn>
+                <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+    <!-- The account's local addresses (plans/archive/Chat-Mesh.md §4.8): those entered for a routed network with no multicast,
+        where DNS-SD does not find the server (another building, a point-to-point link), beside those the server announced
+        and those that answered; any of them is used only when its key matches the pin learned over the server's name. -->
+    <q-dialog v-model="lanBox.open">
+        <q-card class="m-shell-lan-box" style="min-width:320px;max-width:480px">
+            <q-card-section class="text-h6">{{t('Local network addresses')}}</q-card-section>
+            <q-card-section class="q-pt-none text-body2 m-muted">{{t('When the server cannot be reached by its name, the app tries it on the local network. Add its addresses here for a network that does not find it by itself, such as another building or a site link. The app connects only to the server whose key it learned over its name.')}}</q-card-section>
+            <q-card-section class="q-pt-none q-gutter-sm">
+                <q-input v-model="lanBox.entered" type="textarea" autogrow dense outlined class="m-shell-lan-entered" :label="t('Addresses, one a line (host:port or host)')"></q-input>
+                <div v-if="lanStatus && !lanStatus.pinned" class="text-caption text-warning m-shell-lan-unpinned">{{t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')}}</div>
+            </q-card-section>
+            <q-list v-if="lanStatus && (lanStatus.announced.length || lanStatus.remembered.length)" dense class="m-shell-lan-known">
+                <q-item v-if="lanStatus.announced.length"><q-item-section><q-item-label caption>{{t('Announced by the server')}}</q-item-label>{{lanStatus.announced.join(', ')}}</q-item-section></q-item>
+                <q-item v-if="lanStatus.remembered.length"><q-item-section><q-item-label caption>{{t('Answered before')}}</q-item-label>{{lanStatus.remembered.join(', ')}}</q-item-section></q-item>
+            </q-list>
+            <q-card-section v-if="lanBox.result" class="text-body2 m-shell-lan-result">{{lanBox.result}}</q-card-section>
+            <q-card-actions align="right" class="q-gutter-xs">
+                <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="lanBox.busy" @click="saveLan"></q-btn>
                 <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
             </q-card-actions>
         </q-card>
@@ -434,10 +460,13 @@ module.exports = {
             simCall: null, simCallNow: Date.now(),
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
-            // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
+            // the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
             meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
-                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' }
+                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
+            // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
+            lanStatus: null,
+            lanBox: { open: false, entered: '', busy: false, result: '' }
         };
     },
     computed: {
@@ -457,6 +486,8 @@ module.exports = {
         accounts() { return (this.state && this.state.accounts) || []; },
         // the host has mesh radios (a build with them)
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
+        // a host that keeps local addresses, with an account signed in
+        lanOffered() { const desktop = host(); return !!(desktop && typeof desktop.lan === 'function' && this.state && this.state.signedIn); },
         // the radio linked and connected: offline, what is sent goes by it
         meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
         meshTip() {
@@ -467,7 +498,7 @@ module.exports = {
             if (this.meshDownText) parts.push(this.meshDownText);
             return parts.join(' · ');
         },
-        // which path is down while offline (plans/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
+        // which path is down while offline (plans/archive/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
         // the network when the server radio was heard in the last 10 minutes, else the server
         meshDownText() {
             const down = this.isOffline && this.meshStatus && this.meshStatus.down;
@@ -1221,7 +1252,7 @@ module.exports = {
         askNextVerify() { if (!this.verifyAsk.flowId && this.shellVerifyFlows.length) this.askVerify(this.shellVerifyFlows[0]); },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
-        // the account's mesh radio (moquiDesktop.mesh, plans/Chat-Mesh.md §4.7): its status now and then
+        // the account's mesh radio (moquiDesktop.mesh, plans/archive/Chat-Mesh.md §4.7): its status now and then
         readMesh() {
             const desktop = host();
             if (!desktop || typeof desktop.mesh !== 'function') return Promise.resolve();
@@ -1287,6 +1318,23 @@ module.exports = {
                 else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
                 else this.meshBox.result = t('Linked.');
             }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+        },
+        // the account's local addresses (moquiDesktop.lan): read as the dialog opens, saved as one a line
+        openLan() {
+            Object.assign(this.lanBox, { open: true, busy: true, result: '' });
+            return this.lanAction('status');
+        },
+        saveLan() {
+            const addresses = String(this.lanBox.entered || '').split(/[\s,]+/).map((address) => address.trim()).filter(Boolean);
+            return this.lanAction('set', addresses, t('Saved.'));
+        },
+        lanAction(action, addresses, said) {
+            this.lanBox.busy = true;
+            return host().lan(action, addresses).then((answer) => {
+                this.lanStatus = answer || null;
+                this.lanBox.entered = ((answer && answer.entered) || []).join('\n');
+                this.lanBox.result = said || '';
+            }, (err) => { this.lanBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.lanBox.busy = false; });
         },
         openDevices() {
             this.devicesOpen = true;

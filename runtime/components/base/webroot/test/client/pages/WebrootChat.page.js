@@ -1348,7 +1348,7 @@ test("a person's ways: the server's order, the best first, each with its network
     assert.equal(chat.wayLabel({ kind: "direct", network: "moqui" }, true).lock, true);
     assert.equal(chat.wayLabel({ kind: "direct", network: "moqui" }, null).lock, false);
     assert.equal(chat.wayLabel({ kind: "room", network: "groupme" }).lock, false);
-    // the mesh (plans/Chat-Mesh.md §4.13): the direct room, current there only once their radio follows it; a radio's name
+    // the mesh (plans/archive/Chat-Mesh.md §4.13): the direct room, current there only once their radio follows it; a radio's name
     // and fingerprint where its user allows them, else only "Their radio"; XMPP and the mesh are not end to end
     const mesh = chat.waysOf({ ways: [{ kind: "room", network: "moqui", chatRoomId: "D1", best: true },
         { kind: "mesh", network: "mesh", chatRoomId: "D2", followed: true, radioName: "Ann's radio", fingerprint: "a1b2 c3d4 e5f6 0000" },

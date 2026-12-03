@@ -1,7 +1,7 @@
-# Mesh radios for Chat (plans/Chat-Mesh.md §3, §4.1, CM2): MeshCore's companion protocol with no I/O of its own, serial
-# and TCP links with reconnect, the MeshNetwork trait, and a fake radio for tests. No framework dependency, so the
-# server's adapter (moqui-channels, its mesh feature), the desktop app and the Android app (through moqui-client) all
-# link it; Android's Bluetooth passes whole frames to the codec and needs neither link feature. With `helper-proto`,
+# Mesh radios for Chat (plans/archive/Chat-Mesh.md §3, §4.1, CM2): MeshCore's companion protocol with no I/O of its own,
+# serial and TCP links with reconnect, the MeshNetwork trait, and a fake radio for tests. No framework dependency, so
+# the server's adapter (moqui-channels, its mesh feature), the desktop app and the Android app (through moqui-client)
+# all link it; Android's Bluetooth passes whole frames to the codec and needs neither link feature. With `helper-proto`,
 # the protocol to a radio's helper process (§4.9), which the helper links too.
 
 [package]
@@ -22,8 +22,8 @@ tcp = []
 # The fake companion radio and fake mesh (src/fake), and a fake helper (src/fake/helper.rs), for this crate's tests and
 # other crates' (the adapter, the apps).
 fake = ["tcp", "helper"]
-# The mesh helper protocol alone (src/helper/proto.rs, plans/Chat-Mesh.md §4.9): JSON lines to a helper process that
-# drives a radio. Light enough for the helper (mr-gpl-helper) to link with default features off.
+# The mesh helper protocol alone (src/helper/proto.rs, plans/archive/Chat-Mesh.md §4.9): JSON lines to a helper process
+# that drives a radio. Light enough for the helper (mr-gpl-helper) to link with default features off.
 helper-proto = ["dep:serde", "dep:serde_json"]
 # A radio driven by a helper process (src/helper/network.rs, CM11b): the MeshNetwork over the helper protocol, by
 # starting the helper the operator installed (mr-gpl-helper) as a process of its own and watching it. Nothing of the

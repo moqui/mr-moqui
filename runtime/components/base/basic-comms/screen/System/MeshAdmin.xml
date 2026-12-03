@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Admin: Mesh Admin (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh), for a holder of
+<!-- Admin: Mesh Admin (plans/archive/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh), for a holder of
     MESH_ADMIN_TRUST (org.moqui.chat.MeshAdminServices find#MeshAdmins, grant#AdminTrust, end#AdminTrust,
     disable#AddressAdmin, lock#AllAddresses): the users marked trusted to unlock admin commands from their radios without a
     second factor (Mark a user trusted, never oneself, with a reason and an end date, saying what the mark trades away;

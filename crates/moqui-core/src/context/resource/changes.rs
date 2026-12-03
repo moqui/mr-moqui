@@ -398,8 +398,8 @@ impl ResourceFacade {
                     format!("a resource is not written at a path with '#' in it: {}", change.path()),
                 )),
                 // under the mark of a command over a mesh each change's own locations are checked, both ends of a
-                // move, not the root alone (plans/Chat-Mesh.md §4.6); then a change of a location another user holds
-                // a WebDAV lock on is refused, and only that change
+                // move, not the root alone (plans/archive/Chat-Mesh.md §4.6); then a change of a location another user
+                // holds a WebDAV lock on is refused, and only that change
                 Ok(change) => match mesh_refused(root, &change).or_else(|| locked(self, root, &change)) {
                     Some(reason) => refused.push((change.path().to_string(), reason)),
                     None => valid.push(change),

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Rooms across several networks (plans/Chat-Mesh.md §4.13, CM7; docs/interfaces/Chat-Bridges.md, Relays): what a
-//! message one bridge brought in carries when it goes out on the room's other bridges.
+//! Rooms across several networks (plans/archive/Chat-Mesh.md §4.13, CM7; docs/interfaces/Chat-Bridges.md, Relays): what
+//! a message one bridge brought in carries when it goes out on the room's other bridges.
 //!
 //! - **Its sender and network.** [`DeliveryRequest::origin_network`] is the short label of the network the sender is on
 //!   (the bridge type's `optionValue`, else its `description`: `XMPP`, `SMS`), for an external actor's event going to

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A fake MeshCore companion radio and a small mesh of them (plans/Chat-Mesh.md §5): each radio listens on TCP and
-//! speaks the companion protocol as a Wi-Fi companion does, and the mesh passes direct messages (with their
+//! A fake MeshCore companion radio and a small mesh of them (plans/archive/Chat-Mesh.md §5): each radio listens on TCP
+//! and speaks the companion protocol as a Wi-Fi companion does, and the mesh passes direct messages (with their
 //! acknowledgements, which can be delayed or lost), channel messages and datagrams, and adverts with positions
 //! between its radios. No test needs hardware: this crate's tests, the server's adapter, the desktop app and an
 //! Android emulator (over `adb reverse`) all talk to it. `cargo run -p moqui-mesh --features fake --example
@@ -466,7 +466,8 @@ impl FakeRadio {
     }
 
     /// Queues a direct message as if heard from `from` without telling the app, as when its "messages waiting" push is
-    /// lost: only an app that asks for the waiting messages gets it (the apps' polling, plans/Chat-Mesh.md §4.7).
+    /// lost: only an app that asks for the waiting messages gets it (the apps' polling, plans/archive/Chat-Mesh.md
+    /// §4.7).
     pub fn queue_direct_quietly(&self, from: &PublicKey, sent_at: u32, text: &str) {
         let mut state = self.radio.state();
         let frame = state.direct_frame(from, sent_at, text, true);

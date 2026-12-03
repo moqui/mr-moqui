@@ -134,8 +134,8 @@ pub(crate) trait Transport {
     }
 }
 
-/// The account's own mesh radio as the flusher's second path (plans/Chat-Mesh.md §4.7, `crate::mesh`), for a chat send
-/// that did not reach the server over IP.
+/// The account's own mesh radio as the flusher's second path (plans/archive/Chat-Mesh.md §4.7, `crate::mesh`), for a
+/// chat send that did not reach the server over IP.
 pub(crate) trait MeshSend {
     /// Send the operation's text by mesh: its `mesh` object (`{state: sent | peer, ref, sentAt, senderKey, …}`) when it
     /// went, else why not.
@@ -511,10 +511,10 @@ fn send_op(job: &Job<'_>, op: &OutboxOp) -> Outcome {
     }
 }
 
-/// A chat send that did not reach the server over IP, by mesh (plans/Chat-Mesh.md §4.7): sent once, when the account
-/// has a radio and the operation has not gone by it yet, its `mesh` kept in its payload; it stays to be sent again
-/// over IP, where the server answers it as the message the radio's line posted (or, gone to the other person's radio,
-/// it is filed). The error the user sees says how it went by mesh; true with it when it went (now or before).
+/// A chat send that did not reach the server over IP, by mesh (plans/archive/Chat-Mesh.md §4.7): sent once, when the
+/// account has a radio and the operation has not gone by it yet, its `mesh` kept in its payload; it stays to be sent
+/// again over IP, where the server answers it as the message the radio's line posted (or, gone to the other person's
+/// radio, it is filed). The error the user sees says how it went by mesh; true with it when it went (now or before).
 fn by_mesh(job: &Job<'_>, op: &OutboxOp, message: Option<String>) -> (Outcome, bool) {
     let mut payload = payload_of(op);
     if let Some(said) = mesh_said(&payload) {

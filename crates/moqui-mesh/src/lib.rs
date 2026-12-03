@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Mesh radios for Chat (plans/Chat-Mesh.md §3, §4.1): the codec of each network with no I/O of its own, the links
-//! to a radio (serial, TCP) and a fake radio for tests. No framework dependency: the server's adapter, the desktop
-//! app and the Android app (through moqui-client) all use it.
+//! Mesh radios for Chat (plans/archive/Chat-Mesh.md §3, §4.1): the codec of each network with no I/O of its own, the
+//! links to a radio (serial, TCP) and a fake radio for tests. No framework dependency: the server's adapter, the
+//! desktop app and the Android app (through moqui-client) all use it.
 //!
 //! - [`MeshNetwork`]: what any network offers, and [`NetworkTraits`], how networks differ (src/network.rs).
 //!   [`ConnectOptions`] are a connection's, whatever its network.

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.edge.ClientSyncServices.get#ClientLan` (plans/Chat-Mesh.md §4.8): what an app needs to reach this server
-//! on a local address when its public name cannot be reached, the pin of the key it presents there and those
+//! `org.moqui.edge.ClientSyncServices.get#ClientLan` (plans/archive/Chat-Mesh.md §4.8): what an app needs to reach this
+//! server on a local address when its public name cannot be reached, the pin of the key it presents there and those
 //! addresses, for `/qapps/clientConfig` (`server.features.lan`), to the apps alone (a request signed in by a device's
 //! key). The host's LAN path publishes them ([`publish`]) when
 //! its HTTPS listener starts with the path on; in a host without it, or with it off, the answer is empty and the app

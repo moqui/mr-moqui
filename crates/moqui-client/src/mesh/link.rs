@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! "Link this radio" (plans/Chat-Mesh.md §4.3, §4.6, §4.7), done once while the server can be reached over IP:
+//! "Link this radio" (plans/archive/Chat-Mesh.md §4.3, §4.6, §4.7), done once while the server can be reached over IP:
 //!
 //! 1. The server's mesh part of the client config: its radios, the user's addresses and follows, the direct rooms'
 //!    people.

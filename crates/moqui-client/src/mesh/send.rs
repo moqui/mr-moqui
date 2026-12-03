@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A chat send the flusher could not send over IP, sent by the account's radio (plans/Chat-Mesh.md §4.7,
+//! A chat send the flusher could not send over IP, sent by the account's radio (plans/archive/Chat-Mesh.md §4.7,
 //! [`crate::sync::flush::MeshSend`]): text only, to the server's radio as the app's line (`<room>~<ref> <text>`, a
 //! command to the node's room with its MAC when the app holds a command key), else, for a direct room whose other
 //! person has a radio and with no acknowledgement from the server's radio, to that person's radio as plain text. The

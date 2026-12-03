@@ -1,9 +1,9 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// A mesh radio's custody, health and positions (org.moqui.chat.MeshRadioServices; plans/Chat-Mesh.md §4.11, §4.12, CM8;
-// docs/interfaces/Chat-Mesh.md). The node holding each radio (crates/moqui-channels/src/mesh) does what is asked here:
-// it reads and seals the key, gives it to a replacement, sets the advert's position, and writes the radio's health to
-// its MeshRadio row, which the readiness check and the screens read.
+// A mesh radio's custody, health and positions (org.moqui.chat.MeshRadioServices; plans/archive/Chat-Mesh.md §4.11,
+// §4.12, CM8; docs/interfaces/Chat-Mesh.md). The node holding each radio (crates/moqui-channels/src/mesh) does what is
+// asked here: it reads and seals the key, gives it to a replacement, sets the advert's position, and writes the radio's
+// health to its MeshRadio row, which the readiness check and the screens read.
 //
 // - Custody (ChatBridgeAdmin): findCare, keepKey, giveKey, forgetKey, setPosition. The key itself is never read here:
 //   only whether one is kept, and the public key it belongs to.

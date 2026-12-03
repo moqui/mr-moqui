@@ -730,7 +730,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_BRIDGE_DEVICE" unique="true"><index-field name="ownerUserId"/><index-field name="deviceInstallId"/></index>
         <seed-data>
             <!-- a type's optionValue, else its description, is the network's short label a relayed message names its
-                sender with: Ana (XMPP) (plans/Chat-Mesh.md §4.13) -->
+                sender with: Ana (XMPP) (plans/archive/Chat-Mesh.md §4.13) -->
             <moqui.basic.EnumerationType description="Chat Bridge Type" enumTypeId="ChatBridgeType"/>
             <moqui.basic.Enumeration description="XMPP" enumId="CbtXmpp" enumCode="xmpp" enumTypeId="ChatBridgeType" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Matrix" enumId="CbtMatrix" enumCode="matrix" enumTypeId="ChatBridgeType" sequenceNum="2"/>
@@ -861,7 +861,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="ChatRelayIdentity" package="moqui.chat" use="configuration" cache="never">
-        <description>This server's identity in relayed messages (plans/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md
+        <description>This server's identity in relayed messages (plans/archive/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md
             Relays): one row, identityKey "server", made at the first relay with a random relayServerId and kept, so every
             node of a cluster, sharing the database, has the same relay mark (chat_bridge_relay.rs server_mark). Not a
             secret. A database copied to another deployment (a staging copy) carries the same id, and the two would take
@@ -1092,7 +1092,7 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end C7 ========== -->
 
-    <!-- ========== Chat commands (plans/Chat-Mesh.md §4.5; docs/tools/Chat-Commands.md) ==========
+    <!-- ========== Chat commands (plans/archive/Chat-Mesh.md §4.5; docs/tools/Chat-Commands.md) ==========
         A user's direct room with the node's user (_NODE_) takes each line as a command and answers in the room
         (org.moqui.chat.ChatCommandServices, crates/moqui-core/src/service/chat_command.rs). -->
     <entity entity-name="ChatCommand" package="moqui.chat" use="configuration" cache="true">
@@ -1126,7 +1126,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- ========== end chat commands ========== -->
 
-    <!-- ========== Mesh (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md) ==========
+    <!-- ========== Mesh (plans/archive/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md) ==========
         A mesh radio attached to the server is a chat bridge of type CbtMeshCore (adapter meshcore,
         crates/moqui-channels/src/mesh), one radio per bridge. A person's own radio is a registered address of their
         user (ChatAddress), linked with a one-time code (ChatAddressLinkCode); its direct messages to the server's radio
@@ -1191,7 +1191,7 @@ along with this software (see the LICENSE.md file). If not, see
             externalKey its full public key in hex), linked by its holder with a one-time code. Its direct messages to the
             server's radio post as the user, and the server's radios keep it as a favourite contact. Unlinking sets
             thruDate, at once. The record names its network, so an address on another sender-verified network can follow
-            (plans/Chat-Mesh.md §8); the admin switches of §4.6 (CM6) are added to it.</description>
+            (plans/archive/Chat-Mesh.md §8); the admin switches of §4.6 (CM6) are added to it.</description>
         <field name="chatAddressId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="networkEnumId" type="id"/>
@@ -1253,7 +1253,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- ========== end mesh ========== -->
 
-    <!-- ========== Mesh admin (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh) ===
+    <!-- ========== Mesh admin (plans/archive/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh) ===
         Admin commands from a registered address: the switches on the address (turned on over IP with a strong sign-in),
         its replay and backoff state and the app's command key; the trusted mark an admin sets on a user; the unlocked
         sessions, the lines accepted (each line's hash, seen once) and the confirmations waiting for their number. The
@@ -1358,7 +1358,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
     <!-- ========== end mesh admin ========== -->
-    <!-- ========== Outbound policy and airtime (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,
+    <!-- ========== Outbound policy and airtime (plans/archive/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,
         docs/interfaces/Chat-Mesh.md#airtime) ==========
         A mapping's policy is generic, kept for any bridge; only the mesh adapter acts on it now. A radio's airtime
         budget and what it spent are on its MeshRadio. -->
@@ -1429,7 +1429,7 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end outbound policy and airtime ========== -->
 
-    <!-- ========== An app's radio (plans/Chat-Mesh.md §4.7, CM9; docs/interfaces/Chat-Mesh.md#an-apps-radio) ==========
+    <!-- ========== An app's radio (plans/archive/Chat-Mesh.md §4.7, CM9; docs/interfaces/Chat-Mesh.md#an-apps-radio) ==========
         Two apps with no server: a message one app's radio sent to the other's in their direct room, filed by either app
         once IP returns (org.moqui.chat.MeshServices.file#DirectMessages), once whichever files first. -->
     <entity entity-name="MeshDirectFiled" package="moqui.chat" use="transactional" cache="never">
@@ -1468,7 +1468,7 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end an app's radio ========== -->
 
-    <!-- ========== Radio custody, health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8;
+    <!-- ========== Radio custody, health and positions (plans/archive/Chat-Mesh.md §4.11, §4.12, CM8;
         docs/interfaces/Chat-Mesh.md#custody, #health, #positions) ==========
         A radio's private key kept sealed for a replacement, what the node holding it last saw of its health, and the
         position its own advert carries; a person's choice to let their position go out on the mesh. The services are
@@ -1508,7 +1508,7 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end radio custody, health and positions ========== -->
 
-    <!-- ========== The server's addresses unasked, and its clock (plans/Chat-Mesh.md §4.2, §4.8, CM15;
+    <!-- ========== The server's addresses unasked, and its clock (plans/archive/Chat-Mesh.md §4.2, §4.8, CM15;
         docs/interfaces/Chat-Mesh.md#an-apps-radio, #radios) ===
         An app's radio is told the server's local addresses when they change, and a radio's clock is set from the server's
         only while that is synchronized, or when an administrator sets it anyway (org.moqui.chat.MeshClockServices). -->
@@ -1527,7 +1527,7 @@ along with this software (see the LICENSE.md file). If not, see
             clock is set only from a clock that is synchronized, or whose state this platform cannot read</description></field>
     </extend-entity>
     <!-- ========== end the server's addresses unasked, and its clock ========== -->
-    <!-- ========== A radio running Meshtastic (plans/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md) ==========
+    <!-- ========== A radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md) ==========
         A bridge of type CbtMeshtastic (adapter meshtastic) whose MeshRadio (networkEnumId MnMeshtastic) is reached
         through the helper the operator installed (mr-gpl-helper, GPL-3.0, a process of its own: chat/mesh@helper-command),
         never linked. Its registered addresses are MnMeshtastic, externalKey a node's 32-byte public key in hex. What the

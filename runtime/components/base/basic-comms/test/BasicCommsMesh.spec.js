@@ -1,10 +1,10 @@
-// Mesh (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): a person's radio is linked to their account
-// with a one-time code and unlinked at once, through org.moqui.chat.MeshServices as the screens and the adapter call
-// them; another user cannot unlink it; a radio's TCP host is a local address; admin commands over the mesh are turned on
-// only with a strong sign-in, and the trusted mark only by another holder of MESH_ADMIN_TRUST (CM6); a radio running
-// Meshtastic is saved with its network and says it needs mr-gpl-helper (CM11b). The radio itself (the line grammar, what
-// goes out, delivery) is crates/moqui-channels/src/mesh/tests.rs against fake radios, and tests/meshtastic.rs against a
-// fake helper. Settings, Chat is rendered once,
+// Mesh (plans/archive/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): a person's radio is linked to their
+// account with a one-time code and unlinked at once, through org.moqui.chat.MeshServices as the screens and the adapter
+// call them; another user cannot unlink it; a radio's TCP host is a local address; admin commands over the mesh are
+// turned on only with a strong sign-in, and the trusted mark only by another holder of MESH_ADMIN_TRUST (CM6); a radio
+// running Meshtastic is saved with its network and says it needs mr-gpl-helper (CM11b). The radio itself (the line
+// grammar, what goes out, delivery) is crates/moqui-channels/src/mesh/tests.rs against fake radios, and
+// tests/meshtastic.rs against a fake helper. Settings, Chat is rendered once,
 // in BasicComms.spec.js (its Mesh section with it), and System, Chat Bridges in BasicCommsBridges.spec.js.
 // Run: ./moq test basic-comms --spec BasicCommsMesh
 const MESH = "org.moqui.chat.MeshServices"
@@ -209,8 +209,8 @@ feature("an administrator unlinks another user's radio; only a follow's own user
     }
 })
 
-// Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; org.moqui.chat.MeshAdminServices). The radio's side (the
-// unlock, the confirmations, the replay checks, lock all) is crates/moqui-channels/src/mesh/admin_tests.rs.
+// Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6; org.moqui.chat.MeshAdminServices). The radio's side
+// (the unlock, the confirmations, the replay checks, lock all) is crates/moqui-channels/src/mesh/admin_tests.rs.
 const ADMIN = "org.moqui.chat.MeshAdminServices"
 
 feature("turning admin commands on for a radio needs its own user's strong sign-in in the last hour", {

@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the position the owner's own mesh radio advertises, for the share's whole audience, on or off (update#Share
-        takeMeshLocation; plans/Chat-Mesh.md §4.11) -->
+        takeMeshLocation; plans/archive/Chat-Mesh.md §4.11) -->
     <transition name="takeMeshShare" method="post">
         <actions><script><![CDATA[
             const on = String(takeMeshLocation ?? '') === 'true'
@@ -99,7 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
         const now = ec.user.timestampMillis(ec.user.nowTimestamp)
         const ageText = (seconds) => seconds == null ? L('No position yet') : seconds < 60 ? L('just now') : seconds < 3600
             ? Math.floor(seconds / 60) + ' ' + L('min ago') : Math.floor(seconds / 3600) + ' ' + L('h ago')
-        // a mesh radio linked to the user (plans/Chat-Mesh.md §4.11): its advertised position may feed a share
+        // a mesh radio linked to the user (plans/archive/Chat-Mesh.md §4.11): its advertised position may feed a share
         const hasMesh = !!ec.user.userId && ec.entity.find('moqui.chat.ChatAddress').condition('userId', ec.user.userId)
             .condition('networkEnumId', 'MnMeshCore').condition('thruDate', null).disableAuthz().count() > 0
         shareList = shares.filter((share) => share.active).map((share) => ({shareId: share.shareId, label: share.label || '',

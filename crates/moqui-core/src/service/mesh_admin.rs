@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh): the
-//! command line's commands and `assist` from a registered address (`moqui.chat.ChatAddress`), and the registered
+//! Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh):
+//! the command line's commands and `assist` from a registered address (`moqui.chat.ChatAddress`), and the registered
 //! commands' confirmations. Off by default. Each of the plan's seven must hold, each checked here or in its one place:
 //!
 //! 1. **The instance allows it**: `chat/mesh@admin-commands` ([`level`]): `off`, `registered` or `admin`.
@@ -153,7 +153,7 @@ pub fn log_at_start(factory: &ExecutionContextFactory) {
     match level(factory) {
         Level::Admin => tracing::warn!(
             "chat/mesh@admin-commands is admin: holders of MESH_ADMIN may run the command line's commands and assist from a \
-             registered mesh address, inside an unlocked admin session (plans/Chat-Mesh.md §4.6)"
+             registered mesh address, inside an unlocked admin session (plans/archive/Chat-Mesh.md §4.6)"
         ),
         Level::Registered => tracing::info!("chat/mesh@admin-commands is registered: registered chat commands over a mesh"),
         Level::Off => {}
@@ -1396,8 +1396,8 @@ fn unlock(
     format!("Unlocked for {minutes} min. lock ends it; lock all turns admin off for all your radios.")
 }
 
-/// The answer to `where` (plans/Chat-Mesh.md §4.8): the server's local addresses and port, as the apps' LAN path
-/// publishes them (`client_lan`), a few dozen bytes; the app checks its pin when it connects.
+/// The answer to `where` (plans/archive/Chat-Mesh.md §4.8): the server's local addresses and port, as the apps' LAN
+/// path publishes them (`client_lan`), a few dozen bytes; the app checks its pin when it connects.
 #[must_use]
 pub fn where_text(factory: &ExecutionContextFactory) -> String {
     match super::client_lan::published(factory) {
@@ -1592,14 +1592,15 @@ pub fn mesh_origin() -> Option<String> {
     ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten()
 }
 
-/// Whether a command over a mesh may not write `entity_name`, whatever its authorization (plans/Chat-Mesh.md §4.6 "Not
-/// offered"): every entity of `use="configuration"` (what the server is set to do: its screens' and templates'
-/// settings, ETL mappings, report definitions, the agents and their triggers, tools and policies, the jobs' and
-/// listeners' settings), and the entities of [`GUARDED_ENTITIES`], by name, of any other use (credentials, sessions,
-/// authorization and access grants, the mesh admin's own rows, work that runs later, code and script holders). The entity layer refuses them under
-/// [`mesh_origin`], but for the framework's own bookkeeping of the entities it names ([`FrameworkWrites`]). Ordinary
-/// business data (an order's status, a party) is written as the user may; within an unlocked session the command line
-/// otherwise has the user's full authority, for emergency administration.
+/// Whether a command over a mesh may not write `entity_name`, whatever its authorization (plans/archive/Chat-Mesh.md
+/// §4.6 "Not offered"): every entity of `use="configuration"` (what the server is set to do: its screens' and
+/// templates' settings, ETL mappings, report definitions, the agents and their triggers, tools and policies, the jobs'
+/// and listeners' settings), and the entities of [`GUARDED_ENTITIES`], by name, of any other use (credentials,
+/// sessions, authorization and access grants, the mesh admin's own rows, work that runs later, code and script
+/// holders). The entity layer refuses them under [`mesh_origin`], but for the framework's own bookkeeping of the
+/// entities it names ([`FrameworkWrites`]). Ordinary business data (an order's status, a party) is written as the user
+/// may; within an unlocked session the command line otherwise has the user's full authority, for emergency
+/// administration.
 #[must_use]
 pub fn guarded_write(entity_name: &str) -> bool {
     let simple = entity_name.rsplit('.').next().unwrap_or(entity_name);

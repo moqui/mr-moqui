@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What came by the account's own mesh radio (plans/Chat-Mesh.md §4.7, CM9; [`crate::mesh`]): a followed room's line
-//! from the server's radio ([`MESH_SERVER`]), shown with the room's messages marked "by mesh" until the full events
-//! come at the next sync; and a direct room's message from the other person's app with no server between
+//! What came by the account's own mesh radio (plans/archive/Chat-Mesh.md §4.7, CM9; [`crate::mesh`]): a followed room's
+//! line from the server's radio ([`MESH_SERVER`]), shown with the room's messages marked "by mesh" until the full
+//! events come at the next sync; and a direct room's message from the other person's app with no server between
 //! ([`MESH_PEER`]), kept as "by mesh, not filed" until it is filed once IP returns. Beside them the radio's small state
 //! by name (its command counter). Neither is under the size cap: they are few, and a peer's message is the user's
 //! only copy until it is filed.

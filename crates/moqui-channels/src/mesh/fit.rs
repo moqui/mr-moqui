@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Fitting a message to the mesh (plans/Chat-Mesh.md §4.3): a text within the network's limit goes whole; a longer one
-//! as up to [`MAX_PARTS`] numbered parts (`1/3 `), each cut on a character boundary (the radio counts bytes and would
-//! cut inside a character, CM0), at a space where one is near; beyond that the last part ends with [`MORE_NOTE`] and
-//! the rest is kept for `more`. A file, a picture or a place goes as a stub (`[photo, 2.1 MB]`), and a poll as its
-//! question and the count of its options, cut to fit one part (`[poll: Lunch? (3 options)]`, CM16).
+//! Fitting a message to the mesh (plans/archive/Chat-Mesh.md §4.3): a text within the network's limit goes whole; a
+//! longer one as up to [`MAX_PARTS`] numbered parts (`1/3 `), each cut on a character boundary (the radio counts bytes
+//! and would cut inside a character, CM0), at a space where one is near; beyond that the last part ends with
+//! [`MORE_NOTE`] and the rest is kept for `more`. A file, a picture or a place goes as a stub (`[photo, 2.1 MB]`), and
+//! a poll as its question and the count of its options, cut to fit one part (`[poll: Lunch? (3 options)]`, CM16).
 
 use moqui_core::service::chat_bridge::DeliveryRequest;
 

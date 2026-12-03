@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Whether this server's clock is sure (plans/Chat-Mesh.md §4.2, CM15): a node with no internet has no NTP, and a mesh
-//! radio's clock is set from the server's at connect and never goes back, so a clock that is not synchronized must not
-//! set it. The host reads what the system's time service says ([`set_source`]: on Linux systemd-timesyncd's
+//! Whether this server's clock is sure (plans/archive/Chat-Mesh.md §4.2, CM15): a node with no internet has no NTP, and
+//! a mesh radio's clock is set from the server's at connect and never goes back, so a clock that is not synchronized
+//! must not set it. The host reads what the system's time service says ([`set_source`]: on Linux systemd-timesyncd's
 //! `/run/systemd/timesync/synchronized`, else `timedatectl show -p NTPSynchronized --value`, which answers for chrony and
 //! ntpd too), and [`of_reading`] turns that into a [`ClockSync`]; elsewhere, or with neither, it is
 //! [`ClockSync::Unknown`], which sets the radio's clock as before. A test, or an embedding with a clock of its own, sets
@@ -121,8 +121,8 @@ pub fn current(factory: &ExecutionContextFactory) -> ClockSync {
     of_reading(SOURCE.get().and_then(|read| read()).as_ref())
 }
 
-/// Whether a radio's clock is set from this server's (plans/Chat-Mesh.md §4.2): not from a clock known to be unsure,
-/// unless an administrator turned on "set the radio's clock anyway" for that radio (`anyway`).
+/// Whether a radio's clock is set from this server's (plans/archive/Chat-Mesh.md §4.2): not from a clock known to be
+/// unsure, unless an administrator turned on "set the radio's clock anyway" for that radio (`anyway`).
 #[must_use]
 pub fn radio_clock_allowed(state: ClockSync, anyway: bool) -> bool {
     !state.unsure() || anyway

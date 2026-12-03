@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The outbound policy and the airtime budget against the fake radios (plans/Chat-Mesh.md §4.4, CM4): a flood of a
-//! room's messages stays within the radio's budget and the rest comes as a digest once the budget has room; a
+//! The outbound policy and the airtime budget against the fake radios (plans/archive/Chat-Mesh.md §4.4, CM4): a flood
+//! of a room's messages stays within the radio's budget and the rest comes as a digest once the budget has room; a
 //! command's answer goes while the room's messages wait; over the queue cap the oldest are dropped and counted; a burst
 //! of commands stops at the answers' limit with one busy line.
 //!

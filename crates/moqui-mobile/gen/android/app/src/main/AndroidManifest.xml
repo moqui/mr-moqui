@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- A network change during a call (Wi-Fi to mobile data, MainActivity's NetworkWatch): the page restarts ICE. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The LAN path's DNS-SD browse (LanMulticast, plans/archive/Chat-Mesh.md §4.8): a normal permission, granted at install -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- The phone's contacts (PhoneBook.kt, plans/archive/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
         picker's search, read on the phone only; asked at the first search, with the reason. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -53,7 +55,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- The live location confirmation hides other apps' overlays while it shows (Android 12+, LocationShare.kt). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
-    <!-- The account's own mesh radio (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
+    <!-- The account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
          location; before Android 12 a scan needs the precise location above) and connecting, asked with the app's
          reason when a Bluetooth radio is added. USB: the USB host API, the device's permission asked when it is added.
          A radio kept in the background (off by default) has MeshRadioService, a foreground service of type

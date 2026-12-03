@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The apps' LAN path (plans/Chat-Mesh.md §4.8, CM1's exit check) on a real server in the test's own process: the
-//! server publishes the pin of its link key and its local addresses (`get#ClientLan`, the client config's
+//! The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, CM1's exit check) on a real server in the test's own process:
+//! the server publishes the pin of its link key and its local addresses (`get#ClientLan`, the client config's
 //! `server.features.lan`), and an app (moqui-client's proxy and socket) whose configured address does not answer
 //! reaches the server at an announced address with the ALPN `moqui-lan/1`, keeps its configured name in the `Host`
 //! header, and remembers the address; pinned to another key, the same address is refused and not remembered. The

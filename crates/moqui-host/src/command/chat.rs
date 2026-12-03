@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The command line's commands for chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): moqui-core's
-//! chat handler (`moqui_core::service::chat_command`) hands a line of a user's room with the node here, through this
-//! crate's `Extension::chat_command_line`, in a context logged in as the user. The prompt's gates hold
+//! The command line's commands for chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md):
+//! moqui-core's chat handler (`moqui_core::service::chat_command`) hands a line of a user's room with the node here,
+//! through this crate's `Extension::chat_command_line`, in a context logged in as the user. The prompt's gates hold
 //! ([`access::check_chat`]: the dev tools, `terminal@command-line`, `SSH_SHELL`), and the prompt's commands run as they
 //! do at the prompt ([`shell::run_here`]), with the prompt's audit row of kind `chat`. Only `service`, `entity`, `js`,
 //! `cache` and `status` are offered: no shell, session or program, and no multi-line `js` block.
@@ -29,8 +29,8 @@
 //! ([`json_shows_sealed`]); the command's one audit row says so. That is all: a plain value `js` gives (a string, a
 //! number) is not filtered for a local session, whose answer is private (no snippet, push text or search document). `js`
 //! from a bridge is offered only inside an unlocked admin session of a registered address (`CommandLineCall`'s
-//! `admin_session`, plans/Chat-Mesh.md §4.6), and its plain answer is withheld too when it looks like a key or a token
-//! ([`plain_looks_sealed`]): a field name cannot say so there.
+//! `admin_session`, plans/archive/Chat-Mesh.md §4.6), and its plain answer is withheld too when it looks like a key or
+//! a token ([`plain_looks_sealed`]): a field name cannot say so there.
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::service::chat_command::{CommandLineAnswer, CommandLineCall, COMMAND_LINE};
@@ -82,8 +82,8 @@ fn run_line(factory: &ExecutionContextFactory, call: &CommandLineCall<'_>) -> Co
     }
     let bridged = call.chat_bridge_id.is_some();
     // a plain value cannot be checked by its field names: js from a bridge only inside an unlocked admin session of a
-    // registered address, whose gate the line passed (plans/Chat-Mesh.md §4.6), its answer checked below as far as it
-    // can be
+    // registered address, whose gate the line passed (plans/archive/Chat-Mesh.md §4.6), its answer checked below as far
+    // as it can be
     if bridged && command == "js" && !call.admin_session {
         return CommandLineAnswer::NotAvailable;
     }

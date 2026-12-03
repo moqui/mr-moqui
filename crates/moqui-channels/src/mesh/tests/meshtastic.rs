@@ -13,10 +13,10 @@
  */
 
 //! A radio running Meshtastic, through a fake helper of mr-moqui's own (moqui-mesh's `fake::helper`), on the framework's
-//! services (plans/Chat-Mesh.md §4.9, CM11b): linking by a code sent by PKC; a PKC message posting as its user and the
-//! same node number without PKC posting as no one; a channel's message as an unverified node; each delivery outcome;
-//! a helper not installed, one that ends, and one of another version; the airtime by the radio's own share. Not a
-//! radio: the real helper against a real radio stays open (docs/interfaces/Chat-Mesh.md).
+//! services (plans/archive/Chat-Mesh.md §4.9, CM11b): linking by a code sent by PKC; a PKC message posting as its user
+//! and the same node number without PKC posting as no one; a channel's message as an unverified node; each delivery
+//! outcome; a helper not installed, one that ends, and one of another version; the airtime by the radio's own share.
+//! Not a radio: the real helper against a real radio stays open (docs/interfaces/Chat-Mesh.md).
 
 use std::cell::RefCell;
 use std::sync::Arc;

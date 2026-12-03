@@ -358,7 +358,7 @@ where
     F: FnOnce() -> Result<T, Error> + Send + 'static,
     D: FnOnce(Result<T, Error>) + Send + 'static,
 {
-    // a command over a mesh keeps its mark in the work it hands on (plans/Chat-Mesh.md §4.6)
+    // a command over a mesh keeps its mark in the work it hands on (plans/archive/Chat-Mesh.md §4.6)
     let mesh = super::mesh_admin::mesh_origin();
     Work {
         factory,

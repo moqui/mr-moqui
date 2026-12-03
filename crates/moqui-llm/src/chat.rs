@@ -68,7 +68,8 @@ const AGENT: &str = "moqui.agent.AgentDefinition";
 
 /// The agent's typing status is sent this often while it works.
 const TYPING_EVERY: Duration = Duration::from_secs(3);
-/// A run of `assist` in a user's room with the node says it is working after this long (plans/Chat-Mesh.md §4.5).
+/// A run of `assist` in a user's room with the node says it is working after this long (plans/archive/Chat-Mesh.md
+/// §4.5).
 const WORKING_AFTER: Duration = Duration::from_secs(15);
 /// The earlier messages of a thread the first message of a conversation takes, and their characters in all.
 const THREAD_MESSAGES: usize = 10;
@@ -769,8 +770,8 @@ struct Room {
     node: bool,
 }
 
-/// Whether `room_id` is a user's room with the node (plans/Chat-Mesh.md §4.5), where a run of `assist` answers as the
-/// node: core's one check of it (a direct room of exactly the user and the node).
+/// Whether `room_id` is a user's room with the node (plans/archive/Chat-Mesh.md §4.5), where a run of `assist` answers
+/// as the node: core's one check of it (a direct room of exactly the user and the node).
 pub(crate) fn is_node_room(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
     moqui_core::service::chat_command::is_node_room(facade, room_id)
 }
@@ -1039,7 +1040,7 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     )
     .map(|_| ())?;
     // a run an unlocked mesh admin session started: the address is asked `confirm <n>: <summary>` too, a second way to
-    // decide (plans/Chat-Mesh.md §4.5); silence leaves the card for the web
+    // decide (plans/archive/Chat-Mesh.md §4.5); silence leaves the card for the web
     moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
     Ok(())
 }
@@ -1375,7 +1376,7 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
 }
 
 /// `decide#MeshApproval`: approval `approvalId` decided by its confirmation number from a registered mesh address
-/// (plans/Chat-Mesh.md §4.5, §4.6): `decision` approve or reject, by the holder of the unlocked admin session
+/// (plans/archive/Chat-Mesh.md §4.5, §4.6): `decision` approve or reject, by the holder of the unlocked admin session
 /// `meshAdminSessionId` ([`Decider::mesh`], which lapses with the session), on their own approval. The node's handler
 /// calls it with authorization off; not remote and granted to nobody. Out: `status`.
 fn decide_mesh_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- A message in a room of the node is a chat command (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md):
+<!-- A message in a room of the node is a chat command (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md):
     queue#NodeLine has handle#NodeLine run it once the message commits. Not the node's own answers (no loop), not a send
     tried again (duplicate). -->
 <secas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-eca.xsd">

@@ -57,9 +57,31 @@ is left, by stream; the designs are in the archived plan and the interface guide
   messages; reactions in the archive; offline delivery outside MAM; XEP-0184 receipts; stanzas between XMPP sessions on
   different nodes; revoking an XMPP user's TURN credential.
 
-**Mesh**: chat over a radio mesh with no IP network (MeshCore first, then Meshtastic and Reticulum), commands over
-chat and LAN-only operation, is [Chat-Mesh](Chat-Mesh.md). It relays between a room's networks and leaves C3b and C6
-to the plans above.
+**Mesh** (from [Chat-Mesh](archive/Chat-Mesh.md), archived 2026-12-03 with CM0 to CM11 and CM13 to CM16 built
+without radios and the CM12 spike run; the checks on radios are in
+[Testing-Needed](Testing-Needed.md#chat-mesh-on-radios); guides [Chat-Mesh](../docs/interfaces/Chat-Mesh.md),
+[Chat-Commands](../docs/tools/Chat-Commands.md), [Mesh-Helper](../docs/interfaces/Mesh-Helper.md)). It relays between
+a room's networks and leaves C3b and C6 to the plans above. Not built:
+- **A redaction as a line** on a mapping that asks for it ([§4.3](archive/Chat-Mesh.md#43-the-servers-adapter));
+  today a redaction to a mesh bridge fails as unsupported.
+- **The LAN path, further** ([§4.8](archive/Chat-Mesh.md#48-lan-only-operation)): DNS-SD answered by a desktop node,
+  which needs the node to serve HTTPS on the LAN (it is loopback only); sign-in, the key's renewal and the vault's
+  calls over a local address (they go over the configured address only).
+- **The apps' radios** ([§4.7](archive/Chat-Mesh.md#47-the-apps-own-radio)): a radio's own settings (region, name)
+  from the app, several radios for an account, classic Bluetooth serial on Android, and on the desktop the stock app's
+  lines typed beside the app's own.
+- **A radio running Meshtastic** ([§4.9](archive/Chat-Mesh.md#49-meshtastic)): key custody, the radio's own position
+  and clock from the server, and datagrams.
+- **Reticulum and LXMF** ([§4.10](archive/Chat-Mesh.md#410-reticulum-and-lxmf)): not pursued over the LXMF-rs
+  licence dispute; taken up again only with a Reticulum stack whose provenance is clear, or the dispute resolved. The
+  spike (CM12a) is kept on the local branch `lxmf-spike-shelved`.
+- **A link between two nodes over other carriers** ([§4.14](archive/Chat-Mesh.md#414-two-servers)): sealed, signed
+  items addressed to a node's key, over the gRPC link when IP is up and a mesh's datagrams or direct messages when it is
+  not, on the edge link's queue (with the sealing of queued items and QUIC in [Edge node](#edge-node)).
+- **Left out of the first version** ([§7](archive/Chat-Mesh.md#7-left-out)): a native mesh node on Linux (a LoRa
+  board on a Raspberry Pi's SPI) and the server as a repeater or room server; Bluetooth on the server and the desktop
+  app; a room mapped to a MeshCore room server and its history; files in pieces, voice and other bulk airtime; remote
+  administration of repeaters.
 
 **Messaging** (from [Comms-Messaging](archive/Comms-Messaging.md), archived 2026-11-29 with its phases 0 to 22 built).
 The next batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the

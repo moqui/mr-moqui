@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A LoRa packet's time on air, and the size of a MeshCore text packet (plans/Chat-Mesh.md §4.4, CM4): what the
+//! A LoRa packet's time on air, and the size of a MeshCore text packet (plans/archive/Chat-Mesh.md §4.4, CM4): what the
 //! server's airtime budget is estimated from when the radio does not count its own airtime (stats need protocol v8).
 //!
 //! - **The formula** is Semtech's (SX1276/77/78/79 datasheet rev. 7, §4.1.1.7 "Time on air"; AN1200.13 "LoRa Modem

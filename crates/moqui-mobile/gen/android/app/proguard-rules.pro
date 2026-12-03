@@ -79,7 +79,7 @@
     public static void fullscreenOrientation(java.lang.String);
 }
 # ... and the mesh radio's USB and Bluetooth links (src/android.rs mesh_open, mesh_write, mesh_close, mesh_devices,
-# mesh_prepare, mesh_keep_in_background; plans/Chat-Mesh.md §4.7, CM10)
+# mesh_prepare, mesh_keep_in_background; plans/archive/Chat-Mesh.md §4.7, CM10)
 -keep class org.moqui.mobile.MeshRadio {
     public static java.lang.String open(android.content.Context, long, java.lang.String, java.lang.String);
     public static java.lang.String write(long, byte[]);
@@ -87,6 +87,11 @@
     public static java.lang.String devices(android.content.Context, java.lang.String);
     public static java.lang.String prepare(android.content.Context, java.lang.String, java.lang.String);
     public static void keepInBackground(android.content.Context, boolean);
+}
+# ... and multicast held open for the LAN path's DNS-SD browse (src/android.rs lan_multicast; plans/archive/Chat-Mesh.md
+# §4.8)
+-keep class org.moqui.mobile.LanMulticast {
+    public static boolean hold(android.content.Context, boolean);
 }
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }

@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): a direct room of a user with the node's user
-//! ([`NODE_USER_ID`], "Node") takes each line as a command and answers in the room, from any network whose sender is
-//! verified. It knows nothing of meshes.
+//! Chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): a direct room of a user with the
+//! node's user ([`NODE_USER_ID`], "Node") takes each line as a command and answers in the room, from any network whose
+//! sender is verified. It knows nothing of meshes.
 //!
 //! - **Dispatch.** `ChatCommand.secas.xml` calls `queue#NodeLine` after a message is sent; for a room the node is a
 //!   member of, that has `handle#NodeLine` ([`handle_node_line`]) run once the message commits. The handler reads the
@@ -114,8 +114,8 @@ pub struct CommandLineCall<'a> {
     /// The bridge the line came through, None from a local session: `js` is then refused outright, as its answer cannot
     /// be checked for a sealed value by field names, unless `admin_session`.
     pub chat_bridge_id: Option<&'a str>,
-    /// The line came from a bridge inside an unlocked admin session of a registered address (plans/Chat-Mesh.md §4.6),
-    /// whose gate it passed: `js` is offered then, its answer checked as far as it can be.
+    /// The line came from a bridge inside an unlocked admin session of a registered address (plans/archive/Chat-Mesh.md
+    /// §4.6), whose gate it passed: `js` is offered then, its answer checked as far as it can be.
     pub admin_session: bool,
 }
 
@@ -259,7 +259,7 @@ pub fn verdict(facts: &LineFacts) -> Verdict {
 pub const NOT_ALLOWED: &str = "a sender without CHAT_COMMAND or SSH_SHELL";
 
 /// Whether the command line's commands and `assist` are open to a line from `origin` without an admin session: from a
-/// local session only. A bridged line goes through [`super::mesh_admin::gate`] (plans/Chat-Mesh.md §4.6).
+/// local session only. A bridged line goes through [`super::mesh_admin::gate`] (plans/archive/Chat-Mesh.md §4.6).
 pub fn admin_open(origin: &Origin) -> bool {
     matches!(origin, Origin::Local)
 }
@@ -714,7 +714,7 @@ impl Node<'_> {
             }
         };
         if self.origin.bridge().is_some() {
-            // from a bridge every command waits on the instance's switch (plans/Chat-Mesh.md §4.6 item 1)
+            // from a bridge every command waits on the instance's switch (plans/archive/Chat-Mesh.md §4.6 item 1)
             if super::mesh_admin::level(self.factory) == super::mesh_admin::Level::Off {
                 self.refuse(&user, "line", "chat/mesh@admin-commands is off");
                 return;

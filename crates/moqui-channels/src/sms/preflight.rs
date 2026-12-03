@@ -165,7 +165,7 @@ pub(crate) fn deliver_checked(
 }
 
 /// What a text member gets of a room's message: `<sender>: <text>` (the sender's name cut to 30 characters, with their
-/// network when they are on another bridge, `Ana (XMPP)`: plans/Chat-Mesh.md §4.13; the whole cut to `max_text`
+/// network when they are on another bridge, `Ana (XMPP)`: plans/archive/Chat-Mesh.md §4.13; the whole cut to `max_text`
 /// characters, ending `…`), the photos, videos and sounds the bridge's MMS limits take, and a line for each other file,
 /// which a text member could not open from a link. No rich cards: their text is the fallback.
 pub fn member_request(request: &DeliveryRequest, max_text: usize, max_count: usize, max_bytes: i64) -> DeliveryRequest {

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh): the
+<!-- Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh): the
     switches of a registered address, set only over IP; the trusted mark; lock all; and the adapter's internal calls for
     the lines it reads (accept#Line, unlock#Session, lock#Session, get#Where, check#ConfirmPending). The bodies are Rust,
     crates/moqui-core/src/service/mesh_admin.rs, whose module notes list the seven checks and where each is made. The
@@ -176,7 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="Where" type="rust" location="moqui_core::service::mesh_admin::get_where" allow-remote="false">
-        <description>Internal (the adapter): where (plans/Chat-Mesh.md §4.8) from the address of key externalKey, its line
+        <description>Internal (the adapter): where (plans/archive/Chat-Mesh.md §4.8) from the address of key externalKey, its line
             accepted first, through bridge chatBridgeId, whose link must be trusted: the server's local addresses and port
             as the apps' LAN path publishes them. Out text.</description>
         <in-parameters>

@@ -88,7 +88,7 @@ pub struct Client {
     pub(crate) sockets: Sockets,
     /// The accounts' vault sessions and what the app keeps of their vaults (`vault/`).
     vault: Vaults,
-    /// The accounts' own mesh radios (plans/Chat-Mesh.md §4.7), with the `mesh` feature.
+    /// The accounts' own mesh radios (plans/archive/Chat-Mesh.md §4.7), with the `mesh` feature.
     pub(crate) mesh: crate::mesh::Radios,
     /// Set by [`Self::shutdown`], which the threads wait on.
     stopped: Mutex<bool>,
@@ -318,7 +318,8 @@ impl Client {
             .map(|account| account.server.clone());
         let config: Option<Value> = serde_json::from_slice(body).ok();
         if let Some(config) = &config {
-            // the server's radios, the user's addresses and follows, the direct rooms' people (plans/Chat-Mesh.md §4.7)
+            // the server's radios, the user's addresses and follows, the direct rooms' people
+            // (plans/archive/Chat-Mesh.md §4.7)
             crate::mesh::config_seen(self, id, &config["server"]["features"]["mesh"]);
         }
         if let (Some(server), Some(config)) = (server, config) {
@@ -353,11 +354,26 @@ impl Client {
     ///
     /// Returns an error for an account not here, or when the accounts cannot be saved.
     pub fn set_local_addresses(&self, id: &str, addresses: &[String]) -> Result<(), String> {
-        let mut accounts = moqui_lib::sync::lock(&self.accounts);
-        if !accounts.set_local_addresses(id, addresses) {
-            return Err("The account is not on this device".to_string());
-        }
-        accounts.save().map_err(|err| err.to_string())
+        let server = {
+            let mut accounts = moqui_lib::sync::lock(&self.accounts);
+            if !accounts.set_local_addresses(id, addresses) {
+                return Err("The account is not on this device".to_string());
+            }
+            accounts.save().map_err(|err| err.to_string())?;
+            accounts
+                .get(id)
+                .map(|account| account.server.clone())
+                .unwrap_or_default()
+        };
+        self.proxy.routes().addresses_changed(&server);
+        Ok(())
+    }
+
+    /// The local addresses of the account `id` ([`crate::lan::addresses_of`]); none for an account not here.
+    pub fn local_addresses(&self, id: &str) -> Option<Value> {
+        moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(crate::lan::addresses_of)
     }
 
     /// Read the conf and the current account's comms app on a thread of their own, so neither is first read on the

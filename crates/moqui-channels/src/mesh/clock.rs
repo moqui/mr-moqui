@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio's clock, set from this server's only while that is sure (plans/Chat-Mesh.md §4.2, CM15): a radio's clock
-//! never goes back, so one set from a server with no NTP since it started would stay wrong. The session opens its
+//! A radio's clock, set from this server's only while that is sure (plans/archive/Chat-Mesh.md §4.2, CM15): a radio's
+//! clock never goes back, so one set from a server with no NTP since it started would stay wrong. The session opens its
 //! connection without the connection's own clock setting ([`moqui_mesh::ConnectOptions::set_clock`] off) and sets the
 //! clock itself at each connect, and at its refresh once that is allowed: when the server's clock is synchronized, or
 //! its state cannot be read ([`moqui_core::service::clock_sync`]), or an administrator turned on "set the radio's

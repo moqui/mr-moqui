@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
             N or empty: an XMPP publish never reaches it</description></field>
         <field name="takeMeshLocation" type="text-indicator" enable-audit-log="true"><description>Y: the position its owner's
             own mesh radio advertises (a registered address, heard by a server radio: report#MeshPosition) feeds this
-            share too, to its whole audience as any position, marked as from the mesh with its age (plans/Chat-Mesh.md
+            share too, to its whole audience as any position, marked as from the mesh with its age (plans/archive/Chat-Mesh.md
             §4.11); set only by the owner (create#Share, update#Share). N or empty: an advert never reaches it</description></field>
         <field name="recordAdapterKey" type="id"/>
         <field name="recordKey" type="text-medium"/>

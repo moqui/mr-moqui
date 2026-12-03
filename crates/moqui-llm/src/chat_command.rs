@@ -12,15 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `assist <instructions>` of chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): moqui-core's node
-//! handler (`moqui_core::service::chat_command`) hands the instructions of a user's line in their room with the node
-//! to [`start_chat_command_assist`]. It starts a run of an agent as the user, with the user's own authorization and no
-//! more, on the chat surface, in the user's conversation of that room; the observer ([`crate::chat`]) posts the run's
-//! answer, its cards and, when it takes long, a line that it is working, as the node. The agent is the one the user
-//! chose (the preference [`AGENT_PREFERENCE`]) among those serving chat, else `assist`, else the first that serves chat.
-//! An approval is decided from a browser session, as everywhere (the card in the room, or the drawer); a run started
-//! from an unlocked mesh admin session also asks its address for a confirmation number ([`crate::chat`],
-//! `decide#MeshApproval`, [`crate::approval::Decider::mesh`]; plans/Chat-Mesh.md §4.5).
+//! `assist <instructions>` of chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md):
+//! moqui-core's node handler (`moqui_core::service::chat_command`) hands the instructions of a user's line in their
+//! room with the node to [`start_chat_command_assist`]. It starts a run of an agent as the user, with the user's own
+//! authorization and no more, on the chat surface, in the user's conversation of that room; the observer
+//! ([`crate::chat`]) posts the run's answer, its cards and, when it takes long, a line that it is working, as the node.
+//! The agent is the one the user chose (the preference [`AGENT_PREFERENCE`]) among those serving chat, else `assist`,
+//! else the first that serves chat. An approval is decided from a browser session, as everywhere (the card in the room,
+//! or the drawer); a run started from an unlocked mesh admin session also asks its address for a confirmation number
+//! ([`crate::chat`], `decide#MeshApproval`, [`crate::approval::Decider::mesh`]; plans/archive/Chat-Mesh.md §4.5).
 
 use std::collections::BTreeMap;
 
@@ -161,7 +161,7 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
         crate::chat::tie_conversation(facade, &started, &room_id, None, &text);
     }
     // a line over a mesh: the run is noted on it before it is handed on, so every step and tool call runs marked
-    // (plans/Chat-Mesh.md §4.6)
+    // (plans/archive/Chat-Mesh.md §4.6)
     if let Some(line_hash) = param(parameters, "meshLineHash") {
         moqui_core::service::mesh_admin::note_run(facade, &line_hash, &started.run_id);
         moqui_core::service::mesh_admin::mark_run(facade, &started.run_id, &format!("assist line {line_hash}"))?;

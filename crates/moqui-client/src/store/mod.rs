@@ -162,9 +162,9 @@ const MIGRATIONS: &[&str] = &[
     // (`unsupported` for a mail feed the server has none of). upload: a mail send's file sent in chunks, how far it got
     // (resumed from the server's uploadStatus after a restart). outbox status and current: the HTTP status of a refusal
     // (0 for none) and, for a conflict, the server's state the op met (JSON). mesh_message: what came by the account's
-    // mesh radio (plans/Chat-Mesh.md §4.7, CM9): a followed room's line from the server's radio (source `server`), or a
-    // direct room's message from the other person's app (source `peer`, filed once IP returns); mesh_state: the radio's
-    // command counter and the like, by name.
+    // mesh radio (plans/archive/Chat-Mesh.md §4.7, CM9): a followed room's line from the server's radio (source
+    // `server`), or a direct room's message from the other person's app (source `peer`, filed once IP returns);
+    // mesh_state: the radio's command counter and the like, by name.
     "CREATE TABLE sync_cursor (
         name TEXT PRIMARY KEY,
         seq INTEGER,

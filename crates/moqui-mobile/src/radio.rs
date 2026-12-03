@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's own mesh radio (plans/Chat-Mesh.md §4.7, CM10): an account's radio on USB (Android's USB host API with
-//! usb-serial-for-android: CDC-ACM, CP210x, CH340) or Bluetooth LE (the Nordic UART service), whose device I/O is
-//! Kotlin's (`gen/android/.../MeshRadio.kt`) and whose codec, session and everything after are moqui-client's mesh,
+//! The phone's own mesh radio (plans/archive/Chat-Mesh.md §4.7, CM10): an account's radio on USB (Android's USB host
+//! API with usb-serial-for-android: CDC-ACM, CP210x, CH340) or Bluetooth LE (the Nordic UART service), whose device I/O
+//! is Kotlin's (`gen/android/.../MeshRadio.kt`) and whose codec, session and everything after are moqui-client's mesh,
 //! as on the desktop; a Wi-Fi radio is moqui-client's own TCP link, local addresses only. [`PhoneRadios`] is the
 //! client's [`HostRadios`]: the dialog's kinds, the devices to choose, the platform's questions when a radio is added,
 //! each radio's link ([`PhonePort`], one open device a connection number) and the foreground service that keeps a

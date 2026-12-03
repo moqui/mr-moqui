@@ -213,7 +213,7 @@ fn a_node_name_without_an_authenticated_key_is_no_one() {
     use moqui_mesh::{NodeKey, SenderMatch};
     let ann = NodeKey(vec![0xa1, 0xb2, 0xc3, 0xd4]);
     // the node number of a registered user's radio, with no key the network authenticated: no one, never posted as
-    // the user (plans/Chat-Mesh.md §4.9)
+    // the user (plans/archive/Chat-Mesh.md §4.9)
     assert_eq!(sender_of(&NodeNumbers, &ann, None), Ok(SenderMatch::None));
     // a key the network authenticated with the message (a PKC message's): the sender, named as the radio knows it
     assert_eq!(

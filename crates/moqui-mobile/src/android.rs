@@ -23,7 +23,8 @@
 //! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`], [`contact_photos`]), the contacts sync's
 //! permissions and Android account (`ContactsSync`, [`contacts_sync_ask`] and the rest, plans/Comms-Messaging2.md §4)
 //! and the calling account of the phone's dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
-//! plans/Chat-Mesh.md §4.7, CM10; `src/radio.rs`).
+//! plans/archive/Chat-Mesh.md §4.7, CM10; `src/radio.rs`), and multicast held open for the LAN path's DNS-SD browse
+//! (`LanMulticast`, [`lan_multicast_hold`], §4.8).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -1202,6 +1203,47 @@ pub(crate) fn mesh_prepare(kind: &str, address: &str) -> Result<(), String> {
             .l()?;
         mesh_answer(env, answer)
     })?)
+}
+
+/// Multicast held open for the LAN path's DNS-SD browse (`LanMulticast.hold`, plans/archive/Chat-Mesh.md §4.8): Android
+/// drops multicast to an app that holds no `WifiManager.MulticastLock`. The hold gives the lock back when dropped; none
+/// when it was not taken (logged), and the browse then likely finds nothing, as before.
+pub(crate) fn lan_multicast_hold() -> Option<Box<dyn Send>> {
+    /// The lock taken for one browse.
+    struct Held;
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if !lan_multicast(false) {
+                log::warn!("LAN: the multicast lock was not given back");
+            }
+        }
+    }
+
+    if lan_multicast(true) {
+        Some(Box::new(Held))
+    } else {
+        log::warn!("LAN: the multicast lock was not taken; DNS-SD may find nothing");
+        None
+    }
+}
+
+/// `LanMulticast.hold(context, on)`: whether the lock was taken or given back.
+fn lan_multicast(on: bool) -> bool {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.LanMulticast"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("hold"),
+            jni_sig!("(Landroid/content/Context;Z)Z"),
+            &[JValue::Object(app), JValue::Bool(on)],
+        )?
+        .z()
+    })
+    .unwrap_or_else(|err| {
+        log::warn!("LAN: the multicast lock was not reached: {err}");
+        false
+    })
 }
 
 /// A radio is (or none is any more) kept while the app is in the background (`MeshRadio.keepInBackground`): the

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The driver of a radio running Meshtastic (plans/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic):
+//! The driver of a radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic):
 //! bridges of type `CbtMeshtastic` (data only: the plan's naming rule), registered addresses of network `MnMeshtastic`,
 //! the radio reached through the helper the operator installed (`mr-gpl-helper meshtastic`, GPL-3.0, a process of its
 //! own; nothing of it is linked) by moqui-mesh's [`HelperNetwork`]. Not yet checked against a radio.

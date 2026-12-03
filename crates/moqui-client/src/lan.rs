@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reaching an account's server on the LAN when its public name cannot be reached (plans/Chat-Mesh.md §4.8): the
-//! provider down and the local network up, or a site's routed network with no internet at all.
+//! Reaching an account's server on the LAN when its public name cannot be reached (plans/archive/Chat-Mesh.md §4.8):
+//! the provider down and the local network up, or a site's routed network with no internet at all.
 //!
 //! An account learns the pins of its server's keys and the server's local addresses from the client config, over the
 //! public name, which WebPKI checks ([`Routes::learn`]); one with no pin never leaves the public name. It keeps up to
@@ -35,14 +35,14 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
 use moqui_lib::sync::lock;
 use moqui_lib::tls_pin::{hex, parse_hex};
 
-use crate::account::Accounts;
+use crate::account::{Account, Accounts};
 
 /// Seconds to connect to a local address: a LAN answers at once, and each one tried holds up the request.
 pub(crate) const LAN_CONNECT: Duration = Duration::from_secs(3);
@@ -612,10 +612,10 @@ impl Routes {
     }
 
     /// The server `base`'s local addresses as its radio said them over the mesh (`Here: ...`, the `where` answer, sent
-    /// unasked when they change: plans/Chat-Mesh.md §4.8, CM15): kept as its announced addresses on its accounts that
-    /// have a pin, so the next scan tries them at once (a scan that found nothing is not waited out). The pin is checked
-    /// on use as always, so a radio that lied leads nowhere; an account with no pin never leaves the public name and
-    /// takes nothing. True when an account took them.
+    /// unasked when they change: plans/archive/Chat-Mesh.md §4.8, CM15): kept as its announced addresses on its
+    /// accounts that have a pin, so the next scan tries them at once (a scan that found nothing is not waited out). The
+    /// pin is checked on use as always, so a radio that lied leads nowhere; an account with no pin never leaves the
+    /// public name and takes nothing. True when an account took them.
     pub fn heard_by_mesh(&self, base: &str, addresses: &[String]) -> bool {
         let Some(accounts) = self.accounts.as_ref() else {
             return false;
@@ -654,6 +654,14 @@ impl Routes {
             }
         }
         taken
+    }
+
+    /// The user changed the local addresses entered for `base`: the next request scans them at once, not after the
+    /// wait that follows a scan that found nothing.
+    pub fn addresses_changed(&self, base: &str) {
+        if let Some(state) = lock(&self.state).get_mut(base) {
+            state.failed = None;
+        }
     }
 
     /// The HTTP client of a local address whose key is one of `pins`, with `timeout` for a whole request: made once.
@@ -848,11 +856,40 @@ pub(crate) fn host_of(base: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The local addresses of `account` as the shell shows them (plans/archive/Chat-Mesh.md §4.8): `entered` by the user
+/// (for a routed network with no multicast), `announced` by its server (over its name, or over the mesh), `remembered`
+/// (those that answered with the pinned key, the last first) and `pinned`, false until the account learned a pin over
+/// the public name: with none it never uses a local address.
+#[must_use]
+pub fn addresses_of(account: &Account) -> serde_json::Value {
+    serde_json::json!({
+        "entered": account.local_addresses,
+        "announced": account.server_local,
+        "remembered": account.remembered_local,
+        "pinned": account.pins.iter().any(|pin| parse_hex(pin).is_some()),
+    })
+}
+
+/// What keeps the device taking multicast while a DNS-SD browse runs, set by the host where the platform drops it
+/// otherwise ([`set_multicast_hold`]): the hold it gives is dropped when the browse ends.
+pub type MulticastHold = Box<dyn Fn() -> Option<Box<dyn Send>> + Send + Sync>;
+
+static MULTICAST_HOLD: OnceLock<MulticastHold> = OnceLock::new();
+
+/// Set what holds multicast open for [`discover`], once for the process: Android delivers multicast to an app only
+/// while it holds a `WifiManager.MulticastLock` (plans/archive/Chat-Mesh.md §4.8). False when one was set already. With
+/// none (the desktop) a browse takes nothing.
+pub fn set_multicast_hold(hold: MulticastHold) -> bool {
+    MULTICAST_HOLD.set(hold).is_ok()
+}
+
 /// The addresses DNS-SD finds within `wait` for a server whose key is one of `pins`: each `_moqui._tcp` answer whose
 /// TXT fingerprint is a pin, with its port, IPv4 first, at most [`DISCOVERED`]. None when the responder cannot start
 /// (logged at debug).
 #[must_use]
 pub fn discover(pins: &[[u8; 32]], wait: Duration) -> Vec<SocketAddr> {
+    // held to the end of the browse
+    let _multicast = MULTICAST_HOLD.get().and_then(|hold| hold());
     let daemon = match mdns_sd::ServiceDaemon::new() {
         Ok(daemon) => daemon,
         Err(err) => {

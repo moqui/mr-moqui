@@ -1457,7 +1457,7 @@ fn fail_one(work: Work) {
 }
 
 /// `run` with the mark of a command over a mesh the caller runs under, set again in the worker's context
-/// (plans/Chat-Mesh.md §4.6).
+/// (plans/archive/Chat-Mesh.md §4.6).
 pub(crate) fn marked(run: ClosureFn) -> ClosureFn {
     match super::mesh_admin::mesh_origin() {
         None => run,

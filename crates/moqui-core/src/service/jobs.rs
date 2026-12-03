@@ -756,7 +756,7 @@ fn call_json(
         if !origin.agent_id.is_empty() {
             root.insert("agentId".into(), origin.agent_id.clone().into());
         }
-        // a command over a mesh: its stored work runs marked too (plans/Chat-Mesh.md §4.6)
+        // a command over a mesh: its stored work runs marked too (plans/archive/Chat-Mesh.md §4.6)
         if let Some(mesh) = &origin.mesh_session {
             root.insert("meshSession".into(), mesh.clone().into());
         }

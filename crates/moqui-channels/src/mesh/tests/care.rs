@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio's custody, health and positions against the fake radios (plans/Chat-Mesh.md §4.11, §4.12, CM8): the key
-//! kept, sealed, across a replaced radio, which keeps its registered addresses; a radio that stops answering failing
-//! its readiness check and passing it again once back; an address's advert position filed for a share that takes it
-//! and not for one that does not; the Mesh radios map layer for a bridge administrator only. Not a radio: a real
-//! unplug and a real replacement stay open (docs/interfaces/Chat-Mesh.md).
+//! A radio's custody, health and positions against the fake radios (plans/archive/Chat-Mesh.md §4.11, §4.12, CM8): the
+//! key kept, sealed, across a replaced radio, which keeps its registered addresses; a radio that stops answering
+//! failing its readiness check and passing it again once back; an address's advert position filed for a share that
+//! takes it and not for one that does not; the Mesh radios map layer for a bridge administrator only. Not a radio: a
+//! real unplug and a real replacement stay open (docs/interfaces/Chat-Mesh.md).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -547,6 +547,12 @@ fn the_mesh_radios_layer_is_for_bridge_administrators_only() {
         "{}",
         radio_field(&bed, "heardJson")
     );
+    // the gauge's count of the radios heard in the last hour: the repeater's advert just now, and Ann's
+    {
+        let session = bed.session.borrow();
+        let heard = crate::mesh::health::heard_now(&session.as_ref().unwrap().radio);
+        assert!(heard >= 1, "the radios heard: {heard}");
+    }
     // Ann's radio is alice's address: heard, but its position is not kept
     let heard: serde_json::Value = serde_json::from_str(&radio_field(&bed, "heardJson")).unwrap();
     let ann = key_of(&bed.ann).to_hex();

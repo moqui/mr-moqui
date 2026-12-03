@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The server's clock and its radios (plans/Chat-Mesh.md §4.2, CM15; docs/interfaces/Chat-Mesh.md#radios): a node with
+<!-- The server's clock and its radios (plans/archive/Chat-Mesh.md §4.2, CM15; docs/interfaces/Chat-Mesh.md#radios): a node with
     no internet has no NTP, and a radio's clock set from it never goes back, so a radio's clock is set only from a clock
     that is synchronized (or whose state the platform cannot read), unless an administrator sets it anyway. The bodies are
     Rust, crates/moqui-core/src/service/clock_sync.rs, which reads the time service's state through the host (Linux:

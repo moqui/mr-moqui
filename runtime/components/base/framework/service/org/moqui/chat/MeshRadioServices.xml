@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- A mesh radio's custody, health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8; docs/interfaces/Chat-Mesh.md
+<!-- A mesh radio's custody, health and positions (plans/archive/Chat-Mesh.md §4.11, §4.12, CM8; docs/interfaces/Chat-Mesh.md
     #custody, #health, #positions). The logic is MeshRadio.js beside this file; the node holding each radio does what is
     asked of it (crates/moqui-channels/src/mesh: custody.rs, health.rs, positions.rs). find#RadioCare and
     set#RadioPosition need ChatBridgeAdmin (System, Chat Bridges, Mesh radios); keep#RadioKey, give#RadioKey and

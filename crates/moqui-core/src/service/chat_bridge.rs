@@ -134,16 +134,16 @@ pub struct Capabilities {
     /// no limit the adapter knows. The composer fits a compressed photo under it (plans/archive/Comms-Messaging.md §18.3 phase 21).
     pub media_max_bytes: i64,
     /// The network proves who sent a message (a mesh direct message from a registered key), so a chat command may be
-    /// taken from it (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md). False for a network whose sender can be
-    /// forged or is a shared channel: SMS, GroupMe, any channel. The default is false.
+    /// taken from it (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md). False for a network whose sender
+    /// can be forged or is a shared channel: SMS, GroupMe, any channel. The default is false.
     pub sender_verified: bool,
     /// The most characters of text one message carries on the network; 0 for no limit the adapter knows. A chat
     /// command's answer is cut to it, with `more` for the rest.
     pub text_max: u32,
-    /// The adapter carries relay origin marks (plans/Chat-Mesh.md §4.13, [`RelayMark`]): it sends a relayed message's
-    /// [`DeliveryRequest::relay_mark`] and its input's marks are read. Only an adapter whose network rooms other servers
-    /// relay too (a mesh channel) says so; for any other a mark is neither sent nor read, so a person cannot append one
-    /// to keep a message from this server. The default is false.
+    /// The adapter carries relay origin marks (plans/archive/Chat-Mesh.md §4.13, [`RelayMark`]): it sends a relayed
+    /// message's [`DeliveryRequest::relay_mark`] and its input's marks are read. Only an adapter whose network rooms
+    /// other servers relay too (a mesh channel) says so; for any other a mark is neither sent nor read, so a person
+    /// cannot append one to keep a message from this server. The default is false.
     pub relay_marks: bool,
 }
 
@@ -241,7 +241,7 @@ pub struct DeliveryRequest {
     /// The local user who sent it (none for an external actor's event); an adapter checks its own sending rules by it.
     pub sender_user_id: Option<String>,
     /// The short label of the sender's network (`XMPP`, `SMS`) when they are on another bridge than this one: a
-    /// relayed message names them by [`DeliveryRequest::sender_label`] (plans/Chat-Mesh.md §4.13).
+    /// relayed message names them by [`DeliveryRequest::sender_label`] (plans/archive/Chat-Mesh.md §4.13).
     pub origin_network: Option<String>,
     /// The origin mark of a message relayed from another bridge (`q7kab2.m3xdf5`, [`RelayMark`]), only for an adapter
     /// that declares [`Capabilities::relay_marks`], to carry in its network's metadata, else by
@@ -269,7 +269,7 @@ pub struct DeliveryRequest {
     pub text_form: Option<String>,
     /// A poll's question and how many options it has (the event's `content.poll` and its `ChatPollOption` rows), for an
     /// adapter that sends a short stub in place of the poll (the mesh's `[poll: <question>? (3 options)]`,
-    /// plans/Chat-Mesh.md CM16); the others send `text` as before.
+    /// plans/archive/Chat-Mesh.md CM16); the others send `text` as before.
     pub poll: Option<PollSummary>,
     /// Whether a message goes as RCS only on an RCS bridge (plans/Comms-Messaging2.md §1): the message's own choice
     /// (the event's `content.rcsOnly`), else its room's (`ChatRoom.rcsOnly` Y or N); none leaves it to the bridge's
@@ -336,7 +336,7 @@ pub enum DeliveryOutcome {
 
 /// When a delivery that answered [`DeliveryOutcome::Retry`] is tried again, and how often: an adapter's own
 /// ([`ChatBridgeAdapter::retry_schedule`]), [`RetrySchedule::DEFAULT`] unless it says otherwise. A mesh radio out of
-/// range comes back in hours or days, so its schedule is longer (plans/Chat-Mesh.md §4.3).
+/// range comes back in hours or days, so its schedule is longer (plans/archive/Chat-Mesh.md §4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetrySchedule {
     /// The waits in milliseconds after each failed attempt, the first after the first; the last repeats.
@@ -1008,7 +1008,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     if state.started.swap(true, Ordering::SeqCst) {
         return;
     }
-    // a server that takes admin commands over a mesh says so (plans/Chat-Mesh.md §4.6)
+    // a server that takes admin commands over a mesh says so (plans/archive/Chat-Mesh.md §4.6)
     super::mesh_admin::log_at_start(factory);
     if let Some(facade) = factory.entity() {
         let context = factory.new_context();

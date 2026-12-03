@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An app's outbox over its own mesh radio (plans/Chat-Mesh.md §4.7, CM9's exit check, on fake radios): a real server
-//! in the test's own process holds the fake radio "HQ" through its mesh adapter (the bridge layer's worker and the
-//! mesh coordinator, as in production); an app (moqui-client with its `mesh` feature) signs in by a device key, opens
-//! its radio "Mine", and links it by a code sent from the radio. With the server's address out of reach a chat
+//! An app's outbox over its own mesh radio (plans/archive/Chat-Mesh.md §4.7, CM9's exit check, on fake radios): a real
+//! server in the test's own process holds the fake radio "HQ" through its mesh adapter (the bridge layer's worker and
+//! the mesh coordinator, as in production); an app (moqui-client with its `mesh` feature) signs in by a device key,
+//! opens its radio "Mine", and links it by a code sent from the radio. With the server's address out of reach a chat
 //! message goes by mesh, is posted once as the user, and is answered with its event; when the address answers again
 //! the same operation goes over IP and the server answers it as that message: one message in the room, with the
 //! operation's own `clientRef`.

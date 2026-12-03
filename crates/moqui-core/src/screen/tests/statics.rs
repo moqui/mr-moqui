@@ -425,6 +425,19 @@ fn actions_answers_the_package_without_the_lists_and_with_plain_values() {
     }
 }
 
+/// A form-list's list is a request of its own and is left out of the package, unless the template reads it beside the form
+/// (a section's condition on its length), which then has it whole: else that condition reads undefined in the browser, as
+/// Settings › Chat's Mesh, allowed and blocked sections did.
+#[test]
+fn a_form_lists_list_the_template_also_reads_is_in_the_package() {
+    let context = ExecutionContextFactory::test_context();
+    let output = render(context.factory(), "/ReadList/actions", &[]);
+    assert_eq!(output.status, 200, "{}", output.body_text());
+    let package = json_of(&output);
+    assert_eq!(package["rowList"][0]["rowId"], "ZEBRA-L1", "{package}");
+    assert!(package.get("otherList").is_none(), "{package}");
+}
+
 #[test]
 fn a_form_request_answers_its_rows_and_page_keys() {
     let context = ExecutionContextFactory::test_context();

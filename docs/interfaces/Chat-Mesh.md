@@ -2,8 +2,8 @@
 
 A mesh radio attached to the server carries chat where there is no other network, or none worth using: rooms mapped
 to the mesh's channels, and people's own radios, which post as them and get the rooms they follow. It is a chat bridge
-like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/Chat-Mesh.md) (§4.2, §4.3, CM3;
-§4.4, CM4; §4.11, §4.12, CM8; §4.7, CM9).
+like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/archive/Chat-Mesh.md) (§4.2,
+§4.3, CM3; §4.4, CM4; §4.11, §4.12, CM8; §4.7, CM9).
 The first network is MeshCore; a radio running Meshtastic is the second, through a helper process the operator
 installs ([below](#a-radio-running-meshtastic), §4.9, CM11b). **Not yet checked with a radio**: it is built against
 MeshCore's companion protocol and a fake radio (moqui-mesh's `fake`), and against the helper protocol and a fake
@@ -322,7 +322,9 @@ otherwise means a new address to all of them.
   connecting again each time, and while connected it warns `RADIO_UNSTABLE` once
   that is five minutes old. A warning while it connects, with a low battery, a full queue, a delivery waiting an hour, or its airtime
   short; ready as soon as it is back ([Monitoring](../tools/Monitoring.md#what-is-recorded), with the gauges: a
-  series for each radio a node holds, by its `meshRadioId`, CM16).
+  series for each radio a node holds, by its `meshRadioId`, CM16). The gauges count the radios it heard in the last
+  hour (`moqui.mesh.radio.heard`, by its own clock, from all its contacts as read every 10 minutes); which radios, and
+  when each was last heard, are the heard list above, as a series for each heard radio would have no bound.
 - **The room says so.** A room's bridges show a mesh radio that is down as waiting ("Its radio is not answering:
   messages wait for it", `get#RoomBridges` `radioWaiting`), and how old the room's newest message from the mesh is
   (`newestInboundDate`).

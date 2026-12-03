@@ -14,7 +14,7 @@ publish.workspace = true
 
 [features]
 default = ["mesh"]
-# Mesh radios (plans/Chat-Mesh.md §4.2, §4.3; docs/interfaces/Chat-Mesh.md): the MeshCore adapter (src/mesh) on
+# Mesh radios (plans/archive/Chat-Mesh.md §4.2, §4.3; docs/interfaces/Chat-Mesh.md): the MeshCore adapter (src/mesh) on
 # moqui-mesh's serial and TCP links. moqui-host's channels feature turns it on.
 mesh = ["dep:moqui-mesh"]
 # The iMessage adapter, bluebubbles (src/bluebubbles, plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): BlueBubbles

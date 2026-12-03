@@ -33,9 +33,9 @@ along with this software (see the LICENSE.md file). If not, see
         (Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline: plans/archive/Maps-Offline.md
         §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
         app's web request and media relay); and lan {pin, addresses} (get#ClientLan), what an app pins to reach this
-        server on a local address when its public name cannot be reached (plans/Chat-Mesh.md §4.8), for a request signed in
+        server on a local address when its public name cannot be reached (plans/archive/Chat-Mesh.md §4.8), for a request signed in
         by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path; and mesh
-        (MeshServices.get#ClientMesh, plans/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
+        (MeshServices.get#ClientMesh, plans/archive/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
         the pre-actions below. simSync: whether the phone APK may sync its SIM texts to the server (chat@sim-sync,
@@ -74,13 +74,13 @@ along with this software (see the LICENSE.md file). If not, see
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
-                // the LAN path's pin and local addresses (plans/Chat-Mesh.md §4.8): an app learns them here, over the public
+                // the LAN path's pin and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
                 // name, and never uses a local address without them; the service answers a device key's request alone
                 const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}
                 if (lan.pin) features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
                 // an app's own request to a server with the path off: said so, and the app drops its pins
                 else if (ec.user.loginKeyKind === 'device') features.lan = {}
-                // an app's own radio (plans/Chat-Mesh.md §4.7): to the apps alone, as the LAN path's
+                // an app's own radio (plans/archive/Chat-Mesh.md §4.7): to the apps alone, as the LAN path's
                 if (ec.user.loginKeyKind === 'device') {
                     const mesh = ec.service.sync().name('org.moqui.chat.MeshServices.get#ClientMesh').disableAuthz().call()?.mesh
                     if (ec.message.hasError()) { ec.logger.warn(`Client config mesh: ${ec.message.errorsString}`); ec.message.clearErrors() }
@@ -313,7 +313,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- An app's own mesh radio (plans/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
+    <!-- An app's own mesh radio (plans/archive/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
         radio sends to the server's (create#LinkCode); a command key for one of the user's addresses (create#CommandKey,
         with a strong sign-in in the last hour: else reasonCode reauthRequired, answered 200 so the app reads it; to a device
         key's request alone, else 403); and the

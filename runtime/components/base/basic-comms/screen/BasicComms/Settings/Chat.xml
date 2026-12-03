@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     them what goes to the radio: everything, mentions, tagged messages or a digest only, and how often a digest comes
     (org.moqui.chat.ChatBridgeServices store#RoomBridgePolicy on the follow's own mapping; CM4); for a holder of
     MESH_ADMIN, admin commands from each radio (org.moqui.chat.MeshAdminServices get#MyMeshAdmin, enable#AddressAdmin
-    with a strong sign-in in the last hour, disable#AddressAdmin, lock#AllAddresses; plans/Chat-Mesh.md §4.6): Turn on (a
+    with a strong sign-in in the last hour, disable#AddressAdmin, lock#AllAddresses; plans/archive/Chat-Mesh.md §4.6): Turn on (a
     dialog with the radio's key, what it opens and an end date), Turn off, Lock all, and the trusted mark when an
     administrator set one. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
@@ -168,14 +168,14 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- whether the people of the user's direct rooms may write to a radio radio to radio when the server cannot be
-        reached (plans/Chat-Mesh.md §4.7, CM9; off by default): the client config gives them its key -->
+        reached (plans/archive/Chat-Mesh.md §4.7, CM9; off by default): the client config gives them its key -->
     <transition name="storeMeshPeer">
         <service-call name="org.moqui.chat.MeshServices.store#AddressPeer" in-map="{chatAddressId:chatAddressId, allowPeer:(allowPeer == 'true')}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: who may write to this radio radio to radio</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <!-- admin over the mesh (plans/Chat-Mesh.md §4.6, org.moqui.chat.MeshAdminServices): set only here, over IP -->
+    <!-- admin over the mesh (plans/archive/Chat-Mesh.md §4.6, org.moqui.chat.MeshAdminServices): set only here, over IP -->
     <transition name="enableMeshAdmin">
         <service-call name="org.moqui.chat.MeshAdminServices.enable#AddressAdmin" in-map="{chatAddressId:chatAddressId, thruDate:thruDate}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are on for this radio</message></if></actions>
@@ -323,7 +323,7 @@ along with this software (see the LICENSE.md file). If not, see
             meshPolicyList = meshFollowList.filter((row) => Number(row.tagNum) !== 0 && row.chatRoomBridgeId)
                 .map((row) => ({chatRoomBridgeId: row.chatRoomBridgeId, roomText: row.tagText + ' ' + row.roomText,
                     filterEnumId: row.filterEnumId || 'CrfAll', digestMinutes: String(row.digestMinutes || 0)}))
-            // admin over the mesh (plans/Chat-Mesh.md §4.6): a holder of MESH_ADMIN turns it on for a radio here, over IP
+            // admin over the mesh (plans/archive/Chat-Mesh.md §4.6): a holder of MESH_ADMIN turns it on for a radio here, over IP
             showMeshAdmin = !!(meshAdmin.mayAdmin && Array.from(meshAdmin.addressList || []).length)
             meshAdminLevelText = meshAdmin.level === 'admin' ? ''
                 : L('This server does not take admin commands over the mesh now (chat/mesh@admin-commands is not admin): what you turn on here waits for it.')

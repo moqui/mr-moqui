@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Positions on the mesh (plans/Chat-Mesh.md §4.11, CM8; docs/interfaces/Chat-Mesh.md#positions).
+//! Positions on the mesh (plans/archive/Chat-Mesh.md §4.11, CM8; docs/interfaces/Chat-Mesh.md#positions).
 //!
 //! - **In.** An advert can carry its radio's position (MeshCore's, read by the driver by the node's key). An advert
 //!   from a registered address (a person's own radio, linked to their user) is passed to

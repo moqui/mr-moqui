@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A direct message to the server's radio is a line (plans/Chat-Mesh.md §4.3, docs/interfaces/Chat-Mesh.md):
+//! A direct message to the server's radio is a line (plans/archive/Chat-Mesh.md §4.3, docs/interfaces/Chat-Mesh.md):
 //!
 //! - `rooms`: the rooms followed on the mesh, each with its tag (`1 Ops, 2 Family`);
 //! - `<n> text` posts to room n; a line that is none of these posts to the room used last;
@@ -22,10 +22,10 @@
 //! - `!<command>` is a chat command (docs/tools/Chat-Commands.md): it goes to the user's room with the node, tag 0, as
 //!   `0 <command>` does, and the node's answer comes back as `0 <answer>`;
 //! - `link <code>`, or the 8 digits alone, from a radio not linked yet;
-//! - `unlock [code]`, `lock`, `lock all` and `where`, admin over a mesh (plans/Chat-Mesh.md §4.6, §4.8;
+//! - `unlock [code]`, `lock`, `lock all` and `where`, admin over a mesh (plans/archive/Chat-Mesh.md §4.6, §4.8;
 //!   moqui-core's `mesh_admin`), from a registered address; also as `!unlock`, `!lock`, `!where`.
 //!
-//! - `<room>~<ref> text`, an mr-moqui app's line (plans/Chat-Mesh.md §4.7, CM9), from a registered address only: `<room>`
+//! - `<room>~<ref> text`, an mr-moqui app's line (plans/archive/Chat-Mesh.md §4.7, CM9), from a registered address only: `<room>`
 //!   a follow's tag (up to 3 digits) or `#<chatRoomId>` (followed first), `<ref>` the first 10 lower-case hex digits
 //!   of SHA-256 of the app's `clientRef`. It is posted with the `clientRef` `mesh.<ref>`, so the app's later send of
 //!   the same message over IP is a duplicate, and answered `~<ref> <eventSeq> <tag>` (or `~<ref> no <reasonCode>`).

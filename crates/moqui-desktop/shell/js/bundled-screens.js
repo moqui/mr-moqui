@@ -1299,10 +1299,13 @@ module.exports = {
             simCall: null, simCallNow: Date.now(),
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
-            // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
+            // the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
             meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
-                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' }
+                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
+            // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
+            lanStatus: null,
+            lanBox: { open: false, entered: '', busy: false, result: '' }
         };
     },
     computed: {
@@ -1322,6 +1325,8 @@ module.exports = {
         accounts() { return (this.state && this.state.accounts) || []; },
         // the host has mesh radios (a build with them)
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
+        // a host that keeps local addresses, with an account signed in
+        lanOffered() { const desktop = host(); return !!(desktop && typeof desktop.lan === 'function' && this.state && this.state.signedIn); },
         // the radio linked and connected: offline, what is sent goes by it
         meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
         meshTip() {
@@ -1332,7 +1337,7 @@ module.exports = {
             if (this.meshDownText) parts.push(this.meshDownText);
             return parts.join(' · ');
         },
-        // which path is down while offline (plans/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
+        // which path is down while offline (plans/archive/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
         // the network when the server radio was heard in the last 10 minutes, else the server
         meshDownText() {
             const down = this.isOffline && this.meshStatus && this.meshStatus.down;
@@ -2086,7 +2091,7 @@ module.exports = {
         askNextVerify() { if (!this.verifyAsk.flowId && this.shellVerifyFlows.length) this.askVerify(this.shellVerifyFlows[0]); },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
-        // the account's mesh radio (moquiDesktop.mesh, plans/Chat-Mesh.md §4.7): its status now and then
+        // the account's mesh radio (moquiDesktop.mesh, plans/archive/Chat-Mesh.md §4.7): its status now and then
         readMesh() {
             const desktop = host();
             if (!desktop || typeof desktop.mesh !== 'function') return Promise.resolve();
@@ -2152,6 +2157,23 @@ module.exports = {
                 else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
                 else this.meshBox.result = t('Linked.');
             }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+        },
+        // the account's local addresses (moquiDesktop.lan): read as the dialog opens, saved as one a line
+        openLan() {
+            Object.assign(this.lanBox, { open: true, busy: true, result: '' });
+            return this.lanAction('status');
+        },
+        saveLan() {
+            const addresses = String(this.lanBox.entered || '').split(/[\s,]+/).map((address) => address.trim()).filter(Boolean);
+            return this.lanAction('set', addresses, t('Saved.'));
+        },
+        lanAction(action, addresses, said) {
+            this.lanBox.busy = true;
+            return host().lan(action, addresses).then((answer) => {
+                this.lanStatus = answer || null;
+                this.lanBox.entered = ((answer && answer.entered) || []).join('\n');
+                this.lanBox.result = said || '';
+            }, (err) => { this.lanBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.lanBox.busy = false; });
         },
         openDevices() {
             this.devicesOpen = true;
@@ -2741,6 +2763,32 @@ module.exports = {
                                                   _createVNode(_component_q_item_section, null, {
                                                     default: _withCtx(() => [
                                                       _createTextVNode(_toDisplayString(_ctx.t('Mesh radio')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              }, 8, ["onClick"])), [
+                                                [_directive_close_popup]
+                                              ])
+                                            : _createCommentVNode("", true),
+                                          (_ctx.lanOffered)
+                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                key: 5,
+                                                clickable: "",
+                                                class: "m-shell-lan-addresses",
+                                                onClick: _ctx.openLan
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_icon, { name: "sym_o_lan" })
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_section, null, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Local network addresses')), 1)
                                                     ]),
                                                     _: 1
                                                   })
@@ -3343,6 +3391,138 @@ module.exports = {
                                     label: _ctx.t('Save'),
                                     loading: _ctx.meshBox.busy,
                                     onClick: _ctx.saveMesh
+                                  }, null, 8, ["label", "loading", "onClick"]),
+                                  _withDirectives(_createVNode(_component_q_btn, {
+                                    flat: "",
+                                    "no-caps": "",
+                                    label: _ctx.t('Close')
+                                  }, null, 8, ["label"]), [
+                                    [_directive_close_popup]
+                                  ])
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["modelValue", "onUpdate:modelValue"]),
+                      _createVNode(_component_q_dialog, {
+                        modelValue: _ctx.lanBox.open,
+                        "onUpdate:modelValue": $event => ((_ctx.lanBox.open) = $event)
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_card, {
+                            class: "m-shell-lan-box",
+                            style: {"min-width":"320px","max-width":"480px"}
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_card_section, { class: "text-h6" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Local network addresses')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_section, { class: "q-pt-none text-body2 m-muted" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('When the server cannot be reached by its name, the app tries it on the local network. Add its addresses here for a network that does not find it by itself, such as another building or a site link. The app connects only to the server whose key it learned over its name.')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_section, { class: "q-pt-none q-gutter-sm" }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_input, {
+                                    modelValue: _ctx.lanBox.entered,
+                                    "onUpdate:modelValue": $event => ((_ctx.lanBox.entered) = $event),
+                                    type: "textarea",
+                                    autogrow: "",
+                                    dense: "",
+                                    outlined: "",
+                                    class: "m-shell-lan-entered",
+                                    label: _ctx.t('Addresses, one a line (host:port or host)')
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  (_ctx.lanStatus && !_ctx.lanStatus.pinned)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "text-caption text-warning m-shell-lan-unpinned"
+                                      }, _toDisplayString(_ctx.t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')), 1))
+                                    : _createCommentVNode("", true)
+                                ]),
+                                _: 1
+                              }),
+                              (_ctx.lanStatus && (_ctx.lanStatus.announced.length || _ctx.lanStatus.remembered.length))
+                                ? (_openBlock(), _createBlock(_component_q_list, {
+                                    key: 0,
+                                    dense: "",
+                                    class: "m-shell-lan-known"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      (_ctx.lanStatus.announced.length)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 0 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Announced by the server')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createTextVNode(_toDisplayString(_ctx.lanStatus.announced.join(', ')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.lanStatus.remembered.length)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 1 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Answered before')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createTextVNode(_toDisplayString(_ctx.lanStatus.remembered.join(', ')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              (_ctx.lanBox.result)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 1,
+                                    class: "text-body2 m-shell-lan-result"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.lanBox.result), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              _createVNode(_component_q_card_actions, {
+                                align: "right",
+                                class: "q-gutter-xs"
+                              }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_btn, {
+                                    unelevated: "",
+                                    "no-caps": "",
+                                    color: "primary",
+                                    label: _ctx.t('Save'),
+                                    loading: _ctx.lanBox.busy,
+                                    onClick: _ctx.saveLan
                                   }, null, 8, ["label", "loading", "onClick"]),
                                   _withDirectives(_createVNode(_component_q_btn, {
                                     flat: "",
@@ -5382,7 +5562,7 @@ const messageTemplate = `
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
             <span v-if="item.edited && !room.isEditing(item)" class="text-caption m-muted">{{room.t('(edited)')}}<q-tooltip>{{item.editedText}}</q-tooltip></span>
-            <!-- filed after two apps' radios carried it with no server (plans/Chat-Mesh.md §4.7): its time, and whether its sender confirmed it -->
+            <!-- filed after two apps' radios carried it with no server (plans/archive/Chat-Mesh.md §4.7): its time, and whether its sender confirmed it -->
             <div v-if="item.event.mesh" class="row items-center no-wrap text-caption m-muted m-chat-mesh-mark" :data-verified="item.event.mesh.verified ? 'yes' : 'no'" :data-reported="item.event.mesh.reportedFrom ? 'yes' : null">
                 <q-icon name="sym_o_cell_tower" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.meshMark(item.event.mesh, item.event)}}</span></div>
             <div v-if="item.forwardOf" class="row no-wrap q-mt-xs m-chat-forward" style="max-width:520px">
@@ -5580,7 +5760,7 @@ const pendingTemplate = `
 </div>`;
 const chatPending = { name: 'ChatPending', props: { item: Object, room: Object }, template: pendingTemplate };
 
-// ---- a message that came by the app's mesh radio (plans/Chat-Mesh.md §4.7), until its event comes at the next sync ----
+// ---- a message that came by the app's mesh radio (plans/archive/Chat-Mesh.md §4.7), until its event comes at the next sync ----
 const meshInTemplate = `
 <div class="row no-wrap q-pl-xs q-pr-sm q-mt-sm m-chat-mesh-in" :data-source="item.source">
     <div class="row justify-center" style="width:46px;min-width:46px"><q-icon name="sym_o_cell_tower" size="18px" class="m-muted q-mt-xs"></q-icon></div>
@@ -6341,7 +6521,7 @@ const composerTemplate = `
     <div class="row items-center no-wrap q-mt-xs m-chat-composer-actions">
         <!-- a person's room: the network a message goes on, and their other ways (Comms-Messaging §11.1) -->
         <m-chat-networks v-if="!threadRoot && room.person" :person="room.person" :room-id="room.roomId" :direct-encrypted="room.personEncrypted" @choose="chooseWay"></m-chat-networks>
-        <!-- the mesh's limit while it is the path (plans/Chat-Mesh.md §4.7): the bytes of this message's text -->
+        <!-- the mesh's limit while it is the path (plans/archive/Chat-Mesh.md §4.7): the bytes of this message's text -->
         <span v-if="meshLimit != null" class="text-caption q-mr-xs m-chat-mesh-count" :class="meshUsed > meshLimit ? 'text-negative' : 'm-muted'">{{meshUsed}}/{{meshLimit}}</span>
         <q-btn flat round dense size="sm" icon="sym_o_attach_file" class="m-chat-attach" :aria-label="room.t('Attach files')" :disable="room.offline" @click="attachClick">
             <q-tooltip>{{room.offline ? room.t('Files go up when you are back online') : room.t('Attach files')}}</q-tooltip>
@@ -7131,7 +7311,7 @@ const roomTemplate = `
                     <div v-if="textCostLine && access.canPost" class="text-caption m-muted q-px-xs m-chat-text-cost"><q-icon name="sym_o_sms" size="14px" class="q-mr-xs"></q-icon>{{textCostLine}}</div>
                     <q-banner v-if="offline && access.canPost" dense rounded class="text-caption m-tonal q-mb-xs m-chat-offline"><template v-slot:avatar><q-icon name="sym_o_cloud_off" color="warning"></q-icon></template>
                         {{t('You are offline. Messages wait here and go when you are back; files wait for the connection.')}}</q-banner>
-                    <!-- the app's mesh radio as the path (plans/Chat-Mesh.md §4.7): its limit, or that this room is not carried -->
+                    <!-- the app's mesh radio as the path (plans/archive/Chat-Mesh.md §4.7): its limit, or that this room is not carried -->
                     <div v-if="meshPath && access.canPost" class="text-caption q-px-xs m-muted m-chat-mesh-limit" :data-mesh="meshPath.state">
                         <q-icon name="sym_o_cell_tower" size="14px" class="q-mr-xs"></q-icon>{{meshPath.text}}</div>
                     <q-banner v-if="access.isArchived" dense rounded class="text-caption m-muted"><template v-slot:avatar><q-icon name="sym_o_archive"></q-icon></template>
@@ -8099,7 +8279,7 @@ const chatRoom = {
         cryptoElsewhere() { return this.sealed && !!(moqui.crypto && moqui.crypto.elsewhere && moqui.crypto.elsewhere()); },
         // this page's crypto device is open: an encrypted room's trust can be asked of it
         cryptoReady() { return !!(moqui.crypto && moqui.crypto.state && moqui.crypto.state.status === 'ready'); },
-        // what came by the app's mesh radio for this room (plans/Chat-Mesh.md §4.7), until the sync brings its events
+        // what came by the app's mesh radio for this room (plans/archive/Chat-Mesh.md §4.7), until the sync brings its events
         meshMain() { void (moqui.chat && moqui.chat.state.meshIn); return moqui.chat && moqui.chat.meshIn ? moqui.chat.meshIn(this.roomId) : []; },
         // The mesh as the path while the app is offline with its radio linked: the limit of a message's text here, or that
         // the room is not carried (end-to-end encrypted); null when the mesh is not the path.
@@ -8444,7 +8624,7 @@ const chatRoom = {
             else moqui.notifyMessages([{ type: 'warning', message: (err && (err.errors || err.message)) || t('This message could not be encrypted') }]);
         },
         undecryptableText(item) { return moqui.chat.undecryptableText(item.withheld, item.senderName, this.setupNeeded); },
-        // a mesh channel (get#RoomBridges meshChannel, plans/Chat-Mesh.md CM16) is read by whoever has its secret
+        // a mesh channel (get#RoomBridges meshChannel, plans/archive/Chat-Mesh.md CM16) is read by whoever has its secret
         bridgeEncryptionText(encryption, meshChannel) {
             if (meshChannel === 'public') return t("Shared with everyone on the mesh: the public channel's secret is known to all");
             if (meshChannel === 'hashtag') return t("Shared with everyone who has the channel's secret: a hashtag channel's secret is its name");
@@ -9062,7 +9242,7 @@ const chatRoom = {
         },
         pendingText(item) {
             if (item.status === 'sending') return t('Sending…');
-            // gone by the app's mesh radio (plans/Chat-Mesh.md §4.7): it is sent again, and taken once, when the server is reached
+            // gone by the app's mesh radio (plans/archive/Chat-Mesh.md §4.7): it is sent again, and taken once, when the server is reached
             const mesh = item.mesh && item.mesh.state;
             if (mesh === 'sent' || mesh === 'acked') return t('Sent by mesh');
             if (mesh === 'peer') return fill(t('Sent by mesh to {name}, not filed yet'), { name: item.mesh.peerName || t('the other person') });
@@ -9074,7 +9254,7 @@ const chatRoom = {
             if (item.status === 'held') return t('Waiting: sign in again to send it');
             return this.offline ? t('Waiting for the connection') : t('Waiting to send');
         },
-        // A message filed after it went radio to radio (content.mesh, plans/Chat-Mesh.md §4.7): its sender's own, with the
+        // A message filed after it went radio to radio (content.mesh, plans/archive/Chat-Mesh.md §4.7): its sender's own, with the
         // time the sender's radio stamped; or another member's report of it (reportedFrom), posted as the one who reports
         // it, which its sender has not confirmed (the server cannot tell it from a forgery)
         meshMark(mesh, event) {

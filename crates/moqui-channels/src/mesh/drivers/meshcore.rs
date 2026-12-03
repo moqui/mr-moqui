@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! MeshCore's driver (plans/Chat-Mesh.md §4.2, §4.3, CM13): a companion radio on serial or TCP through moqui-mesh's
-//! [`MeshCore`], bridges of type `CbtMeshCore`, registered addresses of network `MnMeshCore`. What stays MeshCore's
-//! own here: its channels on numbered slots with 16-byte secrets (the public channel on slot 0, a hashtag channel's
-//! secret from its name, a private one's from the bridge's configuration), the airtime estimated from its region
-//! preset and a text packet's bytes with the radio's own count where its firmware has one, the radio's advert
+//! MeshCore's driver (plans/archive/Chat-Mesh.md §4.2, §4.3, CM13): a companion radio on serial or TCP through
+//! moqui-mesh's [`MeshCore`], bridges of type `CbtMeshCore`, registered addresses of network `MnMeshCore`. What stays
+//! MeshCore's own here: its channels on numbered slots with 16-byte secrets (the public channel on slot 0, a hashtag
+//! channel's secret from its name, a private one's from the bridge's configuration), the airtime estimated from its
+//! region preset and a text packet's bytes with the radio's own count where its firmware has one, the radio's advert
 //! position from its self info, and a stored node's position read by its key. Sender resolution by a 6-byte prefix,
 //! favourite contacts and key custody are [`MeshCore`]'s implementation of the network trait.
 

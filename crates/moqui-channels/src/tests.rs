@@ -2570,7 +2570,8 @@ fn a_member_mappings_room_id_reads_as_its_pair_and_its_text_names_its_sender() {
     let cut = member_request(&request, 20, 10, 5_000_000);
     assert_eq!(cut.text.as_deref().map(|text| text.chars().count()), Some(20));
     assert!(cut.text.unwrap().ends_with('…'));
-    // a sender on another network is named with it (plans/Chat-Mesh.md §4.13); a text member's text carries no mark
+    // a sender on another network is named with it (plans/archive/Chat-Mesh.md §4.13); a text member's text carries no
+    // mark
     let relayed = moqui_core::service::chat_bridge::DeliveryRequest {
         sender_name: Some("Ana".to_string()),
         origin_network: Some("XMPP".to_string()),

@@ -689,7 +689,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- a person's mesh way (plans/Chat-Mesh.md §4.13, CM14): my direct room with them, followed by their radio -->
+    <!-- a person's mesh way (plans/archive/Chat-Mesh.md §4.13, CM14): my direct room with them, followed by their radio -->
     <transition name="meshWay">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatPeopleServices.open#MeshWay').parameter('chatRoomId', chatRoomId || '').call() || {}

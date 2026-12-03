@@ -195,7 +195,7 @@ pub fn public_hosts_allowed() -> bool {
 }
 
 /// The host's addresses, refused when one is not local and public hosts are not allowed: a TCP companion has no
-/// authentication, so anyone on its network can use it (plans/Chat-Mesh.md §4.2).
+/// authentication, so anyone on its network can use it (plans/archive/Chat-Mesh.md §4.2).
 ///
 /// # Errors
 ///
@@ -677,8 +677,8 @@ impl Radio {
 }
 
 /// Whether the link to bridge `bridge_id`'s radio is trusted, so its registered addresses' lines are verified senders
-/// (plans/Chat-Mesh.md §4.5): a serial radio; a TCP radio on a loopback address literal; a TCP radio elsewhere only
-/// when an administrator trusts its network (`MeshRadio.trustNetwork`), since anyone there can take the radio over
+/// (plans/archive/Chat-Mesh.md §4.5): a serial radio; a TCP radio on a loopback address literal; a TCP radio elsewhere
+/// only when an administrator trusts its network (`MeshRadio.trustNetwork`), since anyone there can take the radio over
 /// (CM0) and post as any registered address. False when the row cannot be read.
 pub fn link_trusted(facade: &EntityFacade, bridge_id: &str) -> bool {
     let row = facade
@@ -877,7 +877,7 @@ impl Session {
                 self.hear("channel", &format!("channel {channel}"), &text);
             }
             MeshEvent::RoomPost { room, author, .. } => {
-                // a room server's relay is never a direct message from its author (plans/Chat-Mesh.md §4.3)
+                // a room server's relay is never a direct message from its author (plans/archive/Chat-Mesh.md §4.3)
                 self.hear(
                     "room post",
                     &format!("room server {} for {author}", fingerprint(&room)),
@@ -1083,6 +1083,11 @@ impl Session {
             self.heard.read = Some(Instant::now());
             match self.radio.core.contacts() {
                 Ok(mut contacts) => {
+                    super::health::note_heard(
+                        &self.radio,
+                        contacts.iter().map(|contact| contact.last_heard),
+                        now_millis() / 1000,
+                    );
                     contacts.sort_by_key(|contact| std::cmp::Reverse(contact.last_heard));
                     // a radio linked to a user: its position is its person's to share, never kept here (CM8)
                     let linked = super::positions::linked_keys(facade, self.radio.driver.network_enum());

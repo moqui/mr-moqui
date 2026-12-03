@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio's custody (plans/Chat-Mesh.md §4.12, CM8; docs/interfaces/Chat-Mesh.md#custody): its private key, kept so a
-//! replacement radio takes its identity, and the position its own advert carries.
+//! A radio's custody (plans/archive/Chat-Mesh.md §4.12, CM8; docs/interfaces/Chat-Mesh.md#custody): its private key,
+//! kept so a replacement radio takes its identity, and the position its own advert carries.
 //!
 //! - **The key.** A radio's identity is its private key: a dead radio otherwise means new addresses everywhere (each
 //!   person's radio knows the server's radio by its key). An administrator asks for it (`MeshRadioServices

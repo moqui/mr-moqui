@@ -39,22 +39,23 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges. A utilization is a share from 0 to 1. The shipped
   `system-home` dashboard and the `system-db-pool` library panel (folder System) chart them.
 - **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), a series for each radio a node holds
-  (attribute `moqui.mesh.radio`, its `meshRadioId`; at most 16 series a gauge, the radios past the first 15 by id as
-  one series `(other)`, summed, or their lowest or highest as the gauge reads): `moqui.mesh.radio.connected` (1, or 0
-  when down), `moqui.mesh.radio.battery_volts` (while connected), `moqui.mesh.radio.last_frame_seconds`,
+  (attribute `moqui.mesh.radio`, its `meshRadioId`; at most 16 series a gauge, the radios past the first 15 by id as one
+  series `(other)`, summed, or their lowest or highest as the gauge reads): `moqui.mesh.radio.connected` (1, or 0 when
+  down), `moqui.mesh.radio.battery_volts` (while connected), `moqui.mesh.radio.last_frame_seconds`,
   `moqui.mesh.radio.airtime_used_ratio` (the share of its airtime budget spent in its window, from 0 to 1),
   `moqui.mesh.radio.queue_depth` and `moqui.mesh.radio.queue_oldest_seconds` (the deliveries waiting on it and the
-  oldest of them, as the last minute's refresh found them) and `moqui.mesh.radio.unacknowledged` (direct sends waiting
-  for their acknowledgement, at most 8). Each radio's own figures are also its readiness check in System › Operations ›
-  Health (provider `chat.meshRadios`, group Transport, for `ADMIN_CONNECTION_VIEW`: `MeshRadioServices
-  check#RadioReadiness`, read from the radios' rows, so a node that stopped shows too) and the Mesh radios section of
-  System › Chat Bridges. A radio's check fails `RADIO_DOWN` once it has not been connected for 2 minutes (unplugged, not
-  answering, no node holding it; counted from when it first lost its link, `downSinceDate`, so a radio that keeps
-  dropping is not connecting again each time) and `RADIO_SILENT` when its row has not moved for 3 (its node may have stopped); it
-  warns `RADIO_CONNECTING` in the first 2 minutes, `LOW_BATTERY` under 3.4 V, `QUEUE_FULL` at its queue cap,
-  `QUEUE_BEHIND` with a delivery waiting an hour and `AIRTIME_SHORT` when its budget held a message back in the last 10
-  minutes, `RADIO_UNSTABLE` connected but losing its link again and again for 5; it is ready again once its node writes
-  it connected and, after a drop, it has stayed so for 2 minutes.
+  oldest of them, as the last minute's refresh found them), `moqui.mesh.radio.unacknowledged` (direct sends waiting for
+  their acknowledgement, at most 8) and `moqui.mesh.radio.heard` (the radios it heard in the last hour, from its
+  contacts read every 10 minutes; which ones are on the Mesh radios section). Each radio's own figures are also its
+  readiness check in System › Operations › Health (provider `chat.meshRadios`, group Transport, for
+  `ADMIN_CONNECTION_VIEW`: `MeshRadioServices check#RadioReadiness`, read from the radios' rows, so a node that stopped
+  shows too) and the Mesh radios section of System › Chat Bridges. A radio's check fails `RADIO_DOWN` once it has not
+  been connected for 2 minutes (unplugged, not answering, no node holding it; counted from when it first lost its link,
+  `downSinceDate`, so a radio that keeps dropping is not connecting again each time) and `RADIO_SILENT` when its row has
+  not moved for 3 (its node may have stopped); it warns `RADIO_CONNECTING` in the first 2 minutes, `LOW_BATTERY` under
+  3.4 V, `QUEUE_FULL` at its queue cap, `QUEUE_BEHIND` with a delivery waiting an hour and `AIRTIME_SHORT` when its
+  budget held a message back in the last 10 minutes, `RADIO_UNSTABLE` connected but losing its link again and again for
+  5; it is ready again once its node writes it connected and, after a drop, it has stayed so for 2 minutes.
 - **Business operations.** A service call that owns its transaction (the outermost, or a `force-new` one) is an
   operation, named by the service, by its `operation` attribute, or by a `telemetry/operations` rule. Each run counts
   as `moqui.operation.runs`, and its time as `moqui.operation.duration`, by `moqui.operation.name` and `outcome`, taken

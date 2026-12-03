@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The mesh adapters, `meshcore` and `meshtastic` (plans/Chat-Mesh.md §4.2, §4.3, §4.9, CM3, CM11b;
+//! The mesh adapters, `meshcore` and `meshtastic` (plans/archive/Chat-Mesh.md §4.2, §4.3, §4.9, CM3, CM11b;
 //! docs/interfaces/Chat-Mesh.md): a MeshCore companion radio attached to the server over USB or TCP, as a bridge of type
 //! `CbtMeshCore`, or a radio running Meshtastic through its helper process, as a bridge of type `CbtMeshtastic`; one
 //! radio a bridge (its `MeshRadio` row). Built on moqui-mesh; not yet checked against a radio (the plan's CM3 and CM11
@@ -102,8 +102,8 @@ pub const SENDER_MAX: usize = 20;
 /// The characters of a chat command's answer in one message on MeshCore (a direct message is 160 bytes; `0 ` goes
 /// before it): its traits' [`moqui_mesh::NetworkTraits::answer_text_max`].
 pub const TEXT_MAX: u32 = 150;
-/// The waits after each failed direct send: a radio out of range comes back in hours or days (plans/Chat-Mesh.md
-/// §4.3). The last, a day, repeats, to a week in all.
+/// The waits after each failed direct send: a radio out of range comes back in hours or days
+/// (plans/archive/Chat-Mesh.md §4.3). The last, a day, repeats, to a week in all.
 pub const BACKOFF: [i64; 7] = [
     60_000,
     5 * 60_000,
@@ -476,19 +476,19 @@ impl ChatBridgeAdapter for MeshAdapter {
             reaction: false,
             // nothing on the mesh dedupes a send by our key
             idempotent: false,
-            // the radio's airtime budget holds what it cannot take ([`policy`], plans/Chat-Mesh.md §4.4)
+            // the radio's airtime budget holds what it cannot take ([`policy`], plans/archive/Chat-Mesh.md §4.4)
             sends_per_minute: 0,
             // the radios encrypt a direct message between them; a channel is shared with everyone who has its secret
             encryption: Encryption::Transport,
             group_max: 0,
             media_max_bytes: 0,
             // only a registered address's direct message, authenticated by the radios, is posted as a local user (a
-            // channel's sender is always an external actor, plans/Chat-Mesh.md §4.5); and only a trusted link to the
-            // radio keeps another from posting as any registered address
+            // channel's sender is always an external actor, plans/archive/Chat-Mesh.md §4.5); and only a trusted link
+            // to the radio keeps another from posting as any registered address
             sender_verified: facade().is_some_and(|facade| radio::link_trusted(&facade, &bridge.chat_bridge_id)),
             text_max: u32::try_from(traits.answer_text_max()).unwrap_or(TEXT_MAX),
-            // a channel is a room other servers may map and relay too (plans/Chat-Mesh.md §4.13, §4.14): a relayed
-            // message carries its origin mark as text, so it is not relayed back
+            // a channel is a room other servers may map and relay too (plans/archive/Chat-Mesh.md §4.13, §4.14): a
+            // relayed message carries its origin mark as text, so it is not relayed back
             relay_marks: true,
         }
     }

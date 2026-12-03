@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A server-static screen whose template reads a form-list's list beside the form (a section's condition on its
+    length, as Settings › Chat's do): that list is in the actions package; another form-list's is not. -->
+<screen require-authentication="false" server-static="qvt" default-menu-title="Read list">
+    <actions>
+        <set field="rowList" from="[{rowId: 'ZEBRA-L1'}]"/>
+        <set field="otherList" from="[{rowId: 'ZEBRA-O1'}]"/>
+    </actions>
+    <widgets>
+        <section name="Rows" condition="rowList.length"><widgets>
+            <form-list name="RowList" list="rowList" skip-form="true" paginate="false">
+                <field name="rowId"><default-field><display/></default-field></field>
+            </form-list>
+        </widgets></section>
+        <section name="NoRows" condition="!rowList.length"><widgets><label text="None"/></widgets></section>
+        <form-list name="OtherList" list="otherList" skip-form="true" paginate="false">
+            <field name="rowId"><default-field><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

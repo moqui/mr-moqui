@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app radio's own advert position from this device (plans/Chat-Mesh.md §4.11, CM16). A radio's advert position is
-//! public to every radio that hears it, so it is sent only when the user turns it on for that radio
+//! The app radio's own advert position from this device (plans/archive/Chat-Mesh.md §4.11, CM16). A radio's advert
+//! position is public to every radio that hears it, so it is sent only when the user turns it on for that radio
 //! ([`RadioSetting::position_out`], off by default) and never otherwise:
 //!
 //! - **Where it comes from** ([`own_position`]): on a phone the location share's fixes while it sends one (the same

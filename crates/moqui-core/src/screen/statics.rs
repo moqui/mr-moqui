@@ -381,6 +381,21 @@ fn build_template(
             found.computed.join(", ")
         );
     }
+    // A form-list's list the template reads beside the form goes in the actions package whole, beside the form's own
+    // request of its rows (screen_package): a flag the actions set sends less.
+    let read_lists: Vec<String> = list_forms(state, def)
+        .into_iter()
+        .map(|(_, instance)| instance.list_name.clone())
+        .filter(|list| found.names.contains(list))
+        .collect();
+    if !read_lists.is_empty() {
+        tracing::warn!(
+            "{}: the static template reads the list of a form-list outside it ({}); the actions package sends such a \
+             list whole beside the form's own rows, where a flag the actions set (hasRows) would send less",
+            def.location,
+            read_lists.join(", ")
+        );
+    }
     Ok(Arc::new(StaticTemplate {
         html,
         script,
@@ -911,9 +926,13 @@ fn screen_package(
             Err(err) => tracing::warn!("form {name} of {} has no extras: {err}", def.location),
         }
     }
-    // A form-list is a request of its own, so its list and its page keys are not in this package.
+    // A form-list is a request of its own, so its list and its page keys are not in this package; but a list the
+    // template reads beside the form (a section's condition on its length) is sent whole, as any name it reads, or that
+    // condition reads undefined in the browser ([`build_template`] warns of it).
     for (_, instance) in list_forms(state, def) {
-        package.remove(&instance.list_name);
+        if !reads.contains(&instance.list_name) {
+            package.remove(&instance.list_name);
+        }
         for suffix in PAGE_SUFFIXES {
             package.remove(&format!("{}{suffix}", instance.list_name));
         }

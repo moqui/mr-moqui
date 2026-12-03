@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md; org.moqui.chat.ChatCommandServices): the node's
+<!-- Chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md; org.moqui.chat.ChatCommandServices): the node's
     user, the permission to use commands, the framework's registered commands and the grants of their services. -->
 <entity-facade-xml type="seed">
     <!-- The node's user: the other member of each user's command room, whose answers are its messages. It has no
@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.chat.ChatCommand verb="jobs" serviceName="org.moqui.chat.ChatCommandServices.run#Jobs" requiredPermission="ADMIN_OPERATION_VIEW"
             description="the last service job runs" argsHint="[failed]" sequenceNum="3"/>
 
-    <!-- Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; org.moqui.chat.MeshAdminServices). Sealed
+    <!-- Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6; org.moqui.chat.MeshAdminServices). Sealed
         (MoquiDefaultConf authz sealed-permissions), so only a holder grants them. MESH_ADMIN: the command line's commands
         and assist from a registered address of the user, inside an unlocked admin session (the command line's commands
         still need SSH_SHELL); MESH_ADMIN_TRUST: set or remove the trusted mark on another user (unlock without a second

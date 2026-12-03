@@ -67,7 +67,7 @@
         DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none. -->
     <client-pages web-hosts="" media-hosts=""/>
 
-    <!-- The apps' LAN path (plans/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
+    <!-- The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
         public name out of reach (the provider down, the LAN up) an app connects to a local address of this server with
         the ALPN moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
         /qapps/clientConfig. enabled, the path (false: an app stays on the public name); discovery, the DNS-SD responder
@@ -113,14 +113,14 @@
         largest picture and its longest side in pixels; pack-max, the stickers of a server pack, server-packs-max the
         server packs; user-packs-max and user-pack-max, the packs a user makes and the stickers in each; uploads-per-hour,
         the stickers a user adds an hour.
-        mesh (plans/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md): tcp-public-hosts true lets a mesh radio's TCP host
+        mesh (plans/archive/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md): tcp-public-hosts true lets a mesh radio's TCP host
         be any address; false (the default) keeps it to loopback and private addresses, as a TCP companion radio has no
-        authentication and anyone on its network can use it. Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6;
+        authentication and anyone on its network can use it. Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6;
         docs/tools/Chat-Commands.md): admin-commands off (the default: no command from a bridged sender), registered (the
         registered commands only) or admin (also the command line's commands and assist, inside an unlocked admin
         session of a registered address; logged at start); any other value is off, logged as an error.
         admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
-        number. helper-command (plans/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
+        number. helper-command (plans/archive/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
         mr-gpl-helper (GPL-3.0, not bundled; started as a process, never linked). The default, or empty, looks for
         mr-gpl-helper beside the moqui executable first (where ./moq build puts it), then on the PATH; any other value
         is used as it is, a name on the PATH or a path. -->
@@ -577,7 +577,7 @@
         <metric name="moqui.security.events" attributes="moqui.security.event"/>
         <metric name="moqui.security.signin_failures" attributes="moqui.user.id"/>
         <metric name="moqui.instance.machine_access" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
-        <!-- A node's mesh radios (plans/Chat-Mesh.md §4.12, CM16), one series per radio by its meshRadioId (at most 16, the
+        <!-- A node's mesh radios (plans/archive/Chat-Mesh.md §4.12, CM16), one series per radio by its meshRadioId (at most 16, the
              rest as one "(other)": crates/moqui-channels/src/mesh/health.rs) -->
         <metric name="moqui.mesh.radio.connected" attributes="moqui.mesh.radio"/>
         <metric name="moqui.mesh.radio.battery_volts" attributes="moqui.mesh.radio"/>
@@ -586,6 +586,7 @@
         <metric name="moqui.mesh.radio.queue_depth" attributes="moqui.mesh.radio"/>
         <metric name="moqui.mesh.radio.queue_oldest_seconds" attributes="moqui.mesh.radio"/>
         <metric name="moqui.mesh.radio.unacknowledged" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.heard" attributes="moqui.mesh.radio"/>
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>

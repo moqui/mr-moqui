@@ -23,9 +23,9 @@
 //!   point only, sent with the device key, and the server's answers handled as the browser's Maps page does.
 //! - [`proxy`]: a request of the page forwarded to the server with the key, its answer made safe for the page.
 //! - [`lan`]: the server reached on a local address, its key pinned, when its public name cannot be reached
-//!   (plans/Chat-Mesh.md §4.8).
+//!   (plans/archive/Chat-Mesh.md §4.8).
 //! - [`mesh`]: the account's own mesh radio, a path to its server when IP cannot reach it (feature `mesh`,
-//!   plans/Chat-Mesh.md §4.7).
+//!   plans/archive/Chat-Mesh.md §4.7).
 //! - [`socket`]: `/notws` and `/callws` held by the host and bridged to the page.
 //! - [`carddav`]: the phone's contacts sync with the server's CardDAV books, the network part and the plan Android's
 //!   sync adapter applies (plans/Comms-Messaging2.md §4).

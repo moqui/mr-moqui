@@ -34,7 +34,7 @@
             <subscreens-item name="PushHealth" menu-title="Push Health" menu-index="19" menu-group="Integration" location="component://basic-comms/screen/System/PushHealth.xml"/>
             <!-- the server's chat sticker packs (plans/archive/Comms-Messaging.md §18.3 phase 20) -->
             <subscreens-item name="ChatStickers" menu-title="Chat Stickers" menu-index="20" menu-group="Integration" location="component://basic-comms/screen/System/ChatStickers.xml"/>
-            <!-- admin commands over a mesh: the trusted mark and the radios with admin on (plans/Chat-Mesh.md §4.6) -->
+            <!-- admin commands over a mesh: the trusted mark and the radios with admin on (plans/archive/Chat-Mesh.md §4.6) -->
             <subscreens-item name="MeshAdmin" menu-title="Mesh Admin" menu-index="21" menu-group="Integration" location="component://basic-comms/screen/System/MeshAdmin.xml"/>
         </screen>
     </screen-facade>

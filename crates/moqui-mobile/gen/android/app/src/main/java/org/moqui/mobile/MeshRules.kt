@@ -8,10 +8,10 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * The mesh radio's rules ([MeshRadio], plans/Chat-Mesh.md §4.7, CM10), apart from Android so the JVM tests reach them:
- * the Nordic UART service a MeshCore companion offers over Bluetooth LE, what a notification and a write may be (one
- * whole frame, at most 176 bytes, CM0), the permissions Bluetooth needs on each Android, a USB device's address, and
- * the one write in flight that a Bluetooth write with response waits on.
+ * The mesh radio's rules ([MeshRadio], plans/archive/Chat-Mesh.md §4.7, CM10), apart from Android so the JVM tests
+ * reach them: the Nordic UART service a MeshCore companion offers over Bluetooth LE, what a notification and a write
+ * may be (one whole frame, at most 176 bytes, CM0), the permissions Bluetooth needs on each Android, a USB device's
+ * address, and the one write in flight that a Bluetooth write with response waits on.
  */
 object MeshRules {
     /** MeshCore's companion over Bluetooth: the Nordic UART service; the app writes RX, the radio notifies on TX. */

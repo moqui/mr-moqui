@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Hand-written frames standing in for frames recorded on a radio (plans/Chat-Mesh.md CM0), until the test radios
-//! come. Each names the place it was written from: `MyMesh.cpp` is MeshCore's `examples/companion_radio/MyMesh.cpp`
-//! at companion v1.18.0 (line numbers as read 2026-12-01), "the document" is docs.meshcore.io/companion_protocol
-//! (last updated 2026-03-08). The values in them (keys, names, times, positions) are made up. Replace or join them
-//! with recorded frames once a radio is here, keeping these that the radio confirms.
+//! Hand-written frames standing in for frames recorded on a radio (plans/archive/Chat-Mesh.md CM0), until the test
+//! radios come. Each names the place it was written from: `MyMesh.cpp` is MeshCore's
+//! `examples/companion_radio/MyMesh.cpp` at companion v1.18.0 (line numbers as read 2026-12-01), "the document" is
+//! docs.meshcore.io/companion_protocol (last updated 2026-03-08). The values in them (keys, names, times, positions)
+//! are made up. Replace or join them with recorded frames once a radio is here, keeping these that the radio confirms.
 
 /// `RESP_CODE_SELF_INFO`, `MyMesh.cpp` 1085-1117 (app start): advert type 1, TX power 22 of 22 dBm, key 0x10..0x2f,
 /// 47.6062, -122.3321, multi-acks 0, location policy 1, telemetry 0, auto-add, 910.525 MHz, 62.5 kHz, SF 7, CR 5,

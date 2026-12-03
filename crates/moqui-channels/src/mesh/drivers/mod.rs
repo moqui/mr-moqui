@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The networks the mesh adapter drives, a driver each (plans/Chat-Mesh.md §4.1, CM13). The adapter, its radios and
-//! sessions work through moqui-mesh's [`MeshNetwork`] and the network's [`NetworkTraits`]; a driver holds what stays
-//! its network's own:
+//! The networks the mesh adapter drives, a driver each (plans/archive/Chat-Mesh.md §4.1, CM13). The adapter, its radios
+//! and sessions work through moqui-mesh's [`MeshNetwork`] and the network's [`NetworkTraits`]; a driver holds what
+//! stays its network's own:
 //!
 //! - a [`Driver`]: the network's names in data (the adapter's name, the `ChatBridge` type, the `ChatAddress` network)
 //!   and how one of its radios is opened from its `MeshRadio` row;
@@ -56,7 +56,7 @@ pub trait Driver: Send + Sync + 'static {
     /// No way to reach it in the row, or one the rules refuse (a TCP host that is not local).
     fn open(&self, row: &RadioRow, options: ConnectOptions) -> Result<Arc<dyn RadioDriver>, String>;
     /// Whether its radios take their clock from the server (MeshCore's does; a radio running Meshtastic keeps its own
-    /// from its clients and the mesh), so the clock rule of plans/Chat-Mesh.md §4.2 applies to them (CM15).
+    /// from its clients and the mesh), so the clock rule of plans/archive/Chat-Mesh.md §4.2 applies to them (CM15).
     fn takes_clock(&self) -> bool {
         true
     }

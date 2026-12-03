@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's local addresses sent unasked to its users' app radios when they change (plans/Chat-Mesh.md §4.8,
-//! CM15): the mesh carries the pointer, the network the data, and the app checks its pin on use.
+//! The server's local addresses sent unasked to its users' app radios when they change (plans/archive/Chat-Mesh.md
+//! §4.8, CM15): the mesh carries the pointer, the network the data, and the app checks its pin on use.
 //!
 //! - **What is watched**: the addresses the apps' LAN path announces (`client_lan`, the host's `lan/addresses.rs`), the
 //!   `where` answer's text ([`moqui_core::service::mesh_admin::where_text`]), read at each refresh of the radio's session

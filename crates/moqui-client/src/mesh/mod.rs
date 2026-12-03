@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The account's own mesh radio, a path to its server when IP cannot reach it (plans/Chat-Mesh.md §4.7, CM9;
+//! The account's own mesh radio, a path to its server when IP cannot reach it (plans/archive/Chat-Mesh.md §4.7, CM9;
 //! docs/ui/Desktop-Client.md "The mesh radio"; the line's text is [`line`]). Feature `mesh`; without it
 //! `mesh_off.rs` answers that there is no radio.
 //!
@@ -67,7 +67,7 @@ pub(crate) const COUNTER_STATE: &str = "counter";
 /// The network's limit of a direct message, bytes (CM0), when the server has not said.
 pub const DIRECT_MAX: usize = 160;
 
-/// The key store entry of an account's command key (plans/Chat-Mesh.md §4.6): an account id has no `.`.
+/// The key store entry of an account's command key (plans/archive/Chat-Mesh.md §4.6): an account id has no `.`.
 pub(crate) fn command_key_entry(account: &str) -> String {
     format!("{account}.mesh-command")
 }
@@ -77,8 +77,8 @@ pub(crate) fn radio_key_entry(account: &str) -> String {
     format!("{account}.mesh-radio")
 }
 
-/// What a host app does for radios on links of its own (plans/Chat-Mesh.md §4.7, CM10): the Android app's USB host
-/// and Bluetooth LE, whose device I/O is Kotlin's and whose codec and session are moqui-mesh's
+/// What a host app does for radios on links of its own (plans/archive/Chat-Mesh.md §4.7, CM10): the Android app's USB
+/// host and Bluetooth LE, whose device I/O is Kotlin's and whose codec and session are moqui-mesh's
 /// ([`moqui_mesh::link::HostPort`]). A host with them is a phone: its radios poll only while kept in the background.
 pub trait HostRadios: Send + Sync {
     /// The kinds of radio the dialog offers, in its order (`usb`, `ble`, `tcp`).
@@ -170,8 +170,8 @@ fn kinds(client: &Client) -> Vec<String> {
     }
 }
 
-/// The app came to the front or went to the back (a phone's activity started or stopped, plans/Chat-Mesh.md §4.7):
-/// in the back only the radios kept in the background stay open; in front every account's radio opens again.
+/// The app came to the front or went to the back (a phone's activity started or stopped, plans/archive/Chat-Mesh.md
+/// §4.7): in the back only the radios kept in the background stay open; in front every account's radio opens again.
 pub fn foreground(client: &Arc<Client>, in_front: bool) {
     client.mesh.in_background.store(!in_front, Ordering::SeqCst);
     if in_front {
@@ -428,7 +428,7 @@ pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetti
             },
             "tcp" if !setting.host.trim().is_empty() && setting.port > 0 => {
                 // a Wi-Fi radio has no password or encryption: anyone on its network can use it, so only a local one
-                // (plans/Chat-Mesh.md §4.2, as the server's radios)
+                // (plans/archive/Chat-Mesh.md §4.2, as the server's radios)
                 if !local_host(setting.host.trim()) {
                     return Err(
                         "A Wi-Fi radio is reached only on the local network: a private or loopback address, \
@@ -606,7 +606,7 @@ pub fn devices(client: &Client, kind: &str) -> Result<Value, String> {
 /// How recently the server's radio must have been heard for the server to count as up while IP cannot reach it.
 pub const SERVER_HEARD_RECENTLY_MS: i64 = 10 * 60_000;
 
-/// Which path is down while the app is offline (plans/Chat-Mesh.md §4.8, CM15).
+/// Which path is down while the app is offline (plans/archive/Chat-Mesh.md §4.8, CM15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Down {
     /// IP fails, but the server's radio was heard within [`SERVER_HEARD_RECENTLY_MS`]: the server is up, the network

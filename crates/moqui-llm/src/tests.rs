@@ -1480,9 +1480,9 @@ fn a_quota_check_reads_one_summed_row_per_scope_and_no_call_rows() {
     assert_eq!(client_used.usage.total(), 90);
 }
 
-/// A runtime fallback (plans/Chat-Mesh.md §4.5): an endpoint that cannot be reached at call time is tried once more on
-/// the binding's fallback, else on a local endpoint; an answer of the model, an error status or a reply that began is
-/// never sent again.
+/// A runtime fallback (plans/archive/Chat-Mesh.md §4.5): an endpoint that cannot be reached at call time is tried once
+/// more on the binding's fallback, else on a local endpoint; an answer of the model, an error status or a reply that
+/// began is never sent again.
 #[test]
 fn an_unreachable_endpoint_falls_back_to_the_bindings_fallback_or_a_local_one() {
     use super::provider::{ErrorClass, Finish, ProviderError, Reply};
