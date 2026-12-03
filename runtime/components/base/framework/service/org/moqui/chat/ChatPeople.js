@@ -67,7 +67,7 @@ const MAX_ROOMS = 200
 const HOOK_PER_HOUR = 60
 /** The most new texts a person's number offers (one a number of the user's). */
 const MAX_TEXT_WAYS = 3
-const NETWORKS = { CbtSms: 'sms', CbtRcs: 'rcs', CbtGroupMe: 'groupme', CbtXmpp: 'xmpp' }
+const NETWORKS = { CbtSms: 'sms', CbtRcs: 'rcs', CbtGroupMe: 'groupme', CbtXmpp: 'xmpp', CbtIMessage: 'imessage' }
 /** The mesh networks of a registered radio (ChatAddress.networkEnumId), by the name an app reads. */
 const MESH_NETWORKS = { MnMeshCore: 'meshcore', MnMeshtastic: 'meshtastic' }
 /** The kinds of address the contacts hook may answer: anything else in its answer is left out. */

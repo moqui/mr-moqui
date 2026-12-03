@@ -1602,9 +1602,9 @@
                     || (person.nameFrom === "contact" && room.roomTypeEnumId !== "CrtDirect" && !phoneKnows)) room.displayName = person.name;
             });
         },
-        NETWORK_ICONS: { moqui: "sym_o_chat", sms: "sym_o_sms", rcs: "sym_o_verified", groupme: "sym_o_groups", xmpp: "sym_o_forum", mesh: "sym_o_cell_tower", mail: "sym_o_mail" },
+        NETWORK_ICONS: { moqui: "sym_o_chat", sms: "sym_o_sms", rcs: "sym_o_verified", groupme: "sym_o_groups", imessage: "sym_o_chat_bubble", xmpp: "sym_o_forum", mesh: "sym_o_cell_tower", mail: "sym_o_mail" },
         networkName(network) {
-            return { moqui: tr("MR Moqui chat"), sms: tr("SMS"), rcs: tr("RCS"), groupme: "GroupMe", xmpp: "XMPP", mesh: tr("Mesh"), mail: tr("Email") }[network] || network || "";
+            return { moqui: tr("MR Moqui chat"), sms: tr("SMS"), rcs: tr("RCS"), groupme: "GroupMe", imessage: "iMessage", xmpp: "XMPP", mesh: tr("Mesh"), mail: tr("Email") }[network] || network || "";
         },
         // A way's E2EE label (§6.2), as the room it opens shows it: a new direct chat's from directEncrypted (the server's
         // encryptionDefault for the person), unknown until asked.
@@ -1617,6 +1617,7 @@
             }
             if (it.network === "rcs") return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "rcs", outbound: true }] });
             if (it.network === "groupme") return chat.e2eeLabel({ bridges: [{ network: "groupme", networkName: "GroupMe", encryption: "NoneByNetwork" }] });
+            if (it.network === "imessage") return chat.e2eeLabel({ bridges: [{ network: "imessage", networkName: "iMessage", encryption: "BridgeDecrypted" }] });
             // XMPP federation and the mesh (plans/Chat-Mesh.md §4.13): the server reads what it passes on
             if (it.network === "xmpp" || it.network === "mesh") return chat.e2eeLabel({ bridges: [{ network: it.network, networkName: chat.networkName(it.network), outbound: true }] });
             return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal" });
@@ -1898,6 +1899,11 @@
             // nothing): it says so
             if (bridges.length && bridges.every((bridge) => bridge.encryption === "NoneByNetwork") && namesOf(bridges)) {
                 return label("bridged", false, fillIn(tr("Not end-to-end encrypted. {network} has no end-to-end encryption, and the bridge reads messages to pass them on."),
+                    { network: namesOf(bridges) }), { hint: hints.join(" · ") });
+            }
+            // a network end to end between its own devices, decrypted by the bridge (iMessage through the user's Mac: BridgeDecrypted)
+            if (bridges.length && bridges.every((bridge) => bridge.encryption === "BridgeDecrypted") && namesOf(bridges)) {
+                return label("bridged", false, fillIn(tr("Not end-to-end encrypted here. {network} is end to end between its own devices, but the bridge and this server read the messages they pass on."),
                     { network: namesOf(bridges) }), { hint: hints.join(" · ") });
             }
             if (bridges.length || it.bridged) {
