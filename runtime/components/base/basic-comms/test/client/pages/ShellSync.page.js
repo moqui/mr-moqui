@@ -86,6 +86,11 @@ moqui.request = (url, options) => {
         moqui.noteAnswer(502, unreachableHeaders);
         return Promise.reject({ ok: false, status: 502, headers: unreachableHeaders, text: "The server could not be reached", json: undefined });
     }
+    // a send refused (500) after server.sendDelay ms, when a test sets server.sendFail
+    if (path === "/apps/BasicComms/Inbox/Compose/send" && server.sendFail) {
+        return new Promise((resolve, reject) => setTimeout(() => { request.answeredAt = performance.now();
+            reject({ ok: false, status: 500, headers: plainHeaders, json: { errors: "Not sent" } }); }, server.sendDelay || 0));
+    }
     if (path === "/apps/BasicComms/Inbox/Compose/saveDraft" && server.saveError) {
         return Promise.reject({ ok: false, status: 503, headers: plainHeaders, json: { errors: server.saveError } });
     }
@@ -894,6 +899,7 @@ test("Compose left with a send under way makes no draft beside it; left for anot
         const loading = await write("Loading");
         await open("/qapps/BasicComms/Inbox/Compose?subject=Next", "compose");
         assert.equal(loading.state, "loading", "the old draft shows loading while it is saved");
+        assert.equal(saves("Loading offline")[0].answeredAt, undefined, "its save not answered yet while it shows loading");
         assert.equal(saves("Loading offline").length, 1, "its edit saved");
         await until(() => loading.state === "ready" && loading.query.subject === "Next", "the page started on the new query");
         server.saveDelay = 0;
@@ -907,11 +913,74 @@ test("Compose left with a send under way makes no draft beside it; left for anot
         const page = await until(() => { const current = root.$refs.view; return current && current.state === "ready" && current.draft.subject === "Second" && current; }, "the second start");
         await settle(500);
         assert.equal(page.draft.subject, "Second", "the first start's late answer did not replace the second's draft");
+        assert.ok(asked("/apps/BasicComms/Inbox/Compose/composeData").some((request) => request.params.subject === "First"), "the first start asked for its composeData");
     } finally {
         server.sendDelay = 0;
         server.saveDelay = 0;
         server.composeDelay = null;
         answers["/apps/BasicComms/Inbox/Compose/composeData"] = composeAnswer;
+    }
+});
+
+test("Compose waits for a send under way: left and the send refused, the edit is saved once; for another query, the page starts after the send with none of the old ids; Close saves nothing beside it", async () => {
+    server.online = true;
+    server.compose = null;
+    const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+    const sends = (subject) => asked("/apps/BasicComms/Inbox/Compose/send", "POST").filter((request) => request.params.subject === subject);
+    const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 400));
+    const write = async (subject) => {
+        await open("/qapps/BasicComms/Inbox/Compose?subject=" + encodeURIComponent(subject), "compose");
+        const ready = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+        ready.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        ready.draft.subject = subject + " offline";
+        await Vue.nextTick();
+        return ready;
+    };
+    // the refused send's own warning, which the page logs as it should
+    const warn = console.warn;
+    console.warn = (...args) => { if (!/request failed, status 500/.test(String(args[0]))) warn.apply(console, args); };
+    try {
+        // the page left while its send is under way, and the send refused: what was written is saved, once
+        server.sendDelay = 300;
+        server.sendFail = true;
+        const refused = await write("Refused");
+        refused.send();
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => sends("Refused offline")[0] && sends("Refused offline")[0].answeredAt, "the send refused");
+        await settle();
+        assert.equal(saves("Refused offline").length, 1, "the edit saved once after the refused send");
+        server.sendFail = false;
+
+        // another Compose query while a draft's send is under way: the page starts on it only once the send is answered,
+        // and the new draft has none of the old one's ids
+        server.draftId = "E47";
+        const busy = await write("Busy");
+        assert.equal(await busy.save(true), true, "saved as E47");
+        busy.draft.subject = "Busy again";
+        await Vue.nextTick();
+        busy.send();
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Fresh", "compose");
+        assert.equal(busy.state, "loading", "the old draft shows loading while its send is under way");
+        await until(() => busy.state === "ready" && busy.query.subject === "Fresh", "the page started on the new query");
+        const fresh = asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.subject === "Fresh");
+        assert.ok(fresh.length && fresh[0].at >= sends("Busy again")[0].answeredAt, "started after the send was answered");
+        assert.equal(busy.draft.emailMessageId, null, "no old id on the new draft");
+        assert.equal(busy.sent, false, "the new draft is not sent");
+        assert.equal(saves("Busy again").length, 0, "no save beside the send");
+
+        // Close while a send is under way: nothing saved beside it
+        server.draftId = "E48";
+        const closing = await write("Closing");
+        closing.send();
+        closing.close();
+        await settle(600);
+        assert.equal(saves("Closing offline").length, 0, "Close saved nothing beside the send");
+        assert.equal(sends("Closing offline").length, 1, "sent once");
+    } finally {
+        console.warn = warn;
+        server.sendDelay = 0;
+        server.sendFail = false;
+        server.draftId = null;
     }
 });
 
