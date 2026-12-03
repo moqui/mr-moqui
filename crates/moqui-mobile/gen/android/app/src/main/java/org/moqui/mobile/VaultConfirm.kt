@@ -28,7 +28,11 @@ object VaultConfirm {
      * answer in a minute. Waits for the answer, so never on the main thread.
      */
     @JvmStatic
-    fun confirm(context: Context, action: String, minutes: Int, account: String): Boolean {
+    fun confirm(context: Context, action: String, minutes: Int, account: String): Boolean =
+        confirm(context, action, minutes, account, WAIT_S)
+
+    /** [confirm], waiting `waitS` seconds for the answer (the device test's shorter wait). */
+    internal fun confirm(context: Context, action: String, minutes: Int, account: String, waitS: Long): Boolean {
         val activity = CallManager.appActivity() ?: return false
         val app = context.applicationContext
         val asked = if (account.isBlank()) app.getString(R.string.vault_asked) else app.getString(R.string.vault_asked_by, account)
@@ -68,7 +72,7 @@ object VaultConfirm {
             shown = dialog
             LocationShare.guardSend(dialog)
         }
-        if (!waiting.await(WAIT_S, TimeUnit.SECONDS)) {
+        if (!waiting.await(waitS, TimeUnit.SECONDS)) {
             main.post { shown?.dismiss() }
             return false
         }

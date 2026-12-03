@@ -1010,6 +1010,24 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   browsers, the push, the extension, a member taken out) is `./moq accept tools --spec LocationShareWalk`. Needs the
   debug APK, a `./moq build` binary (or `MOQUI_WALK_PACKAGE=debug`) and python3's websocket-client; the server's log is
   `target/location-walk/server.log`.
+- `scripts/android-vault.sh` (+ `.py`): the vault's device memory on the phone (Mobile-Desktop-Exit-Checks V5-2, V5-5,
+  V5-6 and V5-7), on the emulator when asked (not in `./moq test-all` or `accept-all`; about 15 minutes, five of them
+  V5-6's wait, which `--skip-taken-off-open` leaves out). It serves mr-boss's acceptance spec `VaultAndroidFixtures`
+  (vault.droid with a password and single-use codes) on `127.0.0.1:18091`, reached through `adb reverse`; installs the
+  debug APK with its data cleared; sets the PIN and enrolls a fingerprint in Settings (`adb emu finger touch`) before
+  the app starts; and drives the app over its WebView's DevTools socket and Android's own UI: the vault key, a
+  shared-key vault and an item made in Commons › Vault; Remember for an hour (the app's dialog's words, the
+  BiometricPrompt by the finger); Home and back locking it; Open from this device by the finger and by the PIN; Not now,
+  the 30-second pause, no answer in a minute, the prompt cancelled; the power button; a second fingerprint; the page's
+  Lock and sign-out forgetting the memory; the device taken off the list (with the app stopped, and while open from
+  memory) and revoked with the app stopped. Each step keeps a screenshot, the logcat and its note in
+  `target/android-checks/<date>-vault/`; it clears the screen lock at the end. Needs mr-boss and mr-mantle in
+  `runtime/components/addon`, a `./moq build` binary and python3's websocket-client.
+- `VaultConfirmTest` (instrumented, as above): the vault's device memory dialog (`VaultConfirm.kt`) over the app's
+  activity: its words are the app's strings with the time and the account line, Remember is not enabled at first,
+  Open is yes, Not now and no answer are no, and an action it does not know asks nothing. One test, last of the run
+  (or alone, `-e class org.moqui.mobile.VaultConfirmTest`): the runner finishes the activity after it, which ends the
+  app's process.
 - `scripts/android-screen-share.sh` (+ `.py`): the acceptance walk of the native screen share, on the emulator when
   asked (not in `./moq test-all` or `accept-all`). The `.sh` serves the fixture `CallClientFixtures` with call media
   on, installs the debug APK with its data cleared, starts a Chromium with fake media devices, and signs the app and

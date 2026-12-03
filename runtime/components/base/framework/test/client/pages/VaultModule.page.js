@@ -109,6 +109,27 @@ test("in the desktop or mobile app the client calls the app's native vault and l
     }
 });
 
+test("in the app, the app's refusal after it locked the page's session reaches the page saying the vault was locked", async () => {
+    // the Android emulator, 2026-12-03: after the power button the app locked the page's session and the page still showed
+    // the key open. The app's refusal then says so (moqui-client vault: LOCKED_BY_APP), and Commons › Vault forgets what
+    // it shows on a refusal that says the vault was locked; a refusal for a vault key the page never opened says nothing
+    // of the kind, as the page's personal key may still be open
+    window.moquiDesktop = { vault: {
+        call: async (op, args) => {
+            if (op === "configure") return {};
+            throw new Error(args.vault_id === "locked" ? "refused: the vault is locked (the vault was locked by the app)" : "refused: the vault is locked");
+        },
+        memory: async () => ({}),
+    } };
+    try {
+        const app = new window.MoquiVaultClient({});
+        await assert.rejects(app.itemOpen({ vault_id: "locked" }), /was locked/);
+        await assert.rejects(app.itemOpen({ vault_id: "never-opened" }), /^refused: the vault is locked$/);
+    } finally {
+        delete window.moquiDesktop;
+    }
+});
+
 test("in the app, a vault page the app no longer lets call (it left for another screen and came back) loads itself again, once", async () => {
     // a desktop run, 2026-12-03: back on the Vault page by the app's menu, the key's passphrase was answered with the app's
     // refusal and nothing more; the app lets a vault screen call again only as a new document

@@ -154,6 +154,8 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        // the account type's resValue (defaultConfig): AGP 9 refuses a resValue unless this is on
+        resValues = true
     }
 }
 
