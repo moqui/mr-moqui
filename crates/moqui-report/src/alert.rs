@@ -794,6 +794,12 @@ pub(crate) fn send_contact(contact: &Json, payload: &Json) -> Result<(), Error> 
     }
 }
 
+/// How long a notification group's send claim (`sendingSince`) keeps other evaluators from sending it. A claim older
+/// than this was left by an evaluator that stopped mid-send, and the group is sent again. A webhook gives up after 10
+/// seconds; a business rule's audience is told one recipient after another, each by a send with its own timeout, so
+/// the bound is the rule claim's ([`CLAIM_MS`]), well past any send that is still going.
+const SEND_CLAIM_MS: i64 = CLAIM_MS;
+
 /// Save a notification group's row now, in its own transaction, outside the rule's state write.
 fn record_notification(
     ec: &ExecutionContext,
@@ -911,15 +917,21 @@ fn notify(
                         row.set(k, v);
                     }
                 }
-                if now.saturating_sub(first) >= group_wait
+                // Another evaluator is sending this group now: its claim is younger than a send may take. A rule's
+                // claim keeps other evaluators off for CLAIM_MS, but one that outlived it may still be sending.
+                let since = millis(row.get("sendingSince"));
+                let sending_elsewhere = since != 0 && now.saturating_sub(since) < SEND_CLAIM_MS;
+                if !sending_elsewhere
+                    && now.saturating_sub(first) >= group_wait
                     && (pending || sent == 0 || now.saturating_sub(sent) >= repeat)
                 {
-                    // Recorded as sent before sending, in a transaction of its own: if the rule's state write then
-                    // fails, the retry finds this group's state already sent and does not send it again. A failed send
-                    // puts the previous record back, so it is retried.
-                    let previous = (row.get("lastSent").cloned(), row.get("lastSentHash").cloned());
-                    row.set("lastSent", stamp(now)?);
-                    row.set("lastSentHash", Value::string(&hash));
+                    // At least once: the send is claimed, sent, then recorded as sent, each record in a transaction
+                    // of its own. A process that dies between the claim and the record leaves the claim, and once it
+                    // is older than SEND_CLAIM_MS the group is due again and sent again. If the rule's state write
+                    // fails after the record, the retry finds this group's state already sent and does not send it
+                    // again. A failed send gives the claim back, so it is retried.
+                    row.set("sendingHash", Value::string(&hash));
+                    row.set("sendingSince", stamp(now)?);
                     record_notification(ec, &entity, &row)?;
                     // a business rule tells each recipient of its audience separately, each checked first
                     // (alert_delivery.rs); one who was told this state is not told again when a failed one is retried
@@ -930,12 +942,21 @@ fn notify(
                             None => send_contact(contact, &payload),
                         },
                     };
-                    if let Err(error) = sent {
-                        tracing::error!(rule=id,contact=%contact_id,%error,"alert delivery failed; will retry");
-                        row.set("lastSent", previous.0.unwrap_or(Value::Null));
-                        row.set("lastSentHash", previous.1.unwrap_or(Value::Null));
-                        if let Err(error) = record_notification(ec, &entity, &row) {
-                            tracing::error!(rule=id,contact=%contact_id,%error,"failed alert delivery could not be marked for retry; it is retried at the repeat interval");
+                    row.set("sendingHash", Value::Null);
+                    row.set("sendingSince", Value::Null);
+                    match sent {
+                        Ok(()) => {
+                            row.set("lastSent", stamp(now)?);
+                            row.set("lastSentHash", Value::string(&hash));
+                            if let Err(error) = record_notification(ec, &entity, &row) {
+                                tracing::error!(rule=id,contact=%contact_id,%error,"a sent alert could not be recorded as sent; the rule's state write records it, else it is sent again");
+                            }
+                        }
+                        Err(error) => {
+                            tracing::error!(rule=id,contact=%contact_id,%error,"alert delivery failed; will retry");
+                            if let Err(error) = record_notification(ec, &entity, &row) {
+                                tracing::error!(rule=id,contact=%contact_id,%error,"failed alert delivery could not give its claim back; it is retried once the claim is old");
+                            }
                         }
                     }
                 }

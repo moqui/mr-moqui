@@ -172,6 +172,10 @@
         <field name="definitionId" type="id-long" is-pk="true"/><field name="contactId" type="id-long" is-pk="true"/><field name="groupId" type="id-long" is-pk="true"/>
         <field name="firstPending" type="date-time"/><field name="lastSent" type="date-time"/>
         <field name="stateHash" type="id-long"/><field name="lastSentHash" type="id-long"/><field name="payloadJson" type="text-very-long"/>
+        <!-- The send under way (crates/moqui-report/src/alert.rs notify): the state being sent and when it was claimed,
+            committed before the send and cleared after it. A claim older than the send bound was left by an evaluator
+            that stopped mid-send, and the group is sent again. -->
+        <field name="sendingHash" type="id-long"/><field name="sendingSince" type="date-time"/>
         <relationship type="one" related="moqui.report.Definition"/>
     </entity>
     <entity entity-name="AlertRecipientDelivery" package="moqui.report" use="transactional" cache="never">

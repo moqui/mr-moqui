@@ -531,9 +531,12 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   Contact points, silences and mute timings are set in the rule or shared as their own definitions (Dashboards ›
   Alerts), which rules name in `contactPointRefs`, `silenceRefs` and `muteTimingRefs`. A shared silence with matchers
   also mutes every rule whose owner may read it (the owner's own, or one shared with their group) and whose series
-  labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is recorded as
-  sent just before it goes out, so a retry after a failed state write does not send the same state again (a failed
-  send is put back for retry). A rule's query and deliveries
+  labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is sent at
+  least once: the group's send is claimed (`sendingHash`, `sendingSince`) before it goes out and recorded as sent
+  after, each committed on its own, so a retry after a failed state write does not send the same state again. A
+  failed send gives its claim back for retry. A claim younger than five minutes is another evaluator sending, and
+  the group is not sent beside it; an older one was left by an evaluator that stopped mid-send, and the group is sent
+  again, so a stop at the wrong moment can send one twice but never loses one. A rule's query and deliveries
   run outside its lock, with rules evaluated on `alert-workers` threads (`<report>`, default 4). Relative ranges use
   the evaluator's effective time. State changes are written as annotations. mr-mantle ships a "Daily sales below
   floor" rule template.
