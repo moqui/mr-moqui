@@ -119,4 +119,13 @@ class ChatRulesTest {
         assertEquals("$a:Gina", ChatRules.personKey(a, null, "Gina"))
         assertEquals("$a:Gina", ChatRules.personKey(a, "null", "Gina"))
     }
+
+    @Test
+    fun aRoomsPushOlderThanTheShownMessageIsOld() {
+        assertTrue(ChatRules.olderThanShown(30, 28))
+        assertFalse("the same message (its face, shown again)", ChatRules.olderThanShown(30, 30))
+        assertFalse(ChatRules.olderThanShown(30, 31))
+        assertFalse("none shows", ChatRules.olderThanShown(null, 28))
+        assertFalse("a push with no seq", ChatRules.olderThanShown(30, 0))
+    }
 }

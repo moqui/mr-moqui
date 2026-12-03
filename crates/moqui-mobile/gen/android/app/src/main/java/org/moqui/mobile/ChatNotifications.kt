@@ -40,6 +40,8 @@ object ChatNotifications {
     /** The notification id of every room notification: the tag tells them apart. */
     private const val ROOM_ID = 1
     private const val SUMMARY_ID = 2
+    /** A room notification's extra: the event seq of the message it shows. */
+    private const val EXTRA_SEQ = "org.moqui.mobile.eventSeq"
     private val main = Handler(Looper.getMainLooper())
 
     /** Whether the app's activity is in front (MainActivity's onResume and onPause). */
@@ -201,6 +203,11 @@ object ChatNotifications {
         val room = ChatRules.plainId(payload.optString("chatRoomId", "")) ?: return
         val eventSeq = payload.optLong("eventSeq", 0L)
         if (quiet && (shownSeq[ChatRules.tag(account, room)] != eventSeq || ChatRules.tag(account, room) !in roomTags(context, account))) return
+        // a push of an earlier message than the notification shows (they came out of order) changes nothing
+        if (!quiet && ChatRules.olderThanShown(shownSeqOf(context, ChatRules.tag(account, room)), eventSeq)) {
+            Log.i(TAG, "A push of the room $room older than the message its notification shows: not shown")
+            return
+        }
         if (foreground && shownRoom == "$account/$room") {
             Log.i(TAG, "The room $room shows in the app: its push is not shown")
             return
@@ -268,6 +275,7 @@ object ChatNotifications {
             .setContentIntent(openApp(context, link))
             .setAutoCancel(true)
             .setOnlyAlertOnce(quiet)
+            .addExtras(android.os.Bundle().apply { putLong(EXTRA_SEQ, eventSeq) })
         val room0 = RoomAction(account, room, eventSeq)
         if (encrypted) {
             // the page encrypts: Reply opens the room
@@ -323,6 +331,17 @@ object ChatNotifications {
     }
 
     /** The room notifications of `account` that show, but for the one of `except` (a tag). */
+    /**
+     * The event seq of the message the room's notification `tag` shows (kept in its extras, so a process started for a
+     * later push reads it too), or null when none shows.
+     */
+    private fun shownSeqOf(context: Context, tag: String): Long? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return shownSeq[tag]
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+        val shown = manager.activeNotifications.firstOrNull { it.id == ROOM_ID && it.tag == tag } ?: return null
+        return shown.notification.extras.getLong(EXTRA_SEQ, -1L).takeIf { it >= 0 }
+    }
+
     private fun roomTags(context: Context, account: String, except: String? = null): List<String> =
         shownTags(context, ChatRules.tag(account, ""), except)
 

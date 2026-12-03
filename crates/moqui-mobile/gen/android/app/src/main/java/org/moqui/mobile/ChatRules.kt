@@ -65,6 +65,13 @@ object ChatRules {
     /** Whether a room muted until [untilMs] (0: not muted) is muted at [now]. */
     fun muted(untilMs: Long, now: Long): Boolean = untilMs > now
 
+    /**
+     * Whether a room's push of [incoming] (its event's seq) is older than the message its notification shows ([shown],
+     * null when none shows): pushes can come out of order (two of a room sent at once, or the push service's own order),
+     * and the older one would put an earlier message in place of the newer.
+     */
+    fun olderThanShown(shown: Long?, incoming: Long): Boolean = shown != null && incoming > 0 && incoming < shown
+
     /** The text of a room's notification: the snippet, or nothing when there is none (an encrypted room, previews off). */
     fun snippet(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
 

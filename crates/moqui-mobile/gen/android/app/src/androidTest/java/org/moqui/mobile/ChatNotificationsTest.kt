@@ -103,6 +103,24 @@ class ChatNotificationsTest {
         assertNull("a clear removes it", gone(TAG_A))
     }
 
+    /**
+     * Pushes out of order: a room's push of an earlier message than its notification shows leaves the newer one (on the
+     * emulator, 30 messages sent at once by UnifiedPush ended on the 28th, the 29th and 30th never shown).
+     */
+    @Test
+    fun aRoomsOlderPushLeavesTheNewerMessage() {
+        val text = { shownNow(TAG_A)?.notification?.extras?.getCharSequence("android.text")?.toString() }
+        ChatNotifications.show(context, payload().put("eventSeq", 30).put("snippet", "Thirty"))
+        shown(TAG_A)
+        assertEquals("Thirty", text())
+        ChatNotifications.show(context, payload().put("eventSeq", 28).put("snippet", "Twenty-eight"))
+        Thread.sleep(500)
+        assertEquals("the older push changed nothing", "Thirty", text())
+        ChatNotifications.show(context, payload().put("eventSeq", 31).put("snippet", "Thirty-one"))
+        waitFor { text() == "Thirty-one" }
+        assertEquals("a newer one shows", "Thirty-one", text())
+    }
+
     /** Review finding: another account's room 100 (another server's) is another notification, cleared on its own. */
     @Test
     fun aRoomOfAnotherAccountIsAnotherNotification() {
