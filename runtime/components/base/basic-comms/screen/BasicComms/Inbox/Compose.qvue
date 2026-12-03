@@ -1136,9 +1136,17 @@ module.exports = {
             if (this.mComposeHost && this.dockKey) this.mComposeHost.popOut(this.dockKey, false);
             else this.close();
         },
+        // The desktop client, an email draft on the server: read once as Drafts opens it, so the app keeps that answer and
+        // the draft opens offline (MD4 check 4); the app's mirror reads the Drafts folder only at its next run.
+        keepForOffline() {
+            const id = this.mode === 'email' ? this.draft.emailMessageId : null;
+            if (!id || !moqui.hostOutbox() || this.offlineDraft || this.noConnection) return;
+            moqui.request(this.url('composeData'), { params: { emailMessageId: id } }).catch(() => {});
+        },
         close() {
             // closing keeps the draft (it is saved first); Discard deletes it
             const finish = () => {
+                this.keepForOffline();
                 if (this.mComposeHost && this.dockKey) this.mComposeHost.close(this.dockKey);
                 else if (this.mSubmitHide && this.mSubmitHide.hide) this.mSubmitHide.hide();
                 else if (this.layout === 'page') this.$root.setUrl(this.appLink() + 'Inbox');

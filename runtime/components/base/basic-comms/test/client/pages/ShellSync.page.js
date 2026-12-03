@@ -71,7 +71,7 @@ const answers = {
     "/apps/BasicComms/Inbox/Mail/threads": () => ({ threadList: [], hasMore: false, nextCursor: null, storeList: ["email"], failedStores: [], termList: [] }),
     "/apps/BasicComms/Inbox/Compose/composeData": () => ({ compose: clone(server.compose || { identityList: [{ value: "acct1", label: "ann@example.com" }],
         fromValue: "acct1", to: [], kind: "new" }) }),
-    "/apps/BasicComms/Inbox/Compose/saveDraft": () => ({ emailMessageId: "E9", draftStamp: 77 })
+    "/apps/BasicComms/Inbox/Compose/saveDraft": () => ({ emailMessageId: server.draftId || "E9", draftStamp: 77 })
 };
 const requests = [];
 const asked = (path, method) => requests.filter((request) => request.path === path && request.method === (method || "GET"));
@@ -779,6 +779,23 @@ test("Compose: offline, an internal message waits in the outbox where the server
     assert.equal(mail.id, "mE5", "by the draft's clientRef");
     server.online = true;
     server.compose = null;
+});
+
+test("Compose: an email draft saved online is read once as it closes, so the app keeps it and Drafts reopens it offline (MD4 check 4 on the phone)", async () => {
+    server.online = true;
+    server.compose = null;
+    server.draftId = "E41";
+    const draftRead = () => asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.emailMessageId === "E41");
+    let compose = await open("/qapps/BasicComms/Inbox/Compose?subject=Kept", "compose");
+    compose = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+    compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+    compose.draft.subject = "Kept offline";
+    // the change seen (its watcher), then Close, which saves it first
+    await Vue.nextTick();
+    await compose.close();
+    await until(() => draftRead().length, "the saved draft read as Compose closes");
+    assert.deepEqual(draftRead()[0].params, { emailMessageId: "E41" });
+    server.draftId = null;
 });
 
 test("Compose keeps unsaved changes open without an identity or after storage failures, and recovery preserves the message", async () => {
