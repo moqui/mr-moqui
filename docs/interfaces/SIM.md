@@ -165,8 +165,27 @@ may send it again. A late `sent` from the phone still accepts it.
 ### The phone's notifications
 
 The phone notifies of its own texts. So the push worker leaves the bridge's phone (its `deviceLoginKey`) out of the
-message pushes of its own SIM rooms, and sends it the room's clear when its user reads the room elsewhere, which the
-phone takes to mark the thread read.
+message pushes of its own SIM rooms, and sends it the room's clear when its user reads the room elsewhere. The phone's
+SIM texts do not take that clear yet: it is an ordinary chat clear (`kind` clear, the server's room id), which the app
+reads and the SIM texts never see, so the thread's notification stays until the thread is read on the phone.
+
+### On the phone
+
+The phone APK's `sim-sms` plugin (`crates/tauri-plugin-sim-sms`) is the default SMS app's side:
+- the role: the app's warning that RCS chats on this SIM fall back to SMS and MMS, then Android's role dialog;
+- the store is Android's Telephony provider: each text received or sent is written there, and the phone's pages read
+  it (`sim_threads`, `sim_thread`); a received text is notified (not one from a number on a Blocked list), with Reply
+  and Mark read;
+- SMS through the SIM's `SmsManager`, MMS through `sendMultimediaMessage` and `downloadMultimediaMessage`, with the
+  PDUs made and read in the plugin's Rust;
+- with the sync on: the check-in (`simBridge`) at each start; each text, live or imported, queued for the server, at
+  most 5 `sim-in` operations waiting in the outbox at a time; the take of `simOutbox` (a `simSend` push, the start,
+  the front, every 15 minutes) with each delivery written as sending before it is sent, and answered by `sim-sent`.
+
+The room keys are made on the phone as the server checks them: Android's E.164 of a number with the SIM's country,
+`x:` and the sender's text kept to `[a-z0-9 ._&'+-]` (at most 50), and a group's `g:` key of its other members, the
+SIM's own numbers left out. A group's first item in each `sim-in` names its `members`. The user's own text names the
+SIM's number as its sender, or none when the SIM reports none.
 
 ## Status and limits
 
@@ -248,3 +267,14 @@ sender's none.
 icon; the room's line and its waiting texts; the phone's threads listed only from a build and a default texting app that
 has them, by their last message, but for those a synced room shows; a send to the thread's numbers on its SIM; a picture
 only as data.
+
+`cargo test -p tauri-plugin-sim-sms` (in `crates/moqui-mobile`): the MMS PDUs from fixed bytes and read back (an
+m-send-req of a text, a picture and a group with its SMIL; m-notification-ind, m-retrieve-conf related and mixed, a
+Retrieve-Status not OK, text-form part headers and Content-Disposition, UTF-8 and UTF-16, m-send-conf, m-delivery-ind,
+m-read-orig-ind, m-notifyresp-ind, m-acknowledge-ind; every truncation, a bad uintvar, too large, too deep); the room
+keys; a provider row to items, an MMS of 15 files as two; the queue's feed of at most 5 and its order and limits; the
+import's cursor across a restart and its `importDone`; a delivery sent once, `uncertain` after a restart, its row never
+posted back; the page's answers.
+
+`cargo test -p moqui-client --test android_settings`: the plugin's role components and their system permissions, the
+role asked only after the RCS warning, and the classes its Rust names kept.

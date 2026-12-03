@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sim-sms library's texts (plans/Comms-Messaging2.md §2), each named sim_sms_ so none meets one of the app's. -->
+<resources>
+    <string name="sim_sms_role_title">Make MR Moqui your texting app?</string>
+    <string name="sim_sms_rcs_warning">While MR Moqui is your texting app, RCS chats on this SIM fall back to SMS and MMS. They come back if you make Google Messages the default again.</string>
+    <string name="sim_sms_role_continue">Continue</string>
+    <string name="sim_sms_role_cancel">Cancel</string>
+    <string name="sim_sms_channel">Texts</string>
+    <string name="sim_sms_channel_description">Texts and picture messages on this phone\'s SIM</string>
+    <string name="sim_sms_work_channel">Sending texts</string>
+    <string name="sim_sms_working">Sending texts from your other devices</string>
+    <string name="sim_sms_me">You</string>
+    <string name="sim_sms_reply">Reply</string>
+    <string name="sim_sms_mark_read">Mark read</string>
+    <string name="sim_sms_picture">Picture</string>
+    <string name="sim_sms_mms_waiting">Picture message: downloading</string>
+    <string name="sim_sms_mms_failed">Picture message not downloaded</string>
+</resources>
