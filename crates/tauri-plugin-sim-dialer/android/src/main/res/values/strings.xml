@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sim-dialer library's words (plans/Comms-Messaging2.md §3), named simdialer_ so they never meet the app's or the
+     sim-sms library's in the merged resources. -->
+<resources>
+    <string name="simdialer_label">Phone</string>
+    <string name="simdialer_role_title">Make MR Moqui your phone app?</string>
+    <string name="simdialer_role_reason">MR Moqui answers and places every call on this phone, the SIM\'s too. Emergency calls always go to the carrier through Android\'s own emergency dialer.</string>
+    <string name="simdialer_continue">Continue</string>
+    <string name="simdialer_cancel">Cancel</string>
+    <string name="simdialer_channel_ring">Incoming calls</string>
+    <string name="simdialer_channel_ongoing">Calls in progress</string>
+    <string name="simdialer_withheld">Unknown number</string>
+    <string name="simdialer_incoming">Incoming call</string>
+    <string name="simdialer_calling">Calling…</string>
+    <string name="simdialer_on_a_call">On a call</string>
+    <string name="simdialer_on_hold">On hold</string>
+    <string name="simdialer_call_ended">Call ended</string>
+    <string name="simdialer_emergency_call">Emergency call</string>
+    <string name="simdialer_emergency_callback">Emergency callback</string>
+    <string name="simdialer_answer">Answer</string>
+    <string name="simdialer_decline">Decline</string>
+    <string name="simdialer_reply">Reply with a text</string>
+    <string name="simdialer_reply_later">Can\'t talk now. I\'ll call you later.</string>
+    <string name="simdialer_reply_back">I\'ll call you right back.</string>
+    <string name="simdialer_reply_whats_up">Can\'t talk now. What\'s up?</string>
+    <string name="simdialer_reply_own">Write your own…</string>
+    <string name="simdialer_send">Send</string>
+    <string name="simdialer_end">End</string>
+    <string name="simdialer_mute">Mute</string>
+    <string name="simdialer_keypad">Keypad</string>
+    <string name="simdialer_hide_keypad">Hide keypad</string>
+    <string name="simdialer_hold">Hold</string>
+    <string name="simdialer_resume">Resume</string>
+    <string name="simdialer_add_call">Add call</string>
+    <string name="simdialer_merge">Merge</string>
+    <string name="simdialer_swap">Swap</string>
+    <string name="simdialer_route_title">Audio</string>
+    <string name="simdialer_route_earpiece">Phone</string>
+    <string name="simdialer_route_speaker">Speaker</string>
+    <string name="simdialer_route_wired">Headset</string>
+    <string name="simdialer_route_bluetooth">Bluetooth</string>
+    <string name="simdialer_slot">SIM %1$d</string>
+    <string name="simdialer_call">Call</string>
+    <string name="simdialer_delete">Delete</string>
+    <string name="simdialer_recent">Recent</string>
+    <string name="simdialer_no_voicemail">This SIM has no voicemail number.</string>
+    <string name="simdialer_no_sim">No SIM can place this call.</string>
+    <string name="simdialer_not_placed">The call was not placed.</string>
+</resources>

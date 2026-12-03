@@ -1,5 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The sim-dialer library's manifest (plans/Comms-Messaging2.md §3), merged into the APK only with the feature: the call
-     permissions and the default phone app's components (SimInCallService, SimScreeningService, SimDialActivity,
-     SimCallActivity) are the dialer's (D). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<!-- The sim-dialer library's manifest (plans/Comms-Messaging2.md §3), merged into the APK only with the feature: the
+     default phone app's permissions and components are here and nowhere in the app's own manifests, so the default APK
+     asks for no call or phone permission (android_settings checks both). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Placing calls on a SIM, emergency calls with no account handle (SimCalls.place); granted with the role. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- The phone's call log for the Dialer's Recents, merged with the server's on the phone only (never sent), and its
+         missed calls marked seen; Google Play allows them only for the default phone app. -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
+    <!-- The SIMs: their calling accounts and subscriptions (SimCalls.lines), the voicemail number. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
+    <application>
+        <!-- Carrier calls on the library's own screen: Telecom binds it for the default dialer. Managed calls only (no
+             INCLUDE_SELF_MANAGED_CALLS: the app's own Moqui and provider calls stay on the shell's screen), and Telecom
+             rings (IN_CALL_SERVICE_RINGING false). Exported, as Android's reference wants of a service Telecom binds. -->
+        <service
+            android:name=".SimInCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="true" />
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_RINGING" android:value="false" />
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+        <!-- The Blocked list's screening of incoming carrier calls, bound by Telecom for the default dialer. -->
+        <service
+            android:name=".SimScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+        <!-- The role's DIAL, with and without a number: the shell's Dialer with an account signed in, else the keypad. -->
+        <activity
+            android:name=".SimDialActivity"
+            android:exported="true"
+            android:label="@string/simdialer_label">
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
+            </intent-filter>
+        </activity>
+        <!-- The carrier call screen, over the lock screen, in a task of its own. -->
+        <activity
+            android:name=".SimCallActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.simcall"
+            android:excludeFromRecents="true" />
+        <!-- The role's question: the app's dialog, then Android's. -->
+        <activity
+            android:name=".SimRoleActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true" />
+        <!-- The call notification's Decline and End: the app's own notification only. -->
+        <receiver
+            android:name=".SimCallActionReceiver"
+            android:exported="false" />
+        <!-- The screening's refresh scheduled as the process starts, and run as the app comes to the front. -->
+        <provider
+            android:name=".SimDialerStart"
+            android:authorities="${applicationId}.simdialer.start"
+            android:exported="false" />
+    </application>
+</manifest>
