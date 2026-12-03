@@ -236,6 +236,9 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const self = store("add", ec.user.userId)
         const nobody = store("add", "NO_SUCH_USER")
         const prefs = prefsNow()
+        // read receipts to people texting a business RCS number (plans/Comms-Messaging2.md §1): off until chosen
+        sys(() => call("org.moqui.comms.ChatScreenServices.store#ChatPrefs", {rcsReadReceipts: "Y"}))
+        const rcsOn = prefsNow().rcsReadReceipts
         // a radio of the user's (docs/interfaces/Chat-Mesh.md), linked as the adapter links one: Settings, Chat shows Mesh
         const meshKey = "b1c2d3e4f5a6" + "0".repeat(52)
         const mesh = sys(() => {
@@ -250,10 +253,11 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", jmpNumber).deleteAll())
         sys(() => call("org.moqui.chat.MeshServices.unlink#Address", {chatAddressId: mesh.chatAddressId}))
         const removed = store("remove", USER)
+        sys(() => call("org.moqui.comms.ChatScreenServices.store#ChatPrefs", {rcsReadReceipts: "N"}))
         const after = prefsNow()
-        return {added, again, self, nobody, prefs, page, removed, after}
+        return {added, again, self, nobody, prefs, rcsOn, page, removed, after}
     },
-    then({added, again, self, nobody, prefs, page, removed, after}) {
+    then({added, again, self, nobody, prefs, rcsOn, page, removed, after}) {
         added == "" && again == "" && removed == ""
         self.includes("Choose a person") && nobody.includes("Choose a person")
         prefs.dndAllowed.length == 1 && prefs.dndAllowed[0].userId == USER && prefs.dndAllowed[0].name == "Basic Comms basic.comms.spec"
@@ -270,6 +274,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         page.output.includes("My JID is on another server") && page.output.includes("Sign in")
         // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
         page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
+        prefs.rcsReadReceipts === false && rcsOn === true && after.rcsReadReceipts === false
+        page.output.includes("Read receipts to RCS")
         after.dndAllowed.length == 0
     }
 })

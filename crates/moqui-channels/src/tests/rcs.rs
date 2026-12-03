@@ -1702,3 +1702,127 @@ fn a_sinch_rcs_typing_indicator_is_a_composing_event() {
         json!([{"channel": "RCS", "identity": THEIRS}])
     );
 }
+
+// ---- our read receipts (plans/Comms-Messaging2.md §1) ----
+
+impl Bed {
+    /// `send#BridgeRead` of alice's read marker at `seq` in `room`: (sent, off).
+    fn read_to(&self, room: &str, seq: i64) -> (i64, bool) {
+        let _authz = self.ctx.disable_authz();
+        let out = ok(
+            "org.moqui.chat.ChatBridgeServices.send#BridgeRead",
+            &[
+                ("chatRoomId", text(room)),
+                ("eventSeq", Value::I64(seq)),
+                ("userId", text("alice")),
+            ],
+        );
+        (
+            out_text(&out, "sent").parse().unwrap_or(0),
+            out_text(&out, "off") == "true",
+        )
+    }
+
+    /// The room's last eventSeq.
+    fn last_seq(&self, room: &str) -> i64 {
+        self.one("moqui.chat.ChatRoom", &[("chatRoomId", text(room))])["lastEventSeq"]
+            .parse()
+            .unwrap()
+    }
+
+    /// Set alice's preference `key` to `value`.
+    fn alice_pref(&self, key: &str, value: &str) {
+        let _authz = self.ctx.disable_authz();
+        let found = self
+            .facade
+            .find("moqui.security.UserPreference")
+            .unwrap()
+            .eq("userId", text("alice"))
+            .eq("preferenceKey", text(key))
+            .one()
+            .unwrap();
+        match found {
+            Some(mut row) => {
+                row.set("preferenceValue", text(value));
+                row.update(&self.facade).unwrap();
+            }
+            None => row(
+                &self.facade,
+                "moqui.security.UserPreference",
+                &[
+                    ("userId", text("alice")),
+                    ("preferenceKey", text(key)),
+                    ("preferenceValue", text(value)),
+                ],
+            ),
+        }
+    }
+}
+
+#[test]
+fn our_read_receipt_goes_to_sinch_rcs_only_when_the_user_chose_it_once_a_message_and_never_after_a_stop() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.sinch_event(&sinch_rcs_in("01READ1", json!({"text_message": {"text": "Hi"}})));
+    let room = bed.room(THEIRS).unwrap();
+    let first = bed.last_seq(&room);
+    // off until the user chooses it (Settings › Chat)
+    assert_eq!(bed.read_to(&room, first), (0, true));
+    assert!(bed.sent_to(EVENTS_PATH).is_empty());
+    bed.alice_pref("CHAT_RCS_READ_RECEIPTS", "Y");
+    assert_eq!(bed.read_to(&room, first), (1, false));
+    let event = bed.sent_to(EVENTS_PATH).pop().expect("a read receipt sent");
+    assert!(event
+        .headers
+        .iter()
+        .any(|(name, value)| name == "authorization" && value.starts_with("Bearer ")));
+    let body: Json = serde_json::from_str(&event.body).unwrap();
+    assert_eq!(body["event"], json!({"read_message_event": {}}));
+    assert_eq!(
+        body["recipient"]["identified_by"]["channel_identities"],
+        json!([{"channel": "RCS", "identity": THEIRS}])
+    );
+    // once for a message: read again, or read on past our own reply, sends none
+    assert_eq!(bed.read_to(&room, first).0, 0);
+    bed.send(&room, "Hello", &[]);
+    bed.round(0);
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)).0, 0);
+    assert_eq!(bed.sent_to(EVENTS_PATH).len(), 1);
+    // the user's read receipts off: none to anyone
+    bed.sinch_event(&sinch_rcs_in(
+        "01READ2",
+        json!({"text_message": {"text": "Still there?"}}),
+    ));
+    bed.alice_pref("CHAT_READ_RECEIPTS", "N");
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (0, true));
+    bed.alice_pref("CHAT_READ_RECEIPTS", "Y");
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (1, false));
+    assert_eq!(bed.sent_to(EVENTS_PATH).len(), 2);
+    // the bridge's readReceipts false, then a STOP: the adapter is asked and sends nothing
+    bed.sinch_event(&sinch_rcs_in("01READ3", json!({"text_message": {"text": "Hm"}})));
+    bed.set_config(|config| config["readReceipts"] = json!(false));
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (1, false));
+    bed.set_config(|config| config["readReceipts"] = json!(true));
+    bed.sinch_event(&sinch_rcs_in("01READ4", json!({"text_message": {"text": "STOP"}})));
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (1, false));
+    assert_eq!(bed.sent_to(EVENTS_PATH).len(), 2);
+}
+
+#[test]
+fn twilio_rcs_takes_no_read_receipt_from_a_business() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.twilio_room();
+    bed.alice_pref("CHAT_RCS_READ_RECEIPTS", "Y");
+    let before = bed.fake.sends().len();
+    assert_eq!(
+        bed.read_to(&room, bed.last_seq(&room)),
+        (1, false),
+        "the adapter is asked"
+    );
+    assert_eq!(
+        bed.fake.sends().len(),
+        before,
+        "and sends nothing: Twilio documents none"
+    );
+}

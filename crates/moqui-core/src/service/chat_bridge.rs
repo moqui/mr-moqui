@@ -467,6 +467,17 @@ pub trait ChatBridgeAdapter: Send + Sync {
         let _ = (bridge, external_room_id);
         Ok(())
     }
+    /// Tell the other side of `external_room_id` that a user of ours read their message `remote_event_id` (the network's
+    /// id of the latest message from them the user's read marker passed: `send#BridgeRead`, a network whose business
+    /// sender may send read receipts: Sinch's RCS). Nothing is kept or retried. The default sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the receipt was not sent; the caller logs it and goes on.
+    fn read(&self, bridge: &BridgeInfo, external_room_id: &str, remote_event_id: &str) -> Result<(), String> {
+        let _ = (bridge, external_room_id, remote_event_id);
+        Ok(())
+    }
     /// Delete a content the adapter made at the network for a send (`ChatBridgeDelivery.providerContentId`: a Twilio
     /// Content resource of a rich message), once its message is done or by the daily sweep (`clean#ProviderContent`).
     /// One the network no longer has is deleted. The default has none to delete.
@@ -2071,7 +2082,7 @@ pub use edge::{
 
 #[path = "chat_bridge_provider.rs"]
 mod provider;
-pub use provider::{CONTENT_SWEEP_AGE_MILLIS, TYPING_EVERY_MILLIS};
+pub use provider::{CONTENT_SWEEP_AGE_MILLIS, RCS_READ_PREFERENCE, TYPING_EVERY_MILLIS};
 
 #[path = "chat_bridge_relay.rs"]
 mod relay;

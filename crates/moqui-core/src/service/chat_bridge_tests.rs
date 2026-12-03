@@ -75,6 +75,8 @@ struct Network {
     script: VecDeque<Inject>,
     /// The rooms (external ids) a typing indicator was asked for.
     typed: Vec<String>,
+    /// The read receipts asked for: (external room, the network's message id).
+    reads: Vec<(String, String)>,
 }
 
 /// An in-memory network: it dedupes by idempotency key when `idempotent`.
@@ -135,6 +137,10 @@ impl TestAdapter {
 
     fn typed(&self) -> Vec<String> {
         self.network.lock().unwrap().typed.clone()
+    }
+
+    fn reads(&self) -> Vec<(String, String)> {
+        self.network.lock().unwrap().reads.clone()
     }
 }
 
@@ -209,6 +215,15 @@ impl ChatBridgeAdapter for TestAdapter {
         DeliveryOutcome::Accepted {
             remote_event_id: remote_id,
         }
+    }
+
+    fn read(&self, _bridge: &BridgeInfo, external_room_id: &str, remote_event_id: &str) -> Result<(), String> {
+        self.network
+            .lock()
+            .unwrap()
+            .reads
+            .push((external_room_id.to_string(), remote_event_id.to_string()));
+        Ok(())
     }
 
     /// The network that edits (the bed's `a`) has a typing indicator that fails; the other's works.
@@ -1445,6 +1460,65 @@ fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing
     assert_eq!(bed.b.typed().len(), 1);
     typing(start + super::TYPING_EVERY_MILLIS + 1);
     assert_eq!(bed.b.typed().len(), 2, "past the window it goes again");
+}
+
+/// Our read receipts (plans/Comms-Messaging2.md §1): only for a reader who chose them, of each bridge's latest message
+/// the marker passed, once for each message.
+#[test]
+fn a_read_receipt_goes_for_each_bridges_latest_message_once_and_only_when_the_reader_chose_it() {
+    let bed = bed("reads", false);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let message = |bridge: &str, token: &str, room: &str, id: &str| {
+        let out = bed.ingest(
+            bridge,
+            token,
+            id,
+            json!([{"itemId": id, "type": "message", "externalRoomId": room, "externalEventId": id,
+                "externalUserId": "+15559990", "text": "from outside"}]),
+        );
+        assert_eq!(outcomes(&out)[0].1, "accepted");
+    };
+    message("BA", "token-a", "+1555000A", "a-1");
+    message("BA", "token-a", "+1555000A", "a-2");
+    message("BB", "token-b", "+1555000B", "b-1");
+    let mine = bed.send("<p>ours</p>");
+    let read = |seq: i64| {
+        let _authz = bed.ctx.disable_authz();
+        ok(
+            &format!("{BRIDGES}.send#BridgeRead"),
+            &[
+                ("chatRoomId", text(&bed.room)),
+                ("eventSeq", Value::I64(seq)),
+                ("userId", text("alice")),
+            ],
+        )
+    };
+    let off = read(mine);
+    assert_eq!(
+        (out_number(&off, "sent"), out_text(&off, "off")),
+        (0, "true".to_string())
+    );
+    row(
+        &bed.facade,
+        "moqui.security.UserPreference",
+        &[
+            ("userId", text("alice")),
+            ("preferenceKey", text(super::RCS_READ_PREFERENCE)),
+            ("preferenceValue", text("Y")),
+        ],
+    );
+    assert_eq!(out_number(&read(mine), "sent"), 2);
+    assert_eq!(bed.a.reads(), vec![("+1555000A".to_string(), "a-2".to_string())]);
+    assert_eq!(bed.b.reads(), vec![("+1555000B".to_string(), "b-1".to_string())]);
+    assert_eq!(out_number(&read(mine), "sent"), 0, "once for a message");
+    message("BA", "token-a", "+1555000A", "a-3");
+    assert_eq!(
+        out_number(&read(mine + 1), "sent"),
+        1,
+        "only the bridge with a new message"
+    );
+    assert_eq!(bed.a.reads().last().unwrap().1, "a-3");
 }
 
 /// The spam filter's number lookup (plans/archive/Comms-Messaging.md §18.3 phase 11): a bridge whose adapter has none, and a

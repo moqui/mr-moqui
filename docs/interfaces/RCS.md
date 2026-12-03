@@ -26,7 +26,8 @@ RCS labels ([Rich messages](#rich-messages) and below).
     send) on `ChatBridgeDelivery` in `VoiceEntities.xml`;
   - a rich message's `content.rich` and an answer's `content.postback` on the message (`ChatEvent.contentJson`).
 - **Services:**
-  - `ChatBridgeServices.note#DeliveryPath`, `note#DeliveryContent`, `send#BridgeTyping`, `clean#ProviderContent`;
+  - `ChatBridgeServices.note#DeliveryPath`, `note#DeliveryContent`, `send#BridgeTyping`, `send#BridgeRead`,
+    `clean#ProviderContent`;
   - `ChatRichServices.send#Rich`, `reply#Suggestion`, `note#SuggestionReply` (`ChatRich.js`);
   - the SMS services, unchanged: `check#SmsSend`, `ensure#PairRoom`, `receive#Sms`.
 
@@ -104,8 +105,17 @@ RCS labels ([Rich messages](#rich-messages) and below).
   the bridge's `rcsSenderId`) or Sinch's `composing_event`, at most once in 15 seconds for a room (started only for a
   room with an RCS bridge), only to a person a message of ours reached, never to a person
   who sent STOP. `typingIndicators` false turns it off for the bridge. Neither provider documents the person's typing
-  coming in, so none is shown. Our own read receipts going back to the person (Sinch's `read_message_event`) are left
-  out: they need a setting of their own, later.
+  coming in, so none is shown.
+- **Our read receipts.** A user who chose to in Settings, Chat ("Read receipts to RCS", `CHAT_RCS_READ_RECEIPTS`, off
+  by default, and never while their read receipts are off) tells the person their message was read when the user's
+  read marker passes it (`mark#Read` starts `send#BridgeRead` asynchronously). It names the latest message from the
+  person the marker passed, once for each message on a node; never to a person who sent STOP; `readReceipts` false
+  turns it off for the bridge. Every user of the number is in the room, so one user's read tells the person.
+  - **Sinch:** `events:send` with a `read_message_event` to their `RCS` identity. The API reference says the event is
+    supported on WhatsApp and RCS; its WhatsApp guide says it marks the person's latest message read, so no message is
+    named.
+  - **Twilio:** none. Twilio documents no read receipt a business sends on RCS: its typing indicator marks a message
+    read on WhatsApp only (read 2026-12-02), so the adapter sends nothing.
 - **What comes in.**
   - Words and files, as for a text.
   - A shared place: its label and address, and an OpenStreetMap link built from its coordinates. The coordinates are
@@ -122,6 +132,7 @@ RCS labels ([Rich messages](#rich-messages) and below).
 | Delivery receipts | yes, `read` past delivered |
 | Rich messages: cards, carousels, suggestion buttons | yes ([Rich messages](#rich-messages)); every other bridge gets their text |
 | Typing indicator | out only, from a user of ours to the person |
+| Our read receipts | out, on Sinch only, when the user chose them |
 | The path a message went | yes (`deliveryPath`) |
 | Edit, delete, reaction | no (`bridgeUnsupported`) |
 | Group chats | no: a group room on an RCS bridge refuses to send (`groupTextsNotSupported`) |
@@ -238,6 +249,7 @@ Twilio's RCS is generally available since 2025-08-26 ([send RCS](https://www.twi
    | `smsFallback` | true (the default) or false (RCS only) |
    | `rcsSenderId` | The agent's id (the `rcs:` address of its inbound `To`), for the typing indicator; none sends none |
    | `typingIndicators` | true (the default) or false (no typing indicator) |
+   | `readReceipts` | true (the default) or false; Twilio takes none on RCS, so it changes nothing yet |
    | `contentLanguage` | The language of the Content made for a rich message (`en`) |
    | `contentBaseUrl`, `messagingBaseUrl` | `https://content.twilio.com` and `https://messaging.twilio.com` (a test's fake) |
 
@@ -288,6 +300,7 @@ Sinch's RCS is a channel of the Conversation API
    | `mmsSender` | The MMS channel's sender; a file whose fallback would be MMS from another number is refused (`mmsNotSetUp`) |
    | `smsFallback` | true (the default) or false (RCS only) |
    | `typingIndicators` | true (the default) or false (no typing indicator) |
+   | `readReceipts` | true (the default) or false (no read receipts from users who chose them) |
 
 **Out.** `messages:send` to the person's `RCS` identity and their `SMS` identity (`MMS` for a file), with
 `channel_priority_order` `["RCS","SMS"]` (or `["RCS","MMS"]`) and `SMS_SENDER` (or `MMS_SENDER`) set to the room's
@@ -351,6 +364,23 @@ These are not in the providers' documentation, or it is unclear there. Check eac
   to a person a message of ours already reached, never after a STOP.
 - **Both, typing and read in.** Neither documents the person's typing coming to the webhook; read receipts come as
   documented (`read`, `READ`), untested.
+- **Sinch, our read receipt** (checked 2026-12-02). The Conversation API reference's `read_message_event` says it is
+  supported on WhatsApp and RCS
+  ([reference](https://developers.sinch.com/docs/conversation/api-reference/conversation/events)), while the release
+  note of 2026-06-23 and the guide name only WhatsApp
+  ([release notes](https://developers.sinch.com/docs/conversation/release-notes),
+  [WhatsApp](https://developers.sinch.com/docs/conversation/channel-support/whatsapp/message-support)), and the RCS
+  page lists no read event a business sends
+  ([RCS](https://developers.sinch.com/docs/conversation/channel-support/rcs/message-support)). The guide's example nests
+  the event as `event.app_event.read_message_event`, the reference (and the adapter, as for `composing_event`) as
+  `event.read_message_event`. Check both on RCS in the live test.
+- **Twilio, our read receipt** (checked 2026-12-02). Twilio's RCS pages document only the typing indicator
+  (`/v3/Indicators/Typing.json`, [send RCS](https://www.twilio.com/docs/rcs/send-an-rcs-message)), and its changelog
+  says the indicator marks a message read on WhatsApp only
+  ([changelog](https://www.twilio.com/en-us/changelog/v3-typing-indicator-api)). If Twilio adds one, it goes in
+  `rcs-twilio`'s `send_read`.
+- **Both, several numbers.** That a send's fallback goes from the room's number, whichever number of the bridge it is
+  (Twilio's `FallbackFrom`, Sinch's `SMS_SENDER`), and that a reply to it comes to that number.
 
 ## Tests
 
@@ -375,9 +405,13 @@ second:
   content step; Sinch's choice, card and carousel messages with the SMS and MMS overrides; an SMS bridge sending the
   text and the picture;
 - `read` and `READ`, never back;
-- the typing indicator of each, throttled, off, without the agent's id, and never after a STOP.
+- the typing indicator of each, throttled, off, without the agent's id, and never after a STOP;
+- our read receipts: Sinch's `read_message_event` only for a user who chose them and has read receipts on, once a
+  message, none when the bridge's `readReceipts` is false or after a STOP; none on Twilio.
 
-`crates/moqui-core/src/service/chat_bridge_tests.rs` checks that a rich message reaches the adapter with its text, and
-the typing indicator's throttle past a failing bridge. `basic-comms/test/BasicCommsRich.spec.js` checks the limits, the
-text form, the refusals and the answers to buttons. `webroot/test/client/WebrootChat.spec.js` checks the caption's
+`crates/moqui-core/src/service/chat_bridge_tests.rs` checks that a rich message reaches the adapter with its text, the
+typing indicator's throttle past a failing bridge, and `send#BridgeRead`: the reader's preference, each bridge's
+latest message, once a message. `basic-comms/test/BasicCommsRich.spec.js` checks the limits, the
+text form, the refusals and the answers to buttons; `basic-comms/test/BasicComms.spec.js` the read receipts
+preference and its Settings, Chat field. `webroot/test/client/WebrootChat.spec.js` checks the caption's
 "as SMS", Info's "Sent as" and "Encryption" lines, the RCS label and the composer's text form.

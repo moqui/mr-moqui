@@ -1059,6 +1059,25 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="send" noun="BridgeRead" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_read"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (ChatServices.mark#Read, asynchronously; plans/Comms-Messaging2.md §1): user userId read room
+            chatRoomId up to eventSeq; each outbound bridge of the room whose network takes a business's read receipts (Sinch's
+            RCS: ChatBridgeAdapter::read) is told that the latest message from the other side at or before eventSeq was read.
+            Only when the user chose to (the preference CHAT_RCS_READ_RECEIPTS Y, and CHAT_READ_RECEIPTS not N); once for each
+            message on this node; nothing is kept or retried, and a bridge whose receipt fails is logged. Out: sent (the
+            bridges asked), off (the user sends none).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Long" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="sent" type="Long"/>
+            <parameter name="off" type="Boolean"/>
+        </out-parameters>
+    </service>
+
     <service verb="clean" noun="ProviderContent" type="rust" location="moqui_core::service::chat_bridge::provider::clean_provider_content"
             allow-remote="false" transaction="ignore">
         <description>Internal (the delivery worker, once a day): delete the contents adapters made at their networks for sends

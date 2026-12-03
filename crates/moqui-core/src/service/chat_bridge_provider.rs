@@ -19,6 +19,11 @@
 //!   [`TYPING_EVERY_MILLIS`] for a room on this node, checked before anything is read; nothing is kept or retried, and a
 //!   bridge whose indicator fails is logged and the next goes on. `ChatServices.signal#Typing` starts it
 //!   asynchronously, so the user's signal never waits on a network.
+//! - `send#BridgeRead`: a user of ours read a room up to a message (`ChatServices.mark#Read`, asynchronously); each
+//!   outbound bridge of the room whose business sender may send read receipts tells the other side that their latest
+//!   message the marker passed was read ([`super::ChatBridgeAdapter::read`]: Sinch's RCS). Only for a user who chose to
+//!   ([`RCS_READ_PREFERENCE`] Y, and their read receipts not off), once for each message of theirs on this node; nothing
+//!   is kept or retried, and a bridge whose receipt fails is logged and the next goes on (plans/Comms-Messaging2.md §1).
 //! - `clean#ProviderContent` and [`sweep_contents`], once a day from the delivery worker: the contents an adapter made
 //!   at its network for a send (a Twilio Content resource of a rich message, `ChatBridgeDelivery.providerContentId`)
 //!   still named on a delivery whose last attempt was more than [`CONTENT_SWEEP_AGE_MILLIS`] ago (its message's final
@@ -39,7 +44,7 @@ use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 
 use super::{
-    adapter_of, bridge_info, current_factory, force_new, now_millis, param, stamp, text_of, BridgeInfo,
+    adapter_of, bridge_info, current_factory, force_new, int_of, now_millis, param, stamp, text_of, BridgeInfo,
     ChatBridgeAdapter, BRIDGE, DELIVERY, MAPPING,
 };
 use crate::context::ExecutionContextFactory;
@@ -47,6 +52,13 @@ use crate::entity::EntityFacade;
 
 /// A room's typing indicator goes to its bridges at most this often (a network shows one for about 20 seconds).
 pub const TYPING_EVERY_MILLIS: i64 = 15_000;
+/// The user preference that sends our read receipts to a network's people (`Y`; off by default): Settings › Chat.
+pub const RCS_READ_PREFERENCE: &str = "CHAT_RCS_READ_RECEIPTS";
+/// The user preference of read receipts in chat: `N` sends none to anyone, a network's people too.
+const READ_RECEIPTS_PREFERENCE: &str = "CHAT_READ_RECEIPTS";
+/// The rooms whose last read receipt this node remembers at most; past it the memory starts again (a receipt sent twice
+/// is harmless: the network marks the same message read).
+const READS_KEPT: usize = 10_000;
 /// A provider's content left on a delivery older than this is deleted by the sweep.
 pub const CONTENT_SWEEP_AGE_MILLIS: i64 = 2 * 86_400_000;
 /// The deliveries one sweep reads at most; the rest wait for the next.
@@ -58,6 +70,7 @@ pub(super) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
 ) -> Result<(), String> {
     rust_service!(map, send_bridge_typing)?;
+    rust_service!(map, send_bridge_read)?;
     rust_service!(map, clean_provider_content)?;
     Ok(())
 }
@@ -141,6 +154,136 @@ fn send_bridge_typing(
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!("chat bridge {bridge_id}: the typing indicator was not sent: {error}"),
             Err(_) => tracing::error!("chat bridge {bridge_id}: the adapter failed on a typing indicator"),
+        }
+    }
+    answer(count, false)
+}
+
+/// The latest message each room's bridge was told was read, on this node: (room, bridge) to its eventSeq.
+#[derive(Default)]
+struct Reads {
+    sent: Mutex<HashMap<(String, String), i64>>,
+}
+
+/// The value of `user_id`'s preference `key`, trimmed; none when unset.
+fn preference(facade: &EntityFacade, user_id: &str, key: &str) -> Result<Option<String>, LibError> {
+    Ok(facade
+        .find("moqui.security.UserPreference")?
+        .eq("userId", Value::string(user_id))
+        .eq("preferenceKey", Value::string(key))
+        .disable_authz()
+        .one()?
+        .and_then(|row| text_of(&row, "preferenceValue"))
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty()))
+}
+
+/// `send#BridgeRead` (chatRoomId, eventSeq: the user's read marker, userId: the reader): our read receipt of the room's
+/// latest message from the network at or before the marker, to each outbound bridge of the room, when the reader chose
+/// to send them ([`RCS_READ_PREFERENCE`] Y and [`READ_RECEIPTS_PREFERENCE`] not N). Once for each message on this node.
+/// Out: `sent` (the bridges whose adapter was asked), `off` (true when the reader sends none).
+fn send_bridge_read(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let factory = current_factory().ok_or_else(|| LibError::new("no execution context"))?;
+    let room_id = param(parameters, "chatRoomId").unwrap_or_default();
+    let user_id = param(parameters, "userId").unwrap_or_default();
+    let marker = param(parameters, "eventSeq").and_then(|text| text.parse::<i64>().ok());
+    let answer = |sent: i64, off: bool| {
+        Ok(BTreeMap::from([
+            ("sent".to_string(), Value::I64(sent)),
+            ("off".to_string(), Value::Bool(off)),
+        ]))
+    };
+    let (Some(marker), false, false) = (marker, room_id.is_empty(), user_id.is_empty()) else {
+        return answer(0, false);
+    };
+    if preference(facade, &user_id, RCS_READ_PREFERENCE)?.as_deref() != Some("Y")
+        || preference(facade, &user_id, READ_RECEIPTS_PREFERENCE)?.as_deref() == Some("N")
+    {
+        return answer(0, true);
+    }
+    let mappings = facade
+        .find(MAPPING)?
+        .eq("chatRoomId", Value::string(&room_id))
+        .condition(Condition::is_null("thruDate"))
+        .disable_authz()
+        .list()?;
+    let reads = factory.extension(|_| Reads::default());
+    let mut count = 0;
+    for mapping in mappings.values() {
+        if text_of(mapping, "directionEnumId").as_deref() == Some("CrbIn") {
+            continue;
+        }
+        let (Some(bridge_id), Some(external)) = (text_of(mapping, "chatBridgeId"), text_of(mapping, "externalRoomId"))
+        else {
+            continue;
+        };
+        // the latest message from the other side the marker passed
+        let latest = match facade
+            .find("moqui.chat.ChatEventExternal")?
+            .eq("chatRoomId", Value::string(&room_id))
+            .eq("chatBridgeId", Value::string(&bridge_id))
+            .eq("externalRoomId", Value::string(&external))
+            .eq("originEnumId", Value::string("CeoInbound"))
+            .condition(Condition::less_equal("eventSeq", Value::I64(marker)))
+            .order_by("eventSeq", true)
+            .limit(1)
+            .disable_authz()
+            .list()
+        {
+            Ok(rows) => rows.values().first().cloned(),
+            Err(error) => {
+                tracing::warn!(
+                    "chat bridge {bridge_id}: the messages of room {room_id} were not read for a read receipt: {error}"
+                );
+                continue;
+            }
+        };
+        let Some((seq, remote)) = latest.and_then(|row| {
+            let seq = int_of(&row, "eventSeq")?;
+            Some((seq, text_of(&row, "externalEventId")?))
+        }) else {
+            continue;
+        };
+        {
+            let mut sent = lock(&reads.sent);
+            let key = (room_id.clone(), bridge_id.clone());
+            if sent.get(&key).is_some_and(|done| *done >= seq) {
+                continue;
+            }
+            if sent.len() >= READS_KEPT {
+                sent.clear();
+            }
+            sent.insert(key, seq);
+        }
+        let row = match facade
+            .find(BRIDGE)?
+            .eq("chatBridgeId", Value::string(&bridge_id))
+            .disable_authz()
+            .one()
+        {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!("chat bridge {bridge_id} was not read for a read receipt: {error}");
+                continue;
+            }
+        };
+        if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+            continue;
+        }
+        let info = bridge_info(&row);
+        let Some(adapter) = adapter_of(&factory, facade, &info) else {
+            continue;
+        };
+        count += 1;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| adapter.read(&info, &external, &remote)));
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!("chat bridge {bridge_id}: the read receipt was not sent: {error}"),
+            Err(_) => tracing::error!("chat bridge {bridge_id}: the adapter failed on a read receipt"),
         }
     }
     answer(count, false)

@@ -48,6 +48,8 @@
 //! - **Typing.** `POST {messagingBaseUrl}/v3/Indicators/Typing.json` ([`typing_request`]): `channel` RCS, `from`
 //!   `rcs:` and `rcsSenderId`, `to` `rcs:` and the person's number, `event` START. Twilio shows it up to 20 seconds or
 //!   until a message arrives. None comes in: Twilio documents no typing of the person.
+//! - **Our read receipts.** None: Twilio documents no read receipt a business sends on RCS (its typing indicator marks a
+//!   message read on WhatsApp only; read 2026-12-02), so [`SmsProvider::send_read`] sends nothing.
 
 use moqui_core::service::chat_bridge::{BridgeInfo, DeliveryOutcome, WebhookResponse};
 use moqui_lib::http::{Method, RestClient};

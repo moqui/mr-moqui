@@ -568,6 +568,27 @@ impl SmsProvider for Sinch {
         crate::sms::plain(self, client, &request, false)
     }
 
+    fn send_read(
+        &self,
+        client: &RestClient,
+        config: &Config,
+        _settings: &Settings,
+        theirs: &str,
+        _remote_event_id: &str,
+    ) -> Result<(), String> {
+        if !self.is_rcs() {
+            return Ok(());
+        }
+        let token = self
+            .token(client, config, jiff::Timestamp::now().as_millisecond())
+            .map_err(|_| "no Sinch access token".to_string())?;
+        let mut request = rcs::read_request(config, theirs);
+        request
+            .headers
+            .push(("authorization".to_string(), format!("Bearer {token}")));
+        crate::sms::plain(self, client, &request, false)
+    }
+
     fn signature_header(&self) -> &'static str {
         SIGNATURE
     }
@@ -801,6 +822,7 @@ fn received(event: &Json, message: &Json, ours: Option<&str>, rcs: bool) -> Resu
         account: str_at(event, "/project_id")
             .zip(str_at(event, "/app_id"))
             .map(|(project, app)| format!("{project}/{app}")),
+        to_agent: on_rcs,
         ..Inbound::default()
     }))
 }
@@ -822,7 +844,6 @@ fn receipt(event: &Json, report: &Json, rcs: bool) -> Result<SmsEvent, WebhookRe
             return Ok(SmsEvent::Path {
                 remote_event_id: id.to_string(),
                 path: Path::Fallback,
-        to_agent: on_rcs,
             })
         }
         // QUEUED_ON_CHANNEL (taken by the SMS channel: the text was accepted already), SWITCHING_CHANNEL (a fallback)

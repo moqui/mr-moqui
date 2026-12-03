@@ -38,6 +38,8 @@
 //!   picture is at most 100 MB (Sinch's RCS limit). `READ` is the message read on the phone.
 //! - **Typing.** `events:send` with a `composing_event` to the person's `RCS` identity ([`typing_request`]). None comes
 //!   in: Sinch's RCS channel documents no typing of the person.
+//! - **Our read receipts.** `events:send` with a `read_message_event` ([`read_request`]): the API reference says it is
+//!   supported on WhatsApp and RCS, and marks the person's latest message read (read 2026-12-02).
 
 use moqui_lib::http::Method;
 use serde_json::{json, Value as Json};
@@ -186,6 +188,17 @@ pub fn fallback_override(out: &Outgoing<'_>, rich: &Rich) -> Option<Json> {
 
 /// The typing indicator to `theirs` (`events:send`, a `composing_event` on the RCS channel), without its token.
 pub fn typing_request(config: &Config, theirs: &str) -> ApiRequest {
+    event_request(config, theirs, json!({"composing_event": {}}))
+}
+
+/// Our read receipt to `theirs` (`events:send`, a `read_message_event` on the RCS channel), without its token. Sinch
+/// marks the person's latest message read (its WhatsApp page: a `message_id` is not used), so none is named.
+pub fn read_request(config: &Config, theirs: &str) -> ApiRequest {
+    event_request(config, theirs, json!({"read_message_event": {}}))
+}
+
+/// An app event to `theirs` on the RCS channel (`events:send`), without its token.
+fn event_request(config: &Config, theirs: &str, event: Json) -> ApiRequest {
     ApiRequest {
         method: Method::Post,
         url: format!("{}/v1/projects/{}/events:send", config.api_base, config.project_id),
@@ -193,7 +206,7 @@ pub fn typing_request(config: &Config, theirs: &str) -> ApiRequest {
         body: ApiBody::Json(json!({
             "app_id": config.app_id,
             "recipient": {"identified_by": {"channel_identities": [{"channel": "RCS", "identity": theirs}]}},
-            "event": {"composing_event": {}},
+            "event": event,
             "channel_priority_order": ["RCS"],
         })),
     }

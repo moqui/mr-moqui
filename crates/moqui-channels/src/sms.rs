@@ -613,6 +613,24 @@ pub trait SmsProvider: Send + Sync + Sized + 'static {
         let _ = (client, config, settings, ours, theirs);
         Ok(())
     }
+    /// Tell `theirs` that a user of ours read their message `remote_event_id` (an RCS provider's read receipt from the
+    /// business: Sinch's `read_message_event`), through `client`; nothing when the provider has none (Twilio documents
+    /// none for RCS). Nothing by default.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it was not sent.
+    fn send_read(
+        &self,
+        client: &RestClient,
+        config: &Self::Config,
+        settings: &Settings,
+        theirs: &str,
+        remote_event_id: &str,
+    ) -> Result<(), String> {
+        let _ = (client, config, settings, theirs, remote_event_id);
+        Ok(())
+    }
     /// The contents this provider made for sends before `before_millis` (ours by their name: Twilio's `moqui-...`
     /// Contents), for the sweep of those no delivery keeps. None by default.
     ///
@@ -1063,6 +1081,32 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
         let config = self.provider.config(&bridge.config);
         self.provider
             .send_typing(self.client(settings.allow_internal), &config, &settings, &ours, &theirs)
+    }
+
+    fn read(&self, bridge: &BridgeInfo, external_room_id: &str, remote_event_id: &str) -> Result<(), String> {
+        if self.provider.channel() != Channel::Rcs || !read_on(&bridge.config) {
+            return Ok(());
+        }
+        // a pair only (RBM has no groups), and never a room's text member
+        if member_of(external_room_id).is_some() {
+            return Ok(());
+        }
+        let Some((ours, theirs)) = pair_of(external_room_id) else {
+            return Ok(());
+        };
+        // a STOP ends every contact, a read receipt too
+        if opted_out(&bridge.chat_bridge_id, &ours, &theirs)? {
+            return Ok(());
+        }
+        let settings = self.settings(bridge);
+        let config = self.provider.config(&bridge.config);
+        self.provider.send_read(
+            self.client(settings.allow_internal),
+            &config,
+            &settings,
+            &theirs,
+            remote_event_id,
+        )
     }
 
     fn delete_content(&self, bridge: &BridgeInfo, content_id: &str) -> Result<(), String> {
@@ -1605,6 +1649,14 @@ fn clear_content(bridge: &BridgeInfo, remote_event_id: &str, content: &str) -> R
 pub fn typing_on(config: &Json) -> bool {
     !config
         .get("typingIndicators")
+        .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
+}
+
+/// An RCS bridge's `readReceipts`: true unless it is false (or the text `false`); a user still sends none until they
+/// choose to (Settings › Chat).
+pub fn read_on(config: &Json) -> bool {
+    !config
+        .get("readReceipts")
         .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
 }
 

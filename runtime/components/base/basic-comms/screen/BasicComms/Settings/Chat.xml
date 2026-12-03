@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     rooms the user makes or joins start with (CHAT_NOTIFY_DEFAULT, which the framework's ChatServices read: all, mentions or
     nothing; Apply to my rooms sets it on every room but the direct ones), whether a mention's notification shows the message
     (CHAT_NOTIFY_PREVIEW), sounds, whether Enter sends, read receipts (CHAT_READ_RECEIPTS: off, the framework neither pushes
-    nor shows the user's read marker), typing, and the link previews of the user's messages (CHAT_LINK_PREVIEWS: off, the
+    nor shows the user's read marker) and those to people texting through business RCS (CHAT_RCS_READ_RECEIPTS, off by
+    default: ChatBridgeServices.send#BridgeRead), typing, and the link previews of the user's messages (CHAT_LINK_PREVIEWS: off, the
     framework fetches none); when the user shows as away
     (CHAT_AUTO_AWAY_MINUTES, which the framework's presence reads); the do not disturb hours (apply#DndHours puts an online user
     on do not disturb in them) and the people whose calls still ring then (CHAT_DND_ALLOWED, store#DndAllowed, read by the
@@ -46,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21) -->
     <transition-include name="savePrivacy" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
     <transition name="savePreferences">
-        <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, typing:typing,
+        <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, rcsReadReceipts:rcsReadReceipts, typing:typing,
                 linkPreviews:linkPreviews, notifyPreview:notifyPreview, notifyDefault:(notifyDefault ?? ''), autoAwayMinutes:autoAwayMinutes,
                 xmppRemote:xmppRemote, saveFlags:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Chat preferences saved</message></if></actions>
@@ -220,6 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
             const prefs = prefsOut.prefs
             const yn = (flag) => (flag ? 'Y' : 'N')
             chatPrefs = {notifyDefault: prefs.notifyDefault || '', notifyPreview: yn(prefs.notifyPreview), sounds: yn(prefs.sounds), enterSends: yn(prefs.enterSends), readReceipts: yn(prefs.readReceipts),
+                rcsReadReceipts: yn(prefs.rcsReadReceipts),
                 typing: yn(prefs.typing), linkPreviews: yn(prefs.linkPreviews), autoAwayMinutes: String(prefs.autoAwayMinutes),
                 xmppRemote: prefs.xmppRemote || 'contacts'}
             dndPrefs = {dndFrom: prefs.dndFrom || '', dndTo: prefs.dndTo || ''}
@@ -325,6 +327,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="enterSends"><default-field title="Enter key">
                             <radio><option key="Y" text="Enter sends, Shift+Enter is a new line"/><option key="N" text="Enter is a new line, Ctrl+Enter sends"/></radio></default-field></field>
                         <field name="readReceipts"><default-field title="Read receipts"><check><option key="Y" text="Show who has read a message, and let others see what I have read"/></check></default-field></field>
+                        <field name="rcsReadReceipts"><default-field title="Read receipts to RCS"><check><option key="Y" text="Let people who text a business RCS number see that I have read their message, where the provider allows it"/></check></default-field></field>
                         <field name="typing"><default-field title="Typing"><check><option key="Y" text="Show when others are typing, and tell them when I am"/></check></default-field></field>
                         <field name="linkPreviews"><default-field title="Link previews"><check><option key="Y" text="Show a preview of the links I send: the page's title and summary, no pictures"/></check></default-field></field>
                         <field name="autoAwayMinutes"><default-field title="Show me as away after">
