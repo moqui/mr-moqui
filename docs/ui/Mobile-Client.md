@@ -620,13 +620,16 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   another), a MessagingStyle with the sender and the room, its count when more came, grouped under a summary per
   account, with a conversation shortcut (Android's conversation section). An encrypted room's push has no text ("open
   the app to read it"), and previews off on the server leave it out too. The room the app shows in front (the page
-  tells: `chat_room_shown`) shows none. A room's notification is posted 400 ms after its push, the room's newest
-  message only (`ChatRules.POST_DELAY_MS`): Android drops a package's posts over about five a second ("Package enqueue
-  rate … Shedding"), which ate a burst's last messages. Pushes can come out of order (two of a room sent at once, or the
-  push service's own order): one of an earlier message than the room's newest changes nothing, the newest kept in
-  memory (Android's list of shown notifications lags a post) and, in a process started for a push, read from the
-  notification's extras; only for a minute (`ORDER_WINDOW_MS`), so a seq kept from before a server's data was loaded
-  again hides nothing for long. A read (the server's `clear`) forgets the room's newest.
+  tells: `chat_room_shown`) shows none. A room's notification is posted at once when nothing was posted in the last
+  400 ms, else when that time is up, each room's newest message only, and the account's summary only when its count
+  changed (`ChatRules.RoomOrder`, `POST_DELAY_MS`): Android drops a package's posts over about five a second ("Package
+  enqueue rate … Shedding"), which ate a burst's last messages. Pushes can come out of order (two of a room sent at once,
+  or the push service's own order): one of an earlier message than the room's newest changes nothing, unless it was
+  sent later (a server whose seqs started again); with no sent dates the newest orders the room for a minute
+  (`ORDER_WINDOW_MS`). The newest is kept in memory (Android's list of shown notifications lags a post) and, in a process
+  started for a push, read from the notification's extras. A read (the server's `clear`), Mark all read and a sign-out
+  forget the newest, and one that comes while a room's notification waits or is being posted leaves nothing posted
+  (each room's and account's clears are counted under the lock the post holds).
 - **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
   `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
   the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct
