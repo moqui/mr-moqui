@@ -150,41 +150,438 @@ phone rooms and the new-chat search (phase 9, `PhoneBook.kt`, never sent to the 
 the app's contacts through a hook (phase 22). An outside CardDAV app (DAVx5 with an app password) syncs the books
 today.
 
-**New:**
-- The sync adapter in the default APK: `READ_CONTACTS` and `WRITE_CONTACTS` asked at first use with a reason; the
-  account made per signed-in MR Moqui account, with an app password the app makes for it when the account is added
-  (nothing typed; it shows in the user's app passwords and is revoked there on its own); shared books read only on the
-  phone (§7).
-- Caller names and photos for SIM, provider and Moqui calls and texts from the synced contacts.
-- The sync needs mr-mantle: a server without it keeps no contacts, and the app does not offer the account there (§7).
+**Decided** (§7): the sync adapter in the default APK, `READ_CONTACTS` and `WRITE_CONTACTS` asked at first use with a
+reason; the account made per signed-in MR Moqui account, with an app password the app makes for it (nothing typed;
+listed among the user's app passwords and revoked there on its own); shared books read only on the phone; it needs
+mr-mantle, and the app does not offer it on a server without. PHOTO is added to mr-mantle's vCard, both ways (with the
+user, 2026-12-02). Caller names and photos for calls and texts come from the synced contacts.
+
+**Design** (MG5, checked against the code 2026-12-02).
+
+*The server's flag.* `/qapps/clientConfig` (`runtime/components/base/webroot/screen/webroot/qapps.xml:42-96`) adds
+`server.features.contacts = {addressBooksUrl}` when `org.moqui.resource.DavServices.get#SyncAddresses`
+(`crates/moqui-dav/src/service.rs:86-180`) answers `enabled` and an `addressBooksUrl`. That is null without
+`dav-server@contact-services`, which only mr-mantle sets (its `MoquiConf.xml:53`), so a server without mr-mantle has no
+flag and the app offers nothing. `ServerSync` (`crates/moqui-client/src/login.rs:153-207`) reads it as
+`contacts_url: Option<String>`.
+
+*The app password.*
+- Two transitions in `qapps.xml` beside `meshCommandKey` (:134-151), each 403 unless `ec.user.loginKeyKind` is
+  `device`:
+  - `contactsAppPassword` (POST, optional `replaceAppPasswordId`): `org.moqui.sso.RecentAuthServices.check#RecentAuth`
+    first; not recent answers 200 `{reasonCode: 'reauthRequired'}`, the shape `meshCommandKey` uses so the app reads
+    it. Else it revokes `replaceAppPasswordId` when given (`revoke#UserAppPassword` needs no recent sign-in,
+    `crates/moqui-core/src/service/user_keys.rs:596-618`), then calls `create#UserAppPassword` with `name` the device
+    key's `deviceName` and " · Phone contacts" (localized), `scope` dav and `forThisDevice` true. It calls it without
+    `disableAuthz()`, as mr-boss's `createAppPassword` does (`screen/Commons/Settings/Sync.xml:25-29`), since
+    `require_recent_auth` passes any caller that disabled authorization (`recent_auth.rs:64-80`). Answers
+    `{appPasswordId, password, username, addressBooksUrl}`.
+  - `revokeContactsAppPassword` (POST, `appPasswordId`): `revoke#UserAppPassword`.
+- A new field `UserAppPassword.deviceLoginKey` (`SecurityEntities.xml:482-509`): the hash of the device key that made
+  it. `create#UserAppPassword` (`user_keys.rs:407-448`) gains `forThisDevice` (Boolean), which sets it from the
+  request's device key and is refused without one. The key's end ends the password: `revoke#UserDeviceKey`
+  (`user_keys.rs:710-737`) and logout with `revokeLoginKey` (`user::revoke_login_key`, `login.rs:1568-1592`) set its
+  `revokedDate` where they call `web_push::forget_device_key`; the key's renewal moves it, beside `move_device_key`
+  (`login.rs:1638`); the expired keys `make_key` deletes (`login.rs:1781-1789`) take theirs. So a phone signed out
+  anywhere (the app, a Devices list, an administrator) stops syncing.
+- It is listed with the user's other app passwords (mr-boss Sync.xml, "Calendars, contacts and files") and revoked there
+  on its own; the next sync then gets 401 and the phone's check row says to turn the sync on again.
+- The five minutes: `create#UserAppPassword` needs a sign-in in the last five minutes (`user_keys.rs:427`). A device
+  key's request restores a re-authentication made in an earlier request it signed (`login.rs:1186-1200`,
+  `restore_key_stamps`), so the app runs `moqui.reauth.ensure()` (`WebrootReAuth.js`, as
+  `basic-comms/screen/BasicComms/Settings/Devices.qvue:146-150` does) before it asks for the password. The shell loads
+  `WebrootReAuth.js` for this (`crates/moqui-desktop/shell/index.html`, beside `WebrootCrypto.js`); a shell page's
+  `fetch` already goes through the host with the device key (`crates/moqui-mobile/src/scheme.rs`). Right after sign-in
+  this asks for the password the user just typed, since `make_key` stamps no `lastAuthDate` on a new key
+  (`login.rs:1749-1776`): see Open.
+
+*The Android account and authenticator.*
+- Account type `@string/account_type`: `${applicationId}.account`, a `resValue` in `build.gradle.kts`, so a debug and a
+  release build installed together keep apart. Label MR Moqui. One Android account per MR Moqui account that turned the
+  sync on, named `username@host`, with the MR Moqui account id in its user data (`accountId`).
+- `ContactsAuthenticator` (`AbstractAccountAuthenticator`, `res/xml/authenticator.xml`): `addAccount` answers an intent
+  that opens the app, so no account is made from Android's settings; `getAuthToken` is refused. The app password is kept
+  in the app's key store as `<account>.carddav` (`crates/moqui-client/src/keys.rs`, as `<account>.chat-store` is),
+  JSON `{appPasswordId, password, username, addressBooksUrl}`, never in AccountManager.
+- Made only when the user turns the sync on. Removed (`removeAccountExplicitly`, which takes its raw contacts and groups
+  with it) when the user turns it off and at the app's sign-out of that account.
+- Turning it on: the shell's phone check (`crates/moqui-desktop/shell/screens/Root.qvue`, `pushRows` :505) gets a row
+  "Contacts on this phone" (its state from `contacts_sync_state`: off, on with the last sync, or an error), and the
+  first start after a sign-in to a server with the flag shows a one-time offer. Both run the same steps:
+  1. `moqui.reauth.ensure()`.
+  2. `host().contactsSyncOn()`, the command `contacts_sync_enable`: `unavailable` without `contacts_url`; asks
+     `READ_CONTACTS` and `WRITE_CONTACTS` with the app's reason first (`ContactsSync.ask`, the pattern of `PhoneBook`'s
+     `askOnce`, `PhoneBook.kt:100-128`), and a refusal answers `permissionDenied` with nothing made; posts
+     `contactsAppPassword` through `ProxyPoster` (`crates/moqui-mobile/src/native.rs:293-322`) with the kept password's
+     id as `replaceAppPasswordId`; `reauthRequired` goes back to the page, which runs `moqui.reauth.confirm()` and tries
+     once more; keeps the password; `ContactsSync.addAccount` makes the account, `setSyncAutomatically`,
+     `addPeriodicSync` and a first expedited sync.
+  3. Off (`contacts_sync_disable`): `revokeContactsAppPassword`, the key-store entry deleted, the account removed.
+     Sign-out does the last two; the server ends the password with the key.
+
+*The sync adapter.*
+- Kotlin `ContactsSyncAdapter` (`AbstractThreadedSyncAdapter`) in `ContactsSyncService`; `res/xml/syncadapter.xml`:
+  `contentAuthority` com.android.contacts, `accountType` `@string/account_type`, `supportsUploading`, `userVisible`
+  and `isAlwaysSyncable` true, `allowParallelSyncs` false; `res/xml/contacts.xml`, a `ContactsAccountType` with no
+  `EditSchema`, so Android's editor offers the standard fields.
+- The CardDAV client and the vCard mapping are Rust, tested on the host; Kotlin only reads and writes
+  `ContactsContract`. One sync:
+  1. Kotlin reads the account's state as JSON: its groups (`Groups`: `SOURCE_ID` the book's href, `SYNC1` its ctag,
+     `GROUP_IS_READ_ONLY`) and raw contacts (`_ID`, `VERSION`, `SOURCE_ID` the card's href, `SYNC1` its etag, `SYNC2`
+     its book's href, `SYNC3` the card photo's id, `SYNC4` the hash of the photo as Android stored it, `DIRTY`,
+     `DELETED`), with the data rows of the dirty ones only.
+  2. `Native.contactsSync(dataDir, account, localJson)` (JNI in a new `crates/moqui-mobile/src/contacts.rs`) does the
+     network part and answers a plan as JSON: books to add, change or remove, cards to write, raw contacts to delete,
+     uploads to mark clean, and the stats.
+  3. Kotlin applies it in `applyBatch` batches of at most 100 operations on `CALLER_IS_SYNCADAPTER` URIs (its writes
+     leave `DIRTY` alone). An uploaded card is marked clean only where `VERSION` is still the one read, so an edit made
+     during the sync goes next time. Photos last, through `RawContacts.DisplayPhoto`.
+- The Rust side, `crates/moqui-client/src/carddav/` (beside `sync/`; reqwest blocking with Basic auth on the crate's
+  client, `http.rs:29`; https only, http only to a loopback host for the tests):
+  - `mod.rs`, the requests: PROPFIND Depth 1 of the home (`displayname`, `getctag`, `resourcetype`,
+    `current-user-privilege-set`, where no `write` is a read-only book), PROPFIND Depth 1 of a book (`getetag`),
+    `addressbook-multiget` of at most 100 hrefs, PUT with `If-Match` or `If-None-Match: *`, DELETE with `If-Match`. The
+    multistatus is read with `moqui_lib::node` by local names.
+  - `plan.rs`, the algorithm, pure (the server's answers in, the plan out), so its tests need no server. Uploads first,
+    each card on its own (one that fails is logged and the rest go on): a dirty raw contact in a writable book is PUT
+    with `If-Match` its etag; a new one (no `SOURCE_ID`) is PUT at `<book href><uuid>.vcf` with `If-None-Match: *`, in
+    its book or else the default book; a deleted one is DELETEd with `If-Match`. A 2xx puts the new etag (the PUT's
+    `ETag`, `crates/moqui-dav/src/dav/pim.rs:636`) and href in the plan's clean list. A 412 or 404: the server wins, the
+    card is fetched again (a deleted one comes back) and counted as a conflict. A 403 (the book went read only) is
+    handled as a read-only edit below. Then each book: its ctag unchanged and nothing uploaded to it is skipped; else
+    its etags are listed, an href new or with another etag is fetched (multiget), and a local href the server no longer
+    lists is deleted on the phone, edited or not. A new collection is a new group; a gone one takes its group and raw
+    contacts.
+  - Read-only books: a book with no write privilege is a group with `GROUP_IS_READ_ONLY`, and its raw contacts have
+    `RAW_CONTACT_IS_READ_ONLY`, so Android's editor offers no edit. A raw contact of one that is still dirty or deleted
+    (an app that ignores the flag) is fetched again and written over, so the server's card is back after the sync.
+  - The default book, for a contact made on the phone: the first writable book the home lists. mr-mantle's
+    `get#DavCollections` (`service/mantle/party/ContactDavServices.xml:149-179`) lists the book
+    `ensure#UserDefaultContactBook` answers (its `contactBookId`, :157) first.
+  - `rows.rs`: a card's flat map (as `vcard::parse` gives it, below) to Android's data rows and back: StructuredName,
+    Nickname, Phone (the labels Mobile, Home, Work, Fax, Home Fax, Main, Pager and Other to Phone's types, any other
+    `TYPE_CUSTOM` with its label, `* ` to `IS_PRIMARY`), Email, StructuredPostal, Website, Organization (name, title,
+    department), Note, Event (the birthday), GroupMembership (the book's group) and Photo. A card's other properties
+    are not kept on the phone: `put#DavObject` (`ContactDavServices.xml:231-334`) replaces only the names, the
+    birthday, the notes and the emails, phones, addresses and websites, so what the phone does not model stays on the
+    server.
+- The conflict rule: the server wins. Android has nowhere to show a conflict, and the server's card is what the user's
+  other devices see; a lost phone edit is in the sync's stats and the log.
+
+*A server change within a minute, and the periodic sync.* A change is pushed to the phones that sync the book.
+- mr-mantle: three DataDocuments in `data/15-seed-initial/`, `MantleContactCard` (Party with its person, organization,
+  contact mechanisms, telecom numbers, postal addresses and its `contents` of type PcntFaceImage, `PartyEntities.xml:826`),
+  `MantleContactBookMember` (ContactBookParty) and `MantleContactBookShare` (ContactBookShare), in one real-time
+  DataFeed `MantleContactDav` (`DTFDTP_RT_PUSH`, as `MantleInventoryData`, `InventoryAndWorkDocuments.xml:151-158`).
+  Its receive service is a new `mantle.party.ContactDavServices.push#ContactChanges`, which the feed calls after commit
+  with `documentList` (its delete service with `dataDocumentId` and `documentId`,
+  `crates/moqui-core/src/search/feed.rs:594-604`). It finds the books of the changed parties (current ContactBookParty
+  rows), their users (a personal book's `ownerUserId`; a shared book's current ContactBookShare `userId`s and the
+  current members of its `userGroupId`s), keeps those with a current dav app password that has a `deviceLoginKey`, and
+  calls `send#WebPush` with `kind` contactsChanged and `loginKeyList` those keys. A projected address book is not
+  followed (it is computed per request, `ContactDavServices.xml:13-17`); the periodic sync brings its changes.
+- Framework: `send#WebPush` (`NotificationServices.xml:525-561`, `web_push.rs:822-860`) takes `kind` contactsChanged
+  and `loginKeyList` (only the registrations of those device keys). `fcm.rs`'s `Kind` (:272-280) gains
+  `ContactsChanged`: data `kind` contactsChanged and `pushId`, sealed to the device's keys as a notification is, normal
+  priority, an hour to live, one collapse key per device. No Web Push to a browser.
+- The app: `Push.onMessage` (`Push.kt:91-122`) gives a contactsChanged push to `Native.openPush` for its account, then
+  `ContactsSync.requestSync(account)` with `SYNC_EXTRAS_EXPEDITED`; with no `enc` (an FCM registration without push
+  keys) every account with the sync on. Android merges an account's requests.
+- Periodic: `addPeriodicSync` every hour when a push service reaches the app (the check's `registered`), else every
+  15 minutes (Android's least); and a sync when the app comes to the front and the last one is over 15 minutes old.
+- "Within a minute" holds while the phone is awake: FCM's normal priority may hold a push in Doze until the next
+  maintenance window.
+
+*PHOTO.*
+- The vCard code moves: `crates/moqui-dav/src/pim/vcard.rs` and `line.rs` go to `moqui-lib` as `moqui_lib::pim`, with no
+  feature (they need only indexmap, jiff and tracing, already its dependencies), so the phone's client reads and
+  writes cards with the server's code; moqui-dav's VCard and ICalendar tools (`pim/mod.rs`) use them from there.
+- `parse` reads PHOTO into `photo` (the base64 with its white space out), `photo.type` (image/jpeg, image/png,
+  image/gif or image/webp), `photo.id` (the `X-MOQUI-ID` parameter), or `photo.uri` for a URI value (`VALUE=uri` in
+  3.0, any URI but `data:` in 4.0); from 2.1 `PHOTO;JPEG;ENCODING=BASE64`, 3.0 `ENCODING=b;TYPE=` and 4.0 `data:` URIs.
+  A PHOTO of over 1 MB of text is left out and the rest of the card read (a card over 1 MB is refused anyway,
+  `pim.rs:43`).
+- `write` writes a contact map's `photo` (`{data, mediaType, id}`, or the flat keys) as
+  `PHOTO;ENCODING=b;TYPE=PNG;X-MOQUI-ID=<id>:<base64>` in 3.0 and `PHOTO;X-MOQUI-ID=<id>:data:image/png;base64,<base64>`
+  in 4.0, folded at 75 octets; a `photo.uri` alone as `PHOTO;VALUE=uri:<uri>` (3.0) or `PHOTO:<uri>` (4.0).
+- Where mr-mantle keeps it: the party's newest PartyContent of type `PcntFaceImage` (`PartyEntities.xml:1169-1196`), the
+  photo mr-boss's contact screens already upload and show (mr-boss `service/ironstone/commons/ContactServices.xml`,
+  `upload#ContactAvatar` :971-996, `get#ContactAvatar` :1028-1040).
+- Out: `export#Contacts` (`ContactImportServices.xml:472`) takes `withPhoto` (false by default, so the file exports stay
+  as they are) and `get#DavObjects` (`ContactDavServices.xml:181-229`) sets it. A contact map then has `photo`: the face
+  image as a 256-pixel PNG, `card.png` in the image's folder, made once by `ec.resource.makeThumbnail`
+  (`docs/dev/JS-Core-API.md:370`); where the build reads no images (`imageAvailable` false) or the bytes are no image,
+  the original when it is a JPEG, PNG or GIF of at most 512 KB, else none. Its `id` is the PartyContent's id.
+- In: `put#DavObject` takes the photo from the VCard tool's parse it already makes (`ContactDavServices.xml:263`),
+  after the card's other fields.
+  - Base64 of a JPEG, PNG, GIF or WebP (by its first bytes) of at most 512 KB: a new
+    `mantle.party.ContactDavServices.store#CardPhoto` (partyId, the bytes, the type) makes a PcntFaceImage row with the
+    file `photo.<ext>` in the party's content folder (`mantle@content-large-root`, the path `save#PartyContentFile`
+    makes, `PartyServices.xml:1544-1568`; written by `putBytes` of `base64Decode`), and removes the party's older face
+    images and their folders. Larger, or another type: the photo stays as it was, and a warning is logged.
+  - A URI: `urn:moqui:mantle.party.PartyContent:<id>` of the party's own face image keeps it; any other URI keeps it too
+    and is never fetched.
+  - No PHOTO: the face images go (a card is the whole contact, as DAVx5 and Apple's Contacts send it).
+- The etag: `get#ContactObjectTags` (`ContactDavServices.xml:29-99`) adds each party's PcntFaceImage rows (id,
+  `contentDate`, `lastUpdatedStamp`), so a new photo changes the card's etag and the book's ctag.
+- mr-boss's `remove#ContactAvatar` (:997-1027) also deletes the folder's `card.png`.
+- On the phone: a card's photo is written to the raw contact's display photo; Android's stored thumbnail
+  (`Photo.PHOTO`) is read back and its SHA-256 kept in `SYNC4`, the card's `photo.id` in `SYNC3`. A dirty contact is
+  sent with: `PHOTO;VALUE=uri:urn:moqui:mantle.party.PartyContent:<SYNC3>` when its thumbnail's hash is still `SYNC4`
+  (not changed on the phone; the server keeps its original, never Android's recompressed copy); the display photo's
+  bytes when it changed (at most 512 KB, else the thumbnail's); no PHOTO when it has none and `SYNC4` is set.
+
+*Caller names and photos.*
+- SIM calls and texts: Android's own phone and messages apps read the synced contacts; nothing to build.
+- `PhoneBook.names` (`PhoneBook.kt:83-98`) already looks numbers up with `PhoneLookup` over every account, so synced
+  contacts name phone rooms (`contact_names`, `WebrootChat.js` nameRooms) with no change. New `PhoneBook.lookup(number)`:
+  `{name, photoUri}` (`DISPLAY_NAME`, `PHOTO_THUMBNAIL_URI`), never asking for the permission.
+- The provider's number: the ring push (`CallServices.xml:35`) and `fcm.rs`'s `Ring` carry a new `callerNumber` (a
+  phone leg's caller, E.164). `CallManager.onPush` and `IncomingCallActivity` take the name and photo from
+  `PhoneBook.lookup` when there is a contact (the Telecom connection's `setCallerDisplayName`, the notification's
+  Person icon), else the push's name.
+- Texts from an outside number (an SMS or RCS room): the chat push (`chat_push.rs:743-775`) carries a new
+  `senderAddress` (an outside sender's E.164 number, where it fits, as `senderAvatarUrl` does); `ChatNotifications`
+  uses `PhoneBook.lookup` for the Person's name and icon (`Avatars.kt` draws initials when there is none).
+- A new command `contact_photos(numbers)`, beside `contact_names` (`commands.rs:671-698`): at most 50 numbers,
+  `{number: data URL}` of the thumbnails, never asking; the room list's avatars of phone rooms.
+- A Moqui user's calls and texts keep the server's name and avatar (MG2): a synced card has no link to a user.
+
+*Tests.*
+- `cargo test -p moqui-lib pim`: PHOTO read in 2.1, 3.0 and 4.0, a URI, `X-MOQUI-ID`, the 1 MB cap; written in 3.0 and
+  4.0, folded. `cargo test -p moqui-dav` after the move.
+- `cargo test -p moqui-client carddav`: the plan's cases (new, changed and gone on the server; a phone edit, add and
+  delete; a 412 the server wins; a read-only edit and delete put back; an unchanged ctag skipped; the photo kept,
+  changed and removed), the rows both ways, and the client against a fake CardDAV server on loopback (PROPFIND,
+  multiget, PUT, DELETE, a 412).
+- `cargo test -p moqui-core user_keys` (`forThisDevice`; revoked with its key, moved with its renewal) and web_push's
+  tests (`loginKeyList`; contactsChanged goes by FCM and UnifiedPush only).
+- Specs: `basic-comms/test/BasicCommsSync.spec.js`'s client config feature (:201) checks `contacts`; a framework spec for
+  the two transitions (403 without a device key, `reauthRequired`, made with `deviceLoginKey`); mr-mantle
+  `test/work/Dav.spec.js` (PHOTO in and out, the URI keeps it, no PHOTO removes it, the etag changes) and a new
+  `test/party/ContactDavPush.spec.js` (a change to a book's contact pushes to its sync devices only, on a fixture
+  transport).
+- `cargo test -p moqui-client --test android_settings`, new rules: the authenticator and sync services are declared with
+  `@string/account_type`, and `syncadapter.xml` uploads to com.android.contacts; `WRITE_CONTACTS` is asked only by
+  `ContactsSync` after its reason dialog; `contacts_sync_enable` refuses an account without the server's flag; the
+  existing keep rule (:767) finds `ContactsSync`, which `contacts.rs` names.
+- The phone checks are the done-when, in Testing-Needed.
 
 **Done when:** a contact made or changed in Android's Contacts under the MR Moqui account shows on the server; one
 changed on the server shows on the phone within a minute; a call and a text from it show its name and photo.
 
-Size: medium to large. Files: new Kotlin (`ContactsSyncAdapter`, its service and authenticator XML), `moqui-mobile`
-(`lib.rs`, `commands.rs`), `moqui-dav` for anything the adapter needs of the CardDAV server.
+Size: large. Files:
+- Framework: `qapps.xml`; `SecurityEntities.xml`, `UserServices.xml`, `user_keys.rs`, `login.rs`;
+  `NotificationServices.xml`, `web_push.rs`, `fcm.rs`; `CallServices.xml`, `chat_push.rs`; `crates/moqui-lib/src/pim/`
+  (moved, with PHOTO) and moqui-dav's `pim/mod.rs`; [Sync](../docs/interfaces/Sync.md).
+- mr-mantle: `ContactDavServices.xml`, `ContactImportServices.xml`, the documents and feed in `data/15-seed-initial/`.
+  mr-boss: `ContactServices.xml`.
+- Client: `crates/moqui-client/src/carddav/` (`mod.rs`, `plan.rs`, `rows.rs`, `tests.rs`), `login.rs`;
+  `crates/moqui-mobile/src/contacts.rs`, `android.rs`, `commands.rs`, `lib.rs` (`generate_handler`), `build.rs`
+  (`COMMANDS`), `capabilities/main.json`, `bridge.js`; the shell's `Root.qvue` and `index.html`;
+  [Mobile-Client](../docs/ui/Mobile-Client.md).
+- Android (`gen/android/app`): `ContactsSync.kt`, `ContactsSyncAdapter.kt`, `ContactsSyncService.kt`,
+  `ContactsAuthenticator.kt`, `ContactsAuthenticatorService.kt`; `res/xml/authenticator.xml`, `syncadapter.xml`,
+  `contacts.xml`; `AndroidManifest.xml` (`WRITE_CONTACTS`, `READ_SYNC_SETTINGS`, `WRITE_SYNC_SETTINGS`,
+  `READ_SYNC_STATS`, the two services); `build.gradle.kts`; `Push.kt`, `PhoneBook.kt`, `CallManager.kt`,
+  `IncomingCallActivity.kt`, `ChatNotifications.kt`, `PushCheck.kt`; `proguard-rules.pro`
+  (`-keep class org.moqui.mobile.ContactsSync { *; }`).
+
+**Open:**
+- Stamp `lastAuthDate` on a device key made right after a password sign-in in the same request, as `make_key` stamps
+  `strongAuthDate` after a strong one (`login.rs:1768-1775`), so the offer after sign-in makes the app password with no
+  second password prompt? For five minutes the key could then do what the sign-in's browser session could.
+  Recommended: yes. Without it the design works as written and asks for the password again.
 
 ## 5. iMessage adapter
 
 Apple has no API. A Mac that stays on, signed in to the user's Apple ID, runs BlueBubbles Server; the adapter talks to
-its REST API and event socket. From the archived plan's §13.3.
+its REST API and takes its webhooks. From the archived plan's §13.3.
 
-- **The adapter** `crates/moqui-channels/src/bluebubbles.rs`, a bridge type `CbtIMessage`: messages, attachments, read
-  state and group chats. Tapbacks, edits, unsend and typing need BlueBubbles' Private API, which needs System
-  Integrity Protection turned off on the Mac. They are turned on when the Mac's BlueBubbles reports its Private API,
-  and the basic API serves the rest (§7). Tapbacks map to reactions. Behind a cargo feature, off by default
-  (`moqui-channels` has none yet).
-- **BlueBubbles' address** is a bridge setting, so the Mac is wherever the operator has it; a System screen shows its
-  health (§7).
+**Decided** (§7):
+- Messages, attachments, read state and group chats on BlueBubbles' basic API. Tapbacks, edits, unsend and typing need
+  its Private API, which needs System Integrity Protection turned off on the Mac; they are on when the Mac reports
+  the Private API. Tapbacks map to reactions.
+- BlueBubbles' address is a bridge setting, so the Mac is wherever the operator has it; a System screen shows its health.
 - **Risks.** Apple can block an Apple ID for unusual volume; the Mac and the server both read every message.
 - **Without a Mac** iPhone users get SMS and MMS from the user's number, as today.
 - **History.** BlueBubbles' backfill in pages of 1,000 when the bridge is made.
 
+**Design** (MG5, checked against the code and BlueBubbles Server's source at v1.9.12, 2026-12-02).
+
+*BlueBubbles' API*, as the adapter uses it (docs.bluebubbles.app is thin; its source,
+`packages/server/src/server/api/http/api/v1/`, is the reference). The adapter needs server 1.9.10 or later: it maps
+macOS 26's chat guids, checks the password in constant time, and has webhooks over REST.
+- Every call carries the server's password as the query parameter `password`; there is no header and no token. So
+  https only, except on a LAN (below), and a URL with it is never logged.
+- `GET /api/v1/server/info`: `server_version`, `os_version`, `private_api`, `helper_connected`, `detected_imessage`,
+  `proxy_service`. The Private API is usable when both `private_api` and `helper_connected` are true.
+- Send: `POST /api/v1/message/text` `{chatGuid, tempGuid, message, method}`; `method` apple-script, or private-api
+  (with `selectedMessageGuid` for a reply). It waits until the message is in the Mac's database (up to 60 s) and answers
+  the Message with its `guid`. A file: `POST /api/v1/message/attachment`, multipart `{chatGuid, tempGuid, name,
+  attachment}`, one file a message. A direct chat with no conversation yet: the apple-script path sends to
+  `iMessage;-;<address>` all the same.
+- Read: `GET /api/v1/message/:guid?with=chats,attachment`; `POST /api/v1/message/query` `{after (epoch ms), sort ASC,
+  limit (at most 1,000), with}`; `GET /api/v1/attachment/:guid/download` (HEIC converted unless `original=true`).
+- Private API: `POST /api/v1/message/react` `{chatGuid, selectedMessageGuid, reaction}`, `reaction` one of love,
+  like, dislike, laugh, emphasize and question, or one of them with `-` to take it back (no emoji); `POST
+  /api/v1/message/:guid/edit` `{editedMessage, backwardsCompatibilityMessage, partIndex}` and `.../unsend`
+  `{partIndex}`, macOS 13 or later; `POST` and `DELETE /api/v1/chat/:guid/typing`; `POST /api/v1/chat/:guid/read`.
+- Webhooks (1.9.9 on): `POST /api/v1/webhook` `{url, events}`, `GET`, `DELETE /api/v1/webhook/:id`; posting a URL that
+  is there already changes nothing. A delivery is JSON `{type, data}`, unsigned, never retried, with a 15 s timeout. A
+  webhook made over the API reaches a private address only when the Mac's "Allow API webhooks to reach local network
+  addresses" is on.
+- A tapback comes as a new-message whose `associatedMessageType` is love to question (adds) or `-love` to `-question`
+  (removals), or a number for an iOS 18 emoji tapback (2006 and 3006, its emoji only in the text: "Reacted 😀 to …"),
+  with `associatedMessageGuid` `p:<part>/<guid>` its target. An updated-message has no `chats`.
+- A chat's `style` is 43 for a group and 45 for a direct chat; guids like `iMessage;-;+15551234567` and
+  `iMessage;+;chat123456`, with the prefix `any` on macOS 26, and `SMS;`/`RCS;` for texts through the paired iPhone.
+
+*How events arrive: webhooks, with a catch-up.* The bridge registers its own webhook on the Mac and takes it through
+the trait's webhook methods (`crates/moqui-core/src/service/chat_bridge.rs:400-450`); a catch-up through
+`message/query` every `syncMinutes` takes what a webhook lost, since none is retried. A webhook only names an event:
+the adapter fetches the message by its guid on its own signed-in connection (`GET message/:guid`) and ingests what the
+Mac answers, never the webhook's body. So a forged webhook can at most make the adapter look, and the secret in the
+webhook's URL keeps strangers from that too. The Mac must reach the MR Moqui server, which it does wherever the server
+is public. Not built: BlueBubbles' socket.io API (socket.io v4 framing written by hand over tokio-tungstenite, and a
+connection a node holds under a lease), for a server the Mac cannot reach; there the catch-up alone serves, every
+`syncMinutes`.
+
+*The adapter*, `crates/moqui-channels/src/bluebubbles/`: `mod.rs` (`Config` and the trait), `api.rs` (the REST calls),
+`events.rs` (a Mac message to ingest items), `sync.rs` (the coordinator: health and catch-up under a lease, `lease.rs`),
+`tests.rs`. Adapter name `bluebubbles`, bridge type `CbtIMessage`.
+- Settings, in `configJson` (encrypted, `ChatEntities.xml:688`), with `Config::of`, `check`, `scrub` and `fingerprint`
+  as GroupMe's (`groupme/mod.rs:167-290`): `serverUrl` (required; https, or http only to a private or loopback address
+  with `lanHttp` true, which only an administrator sets), `password` (required, write-only as GroupMe's token),
+  `ownerUserId` (required: the local user whose Apple ID it is), `webhookSecret` (made by `check#Bridge`, 32 random
+  bytes, base64url), `syncMinutes` (5), `backfillDays` (30), `maxRooms` (200), `sendsPerMinute` (20),
+  `maxInboundMediaBytes` (50 MiB), `readReceipts` (false), and for a test's fake `allowInternalAddresses` (never on
+  production, as `groupme/mod.rs:174`). `scrub` takes the password out of any text logged or kept as an error.
+- The client: moqui-lib's `RestClient` (`crates/moqui-lib/src/http.rs:221`), as GroupMe's (`groupme/mod.rs:345-355`):
+  90 s timeout (a send waits for the Mac's database), no redirects, internal addresses refused unless `lanHttp` allows
+  the `serverUrl`'s own host, and then only that host.
+- Rooms: a new `IMessageServices.ensure#Room` (a new `IMessage.js`, as `GroupMe.js` `ensureRoom` :76): a private room
+  the owner owns. `externalRoomId` `dm:<address>` for a direct chat (style 45, `;-;`), `g:<chat identifier>` for a
+  group (`;+;chat…`), so it holds across macOS 26's `any` prefix; the full guid last seen is the mapping's
+  `externalThreadId` (`ChatEntities.xml:750`), which a send uses. Its name is the group's `displayName`, else the
+  others' addresses; at most `maxRooms`. An `SMS;` or `RCS;` chat, or a message whose handle's `service` is SMS, is
+  left: the user's texts stay on their SMS bridge.
+- People: a handle's `address` (an E.164 number, or an email in lower case) is the `externalUserId`; BlueBubbles gives no
+  contact names, so the name is the address until phase 22's people across networks match the number.
+- In (`events.rs`): a message is one `ingest#Event` batch `bb:<guid>` (`ChatBridgeServices.xml:50-140`) under the
+  bridge's transport mark, as GroupMe's (the adapter's own TLS connection, signed in with the password, is the check):
+  its text, `threadOriginatorGuid` as the reply's target, its attachments as `media` with URLs
+  `bluebubbles:attachment/<guid>` that `fetch_media` downloads (only that form, only from `serverUrl`). `isFromMe`: the
+  echo of our own send (its `tempGuid` starts `mq-`) is left, as `groupme/events.rs:441-449` leaves its; another one
+  (sent on the iPhone or the Mac) is `ownerEcho`.
+  - updated-message: `dateEdited` is an edit, `dateRetracted` a redaction; `dateDelivered` and `dateRead` of our
+    message are `note#DeliveryReceipt` delivered and read (`ChatBridgeServices.xml:884`).
+  - message-send-error: `note#DeliveryReceipt` failed. group-name-change: `ensure#Room` with the new name.
+  - A tapback: a new `IMessageServices.receive#Tapback` (in `IMessage.js`, as `GroupMe.js` `receiveLikes` :173 does
+    likes): its target by `associatedMessageGuid` (ChatEventExternal), then a reaction of the room's person with the
+    key, or the redaction of their latest reaction with that key.
+  - typing-indicator and chat-read-status-changed are left: the bridge layer has no inbound typing, and the Mac's own
+    read is the owner's.
+- Tapback keys: love ❤️, like 👍, dislike 👎, laugh 😂, emphasize ‼️, question ❓. An emoji tapback's key is the emoji
+  after "Reacted " in its text, and it is left when there is none. Out, those six keys (variation selectors and skin
+  tones ignored); any other is `reactionNotCarried`.
+- Out (`deliver`): only the owner's events (`notBridgeOwner`, as GroupMe's).
+  - A message: its text (`message/text`, `tempGuid` `mq-<idempotency key>`), then each file (`message/attachment`, its
+    bytes from `chat_bridge_web::delivery_file`, `chat_bridge_web.rs:482`). The text's guid, else the first file's, is
+    the remote id. A reply, with the Private API usable: `private-api` and `selectedMessageGuid`. A direct room with no
+    chat on the Mac yet: the guid `iMessage;-;<address>`.
+  - Edit, delete (unsend), a reaction and its removal: the Private API calls; `bridgeUnsupported` when it is not usable.
+    iMessage refuses an unsend after 2 minutes and an edit after 15: `Failed` `networkRefused` with the Mac's error.
+  - Not idempotent (a `tempGuid` is refused only while it is queued): a timeout is `Uncertain`, a 5xx `Retry`, a 4xx
+    `Failed`.
+- `typing` (`chat_bridge.rs:466`): `POST chat/:guid/typing`, and a `DELETE` 10 s after the last (one timer thread of the
+  adapter); `send#BridgeTyping` calls at most once in 15 s a room (`ChatBridgeServices.xml:1045-1060`). `read`
+  (`chat_bridge.rs:477`): `POST chat/:guid/read` when `readReceipts` is true; it marks the chat read on the Mac, and
+  Apple sends the user's read receipt where their Apple ID sends them.
+- Capabilities (`chat_bridge.rs:372`, synchronous), from a per-bridge cache of the last `/server/info`: `reaction` with
+  the Private API usable, `edit` and `delete` with it on macOS 13 or later; `encryption` BridgeDecrypted
+  (`chat_bridge.rs:179`: end to end between Apple devices, decrypted on the Mac); `idempotent` false; `group_max` 32;
+  `media_max_bytes` 100 MB; `sends_per_minute` from the settings. The cache: `start` reads `/server/info` once on each
+  node; the lease holder reads it every `syncMinutes`; a Private API call the Mac refuses marks it off at once; a node
+  whose copy is over 10 minutes old reads it again in the background when asked, never inside `capabilities`.
+- `start`: below 1.9.10 the bridge is not connected, with "BlueBubbles Server 1.9.10 or later is needed". Else it
+  registers its webhook: it deletes the Mac's webhooks whose URL has this bridge's webhook path, then makes
+  `<channels@public-url>/channels/<chatBridgeId>/webhook?secret=<webhookSecret>` (the base of `webhook_public_url`,
+  `chat_bridge_web.rs:375-383`) for new-message, updated-message, message-send-error and group-name-change.
+  `keeps_status` true: the lease holder writes the status.
+- The webhook: `verify_webhook` compares `secret` in constant time (else 401); `webhook_verification` Local;
+  `webhook_event_id` `bb:<type>:<guid>`; `webhook` and `apply_webhook` fetch and ingest within 10 s and answer 200,
+  leaving a failure to the catch-up.
+- Health and catch-up (`sync.rs`): one coordinator a node claims the leases of every `bluebubbles` bridge (`lease.rs`,
+  the pattern of `groupme/push.rs`'s `Coordinator`), and every `syncMinutes` for each it holds:
+  1. `/server/info`: the status (Connected, or Not connected with the error) and a new `ChatBridge.healthJson`
+     `{serverVersion, osVersion, privateApi, helperConnected, imessageAddress, proxyService, checkedDate}`.
+  2. The catch-up: `message/query` after a new `ChatBridge.syncCursor` (the Mac's message time up to which every message
+     was taken), ascending, pages of 1,000 with `chat`, `chat.participants` and `attachment`, at most 10 pages a round.
+     The cursor moves past a message only when it and every one before it on the page was taken or left on purpose
+     (GroupMe's rule, `groupme/events.rs:14-20`); a repeat is dropped by ChatEventExternal's unique key.
+- Backfill: a new bridge's cursor starts `backfillDays` ago, so its first catch-ups are the backfill, in pages of 1,000.
+
+*The seed, the labels and the screens.*
+- `CbtIMessage` (description iMessage, `enumCode` imessage, `sequenceNum` 15) after `CbtMeshCore`
+  (`ChatEntities.xml:731`); the rooms' `network` and `networkName` come from it (`ChatServices.xml:1222-1225`).
+  `ChatPeople.js:70` `NETWORKS` gets `CbtIMessage: 'imessage'`. `WebrootChat.js` gets `NETWORK_ICONS.imessage`
+  (`sym_o_chat_bubble`) and the name iMessage (:1605-1607), and `e2eeLabel` (:1853-1900) a BridgeDecrypted branch beside
+  NoneByNetwork's: "Not end-to-end encrypted here. {network} is end to end between its own devices, but the bridge and
+  this server read the messages they pass on."
+- `store#Bridge` (`ChatBridgeServices.xml:1240-1338`): a `CbtIMessage` bridge calls a new
+  `IMessageServices.check#Bridge`, as GroupMe's is called (:1305): adapter `bluebubbles`; `serverUrl` https, or http to
+  a private address only with `lanHttp` and only from an administrator (ChatBridgeAdmin); one bridge an owner; it makes
+  `webhookSecret`; and it checks `/server/info` with the password, refusing with the Mac's answer.
+- Settings › Chat (`basic-comms/screen/BasicComms/Settings/Chat.xml`, beside the GroupMe section :360-382): iMessage for
+  a user, where the build has the adapter and `chat@imessage-self-service` (new, true by default, beside
+  `groupme-self-service` in `MoquiDefaultConf.xml` and `mr-moqui-conf.xsd:2514`): the address and the password
+  (write-only), Connect and Disconnect, the Mac's health line, and the risk ("The Mac and this server read every message.
+  Apple may block an Apple ID that sends unusually many."). A user's own form takes only a public https address; an
+  administrator adds a Mac on the server's own network.
+- System › Chat Bridges (`basic-comms/screen/System/ChatBridges.xml:120-136`): a health line for a bridge with
+  `healthJson` ("BlueBubbles 1.9.12 on macOS 15.5 · Private API on · iMessage as jane@icloud.com · checked 10:42"), in
+  the warning colour when the Private API is off ("tapbacks, edits, unsend and typing need it") or the check is three
+  rounds old. `find#Bridges` (:1129) returns `healthJson`.
+
+*Build.* moqui-channels already has features (`mesh`, the default, and `jmp-client`); it gets `imessage = []`, off by
+default (it needs no crate beyond its own). moqui-host: `imessage = ["channels", "moqui-channels/imessage"]`, beside
+`channels` (`crates/moqui-host/Cargo.toml:115`), in `maximal` only until the live check passes; moqui:
+`imessage = ["moqui-host/imessage"]` (`crates/moqui/Cargo.toml:30`). `adapters()` (`crates/moqui-channels/src/lib.rs:76-95`)
+adds it under `#[cfg(feature = "imessage")]`. `scripts/check-packages.sh` gets
+`run -p moqui-channels --no-default-features --features imessage --all-targets "$@"` after its moqui-channels line
+(:60).
+
+*Tests.*
+- `bluebubbles/tests.rs`, against a fake BlueBubbles on loopback (`groupme/tests.rs`'s `Fake`: `server/info`,
+  `message/text`, `message/attachment`, `message/:guid`, `message/query`, `react`, `edit`, `unsend`, `typing`, `read`,
+  `webhook`): a text and a photo each way; a tapback each way and its removal; an emoji tapback in; the Private API off
+  (no reaction, edit or delete) and macOS 12 (no edit or delete); our send's echo left; a webhook with a wrong secret
+  refused, and one naming a guid the Mac does not know ingests nothing; the catch-up after a lost webhook, and its cursor
+  held at a failed message; backfill paging; the password never in a logged error. `cargo test -p moqui-channels
+  --features imessage bluebubbles`.
+- Specs: `basic-comms/test/BasicCommsBridges.spec.js` (`check#Bridge`: http to a public host refused, a LAN address from
+  a user refused, the seed row and the labels) and `receive#Tapback`. The new `check-packages.sh` line for this crate.
+
+*Docs.* A new `docs/interfaces/iMessage.md` with GroupMe.md's headings: Connect (BlueBubbles Server 1.9.10 or later on a
+Mac that stays on and signed in; its password; a public https address through Cloudflare, ngrok, zrok or a reverse
+proxy, or a LAN address an administrator adds; the Private API and System Integrity Protection); Which chats (iMessage
+chats, not SMS or RCS through the iPhone; `backfillDays`; `maxRooms`); How it works (webhooks and the catch-up, rooms and
+people, tapbacks, edits, unsend, typing, read); Status and limits (the health line, Apple's limits, the Mac and the
+server read everything, no inbound typing); Not confirmed (an emoji tapback's text, macOS 26); Tests. Its row in
+`docs/README.md`.
+
 **Done when:** a text, a photo and a tapback each way with a real iPhone, in a direct chat and a group, and the room
 shows the iMessage label.
 
-Size: large. Files: `moqui-channels` (`bluebubbles.rs`, `Cargo.toml`), `ChatEntities.xml`, `ChatBridgeServices.xml`,
-Settings › Chat, a new `docs/interfaces/iMessage.md`.
+Size: large. Files: `crates/moqui-channels` (`src/bluebubbles/`, `lib.rs`, `Cargo.toml`), `moqui-host` and `moqui`
+`Cargo.toml`, `scripts/check-packages.sh`; `ChatEntities.xml` (the seed row, `ChatBridge.healthJson` and `syncCursor`),
+`ChatBridgeServices.xml`, new `IMessageServices.xml` and `IMessage.js`, `ChatPeople.js`, `WebrootChat.js`,
+`MoquiDefaultConf.xml` and the XSD; Settings › Chat, System › Chat Bridges; `docs/interfaces/iMessage.md`.
+
+**Open:**
+- The socket.io client, for a server the Mac cannot reach (a server on a private network with the Mac outside it).
+  Recommended: not now; the catch-up serves it every `syncMinutes`, and it is built if such a site asks.
 
 ## 6. Order
 
