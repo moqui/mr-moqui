@@ -257,7 +257,7 @@ pub(crate) fn core_in(dir: &Path) -> Result<Arc<Client>, String> {
 }
 
 /// Requests may be made: the TLS verifier is set up (Android), else a request would panic.
-fn network_ready() -> bool {
+pub(crate) fn network_ready() -> bool {
     #[cfg(target_os = "android")]
     return crate::android::verifier_ready();
     #[cfg(not(target_os = "android"))]

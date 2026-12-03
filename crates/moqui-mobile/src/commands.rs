@@ -15,8 +15,9 @@
 //! The mobile app's own commands, beside the shared ones of `moqui_client_tauri`: the way back from a server page to
 //! the shell, a comms screen of a server page shown in the shell (an encrypted room, whose crypto device is the
 //! shell's), a native notification, a link opened outside the app; and the shell's own: the notification check, the
-//! native call, the phone's contacts and the calling account of the phone's dialer. Any page of the app may call the
-//! first ones, none reaching more than a page could; the shell's check its page and nonce.
+//! native call, the phone's contacts and their sync with the server's contact books, and the calling account of the
+//! phone's dialer. Any page of the app may call the first ones, none reaching more than a page could; the shell's check
+//! its page and nonce.
 
 use std::sync::Arc;
 
@@ -267,9 +268,9 @@ pub(crate) fn tapped_path<'a>(
 }
 
 /// The phone's notification state for the shell's check screen (plans/archive/Comms-Messaging.md §7.6): the native code's
-/// (`permission`, `channels`, `batteryOptimized`, `fullScreen`, `lastPushDate`, `lastPushKind`, `fcm`), and whether the
-/// push token is registered with the current account's server (`registered`). The shell's page only, by its nonce
-/// (SEC-CLI-97).
+/// (`permission`, `channels`, `batteryOptimized`, `fullScreen`, `lastPushDate`, `lastPushKind`, `fcm`), whether the
+/// push token is registered with the current account's server (`registered`), and the current account's contacts sync
+/// (`contactsSync`, [`contacts_sync_state`]'s). The shell's page only, by its nonce (SEC-CLI-97).
 #[tauri::command(async)]
 pub(crate) fn push_check(
     app: AppHandle,
@@ -287,6 +288,10 @@ pub(crate) fn push_check(
         .is_some_and(|account| crate::native::push_registered(host.client_dir(), account));
     state["registered"] = registered.into();
     state["platform"] = "android".into();
+    // the contacts sync's row (plans/Comms-Messaging2.md §4): only for an account whose server has contact books
+    if let (Some(account), Ok(client)) = (account.as_deref(), moqui_client_tauri::state(&app)) {
+        state["contactsSync"] = contacts_state(&client.core, account);
+    }
     Ok(state)
 }
 
@@ -695,6 +700,137 @@ pub(crate) fn contact_names(
         log::info!("No phone contacts here to name {} numbers", numbers.len());
         Ok(serde_json::json!({}))
     }
+}
+
+/// The thumbnails the phone's contacts have for `numbers` (E.164, at most 50; others are left out): `{number: data
+/// URL}`, for the avatars of phone rooms (plans/Comms-Messaging2.md §4). Never asks for the permission; without it,
+/// none. The shell's page only; nothing is sent.
+#[tauri::command(async)]
+pub(crate) fn contact_photos(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    numbers: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let numbers = contact_numbers(&numbers);
+    if numbers.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+    #[cfg(target_os = "android")]
+    {
+        let text = crate::android::contact_photos(&numbers)?;
+        serde_json::from_str(&text).map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("No phone contacts here to show {} numbers", numbers.len());
+        Ok(serde_json::json!({}))
+    }
+}
+
+/// The contacts sync of the current account (plans/Comms-Messaging2.md §4), for the shell's phone check: `{available,
+/// on, lastSync, error, message}` (`crate::contacts::state_of`), and with `offer`, `offer` true once after a sign-in
+/// where the sync can be turned on and is not (the shell's one-time offer). The shell's page only.
+#[tauri::command(async)]
+pub(crate) fn contacts_sync_state(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    offer: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let account = host.signed_in().ok_or("No account is signed in")?;
+    let state = moqui_client_tauri::state(&app)?;
+    let mut answer = contacts_state(&state.core, &account);
+    if offer == Some(true) {
+        answer["offer"] = crate::contacts::offer(host.client_dir(), &account, &answer).into();
+    }
+    Ok(answer)
+}
+
+/// The sync's state of `account` ([`contacts_sync_state`], and the phone check's `contactsSync`).
+fn contacts_state(core: &moqui_client::app::Client, account: &str) -> serde_json::Value {
+    let available = core.server_sync_of(account).contacts_url.is_some();
+    let kept = moqui_client::carddav::Credentials::load(core.keys(), account).is_some();
+    crate::contacts::state_of(available, kept, &crate::contacts::native_state(account))
+}
+
+/// Turn the contacts sync on for the current account (plans/Comms-Messaging2.md §4), after the page ran
+/// `moqui.reauth.ensure()`: `{state}` of `crate::contacts::Enabled` (`unavailable` without the server's contact books,
+/// `permissionDenied`, `reauthRequired`, for which the page runs `moqui.reauth.confirm()` and asks once more,
+/// `refused`, `on`). The contacts permissions are asked here, after the app's dialog that says why. The shell's page
+/// only. Waits for the person's answer and makes a request, so on Tauri's blocking pool.
+#[tauri::command]
+pub(crate) async fn contacts_sync_enable(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let account = host.signed_in().ok_or("No account is signed in")?;
+    let dir = host.client_dir().to_path_buf();
+    moqui_client_tauri::commands::blocking(move || {
+        let state = moqui_client_tauri::state(&app)?;
+        let core = &state.core;
+        let contacts_url = core.server_sync_of(&account).contacts_url;
+        let asked = crate::native::asked(core)
+            .into_iter()
+            .find(|asked| asked.account.id == account)
+            .ok_or_else(|| format!("the account {account} is not signed in here"))?;
+        let period = crate::contacts::period(crate::native::push_registered(&dir, &account));
+        let enabled = crate::contacts::enable(
+            contacts_url.as_deref(),
+            core.keys(),
+            &asked,
+            period,
+            &crate::contacts::AndroidPhone,
+            &crate::native::ProxyPoster(core),
+        )?;
+        Ok(enabled.to_json())
+    })
+    .await
+}
+
+/// Turn the contacts sync off for the current account: its password revoked on the server, its key store entry deleted
+/// and the Android account removed with the contacts it synced (they stay on the server). `{state: off}`. The shell's
+/// page only; on Tauri's blocking pool (a request).
+#[tauri::command]
+pub(crate) async fn contacts_sync_disable(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let account = host.signed_in().ok_or("No account is signed in")?;
+    moqui_client_tauri::commands::blocking(move || {
+        let state = moqui_client_tauri::state(&app)?;
+        let core = &state.core;
+        let asked = crate::native::asked(core)
+            .into_iter()
+            .find(|asked| asked.account.id == account);
+        crate::contacts::disable(
+            core.keys(),
+            &account,
+            asked.as_ref(),
+            &crate::contacts::AndroidPhone,
+            &crate::native::ProxyPoster(core),
+        );
+        Ok(serde_json::json!({"state": "off"}))
+    })
+    .await
 }
 
 /// A contacts search's term: trimmed, no control characters, two to 100 characters; none otherwise.

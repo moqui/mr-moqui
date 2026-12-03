@@ -31,11 +31,14 @@
 //!   shell, a Decline and the push token's registration go to the server from Rust with no webview.
 //! - [`dial`]: the phone's dialer and Contacts calling a number through the app's calling account, which the app's
 //!   Dialer places (plans/archive/Comms-Messaging.md §9.1).
+//! - [`contacts`]: the server's contact books synced into the phone's contacts by an Android sync adapter, its network
+//!   part in `moqui_client::carddav` (plans/Comms-Messaging2.md §4).
 
 #[cfg(target_os = "android")]
 mod android;
 mod calls;
 mod commands;
+mod contacts;
 mod dial;
 mod host;
 mod join;
@@ -167,6 +170,10 @@ pub fn run() {
             commands::call_dial_from,
             commands::contacts_search,
             commands::contact_names,
+            commands::contact_photos,
+            commands::contacts_sync_state,
+            commands::contacts_sync_enable,
+            commands::contacts_sync_disable,
             commands::location_allow,
             commands::location_share_start,
             commands::location_share_stop,
