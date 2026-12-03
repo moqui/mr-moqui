@@ -512,7 +512,7 @@ The module was not kept; what it proved and what the code says:
     (listed first, the account's name and email) and from the demo's Mary Doe found by a search (her address in its
     parts, her country chosen in a `<select>` by its code), sees a label and a line of each in the list, never an
     address, and is refused Joe Developer's personal contact by its id; 51 checks. The chrome's list shows the same
-    over the scan (your own, then the search's). Found on the way: `/rest/s1/moqui/wiki/capture` (AT5) is under the
-    `MOQUI_API` grant alone, which is `ADMIN`'s, so by the seed grants a user outside `ADMIN` cannot keep a page (read
-    from the data, not yet tried); the walk signs in as john.doe, an `ADMIN`, so it did not show. `/moqui/fill` has its own
-    grant to every signed-in user.
+    over the scan (your own, then the search's). Found on the way and fixed: `/rest/s1/moqui/wiki/capture` (AT5) was under
+    the `MOQUI_API` grant alone, which is `ADMIN`'s, so a user outside `ADMIN` was refused a keep (403); the walk signs
+    in as john.doe, an `ADMIN`, so it did not show. The capture path now has its own grant to every signed-in user
+    (`MOQUI_API_WIKI_CAPTURE`; WikiCapture.spec.js keeps a page over it as such a user), as `/moqui/fill` has.
