@@ -1,7 +1,10 @@
 # Autofill and browsing tools
 
 Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
-capabilities re-scoped to webview labels); AT1 to AT6 next. The facts of §1 were read from the code on 2026-11-30 and
+capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
+viewer); AT2 built (push-to-talk, the call's state to the desktop app, its mini window and call key); AT3 built (web
+tabs, the patched runtime, the chrome, the side panel), but for the macOS renderer's `window.ipc` (SEC-CLI-132); AT4 to
+AT6 next. The facts of §1 were read from the code on 2026-11-30 and
 checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
 [Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
 
@@ -172,7 +175,10 @@ page can reach:
   OS's lock and sleep, on sign-out, on revocation and when another account becomes current, rollback memory, and
   device memory with its server record. `item_otp` stays passive.
 - **In the node modes** the host has no account and no device key today. D9 (decided in AT0): the app is a client of
-  its own node for the vault, with a device key the signed-in page asks the node for through the bridge. The vault
+  its own node for the vault, with a device key of its own. AT1 makes it by the client's own sign-in, from the quick
+  viewer, once (`/rest/login` with `createLoginKey`, a key in the user's device list), not from the page: no page
+  ever holds it, and the node needs no new way to make keys. The personal key is sent to it, as to any device, only
+  after a strong sign-in (a second factor or SSO). The vault
   client reads the server through a transport trait: HTTP for the client mode and the sidecar's loopback,
   `moqui_host::in_process::InProcess::request` for the node in process, which has no port. Device memory and rollback
   memory then work as in the client. The node's vault screens may later use the native session too; they are not
@@ -239,6 +245,12 @@ generator on a `new-password` field. Watching forms to offer a save unasked come
   the app's (the user's choice, not a typing key) everywhere else, taken before a web tab's page sees it. An encrypted
   call is unchanged: an off track sends silence.
 - **Mute key.** The same global key toggles mute when push-to-talk is off.
+- **As built (AT2):** the page reports `call_state` (joined, voice, video, held, left) and `call_status` (muted,
+  push-to-talk, talking, the speaker's name, the start); the host asks `moqui.call.hostAction` (mute, unmute, toggle,
+  leave, talk-down, talk-up). A press sends no `rtc:"mute"` frame: with push-to-talk the call is unmuted and the track
+  off between presses, and holding to talk lets go a mute made elsewhere. The mini window shows while a call is live
+  and the main window is not focused, without taking the focus; closed, it stays away until the main window was in
+  front again. The hint listens on a clone of the microphone's track, which stays on.
 - **On the phone:** a hold button in the call's UI, and Mute on the call's notification.
 
 ### 3.10 Capture and the Commons tools
@@ -312,9 +324,9 @@ review.
 | Phase | What | Done when |
 |---|---|---|
 | AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | Done 2026-12-03 on macOS: D3 and D9 decided, the patches listed and the plan corrected (§9); Linux in Testing-Needed |
-| AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | A sign-in is found by site name and copied from the viewer with any browser in front, in each node mode |
-| AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | A call is muted and talked into from another application |
-| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page |
+| AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | Built 2026-12-03: the rules and the session by their tests; the viewer opened and signed in to the node in process on macOS. A sign-in copied from the viewer with another browser in front is a person's check (Testing-Needed) |
+| AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | Built 2026-12-03: push-to-talk in WebrootCall.js (Settings, Calls; Hold to talk in the call, its compact view and the floating call; Space in the call's view; a 300 ms tail; the hint) by the call's client spec; the desktop's `call_state`/`call_status`, the mini window (`tools/call.rs`, `splash/call.html`) and the call key `CmdOrCtrl+Alt+Shift+M` by the app's tests. Talking from another application is a person's check (Testing-Needed). Left: the key is fixed until AT3's settings let the user choose it; the call chip is AT3's chrome; Mute on the phone's call notification is AT7's (the phone has Hold to talk from the web client) |
+| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). Left: find in page; asking per site for a permission (AT6); the release warning, once Release-Checks has its notice; the tabs of an account signed out keep its profile until closed |
 | AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused |
 | AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images |
 | AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site | |
@@ -449,3 +461,14 @@ The module was not kept; what it proved and what the code says:
     embedded browser and the lack of Widevine (CEF's standard builds carry no Widevine module) are AT3's to see on
     the live sites; that a browser extension's keys (`chrome.commands`) fire only on key down, so it has no
     hold-to-talk key, is from Chrome's documentation and is AT9's to confirm.
+11. **AT3 as built, live on macOS** (2026-12-03, `./moq desktop dev` with the DevTools port): a link of the node's
+    page opened a web tab; in it `__TAURI_INTERNALS__` and `moquiDesktop` were undefined, a fetch of
+    `moqui-node.localhost` and `tauri.localhost` failed while a developer's `localhost` server answered, and its profile
+    `web-node` was made beside the app's. `window.ipc` was still an object in the tab, its isolated world and its
+    cross-site frame: on macOS the render processes are the bundler's own helper (`tauri-cli`'s `cef-helper`), which the
+    runtime patch does not reach; the browser process drops the messages (no IPC handler), so it is inert, and closing it
+    is SEC-CLI-132. The side panel made the app's page 400 px wide, `visible` throughout, its tray opened on Today (or a
+    count's tab) and closed after; history kept nothing of a private tab. Found on the way: a command that is not async
+    runs on the main thread inside CEF's message pump, where a getter of a webview or a window (its URL, its focus)
+    waits on that same thread and the app hangs; every command of the tools and the browser is async now (the viewer's
+    and the call controls' were not), with a test that keeps them so.

@@ -36,6 +36,7 @@
 //!   key replaced, or the device's key no longer taken. It also ends on the page's Lock with forget and on sign-out, and
 //!   while a session opened from it is open the app asks the server every few minutes and locks when the record ends.
 
+pub mod host;
 pub mod memory;
 mod seen;
 pub mod server;
@@ -97,6 +98,9 @@ struct Open {
     used: i64,
     /// The device memory it was opened from or made, and when that ends (epoch millis): the session locks then too.
     memory: Option<(String, i64)>,
+    /// The host's session only ([`host::HOST_PAGE`]): the open vaults and their items' summaries, dropped with the
+    /// session when it locks.
+    host: Option<host::Held>,
 }
 
 /// A session by account and page (the webview's label).
@@ -287,6 +291,7 @@ impl Vaults {
                 session: Session::default(),
                 used: now,
                 memory: None,
+                host: None,
             });
             if !PASSIVE_OPS.contains(&op) {
                 entry.used = now;
@@ -752,6 +757,7 @@ impl Vaults {
                         session,
                         used: now,
                         memory: Some((record.memory_id.clone(), record.until)),
+                        host: None,
                     },
                 );
                 Restore::Opened(answer)

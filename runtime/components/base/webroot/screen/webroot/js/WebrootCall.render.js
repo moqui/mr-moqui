@@ -6,8 +6,8 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "8ae75411", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
+        "m-call": { hash: "4d03e452", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_btn = _resolveComponent("q-btn")
@@ -26,8 +26,8 @@
               const _component_m_call_presenter = _resolveComponent("m-call-presenter")
               const _component_m_call_compact = _resolveComponent("m-call-compact")
               const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
-              const _component_q_menu = _resolveComponent("q-menu")
               const _component_q_badge = _resolveComponent("q-badge")
+              const _component_q_menu = _resolveComponent("q-menu")
               const _component_m_call_actions = _resolveComponent("m-call-actions")
               const _component_m_ext_actions = _resolveComponent("m-ext-actions")
               const _component_m_avatar = _resolveComponent("m-avatar")
@@ -39,6 +39,7 @@
 
               return (_openBlock(), _createElementBlock("div", {
                 class: _normalizeClass(["m-call column", _ctx.fullScreen ? 'm-call-full' : 'q-gutter-sm']),
+                "data-call-keys": "",
                 style: _normalizeStyle(_ctx.fullScreen ? 'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto' : '')
               }, [
                 (!(_ctx.inThis && _ctx.compactLayout))
@@ -725,24 +726,61 @@
                       key: 21,
                       class: "row justify-center q-gutter-sm q-mt-sm"
                     }, [
-                      _createVNode(_component_q_btn, {
-                        round: "",
-                        unelevated: "",
-                        color: _ctx.call.muted ? 'negative' : 'grey-8',
-                        icon: _ctx.call.muted ? 'sym_o_mic_off' : 'sym_o_mic',
-                        "aria-label": _ctx.t('Mute'),
-                        onClick: $event => (_ctx.moquiCall().toggleMute())
-                      }, {
-                        default: _withCtx(() => [
-                          _createVNode(_component_q_tooltip, null, {
+                      (!_ctx.call.settings.pushToTalk)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 0,
+                            round: "",
+                            unelevated: "",
+                            color: _ctx.call.muted ? 'negative' : 'grey-8',
+                            icon: _ctx.call.muted ? 'sym_o_mic_off' : 'sym_o_mic',
+                            "aria-label": _ctx.t('Mute'),
+                            onClick: $event => (_ctx.moquiCall().toggleMute())
+                          }, {
                             default: _withCtx(() => [
-                              _createTextVNode(_toDisplayString(_ctx.call.muted ? _ctx.t('Unmute') : _ctx.t('Mute')), 1)
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.call.muted ? _ctx.t('Unmute') : _ctx.t('Mute')), 1)
+                                ]),
+                                _: 1
+                              })
                             ]),
                             _: 1
-                          })
-                        ]),
-                        _: 1
-                      }, 8, ["color", "icon", "aria-label", "onClick"]),
+                          }, 8, ["color", "icon", "aria-label", "onClick"]))
+                        : (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
+                            round: "",
+                            unelevated: "",
+                            color: _ctx.call.talking ? 'positive' : 'grey-8',
+                            icon: _ctx.call.talking ? 'sym_o_mic' : 'sym_o_mic_off',
+                            class: "m-call-talk",
+                            "aria-label": _ctx.t('Hold to talk'),
+                            "aria-pressed": _ctx.call.talking ? 'true' : 'false',
+                            onPointerdown: _withModifiers($event => (_ctx.moquiCall().talkDown()), ["stop"]),
+                            onPointerup: $event => (_ctx.moquiCall().talkUp()),
+                            onPointercancel: $event => (_ctx.moquiCall().talkUp()),
+                            onPointerleave: $event => (_ctx.moquiCall().talkUp()),
+                            onContextmenu: _withModifiers(() => {}, ["prevent"]),
+                            onClick: _withModifiers(() => {}, ["stop"])
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.call.talkHint ? _ctx.t('You are speaking: hold Space or this button to talk') : _ctx.t('Hold to talk (Space)')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              (_ctx.call.talkHint)
+                                ? (_openBlock(), _createBlock(_component_q_badge, {
+                                    key: 0,
+                                    floating: "",
+                                    color: "warning",
+                                    rounded: "",
+                                    class: "m-call-talk-hint"
+                                  }))
+                                : _createCommentVNode("", true)
+                            ]),
+                            _: 1
+                          }, 8, ["color", "icon", "aria-label", "aria-pressed", "onPointerdown", "onPointerup", "onPointercancel", "onPointerleave", "onContextmenu", "onClick"])),
                       _createVNode(_component_q_btn, {
                         round: "",
                         unelevated: "",
@@ -782,7 +820,7 @@
                       }, 8, ["color", "aria-label", "onClick"]),
                       (_ctx.call.captions.allowed || _ctx.call.captions.on)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 0,
+                            key: 2,
                             round: "",
                             unelevated: "",
                             color: _ctx.call.captions.on ? 'primary' : 'grey-8',
@@ -885,7 +923,7 @@
                       }, 8, ["aria-label", "onClick"]),
                       (_ctx.canRecord && !_ctx.recording)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 1,
+                            key: 3,
                             round: "",
                             unelevated: "",
                             color: "grey-8",
@@ -906,7 +944,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.canRecord && _ctx.recording)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 2,
+                            key: 4,
                             round: "",
                             unelevated: "",
                             color: "negative",
@@ -970,7 +1008,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.hasPhone)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 3,
+                            key: 5,
                             round: "",
                             unelevated: "",
                             color: "grey-8",
@@ -1014,7 +1052,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.inThis && _ctx.known && _ctx.known.status !== 'ended')
                         ? (_openBlock(), _createBlock(_component_m_call_actions, {
-                            key: 4,
+                            key: 6,
                             view: _ctx.known
                           }, null, 8, ["view"]))
                         : _createCommentVNode("", true),
@@ -1038,7 +1076,7 @@
                       }, 8, ["aria-label", "onClick"]),
                       (_ctx.isHost && _ctx.known && _ctx.known.kind !== 'direct')
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 5,
+                            key: 7,
                             flat: "",
                             "no-caps": "",
                             color: "negative",
@@ -1048,7 +1086,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.known)
                         ? (_openBlock(), _createBlock(_component_m_ext_actions, {
-                            key: 6,
+                            key: 8,
                             slot: "call-actions",
                             item: {callSessionId: _ctx.callSessionId}
                           }, null, 8, ["item"]))
@@ -1533,8 +1571,8 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "ef2304a4", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, resolveDirective: _resolveDirective } = Vue
+        "m-call-compact": { hash: "2bbf8681", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_tooltip = _resolveComponent("q-tooltip")
@@ -1548,6 +1586,7 @@
               const _component_m_call_video = _resolveComponent("m-call-video")
               const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
               const _component_m_avatar = _resolveComponent("m-avatar")
+              const _component_q_badge = _resolveComponent("q-badge")
               const _component_q_item_section = _resolveComponent("q-item-section")
               const _component_q_item = _resolveComponent("q-item")
               const _component_q_list = _resolveComponent("q-list")
@@ -1556,6 +1595,7 @@
 
               return (_openBlock(), _createElementBlock("div", {
                 class: "m-call-compact column no-wrap",
+                "data-call-keys": "",
                 style: _normalizeStyle(_ctx.float ? 'min-height:100%' : _ctx.panel ? 'min-height:calc(100vh - 140px)' : 'min-height:calc(100vh - 16px)')
               }, [
                 _withDirectives(_createElementVNode("div", { class: "row items-center no-wrap q-mb-xs" }, [
@@ -1823,27 +1863,64 @@
                     ]))
                   : _createCommentVNode("", true),
                 _withDirectives(_createElementVNode("div", { class: "row justify-center items-center no-wrap q-gutter-sm q-py-sm m-call-controls" }, [
-                  _createVNode(_component_q_btn, {
-                    round: "",
-                    unelevated: "",
-                    color: _ctx.call.muted ? 'negative' : 'grey-8',
-                    icon: _ctx.call.muted ? 'sym_o_mic_off' : 'sym_o_mic',
-                    "aria-label": _ctx.call.muted ? _ctx.t('Unmute') : _ctx.t('Mute'),
-                    onClick: $event => (_ctx.moquiCall().toggleMute())
-                  }, {
-                    default: _withCtx(() => [
-                      _createVNode(_component_q_tooltip, null, {
-                        default: _withCtx(() => [
-                          _createTextVNode(_toDisplayString(_ctx.call.muted ? _ctx.t('Unmute') : _ctx.t('Mute')), 1)
-                        ]),
-                        _: 1
-                      })
-                    ]),
-                    _: 1
-                  }, 8, ["color", "icon", "aria-label", "onClick"]),
-                  (_ctx.hostRoutes.length)
+                  (!_ctx.call.settings.pushToTalk)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
                         key: 0,
+                        round: "",
+                        unelevated: "",
+                        color: _ctx.call.muted ? 'negative' : 'grey-8',
+                        icon: _ctx.call.muted ? 'sym_o_mic_off' : 'sym_o_mic',
+                        "aria-label": _ctx.call.muted ? _ctx.t('Unmute') : _ctx.t('Mute'),
+                        onClick: $event => (_ctx.moquiCall().toggleMute())
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_tooltip, null, {
+                            default: _withCtx(() => [
+                              _createTextVNode(_toDisplayString(_ctx.call.muted ? _ctx.t('Unmute') : _ctx.t('Mute')), 1)
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["color", "icon", "aria-label", "onClick"]))
+                    : (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 1,
+                        round: "",
+                        unelevated: "",
+                        color: _ctx.call.talking ? 'positive' : 'grey-8',
+                        icon: _ctx.call.talking ? 'sym_o_mic' : 'sym_o_mic_off',
+                        class: "m-call-talk",
+                        "aria-label": _ctx.t('Hold to talk'),
+                        "aria-pressed": _ctx.call.talking ? 'true' : 'false',
+                        onPointerdown: _withModifiers($event => (_ctx.moquiCall().talkDown()), ["stop"]),
+                        onPointerup: $event => (_ctx.moquiCall().talkUp()),
+                        onPointercancel: $event => (_ctx.moquiCall().talkUp()),
+                        onPointerleave: $event => (_ctx.moquiCall().talkUp()),
+                        onContextmenu: _withModifiers(() => {}, ["prevent"]),
+                        onClick: _withModifiers(() => {}, ["stop"])
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_tooltip, null, {
+                            default: _withCtx(() => [
+                              _createTextVNode(_toDisplayString(_ctx.call.talkHint ? _ctx.t('You are speaking: hold Space or this button to talk') : _ctx.t('Hold to talk (Space)')), 1)
+                            ]),
+                            _: 1
+                          }),
+                          (_ctx.call.talkHint)
+                            ? (_openBlock(), _createBlock(_component_q_badge, {
+                                key: 0,
+                                floating: "",
+                                color: "warning",
+                                rounded: "",
+                                class: "m-call-talk-hint"
+                              }))
+                            : _createCommentVNode("", true)
+                        ]),
+                        _: 1
+                      }, 8, ["color", "icon", "aria-label", "aria-pressed", "onPointerdown", "onPointerup", "onPointercancel", "onPointerleave", "onContextmenu", "onClick"])),
+                  (_ctx.hostRoutes.length)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 2,
                         round: "",
                         unelevated: "",
                         color: _ctx.call.hostAudio.route === 'speaker' ? 'primary' : 'grey-8',
@@ -1898,7 +1975,7 @@
                     : _createCommentVNode("", true),
                   (_ctx.canOutput)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 1,
+                        key: 3,
                         round: "",
                         unelevated: "",
                         color: "grey-8",
@@ -1970,7 +2047,7 @@
                   }, 8, ["color", "icon", "aria-label", "onClick"]),
                   (_ctx.canFlip)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 2,
+                        key: 4,
                         round: "",
                         unelevated: "",
                         color: "grey-8",
@@ -1991,7 +2068,7 @@
                     : _createCommentVNode("", true),
                   (_ctx.view.status !== 'ended')
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 3,
+                        key: 5,
                         round: "",
                         unelevated: "",
                         color: "grey-8",
@@ -2012,7 +2089,7 @@
                     : _createCommentVNode("", true),
                   (_ctx.hasPhone)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 4,
+                        key: 6,
                         round: "",
                         unelevated: "",
                         color: "grey-8",
@@ -2241,8 +2318,8 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-call-dock": { hash: "45bd7a99", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, createVNode: _createVNode, Teleport: _Teleport, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, resolveDirective: _resolveDirective, withDirectives: _withDirectives, withKeys: _withKeys, normalizeClass: _normalizeClass } = Vue
+        "m-call-dock": { hash: "95bf224b", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, createVNode: _createVNode, Teleport: _Teleport, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, resolveDirective: _resolveDirective, withDirectives: _withDirectives, withKeys: _withKeys, normalizeClass: _normalizeClass, withModifiers: _withModifiers } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_call = _resolveComponent("m-call")
@@ -2266,6 +2343,7 @@
               const _component_m_call_video = _resolveComponent("m-call-video")
               const _component_m_call_presentation = _resolveComponent("m-call-presentation")
               const _component_q_space = _resolveComponent("q-space")
+              const _component_q_badge = _resolveComponent("q-badge")
               const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("div", { class: "m-call-dock" }, [
@@ -2746,6 +2824,7 @@
                       default: _withCtx(() => [
                         _createVNode(_component_q_card, {
                           class: "m-live-call",
+                          "data-call-keys": "",
                           style: {"width":"320px"}
                         }, {
                           default: _withCtx(() => [
@@ -2787,14 +2866,52 @@
                               default: _withCtx(() => [
                                 _createElementVNode("span", { class: "text-caption q-ml-sm" }, _toDisplayString(_ctx.elapsed), 1),
                                 _createVNode(_component_q_space),
-                                _createVNode(_component_q_btn, {
-                                  flat: "",
-                                  round: "",
-                                  dense: "",
-                                  icon: _ctx.call.muted ? 'sym_o_mic_off' : 'sym_o_mic',
-                                  "aria-label": _ctx.t('Mute'),
-                                  onClick: $event => {$event.stopPropagation(); _ctx.moquiCall().toggleMute()}
-                                }, null, 8, ["icon", "aria-label", "onClick"]),
+                                (!_ctx.call.settings.pushToTalk)
+                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                      key: 0,
+                                      flat: "",
+                                      round: "",
+                                      dense: "",
+                                      icon: _ctx.call.muted ? 'sym_o_mic_off' : 'sym_o_mic',
+                                      "aria-label": _ctx.t('Mute'),
+                                      onClick: $event => {$event.stopPropagation(); _ctx.moquiCall().toggleMute()}
+                                    }, null, 8, ["icon", "aria-label", "onClick"]))
+                                  : (_openBlock(), _createBlock(_component_q_btn, {
+                                      key: 1,
+                                      flat: "",
+                                      round: "",
+                                      dense: "",
+                                      color: _ctx.call.talking ? 'positive' : 'grey-8',
+                                      icon: _ctx.call.talking ? 'sym_o_mic' : 'sym_o_mic_off',
+                                      class: "m-call-talk",
+                                      "aria-label": _ctx.t('Hold to talk'),
+                                      "aria-pressed": _ctx.call.talking ? 'true' : 'false',
+                                      onPointerdown: _withModifiers($event => (_ctx.moquiCall().talkDown()), ["stop"]),
+                                      onPointerup: $event => (_ctx.moquiCall().talkUp()),
+                                      onPointercancel: $event => (_ctx.moquiCall().talkUp()),
+                                      onPointerleave: $event => (_ctx.moquiCall().talkUp()),
+                                      onContextmenu: _withModifiers(() => {}, ["prevent"]),
+                                      onClick: _withModifiers(() => {}, ["stop"])
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_tooltip, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.call.talkHint ? _ctx.t('You are speaking: hold Space or this button to talk') : _ctx.t('Hold to talk (Space)')), 1)
+                                          ]),
+                                          _: 1
+                                        }),
+                                        (_ctx.call.talkHint)
+                                          ? (_openBlock(), _createBlock(_component_q_badge, {
+                                              key: 0,
+                                              floating: "",
+                                              color: "warning",
+                                              rounded: "",
+                                              class: "m-call-talk-hint"
+                                            }))
+                                          : _createCommentVNode("", true)
+                                      ]),
+                                      _: 1
+                                    }, 8, ["color", "icon", "aria-label", "aria-pressed", "onPointerdown", "onPointerup", "onPointercancel", "onPointerleave", "onContextmenu", "onClick"])),
                                 _createVNode(_component_q_btn, {
                                   flat: "",
                                   round: "",
@@ -2805,7 +2922,7 @@
                                 }, null, 8, ["icon", "aria-label", "onClick"]),
                                 (_ctx.canPip)
                                   ? (_openBlock(), _createBlock(_component_q_btn, {
-                                      key: 0,
+                                      key: 2,
                                       flat: "",
                                       round: "",
                                       dense: "",

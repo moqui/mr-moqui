@@ -1,0 +1,320 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The web tabs' chrome (src/browser/chrome.rs, plans/Autofill-Tools.md §3.1, D2): the app's own page above the tabs
+     of the main window, with the tab strip (the app first), the address line, the page's actions, the side panel's
+     button, the shell's counts and the call chip. Its menu (a new tab, history, bookmarks, settings) opens over the
+     window. It calls only its own browser_ commands, which only this page in its webview may call. Text is set as
+     text, never as HTML: a site's title and address are the site's. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabs</title>
+<style>
+    :root { color-scheme: light dark; --bg: #eceff1; --tab: #fafafa; --fg: #1d1d1d; --muted: #666; --line: #cfd8dc;
+        --accent: #1565c0; --warn: #b26a00; --err: #b00020; --ok: #2e7d32; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #202124; --tab: #2d2e31; --fg: #e8eaed; --muted: #9aa0a6;
+        --line: #3c4043; --accent: #8ab4f8; --warn: #fdd663; --err: #f28b82; --ok: #81c995; } }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; user-select: none;
+        font: 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    button { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 6px; padding: 4px 8px;
+        cursor: pointer; }
+    button:hover { background: rgba(127, 127, 127, .18); }
+    button:disabled { opacity: .4; cursor: default; background: transparent; }
+    .strip { display: flex; align-items: flex-end; gap: 2px; height: 36px; padding: 0 6px; }
+    .tabs { display: flex; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+    .tab { display: flex; align-items: center; gap: 4px; max-width: 220px; min-width: 60px; height: 30px; padding: 0 6px 0 10px;
+        border-radius: 8px 8px 0 0; cursor: default; flex: 0 1 auto; }
+    .tab.front { background: var(--tab); }
+    .tab .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tab .x { padding: 0 5px; line-height: 18px; }
+    .tab.app { font-weight: 600; min-width: 0; }
+    .tab.private .name::before { content: "🕶 "; }
+    .right { display: flex; align-items: center; gap: 4px; height: 36px; margin-left: auto; }
+    .badge { background: var(--accent); color: #fff; border-radius: 10px; padding: 1px 7px; font-size: 12px; }
+    .call { display: flex; align-items: center; gap: 4px; border: 1px solid var(--ok); border-radius: 14px; padding: 0 4px 0 10px; height: 26px; }
+    .call .when { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .call .off { color: var(--err); }
+    .bar { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 6px; background: var(--tab); }
+    .site { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 30px; padding: 0 10px;
+        border-radius: 15px; background: var(--bg); }
+    .site input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--fg); font: inherit; outline: none; }
+    .lock { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .lock.insecure { color: var(--err); }
+    .note { color: var(--warn); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+    .note.err { color: var(--err); }
+    .on { color: var(--accent); }
+    .menu { display: none; position: fixed; inset: 0; overflow: auto; background: var(--tab); padding: 16px 20px; user-select: text; }
+    .menu.open { display: block; }
+    .menu h2 { font-size: 14px; margin: 18px 0 6px; }
+    .menu .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+    .menu input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; }
+    .menu ul { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; }
+    .menu li { display: flex; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+    .menu li:hover { background: var(--bg); }
+    .menu li .t { flex: 0 1 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .menu li .u { flex: 1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .menu .about { color: var(--muted); max-width: 70ch; }
+    .error { color: var(--err); }
+</style>
+</head>
+<body>
+<div class="strip">
+    <div class="tabs" id="tabs"></div>
+    <button id="new" type="button" title="New tab">＋</button>
+    <div class="right" id="right"></div>
+</div>
+<div class="bar">
+    <button id="back" type="button" title="Back">◀</button>
+    <button id="forward" type="button" title="Forward">▶</button>
+    <button id="reload" type="button" title="Reload">⟳</button>
+    <div class="site">
+        <span class="lock" id="lock"></span>
+        <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="Address">
+        <span class="note" id="note"></span>
+    </div>
+    <button id="star" type="button" title="Bookmark this page">☆</button>
+    <button id="panel" type="button" title="Show the app beside the page">◧</button>
+    <button id="more" type="button" title="Menu">⋯</button>
+</div>
+<div class="menu" id="menu">
+    <div class="row"><strong style="flex:1">Web tabs</strong><button id="menuClose" type="button">Close</button></div>
+    <div class="row">
+        <input id="newAddress" type="text" spellcheck="false" autocomplete="off" placeholder="A web address, as example.com">
+        <button id="openNew" type="button">Open</button>
+        <button id="openPrivate" type="button" title="A tab that keeps nothing: no history, cookies or storage after it closes">Private tab</button>
+    </div>
+    <div class="error" id="menuError"></div>
+    <div class="row" id="pageActions">
+        <span style="color:var(--muted)">This page:</span>
+        <button type="button" data-go="external">Open in the system browser</button>
+        <button type="button" data-go="print">Print…</button>
+        <button type="button" data-go="zoom-out" title="Smaller">−</button>
+        <button type="button" data-go="zoom-reset">100%</button>
+        <button type="button" data-go="zoom-in" title="Larger">+</button>
+    </div>
+    <h2>Bookmarks</h2>
+    <ul id="bookmarks"></ul>
+    <h2>History</h2>
+    <div class="row"><input id="historyQuery" type="text" placeholder="Search the history"><button id="clearHistory" type="button">Clear history</button></div>
+    <ul id="history"></ul>
+    <h2>Settings</h2>
+    <label class="row"><input id="linksInTabs" type="checkbox"> Open links to other sites in a tab (else in the system browser)</label>
+    <label class="row"><input id="tabsOff" type="checkbox"> Turn web tabs off</label>
+    <h2>About</h2>
+    <p class="about" id="about"></p>
+</div>
+<script>
+(function () {
+    "use strict";
+    const ipc = window.__TAURI_INTERNALS__;
+    const $ = (id) => document.getElementById(id);
+    const ask = (cmd, args) => ipc.invoke(cmd, args || {});
+    const quiet = (cmd, args) => ask(cmd, args).catch((err) => console.info(cmd + " failed", err));
+    const message = (err) => String(err && err.message ? err.message : err);
+    let state = { tabs: [], front: null, counts: {}, call: null, settings: {} };
+    let editing = false;
+
+    function el(tag, text, cls) {
+        const node = document.createElement(tag);
+        if (text != null) node.textContent = text;
+        if (cls) node.className = cls;
+        return node;
+    }
+    function front() { return state.tabs.find((tab) => tab.id === state.front) || null; }
+    function clock(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000));
+        const two = (n) => String(n).padStart(2, "0");
+        return (s >= 3600 ? Math.floor(s / 3600) + ":" + two(Math.floor(s % 3600 / 60)) : String(Math.floor(s / 60))) + ":" + two(s % 60);
+    }
+
+    function renderTabs() {
+        const box = $("tabs");
+        box.replaceChildren();
+        const app = el("div", null, "tab app" + (state.front == null ? " front" : ""));
+        app.appendChild(el("span", "MR Moqui", "name"));
+        app.title = "The app";
+        app.addEventListener("click", () => quiet("browser_select", { id: null }));
+        box.appendChild(app);
+        for (const tab of state.tabs) {
+            const node = el("div", null, "tab" + (tab.id === state.front ? " front" : "") + (tab.private ? " private" : ""));
+            const name = el("span", (tab.loading ? "… " : "") + (tab.title || tab.url), "name");
+            node.title = tab.url;
+            const close = el("button", "×", "x");
+            close.title = "Close the tab";
+            close.addEventListener("click", (event) => { event.stopPropagation(); quiet("browser_close", { id: tab.id }); });
+            node.addEventListener("click", () => quiet("browser_select", { id: tab.id }));
+            node.addEventListener("auxclick", (event) => { if (event.button === 1) quiet("browser_close", { id: tab.id }); });
+            node.append(name, close);
+            box.appendChild(node);
+        }
+    }
+
+    function renderRight() {
+        const box = $("right");
+        box.replaceChildren();
+        const call = state.call;
+        if (call) {
+            const chip = el("div", null, "call");
+            const name = el("span", call.held ? (call.name || "Call") + " (on hold)" : call.name || "Call");
+            name.style.cursor = "pointer";
+            name.title = "Show the call";
+            name.addEventListener("click", () => quiet("browser_call", { action: "show" }));
+            const when = el("span", call.since ? clock(Date.now() - call.since) : "", "when");
+            when.id = "callWhen";
+            const mic = el("button", call.pushToTalk ? (call.talking ? "🎙 Talking" : "🎙 Hold") : call.muted ? "🎙 Unmute" : "🎙 Mute",
+                call.muted || (call.pushToTalk && !call.talking) ? "off" : "");
+            if (call.pushToTalk) {
+                mic.addEventListener("pointerdown", () => quiet("browser_call", { action: "talk-down" }));
+                const up = () => quiet("browser_call", { action: "talk-up" });
+                mic.addEventListener("pointerup", up);
+                mic.addEventListener("pointerleave", up);
+            } else {
+                mic.addEventListener("click", () => quiet("browser_call", { action: "toggle" }));
+            }
+            const leave = el("button", "Leave");
+            leave.addEventListener("click", () => quiet("browser_call", { action: "leave" }));
+            chip.append(name, when, mic, leave);
+            box.appendChild(chip);
+        }
+        // the shell's counts: a badge opens the app beside the page on that tab of its tray
+        for (const [key, count] of Object.entries(state.counts || {})) {
+            if (!(count > 0)) continue;
+            const badge = el("button", null);
+            badge.append(el("span", key + " "), el("span", count > 99 ? "99+" : String(count), "badge"));
+            badge.title = "Show " + key + " beside the page";
+            badge.addEventListener("click", () => {
+                if (state.front == null) quiet("browser_select", { id: null });
+                else quiet("browser_panel", { on: true, tab: key });
+            });
+            box.appendChild(badge);
+        }
+    }
+
+    function renderBar() {
+        const tab = front();
+        for (const id of ["back", "forward", "reload", "star", "panel"]) $(id).disabled = !tab;
+        $("address").disabled = !tab;
+        $("reload").textContent = tab && tab.loading ? "✕" : "⟳";
+        $("reload").title = tab && tab.loading ? "Stop" : "Reload";
+        $("panel").classList.toggle("on", !!state.panel);
+        $("panel").title = state.panel ? "Hide the app beside the page" : "Show the app beside the page";
+        if (!editing) $("address").value = tab ? tab.url : "";
+        let lock = "", insecure = false;
+        if (tab) {
+            try {
+                const url = new URL(tab.url);
+                insecure = url.protocol === "http:";
+                lock = url.protocol === "https:" ? "🔒" : insecure ? "Not secure" : "";
+            } catch (e) { lock = ""; }
+        }
+        $("lock").textContent = lock;
+        $("lock").classList.toggle("insecure", insecure);
+        const note = $("note");
+        note.className = "note";
+        if (tab && tab.failed) { note.textContent = tab.failed; note.classList.add("err"); }
+        else if (tab && tab.refused.length) note.textContent = "Not allowed: " + tab.refused.join(", ");
+        else if (tab && Math.abs(tab.zoom - 1) > 0.01) note.textContent = Math.round(tab.zoom * 100) + "%";
+        else note.textContent = "";
+        note.title = note.textContent;
+    }
+
+    function renderMenu() {
+        $("menu").classList.toggle("open", !!state.expanded);
+        $("linksInTabs").checked = state.settings.linksInTabs !== false;
+        $("tabsOff").checked = state.settings.tabsOff === true;
+        $("pageActions").style.display = front() ? "" : "none";
+        $("about").textContent = "Web tabs are a companion browser on Chromium " + (state.chromium || "") +
+            ", the version this app was built with: update the app to update it. A site that does not work here opens in " +
+            "the system browser from ⋯, This page. What you browse stays on this computer.";
+    }
+
+    function render() { renderTabs(); renderRight(); renderBar(); renderMenu(); }
+
+    window.browserChanged = (next) => {
+        const wasOpen = !!state.expanded;
+        state = next || state;
+        render();
+        if (state.expanded && !wasOpen) loadLists();
+    };
+
+    function goTo(event) {
+        if (event.key !== "Enter") return;
+        const tab = front();
+        if (!tab) return;
+        const address = $("address").value;
+        ask("browser_navigate", { id: tab.id, address }).then(() => { editing = false; $("address").blur(); },
+            (err) => { $("note").textContent = message(err); $("note").className = "note err"; });
+    }
+    $("address").addEventListener("focus", () => { editing = true; $("address").select(); });
+    $("address").addEventListener("blur", () => { editing = false; renderBar(); });
+    $("address").addEventListener("keydown", (event) => {
+        if (event.key === "Escape") { editing = false; $("address").blur(); }
+        goTo(event);
+    });
+    const go = (action) => { const tab = front(); if (tab) quiet("browser_go", { id: tab.id, action }); };
+    $("back").addEventListener("click", () => go("back"));
+    $("forward").addEventListener("click", () => go("forward"));
+    $("reload").addEventListener("click", () => go(front() && front().loading ? "stop" : "reload"));
+    $("panel").addEventListener("click", () => quiet("browser_panel", { on: !state.panel, tab: null }));
+    $("star").addEventListener("click", () => {
+        const tab = front();
+        if (tab) ask("browser_bookmark", { id: tab.id }).then((on) => { $("star").textContent = on ? "★" : "☆"; }, (err) => { $("note").textContent = message(err); });
+    });
+
+    // the menu over the window
+    const expand = (on) => quiet("browser_expand", { on });
+    $("new").addEventListener("click", () => { expand(true); setTimeout(() => $("newAddress").focus(), 50); });
+    $("more").addEventListener("click", () => expand(!state.expanded));
+    $("menuClose").addEventListener("click", () => expand(false));
+    for (const button of document.querySelectorAll("[data-go]")) {
+        button.addEventListener("click", () => { go(button.dataset.go); if (button.dataset.go !== "zoom-in" && button.dataset.go !== "zoom-out") expand(false); });
+    }
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && state.expanded) expand(false);
+        const mod = event.metaKey || event.ctrlKey;
+        if (mod && event.key === "l") { event.preventDefault(); $("address").focus(); }
+        if (mod && event.key === "t") { event.preventDefault(); $("new").click(); }
+        if (mod && event.key === "w" && front()) { event.preventDefault(); quiet("browser_close", { id: front().id }); }
+    });
+    function openNew(isPrivate) {
+        $("menuError").textContent = "";
+        ask("browser_open", { address: $("newAddress").value, private: isPrivate })
+            .then(() => { $("newAddress").value = ""; }, (err) => { $("menuError").textContent = message(err); });
+    }
+    $("openNew").addEventListener("click", () => openNew(false));
+    $("openPrivate").addEventListener("click", () => openNew(true));
+    $("newAddress").addEventListener("keydown", (event) => { if (event.key === "Enter") openNew(false); });
+
+    function list(box, entries) {
+        box.replaceChildren();
+        for (const entry of entries) {
+            const item = el("li");
+            item.append(el("span", entry.title || entry.url, "t"), el("span", entry.url, "u"));
+            item.title = entry.url;
+            item.addEventListener("click", () => { $("newAddress").value = entry.url; openNew(false); });
+            box.appendChild(item);
+        }
+        if (!entries.length) box.appendChild(el("li", "None yet", "u"));
+    }
+    function loadLists() {
+        ask("browser_bookmarks").then((entries) => list($("bookmarks"), entries || []), () => null);
+        ask("browser_history", { query: $("historyQuery").value }).then((entries) => list($("history"), entries || []), () => null);
+    }
+    let searching = null;
+    $("historyQuery").addEventListener("input", () => { clearTimeout(searching); searching = setTimeout(loadLists, 200); });
+    $("clearHistory").addEventListener("click", () => ask("browser_clear_history").then(loadLists, () => null));
+    const saveSettings = () => quiet("browser_settings", { linksInTabs: $("linksInTabs").checked, tabsOff: $("tabsOff").checked });
+    $("linksInTabs").addEventListener("change", saveSettings);
+    $("tabsOff").addEventListener("change", saveSettings);
+
+    setInterval(() => {
+        const when = $("callWhen");
+        if (when && state.call && state.call.since) when.textContent = clock(Date.now() - state.call.since);
+    }, 1000);
+    ask("browser_state").then(window.browserChanged, (err) => console.info("No browser state", err));
+})();
+</script>
+</body>
+</html>

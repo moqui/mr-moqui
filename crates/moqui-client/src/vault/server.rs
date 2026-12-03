@@ -92,7 +92,7 @@ pub struct RestMemoryServer<'a> {
 }
 
 /// The secret of a server's answer, which is then scrubbed from it.
-fn secret_of(answer: &mut Value) -> Result<Key32, ServerError> {
+pub(crate) fn secret_of(answer: &mut Value) -> Result<Key32, ServerError> {
     let text = Zeroizing::new(answer["memorySecret"].as_str().unwrap_or("").to_string());
     moqui_vault::ops::shapes::scrub(answer);
     let bytes = Zeroizing::new(
@@ -115,30 +115,49 @@ impl RestMemoryServer<'_> {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<Value, ServerError> {
-        let response = request
-            .header("Accept", "application/json")
-            .header("login_key", self.key)
-            .send()
-            .map_err(|err| ServerError::Unreachable(crate::http::transport(err)))?;
-        let status = response.status().as_u16();
-        if status == 401 {
-            return Err(ServerError::Revoked);
-        }
-        let text = Zeroizing::new(response.text().unwrap_or_default());
-        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if status >= 400 {
-            let reason = body["errors"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("HTTP {status}"));
-            return Err(ServerError::Refused(reason));
-        }
-        Ok(body)
+        send_keyed(request, self.key)
     }
 
     fn client() -> Result<reqwest::blocking::Client, ServerError> {
-        crate::http::client().map_err(|err: Error| ServerError::Unreachable(err.to_string()))
+        client()
     }
+}
+
+/// The app's HTTP client for a vault request.
+pub(crate) fn client() -> Result<reqwest::blocking::Client, ServerError> {
+    crate::http::client().map_err(|err: Error| ServerError::Unreachable(err.to_string()))
+}
+
+/// Send a vault request with the account's device key: its JSON answer, [`ServerError::Revoked`] on a 401, the
+/// server's reason on another error.
+pub(crate) fn send_keyed(request: reqwest::blocking::RequestBuilder, key: &str) -> Result<Value, ServerError> {
+    let response = request
+        .header("Accept", "application/json")
+        .header("login_key", key)
+        .send()
+        .map_err(|err| ServerError::Unreachable(crate::http::transport(err)))?;
+    let status = response.status().as_u16();
+    if status == 401 {
+        return Err(ServerError::Revoked);
+    }
+    let text = Zeroizing::new(response.text().unwrap_or_default());
+    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    answer_of(status, body)
+}
+
+/// A vault REST answer by its status: the body, or the server's reason (`errors`) for an error.
+pub fn answer_of(status: u16, body: Value) -> Result<Value, ServerError> {
+    if status == 401 {
+        return Err(ServerError::Revoked);
+    }
+    if status >= 400 {
+        let reason = body["errors"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(ServerError::Refused(reason));
+    }
+    Ok(body)
 }
 
 impl MemoryServer for RestMemoryServer<'_> {

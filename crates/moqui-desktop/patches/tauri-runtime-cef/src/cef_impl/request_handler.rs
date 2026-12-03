@@ -179,6 +179,7 @@ wrap_with_args! {
     drag_drop_state: Arc<Mutex<DragDropState>>,
     web_content_process_terminate_handler: Option<Arc<tauri_runtime::webview::OnWebContentProcessTerminateHandler>>,
     certificate_errors: crate::CertificateErrorPolicy,
+    request_filter: Option<Arc<crate::WebRequestFilter>>,
   }
 
   impl RequestHandler {
@@ -290,20 +291,59 @@ wrap_with_args! {
       // bridge is disabled it would pass every request straight through, so skip
       // building (and cloning the context + state into) a handler that CEF calls
       // for every subresource/fetch/XHR the page makes.
-      if !self.drag_drop_handler_enabled {
-        return None;
-      }
-
-      Some(WebDragDropResourceRequestHandler::build(
-        WebDragDropResourceRequestHandlerArgs {
+      let drag_drop = self.drag_drop_handler_enabled.then(|| {
+        WebDragDropResourceRequestHandler::build(WebDragDropResourceRequestHandlerArgs {
           context: self.context.clone(),
           window_id: self.window_id,
           webview_id: self.webview_id,
           drag_drop_event_target: self.drag_drop_event_target,
           drag_drop_handler_enabled: self.drag_drop_handler_enabled,
           drag_drop_state: self.drag_drop_state.clone(),
-        },
-      ))
+        })
+      });
+      // MR Moqui patch: the webview's request filter sees every request first
+      match &self.request_filter {
+        Some(filter) => Some(WebFilterResourceRequestHandler::build(
+          WebFilterResourceRequestHandlerArgs {
+            filter: filter.clone(),
+            next: drag_drop,
+          },
+        )),
+        None => drag_drop,
+      }
+    }
+  }
+}
+
+// MR Moqui patch: a webview's request filter (`CefWebviewAttributes::request_filter`) on every request of its frames,
+// before the drag-drop bridge's handler when it has one. A URL that does not parse is refused.
+wrap_with_args! {
+  wrap_resource_request_handler => WebFilterResourceRequestHandlerArgs;
+
+  pub(crate) struct WebFilterResourceRequestHandler {
+    filter: Arc<crate::WebRequestFilter>,
+    next: Option<ResourceRequestHandler>,
+  }
+
+  impl ResourceRequestHandler {
+    fn on_before_resource_load(
+      &self,
+      browser: Option<&mut Browser>,
+      frame: Option<&mut Frame>,
+      request: Option<&mut Request>,
+      callback: Option<&mut Callback>,
+    ) -> ReturnValue {
+      let Some(request) = request else {
+        return sys::cef_return_value_t::RV_CANCEL.into();
+      };
+      let url = CefString::from(&request.url()).to_string();
+      if !Url::parse(&url).is_ok_and(|url| (self.filter)(&url)) {
+        return sys::cef_return_value_t::RV_CANCEL.into();
+      }
+      match &self.next {
+        Some(next) => next.on_before_resource_load(browser, frame, Some(request), callback),
+        None => sys::cef_return_value_t::RV_CONTINUE.into(),
+      }
     }
   }
 }

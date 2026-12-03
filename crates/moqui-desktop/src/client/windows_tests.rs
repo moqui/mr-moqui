@@ -91,6 +91,16 @@ fn the_native_vault_is_an_app_windows_command() {
     }
 }
 
+/// plans/Autofill-Tools.md §3.9: the call controls hear of the main window's call only; an app window rings and opens
+/// its calls in the main window, so its server page tells the host of none.
+#[test]
+fn only_the_shell_tells_the_host_of_its_call() {
+    for permission in crate::tools::call::PAGE_PERMISSIONS {
+        assert!(SHELL_PERMISSIONS.contains(&permission), "{permission}");
+        assert!(!APP_PERMISSIONS.contains(&permission), "{permission}");
+    }
+}
+
 /// plans/archive/Maps-Offline.md §2.4: the offline map packages are the shell's, whose pages are the app's own code; an app
 /// window's server page has none of their commands.
 #[test]

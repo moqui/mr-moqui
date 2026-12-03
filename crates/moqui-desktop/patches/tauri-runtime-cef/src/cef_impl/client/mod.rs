@@ -84,6 +84,9 @@ wrap_with_args! {
     pub(crate) window_id: WindowId,
     pub(crate) webview_id: u32,
     pub(crate) label: String,
+    // MR Moqui patch: the webview's `CefWebviewAttributes::web_content` and `request_filter`, which its popups keep.
+    web_content: bool,
+    request_filter: Option<Arc<crate::WebRequestFilter>>,
     initial_url: Option<String>,
     devtools_enabled: bool,
     zoom_hotkeys_enabled: bool,
@@ -130,7 +133,13 @@ wrap_with_args! {
           drag_drop_state: self.drag_drop_state.clone(),
           web_content_process_terminate_handler:
             self.handlers.web_content_process_terminate_handler.clone(),
-          certificate_errors: self.context.certificate_errors,
+          // MR Moqui patch: web content never goes past a certificate error
+          certificate_errors: if self.web_content {
+            crate::CertificateErrorPolicy::Cancel
+          } else {
+            self.context.certificate_errors
+          },
+          request_filter: self.request_filter.clone(),
         },
       ))
     }
@@ -151,6 +160,8 @@ wrap_with_args! {
       let download_handler = self.handlers.download_handler.clone();
       let permission_request_handler = self.handlers.permission_request_handler.clone();
       let family = self.popup_family.clone();
+      let web_content = self.web_content;
+      let request_filter = self.request_filter.clone();
       let create_popup: Arc<life_span::PopupClientFactory> = Arc::new(move |opener, state| {
         let events = state.clone();
         TauriCefBrowserClient::build(TauriCefBrowserClientArgs {
@@ -158,6 +169,8 @@ wrap_with_args! {
           window_id,
           webview_id,
           label: label.clone(),
+          web_content,
+          request_filter: request_filter.clone(),
           initial_url: None,
           devtools_enabled,
           zoom_hotkeys_enabled,

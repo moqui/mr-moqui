@@ -39,7 +39,7 @@ pub(crate) const SCRIPT: &str = include_str!("bridge.js");
 
 /// The permissions of the node's origin: the app commands of `build.rs` (`allow-` and the command with `-` for `_`),
 /// and the notification plugin's permission check, which its `window.Notification` stand-in asks on every page.
-const PERMISSIONS: [&str; 13] = [
+const PERMISSIONS: [&str; 15] = [
     "allow-notify",
     "allow-notify-clear",
     "allow-set-counts",
@@ -52,6 +52,8 @@ const PERMISSIONS: [&str; 13] = [
     "allow-capture-overlay",
     "allow-capture-ink",
     "allow-capture-overlay-close",
+    "allow-call-state",
+    "allow-call-status",
     "notification:allow-is-permission-granted",
 ];
 
@@ -86,7 +88,12 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
     builder
         .manage(Bridge::default())
         .manage(crate::capture::Capture::default())
+        .manage(crate::tools::call::Calls::default())
+        .manage(crate::browser::Browser::default())
+        .manage(crate::browser::chrome::Counts::default())
         .plugin(tauri_plugin_notification::init())
+        // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             notify,
             notify_clear,
@@ -140,7 +147,37 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::packages_cancel,
             moqui_client_tauri::packages_delete,
             moqui_client_tauri::packages_status,
-            moqui_client_tauri::packages_addresses
+            moqui_client_tauri::packages_addresses,
+            crate::tools::viewer::viewer_state,
+            crate::tools::viewer::viewer_sign_in,
+            crate::tools::viewer::viewer_unlock,
+            crate::tools::viewer::viewer_unlock_vault,
+            crate::tools::viewer::viewer_restore,
+            crate::tools::viewer::viewer_list,
+            crate::tools::viewer::viewer_copy,
+            crate::tools::viewer::viewer_reveal,
+            crate::tools::viewer::viewer_code,
+            crate::tools::viewer::viewer_open_vault,
+            crate::tools::viewer::viewer_lock,
+            crate::tools::viewer::viewer_close,
+            crate::tools::call::call_state,
+            crate::tools::call::call_status,
+            crate::tools::call::call_mini_state,
+            crate::tools::call::call_mini_act,
+            crate::browser::chrome::browser_state,
+            crate::browser::chrome::browser_open,
+            crate::browser::chrome::browser_close,
+            crate::browser::chrome::browser_select,
+            crate::browser::chrome::browser_navigate,
+            crate::browser::chrome::browser_go,
+            crate::browser::chrome::browser_panel,
+            crate::browser::chrome::browser_expand,
+            crate::browser::chrome::browser_bookmark,
+            crate::browser::chrome::browser_bookmarks,
+            crate::browser::chrome::browser_history,
+            crate::browser::chrome::browser_clear_history,
+            crate::browser::chrome::browser_settings,
+            crate::browser::chrome::browser_call
         ])
 }
 
@@ -226,7 +263,7 @@ pub(crate) fn tell_focus(app: &AppHandle, focused: bool) {
 
 /// Follow `link` in the main window, through the shell's `moqui.openLink` so the page stays loaded. Only a link on the
 /// node's origin; a client's, on its server, in the shell when it bundles the screen, else in an app window.
-fn open_in_page(app: &AppHandle, link: &str) {
+pub(crate) fn open_in_page(app: &AppHandle, link: &str) {
     let Some(url) = node_link(link, app.state::<Bridge>().node.get()) else {
         return;
     };
@@ -334,6 +371,8 @@ pub(crate) fn push_test(app: AppHandle, title: String, body: Option<String>) -> 
 /// The shell's counts (`shellCounts`, each a number): their total on the tray and the dock or launcher badge.
 #[tauri::command]
 pub(crate) fn set_counts(app: AppHandle, counts: HashMap<String, f64>) {
+    // the web tabs' chrome shows them as badges (plans/Autofill-Tools.md §3.3)
+    crate::browser::chrome::counts(&app, &counts);
     let total = count_total(&counts);
     let state = {
         let bridge = app.state::<Bridge>();

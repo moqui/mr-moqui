@@ -49,6 +49,8 @@ fn the_permissions_name_the_commands_of_the_app_manifest() {
         "capture_overlay",
         "capture_ink",
         "capture_overlay_close",
+        "call_state",
+        "call_status",
     ] {
         let permission = format!("allow-{}", command.replace('_', "-"));
         assert!(PERMISSIONS.contains(&permission.as_str()), "{permission}");
@@ -203,6 +205,8 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
     assert_eq!(
         commands,
         [
+            "call_state",
+            "call_status",
             "capture_choose",
             "capture_ink",
             "capture_overlay",
