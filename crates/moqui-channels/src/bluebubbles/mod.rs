@@ -155,15 +155,7 @@ pub fn address_refusal(url: &str, lan_http: bool, allow_internal: bool) -> Optio
     let private = moqui_lib::http::host_address(url)
         .is_some_and(|ip| moqui_lib::net::internal_address(ip) && !moqui_lib::net::link_local_address(ip));
     if lan_http && private {
-        // the LAN client keeps a proxy named in the environment, which would see the password in a plain-http URL
-        if let Some(host) = moqui_lib::http::host_and_port(url).map(|(host, _)| host) {
-            if http_proxy_for(&host, |name| std::env::var(name).ok()) {
-                return Some(format!(
-                    "proxyInTheWay: an http proxy is set for this server (HTTP_PROXY), and it would see the Mac's password: \
-                     add {host} to NO_PROXY, or use https"
-                ));
-            }
-        }
+        // the LAN client uses no proxy (`no_proxy`): none sees the password in a plain-http URL
         return None;
     }
     Some(if lan_http {
@@ -172,30 +164,6 @@ pub fn address_refusal(url: &str, lan_http: bool, allow_internal: bool) -> Optio
     } else {
         "notHttps: The Mac's address is not https: the password would go in clear text".to_string()
     })
-}
-
-/// Whether a proxy named in the environment (`env`) takes a plain-http request to `host`, as reqwest reads it:
-/// `http_proxy`/`HTTP_PROXY` or `all_proxy`/`ALL_PROXY`, unless `no_proxy`/`NO_PROXY` names the host, a domain of it, or
-/// `*`. An address range there is not read, so the proxy is taken to apply (the safe answer).
-pub fn http_proxy_for(host: &str, env: impl Fn(&str) -> Option<String>) -> bool {
-    let set = |names: &[&str]| {
-        names
-            .iter()
-            .find_map(|name| env(name).filter(|value| !value.trim().is_empty()))
-    };
-    if set(&["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"]).is_none() {
-        return false;
-    }
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    let excluded = set(&["no_proxy", "NO_PROXY"]).is_some_and(|list| {
-        list.split(',')
-            .map(|entry| entry.trim().to_ascii_lowercase())
-            .any(|entry| {
-                let entry = entry.trim_start_matches('.').to_string();
-                !entry.is_empty() && (entry == "*" || host == entry || host.ends_with(&format!(".{entry}")))
-            })
-    });
-    !excluded
 }
 
 impl Config {
@@ -459,7 +427,7 @@ impl Inner {
         if config.allow_internal {
             client(&self.internal, |c| c)
         } else if config.lan_http {
-            client(&self.lan, |c| c.deny_link_local_addresses(true))
+            client(&self.lan, |c| c.deny_link_local_addresses(true).no_proxy(true))
         } else {
             client(&self.public, |c| c.deny_internal_addresses(true))
         }

@@ -72,9 +72,8 @@ user already has, and Connect is refused (`selfServiceOff`). In a build without 
 
 **An administrator** can make an iMessage bridge in System, Chat Bridges: network iMessage, adapter `bluebubbles`, and
 `configJson` with `serverUrl`, `password` and `ownerUserId`. With `lanHttp: true` the address may be http to the Mac's
-private IP address written out (`http://192.168.1.20:1234`); a cloud's metadata address never; and while an http proxy
-is set for the server (`HTTP_PROXY`) the address must be in `NO_PROXY`, or the proxy would see the password
-(`proxyInTheWay`). `store#Bridge` checks
+private IP address written out (`http://192.168.1.20:1234`); a cloud's metadata address never; and the LAN client uses
+no proxy named in the environment (`HTTP_PROXY`), which would see the password. `store#Bridge` checks
 the Mac when the configuration is new or changed, makes the webhook's secret, and refuses a second bridge of one owner
 (`oneBridge`) and a new owner for a bridge with rooms (`ownerFixed`).
 

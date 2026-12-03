@@ -1886,47 +1886,6 @@ fn typing_reads_and_a_groups_new_name() {
     );
 }
 
-/// A proxy named in the environment takes a plain-http request unless NO_PROXY names the host: the LAN Mac is refused
-/// then, as the proxy would see its password.
-#[test]
-fn a_proxy_in_the_way_of_a_lan_mac_is_named() {
-    use super::http_proxy_for;
-    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |name: &str| {
-            pairs
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_string())
-        }
-    }
-    assert!(!http_proxy_for("192.168.1.20", env(&[])));
-    assert!(http_proxy_for(
-        "192.168.1.20",
-        env(&[("HTTP_PROXY", "http://proxy:3128")])
-    ));
-    assert!(http_proxy_for("192.168.1.20", env(&[("all_proxy", "socks5://proxy")])));
-    assert!(!http_proxy_for(
-        "192.168.1.20",
-        env(&[
-            ("HTTP_PROXY", "http://proxy:3128"),
-            ("NO_PROXY", "localhost, 192.168.1.20")
-        ])
-    ));
-    assert!(!http_proxy_for(
-        "mac.lan",
-        env(&[("http_proxy", "http://p"), ("no_proxy", ".lan")])
-    ));
-    assert!(!http_proxy_for(
-        "10.0.0.2",
-        env(&[("http_proxy", "http://p"), ("no_proxy", "*")])
-    ));
-    // a range is not read: the proxy is taken to apply
-    assert!(http_proxy_for(
-        "10.0.0.2",
-        env(&[("http_proxy", "http://p"), ("no_proxy", "10.0.0.0/8")])
-    ));
-}
-
 /// One message that keeps failing holds the mark only for a few rounds: then it is logged and left, and the catch-up goes
 /// on past it.
 #[test]

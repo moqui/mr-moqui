@@ -229,6 +229,8 @@ pub struct RestClient {
     https_only: bool,
     connect_timeout: Duration,
     unix_socket: Option<std::path::PathBuf>,
+    /// No proxy named in the environment is used ([`no_proxy`](Self::no_proxy)).
+    no_proxy: bool,
     root_certificates: Option<Vec<u8>>,
     /// The root certificates are the only ones trusted, not added to the system's.
     only_root_certificates: bool,
@@ -272,6 +274,9 @@ macro_rules! configured {
             // address written out is checked.
             AddressGuard::LinkLocal => builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal)),
             AddressGuard::Internal => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly)),
+        }
+        if settings.no_proxy {
+            builder = builder.no_proxy();
         }
         if let Some(path) = &settings.unix_socket {
             #[cfg(unix)]
@@ -318,6 +323,7 @@ impl RestClient {
             https_only: false,
             connect_timeout: CONNECT_TIMEOUT,
             unix_socket: None,
+            no_proxy: false,
             root_certificates: None,
             only_root_certificates: false,
             client_identity: None,
@@ -412,6 +418,17 @@ impl RestClient {
             self.guard = AddressGuard::Off;
         }
         // The resolver is part of the transport, so one built before this is not kept.
+        self.transport = OnceLock::new();
+        self.abortable_transport = OnceLock::new();
+        self
+    }
+
+    /// Use no proxy named in the environment (`HTTP_PROXY` and the rest): for a request whose URL holds a secret that a
+    /// proxy must not see, such as a plain-http call to a host on the private network. `deny_internal_addresses(true)`
+    /// does this already.
+    #[must_use]
+    pub fn no_proxy(mut self, no_proxy: bool) -> Self {
+        self.no_proxy = no_proxy;
         self.transport = OnceLock::new();
         self.abortable_transport = OnceLock::new();
         self

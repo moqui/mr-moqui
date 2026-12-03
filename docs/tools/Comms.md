@@ -211,7 +211,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   stops the syncing and forgets the token; the rooms keep their history. GroupMe has no end-to-end encryption, and the
   room says so. See [GroupMe](../interfaces/GroupMe.md).
 - <a id="imessage"></a>**iMessage** (not yet tested with a Mac). With BlueBubbles Server 1.9.10 or later on a Mac that stays
-  on and signed in to your Apple ID, connect it in Settings, Chat, iMessage (its https address and password). Your
+  on and signed in to your Apple ID, connect it in Settings, Chat, iMessage (its https address and password; Connect asks for a recent sign-in, and a changed address needs the password again). Your
   iMessage chats, direct and group, come in as rooms you own: text, photos and files both ways, tapbacks as reactions,
   and with BlueBubbles' Private API also inline replies, edits, unsend and typing. Delivered and read show on what you
   send. Texts the Mac relays from your iPhone stay on your SMS bridge. The room says it is not end-to-end encrypted here:
