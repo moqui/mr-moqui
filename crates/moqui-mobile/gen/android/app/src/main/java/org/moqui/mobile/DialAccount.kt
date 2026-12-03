@@ -149,7 +149,6 @@ object DialAccount {
                 activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_PHONE_NUMBERS),
             )
         ) {
-            prefs.edit().putBoolean("numbersAsked", true).apply()
             val app = context.applicationContext
             Handler(Looper.getMainLooper()).post {
                 if (activity.isFinishing || activity.isDestroyed) return@post
@@ -158,6 +157,9 @@ object DialAccount {
                         .setTitle(R.string.ask_phone_numbers_title)
                         .setMessage(R.string.ask_phone_numbers_reason)
                         .setPositiveButton(R.string.ask_continue) { _, _ ->
+                            // asked only once Android's question is: the dialog left by its other button or Back asks
+                            // again at the next tap (the rationale is true only after a real question refused)
+                            prefs.edit().putBoolean("numbersAsked", true).apply()
                             activity.requestPermissions(arrayOf(Manifest.permission.READ_PHONE_NUMBERS), ASK_NUMBERS)
                         }
                         .setNegativeButton(R.string.ask_calling_accounts) { _, _ -> callingAccounts(app) }

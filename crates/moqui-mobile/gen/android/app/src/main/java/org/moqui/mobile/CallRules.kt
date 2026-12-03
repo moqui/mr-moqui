@@ -165,7 +165,8 @@ object CallRules {
     /**
      * Whether the check's fix asks for `READ_PHONE_NUMBERS` (behind a dialog that says why) before it opens Calling
      * accounts: only where Telecom needs it to tell the app its own account (Android 12 to 14), not when granted, and
-     * only while Android still asks (never asked, or asked once and refused: the rationale).
+     * only while Android still asks (its question never shown, the reason dialog left without Continue counting as not
+     * asked; or asked once and refused: the rationale).
      */
     fun askPhoneNumbers(sdk: Int, granted: Boolean, askedBefore: Boolean, rationale: Boolean): Boolean =
         sdk in DIAL_READ_NEEDS_NUMBERS_FROM..DIAL_READ_NEEDS_NUMBERS_TO && !granted && (!askedBefore || rationale)
