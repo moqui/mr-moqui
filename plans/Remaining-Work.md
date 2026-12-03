@@ -43,10 +43,8 @@ Built; plan archived 2026-11-12 as [Monitoring](archive/Monitoring.md); guide [M
 | Area | Item | Source |
 |---|---|---|
 | Export | Received exponential histograms are not on `/metrics` | `telemetry/otlp.rs`, `telemetry/received.rs` |
-| Tail | The tail keeps the first spans to end, so a long run's parents (the service frame, its transactions) are dropped and its exported frames are orphans; the export buffer and the thread tail share one replacement rule since MON-UI-003 (`telemetry/tail.rs`) | `telemetry/tail.rs`, `telemetry/sdk.rs` |
 | Dashboards | The flame graph is span self time (no stored profiles); the service map and span flame read the newest 10000 spans of a range, so with head sampling they show mostly the always-kept roots, errors and slow spans; the geomap has no zoom or pan, and the TUI geomap shows a country frame as a list, not a map; TUI and print text panels in a repeat show the dashboard's variable values, not the copy's | `report/graph.rs`, `WebrootReport.js`, `moqui-tui` `components/report/graph.rs` |
 | Git sync | A pull cannot save a definition another user owns; only the repository's default branch syncs | `report/git_sync.rs` |
-| Alerts | A process that dies between marking a notification sent and sending it loses that one notification | `report/alert.rs` |
 | Pull | Scrape targets have no relabeling, extra labels, basic auth or service discovery, and OpenMetrics exemplars are ignored; checks are single HTTP requests (no TCP, DNS, certificate expiry or multi-step flows) from this server only; a check that calls an unsampled page of this same server loses its CLIENT child (the page's SERVER span decides the trace first) | `telemetry/scrape.rs`, `telemetry/mod.rs` |
 | Patterns, AI | Log patterns group the newest 1,000 matching lines (the documents page cap), and a pattern narrows the search by its constant words as phrases, which can match a little more than the pattern; Monitor › AI groups the newest 1,000 LLM calls, and spans carry no cost (System › LLM › Usage has it) | `report/patterns.rs`, `Monitor/AgentTraces.xml` |
 
@@ -335,7 +333,11 @@ items) and say how apps plug into the framework in §1.5. The framework items th
 
 - **Left from the dev CA's Linux run** ([Install-DevCA](archive/Install-DevCA.md#linux-verification), archived):
   Monitor › Logs (the Explore dataset `otel_logs`) showed no rows for any service in a dev run whose receiver accepted
-  OTLP log records over gRPC and HTTP, and whose spans showed in Traces. Not looked into. On Linux,
+  OTLP log records over gRPC and HTTP, and whose spans showed in Traces. Looked into on 2026-12-03: the read path
+  names `otel_logs` throughout. A server with no exporter (search not installed, or failed to start) took records
+  into a queue nothing wrote; the receiver now answers 503 then. That does not explain this run: a plain dev run
+  installs search (the default `search-facade` backend is Postgres), and spans in Traces mean an exporter was there.
+  Still open: reproduce with a dev run and an OTLP log sender, and follow a record to the store. On Linux,
   `./moq trust-dev-cert --system` also changes the user's NSS stores, and `--system --untrust` removes the root from
   them too, while on macOS `--system` touches only the System keychain: decide whether that is wanted and say so in
   `moq help trust-dev-cert`.

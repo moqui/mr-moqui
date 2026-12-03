@@ -94,23 +94,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Backups.js').execute('runBackup', context))</script></actions>
     </service>
     <!-- The run of the backup job that run#Backup starts, after its checks: with no transaction of its own, so the run's
-        row is committed before the job runner writes to it from its own thread. No group is authorized to call it. -->
+        row is committed before the job runner writes to it from its own thread. The run takes the job's lock (Backups.js
+        "One backup at a time"); when another run holds it nothing is started and heldBy names that run. No group is
+        authorized to call it. -->
     <service verb="start" noun="BackupRun" allow-remote="false" transaction="ignore">
-        <out-parameters><parameter name="jobRunId"/></out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Backups.js').execute('startBackupRun', context))</script></actions>
-    </service>
-    <!-- The backup job's lock for a run start#BackupRun started (Backups.js "One backup at a time"): two backups beside each
-        other are not safe, and a run outside the schedule takes no lock of its own. In a transaction of its own. No group
-        is authorized to call it. -->
-    <service verb="hold" noun="BackupLock" allow-remote="false" transaction="force-new">
-        <in-parameters>
-            <parameter name="jobRunId" required="true"/>
-            <parameter name="settle" type="Boolean"/>
-        </in-parameters>
         <out-parameters>
-            <parameter name="held" type="Boolean"/>
+            <parameter name="jobRunId"/>
             <parameter name="heldBy"/>
         </out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Backups.js').execute('holdBackupLock', context))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Backups.js').execute('startBackupRun', context))</script></actions>
     </service>
 </services>

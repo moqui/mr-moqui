@@ -1486,7 +1486,7 @@ interface MoquiServerEc {
         /** A service run when the transaction in place commits or rolls back. */
         special(): MoquiServiceCallSpecial;
         /** A `ServiceJob` by name: `ec.service.job(name).parameters({..}).run()` gives its job run id. */
-        job(jobName: string): { parameters(map: MoquiMap): unknown; parameter(name: string, value: unknown): unknown; localOnly(flag?: boolean): unknown; run(): string };
+        job(jobName: string): { parameters(map: MoquiMap): unknown; parameter(name: string, value: unknown): unknown; localOnly(flag?: boolean): unknown; withLock(flag?: boolean): unknown; run(): string };
         /** An HTTP client: `ec.service.rest().method("POST").uri(url).jsonObject(body).call()`. */
         rest(): MoquiRestClient;
         /** Epoch millis of the next time a Quartz cron expression (seconds first) is due after the moment, or null when never. */

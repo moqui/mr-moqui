@@ -17,6 +17,7 @@
 //! effect: a call runs on this server.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use moqui_lib::object::{HostObject, Value};
@@ -96,6 +97,7 @@ pub(super) static SERVICE_JOB: HostClass = HostClass {
         method!("ec.service.job()", "parameters", [Value], job_parameters),
         method!("ec.service.job()", "parameter", [Text, Value], job_parameter),
         method!("ec.service.job()", "localOnly", [OptValue], local_only),
+        method!("ec.service.job()", "withLock", [OptValue], with_lock),
         method!("ec.service.job()", "run", [], Release, run_job),
     ],
     getters: &[],
@@ -493,10 +495,11 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     }
 }
 
-/// A job run builder's state: the job and the parameters over its own.
+/// A job run builder's state: the job, the parameters over its own, and whether the run takes the job's lock.
 struct JobRun {
     job_name: String,
     parameters: Mutex<BTreeMap<String, Value>>,
+    locked: AtomicBool,
 }
 
 /// `ec.service.job(jobName)`: a builder for running a `ServiceJob` now, outside its schedule, as Java's `ServiceCallJob`.
@@ -504,6 +507,7 @@ fn job(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let run = JobRun {
         job_name: call.text(0).unwrap_or_default().to_string(),
         parameters: Mutex::new(BTreeMap::new()),
+        locked: AtomicBool::new(false),
     };
     Ok(Ret::Object(HostObject::new(run), &SERVICE_JOB))
 }
@@ -528,12 +532,26 @@ fn local_only(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::This)
 }
 
+/// `withLock()`, `withLock(true)`: the run takes the job's lock as a scheduled run does, and is refused while another
+/// run holds it ([`crate::service::run_job_now_locked`]).
+fn with_lock(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let on = flag(call, 0).unwrap_or(true);
+    call.this::<JobRun>()?.locked.store(on, Ordering::Relaxed);
+    Ok(Ret::This)
+}
+
 /// Start the job with the job's own parameters and these over them; its run id. A job that cannot start (no such job,
-/// a full pool) is an error in the message facade and the result is null, as a failed service call is.
+/// a full pool, its lock held for a locked run) is an error in the message facade and the result is null, as a failed
+/// service call is.
 fn run_job(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let run = call.this::<JobRun>()?;
     let parameters = lock_state(&run.parameters, "service job")?.clone();
-    match crate::service::run_job_now(&run.job_name, &parameters) {
+    let started = if run.locked.load(Ordering::Relaxed) {
+        crate::service::run_job_now_locked(&run.job_name, &parameters)
+    } else {
+        crate::service::run_job_now(&run.job_name, &parameters)
+    };
+    match started {
         Ok(run_id) => Ok(run_id.into()),
         Err(err) => {
             tracing::error!(target: "moqui_core::script::runtime::services", "Service job {} did not start: {}", run.job_name, err.diagnostic());

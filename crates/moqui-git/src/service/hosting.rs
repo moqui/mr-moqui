@@ -1338,11 +1338,24 @@ fn latest_statuses(
             commits.iter().map(Value::string).collect(),
         ))
         .order_by("createdDate", true)
-        .order_by("commitStatusId", true)
         .list()?;
+    // Newest first; two in one millisecond by their sequenced ids as numbers, which a text order gets wrong ("99999"
+    // after "100000"): the longer id is the later one.
+    let created = |row: &EntityValue| match row.get("createdDate") {
+        Some(Value::Timestamp(stamp)) => stamp.as_millisecond(),
+        Some(other) => moqui_lib::object::to_plain_string(other)
+            .parse::<jiff::Timestamp>()
+            .map_or(i64::MIN, |stamp| stamp.as_millisecond()),
+        None => i64::MIN,
+    };
+    let mut rows: Vec<EntityValue> = rows.iter().cloned().collect();
+    rows.sort_by_cached_key(|row| {
+        let id = field(row, "commitStatusId").unwrap_or_default();
+        std::cmp::Reverse((created(row), id.len(), id))
+    });
     let mut by_commit: BTreeMap<String, Vec<EntityValue>> = BTreeMap::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
-    for row in rows.iter() {
+    for row in &rows {
         let commit = field(row, "commitId").unwrap_or_default();
         let context = field(row, "context").unwrap_or_else(|| "default".into());
         if seen.insert((commit.clone(), context)) {
@@ -2361,5 +2374,28 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// Two statuses of one context made in the same millisecond: the later by its sequenced id is the latest, though
+    /// "99999" sorts after "100000" as text.
+    #[test]
+    fn a_status_made_in_the_same_millisecond_with_a_longer_id_is_the_latest() {
+        let facade = moqui_core::testing::open();
+        let at = moqui_core::user::now_value();
+        for (id, state) in [("99999", "failure"), ("100000", "success")] {
+            let mut row = facade.make_value(GIT_COMMIT_STATUS).unwrap();
+            row.set("commitStatusId", Value::string(id));
+            row.set("repositoryId", Value::string("R1"));
+            row.set("commitId", Value::string("c0ffee"));
+            row.set("context", Value::string("ci/build"));
+            row.set("state", Value::string(state));
+            row.set("createdDate", at.clone());
+            row.create(&facade).unwrap();
+        }
+        let latest = latest_statuses(&facade, "R1", &["c0ffee".to_string()]).unwrap();
+        let rows = &latest["c0ffee"];
+        assert_eq!(rows.len(), 1);
+        assert_eq!(field(&rows[0], "commitStatusId").as_deref(), Some("100000"));
+        assert_eq!(field(&rows[0], "state").as_deref(), Some("success"));
     }
 }

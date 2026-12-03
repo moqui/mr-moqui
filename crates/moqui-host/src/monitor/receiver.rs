@@ -12,6 +12,9 @@ use moqui_lib::object::Value;
 /// A refused request: the HTTP status and the message the sender sees.
 pub(crate) type Refusal = (u16, String);
 
+/// The refusal while no exporter is installed.
+const NO_STORE: &str = "telemetry has no store on this server (search is not installed), so records are not taken";
+
 pub(crate) fn routes(app: axum::Router<Arc<crate::http::HttpState>>) -> axum::Router<Arc<crate::http::HttpState>> {
     app.route("/v1/traces", axum::routing::post(ingest))
         .route("/v1/logs", axum::routing::post(ingest))
@@ -191,6 +194,17 @@ pub(crate) fn enqueue(
     let telemetry = moqui_core::telemetry::for_factory(factory);
     if !telemetry.accepting() {
         return Err((503, "telemetry is disabled".into()));
+    }
+    // With no exporter (search is not installed) records would wait in the queue and never be stored: refused, so the
+    // sender keeps them and says why, rather than a 200 for data that is lost.
+    if !telemetry.has_exporter() {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::warn!(
+                "the telemetry receiver refuses records: search is not installed, so nothing would store them"
+            );
+        }
+        return Err((503, NO_STORE.into()));
     }
     let mut decoded =
         decode(&factory.extension(|factory| {

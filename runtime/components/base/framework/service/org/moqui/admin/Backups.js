@@ -27,11 +27,12 @@
 // One backup at a time, the schedule's too. Two runs of the backup beside each other are not safe: each begins by removing
 // every unfinished archive in the directory (crates/moqui-drivers/src/backup.rs sweep_partials), the other's too, and each
 // renames and removes archives by its own retention plan. The scheduler starts a job only when it takes the job's lock
-// (ServiceJobRunLock), and a run outside the schedule takes none (ec.service.job(name).run()): so a run asked for here takes
-// the lock for itself once it has its run id (hold#BackupLock), and the job runner releases it when the run ends, as it
-// does a scheduled run's (its release names the run). A scheduled run then waits for the next pass after the run ended, and
-// a request is refused while a scheduled run holds the lock. A lock naming a run that has ended, or one that is gone, is
-// nobody's: it is read as free here and taken over (the scheduler ignores it after the job's expireLockTime).
+// (ServiceJobRunLock). A run asked for here takes it too (ec.service.job(name).withLock().run()), in the transaction that
+// writes its run row, before the run is queued, and the job runner releases it when the run ends, as it does a scheduled
+// run's. A scheduled run then waits for the next pass after the run ended, and a request is refused while another run
+// holds the lock. A lock naming a run that has ended, or one that is gone, is nobody's: it is read as free here and taken
+// over. The backup itself refuses to start while another backup holds the directory's lock file, for a run that took no
+// job lock (one started from Tools).
 const lib = ec.resource.script("component://framework/service/org/moqui/admin/OperationLib.js")
 const {find, one, rows, map, ms, text, refused} = lib
 const VIEW = "ADMIN_BACKUP_VIEW"
@@ -46,7 +47,6 @@ const BACKUP_SERVICE = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase"
 const BACKUP_JOB = "backup_EmbeddedDatabase_daily"
 const DIR_PROPERTY = "database-backup@dir"
 const START = "org.moqui.admin.BackupServices.start#BackupRun"
-const HOLD = "org.moqui.admin.BackupServices.hold#BackupLock"
 const LEDGER = "backup-requests:" + BACKUP_JOB
 const minMinutes = 30
 const maxPerDay = 3
@@ -506,6 +506,10 @@ function runBackup(p) {
         // thread of its own with no transaction, so the run's row is committed before the job runner writes to it
         const started = ec.service.async().name(START).disableAuthz().callFuture().get(60000) || {}
         const jobRunId = text(started.jobRunId)
+        if (!jobRunId && text(started.heldBy))
+            return refused("IN_PROGRESS", ec.l10n.localize("A backup is running: a second one is not started beside it"), {
+                requested: false
+            })
         if (!jobRunId) throw new Error(ec.l10n.localize("The backup could not be started"))
         lib.write(
             lib.RESULT,
@@ -536,58 +540,19 @@ function startBackupRun() {
     if (!backupJob()) throw new Error("This instance has no backup job")
     const wasDisabled = ec.artifactExecution.disableAuthz()
     try {
-        const jobRunId = text(ec.service.job(BACKUP_JOB).run())
-        // the run takes the job's lock, so the schedule starts none beside it. The run is started whatever comes of this:
-        // a lock that could not be taken is logged, and the request answers its run
-        if (jobRunId)
-            try {
-                const hold = ec.service.sync().name(HOLD).parameters({jobRunId}).call() || {}
-                // a run that ended before the lock named it released nothing: what it left is cleared here
-                if (hold.held === true) ec.service.sync().name(HOLD).parameters({jobRunId, settle: true}).call()
-                else if (text(hold.heldBy))
-                    ec.logger.error(
-                        "Backup run " + jobRunId + " runs beside " + hold.heldBy + ", which took the backup job's lock first"
-                    )
-            } catch (error) {
-                ec.logger.error(
-                    "Backup run " + jobRunId + " could not take the backup job's lock: " + String(error?.message ?? error)
-                )
-            } finally {
-                ec.message.clearErrors()
-            }
-        return {jobRunId}
+        // the run takes the job's lock before it is queued, so the schedule starts none beside it
+        const jobRunId = text(ec.service.job(BACKUP_JOB).withLock().run())
+        if (jobRunId) return {jobRunId, heldBy: null}
+        // another run took the lock first (the schedule's, since run#Backup checked): the request answers it as under way
+        const heldBy = lockHolder(one(LOCK, {jobName: BACKUP_JOB}))
+        if (heldBy) ec.message.clearErrors()
+        return {jobRunId: null, heldBy: heldBy || null}
     } finally {
         if (!wasDisabled) ec.artifactExecution.enableAuthz()
     }
 }
-// hold#BackupLock: the backup job's lock for a run asked for here (the comment above). In a transaction of its own, the lock
-// row read for update first and the run's after it, the order the job runner ends a run in (the lock released, then the
-// run's end written). Without settle: the lock is given to the run when it is free, or names a run that ended, and the run
-// has not ended. With settle: a lock that names the run is cleared when the run has ended or is gone (it ended before the
-// lock was its own, so its release found nothing). Called only by start#BackupRun.
-function holdBackupLock(p) {
-    lib.signedIn()
-    if (!ec.user.hasPermission(RUN)) throw new Error(RUN + " is required")
-    const jobRunId = text(p.jobRunId)
-    if (!jobRunId) throw new Error(ec.l10n.localize("A run is required"))
-    const lockRow = find(LOCK, {jobName: BACKUP_JOB}).forUpdate(true).one()
-    const run = find(JOB_RUN, {jobRunId}).forUpdate(true).one()
-    if (run && text(run.jobName) !== BACKUP_JOB) throw new Error(ec.l10n.localize("Not a run of the backup job"))
-    const ended = !run || run.endTime != null
-    if (p.settle === true) {
-        if (ended && lockRow && text(lockRow.jobRunId) === jobRunId)
-            lib.write(LOCK, {jobName: BACKUP_JOB, jobRunId: null, instanceId: null}, false)
-        return {held: !ended && !!lockRow && text(lockRow.jobRunId) === jobRunId, heldBy: null}
-    }
-    if (ended) return {held: false, heldBy: null}
-    const holder = lockHolder(lockRow)
-    if (holder && holder !== jobRunId) return {held: false, heldBy: holder}
-    // lastRunTime as the scheduler's claim sets it: it is what lets a lock left behind expire
-    lib.write(LOCK, {jobName: BACKUP_JOB, jobRunId, lastRunTime: ec.user.nowTimestamp, instanceId: null}, !lockRow)
-    return {held: true, heldBy: null}
-}
 
-const operations = {getCoverage, findArchives, runBackup, startBackupRun, holdBackupLock}
+const operations = {getCoverage, findArchives, runBackup, startBackupRun}
 ;({
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown backup operation " + op)

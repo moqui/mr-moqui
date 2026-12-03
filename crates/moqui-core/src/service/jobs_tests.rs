@@ -207,51 +207,107 @@ fn job_dates_are_inclusive_and_an_empty_paused_pauses() {
     assert!(!super::within_dates(&job, PREVIOUS + 1_001));
 }
 
-/// A run started by hand holds no lock until `hold#BackupLock` gives it one, which can land between the runner's
-/// release and its write of the run's end (a rule on that write stands in for it here): the lock is released again
-/// once the end is written, so it does not name an ended run.
+/// The holder a locked run read can end and let the lock go before the claim: the claim over it then updates nothing,
+/// and is tried again as a free lock, rather than refused naming no run. The run time to give back is then the one the
+/// holder's release set, not the older one read first.
 #[test]
-fn a_lock_taken_while_a_run_ends_is_released_after_its_end() {
-    let facade = crate::testing::open_with(
-        &crate::testing::framework_dir(),
-        crate::testing::Options {
-            entity_eca: true,
-            data_feed: false,
-            tape: None,
-        },
-    );
-    crate::entity::load_feed::add_eca_rules(
-        &facade,
-        r#"<eecas>
-                <eeca id="TestHoldWhileEnding" entity="moqui.service.job.ServiceJobRun" on-update="true" run-before="true">
-                    <actions>
-                        <entity-make-value entity-name="moqui.service.job.ServiceJobRunLock" value-field="held"/>
-                        <script>held.set("jobName", "HeldJob"); held.set("jobRunId", "R-HELD")</script>
-                        <entity-update value-field="held"/>
-                    </actions>
-                </eeca>
-            </eecas>"#,
-    )
-    .unwrap();
+fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
     let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
     ctx.factory().set_entity(facade.clone());
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
-    let run = claimed(&ctx, &facade, "HeldJob", "R-HELD");
-    // the lock is free when the run ends, as for a run the request has not yet given it
-    let mut lock = one(&facade, JOB_LOCK, "jobName", "HeldJob");
-    lock.set("jobRunId", Value::Null);
-    lock.update(&facade).unwrap();
-    let outcome = super::RunOutcome {
-        has_error: false,
-        results: None,
-        result_values: Default::default(),
-        messages: String::new(),
-        errors: String::new(),
+    // read as held by R-ENDED with the run time before it; released since, with its own
+    let released = PREVIOUS + 60_000;
+    let mut lock = facade.make_value(JOB_LOCK).unwrap();
+    lock.set("jobName", Value::string("RaceJob"));
+    lock.set("lastRunTime", timestamp_value(released));
+    lock.create(&facade).unwrap();
+    let plan = super::LockPlan::new(&facade).unwrap();
+    let (now, lease) = (super::now_stamp(), timestamp_value(PREVIOUS));
+    let held = super::Expect::Run("R-ENDED".to_string());
+    let mut last_run = timestamp_value(PREVIOUS);
+    let how = super::claim_or_free(
+        &plan,
+        &facade,
+        "RaceJob",
+        "R-NEXT",
+        &now,
+        &lease,
+        &held,
+        "here",
+        &mut last_run,
+    )
+    .unwrap();
+    assert_eq!(how, super::NowClaim::Freed);
+    assert_eq!(super::millis_of(&last_run), Some(released));
+    assert_eq!(
+        text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
+        "R-NEXT"
+    );
+    // held by another run now: refused
+    let how = super::claim_or_free(
+        &plan,
+        &facade,
+        "RaceJob",
+        "R-LATE",
+        &now,
+        &lease,
+        &held,
+        "here",
+        &mut last_run,
+    )
+    .unwrap();
+    assert_eq!(how, super::NowClaim::Held);
+    assert_eq!(
+        text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
+        "R-NEXT"
+    );
+}
+
+/// A run asked for with the job's lock takes it before it is queued, as a scheduled run does: a second one is refused
+/// while the first holds it, and leaves no run row. When the first ends its lock is free again. Two backups beside each
+/// other removed each other's unfinished archive.
+#[test]
+fn a_second_locked_run_is_refused_while_the_first_holds_the_lock() {
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::pool::ServicePools::inline(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut job = facade.make_value("moqui.service.job.ServiceJob").unwrap();
+    job.set("jobName", Value::string("LockedJob"));
+    job.set("serviceName", Value::string("no.such#Service"));
+    job.create(&facade).unwrap();
+    let runs = || {
+        facade
+            .find(JOB_RUN)
+            .unwrap()
+            .eq("jobName", Value::string("LockedJob"))
+            .count()
+            .unwrap()
     };
-    super::finish_run(&facade, &run, &outcome);
-    assert!(!text(&one(&facade, JOB_RUN, "jobRunId", "R-HELD"), "endTime").is_empty());
-    assert_eq!(text(&one(&facade, JOB_LOCK, "jobName", "HeldJob"), "jobRunId"), "");
+
+    let first = crate::service::run_job_now_locked("LockedJob", &BTreeMap::new()).unwrap();
+    assert_eq!(text(&one(&facade, JOB_LOCK, "jobName", "LockedJob"), "jobRunId"), first);
+    let refused = crate::service::run_job_now_locked("LockedJob", &BTreeMap::new()).unwrap_err();
+    assert!(refused.to_string().contains("is running"), "{refused}");
+    assert_eq!(runs(), 1, "the refused run left a row");
+
+    // the first runs (its service is not one, so it ends with an error) and gives the lock back
+    ctx.factory().run_pending();
+    assert!(!text(&one(&facade, JOB_RUN, "jobRunId", &first), "endTime").is_empty());
+    assert_eq!(text(&one(&facade, JOB_LOCK, "jobName", "LockedJob"), "jobRunId"), "");
+    let second = crate::service::run_job_now_locked("LockedJob", &BTreeMap::new()).unwrap();
+    assert_eq!(
+        text(&one(&facade, JOB_LOCK, "jobName", "LockedJob"), "jobRunId"),
+        second
+    );
+    ctx.factory().run_pending();
 }
 
 #[test]
