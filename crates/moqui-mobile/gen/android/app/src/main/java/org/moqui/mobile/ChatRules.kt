@@ -66,23 +66,95 @@ object ChatRules {
     fun muted(untilMs: Long, now: Long): Boolean = untilMs > now
 
     /**
-     * Whether a room's push of [incoming] (its event's seq) is older than the newest one taken for the room ([newest],
-     * taken at [newestAt], null when none): pushes can come out of order (two of a room sent at once, or the push
-     * service's own order), and the older one would put an earlier message in place of the newer. Only within
-     * [ORDER_WINDOW_MS] of the newest: out-of-order pushes come seconds apart, and a seq kept from before (a server whose
-     * data was loaded again counts from lower) must not hide new messages for long.
+     * A seq kept from before (a server whose data was loaded again counts from lower) orders a room's pushes that carry no
+     * sent date only this long; with sent dates the dates decide (see [RoomOrder.take]).
      */
-    fun olderThanNewest(newest: Long?, newestAt: Long, incoming: Long, now: Long): Boolean =
-        newest != null && incoming > 0 && incoming < newest && now - newestAt < ORDER_WINDOW_MS
-
-    /** How long a room's newest seq orders its pushes. */
     const val ORDER_WINDOW_MS = 60_000L
 
     /**
-     * How long the room notifications wait to be posted, newest only per room: Android drops a package's notification
-     * posts over about five a second ("Package enqueue rate … Shedding"), which ate a burst's last messages.
+     * The gap between two posts of the room notifications: Android drops a package's notification posts over about five a
+     * second ("Package enqueue rate … Shedding"), which ate a burst's last messages. A post with none in this time goes
+     * at once (a single message waits for nothing); one after waits for the rest of it, the room's newest only.
      */
     const val POST_DELAY_MS = 400L
+
+    /**
+     * The order of each room's pushes (by its notification's tag), and the posts' pace and the summaries' counts, in memory,
+     * as Android's list of shown notifications lags a post. `clock` is the time in milliseconds; `keep` the rooms kept.
+     */
+    class RoomOrder(private val clock: () -> Long, private val keep: Int = 500) {
+        private class Taken(val seq: Long, val sent: Long, val at: Long)
+        private val rooms = LinkedHashMap<String, Taken>()
+        private val summaries = HashMap<String, Int>()
+        private var lastPost = Long.MIN_VALUE / 2
+
+        /**
+         * Whether a push of message `seq` sent at `sent` (0: not known) for the room `tag` shows; when it does it is the
+         * room's newest. `shown` is the seq and sent date of what the room's notification shows (its extras, with its
+         * post time as when), for a process that has taken none for the room. Pushes can come out of order (two of a
+         * room sent at once, the push service's own order): one of an earlier message changes nothing; but an earlier
+         * seq sent later is a server whose seqs started again, which shows; with no sent dates to tell, the newest
+         * orders the room's pushes for [ORDER_WINDOW_MS]. A push with no seq (0) shows and changes nothing.
+         */
+        @Synchronized
+        fun take(tag: String, seq: Long, sent: Long, shown: Triple<Long, Long, Long>? = null): Boolean {
+            if (seq <= 0) return true
+            val now = clock()
+            val known = rooms[tag] ?: shown?.let { Taken(it.first, it.second, it.third) }
+            val shows = when {
+                known == null || seq >= known.seq -> true
+                sent > 0 && known.sent > 0 -> sent > known.sent
+                else -> now - known.at >= ORDER_WINDOW_MS
+            }
+            if (shows) {
+                rooms.remove(tag)
+                rooms[tag] = Taken(seq, sent, now)
+                while (rooms.size > keep) rooms.remove(rooms.keys.first())
+            }
+            return shows
+        }
+
+        /** The room's newest forgotten (a read, here or on another device). */
+        @Synchronized
+        fun forget(tag: String) {
+            rooms.remove(tag)
+        }
+
+        /** Every room's newest whose tag starts with `prefix` forgotten, and the summary of `account` (a sign-out). */
+        @Synchronized
+        fun forgetAll(prefix: String, account: String) {
+            rooms.keys.removeAll { it.startsWith(prefix) }
+            summaries.remove(account)
+        }
+
+        /** How long the next post waits: none when nothing was posted for [POST_DELAY_MS], else the rest of it. */
+        @Synchronized
+        fun postDelay(): Long = (lastPost + POST_DELAY_MS - clock()).coerceIn(0L, POST_DELAY_MS)
+
+        /** A post made now. */
+        @Synchronized
+        fun posted() {
+            lastPost = clock()
+        }
+
+        /**
+         * The count of `account`'s summary when it changed (the rooms shown, `shown`, and those just posted, `posted`:
+         * Android's list lags the posts), else null: the summary is not posted again for the same count.
+         */
+        @Synchronized
+        fun summaryCount(account: String, shown: Collection<String>, posted: Collection<String>): Int? {
+            val count = (shown.toSet() + posted.toSet()).size
+            if (summaries[account] == count) return null
+            summaries[account] = count
+            return count
+        }
+
+        /** The summary of `account` is gone (cancelled): the next count posts it again. */
+        @Synchronized
+        fun summaryGone(account: String) {
+            summaries.remove(account)
+        }
+    }
 
     /** The text of a room's notification: the snippet, or nothing when there is none (an encrypted room, previews off). */
     fun snippet(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.take(500)

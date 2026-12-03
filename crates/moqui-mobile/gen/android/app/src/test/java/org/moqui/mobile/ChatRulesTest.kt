@@ -120,16 +120,105 @@ class ChatRulesTest {
         assertEquals("$a:Gina", ChatRules.personKey(a, "null", "Gina"))
     }
 
+    private class Clock(var now: Long = 1_000_000L) {
+        fun order(keep: Int = 500) = ChatRules.RoomOrder({ now }, keep)
+    }
+
     @Test
-    fun aRoomsPushOlderThanItsNewestIsOldOnlyForAWhile() {
-        val at = 1_000_000L
-        assertTrue(ChatRules.olderThanNewest(30, at, 28, at + 500))
-        assertFalse("the same message (its face, shown again)", ChatRules.olderThanNewest(30, at, 30, at))
-        assertFalse(ChatRules.olderThanNewest(30, at, 31, at))
-        assertFalse("none taken", ChatRules.olderThanNewest(null, 0, 28, at))
-        assertFalse("a push with no seq", ChatRules.olderThanNewest(30, at, 0, at))
-        // a seq kept from before (the server's data loaded again, its seqs from lower) hides nothing past the window
-        assertFalse(ChatRules.olderThanNewest(5_000, at, 3, at + ChatRules.ORDER_WINDOW_MS))
+    fun aRoomsOlderPushChangesNothingANewerShows() {
+        val clock = Clock()
+        val order = clock.order()
+        assertTrue(order.take("r", 30, 3_000, null))
+        // an older push straight after (no lag: the newest is in memory, not Android's list)
+        assertFalse(order.take("r", 28, 2_800, null))
+        assertTrue("the same message (shown again)", order.take("r", 30, 3_000, null))
+        assertTrue(order.take("r", 31, 3_100, null))
+        assertFalse("a push delayed past any window is still older by its sent date", run { clock.now += 10 * 60_000; order.take("r", 29, 2_900, null) })
+        // another room is its own
+        assertTrue(order.take("other", 5, 500, null))
+    }
+
+    @Test
+    fun anEarlierSeqSentLaterIsAServerWhoseSeqsStartedAgain() {
+        val clock = Clock()
+        val order = clock.order()
+        assertTrue(order.take("r", 5_000, 3_000, null))
+        assertTrue("sent after the newest: shows, and is the newest", order.take("r", 3, 4_000, null))
+        assertFalse(order.take("r", 2, 3_900, null))
+    }
+
+    @Test
+    fun withNoSentDatesTheNewestOrdersOnlyForAWhile() {
+        val clock = Clock()
+        val order = clock.order()
+        assertTrue(order.take("r", 5_000, 0, null))
+        assertFalse(order.take("r", 3, 0, null))
+        clock.now += ChatRules.ORDER_WINDOW_MS
+        assertTrue("a seq kept from before hides nothing past the window", order.take("r", 3, 0, null))
+    }
+
+    @Test
+    fun aPushWithNoSeqShowsAndChangesNothing() {
+        val order = Clock().order()
+        assertTrue(order.take("r", 30, 3_000, null))
+        assertTrue(order.take("r", 0, 9_000, null))
+        assertFalse("the newest is still 30", order.take("r", 29, 2_900, null))
+    }
+
+    @Test
+    fun theNotificationShownOrdersAProcessThatTookNone() {
+        val clock = Clock()
+        val order = clock.order()
+        val shown = Triple(30L, 3_000L, clock.now - 1_000)
+        assertFalse(order.take("r", 28, 2_800, shown))
+        assertTrue(order.take("r", 31, 3_100, shown))
+    }
+
+    @Test
+    fun aClearForgetsTheRoomAndASignOutTheAccount() {
+        val order = Clock().order()
+        order.take("chat-a/1", 30, 3_000, null)
+        order.take("chat-a/2", 30, 3_000, null)
+        order.take("chat-b/1", 30, 3_000, null)
+        order.forget("chat-a/1")
+        assertTrue(order.take("chat-a/1", 12, 1_200, null))
+        order.forgetAll("chat-a/", "a")
+        assertTrue(order.take("chat-a/2", 12, 1_200, null))
+        assertFalse("another account's room is kept", order.take("chat-b/1", 12, 1_200, null))
+    }
+
+    @Test
+    fun onlyTheRoomsKeptAreRemembered() {
+        val order = Clock().order(keep = 2)
+        order.take("r1", 30, 3_000, null)
+        order.take("r2", 30, 3_000, null)
+        order.take("r3", 30, 3_000, null)
+        assertTrue("the oldest room went", order.take("r1", 12, 1_200, null))
+        assertFalse(order.take("r3", 12, 1_200, null))
+    }
+
+    @Test
+    fun aPostWithNoneForAMomentGoesAtOnceTheNextWaits() {
+        val clock = Clock()
+        val order = clock.order()
+        assertEquals(0L, order.postDelay())
+        order.posted()
+        assertEquals(ChatRules.POST_DELAY_MS, order.postDelay())
+        clock.now += 150
+        assertEquals(ChatRules.POST_DELAY_MS - 150, order.postDelay())
+        clock.now += ChatRules.POST_DELAY_MS
+        assertEquals(0L, order.postDelay())
         assertTrue("posts stay under Android's five a second", ChatRules.POST_DELAY_MS >= 250)
+    }
+
+    @Test
+    fun theSummaryCountsTheRoomsShownAndJustPostedAndPostsOnlyAChange() {
+        val order = Clock().order()
+        // Android's list lags: the room just posted is not in it yet
+        assertEquals(2, order.summaryCount("a", listOf("chat-a/1"), listOf("chat-a/2")))
+        assertNull("the same count is not posted again", order.summaryCount("a", listOf("chat-a/1", "chat-a/2"), listOf("chat-a/2")))
+        assertEquals(3, order.summaryCount("a", listOf("chat-a/1", "chat-a/2"), listOf("chat-a/3")))
+        order.summaryGone("a")
+        assertEquals(3, order.summaryCount("a", listOf("chat-a/1", "chat-a/2", "chat-a/3"), emptyList()))
     }
 }
