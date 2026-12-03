@@ -244,16 +244,18 @@ mod exports {
     use jni::sys::{jboolean, jint};
     use jni::EnvUnowned;
 
-    /// `SimDialerNative.screen(number)`: the screening's first look at an incoming call (`crate::screen::Look`'s code);
-    /// `number` empty when withheld (the Kotlin never passes null).
+    /// `SimDialerNative.screen(number, emergency)`: the screening's first look at an incoming call
+    /// (`crate::screen::Look`'s code); `number` empty when withheld (the Kotlin never passes null), `emergency` an
+    /// emergency callback or the window after an emergency call (it rings, whatever the lists say).
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_simdialer_SimDialerNative_screen<'caller>(
         mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         number: JString<'caller>,
+        emergency: jboolean,
     ) -> jint {
         env.with_env(|env| -> Result<i32, jni::errors::Error> {
-            Ok(crate::screen_number(&number.try_to_string(env)?).code())
+            Ok(crate::screen_number(&number.try_to_string(env)?, emergency).code())
         })
         .resolve::<LogErrorAndDefault>()
     }

@@ -2387,9 +2387,64 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
         );
     }
     assert_eq!(placing, 1, "one placeCall, in SimCalls.place");
-    // the keypad's Call and the long 1 go through SimCalls.place
-    let keypad = lex(&read(&dir.join("SimDialActivity.kt"))).code;
-    assert!(keypad.contains("SimCalls.place("));
+    // the keypad's Call and the long 1 go through SimCalls.place; its emergency check and call are on the main thread,
+    // before anything is queued behind the library's loading
+    let keypad = lex(&read(&dir.join("SimDialActivity.kt")));
+    assert!(keypad.code.contains("SimCalls.place("));
+    let call = body_of(&keypad, "fun call(").expect("SimDialActivity.call");
+    let checked = call
+        .find("SimCalls.isEmergency(")
+        .expect("the keypad's emergency check");
+    assert!(
+        call[checked..].find("SimCalls.place(") < call[checked..].find("worker.execute"),
+        "the keypad's emergency call waits behind its worker"
+    );
+    assert!(checked < call.find("worker.execute").unwrap_or(usize::MAX));
+
+    // Android refusing an emergency call (no CALL_PHONE without the role): the phone's own emergency dialer, which needs
+    // no permission, opens with the number
+    let calls = lex(&read(&dir.join("SimCalls.kt")));
+    let place = body_of(&calls, "fun place(").unwrap();
+    assert!(
+        place.matches("toEmergencyDialer(").count() >= 3,
+        "each way place fails for an emergency number opens the emergency dialer"
+    );
+    let opens = body_of(&calls, "fun openEmergencyDialer(").expect("openEmergencyDialer");
+    assert!(opens.contains("createLaunchEmergencyDialerIntent(") && opens.contains("Intent.ACTION_DIAL"));
+
+    // the emergency centre's callback always rings: the screening's first statement lets it through
+    let screening = lex(&read(&dir.join("SimScreeningService.kt")));
+    let screen = body_of(&screening, "fun onScreenCall(").unwrap();
+    assert!(
+        screen.trim_start().starts_with("if (emergencyCallback(callDetails))"),
+        "the screening asks about an emergency callback first"
+    );
+    let callback = body_of(&screening, "fun emergencyCallback(").unwrap();
+    for wanted in [
+        "PROPERTY_EMERGENCY_CALLBACK_MODE",
+        "PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL",
+        "inEmergencyWindow(",
+    ] {
+        assert!(
+            callback.contains(wanted),
+            "the screening's emergency callback has no {wanted}"
+        );
+    }
+
+    // overlay taps are let through only on an emergency call's screen and the keypad of an emergency number
+    let touches = lex(&read(&dir.join("ObscuredTouches.kt")));
+    let for_call = body_of(&touches, "fun forCall(").expect("ObscuredTouches.forCall");
+    assert!(for_call.contains("VERSION_CODES.S") && for_call.contains("= !emergency"));
+    for path in &kotlin {
+        let name = path.file_name().unwrap().to_string_lossy();
+        if !["SimCallActivity.kt", "SimDialActivity.kt"].contains(&name.as_ref()) {
+            assert!(
+                !lex(&read(path)).code.contains("ObscuredTouches.forCall("),
+                "{} lets overlay taps through",
+                path.display()
+            );
+        }
+    }
 }
 
 /// The phone APK's default phone app components (plans/Comms-Messaging2.md §3): Telecom alone binds them, each with its

@@ -284,7 +284,15 @@ module.exports = {
             Promise.resolve(sim.dial({ number: this.text, line })).then((answer) => {
                 this.busy = false;
                 const state = answer && answer.state;
-                if (state === 'placed') {
+                if (state === 'dialer') {
+                    // an emergency number Android did not let the app place (it is not the phone app): the phone's own
+                    // emergency dialer opened with it
+                    this.$q.notify({ type: 'warning', timeout: 0, message: t("The phone's own emergency dialer opened with the number: press Call there."),
+                        actions: [{ label: t('OK'), color: 'white' }] });
+                    this.text = '';
+                    this.number = null;
+                    this.pickedUserId = null;
+                } else if (state === 'placed') {
                     this.text = '';
                     this.number = null;
                     this.pickedUserId = null;

@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::line::{default_line, offered, Called, Line, Sim};
 use super::recents::{groups, merge, number_key, plain_number, Source};
-use super::screen::{look, verdict, Look, Verdict};
+use super::screen::{in_emergency_window, look, verdict, Look, Verdict};
 use super::*;
 
 fn sim(sub_id: i64, slot: i64, handle: &str) -> Sim {
@@ -236,33 +236,56 @@ fn a_page_holds_the_rows_past_the_oldest_kept_for_the_next_page() {
     let first = merge(&server_rows, &phone_rows, &sims, None, 3);
     let times: Vec<i64> = first.calls.iter().map(|call| call.time).collect();
     assert_eq!(times, [10_000, 9_950, 9_900]);
-    assert_eq!(first.before, Some(9_900));
+    // the server's page was full at 9 800: that millisecond may go on past its fetch, so it comes again, all of it
+    assert_eq!(first.before, Some(9_801));
     // the next page: each side's rows before it, those left out of the first page among them
     let server_next: Vec<Value> = server_rows
         .iter()
-        .filter(|row| row["startedDate"].as_i64().unwrap() < 9_900)
+        .filter(|row| row["startedDate"].as_i64().unwrap() < 9_801)
         .cloned()
         .collect();
     let phone_next: Vec<Value> = phone_rows
         .iter()
-        .filter(|row| row["date"].as_i64().unwrap() < 9_900)
+        .filter(|row| row["date"].as_i64().unwrap() < 9_801)
         .cloned()
         .collect();
     let second = merge(&server_next, &phone_next, &sims, first.before, 3);
     let times: Vec<i64> = second.calls.iter().map(|call| call.time).collect();
     assert_eq!(times, [9_800, 8_950, 7_950]);
     assert_eq!(second.before, None);
-    // rows of the same millisecond as the oldest kept stay together, so a strict before loses none
+    // rows of one millisecond on both sides of a side's fetch limit: the phone gave two of its three rows (500, 400; a
+    // second 400 past its fetch), so 400 waits and comes again, both rows, in the next page
     let tied = [
         phone(1, "+1", 500, "in", ""),
         phone(2, "+2", 400, "in", ""),
         phone(3, "+3", 400, "in", ""),
     ];
-    let page = merge(&[], &tied, &sims, None, 2);
-    assert_eq!(page.calls.len(), 3);
-    assert_eq!(page.before, Some(400));
-    // a full side means more may come, though nothing was left out
-    assert_eq!(merge(&[], &tied[..2], &sims, None, 2).before, Some(400));
+    let page = merge(&[], &tied[..2], &sims, None, 2);
+    assert_eq!(page.calls.iter().map(|call| call.time).collect::<Vec<_>>(), [500]);
+    assert_eq!(page.before, Some(401));
+    let next = merge(&[], &tied[1..], &sims, page.before, 2);
+    assert_eq!(next.calls.len(), 2, "both rows of 400");
+    // more of one millisecond than a page: kept as they came, and the page moves past them
+    assert_eq!(next.before, Some(400));
+    // neither side full but more than a page: the newest limit with the whole of the oldest kept one's millisecond
+    let server_rows = [
+        server("CS1", 1_000, &["+1"], &[], "caller"),
+        server("CS2", 990, &["+2"], &[], "caller"),
+        server("CS3", 990, &["+3"], &[], "caller"),
+    ];
+    let phone_rows = [phone(1, "+4", 995, "in", ""), phone(2, "+5", 980, "in", "")];
+    let page = merge(&server_rows, &phone_rows, &sims, None, 4);
+    assert_eq!(
+        page.calls.iter().map(|call| call.time).collect::<Vec<_>>(),
+        [1_000, 995, 990, 990]
+    );
+    assert_eq!(page.before, Some(990));
+    let page = merge(&server_rows[..2], &phone_rows, &sims, None, 3);
+    assert_eq!(
+        page.calls.iter().map(|call| call.time).collect::<Vec<_>>(),
+        [1_000, 995, 990]
+    );
+    assert_eq!(page.before, Some(990));
     // a row at or after before is not this page's
     assert!(merge(&[], &tied, &sims, Some(400), 10).calls.is_empty());
 }
@@ -299,11 +322,7 @@ fn the_host_places_no_call_without_a_number_or_a_line_and_leaves_the_rest_to_the
     assert_eq!(reason(json!({})), "noNumber");
     assert_eq!(
         reason(json!({ "number": "911", "line": { "kind": "pigeon" } })),
-        "badLine"
-    );
-    assert_eq!(
-        reason(json!({ "number": "911", "line": { "kind": "sim", "subId": -3 } })),
-        "badLine"
+        Value::Null
     );
     assert_eq!(
         dial(
@@ -329,6 +348,58 @@ fn the_host_places_no_call_without_a_number_or_a_line_and_leaves_the_rest_to_the
     assert_eq!(reason(json!({ "open": "callScreen" })), "noCall");
 }
 
+/// The emergency rule (plans/Comms-Messaging2.md §3, Emergency numbers): whatever line was picked, a bad one or none,
+/// the number reaches the native `place`, whose emergency check comes before anything else; a line that does not parse
+/// is no SIM. Only a SIM line of a dial number carries its subscription.
+#[test]
+fn an_emergency_number_reaches_place_with_any_line_a_bad_line_or_none() {
+    let placed = |args: Value| {
+        let mut seen = None;
+        let answer = dial_with(&args, |number, sub_id| {
+            seen = Some((number.to_string(), sub_id));
+            Ok(json!({ "state": "placed", "emergency": true }).to_string())
+        })
+        .unwrap();
+        assert_eq!(answer["state"], "placed", "{args}");
+        seen.unwrap()
+    };
+    for line in [
+        Value::Null,
+        json!({ "kind": "sim", "subId": -3 }),
+        json!({ "kind": "sim" }),
+        json!({ "kind": "pigeon" }),
+        json!("SIM 1"),
+        json!({ "kind": "number", "number": "+18015550100" }),
+        json!({ "kind": "moqui" }),
+    ] {
+        for number in ["911", "112", " 1 1 2 ", "000"] {
+            let (seen, sub_id) = placed(json!({ "number": number, "line": line }));
+            assert_eq!(seen, number.replace(' ', ""));
+            assert_eq!(sub_id, -1, "{line}");
+        }
+    }
+    assert_eq!(placed(json!({ "number": "911" })).1, -1);
+    // a SIM line keeps its subscription: SimCalls.place still checks the number first
+    assert_eq!(
+        placed(json!({ "number": "112", "line": { "kind": "sim", "subId": 3 } })).1,
+        3
+    );
+    // a text that is not a dial number still reaches place, never on a SIM, and its goOn is noNumber
+    let (seen, sub_id) = placed(json!({ "number": "SOS 112", "line": { "kind": "sim", "subId": 3 } }));
+    assert_eq!((seen.as_str(), sub_id), ("SOS 112", -1));
+    let named = dial_with(&json!({ "number": "Ana" }), |_, _| {
+        Ok(json!({ "state": "goOn" }).to_string())
+    })
+    .unwrap();
+    assert_eq!(named["reason"], "noNumber");
+    // Android refused (no CALL_PHONE without the role): the phone's own emergency dialer opened, which the page shows
+    let dialer = dial_with(&json!({ "number": "112" }), |_, _| {
+        Ok(json!({ "state": "dialer", "emergency": true }).to_string())
+    })
+    .unwrap();
+    assert_eq!(dialer["state"], "dialer");
+}
+
 #[test]
 fn the_screening_refuses_a_blocked_number_and_silences_unknown_callers_only_when_asked() {
     let none = Screening::default();
@@ -340,13 +411,13 @@ fn the_screening_refuses_a_blocked_number_and_silences_unknown_callers_only_when
         blocked: false,
         silence_unknown: true,
     };
-    assert_eq!(look(Some(none), "+18015550142"), Look::Allow);
-    assert_eq!(look(Some(blocked), "+18015550142"), Look::Block);
-    assert_eq!(look(Some(silent), "+18015550142"), Look::AskKnown);
-    assert_eq!(look(Some(silent), ""), Look::Silence);
-    assert_eq!(look(Some(none), ""), Look::Allow);
+    assert_eq!(look(Some(none), "+18015550142", false), Look::Allow);
+    assert_eq!(look(Some(blocked), "+18015550142", false), Look::Block);
+    assert_eq!(look(Some(silent), "+18015550142", false), Look::AskKnown);
+    assert_eq!(look(Some(silent), "", false), Look::Silence);
+    assert_eq!(look(Some(none), "", false), Look::Allow);
     // no copy (the library did not load): every call rings
-    assert_eq!(look(None, "+18015550142"), Look::Allow);
+    assert_eq!(look(None, "+18015550142", false), Look::Allow);
     assert_eq!(verdict(Look::AskKnown, true), Verdict::Allow);
     assert_eq!(verdict(Look::AskKnown, false), Verdict::Silence);
     assert_eq!(verdict(Look::Block, true), Verdict::Block);
@@ -355,7 +426,29 @@ fn the_screening_refuses_a_blocked_number_and_silences_unknown_callers_only_when
         [0, 1, 2, 3]
     );
     // the desktop has no host: every call rings
-    assert_eq!(screen_number("+18015550142"), Look::Allow);
+    assert_eq!(screen_number("+18015550142", false), Look::Allow);
+}
+
+/// An emergency callback, or any call within 30 minutes of an emergency call, rings: a Blocked prefix or Silence unknown
+/// callers never holds the emergency centre's callback.
+#[test]
+fn an_emergency_callback_always_rings() {
+    let both = Screening {
+        blocked: true,
+        silence_unknown: true,
+    };
+    assert_eq!(look(Some(both), "+18015550142", true), Look::Allow);
+    assert_eq!(look(Some(both), "", true), Look::Allow);
+    assert_eq!(look(Some(both), "+18015550142", false), Look::Block);
+    let made = 1_700_000_000_000_i64;
+    assert!(in_emergency_window(made, made));
+    assert!(in_emergency_window(made, made + 29 * 60_000));
+    assert!(!in_emergency_window(made, made + 30 * 60_000));
+    assert!(
+        !in_emergency_window(made, made - 1),
+        "a clock set back is not the window"
+    );
+    assert!(!in_emergency_window(0, made));
 }
 
 #[test]

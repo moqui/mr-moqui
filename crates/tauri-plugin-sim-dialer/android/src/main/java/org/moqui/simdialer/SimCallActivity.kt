@@ -14,6 +14,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telecom.Call
+import android.telecom.PhoneAccountHandle
+import android.telecom.PhoneAccountSuggestion
+import android.telecom.TelecomManager
 import android.text.InputType
 import android.util.Log
 import android.util.TypedValue
@@ -119,6 +123,8 @@ class SimCallActivity : Activity() {
         }
         val state = SimCallStore.state(call)
         val emergency = SimCallStore.emergency(this, call)
+        // an emergency call takes every tap, an overlay or not
+        ObscuredTouches.forCall(window.decorView, emergency)
         val callback = SimCallStore.emergencyCallback(call)
         val other = SimCallStore.other(call)
         val count = SimCallStore.calls.count { !SimCallRules.ended(SimCallStore.state(it)) }
@@ -142,6 +148,7 @@ class SimCallActivity : Activity() {
             state == SimCallRules.STATE_HOLDING -> getString(R.string.simdialer_on_hold)
             state == SimCallRules.STATE_ACTIVE -> time
             SimCallRules.ended(state) -> getString(R.string.simdialer_call_ended)
+            controls.pickSim -> getString(R.string.simdialer_pick_sim)
             else -> getString(R.string.simdialer_calling)
         }
         column.addView(text(if (emergency) getString(R.string.simdialer_emergency_call) + (if (status.isEmpty()) "" else " · $status") else status, 18f, Color.rgb(170, 184, 200)))
@@ -155,7 +162,8 @@ class SimCallActivity : Activity() {
             column.addView(text("$word: $otherName", 15f, Color.rgb(170, 184, 200)).apply { setPadding(0, dp(12), 0, 0) })
         }
         column.addView(LinearLayout(this), LinearLayout.LayoutParams(1, 0, 1f))
-        if (keypad && controls.keypad) column.addView(keys(call)) else column.addView(grid(controls))
+        if (controls.pickSim) column.addView(sims(call))
+        else if (keypad && controls.keypad) column.addView(keys(call)) else column.addView(grid(controls))
         column.addView(actions(controls))
         setContentView(column)
     }
@@ -165,6 +173,36 @@ class SimCallActivity : Activity() {
         gravity = Gravity.CENTER_HORIZONTAL
         setBackgroundColor(Color.rgb(18, 24, 33))
         setPadding(dp(24), dp(72), dp(24), dp(40))
+    }
+
+    /**
+     * A call waiting for its SIM (a dual-SIM phone set to ask every time): the SIMs Telecom suggests (Android 10+), else
+     * those it says are available, else the phone's SIMs; the one tapped places it (`phoneAccountSelected`).
+     */
+    private fun sims(call: Call): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val telecom = getSystemService(TelecomManager::class.java)
+        for ((at, handle) in accountsOf(call).withIndex()) {
+            val label = try { telecom?.getPhoneAccount(handle)?.label?.toString() } catch (err: Exception) { null }
+            column.addView(button(label?.takeIf { it.isNotBlank() } ?: getString(R.string.simdialer_slot, at + 1), Color.rgb(46, 125, 50)) {
+                call.phoneAccountSelected(handle, false)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { setMargins(0, dp(6), 0, dp(6)) })
+        }
+        return column
+    }
+
+    @Suppress("DEPRECATION")
+    private fun accountsOf(call: Call): List<PhoneAccountHandle> {
+        val extras = call.details?.extras
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            extras?.getParcelableArrayList<PhoneAccountSuggestion>(Call.EXTRA_SUGGESTED_PHONE_ACCOUNTS)
+                ?.map { it.phoneAccountHandle }?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        extras?.getParcelableArrayList<PhoneAccountHandle>(Call.AVAILABLE_PHONE_ACCOUNTS)?.takeIf { it.isNotEmpty() }?.let { return it }
+        return SimCalls.simHandles(this)
     }
 
     /** The in-call controls the call allows, three to a row. */
@@ -216,7 +254,7 @@ class SimCallActivity : Activity() {
     }
 
     /** The keypad of a live call: each key a tone. */
-    private fun keys(call: android.telecom.Call): View {
+    private fun keys(call: Call): View {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL

@@ -301,11 +301,17 @@ pub fn dial_lines(sims: &[Sim], phone: &[Value], args: &Value) -> Value {
     })
 }
 
-/// `sim_dial`: a Call of the Dialer, `{number, line}`, the host's first: `{state: placed, emergency}` (on a SIM, or an
-/// emergency number, which always goes to the carrier at once whatever the line: `SimCalls.place` checks it before
-/// anything else) or `{state: goOn}` (the page places its provider or Moqui call as now); `{state: refused, reason}` when
-/// it is not placed (`noNumber`: not a number the phone calls, a name; `badLine`; `noSim`; or Android's). With
-/// `{open: "callScreen"}` (the shell's call bar) the carrier call's screen opens: `{state: shown}`.
+/// The most characters of what the Dialer hands over as a number.
+const TEXT_MAX: usize = 64;
+
+/// `sim_dial`: a Call of the Dialer, `{number, line}`, the host's first. Whatever was typed and whatever line was picked
+/// (one that does not parse is no SIM), it reaches `SimCalls.place`, which asks whether it is an emergency number before
+/// anything else: an emergency number goes to the carrier at once with no account handle (`{state: placed, emergency:
+/// true}`), or, when Android refuses (the role not held, so no `CALL_PHONE`), the phone's own emergency dialer opens with
+/// it (`{state: dialer, emergency: true}`). Any other number goes on its SIM line (`placed`), or the page places its
+/// provider or Moqui call as now (`goOn`); `{state: refused, reason}` when it is not placed (`noNumber`: not a number the
+/// phone calls, a name; `noSim`; or Android's). With `{open: "callScreen"}` (the shell's call bar) the carrier call's
+/// screen opens: `{state: shown}`.
 ///
 /// # Errors
 ///
@@ -321,30 +327,52 @@ pub fn dial(account: Option<&str>, args: &Value) -> Result<Value, String> {
         #[cfg(not(target_os = "android"))]
         return Ok(refused("noCall"));
     }
-    let Some(number) = args.get("number").and_then(Value::as_str).and_then(dial_number) else {
-        return Ok(refused("noNumber"));
-    };
-    let sub_id = match args.get("line") {
-        None | Some(Value::Null) => -1,
-        Some(line) => match Line::of(line) {
-            Some(Line::Sim(sub_id)) if sub_id >= 0 => sub_id,
-            Some(Line::Number(_) | Line::Moqui) => -1,
-            _ => return Ok(refused("badLine")),
-        },
-    };
     #[cfg(target_os = "android")]
     {
-        let text = android::place(&number, sub_id)?;
-        serde_json::from_str::<Value>(&text).map_err(|err| err.to_string())
+        dial_with(args, android::place)
     }
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = number;
-        if sub_id >= 0 {
-            return Ok(refused("noSim"));
-        }
-        Ok(json!({ "state": "goOn" }))
+    dial_with(args, |_, sub_id| {
+        // the desktop has no SIM and no emergency dialer: what Kotlin answers for a number that is not an emergency one
+        Ok(if sub_id >= 0 {
+            refused("noSim").to_string()
+        } else {
+            json!({ "state": "goOn" }).to_string()
+        })
+    })
+}
+
+/// [`dial`]'s rule with the native `place(number, subId)`: every text that may be a number reaches it (so its emergency
+/// check sees an emergency number whatever the line), with the SIM's subscription only for a dial number on a SIM line
+/// (-1 otherwise); a text that is not a dial number is never placed on a SIM, and its `goOn` is `noNumber`.
+///
+/// # Errors
+///
+/// `place` failed, or its answer is not JSON.
+pub fn dial_with(args: &Value, place: impl FnOnce(&str, i64) -> Result<String, String>) -> Result<Value, String> {
+    let text: String = args
+        .get("number")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(TEXT_MAX)
+        .collect();
+    if text.is_empty() {
+        return Ok(refused("noNumber"));
     }
+    let number = dial_number(&text);
+    let sub_id = match (number.is_some(), args.get("line").and_then(Line::of)) {
+        (true, Some(Line::Sim(sub_id))) if sub_id >= 0 => sub_id,
+        _ => -1,
+    };
+    let text = place(number.as_deref().unwrap_or(&text), sub_id)?;
+    let answer = serde_json::from_str::<Value>(&text).map_err(|err| err.to_string())?;
+    if number.is_none() && answer.get("state").and_then(Value::as_str) == Some("goOn") {
+        return Ok(refused("noNumber"));
+    }
+    Ok(answer)
 }
 
 /// A Call not placed, and why.
@@ -419,10 +447,11 @@ pub fn call_changed(json: &str) {
 }
 
 /// What the screening's first look says of an incoming call from `number` ([`screen`]), from the host's copy of the
-/// Blocked lists; without the host every call rings.
+/// Blocked lists; without the host every call rings, and so does every call while `emergency` (an emergency callback,
+/// or the window after an emergency call).
 #[must_use]
-pub fn screen_number(number: &str) -> screen::Look {
-    screen::look(host().map(|host| host.screening(number)), number)
+pub fn screen_number(number: &str, emergency: bool) -> screen::Look {
+    screen::look(host().map(|host| host.screening(number)), number, emergency)
 }
 
 /// A number the role's `DIAL` intent handed over, for the shell's Dialer (`/dial?nonce=`): the nonce, or none (no

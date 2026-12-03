@@ -17,9 +17,10 @@
 //! calls), newest first, a page at a time by time.
 //!
 //! - **Paging** ([`merge`]): both sides give their rows before the page's `before` (the server by `beforeDate`), at most
-//!   `limit` each; the merge keeps the newest `limit` (and any more of the same millisecond as the oldest kept, so a
-//!   strict `before` loses none) and answers the oldest kept as the next `before`. The rows of either side past it come
-//!   again in the next page. The next `before` is none when neither side was full and nothing was left out.
+//!   `limit` each. A side that gave `limit` rows may have more of the millisecond of its oldest (past its fetch), so the
+//!   page keeps only rows newer than that and answers that millisecond plus one as the next `before`: those rows come
+//!   again, all of them, in the next page. Of the rest it keeps the newest `limit` (and all of the oldest kept one's
+//!   millisecond), the next `before` then that millisecond. None at the end of both logs.
 //! - **People**: a call's key is `tel:` and its number (made E.164 by the phone; a provider call's number from the
 //!   server's `otherNumberList`), so a provider call and a SIM call of one number are one person; else `user:` and the
 //!   one other user of a Moqui call; else the call's own (`call:`, a group call). A number withheld is `private`.
@@ -250,15 +251,51 @@ pub fn merge(server: &[Value], phone: &[Value], sims: &[Sim], before: Option<i64
         .collect();
     // newest first; of one millisecond the server's first, then as they came
     calls.sort_by_key(|call| std::cmp::Reverse(call.time));
-    let total = calls.len();
-    let mut kept = limit.min(total);
-    while kept > 0 && kept < total && calls[kept].time == calls[kept - 1].time {
-        kept += 1;
+    // the oldest millisecond of a side that was full: its rows of that millisecond may go on past its fetch
+    let oldest = |rows: Vec<i64>| (rows.len() >= limit).then(|| rows.into_iter().min()).flatten();
+    let server_times: Vec<i64> = calls
+        .iter()
+        .filter(|c| c.source == Source::Server)
+        .map(|c| c.time)
+        .collect();
+    let phone_times: Vec<i64> = calls
+        .iter()
+        .filter(|c| c.source == Source::Phone)
+        .map(|c| c.time)
+        .collect();
+    let bound = [oldest(server_times), oldest(phone_times)].into_iter().flatten().max();
+    let newer = calls
+        .iter()
+        .filter(|call| bound.is_none_or(|bound| call.time > bound))
+        .count();
+    if newer > limit {
+        // the newest limit, with all of the oldest kept one's millisecond (complete: it is newer than any bound)
+        let at = calls[limit - 1].time;
+        calls.retain(|call| call.time >= at);
+        return Merged {
+            calls,
+            before: Some(at),
+        };
     }
-    calls.truncate(kept);
-    let more = kept < total || server.len() >= limit || phone.len() >= limit;
-    let before = if more { calls.last().map(|call| call.time) } else { None };
-    Merged { calls, before }
+    match bound {
+        None => Merged { calls, before: None },
+        // a full side's oldest millisecond comes again, all of it, in the next page
+        Some(bound) if newer > 0 => {
+            calls.retain(|call| call.time > bound);
+            Merged {
+                calls,
+                before: Some(bound + 1),
+            }
+        }
+        // more rows of one millisecond than a page: kept as they came, the page moving on past them
+        Some(bound) => {
+            calls.retain(|call| call.time == bound);
+            Merged {
+                calls,
+                before: Some(bound),
+            }
+        }
+    }
 }
 
 /// What the line's default reads of the merged calls.

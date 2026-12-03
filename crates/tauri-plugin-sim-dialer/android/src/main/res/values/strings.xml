@@ -17,6 +17,7 @@
     <string name="simdialer_call_ended">Call ended</string>
     <string name="simdialer_emergency_call">Emergency call</string>
     <string name="simdialer_emergency_callback">Emergency callback</string>
+    <string name="simdialer_pick_sim">Choose a SIM for this call</string>
     <string name="simdialer_answer">Answer</string>
     <string name="simdialer_decline">Decline</string>
     <string name="simdialer_reply">Reply with a text</string>

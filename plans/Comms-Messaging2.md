@@ -532,12 +532,24 @@ sketch), since it must work with no account, no network and a locked phone.
 - `SimCalls.place` checks first, before the line: `TelephonyManager.isEmergencyNumber` (API 29), else
   `PhoneNumberUtils.isEmergencyNumber` (deprecated at 29, there on 26 to 28). An emergency number goes to
   `placeCall` at once with no account handle, whatever line was picked. It never reaches the server, the page's
-  `place#PhoneCall` or a wait. The no-account keypad does the same.
+  `place#PhoneCall` or a wait. The no-account keypad does the same, asking on the main thread, never queued behind the
+  library's loading. Rust hands every number to `place` whatever the line (one that does not parse is no SIM; a SIM
+  line's subscription goes only with a dial number), so nothing refuses before the check.
+- When Android does not place it (the phone APK installed but the role not held, so no `CALL_PHONE`; no Telecom; any
+  failure), the phone's own emergency dialer opens with the number, which needs no permission:
+  `TelecomManager.createLaunchEmergencyDialerIntent(number)` from Android 10, else `ACTION_DIAL` `tel:` to a dialer that
+  is not this app. `sim_dial` answers `{state: dialer, emergency: true}` and the Dialer says the phone's own emergency
+  dialer opened.
+- The callback: for 30 minutes after an emergency call (noted when placed, handed to the emergency dialer, or added to
+  the in-call service) and whenever Telecom says emergency callback mode or the network's emergency word, the screening
+  lets every call ring before anything else (no Blocked prefix, no Silence unknown callers; `screen.rs` and
+  `SimScreeningService`), and a ring is answer-only on the call screen and its notification.
 - Which screen shows it is Android's choice: its reference says the preloaded dialer is used for an emergency call,
   while Telecom also binds the default dialer's `InCallService` for one, with the system dialer as its fallback. So
   `SimCallActivity` handles an emergency call in full whenever it gets one (`Call.Details`
   `PROPERTY_EMERGENCY_CALLBACK_MODE` and the handle's emergency check): every control shown, the screen kept on, no
-  Decline of an emergency callback, and no step that needs the network or the app's library. Checked on a phone with a
+  Decline of an emergency callback, no overlay tap dropped on its screen (the overlay defence is below Android 12 only,
+  and never for an emergency call), and no step that needs the network or the app's library. Checked on a phone with a
   test number where the carrier has one (Testing-Needed).
 - A static rule holds it: in `SimCalls.kt` the emergency check is the first statement of each function that places a
   call, and no other Kotlin of the crate calls `placeCall`.
