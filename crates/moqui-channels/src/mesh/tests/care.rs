@@ -547,6 +547,12 @@ fn the_mesh_radios_layer_is_for_bridge_administrators_only() {
         "{}",
         radio_field(&bed, "heardJson")
     );
+    // the gauge's count of the radios heard in the last hour: the repeater's advert just now, and Ann's
+    {
+        let session = bed.session.borrow();
+        let heard = crate::mesh::health::heard_now(&session.as_ref().unwrap().radio);
+        assert!(heard >= 1, "the radios heard: {heard}");
+    }
     // Ann's radio is alice's address: heard, but its position is not kept
     let heard: serde_json::Value = serde_json::from_str(&radio_field(&bed, "heardJson")).unwrap();
     let ann = key_of(&bed.ann).to_hex();

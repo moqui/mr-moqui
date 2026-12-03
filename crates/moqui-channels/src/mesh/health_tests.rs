@@ -45,3 +45,18 @@ fn the_radios_past_the_cap_are_one_series_folded_as_the_gauge_folds() {
     assert_eq!(series(many.clone(), Fold::Min).last(), Some(&(OTHER.to_string(), 15.0)));
     assert_eq!(series(many, Fold::Max).last(), Some(&(OTHER.to_string(), 19.0)));
 }
+
+#[test]
+fn the_radios_heard_are_those_heard_within_the_hour_by_the_radios_clock() {
+    let now = 1_800_000_000;
+    let heard = [
+        Some(1_800_000_000 - 60),
+        Some(1_800_000_000 - 3600),
+        Some(1_800_000_000 - 3601),
+        // a contact never heard, and one ahead of the clock (a radio whose clock runs ahead)
+        None,
+        Some(1_800_000_000 + 30),
+    ];
+    assert_eq!(heard_within(heard, now), 3);
+    assert_eq!(heard_within([], now), 0);
+}

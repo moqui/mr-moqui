@@ -586,6 +586,7 @@
         <metric name="moqui.mesh.radio.queue_depth" attributes="moqui.mesh.radio"/>
         <metric name="moqui.mesh.radio.queue_oldest_seconds" attributes="moqui.mesh.radio"/>
         <metric name="moqui.mesh.radio.unacknowledged" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.heard" attributes="moqui.mesh.radio"/>
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>

@@ -1083,6 +1083,11 @@ impl Session {
             self.heard.read = Some(Instant::now());
             match self.radio.core.contacts() {
                 Ok(mut contacts) => {
+                    super::health::note_heard(
+                        &self.radio,
+                        contacts.iter().map(|contact| contact.last_heard),
+                        now_millis() / 1000,
+                    );
                     contacts.sort_by_key(|contact| std::cmp::Reverse(contact.last_heard));
                     // a radio linked to a user: its position is its person's to share, never kept here (CM8)
                     let linked = super::positions::linked_keys(facade, self.radio.driver.network_enum());

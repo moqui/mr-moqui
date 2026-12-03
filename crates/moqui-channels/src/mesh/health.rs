@@ -21,9 +21,10 @@
 //!   node stopped too: a last frame that stops moving.
 //! - **Gauges** ([`register`]), a series for each radio this node holds (CM16: attribute `moqui.mesh.radio`, its
 //!   `meshRadioId`, kept by the conf's `telemetry/metric` entries): connected (1 or 0), its battery, its last frame's
-//!   age, the share of its airtime budget used, the deliveries waiting on it and the oldest of them, and its sends not
-//!   acknowledged. Seven gauges of the SDK's 64; each gives at most [`RADIO_SERIES_MAX`] series, the radios past it
-//!   folded into one ([`series`]).
+//!   age, the share of its airtime budget used, the deliveries waiting on it and the oldest of them, its sends not
+//!   acknowledged, and how many radios it heard in the last hour ([`note_heard`]; which ones, and when each, stay on
+//!   the Mesh section's heard list, as a series a heard radio would have no bound). Eight gauges of the SDK's 64; each
+//!   gives at most [`RADIO_SERIES_MAX`] series, the radios past it folded into one ([`series`]).
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -75,12 +76,48 @@ pub fn note_down(facade: &EntityFacade, radio_id: &str, at: i64) {
     }
 }
 
-/// What a refresh found of a radio's queue, for the gauges between refreshes.
-#[derive(Default)]
+/// What a refresh found of a radio's queue and the radios it heard, for the gauges between refreshes.
 pub struct QueueSeen {
     depth: AtomicI64,
     /// When the oldest waiting delivery was made, epoch milliseconds; 0 for none.
     oldest: AtomicI64,
+    /// The radios heard within [`HEARD_WITHIN_SECS`] when its contacts were last read; -1 before the first read.
+    heard: AtomicI64,
+}
+
+impl Default for QueueSeen {
+    fn default() -> Self {
+        Self {
+            depth: AtomicI64::new(0),
+            oldest: AtomicI64::new(0),
+            heard: AtomicI64::new(-1),
+        }
+    }
+}
+
+/// A radio heard within this many seconds counts for the gauge `moqui.mesh.radio.heard`.
+pub const HEARD_WITHIN_SECS: i64 = 3600;
+
+/// The radio's contacts were read at `now_secs` (epoch seconds), each with when it was last heard by the radio's own
+/// clock: how many were heard within [`HEARD_WITHIN_SECS`], for the gauge. One heard "in the future" (a radio whose
+/// clock runs ahead) counts as heard now.
+pub fn note_heard(radio: &Radio, last_heard: impl IntoIterator<Item = Option<u32>>, now_secs: i64) {
+    let count = heard_within(last_heard, now_secs);
+    radio
+        .queue_seen
+        .heard
+        .store(i64::try_from(count).unwrap_or(i64::MAX), Ordering::Relaxed);
+}
+
+/// How many of `last_heard` (epoch seconds, none for a contact never heard) are within [`HEARD_WITHIN_SECS`] of
+/// `now_secs`, one ahead of it counted.
+#[must_use]
+pub fn heard_within(last_heard: impl IntoIterator<Item = Option<u32>>, now_secs: i64) -> usize {
+    last_heard
+        .into_iter()
+        .flatten()
+        .filter(|&at| now_secs - i64::from(at) <= HEARD_WITHIN_SECS)
+        .count()
 }
 
 /// When the oldest delivery waiting on bridge `bridge_id` was made; none when none waits or it cannot be read.
@@ -163,6 +200,12 @@ pub(crate) fn gauged() -> usize {
     ExecutionContext::with_current(|ec| ec.factory().extension_if_present::<GaugesSlot>())
         .flatten()
         .map_or(0, |slot| held(&slot.0).len())
+}
+
+/// The radios `radio` heard in the last hour as its last contacts read found, -1 before one (a test's check).
+#[cfg(test)]
+pub(crate) fn heard_now(radio: &Radio) -> i64 {
+    radio.queue_seen.heard.load(Ordering::Relaxed)
 }
 
 /// The radios this node holds now.
@@ -265,6 +308,11 @@ fn observe(factory: &ExecutionContextFactory, gauges: &Arc<Gauges>) {
     });
     gauge("moqui.mesh.radio.unacknowledged", Fold::Sum, |radio| {
         Some(radio.unacknowledged() as f64)
+    });
+    // none until its contacts were first read (every 10 minutes); the other series: the most any of them heard
+    gauge("moqui.mesh.radio.heard", Fold::Max, |radio| {
+        let heard = radio.queue_seen.heard.load(Ordering::Relaxed);
+        (heard >= 0).then_some(heard as f64)
     });
 }
 
