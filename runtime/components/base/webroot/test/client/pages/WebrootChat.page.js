@@ -946,7 +946,7 @@ test("the app notifies a message by the room's level, not its own, not on do not
     const before = { me: chat.me, host: window.moquiDesktop };
     chat.me = "ann";
     window.moquiDesktop = { storageScope: "acct1", notify: (shown) => { calls.push(["notify", shown.tag]); return Promise.resolve(); },
-        notifyClear: (tag) => { calls.push(["clear", tag]); return Promise.resolve(); } };
+        notifyClear: (tag, upTo) => { calls.push(upTo === undefined ? ["clear", tag] : ["clear", tag, upTo]); return Promise.resolve(); } };
     try {
         try { localStorage.removeItem(chat.shownKey(window.moquiDesktop)); } catch (err) { /* no storage */ }
         chat.notifyApp({ kind: "event", chatRoomId: "R7", event: event({ chatRoomId: "R7", senderName: "Bob", bodyText: "hi" }) });
@@ -961,6 +961,15 @@ test("the app notifies a message by the room's level, not its own, not on do not
         chat.notifyApp({ kind: "event", chatRoomId: "R8", event: event({ chatRoomId: "R8", bodyText: "hi" }) });
         // Mark all read: every room's notification of the account (chat-*), then the rooms this page showed
         assert.deepEqual(calls, [["notify", "chat-R7"], ["clear", "chat-*"], ["clear", "chat-R7"], ["notify", "chat-missed"]]);
+        // a room read here or on another device up to a message: the app hears how far, so a phone keeps a newer
+        // message's notification (and shows none at or below it again); marked unread: nothing is cleared
+        calls.length = 0;
+        const read = chat.reduce(freshState(), push("chatUser:ann", { kind: "read", chatRoomId: "R9", lastReadEventSeq: 12 }), "ann", 1);
+        chat.notifyApp(read);
+        const unread = chat.reduce(freshState(), push("chatUser:ann", { kind: "read", chatRoomId: "R9", lastReadEventSeq: 8, markUnread: true }), "ann", 1);
+        assert.ok(unread.unread, "a mark unread says so");
+        chat.notifyApp(unread);
+        assert.deepEqual(calls, [["clear", "chat-R9", 12]]);
     } finally {
         try { localStorage.removeItem(chat.shownKey(window.moquiDesktop)); } catch (err) { /* no storage */ }
         chat.me = before.me;

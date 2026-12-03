@@ -432,7 +432,7 @@
     window.moquiDesktop = Object.freeze({
         socket, drafts, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
         // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5)
-        notifyClear: (tag) => invoke("notify_clear", { tag: String(tag || "") }),
+        notifyClear: (tag, upTo) => invoke("notify_clear", { tag: String(tag || ""), upTo: Number(upTo) > 0 ? Math.floor(Number(upTo)) : null }),
         // the account view's notification check (§7.6): the phone's state, a fix of one item, a test through the server;
         // with the load's nonce (SEC-CLI-97)
         pushCheck: () => shellAsk("push_check"),

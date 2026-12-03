@@ -359,7 +359,8 @@
                 if (message.kind === "read") {
                     if (message.all) Object.keys(state.unread).forEach((roomId) => { state.unread[roomId] = { unread: 0, mentions: 0 }; });
                     else if (message.chatRoomId) state.unread[message.chatRoomId] = { unread: 0, mentions: 0 };
-                    return { kind: "read", chatRoomId: message.chatRoomId || null, userId: me, all: !!message.all, lastReadEventSeq: message.lastReadEventSeq };
+                    return Object.assign({ kind: "read", chatRoomId: message.chatRoomId || null, userId: me, all: !!message.all, lastReadEventSeq: message.lastReadEventSeq },
+                        message.markUnread ? { unread: true } : {});
                 }
                 if (message.kind === "room") {
                     if (message.action === "left") delete state.unread[message.chatRoomId];
@@ -745,8 +746,12 @@
             const host = chat.notifyHost();
             if (!host) return;
             if (done.kind === "read" && done.userId === chat.me) {
-                // read here or on another device: the room's notification goes (rule 3)
+                // marked unread from a message (here or on another device): nothing is read, no notification goes
+                if (done.unread) return;
+                // read here or on another device: the room's notification goes (rule 3), up to the message read (a phone
+                // keeps a newer message's notification, and shows nothing at or below it again)
                 const rooms = done.all ? Object.keys(chat.notifiedRooms) : done.chatRoomId ? [done.chatRoomId] : [];
+                const upTo = !done.all && Number(done.lastReadEventSeq) > 0 ? Number(done.lastReadEventSeq) : undefined;
                 // every room read (Mark all read): the app's notifications of the account all go, a phone's from its
                 // pushes too, which this page never showed
                 if (done.all && host.notifyClear) Promise.resolve(host.notifyClear("chat-*")).catch(() => null);
@@ -754,7 +759,7 @@
                 rooms.forEach((roomId) => {
                     delete chat.notifiedRooms[roomId];
                     delete shown[roomId];
-                    if (host.notifyClear) Promise.resolve(host.notifyClear("chat-" + roomId)).catch(() => null);
+                    if (host.notifyClear) Promise.resolve(host.notifyClear("chat-" + roomId, upTo)).catch(() => null);
                 });
                 chat.writeShown(host, shown);
                 return;

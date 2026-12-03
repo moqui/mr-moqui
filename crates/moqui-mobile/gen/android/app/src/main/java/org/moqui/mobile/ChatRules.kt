@@ -65,6 +65,142 @@ object ChatRules {
     /** Whether a room muted until [untilMs] (0: not muted) is muted at [now]. */
     fun muted(untilMs: Long, now: Long): Boolean = untilMs > now
 
+    /**
+     * How long after a room's newest message was taken a push of an earlier one is dropped though Android's list does not
+     * show the room's notification (the list lags a post); after it, an earlier message shows unless the notification
+     * still shows (see [RoomOrder.take]).
+     */
+    const val ORDER_WINDOW_MS = 60_000L
+
+    /**
+     * The gap between two posts of the room notifications: Android drops a package's notification posts over about five a
+     * second ("Package enqueue rate … Shedding"), which ate a burst's last messages. A post with none in this time goes
+     * at once (a single message waits for nothing); one after waits for the rest of it, the room's newest only.
+     */
+    const val POST_DELAY_MS = 400L
+
+    /** The rooms posted at most in one post: the rest wait for the next ([POST_DELAY_MS] later). */
+    const val POSTS_PER_BATCH = 4
+
+    /**
+     * The order of each room's pushes (by its notification's tag) and how far each room was read, the accounts' sign-outs,
+     * and the posts' pace and the summaries' counts, in memory (Android's list of shown notifications lags a post).
+     * `clock` is the time in milliseconds; `keep` the rooms kept (a room let go loses its newest and how far it was read).
+     */
+    class RoomOrder(private val clock: () -> Long, private val keep: Int = 500) {
+        private class Taken(val seq: Long, val at: Long)
+        private val rooms = LinkedHashMap<String, Taken>()
+        private val floors = HashMap<String, Long>()
+        private val summaries = HashMap<String, Int>()
+        private val signOuts = HashMap<String, Long>()
+        private var events = 0L
+        private var lastPost = Long.MIN_VALUE / 2
+
+        /**
+         * Whether a push of message `seq` for the room `tag` shows; when it does it is the room's newest. A message the
+         * room was read up to ([read]) never shows again. Pushes come out of order (two of a room sent at once, the push
+         * service's own order), and a message's sent date does not order them (a bridged room's is the network's, its seq
+         * the arrival's), so only the seq does: while the room's notification shows (`showing`, Android's list, asked only
+         * here) an earlier message never takes its place; in [ORDER_WINDOW_MS] after the newest was taken an earlier one
+         * is dropped though the list does not show it yet (it lags); after that, with the notification gone (dismissed),
+         * an earlier one shows. So a server whose seqs started again (its data loaded again, a development server) shows
+         * nothing new of a room until that room's notification is dismissed and, below where the room was read, until the
+         * app's process starts again. `shown` is the seq and post time of what the notification shows (its extras), asked
+         * only when this process has taken nothing for the room. A push with no seq (0) shows and changes nothing.
+         */
+        @Synchronized
+        fun take(tag: String, seq: Long, shown: () -> Pair<Long, Long>?, showing: () -> Boolean): Boolean {
+            if (seq <= 0) return true
+            if (seq <= (floors[tag] ?: 0L)) return false
+            val now = clock()
+            // what the notification shows, read once: kept as the room's newest
+            val known = rooms[tag] ?: shown()?.let { Taken(it.first, it.second).also { seen -> remember(tag, seen) } }
+            val shows = known == null || seq >= known.seq || (now - known.at >= ORDER_WINDOW_MS && !showing())
+            if (shows) {
+                remember(tag, Taken(seq, now))
+            }
+            return shows
+        }
+
+        /**
+         * The room read up to `upTo` (a server's clear, the page's read, Mark read, a reply), or, with no seq (the room
+         * shown in the app, a mute), up to its newest here: no message at or below it shows again. `shows` is the message
+         * the room's notification shows (posted here, else its extras in a process that posted none; null: none shows),
+         * asked here. Whether the notification goes: it does when what it shows is read; a newer message (one that came
+         * after the one read) stays. A process that has taken nothing for the room takes what shows as its newest.
+         */
+        @Synchronized
+        fun read(tag: String, upTo: Long?, shows: () -> Long? = { null }): Boolean {
+            val shown = shows()?.takeIf { it > 0 }
+            if (rooms[tag] == null && shown != null) remember(tag, Taken(shown, clock()))
+            val newest = rooms[tag]?.seq
+            val floor = maxOf(floors[tag] ?: 0L, upTo ?: newest ?: 0L)
+            if (floor > 0) floors[tag] = floor
+            return shown == null || shown <= floor
+        }
+
+        /** The room's newest kept (the latest last), the oldest rooms let go past `keep`, with how far they were read. */
+        private fun remember(tag: String, taken: Taken) {
+            rooms.remove(tag)
+            rooms[tag] = taken
+            while (rooms.size > keep) {
+                val gone = rooms.keys.first()
+                rooms.remove(gone)
+                floors.remove(gone)
+            }
+        }
+
+        /** How far the room was read (0: not known): a message at or below it shows nothing. */
+        @Synchronized
+        fun readUpTo(tag: String): Long = floors[tag] ?: 0L
+
+        /** The count of events so far, for a push as it is received: a sign-out after it leaves it unshown ([signedOutSince]). */
+        @Synchronized
+        fun now(): Long = events
+
+        /** `account` signed out (its rooms' tags start with `prefix`): its rooms forgotten, and a sign-out counted. */
+        @Synchronized
+        fun signedOut(prefix: String, account: String) {
+            rooms.keys.removeAll { it.startsWith(prefix) }
+            floors.keys.removeAll { it.startsWith(prefix) }
+            summaries.remove(account)
+            signOuts[account] = ++events
+        }
+
+        /** Whether `account` signed out after `stamp` ([now] when its push was received). */
+        @Synchronized
+        fun signedOutSince(account: String, stamp: Long): Boolean = (signOuts[account] ?: 0L) > stamp
+
+        /** How long the next post waits: none when nothing was posted for [POST_DELAY_MS], else the rest of it. */
+        @Synchronized
+        fun postDelay(): Long = (lastPost + POST_DELAY_MS - clock()).coerceIn(0L, POST_DELAY_MS)
+
+        /** A post made now. */
+        @Synchronized
+        fun posted() {
+            lastPost = clock()
+        }
+
+        /**
+         * The count of `account`'s summary to post (the rooms shown, `shown`, and those just posted, `posted`: Android's
+         * list lags the posts), or null when it shows already (`summaryShown`, asked only then) with that count: a summary
+         * swiped or tapped away is posted again.
+         */
+        @Synchronized
+        fun summaryCount(account: String, shown: Collection<String>, posted: Collection<String>, summaryShown: () -> Boolean): Int? {
+            val count = (shown.toSet() + posted.toSet()).size
+            if (summaries[account] == count && summaryShown()) return null
+            summaries[account] = count
+            return count
+        }
+
+        /** The summary of `account` is gone (cancelled): the next count posts it again. */
+        @Synchronized
+        fun summaryGone(account: String) {
+            summaries.remove(account)
+        }
+    }
+
     /** The text of a room's notification: the snippet, or nothing when there is none (an encrypted room, previews off). */
     fun snippet(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
 

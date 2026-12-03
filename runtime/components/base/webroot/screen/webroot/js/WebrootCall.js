@@ -4160,7 +4160,7 @@
             }
         },
         template:
-            '<div class="m-call column" data-call-keys :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
+            '<div class="m-call column no-wrap" data-call-keys :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
             '<div v-if="!(inThis && compactLayout)" class="row items-center"><q-btn v-if="panel" flat round dense icon="sym_o_close" class="q-mr-xs" :aria-label="t(\'Close the panel\')" @click="moquiCall().closePanel()"></q-btn><div class="text-h6 q-mr-md">{{known ? (known.participants || []).filter(p => p.userId !== moquiCallMe()).map(p => p.displayName).join(\', \') || t(\'Call\') : t(\'Call\')}}</div>' +
             '<q-chip dense square :color="known && known.status === \'ended\' ? \'grey-6\' : \'positive\'" text-color="white">{{stateText}}</q-chip>' +
             '<q-chip v-if="recording" dense square :color="recording.state === \'recording\' ? \'negative\' : \'warning\'" text-color="white" icon="sym_o_fiber_manual_record" class="m-call-recording">{{recordingText}}</q-chip>' +

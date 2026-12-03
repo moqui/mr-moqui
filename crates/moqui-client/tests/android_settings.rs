@@ -1164,9 +1164,17 @@ fn a_sign_out_takes_the_accounts_chat_notifications_and_shortcuts_off_the_phone(
     let path = android().join("app/src/main/java/org/moqui/mobile/ChatNotifications.kt");
     let chats = lex(&read(&path));
     let forget = body_of(&chats, "fun forgetAccount(").expect("ChatNotifications.forgetAccount");
+    // its room and other notifications (a test, a reminder) go in signOut, with the sign-out counted in the same lock
+    let sign_out = body_of(&chats, "fun signOut(").expect("ChatNotifications.signOut");
     for wanted in [
-        "clearAll(app, plainAccount)",
-        "ChatRules.otherTag(plainAccount, \"\")",
+        "order.signedOut(prefix, account)",
+        "ChatRules.otherTag(account, \"\")",
+        "manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)",
+    ] {
+        assert!(sign_out.contains(wanted), "{}: signOut has no {wanted}", path.display());
+    }
+    for wanted in [
+        "signOut(app, plainAccount)",
         "ChatRules.shortcutId(plainAccount, \"\")",
         "FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED",
         "ShortcutManagerCompat.removeLongLivedShortcuts(app, ids)",
@@ -1178,7 +1186,7 @@ fn a_sign_out_takes_the_accounts_chat_notifications_and_shortcuts_off_the_phone(
             path.display()
         );
     }
-    let room = body_of(&chats, "fun showRoom(").expect("ChatNotifications.showRoom");
+    let room = body_of(&chats, "fun postRoom(").expect("ChatNotifications.postRoom");
     assert!(
         room.contains("val shortcutId = ChatRules.shortcutId(account, room)"),
         "{}: a room's shortcut is not named by the id forgetAccount finds",
@@ -1186,7 +1194,7 @@ fn a_sign_out_takes_the_accounts_chat_notifications_and_shortcuts_off_the_phone(
     );
     let other = body_of(&chats, "fun showOther(").expect("ChatNotifications.showOther");
     assert!(
-        other.contains("ChatRules.otherTag(account, tag)"),
+        other.contains("ChatRules.otherTag(account, payload.optString(\"tag\""),
         "{}: an account's other notification is not tagged by it",
         path.display()
     );
@@ -2831,4 +2839,130 @@ fn what_calls_need_is_asked_once_when_a_resume_and_a_sign_in_both_ask() {
         .find("putBoolean(\"askedForCalls\", true)")
         .expect("the post does not set askedForCalls");
     assert!(read_at < set_at, "the post sets askedForCalls before it reads it");
+}
+
+/// A page's `navigator.vibrate` (Chat's swipe to reply, Send later's long press, the message sheet) answers true in
+/// the WebView and vibrates nothing unless the app declares `VIBRATE` (Chromium's VibrationManagerImpl checks it): seen
+/// on the emulator (Android 16, WebView 157), where only the WebView's own long-press haptic came.
+#[test]
+fn an_app_whose_pages_vibrate_declares_vibrate() {
+    let comms = root().join("runtime/components/base/basic-comms/screen/BasicComms");
+    let vibrating = files_under(&comms, &|name: &str| name.ends_with(".qvue") || name.ends_with(".js"))
+        .into_iter()
+        .filter(|path| read(path).contains("navigator.vibrate("))
+        .count();
+    assert!(
+        vibrating > 0,
+        "no Comms screen calls navigator.vibrate any more: drop this check"
+    );
+    let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
+    assert!(
+        start_tags(&manifest, "uses-permission")
+            .iter()
+            .any(|tag| tag.contains("\"android.permission.VIBRATE\"")),
+        "VIBRATE is not declared"
+    );
+}
+
+/// The intents the app and its patched WebView client find an app for with `resolveActivity` (a page's file input with
+/// `capture`: the camera's IMAGE_CAPTURE and VIDEO_CAPTURE) are named in the manifest's `<queries>`: Android 11 and later
+/// hide the other apps from this one otherwise, so `resolveActivity` found no camera and Chat's Attach › Camera opened
+/// the photo picker (seen on the emulator, Android 16: "AppsFilter … com.android.camera2 BLOCKED").
+#[test]
+fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
+    let actions = [
+        ("MediaStore.ACTION_IMAGE_CAPTURE", "android.media.action.IMAGE_CAPTURE"),
+        ("MediaStore.ACTION_VIDEO_CAPTURE", "android.media.action.VIDEO_CAPTURE"),
+    ];
+    let sources: Vec<PathBuf> = [
+        android().join("app/src/main/java/org/moqui/mobile"),
+        root().join("crates/moqui-mobile/patches/wry/src/android/kotlin"),
+    ]
+    .iter()
+    .flat_map(|dir| files_under(dir, &|name: &str| name.ends_with(".kt")))
+    .filter(|path| !path.to_string_lossy().contains("/generated/"))
+    .collect();
+    let mut resolved = Vec::new();
+    for path in &sources {
+        let text = read(path);
+        for (at, _) in text.match_indices(".resolveActivity(") {
+            let before = &text[..at];
+            let intent = before
+                .rfind("Intent(")
+                .expect("resolveActivity with no Intent before it");
+            let made = &before[intent..];
+            let (_, action) = actions
+                .iter()
+                .find(|(constant, _)| made.starts_with(&format!("Intent({constant})")))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: an intent resolved that this check does not know: {}",
+                        path.display(),
+                        &made[..made.len().min(80)]
+                    )
+                });
+            resolved.push(*action);
+        }
+    }
+    assert!(
+        !resolved.is_empty(),
+        "no Kotlin source resolves an intent any more: drop this check"
+    );
+    let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
+    let queries = manifest
+        .find("<queries>")
+        .map(|start| {
+            &manifest[start
+                ..manifest[start..]
+                    .find("</queries>")
+                    .map_or(manifest.len(), |end| start + end)]
+        })
+        .unwrap_or("");
+    for action in resolved {
+        assert!(
+            queries.contains(&format!("android:name=\"{action}\"")),
+            "{action} is resolved but not in the manifest's <queries>"
+        );
+    }
+}
+
+/// The WebView's renderer gone (a crash, or Android ending it for memory) mid-call: unhandled, the WebView ends the
+/// app's whole process (on the emulator, Android 16: "Force finishing activity", the call's other party left hearing
+/// nothing). The patched WebView client handles it (`onRenderProcessGone` answers true) and makes the activity again.
+#[test]
+fn the_apps_webview_client_survives_its_renderer_gone() {
+    let client = read(&root().join("crates/moqui-mobile/patches/wry/src/android/kotlin/RustWebViewClient.kt"));
+    let at = client
+        .find("override fun onRenderProcessGone(")
+        .expect("the WebView client does not handle onRenderProcessGone: the renderer's end ends the app");
+    let body = &client[at..];
+    let body = &body[..body.find("\n    }\n").expect("onRenderProcessGone's end")];
+    assert!(
+        body.contains("return true"),
+        "onRenderProcessGone does not answer true: {body}"
+    );
+    assert!(
+        body.contains(".recreate()"),
+        "onRenderProcessGone does not make the activity again: {body}"
+    );
+    // the app's WebViews share one renderer: each client of its own handles the renderer's end too (the site sign-in's,
+    // the storage reset's), or one of them unhandled ends the app all the same
+    let sources: Vec<PathBuf> = files_under(&android().join("app/src/main/java/org/moqui/mobile"), &|name: &str| {
+        name.ends_with(".kt")
+    })
+    .into_iter()
+    .filter(|path| !path.to_string_lossy().contains("/generated/"))
+    .collect();
+    let mut clients = 0;
+    for path in sources {
+        let text = read(&path);
+        let made = text.matches(": WebViewClient()").count();
+        clients += made;
+        assert!(
+            text.matches("override fun onRenderProcessGone(").count() >= made,
+            "{}: a WebViewClient that does not handle onRenderProcessGone",
+            path.display()
+        );
+    }
+    assert!(clients >= 2, "the app's own WebViewClients are gone: change this check");
 }

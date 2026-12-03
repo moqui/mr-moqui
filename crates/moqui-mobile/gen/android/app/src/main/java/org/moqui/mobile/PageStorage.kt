@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -80,6 +81,13 @@ object PageStorage {
                 } else {
                     WebResourceResponse("text/plain", "UTF-8", ByteArray(0).inputStream())
                 }
+
+            // the app's WebViews share one renderer: its end, unhandled here, would end the app's whole process
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "The renderer is gone: the app origin was not cleared")
+                finish(false)
+                return true
+            }
         }
         view.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {

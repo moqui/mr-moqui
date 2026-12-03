@@ -1392,3 +1392,13 @@ body.m-terminal-solo .q-page-container { padding:0 !important; }
 .m-terminal-key-on { background:color-mix(in srgb, var(--q-primary) 22%, transparent); }
 /* a call's side panel on a desktop (WebrootCall.js m-call-dock, plans/archive/Comms-Messaging.md §8.3 item 2): the screen keeps clear of it */
 html.m-call-panel-open #m-canvas > .q-page, html.m-call-panel-open .m-shell-view { margin-right:380px; }
+/* the full-screen call (a phone's) is white on #111 in either theme: the dark theme's text colors hold inside it (a light
+   theme's warning, negative, positive and link colors are about 2:1 on it), and its tonal banners (the other side's video,
+   the call on hold, the security notice) are a light tint of the dark, not a white banner whose white text did not show */
+.m-call-full { --m-text:#fff; --m-text-muted:#9e9e9e; --m-link:var(--m-accent-dark-link, #64b5f6); --m-negative-text:#ff8a80;
+    --m-positive-text:color-mix(in srgb, var(--q-positive) 65%, white); --m-warning-text:var(--q-warning); }
+.m-call-full .q-banner.m-tonal { background:rgba(255,255,255,.12); color:#fff; }
+/* in its column that does not wrap the banners keep their height, and the compact view (the stage and the call's buttons)
+   takes what is left, its own min-height (the screen's) given up so the buttons stay on the screen */
+.m-call-full > .q-banner { flex-shrink:0; }
+.m-call-full > .m-call-compact { flex:1 1 auto; min-height:0 !important; }

@@ -269,6 +269,10 @@ and at the start screen Back leaves the app.
   does this (`isFinishing` and not `isChangingConfigurations`, `ActivityEnd` read through JNI): the activity handles
   every configuration change itself (`configChanges`: orientation, size, density, font scale and weight, locale,
   layout direction, colour mode, keyboard, navigation, touchscreen, mcc and mnc), and one made again keeps the client.
+- **The renderer gone** (a crash, or Android ending it for memory): the patched WebView client makes the activity again
+  with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
+  here as at any new document (the other party's server hears of it when the page's socket goes). A second within a
+  minute ends the activity. Unhandled, the WebView ended the app's whole process.
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
@@ -616,7 +620,30 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   another), a MessagingStyle with the sender and the room, its count when more came, grouped under a summary per
   account, with a conversation shortcut (Android's conversation section). An encrypted room's push has no text ("open
   the app to read it"), and previews off on the server leave it out too. The room the app shows in front (the page
-  tells: `chat_room_shown`) shows none.
+  tells: `chat_room_shown`) shows none. A room's notification is posted at once when nothing was posted in the last
+  400 ms, else when that time is up, each room's newest message only, and the account's summary only when its count
+  changed (`ChatRules.RoomOrder`, `POST_DELAY_MS`): Android drops a package's posts over about five a second ("Package
+  enqueue rate … Shedding"), which ate a burst's last messages. Pushes can come out of order (two of a room sent at once,
+  or the push service's own order), and only the seq orders them (a bridged room's sent date is the network's, its seq
+  the arrival's): while the room's notification shows, a push of an earlier message changes nothing; for a minute after
+  the newest came (`ORDER_WINDOW_MS`) one is dropped even when Android's list, which lags a post, does not show it yet;
+  after that, with the notification gone, an earlier message shows. So a server whose seqs started again (its data
+  loaded again, a development server) shows nothing new of a room until its notification is dismissed. The newest is
+  kept in memory and, in a process started for a push, read once from the notification's extras. A sign-out forgets
+  the account's rooms; a read or a sign-out that comes while a room's notification waits or is being posted (in the
+  lock the posts hold) leaves nothing of it posted. A read raises the room's floor, how far it was read: the server's
+  `clear` up to its `lastReadEventSeq`; the page's read (this phone's or another device's, `notifyClear` with the read's
+  `lastReadEventSeq` through `notify_clear` to `clearRoom`) up to that message; Mark read (once queued) and a reply up to
+  their message; a read with no seq (the room shown in the app, a mute) up to the room's newest here. A mark unread (the
+  read's `markUnread`) clears nothing. No message at or below the floor shows again (a late push of one read on the
+  desktop); the notification goes only when the message it shows (posted here, else its extras) is at or below the
+  floor, and a message above it (one that came meanwhile, a partial read elsewhere) still shows. Floors are in memory,
+  so below one a server whose seqs started again shows nothing until the app's process starts again. A sign-out is
+  counted, and a push is stamped with the count as it is received, before it is opened: one received before a
+  sign-out shows nothing of the account after it, and nor does a test, a reminder or a failed reply's notice. At most
+  four rooms are posted at once, the rest at the next post. The account's summary is posted again when its count
+  changed or it was swiped or tapped away; a read leaves it while another room of the account shows, by Android's list
+  or a room posted here in the last two seconds (the list lags a post; a room swiped away long ago does not count).
 - **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
   `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
   the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct
@@ -627,8 +654,13 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   server keeps no image of a local user (a theme's `STRT_AVATAR_URL` is a template the browser fills in), so a local
   sender shows initials. A sign-out removes the account's faces.
 - **Actions.** Reply (inline) and Mark read go to the account's outbox in Rust (`chat-send`, `chat-read`) and
-  `FlushWorker` sends them, so they wait for the network; a reply that cannot be queued (the account is gone) shows
-  "not sent" with its text and a tap to the room. An encrypted room's Reply opens the room, since the page encrypts.
+  `FlushWorker` sends them, so they wait for the network; a reply that cannot be queued (the account is gone) shows, in a
+  notification of its own beside the room's (which keeps its message),
+  "not sent" with its text and a tap to the room, and a Mark read that cannot be queued says so in a short notice; both
+  go with any read of the room and with a sign-out, and are in no group (a summary's cancel does not take them). After a
+  reply the room's notification goes when its message is read, else (a newer message came, or the reply failed) it is
+  posted again as it was, quietly: Android spins the reply until the app posts or cancels it. An encrypted room's Reply
+  opens the room, since the page encrypts.
   Mute 1 hour mutes the room on this phone. The account, room and message are the action intent's data, which the
   Reply's mutable intent cannot have filled in. A tap opens the room at the message
   (`org.moqui.mobile:/room?account=...&chatRoomId=...&eventSeq=...&sig=...`): the activity is exported, so the link is
@@ -965,7 +997,7 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   shows an opened push and checks its channel and
   actions, another account's room as another notification, a mention's channel, an encrypted room's lack of text, Reply
   and Mark read through a stand-in outbox (ids from the intent's data, not its extras), a
-  reply that could not be queued, `clear`, Mute, the room in view, a push or ring that does not open, and an account's
+  reply that could not be queued, `clear`, Mute, the room in view, a room's older push leaving the newer message, a burst (shuffled in one room, in order over two) ending on each room's newest, a clear forgetting the newest, a push or ring that does not open, and an account's
   sign-out taking its notifications and shortcuts off and leaving another's. Build the
   test APK without the Rust tasks (the app's `.so` from
   `./moq android build --target x86_64 --apk` stays), install both, run it:
@@ -1041,6 +1073,24 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   a screenshot, the logcat and its note in `target/android-checks/<date>-md6/`. Needs ntfy installed and opened once and
   the internet (ntfy.sh), mr-boss and mr-mantle in `runtime/components/addon`, a `./moq build` binary and python3's
   websocket-client.
+- `scripts/android-comms.sh` (+ `.py`; the helpers it shares with the MD6 walk are `scripts/android_walk.py`): the
+  Comms checks of plans/Testing-Needed.md on the emulator, when asked (not in `./moq test-all` or `accept-all`). It
+  serves mr-boss's acceptance spec `CommsAndroidFixtures` (a3.droid, a3.peer, a3.third and a3.other, their plain and
+  encrypted rooms) on `127.0.0.1:18501` with call media on, behind the MD6 walk's relay (`:18511`, through `adb
+  reverse`); installs the debug APK with its data cleared; signs three Chromiums in (a3.peer, a3.droid as the desktop,
+  a3.third); and walks, by step (`MOQUI_COMMS_STEPS`, or `hold` to start everything and run steps by hand): the phone
+  layout (the composer above the keyboard, a long press's vibration and the page's own, Back's order, Attach › Camera
+  and the photo picker), notifications by UnifiedPush and DebugRingReceiver open, in the background, swiped away, in
+  Doze and after a reboot (each one's time to the screen), a burst, out of order, read on the desktop, offline, an
+  encrypted room, Reply and Mark read in the shade, calls with a browser (voice to video and back, encrypted,
+  picture-in-picture, the screen off, a server page, the renderer killed, a second call held and swapped, Wi-Fi off
+  and on), and the messaging steps (a voice note, Send later, view-once, events, photos and their EXIF, faces, invite
+  links, location, screen security). Each step keeps a screenshot, the logcat and its note in
+  `target/android-checks/<date>-comms/`. ntfy.sh takes 250 messages a day from one address: the notification steps
+  send about 260 at their default counts (`MOQUI_COMMS_SOAK`, `MOQUI_COMMS_BURST`); `MOQUI_COMMS_PUSH=0` and
+  `MOQUI_COMMS_RING_LOCKED=0` run what can go without a push service. Needs ntfy installed and opened once, mr-boss
+  and mr-mantle in `runtime/components/addon`, a `./moq build --debug` binary and python3's websocket-client and
+  Pillow.
 - `VaultConfirmTest` (instrumented, as above): the vault's device memory dialog (`VaultConfirm.kt`) over the app's
   activity: its words are the app's strings with the time and the account line, Remember is not enabled at first,
   Open is yes, Not now and no answer are no, and an action it does not know asks nothing. One test, last of the run
