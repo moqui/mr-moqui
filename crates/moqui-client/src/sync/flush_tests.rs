@@ -1301,3 +1301,91 @@ fn a_place_refused_by_a_403_fails_with_its_reason_and_a_bare_403_is_held() {
     assert_eq!(state(&store, "h1"), Some(OutboxState::Held));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The phone APK's SIM texts and a send's answer (plans/Comms-Messaging2.md §2): `simIn` as multipart with the files at
+/// the indexes the items name, `simSent` as a form; each removed once answered, a refusal held or failed as another.
+#[test]
+fn the_phones_sim_texts_and_a_sends_answer_are_posted_with_their_files() {
+    let (store, dir) = store("sim");
+    let sim = ServerSync {
+        client_api: 4,
+        sim_sync: true,
+        ..ServerSync::default()
+    };
+    let install = "0123456789abcdef0123456789abcdef";
+    let file = store.lock().unwrap().save_file("IMG1.jpg", b"jpeg-bytes").unwrap();
+    let texts = json!({ "clientRef": "in1", "installId": install, "importDone": true,
+        "files": [{ "file": file, "name": "IMG1.jpg", "contentType": "image/jpeg" }],
+        "items": [{ "type": "message", "externalRoomId": "+15551234567", "externalEventId": "m:7:1700",
+            "externalUserId": "+15551234567", "text": "look", "originDate": NOW - 9, "files": [0] }] });
+    let op = outbox::check_host(outbox::SIM_IN, &texts, std::slice::from_ref(&file), NOW, &sim).unwrap();
+    add(&store.lock().unwrap(), op).unwrap();
+    let answer = json!({ "installId": install, "chatBridgeDeliveryId": "D1", "status": "failed", "errorCode": 4 });
+    let op = outbox::check_host(outbox::SIM_SENT, &answer, &[], NOW, &sim).unwrap();
+    let sent_id = op.id.clone();
+    add(&store.lock().unwrap(), op).unwrap();
+    let server = Server::default();
+    server.answer(
+        "/qapps/simIn",
+        ok(json!({ "outcomeList": [{ "externalEventId": "m:7:1700", "outcome": "added" }] })),
+    );
+    server.answer("/qapps/simSent", ok(json!({ "outcome": "failed" })));
+    let clock = move || NOW + 10;
+    flush(&Job {
+        transport: &server,
+        store: &store,
+        comms_root: DEFAULT_COMMS_ROOT.to_string(),
+        now: &clock,
+        claimed: &|| {},
+        server: sim.clone(),
+        until: None,
+        mesh: None,
+    });
+    let asked = server.take();
+    let posted = |path: &str| {
+        asked
+            .iter()
+            .find(|(asked, _)| asked == path)
+            .map(|(_, body)| body.clone())
+            .unwrap_or_else(|| panic!("{path} was not posted: {asked:?}"))
+    };
+    let body = posted("/qapps/simIn");
+    assert!(body.contains(&format!("name=\"installId\"\r\n\r\n{install}")), "{body}");
+    assert!(body.contains("name=\"items\"\r\n\r\n[{") && body.contains("\"externalEventId\":\"m:7:1700\""));
+    assert!(body.contains("name=\"importDone\"\r\n\r\ntrue"));
+    assert!(body.contains("name=\"file0\"; filename=\"IMG1.jpg\"\r\nContent-Type: image/jpeg\r\n\r\njpeg-bytes\r\n"));
+    let body = posted("/qapps/simSent");
+    assert!(
+        body.contains("chatBridgeDeliveryId=D1") && body.contains("status=failed") && body.contains("errorCode=4"),
+        "{body}"
+    );
+    assert_eq!(state(&store, "in1"), None);
+    assert_eq!(state(&store, &sent_id), None);
+    assert!(
+        store.lock().unwrap().read_file(&file).is_none(),
+        "its file goes with it"
+    );
+
+    // the bridge is another phone's: held as any 403
+    let op = outbox::check_host(outbox::SIM_SENT, &answer, &[], NOW, &sim).unwrap();
+    let held = op.id.clone();
+    add(&store.lock().unwrap(), op).unwrap();
+    forget(&server, "/qapps/simSent");
+    server.answer(
+        "/qapps/simSent",
+        Sent::Answer(403, br#"{"reasonCode":"notThisPhone"}"#.to_vec()),
+    );
+    let clock = move || NOW + 20;
+    flush(&Job {
+        transport: &server,
+        store: &store,
+        comms_root: DEFAULT_COMMS_ROOT.to_string(),
+        now: &clock,
+        claimed: &|| {},
+        server: sim,
+        until: None,
+        mesh: None,
+    });
+    assert_eq!(state(&store, &held), Some(OutboxState::Held));
+    let _ = std::fs::remove_dir_all(&dir);
+}

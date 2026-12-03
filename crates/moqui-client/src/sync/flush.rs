@@ -39,6 +39,10 @@
 //! discard, which never holds up another operation. Below `clientApi` 4 the MD4 behavior stays: no `seen`,
 //! `baseStamp` or chunks.
 //!
+//! The phone APK's own (plans/Comms-Messaging2.md §2): a `sim-in` goes to `/qapps/simIn` (multipart with its files,
+//! `file0` on, else a form), a `sim-sent` to `/qapps/simSent`; each answered is removed (the server drops a repeat by
+//! its ids), and a refusal fails as any other.
+//!
 //! The thread wakes when an operation is added or retried, when a page's `/notws` opens (the network is back), and
 //! after a sign-in or a key renewal; else at the next operation's time. The store's lock is held only to claim and to
 //! change an operation, never across a request, and one operation that fails (or panics) never stops the others.
@@ -51,7 +55,7 @@ use serde_json::{json, Value};
 
 use super::outbox::{
     self, backoff_ms, classify, payload_of, Next, CHAT_EDIT, CHAT_REACT, CHAT_READ, CHAT_REDACT, CHAT_SEND,
-    INTERNAL_SEND, MAIL_SEND, MAIL_STATE, MAP_PLACE, POLL_VOTE,
+    INTERNAL_SEND, MAIL_SEND, MAIL_STATE, MAP_PLACE, POLL_VOTE, SIM_IN, SIM_SENT,
 };
 use crate::account::Account;
 use crate::app::{Client, ClientHost};
@@ -77,6 +81,9 @@ const HELD: &str = "Waiting for a sign-in";
 const FILES_FOR_MS: i64 = 20 * 3600 * 1000;
 /// Maps' save of a place (`Maps/Browse.xml` `savePlace`), which takes a place saved offline once by its `clientRef`.
 const MAP_PLACE_PATH: &str = "/apps/maps/Browse/savePlace";
+/// The phone's SIM texts and a send's answer (plans/Comms-Messaging2.md §2), taken only from the bridge's own phone.
+const SIM_IN_PATH: &str = "/qapps/simIn";
+const SIM_SENT_PATH: &str = "/qapps/simSent";
 /// A file larger than this goes in chunks, with a server at `clientApi` 4: the server's least chunk but the last
 /// (`client-sync@upload-min-chunk-bytes`).
 pub(crate) const CHUNK_MIN: usize = 262_144;
@@ -498,6 +505,8 @@ fn send_op(job: &Job<'_>, op: &OutboxOp) -> Outcome {
             sent_outcome(&sent)
         }
         MAP_PLACE => send_place(job, op, &payload),
+        SIM_IN => send_sim_in(job, op, &payload),
+        SIM_SENT => send_sim_sent(job, &payload),
         other => Outcome::NotSent(400, Some(format!("No operation {other}"))),
     }
 }
@@ -764,6 +773,94 @@ fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             .or_else(|| errors_of(&json))
             .or_else(|| Some("The place was not saved".to_string())),
     )
+}
+
+/// The phone's texts of one SIM thread (plans/Comms-Messaging2.md §2): `installId`, `items` (their JSON), `importDone`
+/// when the import ends with them, and each of the operation's files as `file0` on, in their order (an item names its
+/// files by those indexes). Done when the server answered: it keeps each message once by its ids (an item it does not
+/// take is in its `outcomeList`, and the sync turned off there answers `syncOff`), so a repeat adds nothing.
+fn send_sim_in(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
+    if !job.server.sim_queue() {
+        return Outcome::NotSent(400, Some("This server does not keep the phone's texts".to_string()));
+    }
+    let items = payload["items"].to_string();
+    let mut fields: Vec<(String, String)> = vec![
+        (
+            "installId".to_string(),
+            payload["installId"].as_str().unwrap_or("").to_string(),
+        ),
+        ("items".to_string(), items),
+    ];
+    if payload["importDone"].as_bool() == Some(true) {
+        fields.push(("importDone".to_string(), "true".to_string()));
+    }
+    let entries: Vec<&Value> = payload["files"].as_array().into_iter().flatten().collect();
+    let sent = if entries.is_empty() {
+        post_form(job, SIM_IN_PATH, &fields)
+    } else {
+        let mut parts = Vec::with_capacity(entries.len());
+        for (at, entry) in entries.iter().enumerate() {
+            let file = entry["file"].as_str().unwrap_or("");
+            let Some(bytes) = with(job.store, |store| store.read_file(file)).flatten() else {
+                return Outcome::NotSent(400, Some(format!("The file {} is no longer kept", entry["name"])));
+            };
+            parts.push((
+                format!("file{at}"),
+                entry["name"].as_str().unwrap_or(file).to_string(),
+                entry["contentType"]
+                    .as_str()
+                    .unwrap_or("application/octet-stream")
+                    .to_string(),
+                bytes,
+            ));
+        }
+        if !still_sending(job, op) {
+            return Outcome::Gone;
+        }
+        let named: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let files: Vec<FilePart<'_>> = parts
+            .iter()
+            .map(|(part, name, content_type, bytes)| FilePart {
+                part,
+                name,
+                content_type,
+                bytes,
+            })
+            .collect();
+        let (form_type, body) = multipart_files(&named, &files);
+        job.transport.post(SIM_IN_PATH, &form_type, body)
+    };
+    if is_ok(&sent) {
+        Outcome::Done(Some(sent.json()))
+    } else {
+        not_sent(&sent)
+    }
+}
+
+/// The phone's answer for a delivery of the server's (plans/Comms-Messaging2.md §2): sent, failed, uncertain or
+/// delivered, with the provider row's id and Android's code. Done when the server answered.
+fn send_sim_sent(job: &Job<'_>, payload: &Value) -> Outcome {
+    if !job.server.sim_queue() {
+        return Outcome::NotSent(400, Some("This server does not keep the phone's texts".to_string()));
+    }
+    let mut params: Vec<(String, String)> = ["installId", "chatBridgeDeliveryId", "status"]
+        .iter()
+        .map(|name| ((*name).to_string(), text_of(&payload[*name]).unwrap_or_default()))
+        .collect();
+    for name in ["externalEventId", "errorCode"] {
+        if let Some(value) = text_of(&payload[name]) {
+            params.push((name.to_string(), value));
+        }
+    }
+    let sent = post_form(job, SIM_SENT_PATH, &params);
+    if is_ok(&sent) {
+        Outcome::Done(Some(sent.json()))
+    } else {
+        not_sent(&sent)
+    }
 }
 
 /// A mail state change: its threads with their `seen` (MD5), the request once by its ref; the threads the server
@@ -1247,36 +1344,63 @@ pub(crate) fn multipart_part(
     content_type: &str,
     bytes: &[u8],
 ) -> (String, Vec<u8>) {
+    multipart_files(
+        fields,
+        &[FilePart {
+            part,
+            name,
+            content_type,
+            bytes,
+        }],
+    )
+}
+
+/// A file of a `multipart/form-data` body: its part's name, the file's name and type, and its bytes.
+pub(crate) struct FilePart<'a> {
+    pub(crate) part: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) content_type: &'a str,
+    pub(crate) bytes: &'a [u8],
+}
+
+/// A `multipart/form-data` body of `fields` and then `files`: its content type (with the boundary) and bytes.
+pub(crate) fn multipart_files(fields: &[(&str, &str)], files: &[FilePart<'_>]) -> (String, Vec<u8>) {
     let boundary = format!(
         "----moqui{}",
         crate::store::new_client_ref().unwrap_or_else(|_| "outbox0boundary".to_string())
     );
-    // a quote or line break in the name would end its header
-    let file_name: String = name
-        .chars()
-        .map(|c| {
-            if c == '"' || c == '\\' || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let content_type: String = content_type.chars().filter(|c| !c.is_control()).collect();
-    let mut body = Vec::with_capacity(bytes.len() + 512);
+    let size: usize = files.iter().map(|file| file.bytes.len() + 256).sum();
+    let mut body = Vec::with_capacity(size + 512);
     for (field, value) in fields {
         body.extend_from_slice(
             format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n").as_bytes(),
         );
     }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"{part}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    for file in files {
+        // a quote or line break in the name would end its header
+        let file_name: String = file
+            .name
+            .chars()
+            .map(|c| {
+                if c == '"' || c == '\\' || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let content_type: String = file.content_type.chars().filter(|c| !c.is_control()).collect();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n",
+                file.part
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(file.bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
