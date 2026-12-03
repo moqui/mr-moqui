@@ -288,9 +288,13 @@ along with this software (see the LICENSE.md file). If not, see
             with the others in it (otherNames, otherUserIdList), its kind, whether it had video and whether its media was
             end-to-end encrypted (e2ee: History's Call back starts an encrypted call again), the user's outcome (placed,
             answered, missed, declined), when (startedDate) and how long the user was in it (durationSeconds), and for a
-            missed call whether it is unseen. outcome filters by one of those. callListCount counts every row of the filter.</description>
+            missed call whether it is unseen. outcome filters by one of those. callListCount counts every row of the filter.
+            otherNumberList has the numbers of the call's phone legs (CallLeg.phoneNumber, a forward left out), so the phone
+            APK meets a provider call with the same number's SIM calls; beforeDate (ms, or a date) keeps only the rows
+            logged before it, so the phone pages its merged Recents by time (plans/Comms-Messaging2.md §3).</description>
         <in-parameters>
             <parameter name="outcome"/>
+            <parameter name="beforeDate"/>
             <parameter name="pageIndex" type="Integer" default="0"/>
             <parameter name="pageSize" type="Integer" default="20"/>
         </in-parameters>

@@ -1,0 +1,322 @@
+// This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
+
+package org.moqui.simdialer
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.ContactsContract
+import android.telecom.Call
+import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
+import android.telecom.InCallService
+import android.telecom.VideoProfile
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/**
+ * The default phone app's in-call service (plans/Comms-Messaging2.md §3): Telecom binds it for the app as the default
+ * dialer (`IN_CALL_SERVICE_UI`, the manifest) and hands it every managed call: the SIM's carrier calls, an emergency
+ * call too when Telecom gives it one. Not the app's own self-managed Moqui and provider calls (no
+ * `INCLUDE_SELF_MANAGED_CALLS`), so those never show twice. `IN_CALL_SERVICE_RINGING` is false: Telecom rings, so do
+ * not disturb, a contact's ringtone and the screening's silence hold with nothing of the app's.
+ *
+ * The calls are [SimCallStore]'s, shown on [SimCallActivity] and in a notification ([SimCallNotifications]): the ring
+ * as `NotificationCompat.CallStyle` with a full-screen intent, a call in progress as an ongoing one. None of it needs an
+ * account, the network or the app's library.
+ */
+class SimInCallService : InCallService() {
+    override fun onCreate() {
+        super.onCreate()
+        SimCallStore.service = this
+    }
+
+    override fun onDestroy() {
+        if (SimCallStore.service === this) SimCallStore.service = null
+        super.onDestroy()
+    }
+
+    override fun onCallAdded(call: Call) {
+        SimCallStore.added(this, call)
+    }
+
+    override fun onCallRemoved(call: Call) {
+        SimCallStore.removed(this, call)
+    }
+
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) {
+        SimAudio.endpointsChanged(availableEndpoints)
+    }
+
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        SimAudio.endpointChanged(callEndpoint)
+    }
+
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        SimAudio.muteChanged(isMuted)
+    }
+
+    @Deprecated("Android 14+ uses onCallEndpointChanged")
+    override fun onCallAudioStateChanged(audioState: CallAudioState) {
+        if (Build.VERSION.SDK_INT < 34) SimAudio.audioStateChanged(audioState)
+    }
+}
+
+/**
+ * The carrier calls Telecom gave [SimInCallService], on the main thread: their state for [SimCallActivity] (which
+ * listens), the notification, and the shell's call bar (Rust's `simCall`, told off the main thread and never for an
+ * emergency call, which needs nothing of the app's library).
+ */
+object SimCallStore {
+    private const val TAG = "moqui-phone"
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+
+    val calls = ArrayList<Call>()
+    var service: SimInCallService? = null
+    private val callbacks = HashMap<Call, Call.Callback>()
+    private val listeners = LinkedHashSet<() -> Unit>()
+    private val names = HashMap<String, String>()
+
+    /** The state of [call] (`Call.Details.getState` from Android 12, `Call.getState` below). */
+    fun state(call: Call): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        call.details.state
+    } else {
+        @Suppress("DEPRECATION")
+        call.state
+    }
+
+    /** The call the screen shows: a ringing one, else the live one, else any not ended. */
+    fun current(): Call? = calls.firstOrNull { SimCallRules.ringing(state(it)) }
+        ?: calls.firstOrNull { state(it) == SimCallRules.STATE_ACTIVE }
+        ?: calls.firstOrNull { !SimCallRules.ended(state(it)) }
+        ?: calls.firstOrNull()
+
+    /** The other call than [call], when there are two. */
+    fun other(call: Call?): Call? = calls.firstOrNull { it !== call && !SimCallRules.ended(state(it)) }
+
+    /** The other side's number of [call]; empty when withheld. */
+    fun number(call: Call): String {
+        val handle = call.details?.handle ?: return ""
+        return if (handle.scheme == "tel") handle.schemeSpecificPart.orEmpty() else ""
+    }
+
+    /** Whether [call] is an emergency call: Telecom's emergency callback mode, the network's word, or its number. */
+    fun emergency(context: Context, call: Call): Boolean {
+        val details = call.details ?: return false
+        if (details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            details.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL)
+        ) return true
+        return SimCalls.isEmergency(context, number(call))
+    }
+
+    /** Whether [call] is an incoming emergency callback: answered only, never declined. */
+    fun emergencyCallback(call: Call): Boolean =
+        call.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true && SimCallRules.ringing(state(call))
+
+    /** The other side's name: Telecom's, else the phone's contacts' (cached per number); null for none. */
+    fun name(context: Context, call: Call): String? {
+        val details = call.details ?: return null
+        details.callerDisplayName?.takeIf { it.isNotBlank() }?.let { return it }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) details.contactDisplayName?.takeIf { it.isNotBlank() }?.let { return it }
+        val number = number(call)
+        if (number.isEmpty()) return null
+        names[number]?.let { return it.ifEmpty { null } }
+        val found = lookUp(context, number)
+        names[number] = found ?: ""
+        return found
+    }
+
+    /** The phone's contact name of [number], or null (no contact, or no permission to read them). */
+    fun lookUp(context: Context, number: String): String? {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        return try {
+            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+            context.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (err: Exception) {
+            null
+        }
+    }
+
+    fun listen(listener: () -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun unlisten(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    fun added(context: Context, call: Call) {
+        val app = context.applicationContext
+        calls.add(call)
+        val callback = object : Call.Callback() {
+            override fun onStateChanged(call: Call, state: Int) = changed(app)
+            override fun onDetailsChanged(call: Call, details: Call.Details) = changed(app)
+            override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: List<Call>) = changed(app)
+        }
+        call.registerCallback(callback, main)
+        callbacks[call] = callback
+        changed(app)
+        // a call placed here shows its screen at once; a ring shows by its notification's full-screen intent, or here
+        // when notifications are off
+        if (!SimCallRules.ringing(state(call)) || !SimCallNotifications.canNotify(app)) SimCallActivity.open(app, false)
+    }
+
+    fun removed(context: Context, call: Call) {
+        val app = context.applicationContext
+        callbacks.remove(call)?.let { call.unregisterCallback(it) }
+        calls.remove(call)
+        if (calls.isEmpty()) SimAudio.reset()
+        changed(app)
+    }
+
+    /** The route or mute changed: the screen reads them again. */
+    fun audioChanged() {
+        for (listener in listeners.toList()) listener()
+    }
+
+    private fun changed(context: Context) {
+        val call = current()
+        SimCallNotifications.show(context, call)
+        tell(context, call)
+        for (listener in listeners.toList()) listener()
+    }
+
+    /** The shell's call bar, through Rust, off the main thread; never for an emergency call. */
+    private fun tell(context: Context, call: Call?) {
+        if (call != null && emergency(context, call)) return
+        val json = JSONObject()
+        if (call == null) {
+            json.put("state", "none")
+        } else {
+            json.put("state", SimCallRules.stateWord(state(call)))
+                .put("startedMs", call.details?.connectTimeMillis ?: 0L)
+                .put("name", name(context, call) ?: "")
+                .put("number", number(call))
+                .put("count", calls.count { !SimCallRules.ended(state(it)) })
+                .put("emergency", false)
+        }
+        val text = json.toString()
+        worker.execute { SimDialerNative.tellOr(context, text) }
+    }
+
+    /** Answer the ringing call (the screen's Answer, the notification's), audio only. */
+    fun answer() {
+        val call = calls.firstOrNull { SimCallRules.ringing(state(it)) } ?: return
+        call.answer(VideoProfile.STATE_AUDIO_ONLY)
+    }
+
+    /** Decline the ringing call, or answer it with [text] (`Call.reject(true, text)`); never an emergency callback. */
+    fun decline(text: String?) {
+        val call = calls.firstOrNull { SimCallRules.ringing(state(it)) } ?: return
+        if (emergencyCallback(call)) return
+        call.reject(text != null, text)
+    }
+
+    /** End the call shown. */
+    fun end() {
+        val call = current() ?: return
+        if (SimCallRules.ringing(state(call))) decline(null) else call.disconnect()
+    }
+
+    fun log(message: String) = Log.i(TAG, message)
+}
+
+/** The carrier calls' notification: the ring (`CallStyle`, full screen) and a call in progress (ongoing). */
+object SimCallNotifications {
+    private const val RING = "sim-calls-ring"
+    private const val ONGOING = "sim-calls"
+    private const val ID = 7310
+
+    /** Whether the app may post notifications (Android 13+ asks; the channel may be off). */
+    fun canNotify(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        return manager.areNotificationsEnabled()
+    }
+
+    private fun channels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val ring = NotificationChannel(RING, context.getString(R.string.simdialer_channel_ring), NotificationManager.IMPORTANCE_HIGH).apply {
+            // Telecom rings (IN_CALL_SERVICE_RINGING false): the notification is silent
+            setSound(null, null)
+            enableVibration(false)
+        }
+        val ongoing = NotificationChannel(ONGOING, context.getString(R.string.simdialer_channel_ongoing), NotificationManager.IMPORTANCE_LOW)
+        manager.createNotificationChannels(listOf(ring, ongoing))
+    }
+
+    private fun activity(context: Context, code: Int, answer: Boolean): PendingIntent = PendingIntent.getActivity(
+        context, code, SimCallActivity.intent(context, answer),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun action(context: Context, code: Int, action: String): PendingIntent = PendingIntent.getBroadcast(
+        context, code, Intent(context, SimCallActionReceiver::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    /** The notification of [call], or none without a call. */
+    fun show(context: Context, call: Call?) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (call == null || SimCallRules.ended(SimCallStore.state(call))) {
+            manager.cancel(ID)
+            return
+        }
+        channels(context)
+        val who = SimCallRules.shown(SimCallStore.name(context, call), SimCallStore.number(call), context.getString(R.string.simdialer_withheld))
+        val person = Person.Builder().setName(who).setImportant(true).build()
+        val open = activity(context, 1, false)
+        val state = SimCallStore.state(call)
+        val builder = if (SimCallRules.ringing(state)) {
+            val ring = NotificationCompat.Builder(context, RING)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .setFullScreenIntent(open, true)
+            if (SimCallStore.emergencyCallback(call)) {
+                // an emergency callback: Answer only
+                ring.setContentTitle(who).setContentText(context.getString(R.string.simdialer_emergency_callback))
+                    .addAction(0, context.getString(R.string.simdialer_answer), activity(context, 2, true))
+            } else {
+                ring.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, action(context, 3, SimCallActionReceiver.DECLINE), activity(context, 2, true)))
+            }
+        } else {
+            val connect = call.details?.connectTimeMillis ?: 0L
+            NotificationCompat.Builder(context, ONGOING)
+                .setSmallIcon(android.R.drawable.sym_action_call)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentTitle(who)
+                .setContentText(context.getString(if (state == SimCallRules.STATE_HOLDING) R.string.simdialer_on_hold else R.string.simdialer_on_a_call))
+                .setUsesChronometer(connect > 0)
+                .setWhen(if (connect > 0) connect else System.currentTimeMillis())
+                .setContentIntent(open)
+                .addAction(0, context.getString(R.string.simdialer_end), action(context, 4, SimCallActionReceiver.END))
+        }
+        try {
+            manager.notify(ID, builder.build())
+        } catch (err: Exception) {
+            SimCallStore.log("The call's notification was not shown: ${err.message}")
+        }
+    }
+}

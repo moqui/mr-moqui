@@ -22,21 +22,26 @@ along with this software (see the LICENSE.md file). If not, see
     dialFrom). A leading *67 or #31# is the phone's Hide my number: it is taken off and Hide my number set. The
     transitions are the screen's own (template/DialerTransitions.xml), under whichever screen and
     app mounts it. The desktop client's shell bundles it (precompiled); while its server is out of reach (moqui.connection,
-    never on the web) Call says it needs a connection. -->
+    never on the web) Call says it needs a connection. In the phone APK (plans/Comms-Messaging2.md §3, the mobile app's
+    moquiDesktop.sim with its dialer built) the Dialer offers a line per call (each SIM, each of the user's numbers, and a
+    Moqui call when the person picked is a user; the default from the merged log, the host's sim_lines), every Call goes
+    to the host first (sim_dial: a SIM call or an emergency number is placed there, at once and with no server; else the
+    page goes on as above), and Recents merge the phone's call log with the server's calls (dialRecents and the host's
+    sim_call_log), a page at a time by time. -->
 <template><div class="m-dialer column q-gutter-sm" :class="compact ? 'q-pa-sm' : 'q-pa-md'" :style="compact ? '' : 'max-width:420px'">
     <div v-if="!compact" class="text-h6">{{t('Dialer')}}</div>
     <q-banner v-if="noConnection" dense rounded class="m-tonal text-warning m-dialer-offline">{{t('Calls need a connection to the server: try again when it is back.')}}</q-banner>
-    <q-banner v-else-if="loaded && !data.phoneActive" dense rounded class="m-tonal">{{t('Phone calls are not available here.')}}</q-banner>
-    <q-banner v-else-if="loaded && !data.callerIdList.length" dense rounded class="m-tonal">
+    <q-banner v-else-if="loaded && !phone && !data.phoneActive" dense rounded class="m-tonal">{{t('Phone calls are not available here.')}}</q-banner>
+    <q-banner v-else-if="loaded && !phone && !data.callerIdList.length" dense rounded class="m-tonal">
         {{t('You have no number to call from; an administrator can give you one.')}}</q-banner>
     <q-input outlined v-model="text" :label="t('Name or number')" autofocus clearable class="text-h6" @keyup.enter="call"
-            @update:model-value="search" input-class="text-mono" aria-label="Name or number">
+            @update:model-value="typed" input-class="text-mono" aria-label="Name or number">
         <template v-slot:append><q-btn flat dense round icon="sym_o_backspace" :aria-label="t('Delete')" @click="back" v-if="text"></q-btn></template>
     </q-input>
     <div class="text-caption m-muted" v-if="number">{{t('Calls')}} <span class="text-mono">{{number}}</span></div>
     <q-list dense bordered separator class="rounded-borders" v-if="results.length">
         <template v-for="r in results" :key="r.sourceId + ':' + (r.itemId || r.name)">
-            <q-item v-for="ph in r.phoneList" :key="ph.number" clickable @click="pick(ph.number)">
+            <q-item v-for="ph in r.phoneList" :key="ph.number" clickable @click="pick(ph.number, r.userId)">
                 <q-item-section avatar><q-icon name="sym_o_person"></q-icon></q-item-section>
                 <q-item-section><q-item-label>{{r.name}}</q-item-label>
                     <q-item-label caption class="text-mono">{{ph.number}}<span v-if="ph.label"> · {{ph.label}}</span></q-item-label></q-item-section>
@@ -48,11 +53,24 @@ along with this software (see the LICENSE.md file). If not, see
             <div class="column items-center"><span class="text-h6">{{k.key}}</span><span class="text-caption m-muted" style="line-height:1">{{k.letters || '\u00a0'}}</span></div>
         </q-btn>
     </div>
-    <q-select v-if="data.callerIdList.length > 1" dense outlined emit-value map-options v-model="fromNumber" :options="callerIdOptions" :label="t('Call from')"></q-select>
-    <div v-else-if="data.callerIdList.length === 1" class="text-caption m-muted">{{t('Calls from')}} {{callerIdOptions[0].label}}</div>
+    <q-select v-if="phone && lineOptions.length" dense outlined emit-value map-options v-model="lineKey" :options="lineOptions" :label="t('Call on')" class="m-dialer-line"></q-select>
+    <q-select v-else-if="!phone && data.callerIdList.length > 1" dense outlined emit-value map-options v-model="fromNumber" :options="callerIdOptions" :label="t('Call from')"></q-select>
+    <div v-else-if="!phone && data.callerIdList.length === 1" class="text-caption m-muted">{{t('Calls from')}} {{callerIdOptions[0].label}}</div>
     <q-toggle v-model="hideCallerId" :label="t('Hide my number')" dense></q-toggle>
-    <q-btn unelevated no-caps color="positive" icon="sym_o_call" :label="t('Call')" :loading="busy" :disable="!text || !data.phoneActive || noConnection" @click="call"></q-btn>
-    <div v-if="data.recentList.length">
+    <q-btn unelevated no-caps color="positive" icon="sym_o_call" :label="t('Call')" :loading="busy" :disable="!text || (!phone && (!data.phoneActive || noConnection))" @click="call"></q-btn>
+    <div v-if="phone" class="m-dialer-recents">
+        <div class="text-caption m-muted q-mb-xs">{{t('Recents')}}</div>
+        <q-list dense separator>
+            <q-item v-for="r in recents" :key="r.key + ':' + r.time" clickable @click="pickRecent(r)">
+                <q-item-section avatar><q-icon :name="recentIcon(r)" :color="r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null"></q-icon></q-item-section>
+                <q-item-section><q-item-label :class="r.unseen ? 'text-weight-bold' : ''">{{recentName(r)}}<span v-if="r.count > 1"> ({{r.count}})</span></q-item-label>
+                    <q-item-label caption>{{lineLabel(r.line)}} · {{when(r.time)}}</q-item-label></q-item-section>
+            </q-item>
+        </q-list>
+        <div v-if="recentsLoaded && !recents.length" class="text-caption m-muted">{{t('No calls yet')}}</div>
+        <q-btn v-if="recentsBefore" flat dense no-caps :label="t('More')" :loading="recentsBusy" @click="loadRecents(false)"></q-btn>
+    </div>
+    <div v-if="!phone && data.recentList.length">
         <div class="text-caption m-muted q-mb-xs">{{t('Recent')}}</div>
         <div class="row q-gutter-xs"><q-chip v-for="r in data.recentList" :key="r.number" clickable dense icon="sym_o_history" @click="pick(r.number)">
             <span class="text-mono">{{r.number}}</span></q-chip></div>
@@ -61,6 +79,8 @@ along with this software (see the LICENSE.md file). If not, see
 
 <script>
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+// a line's key for the line select: sim:<subId>, number:<number>, moqui
+const lineKeyOf = (line) => (line.kind === 'sim' ? 'sim:' + line.subId : line.kind === 'number' ? 'number:' + (line.number || '') : 'moqui');
 const KEYS = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'],
     ['*', ''], ['0', '+'], ['#', '']].map(([key, letters]) => ({ key, letters }));
 module.exports = {
@@ -68,7 +88,10 @@ module.exports = {
     inject: { mScreen: { default: null } },
     data() {
         return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
-            fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0 };
+            fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
+            // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
+            phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
+            recents: [], recentsBefore: null, recentsBusy: false, recentsLoaded: false, serverFirst: [], contactNames: {} };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
@@ -82,7 +105,9 @@ module.exports = {
         params() { return (this.mScreen && this.mScreen.parameters) || this.$root.currentParameters || {}; },
         callerIdOptions() {
             return this.data.callerIdList.map((n) => ({ value: n.phoneNumber, label: n.phoneNumber + (n.description ? ' · ' + n.description : '') }));
-        }
+        },
+        lineOptions() { return this.lineList.map((line) => ({ value: lineKeyOf(line), label: this.lineLabel(line) })); },
+        selectedLine() { return this.lineList.find((line) => lineKeyOf(line) === this.lineKey) || null; }
     },
     watch: {
         // another tel: or sip: link while the Dialer is shown (the desktop client's shell keeps the screen): its number
@@ -95,6 +120,7 @@ module.exports = {
         this.load();
         this.fill(this.numberParam);
         if (this.chooseParam) this.askAccount();
+        this.detectPhone();
     },
     beforeUnmount() { if (this.timer) clearTimeout(this.timer); },
     methods: {
@@ -132,15 +158,18 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadLines();
             }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
         press(key) {
             // 00 at the start is read as + by the server's rules; a live call's keys are m-call's keypad
             this.text = (this.text || '') + key;
-            this.search();
+            this.typed();
         },
-        back() { this.text = (this.text || '').slice(0, -1); this.search(); },
-        pick(number) { this.text = number; this.results = []; this.search(); },
+        back() { this.text = (this.text || '').slice(0, -1); this.typed(); },
+        // typed: no person picked, so never a Moqui call (chat never links a number to a user)
+        typed() { this.pickedUserId = null; this.search(); },
+        pick(number, userId) { this.text = number; this.pickedUserId = userId || null; this.results = []; this.search(); },
         search() {
             if (this.timer) clearTimeout(this.timer);
             const text = (this.text || '').trim();
@@ -152,10 +181,137 @@ module.exports = {
                     const json = result.json || {};
                     this.number = json.number || null;
                     this.results = /^[+0-9*#()\-. ]+$/.test(text) && json.number ? [] : (json.resultList || []);
-                }, () => null);
+                    this.loadLines();
+                }, () => this.loadLines());
             }, 250);
         },
+        // ---- the phone APK (plans/Comms-Messaging2.md §3) ----
+        simHost() { const desktop = window.moquiDesktop; return desktop && desktop.sim ? desktop.sim : null; },
+        detectPhone() {
+            const sim = this.simHost();
+            if (!sim) return;
+            Promise.resolve(sim.state()).then((state) => {
+                if (!state || !state.dialer || state.dialer.built !== true) return;
+                this.phone = true;
+                this.loadRecents(true);
+            }, () => null);
+        },
+        // the lines for this call and the default among them, from the merged log (the host's line.rs)
+        loadLines() {
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim) return;
+            const seq = ++this.lineSeq;
+            Promise.resolve(sim.lines({ for: 'dial', numbers: this.data.callerIdList.map((n) => n.phoneNumber),
+                person: { number: this.number || this.text || '', userId: this.pickedUserId || '' }, serverCalls: this.serverFirst }))
+                .then((answer) => {
+                    if (seq !== this.lineSeq || !answer || Array.isArray(answer)) return;
+                    this.sims = answer.simList || [];
+                    this.lineList = answer.lineList || [];
+                    const chosen = answer.defaultLine || this.lineList[0] || null;
+                    this.lineKey = chosen ? lineKeyOf(chosen) : null;
+                }, () => null);
+        },
+        lineLabel(line) {
+            if (!line) return '';
+            if (line.kind === 'sim') {
+                const sim = this.sims.find((one) => one.subId === line.subId);
+                return t('SIM {slot}').replace('{slot}', sim ? sim.slot : '') + (sim && sim.carrier ? ' · ' + sim.carrier : '');
+            }
+            if (line.kind === 'number') return line.number || t('Your number');
+            return t('MR Moqui call');
+        },
+        // Recents: the server's calls before the page's time (dialRecents; none offline) merged by the host with the
+        // phone's call log; the first page marks missed calls seen on both
+        loadRecents(first) {
+            const sim = this.simHost();
+            if (!sim || this.recentsBusy) return;
+            this.recentsBusy = true;
+            const before = first ? null : this.recentsBefore;
+            moqui.request(this.url('dialRecents'), { params: { pageSize: 30, beforeDate: before || '' } })
+                .then((result) => (result.json && result.json.callList) || [], () => [])
+                .then((serverCalls) => Promise.resolve(sim.callLog({ serverCalls, before, limit: 30, markSeen: !!first })).then((answer) => {
+                    const calls = (answer && answer.calls) || [];
+                    this.recents = first ? calls : this.recents.concat(calls);
+                    this.recentsBefore = (answer && answer.before) || null;
+                    this.recentsLoaded = true;
+                    this.recentsBusy = false;
+                    this.nameRecents(calls);
+                    if (first) {
+                        this.serverFirst = serverCalls;
+                        this.loadLines();
+                        moqui.request(this.url('dialMissedSeen'), { method: 'POST', params: {} }).catch(() => null);
+                    }
+                }))
+                .catch(() => { this.recentsBusy = false; this.recentsLoaded = true; });
+        },
+        // names from the phone's contacts (the shell's contactNames), else the server's
+        nameRecents(calls) {
+            const desktop = window.moquiDesktop;
+            const numbers = calls.filter((r) => r.number && /^tel:/.test(r.key)).map((r) => r.number).slice(0, 50);
+            if (!desktop || typeof desktop.contactNames !== 'function' || !numbers.length) return;
+            Promise.resolve(desktop.contactNames(numbers)).then((names) => {
+                if (names && typeof names === 'object') this.contactNames = Object.assign({}, this.contactNames, names);
+            }, () => null);
+        },
+        recentName(r) { return this.contactNames[r.number] || r.name || r.number || t('Unknown number'); },
+        recentIcon(r) {
+            if (r.outcome === 'missed') return 'sym_o_call_missed';
+            if (r.outcome === 'blocked') return 'sym_o_block';
+            if (r.outcome === 'declined') return 'sym_o_call_end';
+            return r.direction === 'out' ? 'sym_o_call_made' : 'sym_o_call_received';
+        },
+        when(time) {
+            const date = new Date(Number(time) || 0);
+            return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+        pickRecent(r) {
+            this.pickedUserId = r.userId || null;
+            this.text = r.number || this.recentName(r);
+            this.number = r.number || null;
+            this.results = [];
+            if (r.number) this.search(); else this.loadLines();
+        },
+        // Call: in the phone APK the host first (a SIM call, or an emergency number whatever the line); a Moqui call to the
+        // user picked; else the provider's number as before
         call() {
+            if (!this.text || this.busy) return;
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim) { this.callServer(); return; }
+            const line = this.selectedLine;
+            if (line && line.kind === 'moqui' && this.pickedUserId && !this.number) { this.callMoqui(); return; }
+            this.busy = true;
+            // as typed, so a SIM call keeps the carrier's own codes
+            Promise.resolve(sim.dial({ number: this.text, line })).then((answer) => {
+                this.busy = false;
+                const state = answer && answer.state;
+                if (state === 'placed') {
+                    this.text = '';
+                    this.number = null;
+                    this.pickedUserId = null;
+                    setTimeout(() => this.loadRecents(true), 3000);
+                } else if (state === 'goOn') {
+                    if (line && line.kind === 'moqui' && this.pickedUserId) this.callMoqui();
+                    else {
+                        if (line && line.kind === 'number' && line.number) this.fromNumber = line.number;
+                        this.callServer();
+                    }
+                } else if (answer && answer.reason === 'noNumber' && !(line && line.kind === 'sim')) {
+                    // not a number the phone calls (a name): the server's search and call
+                    this.callServer();
+                } else {
+                    const reason = answer && answer.reason;
+                    moqui.notifyMessages([], reason === 'permission' ? t('Allow MR Moqui to make phone calls: the notification check has the fix.')
+                        : reason === 'noSim' ? t('No SIM can place this call.') : t('The call was not placed.'));
+                }
+            }, (err) => { this.busy = false; moqui.notifyMessages([], String((err && err.message) || err)); });
+        },
+        callMoqui() {
+            if (!moqui.call || !this.pickedUserId) return;
+            moqui.call.startCall({ calleeUserIdList: [this.pickedUserId], video: false });
+            this.text = '';
+            this.pickedUserId = null;
+        },
+        callServer() {
             if (!this.text || this.busy || this.noConnection) return;
             // a Hide my number code typed on the keypad
             const coded = this.hideCode(this.text);

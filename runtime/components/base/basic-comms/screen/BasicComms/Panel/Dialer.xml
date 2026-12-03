@@ -21,6 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="dialerData" location="component://basic-comms/template/DialerTransitions.xml"/>
     <transition-include name="dialSearch" location="component://basic-comms/template/DialerTransitions.xml"/>
     <transition-include name="dialNumber" location="component://basic-comms/template/DialerTransitions.xml"/>
+    <transition-include name="dialRecents" location="component://basic-comms/template/DialerTransitions.xml"/>
+    <transition-include name="dialMissedSeen" location="component://basic-comms/template/DialerTransitions.xml"/>
 
     <widgets>
         <render-mode><text type="qvue" location="component://basic-comms/screen/BasicComms/Calls/Dialer.qvue" template="false"/>
