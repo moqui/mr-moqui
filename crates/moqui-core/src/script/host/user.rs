@@ -647,7 +647,7 @@ fn account_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.user.canonicalUsername(username)`: the username's canonical form, which every sign-in finds the account by
-/// (`crate::user::canonical`, plans/Sealed-Secrets.md §3.6).
+/// (`crate::user::canonical`, plans/archive/Sealed-Secrets.md §3.6).
 fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(crate::user::canonical::canonical_username(
         &call.text_or_empty(0),
@@ -728,7 +728,7 @@ fn random_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
 const SERVER_GRANT_LABEL: &str = "moqui.script.serverGrant\n";
 
 /// The keys of a server grant for `purpose`, as hex, the signing one first: HKDF of the keyring's `server-grant`
-/// versions for the purpose (plans/Sealed-Secrets.md S2), else the key derived from the session cookie key; the HMAC
+/// versions for the purpose (plans/archive/Sealed-Secrets.md S2), else the key derived from the session cookie key; the HMAC
 /// keys `files::make_grant` and `check_grant` take.
 fn server_grant_keys(purpose: &str) -> Result<Vec<String>, Error> {
     if purpose.trim().is_empty() {

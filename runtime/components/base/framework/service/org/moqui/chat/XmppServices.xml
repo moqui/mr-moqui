@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Account" authenticate="false" allow-remote="false">
         <description>Internal: the account of a username (by its canonical form, as every sign-in: NFKC, trimmed, case
-            folded; plans/Sealed-Secrets.md §3.6) and whether it may sign in, as the sign-in gate reads it
+            folded; plans/archive/Sealed-Secrets.md §3.6) and whether it may sign in, as the sign-in gate reads it
             (ec.user.accountMaySignIn: not disabled for good, not past its terminateDate; a lock window of the account's
             password does not stop an app password's sign-in, Sealed-Secrets §3.6); none
             when two accounts' usernames give one form (data loaded before the form was kept), which would be one JID.</description>

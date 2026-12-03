@@ -1368,7 +1368,7 @@ fn a_message_goes_out_by_sftp_and_a_poll_receives_moves_and_skips() {
     );
 }
 
-/// A remote system is a machine peer of the sign-in core (plans/Sealed-Secrets.md §3.6): a credential that does not
+/// A remote system is a machine peer of the sign-in core (plans/archive/Sealed-Secrets.md §3.6): a credential that does not
 /// verify counts for the client's address (the web protection), a delivery refused for its type does not, and the
 /// core never admits a peer whose verifier the request chose.
 #[test]

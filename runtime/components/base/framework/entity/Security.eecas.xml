@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
             on-create="true" on-update="true" on-delete="true" run-before="true">
         <actions><script>UserSecurityChecks.assertSealedPermissionGrant(userPermissionId)</script></actions>
     </eeca>
-    <!-- the username's canonical form (NFKC, trimmed, case folded; plans/Sealed-Secrets.md §3.6, S7b), which every sign-in
+    <!-- the username's canonical form (NFKC, trimmed, case folded; plans/archive/Sealed-Secrets.md §3.6, S7b), which every sign-in
         finds the account by: set on each write of the username, and a name whose form another account has is refused. A
         seed or install load keeps such a name, with no form on any account of it (each then signs in by its exact
         username until an administrator renames all but one, IdentityServices.find#UsernameCollisions). A security

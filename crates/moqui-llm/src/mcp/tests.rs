@@ -1184,7 +1184,7 @@ fn a_tool_policy_that_cannot_be_read_refuses_the_request() {
 }
 
 /// A requestState made before a rotation of the `mcp-state` key is opened under the version it was made with; one no
-/// key made is refused as tampered (plans/Sealed-Secrets.md S2).
+/// key made is refused as tampered (plans/archive/Sealed-Secrets.md S2).
 #[test]
 fn a_state_opens_under_any_key_that_still_verifies() {
     let old = b"an earlier version of the state key".to_vec();

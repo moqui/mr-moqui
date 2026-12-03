@@ -1,5 +1,5 @@
 // The dated history of the authorization rows that have no dates of their own (moqui.security.AuthzHistory,
-// plans/Sealed-Secrets.md §3.10, S13): an artifact group's members, an artifact rule or app gate (ArtifactAuthz), its row
+// plans/archive/Sealed-Secrets.md §3.10, S13): an artifact group's members, an artifact rule or app gate (ArtifactAuthz), its row
 // rules (ArtifactAuthzFilter) and the filter sets and filters.
 //
 // record: what the rules of AccessHistory.eecas.xml call after each create, update and delete, with the row before and

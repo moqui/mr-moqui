@@ -93,7 +93,7 @@ never above 1% of the time (CM4 review).
 | The client's store and outbox | `crates/moqui-client` ([Desktop-Client](../../docs/ui/Desktop-Client.md#the-outbox-and-drafts), [Mobile-Client](../../docs/ui/Mobile-Client.md)) | A second path for `chat-send`, deduped by `clientRef` |
 | Node pairing | The edge link's pinned key fingerprints ([Run-Deploy](../../docs/Run-Deploy.md)) | Finding and trusting the paired server on a LAN (§4.8) |
 | Live location | `LocationLatest`, `LocationShare` in `MapLocationEntities.xml` ([Maps](../../docs/tools/Maps.md)), offline map packages | Positions from the mesh (§4.11) |
-| Sealed keys | [Sealed-Secrets](../Sealed-Secrets.md) | Custody of a radio's private key (§4.12) |
+| Sealed keys | [Sealed-Secrets](Sealed-Secrets.md) | Custody of a radio's private key (§4.12) |
 | Monitoring | [Monitoring](../../docs/tools/Monitoring.md) | A radio's health (§4.12) |
 
 Nothing in the workspace reads a serial port, a USB device or a Bluetooth radio today, and nothing finds a server on a

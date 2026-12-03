@@ -181,7 +181,7 @@ fn a_blank_service_is_refused_and_a_service_with_no_listener_audited_as_such() {
 }
 
 /// `keyring-reset` is the operator's alone, names its purpose, and needs `--accept`, since it leaves the values under
-/// the lost keys unreadable; with all of those it asks a serving server (plans/Sealed-Secrets.md §3.2).
+/// the lost keys unreadable; with all of those it asks a serving server (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_keyring_reset_needs_the_operator_a_purpose_and_accept() {
     let (keeper, dir) = keeper("keyring-reset");

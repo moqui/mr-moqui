@@ -414,7 +414,7 @@ fn make_ice_servers(
         .split(',')
         .map(str::to_string)
         .collect();
-    // the handle (plans/Sealed-Secrets.md §3.1): the conf's own secret, or the one the seal's store keeps
+    // the handle (plans/archive/Sealed-Secrets.md §3.1): the conf's own secret, or the one the seal's store keeps
     let own = crate::context::conf_env::secret(SECRET_PROPERTY).unwrap_or_default();
     let edge_secret = crate::context::ExecutionContext::with_current(|ec| {
         crate::edge::media::turn_peer(ec.factory(), &text("mediaNodeId"))

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Who may use the operator socket (plans/Sealed-Secrets.md §3.3, §6 "Who may use the socket"): the peer's
+//! Who may use the operator socket (plans/archive/Sealed-Secrets.md §3.3, §6 "Who may use the socket"): the peer's
 //! credentials from the kernel (`SO_PEERCRED` on Linux, `getpeereid` on macOS). Root may run every command, and so may
 //! a member of the operator group when root set that group on the socket ([`super::socket`]); no conf or environment
 //! names it. The server's own user, and so every child and job of the server, may run only `status`. Group

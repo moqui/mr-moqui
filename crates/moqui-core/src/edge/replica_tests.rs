@@ -357,7 +357,7 @@ fn the_edge_node_takes_only_the_sets_and_entities_of_its_conf_in_batches_a_sende
 }
 
 /// A replicated record carries only the fields its set lists: an encrypted field that is not on the list is neither
-/// sent nor read (plans/Sealed-Secrets.md §3.10); one that is listed is sent to be sealed again on the edge node.
+/// sent nor read (plans/archive/Sealed-Secrets.md §3.10); one that is listed is sent to be sealed again on the edge node.
 #[test]
 fn an_encrypted_field_not_on_the_sets_list_is_not_sent() {
     let (_ctx, facade) = open();

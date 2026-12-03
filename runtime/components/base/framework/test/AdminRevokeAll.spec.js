@@ -1,4 +1,4 @@
-// revoke#AllAccess, org.moqui.admin.IdentityServices (plans/Sealed-Secrets.md §3.12, S15; docs/security/Incident-Response.md):
+// revoke#AllAccess, org.moqui.admin.IdentityServices (plans/archive/Sealed-Secrets.md §3.12, S15; docs/security/Incident-Response.md):
 // containment in an incident ends every credential of every account at once and pauses the jobs, each kind on its own; it
 // needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL and a sign-in in the last five minutes. The call runs
 // in a transaction the spec rolls back, so the other specs' credentials and jobs are as they were.

@@ -537,7 +537,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   find and an app password find), so the lookups before the challenge differ by a service call while the messages are
   the same in form; the time was not measured. A session's own address is the lower-case, trimmed username
   (`jids.rs` `escape_node`), and `get#Account` finds the account by the name's canonical form (NFKC, trimmed, case
-  folded; `user/canonical.rs`, plans/Sealed-Secrets.md S7b), then among accounts that keep none any name of that form:
+  folded; `user/canonical.rs`, plans/archive/Sealed-Secrets.md S7b), then among accounts that keep none any name of that form:
   accounts loaded before the form was kept whose names give one form have one JID, and none of them signs in over XMPP.
   A new account of a name whose form another has is refused (`UserAccountCanonicalUsername`).
 - **Failures** are counted per source address (moqui-lib `source_guard.rs`, as the SIP engine counts failed digests):

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The "v2 only" mark of each entity, kept in `seal.json` (plans/Sealed-Secrets.md §3.2, No fallback; S1.5): once an
+//! The "v2 only" mark of each entity, kept in `seal.json` (plans/archive/Sealed-Secrets.md §3.2, No fallback; S1.5): once an
 //! entity holds no value of an encrypted field in a format of Moqui Java (the rewrap moved them all), one read there is
 //! refused, neither Java's ciphertext nor plaintext. The mark is in the seal's file, not the database, so a writer of
 //! the database cannot clear it by putting an old-format row back. Each runtime (each cluster member) has its own
@@ -103,7 +103,7 @@ impl moqui_entity::entity::rewrap::V2OnlyStore for SealMarks {
 }
 
 /// Start the rewrap of every encrypted field (`moqui_entity::entity::rewrap::rewrap_all`) on a thread of its own and
-/// return at once: for `moqui operator rotate`, once a new field key version is active (plans/Sealed-Secrets.md §3.11).
+/// return at once: for `moqui operator rotate`, once a new field key version is active (plans/archive/Sealed-Secrets.md §3.11).
 /// What it did is logged.
 ///
 /// # Errors

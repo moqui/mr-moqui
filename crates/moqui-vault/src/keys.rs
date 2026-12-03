@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Zeroized key types (plans/Sealed-Secrets.md §3.5): cleared on drop, compared in constant time, and printed by
+//! Zeroized key types (plans/archive/Sealed-Secrets.md §3.5): cleared on drop, compared in constant time, and printed by
 //! `Debug` as a redaction.
 
 use std::fmt;

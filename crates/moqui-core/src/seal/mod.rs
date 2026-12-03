@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The sealed start (plans/Sealed-Secrets.md §3.1, §3.3, §3.5): a root key made once at `init`, kept wrapped in
+//! The sealed start (plans/archive/Sealed-Secrets.md §3.1, §3.3, §3.5): a root key made once at `init`, kept wrapped in
 //! `seal.json` (`file`) and in memory only while the server is unsealed, in a [`Keeper`] per runtime directory. The
 //! states are sealed, unsealing (shares being entered) and unsealed, and back to sealed on `seal`, which drops the key.
 //!
@@ -56,7 +56,7 @@ pub use file::SealFile;
 pub use methods::{Method, MethodKind};
 pub use rotate::{Rekey, RotateRoot};
 
-/// The settings of the `seal` conf element (plans/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
+/// The settings of the `seal` conf element (plans/archive/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
 #[derive(Clone, Debug)]
 pub struct SealConf {
     /// `seal@method`: the method `init` uses when none is named, and on a production instance's first start an
@@ -80,12 +80,12 @@ pub struct SealConf {
     pub database_identity: Value,
     /// The `kms` and `transit` methods' settings (S11), from the conf files only.
     pub cloud: methods::CloudConf,
-    /// `seal@zone` (plans/Sealed-Secrets.md §1, S6): the zone `init` records, from the conf files only. Once
+    /// `seal@zone` (plans/archive/Sealed-Secrets.md §1, S6): the zone `init` records, from the conf files only. Once
     /// `seal.json` exists its zone wins.
     pub zone: Zone,
 }
 
-/// A node's zone (plans/Sealed-Secrets.md §1): each zone has its own keyring, and an outer node holds no inner key.
+/// A node's zone (plans/archive/Sealed-Secrets.md §1): each zone has its own keyring, and an outer node holds no inner key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Zone {
     /// BOSS: the system of record.
@@ -155,7 +155,7 @@ impl SealConf {
             if set_outside {
                 tracing::error!(
                     "{selector} is set by an environment name or runtime/.env, which the server's own user can write: \
-                     it is ignored and its default used; set it in a conf file (plans/Sealed-Secrets.md §3.3)"
+                     it is ignored and its default used; set it in a conf file (plans/archive/Sealed-Secrets.md §3.3)"
                 );
                 return String::new();
             }
@@ -270,7 +270,7 @@ static TEST_RUN: AtomicBool = AtomicBool::new(false);
 /// Make this process a test run (`moqui test`, `moqui test-client`, and the servers they start): its runtimes take the
 /// `dev` seal at their first start, as a dev instance's do, whatever their purpose, so a test server on a production
 /// purpose keeps its crypt pass and generated keys in its scratch runtime's seal rather than refusing them as a
-/// production boot with no seal does (plans/Sealed-Secrets.md S4). Never set by a server or a production tool.
+/// production boot with no seal does (plans/archive/Sealed-Secrets.md S4). Never set by a server or a production tool.
 pub fn set_test_run() {
     TEST_RUN.store(true, Ordering::SeqCst);
 }
@@ -656,7 +656,7 @@ impl Drop for SealWatch {
 /// The error of the dev seal on a production instance (§3.8).
 fn dev_refused() -> Error {
     Error::new(
-        "the dev seal is refused on a production instance (plans/Sealed-Secrets.md §3.8): instance@purpose is \
+        "the dev seal is refused on a production instance (plans/archive/Sealed-Secrets.md §3.8): instance@purpose is \
          production; seal it with another method (moqui operator rekey, with the recovery shares) or set the purpose",
     )
 }
@@ -839,7 +839,7 @@ impl Keeper {
         if !conf.method.is_empty() && conf.method != kind.name() {
             tracing::warn!(
                 "seal@method names {}, but this runtime's seal.json records {}: the recorded method is used, and only \
-                 `moqui operator rekey` changes it (plans/Sealed-Secrets.md §3.3)",
+                 `moqui operator rekey` changes it (plans/archive/Sealed-Secrets.md §3.3)",
                 conf.method,
                 kind.name()
             );
@@ -851,7 +851,7 @@ impl Keeper {
             if recorded != conf.zone {
                 tracing::warn!(
                     "seal@zone names {}, but this runtime's seal.json records {}: the recorded zone is used; a node \
-                     moves to another zone only with a new seal (plans/Sealed-Secrets.md §1)",
+                     moves to another zone only with a new seal (plans/archive/Sealed-Secrets.md §1)",
                     conf.zone.name(),
                     recorded.name()
                 );

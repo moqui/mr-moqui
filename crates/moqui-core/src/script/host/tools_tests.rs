@@ -50,7 +50,7 @@ fn a_script_writes_data_only_under_export_or_the_snapshot_directory() {
 }
 
 /// A link a writer put under runtime/export does not carry a write out of it: a directory link to elsewhere and a file
-/// link are refused, and no directory is made through the link (plans/Sealed-Secrets.md §3.7).
+/// link are refused, and no directory is made through the link (plans/archive/Sealed-Secrets.md §3.7).
 #[cfg(unix)]
 #[test]
 fn a_link_under_export_does_not_carry_a_write_out_of_it() {

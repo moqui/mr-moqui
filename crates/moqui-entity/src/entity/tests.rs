@@ -436,7 +436,7 @@ fn locale_defaults_to_en_and_crypt_stays_unset() {
 }
 
 /// An empty `crypt-pass` is refused while an entity has an `encrypt="true"` field, naming the field, so those fields
-/// are never written as plaintext (plans/Sealed-Secrets.md S9). Startup fills `entity-facade@crypt-pass` when it is
+/// are never written as plaintext (plans/archive/Sealed-Secrets.md S9). Startup fills `entity-facade@crypt-pass` when it is
 /// the `CHANGEME` default, not when it is set empty.
 #[test]
 fn an_empty_crypt_pass_is_refused_while_an_entity_has_an_encrypted_field() {
@@ -477,7 +477,7 @@ fn a_decrypt_alt_takes_the_facade_pass_or_the_old_one() {
     assert_eq!(passes, ["current", "before", "own"]);
 }
 
-/// A `decrypt-alt` still at the public `CHANGEME` sentinel is left out (plans/Sealed-Secrets.md S1), so a value a writer
+/// A `decrypt-alt` still at the public `CHANGEME` sentinel is left out (plans/archive/Sealed-Secrets.md S1), so a value a writer
 /// of the database sealed under that public pass reads as the failed placeholder, not as valid (was
 /// `known_gap_a_value_sealed_under_the_public_default_pass_is_read_as_valid`). One whose pass is the crypt pass itself,
 /// as a development install's default, is kept.
@@ -1526,7 +1526,7 @@ fn generic_reads_leave_out_restricted_related_rows_and_answer_encrypted_fields_a
         "{text}"
     );
     // a full backup holds every record and field, but an encrypted field only as its stored v2 text, never its
-    // plaintext (plans/Sealed-Secrets.md §3.10): with no field key here, it is left out
+    // plaintext (plans/archive/Sealed-Secrets.md §3.10): with no field key here, it is left out
     let text = export(&["moqui.security.UserLoginKey", "moqui.entity.sync.EntitySync"], true);
     assert!(text.contains("key-hash") && !text.contains("sync-secret"), "{text}");
 }

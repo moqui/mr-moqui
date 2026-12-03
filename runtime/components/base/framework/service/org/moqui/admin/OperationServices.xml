@@ -747,7 +747,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Keys" type="rust" location="moqui_core::service::keys::get_keys"
             allow-remote="false" transaction="ignore">
-        <description>The key inventory (plans/Sealed-Secrets.md §3.11, S14), never a key: keyring (false on a server with
+        <description>The key inventory (plans/archive/Sealed-Secrets.md §3.11, S14), never a key: keyring (false on a server with
             no seal, whose keys come from the conf); purposeList, each purpose of the keyring with what it protects, its
             kind (encryption or signing), the lifetime a signing version verifies after a rotation, the active version, when
             it was made and its age, a warning past the rotation policy (policyDays, seal@key-rotation-days) or, for an
@@ -767,7 +767,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="rotate" noun="Key" type="rust" location="moqui_core::service::keys::rotate_key"
             allow-remote="false" transaction="ignore">
-        <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/Sealed-Secrets.md
+        <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/archive/Sealed-Secrets.md
             §3.11): a new version is active at once; the version before only decrypts (an encryption key, until the rewrap
             moves its values) or verifies for the purpose's lifetime (a signing key). With emergency the versions before
             verify nothing from now on, every session ends (sessionsEnded) and externalList names the credentials to change

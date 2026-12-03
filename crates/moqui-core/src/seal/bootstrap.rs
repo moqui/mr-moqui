@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the root key keeps in `seal.json` besides itself (plans/Sealed-Secrets.md §3.1, §6 "What the root key wraps
+//! What the root key keeps in `seal.json` besides itself (plans/archive/Sealed-Secrets.md §3.1, §6 "What the root key wraps
 //! before S1"): the bootstrap secrets, the secrets needed before the database opens, each sealed under
 //! HKDF(root, "bootstrap") with its name and generation as associated data, so a value moved to another name or
 //! another generation does not open; and the one data key of `SecretValue` rows, wrapped by the root key. S4 fills

@@ -91,7 +91,7 @@ pub const PRESENTER: &str = "presenter";
 /// [`crate::cluster::apply_remote`], not a subscriber of this bus).
 pub const LISTENER_CHANGE: &str = "listener-change";
 /// A member's notice that the keyring changed (a rotation, a pending version made active, an emergency;
-/// plans/Sealed-Secrets.md §3.4), `{"purpose"}`: each other member reads its keyring again at the next use of a key
+/// plans/archive/Sealed-Secrets.md §3.4), `{"purpose"}`: each other member reads its keyring again at the next use of a key
 /// ([`crate::seal::keyring::reload_notice`], called from [`crate::cluster::apply_remote`]), so a version refused in an
 /// emergency stops verifying at once there.
 pub const KEYRING_RELOAD: &str = "keyring-reload";

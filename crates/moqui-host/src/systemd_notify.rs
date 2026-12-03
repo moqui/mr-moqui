@@ -22,7 +22,7 @@
 use std::io::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set when `moqui operator seal` stops the server (plans/Sealed-Secrets.md §3.3): the stop says `STATUS=sealed`, not
+/// Set when `moqui operator seal` stops the server (plans/archive/Sealed-Secrets.md §3.3): the stop says `STATUS=sealed`, not
 /// `STOPPING=1`, since the process stays and waits sealed, and the binary's server boots again into the gate.
 static SEALED_STOP: AtomicBool = AtomicBool::new(false);
 

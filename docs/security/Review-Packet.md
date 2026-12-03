@@ -1,7 +1,7 @@
 # Review packet: stored secrets
 
 What an outside reviewer of MR Moqui's stored-secret protection reads, in order, and how to run its tests. The design is
-[Sealed-Secrets](../../plans/Sealed-Secrets.md) (S10 asks for this review); the claims and their limits are
+[Sealed-Secrets](../../plans/archive/Sealed-Secrets.md) (S10 asks for this review); the claims and their limits are
 [Threat model: stored secrets](Attack-Surface-Data.md#threat-model-stored-secrets); each claim's test is a row of
 [Proof-Tests, Stored secrets and Sealed start](Proof-Tests.md#stored-secrets).
 

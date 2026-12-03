@@ -1215,7 +1215,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
 }
 
 /// Whether a password given by HTTP Basic or the `authUsername` parameters signed the request in: with a second factor
-/// waiting, its row of the factor table (plans/Sealed-Secrets.md §3.6) leaves the request signed out.
+/// waiting, its row of the factor table (plans/archive/Sealed-Secrets.md §3.6) leaves the request signed out.
 fn basic_signed_in() -> bool {
     let pending = user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED);
     user::signin_core::after_password(user::signin_core::path::HTTP_BASIC, pending)

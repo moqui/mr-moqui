@@ -9,7 +9,7 @@ usage}.md`, `t3:packages/contracts/src/{secretRequest,secretReference,guestShare
 ### 1.1 Store
 
 - MR Moqui has one field key for all `encrypt="true"` fields today. The sealed-secret store
-  ([plans/Sealed-Secrets.md](../Sealed-Secrets.md) S1) is not built; vaults
+  ([plans/archive/Sealed-Secrets.md](../archive/Sealed-Secrets.md) S1) is not built; vaults
   ([plans/archive/Vault-Instances.md](../archive/Vault-Instances.md)) were built and archived on 2026-11-25.
 - Agent Code does not wait for them. It adds one interface, `SecretStore` in `crates/moqui-code/src/secret/`, with
   these backends:

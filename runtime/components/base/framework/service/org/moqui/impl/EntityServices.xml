@@ -341,7 +341,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="rewrap" noun="EncryptedFields" type="rust"
             location="moqui_core::service::tools::rewrap_encrypted_fields" transaction="ignore">
         <description>Moves every value of an encrypted field, and each audit copy of one, to the v2 format under the
-            active field key version, with its blind index (plans/Sealed-Secrets.md §3.2, §3.11): values in a format of
+            active field key version, with its blind index (plans/archive/Sealed-Secrets.md §3.2, §3.11): values in a format of
             Moqui Java, under an earlier key version, and audit copies bound to the live row. Rows are read and written
             a page at a time, each page one transaction, and a row is written only if it was not changed meanwhile; a
             row that does not open is logged and left. Run again, it writes only what is left, so one stopped midway is
@@ -364,7 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="EncryptedFieldStatus" type="rust"
             location="moqui_core::service::tools::get_encrypted_field_status" transaction="ignore">
         <description>For each entity with an encrypted field: the values still in a format of Moqui Java
-            (oldFormatCount) and whether it is marked v2 only (plans/Sealed-Secrets.md §3.2), for System. Needs a
+            (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
             sign-in; it gives counts only, never a value.</description>
         <out-parameters>
             <parameter name="oldFormatTotal" type="Long"/>

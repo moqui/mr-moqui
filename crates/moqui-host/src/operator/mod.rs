@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The sealed start's host side (plans/Sealed-Secrets.md §3.3): the gate a server boot runs, the operator socket it
+//! The sealed start's host side (plans/archive/Sealed-Secrets.md §3.3): the gate a server boot runs, the operator socket it
 //! opens before anything else, the peer check of that socket, its commands, and the `moqui operator` client.
 //!
 //! The gate is the `moqui` binary's server's (`moqui`, `moqui serve`): [`require_gate`] turns it on, and a test of the

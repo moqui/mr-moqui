@@ -883,7 +883,7 @@ impl QueuedCall {
 
 /// The last words of a parameter name that holds a secret, as a call names it (`newPassword`, `clientSecret`,
 /// `privateKey`, `apiKey`, `passphrase`): a queued or scheduled call's parameters are stored in the database, in clear,
-/// so such a one is refused (plans/Sealed-Secrets.md §3.10).
+/// so such a one is refused (plans/archive/Sealed-Secrets.md §3.10).
 const SECRET_PARAMETER_ENDINGS: &[&str] = &["password", "secret", "privatekey", "apikey", "passphrase", "cryptpass"];
 
 /// Whether `name` is the name of a parameter that holds a secret ([`SECRET_PARAMETER_ENDINGS`]).
@@ -905,7 +905,7 @@ fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Resu
         if !empty && secret_parameter_name(name) {
             return Err(Error::new(format!(
                 "{what}: the parameter {name} holds a secret, which is never stored in a queued or scheduled call \
-                 (plans/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
+                 (plans/archive/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
             )));
         }
     }

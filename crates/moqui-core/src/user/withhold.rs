@@ -147,7 +147,7 @@ pub fn credential_floor(scope: &str) -> Withheld {
 }
 
 /// Narrow this context's session after a sign-in by a narrow credential of `scope` (an app password taken for one route,
-/// an access token, a key made for one service; plans/Sealed-Secrets.md §3.6 "Credential scope"): every sealed
+/// an access token, a key made for one service; plans/archive/Sealed-Secrets.md §3.6 "Credential scope"): every sealed
 /// permission but the scope's own ([`super::signin_core::NARROW_ALLOWED`]) is withheld, as a floor that later
 /// narrowings keep, so the async, queued and agent work the request starts carries the scope too
 /// ([`crate::context::AgentOrigin::narrowing_only`]). The request's own checks refuse those permissions already
@@ -178,7 +178,7 @@ pub fn floor_scope() -> Option<String> {
 }
 
 /// Drop this context's credential floor: a sign-in that proved the password (and its factor) holds the user's full
-/// authority again (plans/Sealed-Secrets.md §3.6). The permissions only the floor withheld are given back; what the
+/// authority again (plans/archive/Sealed-Secrets.md §3.6). The permissions only the floor withheld are given back; what the
 /// user turned off for agents stays withheld.
 pub(crate) fn drop_credential_floor() {
     with_session(|session| {

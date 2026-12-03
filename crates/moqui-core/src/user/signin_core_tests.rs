@@ -1,4 +1,4 @@
-//! The sign-in core's one check and its tables (plans/Sealed-Secrets.md §3.6, §4 S7).
+//! The sign-in core's one check and its tables (plans/archive/Sealed-Secrets.md §3.6, §4 S7).
 
 use moqui_lib::object::{basic_convert, Value};
 

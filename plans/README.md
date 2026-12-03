@@ -60,7 +60,6 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Security**
 - [Proofs-Initial.md](Proofs-Initial.md): the plan for a public library of security proofs filed under OWASP ASVS 5.0.0 requirements, with the Top 10, CWE and NIST SP 800-63B as cross-references: what a proof is, the standards and their licenses (ids and links only, no standard's text), a responsibility matrix for the framework and PASS at levels 1 and 2 (framework, configuration, application, gap), proofs as a third kind of test in `test/proofs` that a certifier runs against their own deployment, and the phases. Plan; nothing built.
-- [Sealed-Secrets.md](Sealed-Secrets.md): keys kept as Vault keeps them. A server starts sealed and unseals with a TPM, a passphrase, Shamir shares or a KMS, so no usable key is on disk. A versioned keyring and an AEAD field format with associated data and a blind index. Separate keyrings for BOSS (inner) and PASS or the edge node (outer). One sign-in core with canonical identity and a shared lockout. Code and data apart under systemd. Unsafe production starts refused. A report of who can read and who did read each secret, a key inventory with rotation of every key, and an incident runbook. Phases S0 to S15; the threat model is in [Attack-Surface](../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets). S3, S4 and S11 are built (with Vault-Instances, 2026-11-20); the rest is a plan.
 
 **Project infrastructure**
 - [Dogfood.md](Dogfood.md): the Moqui project's own infrastructure on mr-moqui at moqui.org, in place of GitHub (repositories, issues, pull requests), Discourse, Google Groups and the `moqui-site` web site: Smithy, a git hosting app in mr-pass with groups, public and private repositories, forks, issues as Mantle work items and merge requests, over the framework's git hosting; the forum inside it and the mailing lists as categories; CI with pipelines in the repository and runners started through a container API; the GitHub push mirror and importer; the contributor agreement as a check; and the phases to cutover. General, so a dev shop runs the same as its group server. Research and plan; nothing built.
@@ -106,6 +105,16 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   and 02, Reticulum not pursued, archived 2026-12-03; what it left in [Future-Plans](Future-Plans.md#comms), the radio
   checks in [Testing-Needed](Testing-Needed.md#chat-mesh-on-radios); guides
   [Chat-Mesh](../docs/interfaces/Chat-Mesh.md), [Chat-Commands](../docs/tools/Chat-Commands.md)),
+  [Sealed-Secrets](archive/Sealed-Secrets.md) (keys kept as Vault keeps them: a server starts sealed and unseals with a
+  TPM, a KMS, transit, a passphrase or Shamir shares, so no usable key is on disk; the `v2` field format with associated
+  data, a key for each field and a blind index; a versioned keyring with rotation of every key and the rewrap; separate
+  keyrings for the inner and outer zones; one sign-in core with canonical usernames; unsafe production starts refused;
+  the surface report, the secret access map and decrypt log, and the incident runbook with its alerts; S0 to S15 built
+  2026-11-14 to 30, closed out and archived 2026-12-03; the outside review and the tabletop run in Remaining-Work, the
+  rest in [Future-Plans](Future-Plans.md#stored-secrets), the checks in
+  [Testing-Needed](Testing-Needed.md#stored-secrets); guides [Run-Deploy, Sealed start](../docs/Run-Deploy.md),
+  [threat model](../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets),
+  [Incident-Response](../docs/security/Incident-Response.md)),
   [Assist-Presenter](archive/Assist-Presenter.md) (Assist as a presenter in a call: a server browser
   worker the node dials runs a Chromium per call, signed in as a presenter profile's view-only user under the read
   fence, shown on a `browser` stage by a call tab that captures it, directed from the call's room by hosts and the

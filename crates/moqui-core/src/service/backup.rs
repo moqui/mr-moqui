@@ -233,7 +233,7 @@ pub(crate) fn recipient_of(property: &str) -> Option<String> {
 }
 
 /// The archive directory: the call's `backupDir`, a name under `db/backup` of the runtime directory (a job parameter
-/// names no path of its own, plans/Sealed-Secrets.md §3.7); else the conf's [`DIR_PROPERTY`], which may be absolute;
+/// names no path of its own, plans/archive/Sealed-Secrets.md §3.7); else the conf's [`DIR_PROPERTY`], which may be absolute;
 /// else none (`runtime/db/backup`). A relative result is resolved against the runtime directory by the backup.
 ///
 /// # Errors

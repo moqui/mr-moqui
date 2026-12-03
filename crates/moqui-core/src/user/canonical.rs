@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Canonical usernames (plans/Sealed-Secrets.md §3.6, S7b): one form of a username for every sign-in path, so `Bob`,
+//! Canonical usernames (plans/archive/Sealed-Secrets.md §3.6, S7b): one form of a username for every sign-in path, so `Bob`,
 //! `bob ` and `ｂｏｂ` are one account and no two accounts have one form.
 //!
 //! The form is Unicode NFKC, trimmed, then case folded (Rust's lowercase mapping), and NFKC again, since a lowercase

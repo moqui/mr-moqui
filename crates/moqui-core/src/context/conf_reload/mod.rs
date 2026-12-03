@@ -190,7 +190,7 @@ pub fn on_apply_with_cause(
 pub enum Kept {
     /// In `runtime/.env` under the attribute's environment name, which the conf merge reads at the next start.
     DotEnv,
-    /// In the seal's store: a secret (plans/Sealed-Secrets.md S4).
+    /// In the seal's store: a secret (plans/archive/Sealed-Secrets.md S4).
     SealStore,
     /// As a process property until the process ends: the OS environment names the attribute, which `runtime/.env`
     /// does not outrank, so the environment sets it again at the next start.
@@ -597,7 +597,7 @@ fn plan(
 ) -> Result<Planned, Error> {
     let path = AttrPath::parse(selector).map_err(|err| Error::new(format!("{selector}: {err}")))?;
     let failed = |err: PathError| Error::new(format!("{selector}: {err}"));
-    // a secret kept goes to the seal's store, never runtime/.env (plans/Sealed-Secrets.md S4); a test's factory keeps
+    // a secret kept goes to the seal's store, never runtime/.env (plans/archive/Sealed-Secrets.md S4); a test's factory keeps
     // it in .env as before
     let to_store = persist && conf_env::attribute_secret(&path) && !inputs.secrets_in_env;
     // the first element the running conf lacks, by its depth: the set adds it, as a reload adds an element

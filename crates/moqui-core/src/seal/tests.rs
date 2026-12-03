@@ -977,7 +977,7 @@ fn zoned(scratch: &Scratch, zone: Zone) -> Keeper {
     .unwrap()
 }
 
-/// S6 (plans/Sealed-Secrets.md §1): init records the node's zone in seal.json, a conf naming another later is ignored,
+/// S6 (plans/archive/Sealed-Secrets.md §1): init records the node's zone in seal.json, a conf naming another later is ignored,
 /// and an outer node refuses the bundle of an inner or all-in-one seal (and an inner node an outer one), so an edge
 /// node never holds the root key or keyring of the system of record.
 #[test]
@@ -1110,7 +1110,7 @@ fn a_value_of_the_inner_zone_does_not_open_under_an_outer_nodes_seal() {
 }
 
 /// A `rotate-root` on a member of a cluster with other live members is refused, naming them, unless forced; a lone
-/// server's goes on (plans/Sealed-Secrets.md §3.3).
+/// server's goes on (plans/archive/Sealed-Secrets.md §3.3).
 #[test]
 fn rotate_root_is_refused_on_a_cluster_member_unless_forced() {
     let peers = vec!["m2".to_string(), "m3".to_string()];

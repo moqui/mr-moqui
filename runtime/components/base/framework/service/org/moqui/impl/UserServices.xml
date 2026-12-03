@@ -1193,7 +1193,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
-                a condition (plans/Sealed-Secrets.md §3.2) -->
+                a condition (plans/archive/Sealed-Secrets.md §3.2) -->
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userFactorList">
                 <date-filter/>
                 <econdition field-name="userId"/>
@@ -1227,7 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
-                a condition (plans/Sealed-Secrets.md §3.2) -->
+                a condition (plans/archive/Sealed-Secrets.md §3.2) -->
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userFactorList">
                 <date-filter/>
                 <econdition field-name="userId"/>

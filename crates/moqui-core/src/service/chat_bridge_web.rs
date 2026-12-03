@@ -389,7 +389,7 @@ pub struct MediaFile {
 }
 
 /// The keys file addresses are signed and checked with: the keyring's `channels-media` purpose, each version a key of
-/// its own, so a rotation leaves the addresses of the version before working for their life (plans/Sealed-Secrets.md
+/// its own, so a rotation leaves the addresses of the version before working for their life (plans/archive/Sealed-Secrets.md
 /// §3.11); with no keyring (no seal) `channels@media-key`, as before. None when neither gives one.
 pub(super) fn media_keys() -> Option<crate::seal::keyring::SigningKeys> {
     crate::seal::keyring::signing_keys(crate::seal::keyring::CHANNELS_MEDIA, "channels-media", || {
@@ -1013,7 +1013,7 @@ mod tests {
         assert!(media_token_valid("B1", "../x.1.2", 2_000).is_none());
     }
 
-    /// Under a keyring (plans/Sealed-Secrets.md §3.11) a file address is signed by the `channels-media` purpose: one
+    /// Under a keyring (plans/archive/Sealed-Secrets.md §3.11) a file address is signed by the `channels-media` purpose: one
     /// made before a rotation still works for its life, and after an emergency rotation it does not.
     #[test]
     fn a_file_address_outlives_a_rotation_and_not_an_emergency() {

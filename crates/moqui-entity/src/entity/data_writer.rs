@@ -210,7 +210,7 @@ impl EntityDataWriter {
     }
 
     /// Every entity and every field: a full backup, for a caller that holds the sealed `ADMIN_BACKUP_DOWNLOAD`, each
-    /// encrypted field as its stored ciphertext, which only this keyring opens (plans/Sealed-Secrets.md §3.10). Without
+    /// encrypted field as its stored ciphertext, which only this keyring opens (plans/archive/Sealed-Secrets.md §3.10). Without
     /// it the entities generic access does not read (identity-admin, secret-config, audit, a view over one) are not
     /// written, and neither are the password and encrypted fields of the others (plans/archive/Security-Review-Medium.md
     /// SEC-TLS-05). No encrypted field is decrypted to write either.
@@ -254,7 +254,7 @@ impl EntityDataWriter {
             ));
         }
         // a full backup carries the keyring's rows first, so a restore holds the keys before the values written under them
-        // (plans/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
+        // (plans/archive/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
         if self.full {
             if let Some(at) = names.iter().position(|name| name == KEYRING_ENTITY) {
                 let keyring = names.remove(at);

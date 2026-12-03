@@ -115,7 +115,7 @@ fn seal_context<'a>(facade: &'a EntityFacade, fields: &'a [EncryptedField<'a>]) 
 
 /// A field found by value (`index="blind"`) is compared through its blind index column under every key version held,
 /// by `equals` and `in`; each such comparison at the top of the condition is kept as a check on the decrypted row; a
-/// condition on another field is left alone (plans/Sealed-Secrets.md §3.2).
+/// condition on another field is left alone (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_blind_index_field_is_compared_through_its_index() {
     let facade = crate::testing::open();
@@ -161,7 +161,7 @@ fn a_blind_index_field_is_compared_through_its_index() {
 
 /// A v2 value's random nonce leaves nothing to compare: a condition that compares an encrypted field with a value is
 /// refused, naming the field, except `equals` and `in` of a field found by value; a comparison with null is kept
-/// (plans/Sealed-Secrets.md §3.2).
+/// (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_condition_comparing_an_encrypted_field_with_a_value_is_refused() {
     let facade = crate::testing::open();
@@ -421,7 +421,7 @@ fn by_token(facade: &EntityFacade, entity: &str, token: &str) -> Vec<String> {
 }
 
 /// A field found by value is stored as `v2` with its blind index beside it; a find by equals or in finds it through the
-/// index, on the entity and through a view; the row read holds no index; a null clears it (§4 S1, plans/Sealed-Secrets.md
+/// index, on the entity and through a view; the row read holds no index; a null clears it (§4 S1, plans/archive/Sealed-Secrets.md
 /// §3.2 Blind index).
 #[test]
 fn a_field_found_by_value_is_v2_and_found_through_its_blind_index() {
@@ -550,7 +550,7 @@ fn audit_copies(facade: &EntityFacade, id: &str) -> Vec<(String, Option<String>,
 
 /// An audit copy of an encrypted field is `v2` bound to the audit row it is in and to its side: it opens there, not as
 /// the other side of the row, and a copy put back into the live row does not open there (§4 S1, an audit copy put into
-/// the live row fails; plans/Sealed-Secrets.md §3.2).
+/// the live row fails; plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn an_audit_copy_opens_only_in_its_own_audit_row() {
     use super::{open_audit_copy, AuditSide};
@@ -615,7 +615,7 @@ fn an_audit_copy_opens_only_in_its_own_audit_row() {
 }
 
 /// A sealed audit copy longer than the audit column takes is never clipped: the row holds a marker and its length
-/// (plans/Sealed-Secrets.md §3.2).
+/// (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_long_audit_copy_is_a_marker_not_a_clipped_ciphertext() {
     let facade = secret_facade();
@@ -637,7 +637,7 @@ fn opened_count() -> u64 {
 
 /// A find leaves each `v2` value as stored: a find that never reads an encrypted field decrypts nothing, a read of one
 /// opens it once for that copy, and the entity cache keeps the stored text, which a value served from it opens again
-/// (plans/Sealed-Secrets.md §3.5).
+/// (plans/archive/Sealed-Secrets.md §3.5).
 #[test]
 fn a_find_opens_an_encrypted_field_only_when_it_is_read_and_the_cache_keeps_ciphertext() {
     let facade = secret_facade();

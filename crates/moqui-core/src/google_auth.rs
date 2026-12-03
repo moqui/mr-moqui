@@ -14,7 +14,7 @@
 
 //! A Google service account's sign-in (the OAuth 2 JWT bearer grant, RFC 7523) and the metadata server's token of a
 //! Google Cloud host, shared by FCM push (`service::fcm`) and the seal's GCP Cloud KMS method
-//! (`seal::methods::kms`, plans/Sealed-Secrets.md S11). Making the request is the caller's: each sends it its own way.
+//! (`seal::methods::kms`, plans/archive/Sealed-Secrets.md S11). Making the request is the caller's: each sends it its own way.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;

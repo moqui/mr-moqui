@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The role report of a running node, `moqui operator surface` (plans/Sealed-Secrets.md §3.9 item 6, S12): what is
+//! The role report of a running node, `moqui operator surface` (plans/archive/Sealed-Secrets.md §3.9 item 6, S12): what is
 //! built in, what is bound, what is enabled, which key files lie on disk and who holds a privileged group, for an
 //! operator to compare with what the node's role needs.
 
@@ -74,7 +74,7 @@ pub fn report(factory: &ExecutionContextFactory) -> Json {
 /// The key files under `runtime`: a TLS private key in `cert/` (`privkey.pem`, which ACME wrote before its keys were
 /// served from their rows, or an operator's `*.key`), a cluster member's edge link key file `db/edge_member_key`, and
 /// the QZ Tray signing key `qz-private-key.pem` in `conf/` or `classes/`. Each is a usable key on disk, against
-/// plans/Sealed-Secrets.md §3.1; its secret belongs in the seal's store. Sorted by path.
+/// plans/archive/Sealed-Secrets.md §3.1; its secret belongs in the seal's store. Sorted by path.
 #[must_use]
 pub fn key_files(runtime: &Path) -> Vec<KeyFile> {
     let mut found = Vec::new();
@@ -112,7 +112,7 @@ pub fn key_files(runtime: &Path) -> Vec<KeyFile> {
 }
 
 /// The names of the conf secrets `runtime/.env` sets, sorted: a server that keeps its secrets in the seal has none
-/// (plans/Sealed-Secrets.md S4). Never a value.
+/// (plans/archive/Sealed-Secrets.md S4). Never a value.
 #[must_use]
 pub fn env_secrets(runtime: &Path) -> Vec<String> {
     let path = runtime.join(".env");

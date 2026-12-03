@@ -22,7 +22,7 @@ use moqui_vault::rng::OsRng;
 
 use crate::seal::{file, Keeper, Mode, SealConf};
 
-/// The keyring of S1 (plans/Sealed-Secrets.md §3.1): the field data key made once as a keyring row, wrapped under the
+/// The keyring of S1 (plans/archive/Sealed-Secrets.md §3.1): the field data key made once as a keyring row, wrapped under the
 /// keyring key with its id, purpose, state and generation; seal.json names the newest generation.
 struct Scratch(PathBuf);
 
@@ -123,7 +123,7 @@ fn read_secret(facade: &EntityFacade, id: &str) -> Option<String> {
 
 /// A writer of the database who changes a row's state or purpose gets a row that does not open, and one who drops the
 /// newest row, which seal.json names, gets a refusal while values written under it remain, not a new key
-/// (plans/Sealed-Secrets.md §3.2).
+/// (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_changed_or_dropped_keyring_row_is_refused() {
     let scratch = Scratch::new();
@@ -208,7 +208,7 @@ fn rows_of(facade: &EntityFacade, purpose: &str) -> crate::entity::EntityList {
 /// A writer of the database who deletes a signing purpose's rows, so the server makes its key again, then puts back
 /// the rows of a key refused in an emergency, gets nothing: the key is made above the generation recorded (which is
 /// never lowered), the rows put back are older than it and verify nothing, and the key from the conf verifies nothing
-/// after the reset (plans/Sealed-Secrets.md §3.2).
+/// after the reset (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_signing_purpose_reset_never_lowers_the_record_and_old_rows_put_back_verify_nothing() {
     let scratch = Scratch::new();
@@ -337,7 +337,7 @@ fn rotate_reports_a_rewrap_only_when_one_started() {
 }
 
 /// A row a writer of the database adds that does not open moves nothing: the active key stays, seal.json keeps its
-/// generation, and once the row goes the server still opens (plans/Sealed-Secrets.md §3.2).
+/// generation, and once the row goes the server still opens (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_row_that_does_not_open_does_not_move_the_record() {
     let scratch = Scratch::new();
@@ -657,7 +657,7 @@ fn a_seal_drops_the_field_keys_at_once() {
 
 /// A key refused in an emergency stays refused after the next normal rotation: the floor the emergency set (the new
 /// version) is carried forward, so the refused version's row put back as it was while active verifies nothing, though
-/// the newest version's window for the ones before it is open again (plans/Sealed-Secrets.md §3.11).
+/// the newest version's window for the ones before it is open again (plans/archive/Sealed-Secrets.md §3.11).
 #[test]
 fn a_key_refused_in_an_emergency_stays_refused_after_the_next_rotation() {
     let scratch = Scratch::new();
@@ -768,7 +768,7 @@ fn a_member_that_did_not_make_a_version_follows_its_floor_and_the_conf_key_rule(
     assert!(put_back.verifying_key(Some(1)).is_none());
 }
 
-/// Every signing purpose of the keyring (plans/Sealed-Secrets.md §4 S14): a value signed under the version before a
+/// Every signing purpose of the keyring (plans/archive/Sealed-Secrets.md §4 S14): a value signed under the version before a
 /// rotation verifies until the purpose's lifetime ends, and after an emergency rotation it verifies nothing.
 #[test]
 fn every_signing_purpose_verifies_its_previous_version_until_an_emergency() {
@@ -807,7 +807,7 @@ fn every_signing_purpose_verifies_its_previous_version_until_an_emergency() {
 }
 
 /// An emergency rotation of an encryption purpose leaves every value it sealed readable: the versions before only
-/// decrypt (plans/Sealed-Secrets.md §4 S14).
+/// decrypt (plans/archive/Sealed-Secrets.md §4 S14).
 #[test]
 fn an_emergency_rotation_of_the_field_key_leaves_every_row_readable() {
     let scratch = Scratch::new();
@@ -822,7 +822,7 @@ fn an_emergency_rotation_of_the_field_key_leaves_every_row_readable() {
 }
 
 /// A backup made before a rotation, restored with the recovery bundle of its time (its seal.json), reads every value
-/// (plans/Sealed-Secrets.md §4 S14): the key rows are in the backup and the bundle opens them, and the value is
+/// (plans/archive/Sealed-Secrets.md §4 S14): the key rows are in the backup and the bundle opens them, and the value is
 /// restored as the ciphertext it was stored as.
 #[test]
 fn a_backup_made_before_a_rotation_restores_and_reads() {
@@ -871,7 +871,7 @@ fn a_backup_made_before_a_rotation_restores_and_reads() {
 }
 
 /// The values sealed under a version are added to its row's write count, which the inventory shows (the Keys screen's
-/// warning before the nonce limit, plans/Sealed-Secrets.md §6): only the counts of this keyring's own key, not those of a
+/// warning before the nonce limit, plans/archive/Sealed-Secrets.md §6): only the counts of this keyring's own key, not those of a
 /// key of the same id in another keyring of the process, which stay for that keyring's flush.
 #[test]
 fn write_counts_are_added_to_their_own_key_rows_only() {

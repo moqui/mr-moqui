@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui operator …` (plans/Sealed-Secrets.md §3.3): the client of a server's operator socket, run at the console or
+//! `moqui operator …` (plans/archive/Sealed-Secrets.md §3.3): the client of a server's operator socket, run at the console or
 //! through the host's own sshd. Passphrases and shares are read with the terminal's echo off (from standard input, a
 //! line each, when it is not a terminal), and the shares `init` issues are printed once. The socket is
 //! [`UNIT_SOCKET`] or `--socket`, never one a conf, `runtime/.env` or the environment names, so whoever can write those
@@ -410,7 +410,7 @@ fn listener_lines(rows: &Value) -> Vec<String> {
     lines
 }
 
-/// The role report as `moqui operator surface` prints it (plans/Sealed-Secrets.md §3.9 item 6): the build's package
+/// The role report as `moqui operator surface` prints it (plans/archive/Sealed-Secrets.md §3.9 item 6): the build's package
 /// and features and what it leaves out, the listeners as `listeners` prints them, the integrations, the key files on
 /// disk, the secrets `runtime/.env` sets (names only) and the accounts in privileged groups, each section saying
 /// "none" when empty, then any part that could not be read.

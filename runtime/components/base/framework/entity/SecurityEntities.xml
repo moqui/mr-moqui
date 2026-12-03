@@ -248,7 +248,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="username" type="text-medium" enable-audit-log="true">
             <description>The username used along with the password to login</description></field>
         <field name="canonicalUsername" type="text-medium"><description>The username in its canonical form (Unicode NFKC,
-            trimmed, case folded; plans/Sealed-Secrets.md §3.6), set by the UserAccountCanonicalUsername rule on every
+            trimmed, case folded; plans/archive/Sealed-Secrets.md §3.6), set by the UserAccountCanonicalUsername rule on every
             write of the username: a sign-in finds the account by it, and no two accounts have one form. Empty on an
             account whose name gives the form of another's (data loaded before the rule): such accounts are found by
             their exact username until an administrator renames one (IdentityServices.find#UsernameCollisions).</description></field>
@@ -1132,7 +1132,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="SecretValue" package="moqui.security" use="configuration" cache="never">
-        <description>A secret of this server that is not needed before the database opens (plans/Sealed-Secrets.md §3.1,
+        <description>A secret of this server that is not needed before the database opens (plans/archive/Sealed-Secrets.md §3.1,
             S4): a generated conf secret (the session cookie key, the VAPID key, the cluster TLS pair) or one an
             operator put with `moqui operator secret put`, by name. The value is sealed with AES-256-GCM under the
             SecretValue data key, which seal.json keeps wrapped by the root key, with "SecretValue", the name and the
@@ -1144,7 +1144,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never">
-        <description>A data key of this server's keyring (plans/Sealed-Secrets.md §3.1, S1): one version of one
+        <description>A data key of this server's keyring (plans/archive/Sealed-Secrets.md §3.1, S1): one version of one
             purpose's key, such as "field" for the encrypted entity fields. The key is wrapped with AES-256-GCM under the
             keyring key, which seal.json keeps wrapped by the root key, with the key id, purpose, state and generation as
             associated data: a row whose state or purpose a writer of the database changes does not open, and seal.json
@@ -1174,10 +1174,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="writeCount" type="number-integer">
             <description>For a version of an encryption key: about how many values were sealed under it (added from
                 each server's counts every half minute or so; advisory, not part of the wrap), so the Keys screen warns
-                well before the nonce limit of a random 96-bit nonce (plans/Sealed-Secrets.md §6).</description></field>
+                well before the nonce limit of a random 96-bit nonce (plans/archive/Sealed-Secrets.md §6).</description></field>
     </entity>
     <entity entity-name="SecretKeyringAck" package="moqui.security" use="configuration" cache="never">
-        <description>A member's load of a pending keyring version (plans/Sealed-Secrets.md §3.4): written by the member's
+        <description>A member's load of a pending keyring version (plans/archive/Sealed-Secrets.md §3.4): written by the member's
             heartbeat once the version opens there, so a cluster's rotation makes it active only when every live member
             holds it, and dropped once it is active. A row of keyId keyring-protocol.2 is a member's mark, written at each
             heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one.
@@ -1188,7 +1188,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="SecretAccessLog" package="moqui.security" use="transactional" cache="never">
-        <description>The decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10): one row for each read of an
+        <description>The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): one row for each read of an
             encrypted field (accessKind decrypt), a count per minute and caller for a field read on a hot path
             (decrypt-count) and for each use of a secret handle (use), and a gap row for lines that could not be
             written (gap, accessCount lines since periodStart). It names who read (userId, visitId, jobName), from
@@ -1214,7 +1214,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="SECRET_ACCESS_FIELD"><index-field name="entityName"/><index-field name="fieldName"/></index>
     </entity>
     <entity entity-name="AuthzHistory" package="moqui.security" use="transactional" cache="never">
-        <description>The dated history of the authorization rows that have no dates of their own (plans/Sealed-Secrets.md
+        <description>The dated history of the authorization rows that have no dates of their own (plans/archive/Sealed-Secrets.md
             §3.10, S13): each create, update and delete of an ArtifactGroupMember, ArtifactAuthz (an app gate or artifact
             rule), ArtifactAuthzFilter, EntityFilterSet or EntityFilter, and each delete of a UserGroupMember or
             UserGroupPermission (whose own dates show the rest), with the row before (oldJson) and after (newJson), when

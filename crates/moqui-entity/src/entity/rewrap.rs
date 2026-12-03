@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rewrap of encrypted fields (plans/Sealed-Secrets.md §3.2, §3.11): each stored value of an `encrypt="true"`
+//! The rewrap of encrypted fields (plans/archive/Sealed-Secrets.md §3.2, §3.11): each stored value of an `encrypt="true"`
 //! field, and each audit copy of one, moved to `v2` under the active field key version, with its blind index; the count
 //! of values still in a format of Moqui Java; and the "v2 only" mark an entity gets once it holds none.
 //!
@@ -55,7 +55,7 @@ pub struct RewrapReport {
     pub old_format_left: u64,
 }
 
-/// Where the "v2 only" mark of each entity is kept (plans/Sealed-Secrets.md §3.2, No fallback): `seal.json`, set by
+/// Where the "v2 only" mark of each entity is kept (plans/archive/Sealed-Secrets.md §3.2, No fallback): `seal.json`, set by
 /// the framework's seal, so a writer of the database cannot clear it. An entity so marked has no value in a format of
 /// Moqui Java: such a value read from it is refused, never read as Java's ciphertext or as plaintext.
 pub trait V2OnlyStore: Send + Sync {

@@ -464,7 +464,7 @@ fn same_version_restart_keeps_the_row() {
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
 }
 
-/// S4 (plans/Sealed-Secrets.md §3.1): with the superuser password given (from `seal.json`), no file under the cluster
+/// S4 (plans/archive/Sealed-Secrets.md §3.1): with the superuser password given (from `seal.json`), no file under the cluster
 /// holds it, a cold start with it serves the data, and one with another password is refused.
 #[test]
 fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_opens_with_it() {

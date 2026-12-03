@@ -783,7 +783,7 @@ fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
-/// (`crate::security_events`, plans/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
+/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
 /// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
 fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let event = id_text(call, 0);
@@ -969,7 +969,7 @@ fn property_matches(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// The prefix of a stored secret kept as its SHA-256 digest (hex), so the server that checks it does not hold it: a PASS
-/// authority's `pass-authority/client[id]@secret` (plans/Sealed-Secrets.md S6). For a random client secret, not a
+/// authority's `pass-authority/client[id]@secret` (plans/archive/Sealed-Secrets.md S6). For a random client secret, not a
 /// password a person chose.
 pub(crate) const STORED_DIGEST_PREFIX: &str = "sha256:";
 
@@ -1026,7 +1026,7 @@ fn secret_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "secretCodeHash does not take {name}"
         ))));
     }
-    // the keyring's xmpp-upload purpose (plans/Sealed-Secrets.md §3.11), so a rotation changes the tokens made after
+    // the keyring's xmpp-upload purpose (plans/archive/Sealed-Secrets.md §3.11), so a rotation changes the tokens made after
     // it; with no keyring the conf attribute, as before. A token names its file by the hash of a row it made, so the
     // tokens of the version before keep working.
     let keys = crate::seal::keyring::signing_keys(crate::seal::keyring::XMPP_UPLOAD, "xmpp-upload-token", || {

@@ -18,7 +18,7 @@ use std::time::Duration;
 use super::{after_seal, drain, drain_limit, AfterSeal, DRAIN_DEFAULT};
 
 /// After a seal the process stays only when no work holds the server's state: work that ends within the limit lets it
-/// stay sealed; work blocked past the limit ends the process (plans/Sealed-Secrets.md §3.5, §4 S5).
+/// stay sealed; work blocked past the limit ends the process (plans/archive/Sealed-Secrets.md §3.5, §4 S5).
 #[test]
 fn a_seal_with_work_blocked_past_the_limit_ends_the_process() {
     assert_eq!(after_seal(0), AfterSeal::StaySealed);

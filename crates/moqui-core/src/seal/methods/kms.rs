@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `kms` unseal method (plans/Sealed-Secrets.md §3.3, S11): a cloud KMS key wraps the root key and unwraps it at
+//! The `kms` unseal method (plans/archive/Sealed-Secrets.md §3.3, S11): a cloud KMS key wraps the root key and unwraps it at
 //! each start, with no SDK, over [`moqui_lib::http::RestClient`].
 //!
 //! - **AWS KMS**: `TrentService.Encrypt` and `Decrypt`, signed with SigV4 ([`moqui_lib::sigv4`]), with the encryption

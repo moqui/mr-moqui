@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Keys (plans/Sealed-Secrets.md §3.11, S14): the key inventory from org.moqui.admin.OperationServices.get#Keys
+<!-- Keys (plans/archive/Sealed-Secrets.md §3.11, S14): the key inventory from org.moqui.admin.OperationServices.get#Keys
     (ADMIN_OPERATION_VIEW), never a key. Each purpose of the keyring with its versions, age and (for an encryption key)
     the values sealed under each version, warned of past the rotation policy or well before the nonce limit; Rotate and
     Emergency rotate run rotate#Key (the sealed KEY_ROTATE and a recent sign-in, an audit row with no value); and the

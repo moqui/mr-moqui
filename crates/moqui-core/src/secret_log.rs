@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10), kept in `moqui.security.SecretAccessLog`
+//! The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10), kept in `moqui.security.SecretAccessLog`
 //! as long as the audit log is kept.
 //!
 //! - Each read of an encrypted field writes one line ([`moqui_entity::entity::decrypt_log`]): who (user, visit, job),

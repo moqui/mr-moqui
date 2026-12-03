@@ -1779,7 +1779,7 @@ fn run_sql_statement(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// snapshots `export#EntityDataSnapshot` makes.
 const SCRIPT_WRITE_ROOTS: [&str; 2] = ["export", "db/snapshot"];
 
-/// Where a script's data or document writer writes `path` (plans/Sealed-Secrets.md §3.7): a name is joined under
+/// Where a script's data or document writer writes `path` (plans/archive/Sealed-Secrets.md §3.7): a name is joined under
 /// `runtime/export`, its parent directories made; an absolute path is taken only when it is under one of
 /// [`SCRIPT_WRITE_ROOTS`] by plain parts, as the Export screen and the snapshot service give it. Anything else, a
 /// form's or a row's path of its own, is refused, so no script writes where the next load or the web root reads.

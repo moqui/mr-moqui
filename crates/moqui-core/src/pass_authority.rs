@@ -402,7 +402,7 @@ fn handle_mac(key: &[u8], id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
     Ok(mac)
 }
 
-/// The handle keys: the keyring's `pass-handle` versions (plans/Sealed-Secrets.md S2), else the key derived from the
+/// The handle keys: the keyring's `pass-handle` versions (plans/archive/Sealed-Secrets.md S2), else the key derived from the
 /// session cookie key.
 fn handle_keys() -> Result<crate::seal::keyring::SigningKeys, Error> {
     crate::user::purpose_keys(crate::seal::keyring::PASS_HANDLE, HANDLE_LABEL).map_err(|err| Error::new(err.message()))

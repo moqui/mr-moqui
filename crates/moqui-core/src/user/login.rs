@@ -2773,7 +2773,7 @@ fn trim_history(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The account of a username a client gave, by its canonical form (plans/Sealed-Secrets.md §3.6, S7b): the lookup of
+/// The account of a username a client gave, by its canonical form (plans/archive/Sealed-Secrets.md §3.6, S7b): the lookup of
 /// every sign-in, before the lockout count, so `Bob` and `bob` are one account and one count.
 fn find_username(facade: &EntityFacade, username: &str) -> Result<Option<EntityValue>, Error> {
     super::canonical::find_account(facade, username, false)

@@ -110,7 +110,7 @@ for fifteen), so a lockout kept up from one address is slowed and then refused, 
 is not. That is the trade-off of a per-account lock: password guessing on an account is bounded at the price of this.
 Second-factor codes are bounded by the lock as passwords are, those sent at once too (SEC-WEB-87, fixed).
 
-The lock, a disable for good and the end date are read one way on every path (plans/Sealed-Secrets.md §3.6): a
+The lock, a disable for good and the end date are read one way on every path (plans/archive/Sealed-Secrets.md §3.6): a
 protocol that checks its own credential (XMPP's `get#Account`, `check#Credential` and SCRAM credentials, SIP's
 `deviceAuth`) asks `ec.user.accountMaySignIn` (`account_may_sign_in`), so a locked XMPP account no longer signs in once
 its `disabledDateTime` passes, and a SIP phone of an account past its `terminateDate` gets no verifiers

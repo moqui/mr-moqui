@@ -184,7 +184,7 @@ pub struct ExecutionContextFactory {
     started_millis: i64,
     native: crate::native::NativeRegistry,
     pub(crate) native_tools: crate::native::ToolSet,
-    /// The seal of this runtime (plans/Sealed-Secrets.md S4): where its secrets are kept. Unset for a test's factory.
+    /// The seal of this runtime (plans/archive/Sealed-Secrets.md S4): where its secrets are kept. Unset for a test's factory.
     seal_keeper: std::sync::OnceLock<Arc<crate::seal::Keeper>>,
     /// A test's factory, which has no seal: the secrets run-time code keeps (`conf_env::keep_in_env`, a persisted
     /// `set_conf_value`) go to `.env` and a process property, as before S4. False on every booted factory.
@@ -239,7 +239,7 @@ pub struct BootOptions {
     /// is started, no extension's after-boot hook or session hook runs, a `service-type` whose runner is not linked is
     /// logged and left out, and the factory is not the last booted one that locations fall back to.
     pub artifacts_only: bool,
-    /// The seal's gate (plans/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
+    /// The seal's gate (plans/archive/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
     /// the database and every listener: a server passes the host's, which opens the operator socket and waits there
     /// while sealed. None opens the seal unattended ([`crate::seal::open_unattended`]): a purpose other than
     /// `production` makes or opens the `dev` seal, and an automatic method unseals. Not run for `artifacts_only`.
@@ -383,7 +383,7 @@ impl ExecutionContextFactory {
             .then(|| crate::seal::keeper_of(&runtime_dir))
             .flatten();
         if !artifacts_only {
-            // the secrets go to seal.json and SecretValue, never runtime/.env (plans/Sealed-Secrets.md S4)
+            // the secrets go to seal.json and SecretValue, never runtime/.env (plans/archive/Sealed-Secrets.md S4)
             crate::seal::secrets::prepare_boot(&conf_node, &overrides, keeper.as_deref())?;
             let cookie_key = super::conf_env::conf_attribute(&conf_node, crate::user::session::COOKIE_KEY);
             // an .env value the seal's rule ignored (secrets::prepare_boot) is back at CHANGEME, for the store
@@ -402,7 +402,7 @@ impl ExecutionContextFactory {
                 check_session_cookie_key(&cookie_key)?;
             }
             log_instance_purpose(&conf_node, &overrides, &discovered_purpose);
-            // the unsafe settings a production start refuses (plans/Sealed-Secrets.md §3.8)
+            // the unsafe settings a production start refuses (plans/archive/Sealed-Secrets.md §3.8)
             super::start_refusals::check(&conf_node, &overrides, dotenv_ignored)?;
         }
         if let Some(before_init) = &options.before_init {
@@ -1009,7 +1009,7 @@ impl ExecutionContextFactory {
     /// has no such attribute or `selector` is not one. A live override of it (Monitor › Settings) comes first while it
     /// lasts. The caller decides what a secret shows: a script never gets one (`ec.factory.getConfValue`).
     ///
-    /// A secret the conf leaves empty or at `CHANGEME` is answered from the seal's store (plans/Sealed-Secrets.md S4):
+    /// A secret the conf leaves empty or at `CHANGEME` is answered from the seal's store (plans/archive/Sealed-Secrets.md S4):
     /// a transitional shim for the readers that still take a `String`, until each reads its handle
     /// ([`Self::secret`]).
     pub fn conf_value(&self, selector: &str) -> Option<super::conf_env::ConfValue> {
@@ -1049,7 +1049,7 @@ impl ExecutionContextFactory {
         }
     }
 
-    /// The handle of the secret `selector` (plans/Sealed-Secrets.md §3.1, Secret handles): the value the conf files,
+    /// The handle of the secret `selector` (plans/archive/Sealed-Secrets.md §3.1, Secret handles): the value the conf files,
     /// the environment or `runtime/.env` give, else the seal's store, made there now when the conf schema marks it
     /// generated and the conf leaves it at `CHANGEME`. `None` when neither has one.
     ///
@@ -1057,7 +1057,7 @@ impl ExecutionContextFactory {
     ///
     /// The server is sealed, or the store cannot be read or written.
     pub fn secret(&self, selector: &str) -> Result<Option<zeroize::Zeroizing<String>>, Error> {
-        // the use log of secret handles: counted per caller, handle and minute (plans/Sealed-Secrets.md §3.10)
+        // the use log of secret handles: counted per caller, handle and minute (plans/archive/Sealed-Secrets.md §3.10)
         crate::secret_log::note_use(selector);
         if let Some(found) = self
             .conf_value_files(selector)
@@ -1286,7 +1286,7 @@ pub struct AgentOrigin {
     /// sets it on the context's session, after the login, and the context's async and queued work carries it: it is
     /// filled from the session when the work is submitted and set again on the worker's context after its login.
     pub withheld: Option<std::sync::Arc<crate::user::withhold::Withheld>>,
-    /// The scope of the narrow credential the work was started under (plans/Sealed-Secrets.md §3.6 "Credential
+    /// The scope of the narrow credential the work was started under (plans/archive/Sealed-Secrets.md §3.6 "Credential
     /// scope"): [`ExecutionContext::set_agent_origin`] sets its floor on the context, so no narrowing set later there
     /// widens past it.
     pub floor_scope: Option<String>,

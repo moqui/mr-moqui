@@ -86,7 +86,7 @@ impl EntityFind {
         let access = super::sensitive::generic_access(&self.facade, self.entity_name());
         let mut input_skip = skip.clone();
         let mut equals_only = BTreeSet::new();
-        // An encrypted field is found by value only through its blind index (plans/Sealed-Secrets.md §3.2): one without
+        // An encrypted field is found by value only through its blind index (plans/archive/Sealed-Secrets.md §3.2): one without
         // takes no condition from the input, and is named in the log when the input gives it one.
         let (blind, unsearchable) = self.encrypted_search_fields()?;
         for field in &fields {
@@ -266,7 +266,7 @@ impl EntityFind {
             let op_key = format!("{name}_op");
             if equals_only.contains(name) {
                 // an encrypted field found by value: only an equals of the whole value, as it is (its blind index,
-                // plans/Sealed-Secrets.md §3.2), no pattern, range, period or ignore-case, which an index cannot answer
+                // plans/archive/Sealed-Secrets.md §3.2), no pattern, range, period or ignore-case, which an index cannot answer
                 let op = input.get(&op_key).map(to_plain_string).unwrap_or_default();
                 let value = input.get(name).filter(|value| !is_empty(value));
                 if let Some(value) = value.filter(|_| op.is_empty() || op == "equals") {

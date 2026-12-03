@@ -93,7 +93,7 @@ const SECRET_CONFIG_ENTITY_KEYS: &[&str] = &["emailserver", "systemmessageremote
 /// (plans/archive/Location-Sharing.md §1), which no grant reads for anyone but the owner and the share's audience. No
 /// entity-auto service writes them either.
 const AUDIT_ENTITY_KEYS: &[&str] = &[
-    // the decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10): its own service reads it
+    // the decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): its own service reads it
     "secretaccesslog",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",

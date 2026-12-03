@@ -86,7 +86,7 @@ mod cluster {
         /// datasource's conf (plans/archive/Tools-Database.md §4.4); `None` keeps the default from code.
         /// Postmaster-level, as the others here: they apply when this process starts the cluster.
         pub settings: moqui_core::entity::datasource::EmbeddedSettings,
-        /// The superuser's password, from the server's `seal.json` (plans/Sealed-Secrets.md S4): no `pgpass` file is
+        /// The superuser's password, from the server's `seal.json` (plans/archive/Sealed-Secrets.md S4): no `pgpass` file is
         /// written or read, and initdb gets it from a file of its own that is removed once it ran. `None` keeps the
         /// password in `pgpass` beside the data, for a test or a tool that opens a cluster with no seal.
         pub password: Option<SuperuserPassword>,
@@ -615,7 +615,7 @@ mod cluster {
         Ok(options)
     }
 
-    /// The cluster's superuser password from the runtime's `seal.json` (plans/Sealed-Secrets.md S4), for `save-db`,
+    /// The cluster's superuser password from the runtime's `seal.json` (plans/archive/Sealed-Secrets.md S4), for `save-db`,
     /// `load-save` and a test snapshot: the seal this process opened already, else the runtime's own opened with no
     /// operator (an automatic method). `None` with no seal, one that needs an operator, or no password in it: the
     /// cluster's own `pgpass` then, as a cluster made before S4 has it.

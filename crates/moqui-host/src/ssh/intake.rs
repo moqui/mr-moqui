@@ -292,7 +292,7 @@ pub(crate) fn serve(
     listener: TcpListener,
     live: &SshLive,
 ) -> Result<SshListener, Error> {
-    // by its handle: the conf's, else seal's store, where it is generated (plans/Sealed-Secrets.md S4)
+    // by its handle: the conf's, else seal's store, where it is generated (plans/archive/Sealed-Secrets.md S4)
     let key = host_key(
         &factory
             .secret("ssh-server@host-key")

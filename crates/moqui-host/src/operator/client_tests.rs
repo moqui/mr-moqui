@@ -139,7 +139,7 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
     );
 }
 
-/// `moqui operator surface` prints each section of the role report (plans/Sealed-Secrets.md §3.9 item 6), "none" for an
+/// `moqui operator surface` prints each section of the role report (plans/archive/Sealed-Secrets.md §3.9 item 6), "none" for an
 /// empty one, and a part the server could not read.
 #[test]
 fn the_surface_report_prints_every_section() {

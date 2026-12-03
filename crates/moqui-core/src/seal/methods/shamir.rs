@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `shamir` method (plans/Sealed-Secrets.md §3.3, separation of duties): the root key sealed under a key of its
+//! The `shamir` method (plans/archive/Sealed-Secrets.md §3.3, separation of duties): the root key sealed under a key of its
 //! own, split `seal@threshold` of `seal@shares` among operators, who each enter one share. Its shares are not the
 //! recovery shares: `rekey` to this method issues new ones and leaves the recovery shares as they are.
 

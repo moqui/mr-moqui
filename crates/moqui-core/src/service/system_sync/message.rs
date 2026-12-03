@@ -238,7 +238,7 @@ pub(super) fn send_rest(
 const RECEIVE_REFUSED: &str = "System message not accepted";
 
 /// A remote's credential did not verify: refused, and counted for the remote and the client's address by the sign-in
-/// core, never toward an account (plans/Sealed-Secrets.md §3.6).
+/// core, never toward an account (plans/archive/Sealed-Secrets.md §3.6).
 fn peer_refused(remote_id: &str, reason: &str) {
     signin_core::note_peer_failure(PeerKind::RemoteSystem, remote_id);
     refuse(reason);

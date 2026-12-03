@@ -320,7 +320,7 @@ pub(crate) fn privileged_groups_of(factory: &crate::context::ExecutionContextFac
 
 /// The open memberships of the privileged groups ([`privileged_groups_of`]): each `(userGroupId, userId, username)`,
 /// by group and then user, the username empty when the account row is gone. The role report lists them
-/// (plans/Sealed-Secrets.md §3.9).
+/// (plans/archive/Sealed-Secrets.md §3.9).
 ///
 /// A group or an account that cannot be read is logged and left out, and the rest are still listed.
 ///

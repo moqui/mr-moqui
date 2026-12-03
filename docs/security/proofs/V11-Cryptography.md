@@ -8,7 +8,7 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-11.1.1 | 2 | Written key management policy and key lifecycle | Gap | no written lifecycle policy; the keyring's purposes are versioned and `moqui operator rotate` adds a version, a signing key's previous one verifying for its purpose's lifetime (`plans/Sealed-Secrets.md` §3.11, S2; `a_rotated_session_key_keeps_every_session_cookie_until_an_emergency`); keys outside the keyring are rotated by hand ([Run-Deploy, Sealed start](../../Run-Deploy.md)) | - |
+| v5.0.0-11.1.1 | 2 | Written key management policy and key lifecycle | Gap | no written lifecycle policy; the keyring's purposes are versioned and `moqui operator rotate` adds a version, a signing key's previous one verifying for its purpose's lifetime (`plans/archive/Sealed-Secrets.md` §3.11, S2; `a_rotated_session_key_keeps_every_session_cookie_until_an_emergency`); keys outside the keyring are rotated by hand ([Run-Deploy, Sealed start](../../Run-Deploy.md)) | - |
 | v5.0.0-11.1.2 | 2 | Maintained inventory of keys, algorithms and certificates | Gap | partial: the secret inventory in `docs/security/Attack-Surface-Data.md` and System › Security › Keys, which lists each keyring purpose's versions, ages and write counts and the other generated keys (`tools/screen/System/Security/Keys.xml`); no kept inventory of algorithms, certificates or permitted uses | - |
 
 ## V11.2 Secure Cryptography Implementation

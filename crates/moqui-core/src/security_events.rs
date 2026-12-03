@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Security events for alerts to a channel outside the server (plans/Sealed-Secrets.md §3.12, S15;
+//! Security events for alerts to a channel outside the server (plans/archive/Sealed-Secrets.md §3.12, S15;
 //! docs/security/Incident-Response.md).
 //!
 //! Each event is a warning on the `moqui::security::event` log target and, with telemetry on, one on the
@@ -64,7 +64,7 @@ pub fn note(event: &str, detail: &str) {
 pub const PEER_FAILURES: &str = "moqui.security.peer_failures";
 
 /// Record a failed credential of the machine peer `id` of `kind` (a remote system, a PASS client): counted by peer,
-/// never toward an account's lock (plans/Sealed-Secrets.md §3.6).
+/// never toward an account's lock (plans/archive/Sealed-Secrets.md §3.6).
 pub fn note_peer_failure(kind: &str, id: &str) {
     let mut attributes = ValueMap::default();
     attributes.insert("moqui.peer.kind".to_string(), Value::string(kind));
@@ -88,7 +88,7 @@ pub fn note_signin_failure(user_id: &str) {
 }
 
 /// Record a read of an encrypted field that the decrypt log writes a line for, by `reader` (a user id, `job:<name>` or
-/// `(none)`): the alert of a decrypt rate above a server's normal reads the counter by reader (plans/Sealed-Secrets.md
+/// `(none)`): the alert of a decrypt rate above a server's normal reads the counter by reader (plans/archive/Sealed-Secrets.md
 /// §3.12). A field read on a hot path (`audit="count"`) is not counted here.
 pub fn note_decrypt(reader: &str) {
     #[cfg(test)]

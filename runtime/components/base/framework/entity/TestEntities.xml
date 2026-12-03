@@ -67,13 +67,13 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="barRank" entity-alias="T2"/>
     </view-entity>
     <!-- an encrypted field, and a view of it whose own key is not an alias but the field it is joined on
-        (plans/Sealed-Secrets.md §3.2: a v2 value is read with the primary key it is bound to) -->
+        (plans/archive/Sealed-Secrets.md §3.2: a v2 value is read with the primary key it is bound to) -->
     <entity entity-name="TestSecret" package="moqui.test">
         <field name="fooId" type="id" is-pk="true"/>
         <field name="secretText" type="text-long" encrypt="true" enable-audit-log="true"/>
         <field name="lookupToken" type="text-medium" encrypt="true" index="blind"/>
     </entity>
-    <!-- the decrypt log's modes (plans/Sealed-Secrets.md §3.10): a line each, required, counted, and with an HMAC -->
+    <!-- the decrypt log's modes (plans/archive/Sealed-Secrets.md §3.10): a line each, required, counted, and with an HMAC -->
     <entity entity-name="TestAuditedSecret" package="moqui.test">
         <field name="auditedId" type="id" is-pk="true"/>
         <field name="loggedText" type="text-medium" encrypt="true"/>

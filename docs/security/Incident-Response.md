@@ -1,8 +1,8 @@
 # Incident response
 
 The runbook for a suspected compromise of an MR Moqui server: what to have ready before, and what to do during and
-after, by what was compromised. The design is [Sealed-Secrets §3.12](../../plans/Sealed-Secrets.md#312-incident-response);
-what each zone's compromise gives an attacker is its [§1](../../plans/Sealed-Secrets.md#1-deployment-zones). This page has
+after, by what was compromised. The design is [Sealed-Secrets §3.12](../../plans/archive/Sealed-Secrets.md#312-incident-response);
+what each zone's compromise gives an attacker is its [§1](../../plans/archive/Sealed-Secrets.md#1-deployment-zones). This page has
 not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Needed.md)).
 
 ## Before an incident

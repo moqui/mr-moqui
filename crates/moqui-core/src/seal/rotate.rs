@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `rekey` and `rotate-root` (plans/Sealed-Secrets.md §3.3), both authorized by the recovery shares. `rekey` keeps the
+//! `rekey` and `rotate-root` (plans/archive/Sealed-Secrets.md §3.3), both authorized by the recovery shares. `rekey` keeps the
 //! root key and wraps it under another method (or the same with new input); only it changes the method. `rotate-root`
 //! makes a new root key: the method wrap, the recovery wrap (under the same recovery key, so the shares stay), the
 //! bootstrap secrets and the `SecretValue` data key are written beside the old ones in a new `seal.json`, which
@@ -25,7 +25,7 @@ use super::{bootstrap, check_root, file, recovery, Inner, Issued, Keeper, Method
 use crate::context::Error;
 
 /// Why a `rotate-root` is refused on a member of a cluster with other live members (`peers`), unless `force`d
-/// (plans/Sealed-Secrets.md §3.3): each member's `seal.json` holds the same root key, wrapped under that member's own
+/// (plans/archive/Sealed-Secrets.md §3.3): each member's `seal.json` holds the same root key, wrapped under that member's own
 /// method, and a new root made here would be this member's alone. A coordinated rotation across members (each one
 /// unsealed, rewrapping the new root under its own method and acknowledging before every member switches) is not
 /// built; until it is, the root is rotated on a cluster by restoring each member from a new recovery bundle (Run-Deploy,
@@ -129,7 +129,7 @@ impl Keeper {
         Ok((root, key))
     }
 
-    /// Wrap the root key under another method, authorized by the recovery shares (plans/Sealed-Secrets.md §3.3). The
+    /// Wrap the root key under another method, authorized by the recovery shares (plans/archive/Sealed-Secrets.md §3.3). The
     /// recovery shares and the root key stay; the method's own shares are issued for `shamir`.
     ///
     /// # Errors
@@ -197,7 +197,7 @@ impl Keeper {
         Ok((seal, root, issued))
     }
 
-    /// Make a new root key and rewrap everything under it, authorized by the recovery shares (plans/Sealed-Secrets.md
+    /// Make a new root key and rewrap everything under it, authorized by the recovery shares (plans/archive/Sealed-Secrets.md
     /// §3.3); the new `seal.json` replaces the old one in one rename.
     ///
     /// # Errors

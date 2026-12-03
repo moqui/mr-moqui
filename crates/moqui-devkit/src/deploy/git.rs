@@ -439,7 +439,7 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
     };
     let report = load::load_shared(factory, name, mode, data_types, shared);
     if report.status != "failed" {
-        // an alert to a channel outside the server (plans/Sealed-Secrets.md §3.12)
+        // an alert to a channel outside the server (plans/archive/Sealed-Secrets.md §3.12)
         moqui_core::security_events::note(
             moqui_core::security_events::DEPLOY,
             &format!("component {name} deployed at {}", text(&row, "commitId")),

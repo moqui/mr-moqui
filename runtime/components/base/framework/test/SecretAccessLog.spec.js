@@ -1,4 +1,4 @@
-// The decrypt log (plans/Sealed-Secrets.md §3.10, §4 S13): a read of an encrypted field writes a line in
+// The decrypt log (plans/archive/Sealed-Secrets.md §3.10, §4 S13): a read of an encrypted field writes a line in
 // moqui.security.SecretAccessLog that names the reader and the record and never the value, and
 // org.moqui.admin.AuditServices.find#SecretAccess answers it only to a holder of ADMIN_ACCESS_VIEW.
 // Run: ./moq test framework --spec SecretAccessLog

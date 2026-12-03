@@ -527,7 +527,7 @@ function findChanges(p) {
 }
 
 // ===== the decrypt log =====
-// The decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10), read with ADMIN_ACCESS_VIEW: who read
+// The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10), read with ADMIN_ACCESS_VIEW: who read
 // which encrypted field of which record, under which key version, and the counted uses; never a value.
 const SECRET_ACCESS = "moqui.security.SecretAccessLog"
 function findSecretAccess(p) {

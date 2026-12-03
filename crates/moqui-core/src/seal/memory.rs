@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Memory hygiene (plans/Sealed-Secrets.md §3.5, S5): the process leaves no core dump and, on Linux, cannot be read by
+//! Memory hygiene (plans/archive/Sealed-Secrets.md §3.5, S5): the process leaves no core dump and, on Linux, cannot be read by
 //! another process of its user (`PR_SET_DUMPABLE=0`); the root key's page is locked out of swap on Linux; and after a
 //! `seal` the work that was running is given a time to end, past which the process ends with a failure status, so the
 //! decrypted values that work still holds go with it and the unit's `Restart=on-failure` starts the server again,
@@ -90,7 +90,7 @@ pub fn drain_limit(conf: &MNode, overrides: &[Override]) -> Duration {
     if set_outside {
         tracing::error!(
             "{SELECTOR} is set by an environment name or runtime/.env, which the server's own user can write: it is \
-             ignored and its default used; set it in a conf file (plans/Sealed-Secrets.md §3.5)"
+             ignored and its default used; set it in a conf file (plans/archive/Sealed-Secrets.md §3.5)"
         );
         return DRAIN_DEFAULT;
     }

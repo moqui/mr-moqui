@@ -1,21 +1,31 @@
 # Sealed Secrets
 
-Status 2026-11-30: built, but for what [Future-Plans, Stored secrets](Future-Plans.md#stored-secrets) lists (S8b, S8c,
+> Archived 2026-12-03: built, S0 to S15 but for the larger pieces moved to
+> [Future-Plans, Stored secrets](../Future-Plans.md#stored-secrets). Left for v0.1.0, in
+> [Remaining-Work](../Remaining-Work.md): the outside review of the [review packet](../../docs/security/Review-Packet.md)
+> (S10) and a tabletop run of the [incident runbook](../../docs/security/Incident-Response.md) (S15); the checks still to
+> run are in [Testing-Needed](../Testing-Needed.md#stored-secrets). The live part is the guide
+> [Run-Deploy, Sealed start](../../docs/Run-Deploy.md), the
+> [threat model](../../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets), the runbook and the review
+> packet.
+
+Status 2026-12-03: the close-out added S15's decrypt-rate alert (`security-decrypt-rate`) and S1's test of the blind
+index across a field key rotation, and corrected the proof library's V11 and V13 rows. Before: 2026-11-30, built, but for what [Future-Plans, Stored secrets](../Future-Plans.md#stored-secrets) lists (S8b, S8c,
 PASS's mTLS, the edge link, chat store and cluster certificate rotations, a coordinated `rotate-root` across members,
-and the rest of the sign-in core and memory work), with [Vault-Instances](archive/Vault-Instances.md)
-([Run-Deploy, Sealed start](../docs/Run-Deploy.md)). Left for v0.1.0: the outside review of the
-[review packet](../docs/security/Review-Packet.md) (S10) and a tabletop run of the
-[incident runbook](../docs/security/Incident-Response.md) (S15) ([Remaining-Work](Remaining-Work.md)); the checks to
-run, `SealedStart` (a TPM reboot) among them, are in [Testing-Needed](Testing-Needed.md#stored-secrets). The choices
+and the rest of the sign-in core and memory work), with [Vault-Instances](Vault-Instances.md)
+([Run-Deploy, Sealed start](../../docs/Run-Deploy.md)). Left for v0.1.0: the outside review of the
+[review packet](../../docs/security/Review-Packet.md) (S10) and a tabletop run of the
+[incident runbook](../../docs/security/Incident-Response.md) (S15) ([Remaining-Work](../Remaining-Work.md)); the checks to
+run, `SealedStart` (a TPM reboot) among them, are in [Testing-Needed](../Testing-Needed.md#stored-secrets). The choices
 the build made are rows of [§6](#6-decisions).
 Before: 2026-11-20, S3, S4 and S11 built. 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
 §2 and §3.11 are corrected, the design changed in §3.1 to §3.8, §3.10 and §3.12 (each change is a row of
 [§6](#6-decisions)), and what is left to decide is in [Open points](#open-points-from-the-security-review). The threat
 model this plan answers is in
-[Attack-Surface, Threat model: stored secrets](../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets).
-Its `known_gap_*` tests (`crypto_tests.rs` and `tests.rs` in `crates/moqui-entity/src/entity/`, and
-`crates/moqui-core/src/user/session_tests.rs`) pin today's weaknesses. Each phase below that closes a gap flips its
-test and updates the threat model.
+[Attack-Surface, Threat model: stored secrets](../../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets).
+Its `known_gap_*` tests pinned the weaknesses of 2026-11-14; each phase that closed a gap flipped its test into a
+control and updated the threat model. One is left, `known_gap_des_ciphertext_still_decrypts_through_the_alternates`
+(`crates/moqui-entity/src/entity/crypto_tests.rs`), for the Moqui Java formats.
 
 The goal: MR Moqui keeps its keys the way HashiCorp Vault does. No usable key is on disk. A server starts **sealed**.
 It opens its listeners only after it is unsealed, and its keys then exist only in memory. A stolen disk, `.env`,
@@ -23,7 +33,7 @@ database dump or backup gives ciphertext only. The plan also closes the attack c
 practice: sign-in bypass at the edges, a feature that turns into code execution, tampering and side channels. An
 operator can see at any time who has access to which secret, can rotate every key, and has a runbook for a breach.
 
-This plan keeps the server's own keys. [Vault-Instances](archive/Vault-Instances.md) keeps the other secrets:
+This plan keeps the server's own keys. [Vault-Instances](Vault-Instances.md) keeps the other secrets:
 - the secrets people hold, in personal vaults that only a client opens;
 - the secrets of the instances a server manages, in operational vaults that are used on the server under leases.
 
@@ -43,7 +53,7 @@ MR Moqui runs as two parts. They have different attackers, so they get different
 
 | Part | Components | What it does | Zone |
 |---|---|---|---|
-| **BOSS** | `mr-boss` + `mr-mantle` | The back office. It holds the business database, jobs, mail and media. | **Inner.** The system of record. Often a local node behind a firewall ([Edge-Node](archive/Edge-Node.md)). |
+| **BOSS** | `mr-boss` + `mr-mantle` | The back office. It holds the business database, jobs, mail and media. | **Inner.** The system of record. Often a local node behind a firewall ([Edge-Node](Edge-Node.md)). |
 | **PASS** | `mr-pass` | The public sites: Forum, Account, Members, Sites. It holds no business data. | **Outer.** Faces the internet. Often on the edge node. |
 
 Rules for the two zones:
@@ -54,7 +64,7 @@ Rules for the two zones:
    session key, its SSH host key, its ACME account key and TLS keys, the TURN secret, the DKIM key when it is the mail
    server, the link key, its PASS client credential, and the secrets that BOSS replicates to it (today only a trunk's
    `authJson`; a chat bridge sends its webhook public key, not its `configJson`). The
-   [Edge-Node §4a](archive/Edge-Node.md#4a-entity-access-audit) audit lists them. Each replicated secret is
+   [Edge-Node §4a](Edge-Node.md#4a-entity-access-audit) audit lists them. Each replicated secret is
    re-encrypted under the outer keyring when it arrives. It is never stored in BOSS's format. An edge node already
    stores a replica as one encrypted value under its own field key (`EdgeReplicaValue.fieldsJson`).
 3. **Credentials go inward and are scoped.** PASS reaches BOSS's authority (`moqui.pass.v1.PassAuthority`) with a
@@ -64,8 +74,8 @@ Rules for the two zones:
    never crosses the edge link in a form the edge node can read. A managed instance on `transit` sends its wrapped
    root key to its manager over the manager link (§3.3), which an edge node may carry as a passthrough.
 5. **An all-in-one node is both zones in one process.** It has one keyring. The threat model says so, and the
-   [heavy lock-down](../docs/security/Attack-Surface.md#heavy-lock-down) advice applies.
-6. **A manager is in the inner zone** ([Vault-Instances §4.9](archive/Vault-Instances.md#49-where-the-manager-runs)). It holds
+   [heavy lock-down](../../docs/security/Attack-Surface.md#heavy-lock-down) advice applies.
+6. **A manager is in the inner zone** ([Vault-Instances §4.9](Vault-Instances.md#49-where-the-manager-runs)). It holds
    a transit key for each instance it manages, and their credentials in operational vaults. An outer instance it
    manages gets no inner key from it: its transit key opens only its own root key. At each unseal by `transit` the
    manager sees that instance's root key, and it receives the instance's recovery bundle (§3.3);
@@ -79,7 +89,7 @@ What a compromise of each zone gives:
 | PASS / edge node, running process | Outer secrets in memory, the PASS client credential, live visitor sessions, each visitor password and second-factor code typed while it is compromised | BOSS keys. A BOSS call only with a visitor's delegation. |
 | BOSS, disk or backup only | Business rows that are not encrypted fields (use disk encryption for these), ciphertext of the encrypted fields. Until S4 and S5 also the TLS key files in `runtime/cert` and the decrypted fields of an entity snapshot or export file left on the disk (§2) | Keys, encrypted fields, external credentials |
 | BOSS, running process (root) | Everything. This is the same limit Vault has. | – |
-| A managed instance, disk with its link key | Its root key from its manager, while the unseal policy is automatic and the manager has not revoked it ([Vault-Instances §4.5](archive/Vault-Instances.md#45-sealed-start-of-a-managed-instance)) | Anything under the approval policy, or after a revoke |
+| A managed instance, disk with its link key | Its root key from its manager, while the unseal policy is automatic and the manager has not revoked it ([Vault-Instances §4.5](Vault-Instances.md#45-sealed-start-of-a-managed-instance)) | Anything under the approval policy, or after a revoke |
 | A manager, running process | Its own keys. Each managed instance's root key at that instance's next unseal by `transit`, and with a backup of that instance every row of it. The items of open leases and of machine access | Vault items with no lease or machine access |
 
 ## 2. What is there now
@@ -89,7 +99,7 @@ What a compromise of each zone gives:
 | Field encryption | AES-128-CBC, a constant IV on every write (a stored value that carries its own IV is read with it), no MAC, PBKDF2 with 10 iterations and a fixed salt; DES decrypt kept | `crates/moqui-entity/src/entity/crypto.rs` |
 | Public alternate pass | `entity-facade@crypt-pass-old` keeps the public sentinel `MoquiDefaultPassword:CHANGEME` and is a `decrypt-alt`, so a value a database writer seals under it is read as valid | `MoquiDefaultConf.xml` (`decrypt-alt`), `factory.rs` (`leave_sentinel`) |
 | Empty pass | An empty `crypt-pass` turns field encryption off with no error: `encrypt="true"` fields are stored as plaintext, and so is their audit copy | `crates/moqui-entity/src/entity/facade.rs` (about line 478), `field_rw.rs` (`audit_text`, about line 397) |
-| One key | `entity-facade@crypt-pass` encrypts every `encrypt="true"` field: 47 in the framework, 12 in mr-mantle, 5 in dev-aide. They include business fields (card numbers, PINs, government ids), seven fields that are also audited, a TLS private key (`AcmeCertificate.privateKeyPem`) and the edge replica rows, which hold other entities' fields | [Field encryption](../docs/security/Attack-Surface-Data.md#field-encryption) |
+| One key | `entity-facade@crypt-pass` encrypts every `encrypt="true"` field: 47 in the framework, 12 in mr-mantle, 5 in dev-aide. They include business fields (card numbers, PINs, government ids), seven fields that are also audited, a TLS private key (`AcmeCertificate.privateKeyPem`) and the edge replica rows, which hold other entities' fields | [Field encryption](../../docs/security/Attack-Surface-Data.md#field-encryption) |
 | Lookup by value | `CalendarShare.publishToken` and `PartyIdentification.idValue` are found by their ciphertext (equals, and `in` for `idValue`), so they need deterministic encryption. Every bound value of an encrypted field is encrypted, whatever the operator | same; `entity/field_rw.rs` (`encrypt_condition`, about line 204) |
 | Secrets on disk | Each conf attribute the schema marks a generated secret, still at `CHANGEME`, is generated (32 CSPRNG bytes) and written to `runtime/.env` under its environment name, mode 0600 (plans/archive/Conf-Paths.md). An attribute is secret by the conf schema or by its name. Pairing, the edge setup and the first DKIM use also write secrets to `.env` at runtime (`conf_env::keep_in_env`) | `crates/moqui-core/src/context/conf_env.rs` (`generate_secrets`, `keep_in_env`), `conf_schema.rs` (`attribute_secret`); `moqui-host/src/edge_link/hook.rs`, `moqui-core/src/edge/setup.rs`, `moqui-mail/src/auth.rs` |
 | Secret attributes | Marked by the conf schema: `acme@account-key`, `email-client/oauth-provider[id]@client-secret`, `ssh-server@host-key`, `git-server@lfs-token-key` and `@lfs-token-key-previous`, `mail-delivery/dkim@key`, `chat@store-key-secret`, `media-server/turn-server@auth-secret`, `channels@media-key`, `xmpp-server/upload@secret`, `xmpp-server@scram-decoy-key`, a datasource's `password`, `entity-facade@crypt-pass` and `@crypt-pass-old`, `webapp-list/webapp[webroot]/session-config@cookie-key`, `push/web@vapid-key`, `push/fcm@service-account`, `cluster-member@tls-cert` and `@tls-key`, `edge/node@key`, `edge@link-key`, `edge/front-node@key`, `search-facade/cluster@password`, the LLM endpoints' `api-key`, `mcp@request-state-key`, `pass-authority/client[id]@secret`. Secret by name: `component-deploy@attestation-secret`, mr-pass's `pass@client-secret`. Read by code from a process property or environment variable: any an LLM endpoint's `api-key-env` names, the one a `RecoveryAdapter.secretProperty` names. A script reads the conf only with `ec.factory.getConfValue`, which gives no secret, and `System.getProperty` refuses every conf environment name | `conf_schema.rs` (`CATALOG`, `secret_name`); `script/host/globals.rs`; `context/identity.rs` (`script_refused_property`) |
@@ -99,7 +109,7 @@ What a compromise of each zone gives:
 | Sandbox | `ProtectSystem=strict`, but `ReadWritePaths=/opt/moqui` makes the binary, components and conf writable by the server. `EnvironmentFile=-/etc/moqui/environment` is a second place an operator puts secrets. `Restart=on-failure`, `TimeoutStopSec=60` | `systemd/moqui.service` |
 | Sign-in paths | 43 paths in eleven classes, listed in [§2.1](#21-sign-in-paths). They compare usernames in three ways and read the lock in three ways, and some skip the end date or `ipAllowed`. A SAML flow is refused (`service/sso.rs`, about line 226) | `crates/moqui-core/src/user/`, `service/sso.rs`, `service/user_keys.rs`, and the files §2.1 names |
 | Backups | `pg_dump` or `pg_basebackup` archives, without `.env`, with an optional mirror off the host. A backup alone gives no key. The tools get the superuser password in their environment (`PGPASSWORD`). An entity snapshot (`runtime/db/snapshot/*.zip`) is not a backup: it holds decrypted fields | `crates/moqui-drivers/src/backup.rs` (about line 638), `embedded.rs` (about line 1080); `framework/service/org/moqui/impl/EntityServices.xml` (about line 282) |
-| Instance credentials | `InstanceHost.password` and `tlsClientKey`, `InstanceImage.password`, `DatabaseHost.adminPassword`, `InstanceImageTypeEnv.envValue` and `AppInstanceEnv.envValue` are `encrypt="true"` fields under the one field key. Any find decrypts them, and the env values reach containers as environment variables | `runtime/components/base/framework/entity/ServerEntities.xml`; [Vault-Instances §2](archive/Vault-Instances.md#2-what-is-there-now) |
+| Instance credentials | `InstanceHost.password` and `tlsClientKey`, `InstanceImage.password`, `DatabaseHost.adminPassword`, `InstanceImageTypeEnv.envValue` and `AppInstanceEnv.envValue` are `encrypt="true"` fields under the one field key. Any find decrypts them, and the env values reach containers as environment variables | `runtime/components/base/framework/entity/ServerEntities.xml`; [Vault-Instances §2](Vault-Instances.md#2-what-is-there-now) |
 | Key files | TLS private keys in `runtime/cert` (`<name>/privkey.pem`, which ACME writes in clear from its encrypted row, and an operator's `<domain>.key`); a cluster member's own edge link key in `runtime/db/edge_member_key`; the embedded superuser password in a `pgpass` file; the QZ Tray signing key `qz-private-key.pem` | `moqui-host/src/acme/store.rs` (about line 429), `tls.rs`, `edge_link/member_key.rs` (about line 39); `moqui-drivers/src/embedded.rs` (about line 769); `moqui-core/src/web/mod.rs` (about line 1566) |
 | Plaintext copies | A find decrypts at row read, so decrypted fields are in the entity cache and the transaction cache. They leave through Tools › Data › Export, entity snapshots, generic entity REST (except fields on a name list), EntitySync's remote `get#EntitySyncData`, and whatever a caller passes in a job's stored parameters. A CI job's secrets reach its container as environment variables | `entity/find.rs` (about line 994), `entity/cache/tx.rs` (about line 1042), `entity/data_writer.rs`, `entity/query_rest.rs` (about line 228), `EntitySyncServices.xml`, `service/jobs.rs`, `moqui-git/src/ci/trust.rs` (about line 281) |
 | Hashed credentials | Passwords and their history; login, API, device and gateway keys; app passwords and their SCRAM keys; app SSO codes; shared-device credentials; PASS registration, delegation and hand-off tokens; call links and guests; share links; CI job, runner and pool tokens; ingest keys; chat bridge, upload, SQL run and pairing tokens; voicemail PINs. All are hashes in rows, under no key, so a database dump gives each to an offline guesser. `HttpSession.sessionToken`, `RecoveryAction.leaseToken` and a DAV `lockToken` are stored in clear | `SecurityEntities.xml`, `PublicAccountEntities.xml`, `CallEntities.xml`, `ResourceEntities.xml`, `GitCiEntities.xml`, `MonitorEntities.xml`, `ChatEntities.xml`, `XmppEntities.xml`, `DatabaseEntities.xml`, `EdgeEntities.xml`, `VoiceEntities.xml`, `ServerEntities.xml` |
@@ -265,7 +275,7 @@ Unseal methods (`seal` element in the conf):
 |---|---|---|
 | `tpm` through `systemd-creds` (TPM2, bound to PCRs) | Yes | **A home or office server. The default for BOSS.** |
 | `kms` (AWS, GCP, Azure) | Yes | Cloud hosts. The default for an edge node in the cloud. |
-| `transit` (OpenBao or Vault Transit, or the instance's manager) | Yes | Where a Vault runs already. A managed instance, whose manager keeps its transit key ([Vault-Instances §4.5](archive/Vault-Instances.md#45-sealed-start-of-a-managed-instance)) |
+| `transit` (OpenBao or Vault Transit, or the instance's manager) | Yes | Where a Vault runs already. A managed instance, whose manager keeps its transit key ([Vault-Instances §4.5](Vault-Instances.md#45-sealed-start-of-a-managed-instance)) |
 | `passphrase` (Argon2id, m=256 MiB, t=3) | No | A laptop, or the highest care |
 | `shamir` (k of n shares) | No | Separation of duties |
 | `dev` (key in `.env`, as today) | Yes | Development only. Refused when `instance@purpose` is `production`. |
@@ -277,7 +287,7 @@ opens only after unseal.
 **Recovery shares** (Shamir, 3 of 5 by default) are made at init for every method. They are printed once and are never
 stored on the server. On an instance with a manager, each share is instead sealed on the instance to one named
 holder's personal key and filed in that holder's personal vault
-([Vault-Instances §4.5](archive/Vault-Instances.md#45-sealed-start-of-a-managed-instance)). No place then holds two shares, and
+([Vault-Instances §4.5](Vault-Instances.md#45-sealed-start-of-a-managed-instance)). No place then holds two shares, and
 the manager sees none. That holds only while the holders' keys the manager sends are the holders' own
 ([open point](#open-points-from-the-security-review)). A share is entered on the instance's operator socket, never in
 a manager's screen. Shares unseal when the TPM, KMS, passphrase or manager is lost, and they authorize `rekey` and
@@ -447,7 +457,7 @@ log while no account exists, under a row lock (`impl/UserServices.xml`, `ec.user
 
 What is not built, not bound or not reachable cannot be attacked. Apply these in this order:
 
-1. **Build less.** A node gets only the cargo features its role needs ([Packages](../docs/Build-Test.md#packages)). A
+1. **Build less.** A node gets only the cargo features its role needs ([Packages](../../docs/Build-Test.md#packages)). A
    BOSS node without phones, chat or mail hosting leaves out `ssh`, `sip`, `xmpp`, `rtc`, `inbound-smtp`, `channels`
    and `devtools`.
 2. **Bind less.** Every optional listener stays off until it is enabled (its `enabled` switch, plans/archive/Runtime-Config.md
@@ -455,14 +465,15 @@ What is not built, not bound or not reachable cannot be attacked. Apply these in
    dedicated gRPC port included, and the cluster port opens only while there is a cluster (Runtime-Config §3.9). The
    test `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps it so.
 3. **Split by role.** Only PASS or the edge node faces the internet. BOSS dials out to it and opens no inbound port
-   ([Edge-Node](archive/Edge-Node.md)).
+   ([Edge-Node](Edge-Node.md)).
 4. **One public port.** A reverse proxy on 443, with `webapp-list/webapp[webroot]@trusted-proxies` set. The cluster port stays on a private
    network.
 5. **Fewer privileged accounts.** An administrator uses a separate admin account with a second factor.
 6. **A role report.** `moqui operator surface` lists, for the running node, each feature built in, each listener bound
    (address and port), each enabled integration, each key file on disk (§3.1) and each account with a privileged
-   group. An operator compares it with what the node's role needs. Its listener part is built ([Runtime-Config](archive/Runtime-Config.md)
-   RC4): `moqui operator listeners`, with `surface` the same command until the rest of the report is added.
+   group. An operator compares it with what the node's role needs. Built: the listener part with
+   [Runtime-Config](Runtime-Config.md) RC4 (`moqui operator listeners`), the rest in S12
+   (`crates/moqui-core/src/surface.rs`).
 
 ### 3.10 Who has access to what
 
@@ -493,7 +504,7 @@ An operator can answer at any time, and for any past date: who can read this sec
 - **Bulk paths carry no plaintext.** Export, entity snapshots, generic entity REST, EntitySync and the Auto screens
   leave an encrypted field out or carry its ciphertext, which only the same keyring reads. A queued or scheduled
   call's stored parameters never hold a secret.
-- **Operational vaults** ([Vault-Instances §3.13](archive/Vault-Instances.md#313-events-and-the-access-report)): their members,
+- **Operational vaults** ([Vault-Instances §3.13](Vault-Instances.md#313-events-and-the-access-report)): their members,
   approvers, leases and machine access join the map, and their `VaultEvent` rows join the decrypt log. The report then
   answers who can approve the use of an environment's secrets, who did, and for which run.
 - **The Access report screen** in System joins the map, the decrypt log and the credentials, with "as of", a filter by
@@ -520,9 +531,9 @@ its age, its rotation policy, and what a rotation breaks.
 | `chat@store-key-secret` | Replace it | Each browser device store is encrypted under a passphrase derived from it (`service/chat_keys.rs`); a device cannot open its store | The derived passphrase carries the key version; a device opens its store with the previous version and re-encrypts it under the current one |
 | `field-index` key | None | Lookups by value miss old rows | Versioned index (§3.2) |
 | External credentials (OAuth, SMTP, API keys, FCM) | At the provider, then Admin's write-only field | That integration until updated | A reminder from the policy age |
-| Credentials of managed instances (database, search, registry, host TLS) | Operational vault items (M1). The manager rotates a database user's and a database's or OpenSearch's admin password at the source, then on each instance, then deposits the new revision, the old one kept in the item's history (M5, `rotate#Credential`); a registry token, a host's TLS key and a database host's admin login are due by their age, rotated by hand | That instance, restarted to read it; the old value is put back if it does not come back | Operational vault items, rotated by the manager at the source and then on each instance ([Vault-Instances §4.7](archive/Vault-Instances.md#47-rotation)) |
-| A managed instance's transit key, on its manager | Not built | – | `rekey` of the instance onto a new transit key ([Vault-Instances §4.5](archive/Vault-Instances.md#45-sealed-start-of-a-managed-instance)) |
-| Manager link keys | Not built | – | A new pairing; pinned both ways, as the edge link's are ([Vault-Instances §4.4](archive/Vault-Instances.md#44-the-manager-link)) |
+| Credentials of managed instances (database, search, registry, host TLS) | Operational vault items (M1). The manager rotates a database user's and a database's or OpenSearch's admin password at the source, then on each instance, then deposits the new revision, the old one kept in the item's history (M5, `rotate#Credential`); a registry token, a host's TLS key and a database host's admin login are due by their age, rotated by hand | That instance, restarted to read it; the old value is put back if it does not come back | Operational vault items, rotated by the manager at the source and then on each instance ([Vault-Instances §4.7](Vault-Instances.md#47-rotation)) |
+| A managed instance's transit key, on its manager | Not built | – | `rekey` of the instance onto a new transit key ([Vault-Instances §4.5](Vault-Instances.md#45-sealed-start-of-a-managed-instance)) |
+| Manager link keys | Not built | – | A new pairing; pinned both ways, as the edge link's are ([Vault-Instances §4.4](Vault-Instances.md#44-the-manager-link)) |
 | `acme@account-key` (a seed; the account key is derived from it) | Replace it | The node registers a new ACME account at its next order | Keyring version |
 | TLS keys of the web, SMTP, SIP, XMPP and TURN listeners | ACME renews; an operator replaces a file | Nothing while the chain is valid | Served from the encrypted row or a `SecretValue`; no key file (§3.1) |
 | `media-server/turn-server@auth-secret` and each pairing's TURN secret derived from it | Replace it | TURN credentials already handed out stop | Current and previous, for a credential's lifetime |
@@ -575,7 +586,7 @@ its age, its rotation policy, and what a rotation breaks.
      `.env` and the runtime directory. An older snapshot or backup, or a copy of an old `.env`, holds the keys of its
      time: rotate every key and credential it held.
    - PASS or edge node only: the outer zone's keys and the PASS credential. BOSS keys are safe (S6).
-   - A manager ([Vault-Instances §4.9](archive/Vault-Instances.md#49-where-the-manager-runs)): `rotate-root` on the manager,
+   - A manager ([Vault-Instances §4.9](Vault-Instances.md#49-where-the-manager-runs)): `rotate-root` on the manager,
      then `rekey` of each managed instance onto a new transit key, then every operational vault item that was leased
      or under machine access in the window, at its source. The vault events name those items. A compromised manager
      process also saw the root key of each instance that unsealed by `transit` in the window, and each recovery
@@ -588,7 +599,7 @@ its age, its rotation policy, and what a rotation breaks.
 ## 4. Phases
 
 Each phase is done when its regression tests pass, `./moq test-framework` passes, and the threat model in
-[Attack-Surface-Data](../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets) says what changed.
+[Attack-Surface-Data](../../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets) says what changed.
 
 | Phase | Work | Closes | Tests (suite) |
 |---|---|---|---|
@@ -596,15 +607,15 @@ Each phase is done when its regression tests pass, `./moq test-framework` passes
 | **S1** | `v2` AEAD field format with associated data; keyring table; the field key from the keyring, which still starts from `entity-facade@crypt-pass` until S3; blind index; the associated-data rules, the condition rule and the "no fallback" flag of §3.2; rewrap job, which replaces `rewrite#EntityEncryptedFields` (that service needs a sign-in from then on); old-format count in System | Tampering, equal-value leaks, row swap, AES-128. Also, at once: a `decrypt-alt` whose pass is still the `CHANGEME` sentinel is skipped | `known_gap_*` for constant IV and no MAC flip to control tests; a swapped ciphertext fails; a partial select and a view alias of an encrypted field decrypt; once an entity holds no old-format value, a plaintext or an old-format value put in place of a `v2` value is refused through the entity facade, also after a database writer inserts an old-format row; an audit copy put into the live row fails; a `like` or a range on an encrypted field is refused; a keyring row put back to an earlier state is refused; the blind index finds a row under the previous and the current index key during a rewrap; a rewrap leaves no old rows, audit-log values included, survives a restart midway and does not overwrite a concurrent update (regression) |
 | **S2** | Purpose keys by HKDF; `webapp-list/webapp[webroot]/session-config@cookie-key` gets a previous key and a rotation, so sessions survive a rotation; `operator rotate` | No rotation | A session signed by the previous key is accepted until it expires, then refused; a session made before two rotations in a row is still accepted; a session cookie with no key id is read (regression) |
 | **S3** | Sealed start; `seal.json`; operator socket with its peer check, and commands; the attempt delay; the method fixed at init; `passphrase`, `shamir`, `tpm` (`systemd-creds`) and `dev` methods; recovery shares; `seal`; `rotate-root`; `export-seal` | Key beside the data | Sealed: no port answers; a wrong share is refused and counted, and the next attempt waits longer; the service user is refused every command but `status`; a conf that names another seal method is ignored; seal drops keys and closes listeners; a server that stays sealed past `TimeoutStartSec` then unseals and serves; a `rotate-root` stopped before the rename keeps the old root; a database restore with the recovery bundle and shares on a new runtime directory unseals and reads every row (regression). A full TPM reboot on a real host (acceptance, `SealedStart`) |
-| **S4** | The generator writes bootstrap secrets to `seal.json` and the others to `SecretValue`, not `.env` (before the first release a clean start; no move of an existing `.env`); external credentials by `operator secret put` and Admin's write-only fields, and on a managed instance by its manager over the link ([Vault-Instances](archive/Vault-Instances.md) M2); the embedded Postgres password (and a dedicated search cluster's, `search-cluster-password`) into `seal.json` as bootstrap secrets, with no `pgpass`; the cluster TLS key as a `SecretValue`; ACME keys served from their row, with no key file; secret handles in place of secret properties, and `System.getProperty` refuses a secret name | `.env` secrets | A new runtime's `.env` and runtime directory hold no secret (a key file an operator put there is the one exception, and the surface report names it), and a cold start with a password-protected database works; a generated secret is never in `.env`; a script that asks `System.getProperty` for a secret name gets nothing (regression) |
+| **S4** | The generator writes bootstrap secrets to `seal.json` and the others to `SecretValue`, not `.env` (before the first release a clean start; no move of an existing `.env`); external credentials by `operator secret put` and Admin's write-only fields, and on a managed instance by its manager over the link ([Vault-Instances](Vault-Instances.md) M2); the embedded Postgres password (and a dedicated search cluster's, `search-cluster-password`) into `seal.json` as bootstrap secrets, with no `pgpass`; the cluster TLS key as a `SecretValue`; ACME keys served from their row, with no key file; secret handles in place of secret properties, and `System.getProperty` refuses a secret name | `.env` secrets | A new runtime's `.env` and runtime directory hold no secret (a key file an operator put there is the one exception, and the surface report names it), and a cold start with a password-protected database works; a generated secret is never in `.env`; a script that asks `System.getProperty` for a secret name gets nothing (regression) |
 | **S5** | Memory hygiene of §3.5; ciphertext in the entity cache, with the decrypt at field read; bulk paths without plaintext (§3.10) | Keys and secrets in dumps, swap and caches | `seal` zeroes the key buffers (unit test on the type); after `seal` the caches hold no plaintext of an encrypted field and an old handle is refused; a find that reads no encrypted field decrypts nothing; an export, a snapshot and an entity REST read hold no plaintext of an encrypted field; a `seal` while a request is blocked past the time limit ends the process; the process is not dumpable (regression) |
 | **S6** | Zones: an outer keyring for PASS and edge nodes; replicated secrets re-encrypted on arrival; PASS's client credential to mTLS with a pinned key, the header secret kept for REST until PASS moves; a zone check that refuses a BOSS data key on an outer node | Outer node gives inner keys | An edge database dump and its `seal.json` decrypt no BOSS row; a replicated secret on the edge is in the edge's format (regression). Attach and replicate on two runtimes (acceptance, in Edge's suite) |
 | **S7** | Sign-in core of §3.6; canonical identity with its column and the collision check; the lockout count for guessable secrets; the fail-closed checks; identity kinds; the factor table; scope; a lint that finds `==` on a secret, and a host member for a script's compare | Edge sign-in bypass | Canonicalization, a create whose canonical form another account has refused, a start with two such accounts that serves with the old lookup, the shared count, a locked password that leaves a valid key working and uncounted, an account disabled for good that stays disabled after failed attempts, `ipAllowed` with no address refused, and the scope refusal, one test each (regression). The matrix of every sign-in path of §2.1 × wrong, expired, replay, disabled, end date, case and Unicode variant, factor skipped, other organization (acceptance, `SignInPaths`) |
 | **S8** | Code and data apart (§3.7); new unit; deploy approval | A feature turns into code execution | No upload, export, log or audit path resolves under a code directory (regression). The packaged server starts and serves under the new unit (acceptance) |
 | **S9** | Unsafe production starts (§3.8); an empty `crypt-pass` while an entity has `encrypt="true"` fields is refused on every instance | Unsafe settings | One test for each refusal; a default production start, with `entity-facade@crypt-pass-old` at its sentinel, is not refused (regression) |
 | **S10** | Outside review of the design and of `crypto.rs`, the keyring and the seal code; publish the result in `docs/security/` | Trust you can check | – |
-| **S11** | `kms` and `transit` methods, with a manager's transit for the instances it manages ([Vault-Instances](archive/Vault-Instances.md) M6) | Root key held on the host | Unseal by each method against a stub (regression) |
-| **S12** | Less attack surface (§3.9): `moqui operator surface`; a test that every optional listener is off by default | Unneeded surface | The default conf binds no optional listener; the report names each bound listener (regression). Built in part with [Runtime-Config](archive/Runtime-Config.md) RC4 and RC7: the listener part of the report (`moqui operator listeners`, `surface` the same until the rest is added) and the test `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) |
+| **S11** | `kms` and `transit` methods, with a manager's transit for the instances it manages ([Vault-Instances](Vault-Instances.md) M6) | Root key held on the host | Unseal by each method against a stub (regression) |
+| **S12** | Less attack surface (§3.9): `moqui operator surface`; a test that every optional listener is off by default | Unneeded surface | The default conf binds no optional listener; the report names each bound listener (regression). Built in part with [Runtime-Config](Runtime-Config.md) RC4 and RC7: the listener part of the report (`moqui operator listeners`) and the test `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) |
 | **S13** | Access (§3.10): the secret access map, the dated authorization history, the decrypt log with HMAC'd values, the use log of secret handles, fail-closed `audit="required"`, the Access report screen | Not knowing who can read or did read a secret | A decrypt writes one line with no value, and two users who read one cached row write two lines; a hot-path field is counted, not logged line by line; a handle use is counted; with the log store down an `audit="required"` decrypt fails and other decrypts leave a gap row; an artifact rule changed with no change of membership shows on its date; the map names a user who gains the permission and drops one who loses it, as of each date; a user without `ADMIN_ACCESS_VIEW` is refused (regression) |
 | **S14** | Key inventory and rotation (§3.11): current and previous for every generated key, `operator rotate`, the Keys screen with its write counts, emergency rotation | Keys that cannot be rotated without an outage | For each signing key: a value signed by the previous version is accepted until it expires; emergency rotation refuses it at once and ends every session. For each encryption key: emergency rotation leaves every row readable; a device store opens after `chat@store-key-secret` rotates; a backup made before a rotation restores and reads (regression) |
 | **S15** | Incident response (§3.12): `revoke#AllAccess`, the alerts, the runbook | No way to contain and scope a breach | `revoke#AllAccess` ends every credential kind of §3.12 and pauses jobs (regression). A tabletop run of the runbook on a scratch server (acceptance, by hand) |
@@ -621,7 +632,7 @@ need nothing else. S5 follows S4 (secret handles). S13's decrypt log follows S5 
 - **Acceptance** (`./moq accept framework`): `SealedStart` (a real reboot with the TPM method), `SignInPaths` (the
   matrix of §4 S7, built from §2.1) and the edge attach with replicated secrets. These run only when asked or when
   changed.
-- **Proof catalog:** each test is a row in [Proof-Tests, Stored secrets](../docs/security/Proof-Tests.md).
+- **Proof catalog:** each test is a row in [Proof-Tests, Stored secrets](../../docs/security/Proof-Tests.md).
 
 ## 6. Decisions
 
@@ -631,7 +642,7 @@ need nothing else. S5 follows S4 (secret handles). S13's decrypt log follows S5 
 | Encrypt the whole database? | No. Encrypted fields plus disk encryption (LUKS) | Postgres has no transparent encryption that MR Moqui controls. The keyring protects the secrets, and LUKS protects the rest at rest. |
 | Default unseal for BOSS | `tpm` through `systemd-creds` | Unattended reboot without a key on disk. Recovery shares cover a lost TPM. |
 | Where the operator talks while sealed | A Unix socket, reached at the console or through the host's own sshd running `moqui operator`; never HTTP. The SSH admin shell only once unsealed | While sealed, nothing faces the network, and the SSH admin shell is one of the server's own listeners (§3.3). |
-| Client-side (zero-knowledge) vault for personal secrets | In [Vault-Instances](archive/Vault-Instances.md), not here | Decided with the user, Nov 14, 2026: personal vaults that only a client opens, and operational vaults for the secrets of managed instances. This plan keeps the server's own keys; that one keeps the keys people hold. |
+| Client-side (zero-knowledge) vault for personal secrets | In [Vault-Instances](Vault-Instances.md), not here | Decided with the user, Nov 14, 2026: personal vaults that only a client opens, and operational vaults for the secrets of managed instances. This plan keeps the server's own keys; that one keeps the keys people hold. |
 | Lockout scope (§3.6) | One count for guessable secrets. A lock stops that class of credential, not the account. High-entropy credentials, SIP and XMPP are limited by source and by credential | Review of 2026-11-15: one count across SIP and XMPP let an anonymous caller lock any account (a SIP source address can be forged) and reversed choices the code makes on purpose. |
 | Colliding usernames at S7 (§3.6) | The old lookup stays until the check passes; the server starts | PASS visitors register their own names, so a refusal to start would let a visitor stop the server. |
 | Checks of the sign-in core (§3.6) | Fail closed: disabled for good stays disabled, one reading of the lock and the end date, `ipAllowed` with no address is refused; identity kinds; one factor table | Today failed attempts turn a permanent disable into a five-minute lock, XMPP and SIP read the lock their own way, and a path with no address skips `ipAllowed` (§2.1). |
@@ -657,9 +668,9 @@ need nothing else. S5 follows S4 (secret handles). S13's decrypt log follows S5 
 | Signing keys' floor (§3.11) | Each signing purpose has a floor generation, kept in `seal.json` and bound in the newest row; an emergency or reset raises it | A database writer cannot bring back a refused or expired key |
 | Rotation in a cluster (§3.4) | A new version is pending until every live member has loaded it; an emergency is active at once and every member re-reads | No member writes or signs under a version another cannot read |
 | Canonical username (§3.6, open point) | NFKC, trim and case fold, not PRECIS | The crate was in the workspace; the PRECIS profile differs only at the edges |
-| The audit HMAC key (§3.10) | HKDF of the field key's active version with `audit` | No keyring purpose for it yet ([Future-Plans](Future-Plans.md#stored-secrets)) |
+| The audit HMAC key (§3.10) | HKDF of the field key's active version with `audit` | No keyring purpose for it yet ([Future-Plans](../Future-Plans.md#stored-secrets)) |
 | `SamlFlow`'s fields (open point) | Kept and rewrapped like any other | Nothing special to maintain |
-| S8b, S8c, PASS's mTLS, the edge and chat and cluster certificate rotations, a coordinated `rotate-root` | Moved to [Future-Plans](Future-Plans.md#stored-secrets), with the Conf editor and attested-deploy open points | Each was larger than its phase was sized |
+| S8b, S8c, PASS's mTLS, the edge and chat and cluster certificate rotations, a coordinated `rotate-root` | Moved to [Future-Plans](../Future-Plans.md#stored-secrets), with the Conf editor and attested-deploy open points | Each was larger than its phase was sized |
 
 ## Open points from the security review
 
@@ -689,7 +700,7 @@ written, their limits stated.
   withhold rows, change any field that is not encrypted, and put a row's older ciphertext back in place of its newer
   one: associated data stops a move, not a rollback.
 - A compromised manager, for the instances it unseals by `transit` (§3.12).
-- People's secrets and the secrets of managed instances: [Vault-Instances](archive/Vault-Instances.md).
+- People's secrets and the secrets of managed instances: [Vault-Instances](Vault-Instances.md).
 - Provenance of data: the source of each write, a hash-chained audit log, signed imports. The decrypt log (§3.10)
   records reads of secrets only.
 
@@ -706,4 +717,4 @@ written, their limits stated.
 | Bitwarden | The key that encrypts data is wrapped, so a password change re-wraps one key | Root key wraps the keyring; `rekey` re-wraps only the root key; `rotate-root` replaces it |
 | Bitwarden | Encrypt-then-MAC on every field | AEAD (S1) |
 | Bitwarden, LastPass breach | Old accounts kept weak KDF settings after the default changed | The rewrap job writes each row in the current format and key version (S1, S2) |
-| Bitwarden | The server holds no key | The outer zone holds no inner key (S6); personal vaults ([Vault-Instances](archive/Vault-Instances.md)) |
+| Bitwarden | The server holds no key | The outer zone holds no inner key (S6); personal vaults ([Vault-Instances](Vault-Instances.md)) |

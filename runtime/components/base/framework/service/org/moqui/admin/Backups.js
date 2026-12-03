@@ -214,7 +214,7 @@ const sizeText = bytes =>
             ? (bytes / 1048576).toFixed(1) + " MiB"
             : Math.max(Math.ceil(bytes / 1024), 0) + " KiB"
 // The archive directory, resolved from the job's stored parameter (a name under db/backup, never a path of its own:
-// plans/Sealed-Secrets.md §3.7), the conf's database-backup@dir (relative to the runtime directory unless absolute) or
+// plans/archive/Sealed-Secrets.md §3.7), the conf's database-backup@dir (relative to the runtime directory unless absolute) or
 // the default (crates/moqui-core/src/service/backup.rs, crates/moqui-drivers/src/backup.rs): never from a request
 const backupDirectory = () => {
     const runtime = String(ec.factory.getRuntimePath())

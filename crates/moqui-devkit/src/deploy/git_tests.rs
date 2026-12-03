@@ -891,7 +891,7 @@ fn a_cluster_message_loads_only_the_commit_the_shared_row_names() {
 }
 
 /// While the source changes to a new secret, the target takes an attestation under the new secret and under
-/// `attestation-secret-previous`; with that emptied, only the new one (plans/Sealed-Secrets.md §3.11).
+/// `attestation-secret-previous`; with that emptied, only the new one (plans/archive/Sealed-Secrets.md §3.11).
 #[test]
 fn an_attestation_under_the_previous_secret_is_taken_while_it_is_set() {
     use super::{verify_attestation, NOT_ACCEPTED};

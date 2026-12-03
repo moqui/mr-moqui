@@ -115,7 +115,7 @@ pub fn string_map(fields: &FieldMap) -> BTreeMap<String, Value> {
 /// The fields are the stored values, decrypted. A value read from the database holds each `v2` value of an encrypted
 /// field as it is stored, bound to the entity and key it was read under, and opens it when the field is read
 /// ([`Self::get`], [`Self::fields`]): the entity cache keeps such values, so it holds ciphertext, and a find that never
-/// reads an encrypted field decrypts nothing (plans/Sealed-Secrets.md §3.5). What a read opened stays with that copy
+/// reads an encrypted field decrypts nothing (plans/archive/Sealed-Secrets.md §3.5). What a read opened stays with that copy
 /// of the value; a clone opens again. A value read by a find of an entity with localized fields also reads
 /// those fields in the user's locale through [`Self::get_localized`] and [`Self::localized_fields`], as Java's
 /// `get` and `getMap`, and a value of a view reads its `pq-expression` aliases there too; [`Self::get`],
@@ -163,7 +163,7 @@ impl std::fmt::Debug for Sealed {
 }
 
 /// A field a value holds as stored ([`EntityValue::sealed_field`]): its stored `v2` text and what it is bound to, for
-/// a path that carries ciphertext rather than open it (an export, a replica; plans/Sealed-Secrets.md §3.10).
+/// a path that carries ciphertext rather than open it (an export, a replica; plans/archive/Sealed-Secrets.md §3.10).
 #[derive(Debug, Clone, Copy)]
 pub struct SealedField<'a> {
     /// The stored text, `v2:<keyId>:<nonce>:<ciphertext and tag>`.

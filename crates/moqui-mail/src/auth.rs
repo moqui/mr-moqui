@@ -232,7 +232,7 @@ pub fn configured_domains() -> Vec<String> {
 }
 
 /// The server's `runtime/.env`, set by the host at its start ([`enable_key_generation`]): a new `mail-delivery/dkim@key`
-/// is made only when it is set, and kept by its server's conf (the seal's store, plans/Sealed-Secrets.md S4) or in it.
+/// is made only when it is set, and kept by its server's conf (the seal's store, plans/archive/Sealed-Secrets.md S4) or in it.
 /// Without it (a unit test, a tool) no key is made.
 fn env_file() -> &'static Mutex<Option<std::path::PathBuf>> {
     static ENV_FILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
@@ -258,7 +258,7 @@ pub fn enable_key_generation(env_file_path: std::path::PathBuf) {
 pub fn key() -> Result<Option<Arc<DkimKey>>, String> {
     static KEY: Mutex<Option<Arc<DkimKey>>> = Mutex::new(None);
     let mut kept = lock(&KEY);
-    // the handle (plans/Sealed-Secrets.md §3.1): the conf's own key, or the one the seal's store keeps
+    // the handle (plans/archive/Sealed-Secrets.md §3.1): the conf's own key, or the one the seal's store keeps
     let given = moqui_core::context::conf_env::secret_set(DKIM_KEY);
     if let Some(key) = kept
         .as_ref()
@@ -284,7 +284,7 @@ pub fn key() -> Result<Option<Arc<DkimKey>>, String> {
 }
 
 /// Keep a new key by the running factory of `env`'s runtime, when this thread has one or the process booted one: into
-/// its seal's store (plans/Sealed-Secrets.md S4; a test factory, which has no seal, keeps it in its `runtime/.env`).
+/// its seal's store (plans/archive/Sealed-Secrets.md S4; a test factory, which has no seal, keeps it in its `runtime/.env`).
 /// With no such factory (another server of this process, a tool) it is held in this process's memory only, as the
 /// process property of the attribute's environment name that [`moqui_core::context::conf_env::secret`] reads first:
 /// never written to `.env`.
@@ -479,7 +479,7 @@ fn signing_domains(facade: &moqui_core::entity::EntityFacade) -> Result<Vec<Stri
     Ok(domains)
 }
 
-/// `roll#DkimKey` (plans/Sealed-Secrets.md §3.11): a DKIM key is rolled under a second selector, published in DNS
+/// `roll#DkimKey` (plans/archive/Sealed-Secrets.md §3.11): a DKIM key is rolled under a second selector, published in DNS
 /// before it signs. `action` `next` makes the coming key (`mail-delivery/dkim@key-next`, carrying its selector: the
 /// conf's selector and today's date) or keeps the one made before; `switch` makes it the key once every signing domain
 /// answers its record at `<selector>._domainkey.<domain>` (or with `force`), and the previous selector's record stays

@@ -435,7 +435,7 @@ along with this software (see the LICENSE.md file). If not, see
         ADMIN_OPERATION_MANAGE. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.OperationServices\.(get#WebProtection|lift#WebBan)"/>
-    <!-- Keys (plans/Sealed-Secrets.md S14): get#Keys checks ADMIN_OPERATION_VIEW, rotate#Key the sealed KEY_ROTATE and a
+    <!-- Keys (plans/archive/Sealed-Secrets.md S14): get#Keys checks ADMIN_OPERATION_VIEW, rotate#Key the sealed KEY_ROTATE and a
         recent sign-in. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.OperationServices\.(get#Keys|rotate#Key)"/>

@@ -2170,7 +2170,7 @@ fn narrow_bed(facade: &EntityFacade) -> String {
 
 /// A local sign-in in the middle of a narrow credential's request (an owner's or a service's own login, put back when
 /// its guard drops) leaves the request as it signed in: its scope and its scope's own sealed permission
-/// (plans/Sealed-Secrets.md §3.6).
+/// (plans/archive/Sealed-Secrets.md §3.6).
 #[test]
 fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
     let (ctx, facade) = open_ctx();

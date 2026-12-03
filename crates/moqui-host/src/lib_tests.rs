@@ -709,7 +709,7 @@ fn the_listening_line_names_http_then_https_then_none() {
     );
 }
 
-/// Secret handles (plans/Sealed-Secrets.md §3.1, S4): the server's own code reads a secret conf attribute by its handle
+/// Secret handles (plans/archive/Sealed-Secrets.md §3.1, S4): the server's own code reads a secret conf attribute by its handle
 /// (`conf_env::secret`, `secret_set`, `factory.secret`: a `Zeroizing` value the seal's store answers), not as a `String`
 /// through the conf shim. A call of `setting`, `setting_or_property` or `conf_value` whose selector, a literal or a
 /// `const` of the same file (else one of one value across the sources), names an attribute the conf marks secret, or
