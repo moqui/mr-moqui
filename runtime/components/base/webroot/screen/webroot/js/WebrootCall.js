@@ -52,9 +52,9 @@
     function readSettings() {
         try {
             const text = root.localStorage && root.localStorage.getItem(SETTINGS_KEY);
-            return Object.assign({ audioIn: "", videoIn: "", audioOut: "", joinMuted: false, cameraOff: false, ringtone: true }, text ? JSON.parse(text) : {});
+            return Object.assign({ audioIn: "", videoIn: "", audioOut: "", joinMuted: false, pushToTalk: false, cameraOff: false, ringtone: true }, text ? JSON.parse(text) : {});
         } catch (e) {
-            return { audioIn: "", videoIn: "", audioOut: "", joinMuted: false, cameraOff: false, ringtone: true };
+            return { audioIn: "", videoIn: "", audioOut: "", joinMuted: false, pushToTalk: false, cameraOff: false, ringtone: true };
         }
     }
     function writeSettings(settings) {
@@ -77,6 +77,10 @@
         phoneLandscape: false,
         error: "",
         muted: false,
+        // push-to-talk (settings.pushToTalk): the talk key or button held now, and the hint that the user speaks while
+        // it is not
+        talking: false,
+        talkHint: false,
         cameraOff: false,
         audioOnly: false,
         localStream: null,
@@ -1123,13 +1127,16 @@
                     if (state.current !== callSessionId) return;
                     if (!stream && !publishOnly) state.error = t("No microphone or camera: you can hear and see the others, they cannot hear or see you.");
                     state.localStream = stream;
-                    if (stream && (state.settings.joinMuted || state.muted)) stream.getAudioTracks().forEach((track) => (track.enabled = false));
-                    state.muted = !!(stream && stream.getAudioTracks().some((track) => !track.enabled));
+                    // with push-to-talk the microphone starts off and the call unmuted: the others hear it while it is held
+                    if (stream && (state.settings.joinMuted || state.muted || call.pushToTalk())) stream.getAudioTracks().forEach((track) => (track.enabled = false));
+                    state.muted = !!(stream && !call.pushToTalk() && stream.getAudioTracks().some((track) => !track.enabled));
+                    call.watchSpeech();
                     return call.connect(stream).then((done) => {
                         if (state.current === callSessionId && !publishOnly) {
                             // the mobile app's native call, with its name for a car or a watch; then its kind (the default
                             // audio route), after it, and its audio routes
-                            call.tellJoined(callSessionId, call.hasVideo() && !state.cameraOff ? "video" : "voice");
+                            call.tellJoined(callSessionId, call.hasVideo() && !state.cameraOff ? "video" : "voice")
+                                .then(() => { call.toldStatus = null; call.hostStatus(); });
                             const host = root.moquiDesktop;
                             if (host && typeof host.callAudio === "function") Promise.resolve(host.callAudio()).then(call.setHostAudio, () => null);
                             call.listDevices();
@@ -1371,6 +1378,7 @@
                 case "activeSpeaker":
                     state.speaker = frame.speaker || null;
                     call.chooseLayers();
+                    call.hostStatus();
                     break;
                 case "layer":
                     if (frame.publisher) call.remote(frame.publisher).audioOnly = frame.layer == null;
@@ -2240,8 +2248,149 @@
             const stream = state.localStream;
             if (!stream) return;
             state.muted = !state.muted;
-            stream.getAudioTracks().forEach((track) => (track.enabled = !state.muted));
+            call.applyMic();
             call.sendMute();
+        },
+        // The microphone's tracks on or off: off while muted, and with push-to-talk off but while the talk key or
+        // button is held (plans/Autofill-Tools.md §3.9). A press sends no mute frame: the others see the microphone on
+        // and hear silence between, as an encrypted call's off track sends.
+        applyMic() {
+            const stream = state.localStream;
+            const on = !state.muted && (!call.pushToTalk() || state.talking);
+            if (stream) stream.getAudioTracks().forEach((track) => (track.enabled = on));
+            call.watchSpeech();
+            call.hostStatus();
+        },
+        // push-to-talk: the call setting beside joinMuted, this browser's; never a guest's, whose call has no such button
+        TALK_TAIL_MS: 300,
+        talkTail: null,
+        pushToTalk() {
+            return !!state.settings.pushToTalk && !call.guest;
+        },
+        // the talk key or button down: the microphone on at once (a release's tail still running goes on)
+        talkDown() {
+            if (!call.pushToTalk() || !state.current) return;
+            if (call.talkTail) {
+                clearTimeout(call.talkTail);
+                call.talkTail = null;
+            }
+            state.talkHint = false;
+            // a mute from elsewhere (picture-in-picture, the app) is let go: holding to talk is the wish to talk
+            if (state.muted) {
+                state.muted = false;
+                call.sendMute();
+            }
+            if (state.talking) return call.applyMic();
+            state.talking = true;
+            call.applyMic();
+        },
+        // and up: off after a short tail, so the end of a word is not cut
+        talkUp() {
+            if (!state.talking || call.talkTail) return;
+            call.talkTail = setTimeout(() => {
+                call.talkTail = null;
+                state.talking = false;
+                call.applyMic();
+            }, call.TALK_TAIL_MS);
+        },
+        // push-to-talk turned on or off in a call: off, the microphone stays off (muted) until the user unmutes; on,
+        // the call is unmuted and the microphone off until held
+        pushToTalkChanged() {
+            if (call.talkTail) clearTimeout(call.talkTail);
+            call.talkTail = null;
+            state.talking = false;
+            state.talkHint = false;
+            state.muted = !call.pushToTalk();
+            call.applyMic();
+            call.sendMute();
+        },
+        // Space talks while held, with push-to-talk, while the call's UI has the keys: the focus on the page itself or in
+        // a call's view (under [data-call-keys]), never in a field. Other keys and Space with a modifier are the page's.
+        talkKey(event) {
+            if (event.key !== " " || event.ctrlKey || event.metaKey || event.altKey || !call.pushToTalk() || !state.current) return;
+            const doc = root.document;
+            const target = event.target;
+            const owned = target === doc.body || target === doc.documentElement || !!(target && target.closest && target.closest("[data-call-keys]"));
+            if (!owned || (target.closest && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))) return;
+            event.preventDefault();
+            if (event.type === "keydown") call.talkDown();
+            else call.talkUp();
+        },
+        // with push-to-talk, a hint when the user speaks while the key is up: the microphone heard on a copy of its
+        // track, which stays on while the sent one is off
+        speech: null,
+        hintTimer: null,
+        watchSpeech() {
+            const stream = state.localStream;
+            const want = call.pushToTalk() && !!state.current && !state.muted && !!stream && stream.getAudioTracks().length > 0;
+            if (!want) {
+                call.stopSpeechWatch();
+                return;
+            }
+            const Ctx = root.AudioContext || root.webkitAudioContext;
+            const track = stream.getAudioTracks()[0];
+            if (call.speech || !Ctx || !root.MediaStream || typeof track.clone !== "function") return;
+            try {
+                const copy = track.clone();
+                copy.enabled = true;
+                const ctx = new Ctx();
+                const analyser = ctx.createAnalyser();
+                ctx.createMediaStreamSource(new root.MediaStream([copy])).connect(analyser);
+                const data = new Uint8Array(analyser.fftSize);
+                let loud = 0;
+                const timer = setInterval(() => {
+                    analyser.getByteTimeDomainData(data);
+                    let peak = 0;
+                    for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+                    loud = !state.talking && peak > 24 ? loud + 1 : 0;
+                    if (loud >= 4) {
+                        loud = 0;
+                        call.speakingWhileOff();
+                    }
+                }, 150);
+                call.speech = { copy, ctx, timer };
+            } catch (e) {
+                /* no audio graph here: no hint */
+            }
+        },
+        stopSpeechWatch() {
+            const speech = call.speech;
+            if (!speech) return;
+            call.speech = null;
+            clearInterval(speech.timer);
+            try { speech.copy.stop(); } catch (e) { /* stopped */ }
+            try { speech.ctx.close(); } catch (e) { /* closed */ }
+        },
+        speakingWhileOff() {
+            state.talkHint = true;
+            if (call.hintTimer) clearTimeout(call.hintTimer);
+            call.hintTimer = setTimeout(() => (state.talkHint = false), 4000);
+        },
+        // The desktop app's call controls (src/tools/call.rs: its mini window, its global key) hear the microphone and
+        // who speaks, once for each change, and ask for what the call's own buttons do.
+        toldStatus: null,
+        hostStatus() {
+            const host = root.moquiDesktop;
+            if (!host || typeof host.callStatus !== "function" || !state.current) return;
+            const speaker = state.speaker && state.speaker !== state.legId ? call.nameOf(state.speaker) || "" : "";
+            const status = { muted: !!state.muted, pushToTalk: call.pushToTalk(), talking: !!state.talking, speaker, since: state.startedAt || null };
+            const told = state.current + JSON.stringify(status);
+            if (told === call.toldStatus) return;
+            call.toldStatus = told;
+            try {
+                Promise.resolve(host.callStatus(state.current, status)).catch(() => null);
+            } catch (e) {
+                /* an app that does not know it */
+            }
+        },
+        hostAction(action) {
+            if (!state.current) return;
+            if (action === "mute" || action === "unmute") {
+                if (state.muted !== (action === "mute")) call.toggleMute();
+            } else if (action === "toggle") call.toggleMute();
+            else if (action === "leave") call.leave();
+            else if (action === "talk-down") call.talkDown();
+            else if (action === "talk-up") call.talkUp();
         },
         toggleCamera() {
             const stream = state.localStream;
@@ -2295,7 +2444,11 @@
             call.unwatch();
             if (state.localStream) state.localStream.getTracks().forEach((track) => track.stop());
             if (call.screenStream) call.screenStream.getTracks().forEach((track) => track.stop());
-            Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, cameraOff: false,
+            call.stopSpeechWatch();
+            if (call.talkTail) clearTimeout(call.talkTail);
+            call.talkTail = null;
+            call.toldStatus = null;
+            Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [] };
             call.trackSources = {};
@@ -2910,11 +3063,19 @@
         },
 
         saveSettings(changes) {
+            const pushToTalk = call.pushToTalk();
             Object.assign(state.settings, changes || {});
             writeSettings(state.settings);
+            if (state.current && call.pushToTalk() !== pushToTalk) call.pushToTalkChanged();
         }
     };
     moqui.call = call;
+    // push-to-talk's Space, before the page's own keys see it; a window left with the key down lets it go
+    if (root.addEventListener) {
+        root.addEventListener("keydown", (event) => call.talkKey(event), true);
+        root.addEventListener("keyup", (event) => call.talkKey(event), true);
+        root.addEventListener("blur", () => call.talkUp());
+    }
 
     // ---- components (registered by WebrootVue.qvt.js) ----
     const components = (moqui.qvtComponents = moqui.qvtComponents || {});
@@ -3706,7 +3867,7 @@
             // the floating window: the call off its screen and its panel (where the browser has no picture-in-picture
             // window, this is the small call window)
             '<q-page-sticky v-if="call.current && !onCallScreen && !panelShown && call.pip !== \'window\' && !floating" position="bottom-right" :offset="[16, 16]" style="z-index:2000">' +
-            '<q-card class="m-live-call" style="width:320px">' +
+            '<q-card class="m-live-call" data-call-keys style="width:320px">' +
             '<div class="m-live-call-media cursor-pointer" style="height:180px;background:#000" @click="back">' +
             '<m-call-video v-if="speaker" :stream="speaker.stream" muted style="width:100%;height:100%;object-fit:cover"></m-call-video>' +
             '<div v-else class="fit flex flex-center text-white text-subtitle1">{{current ? (current.participants || []).filter(p => p.inCall).map(p => p.displayName).join(\', \') : \'\'}}</div>' +
@@ -3714,7 +3875,8 @@
             '<div v-if="call.stage.kind===\'follow\'" class="q-px-sm"><m-call-presentation :view="current"></m-call-presentation></div>' +
             '<q-btn v-else-if="moquiCall().followPath($root.currentLinkUrl)" flat dense icon="sym_o_present_to_all" :label="t(\'Present this screen\')" @click="moquiCall().requestPresentation(\'follow\')"/>' +
             '<q-card-actions class="q-py-xs"><span class="text-caption q-ml-sm">{{elapsed}}</span><q-space></q-space>' +
-            '<q-btn flat round dense :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="t(\'Mute\')" @click="$event.stopPropagation(); moquiCall().toggleMute()"></q-btn>' +
+            '<q-btn v-if="!call.settings.pushToTalk" flat round dense :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="t(\'Mute\')" @click="$event.stopPropagation(); moquiCall().toggleMute()"></q-btn>' +
+            '<q-btn v-else flat round dense :color="call.talking ? \'positive\' : \'grey-8\'" :icon="call.talking ? \'sym_o_mic\' : \'sym_o_mic_off\'" class="m-call-talk" :aria-label="t(\'Hold to talk\')" :aria-pressed="call.talking ? \'true\' : \'false\'" @pointerdown.stop="moquiCall().talkDown()" @pointerup="moquiCall().talkUp()" @pointercancel="moquiCall().talkUp()" @pointerleave="moquiCall().talkUp()" @contextmenu.prevent @click.stop><q-tooltip>{{call.talkHint ? t(\'You are speaking: hold Space or this button to talk\') : t(\'Hold to talk (Space)\')}}</q-tooltip><q-badge v-if="call.talkHint" floating color="warning" rounded class="m-call-talk-hint"></q-badge></q-btn>' +
             '<q-btn flat round dense :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"></q-btn>' +
             '<q-btn v-if="canPip" flat round dense icon="sym_o_picture_in_picture_alt" :aria-label="t(\'Picture in picture\')" @click="moquiCall().openPip()"></q-btn>' +
             '<q-btn flat round dense color="negative" icon="sym_o_call_end" :aria-label="t(\'Leave\')" @click="leave"></q-btn>' +
@@ -3982,7 +4144,7 @@
             }
         },
         template:
-            '<div class="m-call column" :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
+            '<div class="m-call column" data-call-keys :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
             '<div v-if="!(inThis && compactLayout)" class="row items-center"><q-btn v-if="panel" flat round dense icon="sym_o_close" class="q-mr-xs" :aria-label="t(\'Close the panel\')" @click="moquiCall().closePanel()"></q-btn><div class="text-h6 q-mr-md">{{known ? (known.participants || []).filter(p => p.userId !== moquiCallMe()).map(p => p.displayName).join(\', \') || t(\'Call\') : t(\'Call\')}}</div>' +
             '<q-chip dense square :color="known && known.status === \'ended\' ? \'grey-6\' : \'positive\'" text-color="white">{{stateText}}</q-chip>' +
             '<q-chip v-if="recording" dense square :color="recording.state === \'recording\' ? \'negative\' : \'warning\'" text-color="white" icon="sym_o_fiber_manual_record" class="m-call-recording">{{recordingText}}</q-chip>' +
@@ -4060,7 +4222,8 @@
             captionsBox("inThis && !compactLayout", "captionLines") +
             // the bottom bar
             '<div v-if="inThis && !compactLayout" class="row justify-center q-gutter-sm q-mt-sm">' +
-            '<q-btn round unelevated :color="call.muted ? \'negative\' : \'grey-8\'" :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="t(\'Mute\')" @click="moquiCall().toggleMute()"><q-tooltip>{{call.muted ? t(\'Unmute\') : t(\'Mute\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="!call.settings.pushToTalk" round unelevated :color="call.muted ? \'negative\' : \'grey-8\'" :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="t(\'Mute\')" @click="moquiCall().toggleMute()"><q-tooltip>{{call.muted ? t(\'Unmute\') : t(\'Mute\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-else round unelevated :color="call.talking ? \'positive\' : \'grey-8\'" :icon="call.talking ? \'sym_o_mic\' : \'sym_o_mic_off\'" class="m-call-talk" :aria-label="t(\'Hold to talk\')" :aria-pressed="call.talking ? \'true\' : \'false\'" @pointerdown.stop="moquiCall().talkDown()" @pointerup="moquiCall().talkUp()" @pointercancel="moquiCall().talkUp()" @pointerleave="moquiCall().talkUp()" @contextmenu.prevent @click.stop><q-tooltip>{{call.talkHint ? t(\'You are speaking: hold Space or this button to talk\') : t(\'Hold to talk (Space)\')}}</q-tooltip><q-badge v-if="call.talkHint" floating color="warning" rounded class="m-call-talk-hint"></q-badge></q-btn>' +
             '<q-btn round unelevated :color="hasVideo ? \'grey-8\' : \'negative\'" :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" class="m-call-video-toggle" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"><q-tooltip>{{hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')}}</q-tooltip></q-btn>' +
             '<q-btn round unelevated :color="call.hand ? \'warning\' : \'grey-8\'" icon="sym_o_back_hand" :aria-label="t(\'Raise your hand\')" @click="moquiCall().toggleHand()"><q-tooltip>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="call.captions.allowed || call.captions.on" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
@@ -4155,7 +4318,7 @@
             }
         },
         template:
-            '<div class="m-call-compact column no-wrap" :style="float ? \'min-height:100%\' : panel ? \'min-height:calc(100vh - 140px)\' : \'min-height:calc(100vh - 16px)\'">' +
+            '<div class="m-call-compact column no-wrap" data-call-keys :style="float ? \'min-height:100%\' : panel ? \'min-height:calc(100vh - 140px)\' : \'min-height:calc(100vh - 16px)\'">' +
             '<div v-show="!call.hostPip" class="row items-center no-wrap q-mb-xs">' +
             '<q-btn flat round dense :icon="panel ? \'sym_o_open_in_full\' : \'sym_o_keyboard_arrow_down\'" class="m-call-minimize" :aria-label="panel ? t(\'Open the call full size\') : t(\'Minimize the call\')" @click="panel ? moquiCall().open(view.callSessionId) : moquiCall().minimize()">' +
             '<q-tooltip>{{panel ? t(\'Open the call full size\') : t(\'Minimize the call\')}}</q-tooltip></q-btn>' +
@@ -4190,7 +4353,8 @@
             captionsBox("true", "captionLines") +
             // the controls
             '<div v-show="!call.hostPip" class="row justify-center items-center no-wrap q-gutter-sm q-py-sm m-call-controls">' +
-            '<q-btn round unelevated :color="call.muted ? \'negative\' : \'grey-8\'" :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="call.muted ? t(\'Unmute\') : t(\'Mute\')" @click="moquiCall().toggleMute()"><q-tooltip>{{call.muted ? t(\'Unmute\') : t(\'Mute\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="!call.settings.pushToTalk" round unelevated :color="call.muted ? \'negative\' : \'grey-8\'" :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="call.muted ? t(\'Unmute\') : t(\'Mute\')" @click="moquiCall().toggleMute()"><q-tooltip>{{call.muted ? t(\'Unmute\') : t(\'Mute\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-else round unelevated :color="call.talking ? \'positive\' : \'grey-8\'" :icon="call.talking ? \'sym_o_mic\' : \'sym_o_mic_off\'" class="m-call-talk" :aria-label="t(\'Hold to talk\')" :aria-pressed="call.talking ? \'true\' : \'false\'" @pointerdown.stop="moquiCall().talkDown()" @pointerup="moquiCall().talkUp()" @pointercancel="moquiCall().talkUp()" @pointerleave="moquiCall().talkUp()" @contextmenu.prevent @click.stop><q-tooltip>{{call.talkHint ? t(\'You are speaking: hold Space or this button to talk\') : t(\'Hold to talk (Space)\')}}</q-tooltip><q-badge v-if="call.talkHint" floating color="warning" rounded class="m-call-talk-hint"></q-badge></q-btn>' +
             '<q-btn v-if="hostRoutes.length" round unelevated :color="call.hostAudio.route === \'speaker\' ? \'primary\' : \'grey-8\'" :icon="routeIcon" class="m-call-route" :aria-label="t(\'Audio\')"><q-tooltip>{{t(\'Audio\')}}</q-tooltip><q-menu><q-list dense style="min-width:200px">' +
             '<q-item v-for="r in hostRoutes" :key="r" clickable v-close-popup :active="call.hostAudio.route === r" :data-route="r" @click="moquiCall().chooseHostRoute(r)"><q-item-section>{{routeLabel(r)}}</q-item-section></q-item></q-list></q-menu></q-btn>' +
             '<q-btn v-if="canOutput" round unelevated color="grey-8" icon="sym_o_volume_up" :aria-label="t(\'Speaker\')"><q-tooltip>{{t(\'Speaker\')}}</q-tooltip><q-menu><q-list dense style="min-width:220px">' +

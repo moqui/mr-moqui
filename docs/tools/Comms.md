@@ -529,11 +529,16 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   their name, then wait in the lobby until someone in the call lets them in (or come straight in, as the link says).
   The link's address is shown once, when it is made; Open starts its meeting with you as host, and Revoke takes its
   guests out. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
-  with Join. Settings, Calls has the microphone, camera and speaker, the ringtone, and whether calls start muted
-  or with the camera off, for this browser, and Always relay my calls, for all your devices: a call with one other
+  with Join. Settings, Calls has the microphone, camera and speaker, the ringtone, whether calls start muted
+  or with the camera off, and Push to talk, for this browser, and Always relay my calls, for all your devices: a call with one other
   person here goes straight between your devices when it can, and relayed it goes through the server, so they never
   see your network address ([WebRTC, The direct path](../interfaces/WebRTC.md#the-direct-path)). The call's header shows
   the connection's quality, "Reconnecting…" while it comes back, and "Your network is weak" when your side is the cause.
+  With **Push to talk** the call's microphone button becomes Hold to talk: your microphone is on only while you hold
+  it, or Space while the call has the keys (not in a text field), and a moment after you let go; a mark on the button
+  says when you speak while it is up. The others see your microphone on and hear silence in between. Turned off in a
+  call, your microphone stays off until you unmute. The desktop app also has a call key for any application
+  ([Desktop-Client, Call controls](../ui/Desktop-Client.md#call-controls)).
   Calls need a media server (`media-server@enabled`); the Calls screen says when there is none. In the terminal a call is not live: its screen shows who is in it (and who is on hold), with Answer, Decline and Leave.
 - <a id="encrypted-calls"></a>**End-to-end encrypted calls.** New call and a call link have End-to-end encrypted, and a
   room's owner or moderator can make all of the room's calls so (Room settings, Calls in this room are end-to-end
