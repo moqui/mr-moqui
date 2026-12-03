@@ -124,6 +124,8 @@ fn main() {
         "browser_fill_profile",
         "browser_fill_save",
         "browser_fill_generate",
+        "browser_fill_contacts",
+        "browser_fill_contact",
         "browser_keep",
         "browser_quick_create",
     ]);

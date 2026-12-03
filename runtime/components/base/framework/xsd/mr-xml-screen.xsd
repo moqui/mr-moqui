@@ -608,6 +608,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="chat-target"/>
             <xs:element ref="chat-calendar"/>
             <xs:element ref="shell-indicator"/>
+            <xs:element ref="fill-source"/>
         </xs:choice>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="provider-attributes">
@@ -671,6 +672,12 @@ along with this software (see the LICENSE.md file). If not, see
         {key, label, icon, tone, url, title, refreshInSeconds (from now)}, an empty list when there is nothing to show, and
         refreshOn [{topicPrefix, events}], the pushes on which the shell asks again. A component's conf may answer it too,
         for every signed-in user (mr-moqui-conf.xsd screen-facade shell-providers: the framework's live location).</xs:documentation></xs:annotation></xs:element>
+    <xs:element name="fill-source" type="provider-type"><xs:annotation><xs:documentation>A person's details for a form of a web
+        page (org.moqui.comms.ProviderInterfaces.fill#Source, called by org.moqui.ui.ShellServices.get#FillRecords for the
+        desktop app's "Fill from a contact", plans/Autofill-Tools.md §3.8): given text, the people and organizations it finds
+        that the user may see; given partyId, that one record, or none when the user may not see it. Each record
+        {partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country,
+        countryCode}. With no provider only the user's own account (name and email) is offered.</xs:documentation></xs:annotation></xs:element>
 
     <!-- ================ Declared actions and panels ================ -->
     <xs:attributeGroup name="ext-item-attributes">

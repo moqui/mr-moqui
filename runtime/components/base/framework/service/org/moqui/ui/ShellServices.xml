@@ -91,6 +91,80 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
     </service>
+    <service verb="get" noun="FillRecords" transaction="ignore">
+        <description>A person's details for a form of a web page (the desktop app's "Fill from a contact", the REST
+            moqui/fill/sources; plans/Autofill-Tools.md §3.8): the user's own first (isSelf true: the account's name and email,
+            with what the fill-source providers answer for the account's party, its address and phone; labelled by the
+            name), then what they find
+            for text, each record once, at most limit in all. Given partyId, that one record alone (none when no provider
+            answers it to the user); given ownOnly, the user's own alone. The providers are called through call#Providers, each as
+            the app that declares it, so a record comes only from an app the user may open and only as the user may see it; a
+            provider that fails is left out and named in failedParts. Each record has the fields of
+            org.moqui.comms.ProviderInterfaces.fill#Source as text of at most 500 characters, with its sourceId and isSelf.</description>
+        <in-parameters>
+            <parameter name="text"/>
+            <parameter name="partyId"/>
+            <parameter name="ownOnly" type="Boolean" default="false"/>
+            <parameter name="limit" type="Integer" default="10"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="recordList" type="List"/>
+            <parameter name="failedParts" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            recordList = []
+            failedParts = []
+            const account = ec.user.userAccount
+            if (!ec.user.userId || account == null) return
+            const FIELDS = ['partyId', 'label', 'fullName', 'organization', 'email', 'phone', 'address1', 'address2', 'city', 'region',
+                'postalCode', 'country', 'countryCode']
+            const max = Math.max(1, Math.min(50, Number(limit || 10)))
+            const words = text ? String(text).trim() : ''
+            const ownPartyId = account.partyId || null
+            const tidy = (record, sourceId) => {
+                const out = {sourceId: sourceId || null, isSelf: false}
+                for (const field of FIELDS) {
+                    const value = record[field]
+                    out[field] = value == null || String(value).trim() === '' ? null : String(value).trim().substring(0, 500)
+                }
+                return out
+            }
+            // the providers' records, each with its source; one that fails is named and left out
+            const ask = (parameters) => {
+                const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: 'fill-source',
+                    parameters: parameters}).call() || {}
+                ec.message.clearErrors()
+                for (const part of Array.from(out.failedParts || [])) failedParts.push(part.sourceId || part.name || 'provider')
+                const records = []
+                for (const result of Array.from(out.results || []))
+                    for (const record of Array.from(result.recordList || []).slice(0, max))
+                        if (record && typeof record === 'object' && record.partyId) records.push(tidy(record, result.sourceId))
+                return records
+            }
+            const own = () => {
+                const mine = tidy({partyId: ownPartyId, fullName: account.userFullName || null, email: account.emailAddress || null}, null)
+                if (ownPartyId) {
+                    const found = ask({partyId: ownPartyId}).find((record) => record.partyId === ownPartyId)
+                    if (found) for (const field of FIELDS) if (found[field] != null && field !== 'label') mine[field] = found[field]
+                    if (found) mine.sourceId = found.sourceId
+                }
+                mine.label = mine.fullName || account.username
+                mine.isSelf = true
+                return mine
+            }
+            if (ownOnly || (partyId && partyId === ownPartyId)) { recordList = [own()]; return }
+            if (partyId) { recordList = ask({partyId: String(partyId)}).filter((record) => record.partyId === String(partyId)).slice(0, 1); return }
+            recordList = [own()]
+            if (!words) return
+            const seen = new Set(ownPartyId ? [ownPartyId] : [])
+            for (const record of ask({text: words, limit: max})) {
+                if (seen.has(record.partyId)) continue
+                seen.add(record.partyId)
+                recordList.push(record)
+                if (recordList.length >= max) break
+            }
+        ]]></script></actions>
+    </service>
     <service verb="call" noun="Providers" type="rust" location="moqui_core::service::shell::call_providers" transaction="ignore">
         <description>Call each provider of hook declared by the app roots the current user may open, or only the one named
             sourceId, with parameters, as the app that declares it (its screen is the artifact the call runs under, so its

@@ -187,6 +187,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_fill_profile,
             crate::browser::chrome::browser_fill_save,
             crate::browser::chrome::browser_fill_generate,
+            crate::browser::chrome::browser_fill_contacts,
+            crate::browser::chrome::browser_fill_contact,
             crate::browser::chrome::browser_keep,
             crate::browser::chrome::browser_quick_create
         ])

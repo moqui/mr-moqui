@@ -6,7 +6,9 @@
 // sign-in for the first from the node's page (the page's own vault client), unlocks it in the quick viewer, and checks:
 // the sign-in fills the form; the frame of the other site gets nothing; the lookalike site gets no match until the
 // user adds it to the item; a page that moves between the pick and the fill is not filled; the code fills a
-// one-time-code field; a details form fills from an identity, a card is refused over http; a generated password is
+// one-time-code field; a details form fills from an identity, a card is refused over http; the same form fills from the
+// user's own details and from a contact of the apps (§3.8, "Fill from a contact": the demo's Mary Doe, john.doe's personal
+// contact), and another user's personal contact is refused; a generated password is
 // saved as a new sign-in and updates the old one; then the page kept in today's note (its article as markdown, never its HTML), and handed to
 // quick create as a task. An acceptance walk, run alone:
 //
@@ -237,6 +239,36 @@ async function main() {
     t = await tab(A + "/card.html");
     check((await t.ev(`document.getElementById("ccnumber").value`)) === "", "the card field holds nothing");
     t.close();
+
+    // §3.8, "Fill from a contact": the user's own details first, then a contact the search finds, read again by its id
+    // at the fill; another user's personal contact (Joe Developer's Sam Secret) is refused
+    check((await c.invoke("browser_open", { address: A + "/profile.html?contact=1", private: false })).ok, "a tab with a details form again");
+    await sleep(1500);
+    scan = (await c.invoke("browser_fill_scan")).ok || {};
+    const listed = (await c.invoke("browser_fill_contacts", { text: "" })).ok || {};
+    const me = (listed.contacts || [])[0] || {};
+    check(me.self && me.label, "the contacts start with the user's own details", listed);
+    const own = await c.invoke("browser_fill_contact", { scan: scan.scan, partyId: null });
+    check(own.ok && own.ok.filled >= 2, "the user's own details filled", own);
+    t = await tab(A + "/profile.html?contact=1");
+    const ownForm = await t.ev(`({ name: document.getElementById("name").value, email: document.getElementById("email").value })`);
+    check(ownForm.name === me.label && ownForm.email && me.detail.startsWith(ownForm.email), "the form holds the user's name and email", { ownForm, me });
+    t.close();
+    const found = (await c.invoke("browser_fill_contacts", { text: "Mary Doe" })).ok || {};
+    const mary = (found.contacts || []).find((contact) => contact.partyId === "BOSS_DEMO_PC_MARY");
+    check(mary && !JSON.stringify(found).includes("Elm Street"), "the search finds Mary Doe, a label and a line, not her address", found);
+    check((await c.invoke("browser_open", { address: A + "/profile.html?contact=2", private: false })).ok, "a details form for the contact");
+    await sleep(1500);
+    scan = (await c.invoke("browser_fill_scan")).ok || {};
+    const theirs = await c.invoke("browser_fill_contact", { scan: scan.scan, partyId: "BOSS_DEMO_PC_MARY" });
+    check(theirs.ok && theirs.ok.filled >= 6, "the contact filled", theirs);
+    t = await tab(A + "/profile.html?contact=2");
+    const hers = await t.ev(`Object.fromEntries(["name", "email", "tel", "line1", "city", "zip", "country"].map((id) => [id, document.getElementById(id).value]))`);
+    check(hers.name === "Mary Doe" && hers.email === "mary.doe@example.com" && hers.line1 === "12 Elm Street" && hers.city === "Springfield"
+        && hers.zip === "62701" && hers.country === "US", "the form holds the contact's details, her country chosen by its code", hers);
+    t.close();
+    const secret = await c.invoke("browser_fill_contact", { scan: scan.scan, partyId: "BOSS_DEMO_PC_SAM" });
+    check(secret.err && secret.err.includes("not one you may see"), "another user's personal contact is refused", secret);
 
     // §3.6: a generated password into a sign-up's new password fields, saved as a new sign-in, then the old item's
     // password updated from the form

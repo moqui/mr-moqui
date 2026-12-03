@@ -479,7 +479,11 @@ In a vault you share, a fill or a copy is in the vault's events; in one only you
 
 On a form of your details or a card the same 🔑 offers your identities and private contacts, or your cards: each field
 the form names (name, email, phone, the address's parts, the card's name, number, expiry and code) takes the item's
-value, a country or month in a list chosen. A card fills only an https page. On a form with a password, Save this
+value, a country or month in a list chosen. A card fills only an https page. "From a contact…" fills the same form
+from your own details or a contact the server's apps let you see (in IronStone, Commons' contacts), with the vault
+locked too: the app asks the server (`/rest/s1/moqui/fill/sources`, the `fill-source` hook), lists each by its name and a
+line of its email, phone and city, and reads the one you pick again before it fills; its country goes to a `country`
+field as its code and to a `country-name` field as its name. On a form with a password, Save this
 sign-in keeps it as a new sign-in in a vault you choose, or updates the password of the sign-in that matches the site;
 on a sign-up, Generate a password types a new 20-character one into its password fields first.
 

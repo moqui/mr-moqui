@@ -19,13 +19,16 @@
 //! items that match ([`moqui_client::vault::host`], `moqui_vault::fill`). At the fill it reads the frame again and
 //! fills only the document it checked (its frame id and loader id), with `Input.insertText` into the field focused
 //! from the isolated world. A vault others hold records the fill (`record#VaultItemUse`). An item with a code seed
-//! then offers its code for a `one-time-code` field.
+//! then offers its code for a `one-time-code` field. A details form fills from the vault's identities and contacts, or
+//! from a contact of the apps (§3.8, "Fill from a contact"): the record the server's fill sources answer the user
+//! (`moqui/fill/sources`), fetched by the host when the user picks it, filled by the same tokens.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use moqui_client::vault::host::VaultRest;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Webview};
 use tauri_runtime_cef::{allocate_devtools_message_id, DevToolsProtocol, WebviewCefExt};
@@ -38,6 +41,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const WORLD: &str = "moqui-fill";
 /// How long a scan stays good for its fill.
 const SCAN_FOR: Duration = Duration::from_secs(300);
+/// The apps' fill sources on the server (`org.moqui.ui.ShellServices.get#FillRecords`, §3.8).
+const FILL_SOURCES: &str = "moqui/fill/sources";
+/// The most contacts a search lists.
+const CONTACTS_MAX: u64 = 10;
+/// The longest search sent.
+const CONTACT_QUERY_MAX: usize = 100;
 
 /// Finds the fields in an isolated world of a frame and keeps them there (its globals are not the page's): the
 /// password (current, not new), the username (by its token, else the text field before the password in its form,
@@ -355,7 +364,10 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
     let status = vaults.host_status(&host.account);
     let site = origin_of(&scan.frame.url);
     if status["open"] != json!(true) {
-        return Ok(json!({ "found": true, "scan": id, "locked": true, "site": site }));
+        // a contact of the apps fills with the vault locked (§3.8)
+        return Ok(
+            json!({ "found": true, "scan": id, "locked": true, "site": site, "fields": { "tokens": scan.found.tokens } }),
+        );
     }
     let matches: Vec<Value> = vaults
         .host_matches(&host.account, &scan.top_url, &scan.frame.url)
@@ -602,9 +614,24 @@ pub(crate) fn fill_profile(app: &AppHandle, id: u64, vault_id: &str, item_id: &s
                 .map(|value| value.to_string())
         })
     };
+    let filled = fill_tokens(&devtools, &scan, &|token| token_value(&item.item_type, token, &read))?;
+    if filled == 0 {
+        return Err("Nothing on the form is one this item fills".to_string());
+    }
+    if let Ok(rest) = host.rest() {
+        if let Err(err) = vaults.host_record_use(rest, &item, "VeItemFill", None) {
+            tracing::warn!("The fill was not recorded in the vault's events: {err}");
+        }
+    }
+    Ok(json!({ "filled": filled }))
+}
+
+/// Fill each field the scan found by its token with what `value_of` gives that token: a `<select>`'s option chosen, a
+/// text field typed into. Answers how many were filled.
+fn fill_tokens(devtools: &Devtools, scan: &Scan, value_of: &dyn Fn(&str) -> Option<String>) -> Result<usize, String> {
     let mut filled = 0;
     for token in &scan.found.tokens {
-        let Some(value) = token_value(&item.item_type, token, &read) else {
+        let Some(value) = value_of(token) else {
             continue;
         };
         match devtools.evaluate(scan.context, &named_script(token, &value))? {
@@ -616,15 +643,90 @@ pub(crate) fn fill_profile(app: &AppHandle, id: u64, vault_id: &str, item_id: &s
             _ => {}
         }
     }
+    Ok(filled)
+}
+
+/// The records the apps' fill sources answer the user for `body` (`text`, `partyId` or `ownOnly`), the user's own
+/// first (§3.8).
+pub(crate) fn fill_sources(rest: &dyn VaultRest, body: &Value) -> Result<Vec<Value>, String> {
+    let answer = rest
+        .send_rest("POST", FILL_SOURCES, Some(body))
+        .map_err(|err| err.to_string())?;
+    Ok(answer["recordList"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|record| record["partyId"].is_string() || record["isSelf"] == json!(true))
+        .cloned()
+        .collect())
+}
+
+/// What the picker lists of a record: its id, whether it is the user's own, its label and a line of its details.
+pub(crate) fn contact_row(record: &Value) -> Value {
+    let text = |name: &str| record[name].as_str().unwrap_or("").trim().to_string();
+    let label = [text("label"), text("fullName")]
+        .into_iter()
+        .find(|value| !value.is_empty())
+        .unwrap_or_default();
+    let detail: Vec<String> = ["email", "phone", "city"]
+        .iter()
+        .map(|name| text(name))
+        .filter(|value| !value.is_empty())
+        .collect();
+    json!({ "partyId": record["partyId"], "self": record["isSelf"] == json!(true), "label": label,
+            "detail": detail.join(" · ") })
+}
+
+/// The contacts of the apps for the picker (§3.8): the user's own first, then those `text` finds.
+pub(crate) fn contacts(app: &AppHandle, text: &str) -> Result<Value, String> {
+    let host = host(app)?;
+    let text: String = text.trim().chars().take(CONTACT_QUERY_MAX).collect();
+    let records = fill_sources(host.rest()?, &json!({ "text": text, "limit": CONTACTS_MAX }))?;
+    Ok(json!({ "contacts": records.iter().map(contact_row).collect::<Vec<_>>() }))
+}
+
+/// The value a record of the apps' fill sources gives a field a form names by `token`: a contact's by the vault's
+/// token table ([`token_value`]), with `country` its ISO code where the record has one and `country-name` its name.
+pub(crate) fn record_token_value(record: &Value, token: &str) -> Option<String> {
+    let text = |name: &str| record[name].as_str().map(str::to_string);
+    let read = |name: &str| match (token, name) {
+        ("country", "country") => text("countryCode").or_else(|| text("country")),
+        _ => text(name),
+    };
+    token_value("contact", token, &read)
+}
+
+/// Fill a record of the apps' fill sources into the form the scan read (§3.8), as [`fill_profile`] fills a vault
+/// item: checked again first, then each field by its token.
+pub(crate) fn fill_record(app: &AppHandle, id: u64, record: &Value) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    let devtools = tab_devtools(app, scan.tab)?;
+    checked_again(&devtools, &scan)?;
+    let filled = fill_tokens(&devtools, &scan, &|token| record_token_value(record, token))?;
     if filled == 0 {
-        return Err("Nothing on the form is one this item fills".to_string());
-    }
-    if let Ok(rest) = host.rest() {
-        if let Err(err) = vaults.host_record_use(rest, &item, "VeItemFill", None) {
-            tracing::warn!("The fill was not recorded in the vault's events: {err}");
-        }
+        return Err("Nothing on the form is one this contact fills".to_string());
     }
     Ok(json!({ "filled": filled }))
+}
+
+/// Fill the contact the user picked (`party_id`, or none for their own details): the record read again from the
+/// server, which answers only one the user may see, then filled.
+pub(crate) fn fill_contact(app: &AppHandle, id: u64, party_id: Option<&str>) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    if !scan.found.profile() {
+        return Err("This form takes no one's details".to_string());
+    }
+    let body = match party_id.map(str::trim).filter(|party| !party.is_empty()) {
+        Some(party) => json!({ "partyId": party }),
+        None => json!({ "ownOnly": true }),
+    };
+    let host = host(app)?;
+    let record = fill_sources(host.rest()?, &body)?
+        .into_iter()
+        .next()
+        .ok_or("That contact is not one you may see")?;
+    fill_record(app, id, &record)
 }
 
 /// Reads the form's sign-in from the scan's world: its username, and its password (a new one when the form has one).

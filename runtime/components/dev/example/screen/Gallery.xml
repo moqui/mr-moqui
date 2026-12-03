@@ -84,6 +84,8 @@ along with this software (see the LICENSE.md file). If not, see
         <home-source name="gallery.home" service="example.ExampleServices.get#GalleryHomeSource" sequence="90"/>
         <home-source name="gallery.homeFailing" service="example.ExampleServices.get#GalleryHomeSourceFailing" sequence="91"/>
         <contact-card name="gallery.contactCard" service="example.ExampleServices.get#GalleryContactCard" sequence="90"/>
+        <!-- a person's details for a web page's form (the desktop's "Fill from a contact", plans/Autofill-Tools.md §3.8) -->
+        <fill-source name="gallery.fillSource" service="example.ExampleServices.get#GalleryFillSource" sequence="90"/>
     </shell-providers>
 
     <widgets><subscreens-panel id="gallery-panel" type="popup"/></widgets>

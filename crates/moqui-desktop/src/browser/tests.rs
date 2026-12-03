@@ -476,3 +476,100 @@ fn a_form_s_tokens_take_an_item_s_fields_of_its_type() {
     assert!(script.contains(r#"named["country"]"#), "{script}");
     assert!(script.contains(r#"String("GB\"); alert(1); (\"")"#), "{script}");
 }
+
+/// A fake of the server's REST that answers one body and keeps what it was asked.
+struct FakeRest {
+    answer: serde_json::Value,
+    asked: std::sync::Mutex<Vec<(String, String, Option<serde_json::Value>)>>,
+}
+
+impl moqui_client::vault::host::VaultRest for FakeRest {
+    fn send(
+        &self,
+        _method: &str,
+        path: &str,
+        _body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, moqui_client::vault::server::ServerError> {
+        Err(moqui_client::vault::server::ServerError::Refused(format!(
+            "no vault request {path} here"
+        )))
+    }
+
+    fn send_rest(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, moqui_client::vault::server::ServerError> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((method.to_string(), path.to_string(), body.cloned()));
+        Ok(self.answer.clone())
+    }
+}
+
+/// §3.8, "Fill from a contact": the apps' records are asked of the server's fill sources by a POST (the search's words
+/// out of the request line); a record fills by the vault's token table, its country by its code for `country` and by
+/// its name for `country-name`, and no card field; the picker sees a label and a line of each, never its address.
+#[test]
+fn a_contact_of_the_apps_fills_by_the_same_tokens() {
+    let mary = json!({ "partyId": "PC_MARY", "label": "Mary Doe · Elm Co", "fullName": "Mary Ann Doe", "organization": "Elm Co",
+        "email": "mary@example.com", "phone": "+1 555 010-0161", "address1": "12 Elm Street", "address2": "#4",
+        "city": "Springfield", "region": "IL", "postalCode": "62701", "country": "United States", "countryCode": "US",
+        "sourceId": "commons.contacts", "isSelf": false });
+    for (token, want) in [
+        ("name", Some("Mary Ann Doe")),
+        ("given-name", Some("Mary")),
+        ("family-name", Some("Ann Doe")),
+        ("organization", Some("Elm Co")),
+        ("email", Some("mary@example.com")),
+        ("tel", Some("+1 555 010-0161")),
+        ("street-address", Some("12 Elm Street\n#4")),
+        ("address-level2", Some("Springfield")),
+        ("address-level1", Some("IL")),
+        ("postal-code", Some("62701")),
+        ("country", Some("US")),
+        ("country-name", Some("United States")),
+        ("cc-number", None),
+        ("cc-name", None),
+    ] {
+        assert_eq!(fill::record_token_value(&mary, token).as_deref(), want, "{token}");
+    }
+    // a record with a country's name alone gives it to both
+    let named = json!({ "partyId": "P", "country": "Canada", "fullName": "  " });
+    assert_eq!(fill::record_token_value(&named, "country").as_deref(), Some("Canada"));
+    assert_eq!(fill::record_token_value(&named, "name"), None);
+
+    let rest = FakeRest {
+        answer: json!({ "recordList": [
+            { "partyId": null, "isSelf": true, "label": "Ada Self", "fullName": "Ada Self", "email": "ada@example.com" },
+            mary,
+            { "label": "no id, not the user's own" },
+            "not a record"
+        ] }),
+        asked: std::sync::Mutex::new(Vec::new()),
+    };
+    let records = fill::fill_sources(&rest, &json!({ "text": "mary", "limit": 10 })).unwrap();
+    assert_eq!(records.len(), 2);
+    let asked = rest.asked.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        vec![(
+            "POST".to_string(),
+            "moqui/fill/sources".to_string(),
+            Some(json!({ "text": "mary", "limit": 10 }))
+        )]
+    );
+    let rows: Vec<serde_json::Value> = records.iter().map(fill::contact_row).collect();
+    assert_eq!(
+        rows[0],
+        json!({ "partyId": null, "self": true, "label": "Ada Self", "detail": "ada@example.com" })
+    );
+    assert_eq!(
+        rows[1],
+        json!({ "partyId": "PC_MARY", "self": false, "label": "Mary Doe · Elm Co",
+                "detail": "mary@example.com · +1 555 010-0161 · Springfield" })
+    );
+    assert!(!rows[1].to_string().contains("Elm Street"));
+}
