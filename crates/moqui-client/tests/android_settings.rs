@@ -805,6 +805,10 @@ fn every_class_and_method_the_mobile_apps_code_asks_for_by_name_has_a_keep_rule(
         ("org.moqui.mobile.FcmPush", method("stop")),
         ("org.moqui.mobile.KeyVault", Wanted::Every),
         ("org.moqui.mobile.Native", Wanted::Native("init".to_string())),
+        // MG7: the contacts sync's (src/android.rs, src/contacts.rs)
+        ("org.moqui.mobile.ContactsSync", method("addAccount")),
+        ("org.moqui.mobile.ContactsSync", method("removeAccount")),
+        ("org.moqui.mobile.Native", Wanted::Native("contactsSync".to_string())),
     ] {
         assert!(
             wanted.iter().any(|(named, asked, _)| named == class && *asked == what),
@@ -1625,4 +1629,192 @@ fn the_phone_numbers_permission_is_asked_only_by_the_calling_account_check_after
         reason.contains("calling account") && reason.contains("reads no phone number"),
         "the reason does not say why: {reason}"
     );
+}
+
+/// The service element of the manifest `xml` whose `android:name` is `name`, from its start tag to its end tag.
+fn service_element<'a>(xml: &'a str, name: &str) -> &'a str {
+    let named = format!("android:name=\"{name}\"");
+    let mut rest = xml;
+    while let Some(at) = rest.find("<service") {
+        let element = &rest[at..];
+        let end = element
+            .find("</service>")
+            .map_or(element.len(), |end| end + "</service>".len());
+        let tag_end = element.find('>').unwrap_or(element.len());
+        if element[..tag_end].contains(&named) {
+            return &element[..end];
+        }
+        rest = &element[tag_end..];
+    }
+    panic!("no service {name} in the manifest")
+}
+
+/// MG7 (plans/Comms-Messaging2.md §4, the contacts sync): the authenticator and the sync adapter are declared, each
+/// service with its system action and its XML; both XMLs name the app's account type `@string/account_type`, which the
+/// Gradle build sets as `<applicationId>.account` (a resValue, so `strings.xml` has none); the sync adapter syncs
+/// `com.android.contacts` and uploads; no `android.provider.CONTACTS_STRUCTURE` (Android's writable fallback type); and
+/// the sync's permissions are declared.
+#[test]
+fn the_contacts_sync_services_are_declared_with_the_apps_account_type_and_upload_to_the_contacts() {
+    let main = android().join("app/src/main");
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    for (service, action, resource) in [
+        (
+            ".ContactsAuthenticatorService",
+            "android.accounts.AccountAuthenticator",
+            "@xml/authenticator",
+        ),
+        (
+            ".ContactsSyncService",
+            "android.content.SyncAdapter",
+            "@xml/syncadapter",
+        ),
+    ] {
+        let element = service_element(&manifest, service);
+        assert!(
+            element.contains(&format!("<action android:name=\"{action}\"")),
+            "{service} has no {action}: {element}"
+        );
+        let meta: Vec<&str> = start_tags(element, "meta-data")
+            .into_iter()
+            .filter(|tag| tag.contains(&format!("android:name=\"{action}\"")))
+            .collect();
+        assert_eq!(meta.len(), 1, "{service}: {element}");
+        assert!(
+            meta[0].contains(&format!("android:resource=\"{resource}\"")),
+            "{service}: {}",
+            meta[0]
+        );
+    }
+    let xml = main.join("res/xml");
+    let authenticator = without_xml_comments(&read(&xml.join("authenticator.xml")));
+    assert_eq!(
+        attribute_values(&authenticator, "android:accountType"),
+        vec!["@string/account_type".to_string()]
+    );
+    let adapter = without_xml_comments(&read(&xml.join("syncadapter.xml")));
+    for (attribute, value) in [
+        ("android:accountType", "@string/account_type"),
+        ("android:contentAuthority", "com.android.contacts"),
+        ("android:supportsUploading", "true"),
+        ("android:allowParallelSyncs", "false"),
+    ] {
+        assert_eq!(
+            attribute_values(&adapter, attribute),
+            vec![value.to_string()],
+            "syncadapter.xml {attribute}"
+        );
+    }
+    let gradle = read(&android().join("app/build.gradle.kts"));
+    assert!(
+        gradle.contains("resValue(\"string\", \"account_type\", \"$appId.account\")"),
+        "the account type is not <applicationId>.account"
+    );
+    assert!(
+        string_resource(&read(&main.join("res/values/strings.xml")), "account_type").is_none(),
+        "strings.xml has account_type too (a duplicate of the resValue)"
+    );
+    assert!(
+        !manifest.contains("CONTACTS_STRUCTURE") && !xml.join("contacts.xml").exists(),
+        "a contacts structure makes the account read only in AOSP Contacts"
+    );
+    for permission in [
+        "WRITE_CONTACTS",
+        "READ_SYNC_SETTINGS",
+        "WRITE_SYNC_SETTINGS",
+        "READ_SYNC_STATS",
+    ] {
+        assert!(
+            start_tags(&manifest, "uses-permission")
+                .iter()
+                .any(|tag| tag.contains(&format!("\"android.permission.{permission}\""))),
+            "{permission} is not declared"
+        );
+    }
+}
+
+/// MG7 (the contacts sync's permission): `WRITE_CONTACTS` is asked only by `ContactsSync.ask`, inside its one dialog,
+/// whose reason says the account's contacts sync both ways with the server and the phone's other contacts stay on the
+/// phone; no other Kotlin of the app names it.
+#[test]
+fn write_contacts_is_asked_only_by_the_contacts_sync_after_a_dialog_that_says_why() {
+    let main = android().join("app/src/main");
+    let java = main.join("java");
+    for path in files_under(&java, &|name| name.ends_with(".kt")) {
+        if path.ends_with("ContactsSync.kt") {
+            continue;
+        }
+        assert!(
+            !lex(&read(&path)).code.contains("WRITE_CONTACTS"),
+            "{} asks for the contacts' write permission",
+            path.display()
+        );
+    }
+    let path = java.join("org/moqui/mobile/ContactsSync.kt");
+    let sync = lex(&read(&path));
+    let header = sync.code.find("fun ask(").expect("ContactsSync.ask");
+    let open = header + sync.bare[header..].find('{').expect("ask's body");
+    let close = closing(&sync, open);
+    let shows: Vec<usize> = sync.code[open..close]
+        .match_indices("ObscuredTouches.show(")
+        .map(|(at, _)| open + at)
+        .collect();
+    assert_eq!(shows.len(), 1, "{}: one dialog in ask", path.display());
+    let dialog_open = shows[0] + "ObscuredTouches.show".len();
+    let dialog_close = closing(&sync, dialog_open);
+    let asks: Vec<usize> = sync
+        .code
+        .match_indices("requestPermissions(")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(asks.len(), 1, "{}: one question, ask's", path.display());
+    assert!(
+        (dialog_open..dialog_close).contains(&asks[0]),
+        "{}: the contacts permissions are asked outside ask's dialog",
+        path.display()
+    );
+    let dialog = &sync.code[dialog_open..dialog_close];
+    assert!(
+        dialog.contains("Manifest.permission.WRITE_CONTACTS")
+            && dialog.contains(".setTitle(R.string.ask_contacts_sync_title)")
+            && dialog.contains(".setMessage(R.string.ask_contacts_sync_reason)"),
+        "{dialog}"
+    );
+    let strings = read(&main.join("res/values/strings.xml"));
+    let reason = string_resource(&strings, "ask_contacts_sync_reason").expect("ask_contacts_sync_reason");
+    assert!(
+        reason.contains("both ways") && reason.contains("server") && reason.contains("stay on this phone"),
+        "the reason does not say why: {reason}"
+    );
+}
+
+/// MG7 (the contacts sync's server flag): `contacts_sync_enable` turns the sync on only for an account whose server has
+/// contact books (`server.features.contacts`, `ServerSync::contacts_url`): `contacts::enable` answers `Unavailable`
+/// without it before it asks for any permission or password. The rule itself is tested in the mobile crate
+/// (`contacts_tests.rs`).
+#[test]
+fn the_contacts_sync_is_turned_on_only_for_an_account_whose_server_has_contact_books() {
+    let mobile = root().join("crates/moqui-mobile/src");
+    let commands = lex(&read(&mobile.join("commands.rs")));
+    let enable_command = body_of(&commands, "fn contacts_sync_enable(").expect("contacts_sync_enable");
+    assert!(
+        enable_command.contains(".server_sync_of(&account).contacts_url")
+            && enable_command.contains("crate::contacts::enable("),
+        "contacts_sync_enable does not hand the server's flag to contacts::enable"
+    );
+    let contacts = lex(&read(&mobile.join("contacts.rs")));
+    let enable = body_of(&contacts, "fn enable(").expect("contacts::enable");
+    let flag = enable
+        .find("if contacts_url.is_none_or(")
+        .expect("enable checks the server's flag");
+    let refused = enable[flag..]
+        .find("return Ok(Enabled::Unavailable)")
+        .map(|at| flag + at);
+    for later in ["phone.ask()", "PASSWORD_PATH", "credentials.save("] {
+        let at = enable.find(later).unwrap_or_else(|| panic!("enable has no {later}"));
+        assert!(
+            refused.is_some_and(|refused| refused < at),
+            "contacts::enable does {later} before it refuses a server without contact books"
+        );
+    }
 }
