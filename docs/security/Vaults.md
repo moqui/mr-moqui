@@ -543,7 +543,8 @@ process.
   app's window on Android, `VaultConfirm.kt`), whose words are the app's, never the page's: a server page's script can
   call the app's IPC itself with any argument, so nothing the page sends counts as consent. One such dialog shows at a
   time; no answer in a minute is a no (a desktop dialog left open then does nothing when answered, and no other is shown
-  until the person closes it, so no stack of identical dialogs builds up); a memory whose time ends while the dialog
+  until the person closes it, so no stack of identical dialogs builds up: meanwhile the page is told to answer or
+  close that dialog, which is not a decline); a memory whose time ends while the dialog
   is open is forgotten, not opened; after the person
   declines, the app asks nothing more about the account's device memory for 30 seconds, by the monotonic clock, from
   any page (`DECLINE_PAUSE`), so a page cannot put it up again and again. A call with nothing to ask about (no key

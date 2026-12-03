@@ -399,6 +399,42 @@ fn a_dialog_that_fails_is_a_no_and_gives_the_turn_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An earlier dialog of the app still open (the desktop shows no second one) is not the person's decline: the page is
+/// told to answer or close that dialog, no pause starts, and once it is closed the next call asks.
+#[test]
+fn a_dialog_still_open_is_not_a_decline() {
+    let page = "remote-1";
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = memory_fixture("vault-memory-busy", page);
+    let server = FakeServer::default();
+    let still = || true;
+    let call = MemoryCall {
+        core: &state.core,
+        shell: state.shell.as_ref(),
+        asking: &state.vault_asking,
+        account: &account,
+        page,
+        still: &still,
+    };
+    *moqui_lib::sync::lock(&host.vault_answer) = true;
+    *moqui_lib::sync::lock(&host.vault_busy) = true;
+    let refused = call.remember(10, "a test", &server).unwrap_err();
+    assert!(refused.contains("still open: answer or close it first"), "{refused}");
+    assert!(
+        moqui_lib::sync::lock(&state.vault_asking.declined).is_empty(),
+        "no pause"
+    );
+    assert!(!state.vault_asking.showing.load(Ordering::SeqCst));
+    assert!(moqui_lib::sync::lock(&server.live).is_empty());
+    *moqui_lib::sync::lock(&host.vault_busy) = false;
+    assert!(call.remember(10, "a test", &server).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A host that cannot ask the person (the trait's default) answers no: device memory is refused there.
 #[test]
 fn a_host_with_no_dialog_refuses_device_memory() {

@@ -187,6 +187,28 @@ impl MemoryAsk {
     }
 }
 
+/// The answer to the app's question about the vault's device memory ([`ShellHost::confirm_vault_memory`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryAnswer {
+    /// The person confirmed.
+    Yes,
+    /// The person declined, gave no answer in time, or the dialog failed.
+    No,
+    /// Nothing was asked: an earlier dialog of the app is still open (the person has not closed it), and no second
+    /// one is shown. Not the person's decline.
+    Busy,
+}
+
+impl From<bool> for MemoryAnswer {
+    fn from(yes: bool) -> Self {
+        if yes {
+            Self::Yes
+        } else {
+            Self::No
+        }
+    }
+}
+
 /// `minutes` as the app's dialog says it: "15 minutes", "1 hour", "8 hours 30 minutes".
 pub fn duration_text(minutes: u32) -> String {
     let unit = |count: u32, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
@@ -298,20 +320,29 @@ impl MemoryCall<'_> {
             .account(self.account)
             .map(|(account, _)| account_text(&account.username, &account.server))
             .unwrap_or_default();
-        let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.shell.confirm_vault_memory(ask, &who)
         }))
-        .unwrap_or(false);
+        .unwrap_or(MemoryAnswer::No);
         self.asking.showing.store(false, Ordering::SeqCst);
-        if !yes {
-            moqui_lib::sync::lock(&self.asking.declined).insert(self.account.to_string(), Instant::now());
-            return Err(match ask {
-                MemoryAsk::Remember { .. } => "The key was not remembered: it was not confirmed in the app's dialog",
-                MemoryAsk::Restore => {
-                    "The key was not opened from this device: it was not confirmed in the app's dialog"
-                }
+        match answer {
+            MemoryAnswer::Yes => {}
+            // nothing was shown: not the person's decline, so no pause, and the page says why
+            MemoryAnswer::Busy => {
+                return Err("A vault dialog of the app is still open: answer or close it first".to_string());
             }
-            .to_string());
+            MemoryAnswer::No => {
+                moqui_lib::sync::lock(&self.asking.declined).insert(self.account.to_string(), Instant::now());
+                return Err(match ask {
+                    MemoryAsk::Remember { .. } => {
+                        "The key was not remembered: it was not confirmed in the app's dialog"
+                    }
+                    MemoryAsk::Restore => {
+                        "The key was not opened from this device: it was not confirmed in the app's dialog"
+                    }
+                }
+                .to_string());
+            }
         }
         if !(self.still)() {
             return Err("Only the vault's own screens may use the vault".to_string());

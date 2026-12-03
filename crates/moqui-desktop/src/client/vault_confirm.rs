@@ -24,7 +24,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use moqui_client_tauri::vault::{duration_text, MemoryAsk};
+use moqui_client_tauri::vault::{duration_text, MemoryAnswer, MemoryAsk};
 use tauri::{AppHandle, Manager};
 
 /// The dialog's title, text and confirming button for `ask` of `account` (as `vault::account_text` names it, from the
@@ -102,16 +102,17 @@ impl Drop for OffScreen {
 }
 
 /// Ask with `show`, which puts the dialog up and calls the [`Closed`] it is given when the person closes it, waiting at
-/// most `wait` for the answer: whether they confirmed. While a dialog of `on_screen` is still on the screen, a new ask
-/// is a no and shows nothing.
+/// most `wait` for the answer: yes or no. While a dialog of `on_screen` is still on the screen, a new ask shows nothing
+/// and answers busy, which is not the person's decline. The flag is cleared only by the [`Closed`] (called, or dropped
+/// by a dialog that never showed).
 pub(crate) fn ask_once(
     on_screen: &Arc<AtomicBool>,
     wait: Duration,
     show: impl FnOnce(Closed) -> Result<(), String>,
-) -> bool {
+) -> MemoryAnswer {
     if on_screen.swap(true, Ordering::SeqCst) {
-        tracing::info!("The vault's device memory dialog is still on the screen: no other is shown, taken as a no");
-        return false;
+        tracing::info!("The vault's device memory dialog is still on the screen: no other is shown");
+        return MemoryAnswer::Busy;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     let off = OffScreen(Arc::clone(on_screen));
@@ -121,15 +122,14 @@ pub(crate) fn ask_once(
     });
     if let Err(err) = show(closed) {
         tracing::error!("The vault's device memory dialog did not show: {err}");
-        on_screen.store(false, Ordering::SeqCst);
-        return false;
+        return MemoryAnswer::No;
     }
-    answer_within(&receiver, wait)
+    answer_within(&receiver, wait).into()
 }
 
 /// Ask the person, shown on the main thread and waited for on this one (never the main thread), at most
-/// [`ANSWER_WAIT`]: whether they confirmed.
-pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk, account: &str) -> bool {
+/// [`ANSWER_WAIT`]: yes, no, or busy while an earlier dialog is still on the screen.
+pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk, account: &str) -> MemoryAnswer {
     let (title, text, accept) = words(ask, account);
     ask_once(&ON_SCREEN, ANSWER_WAIT, |closed| {
         app.run_on_main_thread(move || {
@@ -155,40 +155,44 @@ mod tests {
     use std::time::Duration;
 
     use super::{accepted, answer_within, ask_once, words, Closed};
-    use moqui_client_tauri::vault::MemoryAsk;
+    use moqui_client_tauri::vault::{MemoryAnswer, MemoryAsk};
 
     /// A dialog the app stopped waiting for stays on the screen until the person closes it, and no other is shown
-    /// meanwhile (each new ask is a no), so no stack of identical dialogs builds up; once it is closed, or one fails to
-    /// show, the next ask shows again.
+    /// meanwhile (each new ask is busy, not a no), so no stack of identical dialogs builds up; once it is closed, or
+    /// one fails to show, the next ask shows again.
     #[test]
     fn no_second_dialog_while_one_is_still_on_the_screen() {
         let on_screen = Arc::new(AtomicBool::new(false));
         let wait = Duration::from_millis(20);
         let left_open: Mutex<Option<Closed>> = Mutex::new(None);
         // shown, never answered in time: a no, and still on the screen
-        assert!(!ask_once(&on_screen, wait, |closed| {
+        let answer = ask_once(&on_screen, wait, |closed| {
             *left_open.lock().unwrap() = Some(closed);
             Ok(())
-        }));
+        });
+        assert_eq!(answer, MemoryAnswer::No);
         assert!(on_screen.load(Ordering::SeqCst));
-        // a new ask shows nothing and is a no, even one the person would say yes to
+        // a new ask shows nothing and is busy, even one the person would say yes to
         let shown = AtomicBool::new(false);
-        assert!(!ask_once(&on_screen, wait, |closed| {
+        let answer = ask_once(&on_screen, wait, |closed| {
             shown.store(true, Ordering::SeqCst);
             closed(true);
             Ok(())
-        }));
+        });
+        assert_eq!(answer, MemoryAnswer::Busy);
         assert!(!shown.load(Ordering::SeqCst));
         // the person closes the old one (a late yes, which does nothing): the next ask shows and is answered
         let closed = left_open.lock().unwrap().take().unwrap();
         closed(true);
         assert!(!on_screen.load(Ordering::SeqCst));
-        assert!(ask_once(&on_screen, wait, |closed| {
+        let answer = ask_once(&on_screen, wait, |closed| {
             closed(true);
             Ok(())
-        }));
-        // a dialog that fails to show leaves the way open
-        assert!(!ask_once(&on_screen, wait, |_| Err("no main thread".to_string())));
+        });
+        assert_eq!(answer, MemoryAnswer::Yes);
+        // a dialog that fails to show is a no and leaves the way open (its dropped `Closed` clears the flag)
+        let answer = ask_once(&on_screen, wait, |_| Err("no main thread".to_string()));
+        assert_eq!(answer, MemoryAnswer::No);
         assert!(!on_screen.load(Ordering::SeqCst));
     }
 
