@@ -45,10 +45,13 @@ object UnifiedPushes {
         null
     }
 
-    /** At the app's start: register with the distributor in use, or, with no Firebase, the phone's default one. */
+    /**
+     * At the app's start: register with the distributor chosen (one picked, answered or not yet), or, with no Firebase,
+     * the phone's default one.
+     */
     fun start(context: Context) {
         val app = context.applicationContext
-        if (distributor(app) != null) {
+        if (chosen(app) != null) {
             registerAll(app)
             return
         }

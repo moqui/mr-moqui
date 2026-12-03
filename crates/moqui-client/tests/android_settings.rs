@@ -2697,6 +2697,15 @@ fn unifiedpush_registers_with_the_distributor_saved_not_only_one_that_answered()
         guard.contains("chosen(app) == null") && !guard.contains("distributor(app)"),
         "registerAll is guarded by the acknowledged distributor, which no registration has made yet: {guard}"
     );
+    // and the app's start keeps a distributor picked but not yet answered, not the default in its place
+    let start = &source[source.find("fun start(").expect("UnifiedPushes has no start")..];
+    let start = &start[..start
+        .find("tryUseDefaultDistributor")
+        .expect("start takes the default distributor")];
+    assert!(
+        start.contains("chosen(app) != null") && !start.contains("distributor(app)"),
+        "start goes by the acknowledged distributor, so one picked but not yet answered is replaced: {start}"
+    );
     let chosen = &source[source.find("private fun chosen(").expect("UnifiedPushes has no chosen")..];
     assert!(
         chosen[..chosen.find('}').unwrap()].contains("UnifiedPush.getSavedDistributor(context)"),
