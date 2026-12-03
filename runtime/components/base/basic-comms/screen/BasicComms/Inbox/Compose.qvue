@@ -266,7 +266,7 @@ module.exports = {
             queued: [], clientRef: null, offlineDraft: false, localEmailKey: null, offlineNote: null, refreshingIdentities: false, identityError: null,
             // MD5: the server's draftStamp of the draft as this composer last saw it (a queued send's baseStamp), whether the
             // app's outbox takes an internal message's send (its kinds().internalSend), and the conflict this copy was kept from
-            draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null,
+            draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null, saveUrl: null, leaving: null, unmounted: false,
             picker: { open: false, drives: [], driveId: null, path: '', crumbs: [], rows: [], loading: false, text: '', searching: false, chosen: {}, saving: false }
         };
     },
@@ -347,7 +347,11 @@ module.exports = {
         'draft.fromValue'(value, old) { if (this.state === 'ready' && !this.refreshingIdentities && old && value !== old) this.swapSignature(old, value); },
         // the page: a new query is a new message
         // another query (a link, Back): the draft on the server kept for offline first, as Close keeps it
-        'mScreen.parameters': { handler() { if (this.layout === 'page' && this.loadedOnce && this.queryChanged()) { this.keepForOffline(); this.start(); } }, deep: true }
+        // another query (a link, Back): what was written is saved and kept for offline (leave) before the page starts on it
+        'mScreen.parameters': { handler() {
+            if (this.layout !== 'page' || !this.loadedOnce || !this.queryChanged()) return;
+            this.leave().then(() => { if (!this.unmounted && this.queryChanged()) this.start(); });
+        }, deep: true }
     },
     methods: {
         t,
@@ -410,8 +414,10 @@ module.exports = {
             const params = {};
             ['emailMessageId', 'replyToEmailMessageId', 'forwardEmailMessageId', 'replyAll', 'replyToCommEventId', 'replyToSender', 'contactListId', 'to', 'cc',
                 'bcc', 'subject', 'body', 'recordEntity', 'recordId'].forEach((name) => { if (q[name] != null && q[name] !== '') params[name] = q[name]; });
-            // the screen's own composeData, kept for keepForOffline: once the page is left the screen's path is the next one's
+            // the screen's own composeData and saveDraft, kept for a save and keepForOffline as the page is left: the
+            // screen's path is then already the next one's
             this.composeUrl = this.url('composeData');
+            this.saveUrl = this.url('saveDraft');
             moqui.request(this.composeUrl, { params }).then((result) => {
                 const json = result.json || {};
                 if (!json.compose) { this.state = 'failed'; return; }
@@ -622,7 +628,7 @@ module.exports = {
             if (this.mode !== 'internal' && this.noFrom && !this.noConnection) return Promise.resolve(this.saveFailed({message: this.fromMessage}));
             this.saving = true;
             const content = this.draftContent();
-            const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
+            const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
                 const json = result.json || {};
                 if (json.errors || json.conflict || !json.emailMessageId) {
                     throw { json, message: json.conflict ? t('This draft changed elsewhere. Your changes are still open here.') : null };
@@ -1150,6 +1156,18 @@ module.exports = {
             this.keptFor = kept;
             moqui.request(this.composeUrl || this.url('composeData'), { params: { emailMessageId: id } }).catch(() => {});
         },
+        // The page left without Close (Back, a link, the view gone): its edit waiting for the timed save is saved now, a
+        // save under way (a new message's first, which gives it its id) is waited for, and then the draft on the server is
+        // kept for offline. One at a time; start() waits for it, so the old draft's save never lands on the next draft.
+        leave() {
+            if (this.leaving) return this.leaving;
+            if (this.sent || this.state !== 'ready') return Promise.resolve();
+            let saved = this.saving ? this.savePromise : null;
+            if (this.saveTimer || (this.dirty && !this.saving)) saved = this.save();
+            this.leaving = Promise.resolve(saved).then((ok) => { if (ok !== false) this.keepForOffline(); }, () => {})
+                .then(() => { this.leaving = null; });
+            return this.leaving;
+        },
         close() {
             // closing keeps the draft (it is saved first); Discard deletes it
             const finish = () => {
@@ -1199,12 +1217,10 @@ module.exports = {
     },
     mounted() { this.start(); this.checkDrive(); },
     beforeUnmount() {
-        // a dock closed or a page left (Back, another screen, not Close): what was written is kept, and an email draft on
-        // the server is kept for offline as Close keeps it, once its last save is done
-        const live = !this.sent && this.state === 'ready';
-        let saved = this.saving ? this.savePromise : null;
-        if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; if (live) saved = this.save(); }
-        if (live) Promise.resolve(saved).then((ok) => { if (ok !== false) this.keepForOffline(); }, () => {});
+        // a dock closed or a page left (Back, another screen, not Close): what was written is saved and kept for offline,
+        // as Close keeps it (a leave the parameters' watcher began goes on)
+        this.unmounted = true;
+        this.leave();
     }
 };
 </script>

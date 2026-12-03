@@ -79,7 +79,7 @@ moqui.request = (url, options) => {
     const path = String(url).split("?")[0];
     const method = (options && options.method) || "GET";
     const params = options && moqui.isPlainObject(options.params) ? options.params : {};
-    const request = { path, method, params, events: 0 };
+    const request = { path, method, params, events: 0, at: performance.now() };
     requests.push(request);
     const answer = answers[path];
     if (!server.online && method !== "GET") {
@@ -94,6 +94,12 @@ moqui.request = (url, options) => {
     const json = answer ? answer(params) : {};
     // how many events the answer has, for a check of how often a page decrypts them
     request.events = ((json.eventList || (json.timeline && json.timeline.eventList)) || []).length;
+    // a draft's save answered after server.saveDelay ms, when a test sets it; answeredAt is when, for a check of order
+    if (path === "/apps/BasicComms/Inbox/Compose/saveDraft" && server.saveDelay) {
+        return new Promise((resolve) => setTimeout(() => { request.answeredAt = performance.now(); resolve({ ok: true, status: 200, headers, json, text: "" }); },
+            server.saveDelay));
+    }
+    request.answeredAt = performance.now();
     return Promise.resolve({ ok: true, status: 200, headers, json, text: "" });
 };
 
@@ -810,8 +816,45 @@ test("Compose: an email draft saved online is read once as it is left, by Close 
         await new Promise((resolve) => setTimeout(resolve, 50));
         assert.equal(draftRead("E42").length, 1, "read once");
         assert.equal(draftRead("E41").length, 1, "the closed one read once too");
+
+        const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+        // left within the timed save's wait (its last edit not saved yet): saved as it goes, by Compose's own path, then read
+        server.draftId = "E43";
+        await write("Window");
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E43").length, "the last edit saved and the draft read as Compose is left");
+        await settle();
+        assert.equal(saves("Window offline").length, 1, "the last edit saved, once, by Compose's saveDraft");
+        assert.ok(draftRead("E43")[0].at >= saves("Window offline")[0].answeredAt, "read after the save was answered");
+        assert.equal(draftRead("E43").length, 1, "read once");
+        // a new message left during its first save (no id until it is answered): read with the id it is given
+        server.draftId = "E44";
+        server.saveDelay = 200;
+        const first = await write("First");
+        first.save(true);
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E44").length, "the new message read once its first save gave it an id");
+        await settle();
+        assert.ok(draftRead("E44")[0].at >= saves("First offline")[0].answeredAt, "read after the first save was answered");
+        assert.equal(draftRead("E44").length, 1, "read once");
+        // a draft on the server left with a save in flight: read after that save, not one save behind
+        server.saveDelay = 0;
+        server.draftId = "E45";
+        const flight = await write("Flight");
+        assert.equal(await flight.save(true), true, "saved");
+        flight.draft.subject = "Flight again";
+        await Vue.nextTick();
+        server.saveDelay = 200;
+        flight.save(true);
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E45").length, "the draft read as Compose is left");
+        await settle();
+        assert.ok(draftRead("E45")[0].at >= saves("Flight again")[0].answeredAt, "read after the save in flight was answered");
+        assert.equal(draftRead("E45").length, 1, "read once");
     } finally {
         server.draftId = null;
+        server.saveDelay = 0;
     }
 });
 
