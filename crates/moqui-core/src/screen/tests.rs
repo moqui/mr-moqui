@@ -955,6 +955,22 @@ fn a_json_response_is_a_400_for_a_refusal_and_a_500_for_a_fault() {
         context.message().clear_errors();
         assert_eq!(status, expected, "{kind:?}");
     }
+    // which class decides: a fault over a sign-in refusal, a sign-in refusal over an authorization refusal
+    use crate::context::ErrorKind;
+    for (kinds, expected) in [
+        ([ErrorKind::AuthenticationRequired, ErrorKind::General], 500),
+        ([ErrorKind::Unauthorized, ErrorKind::AuthenticationRequired], 401),
+        ([ErrorKind::Conflict, ErrorKind::Unauthorized], 403),
+    ] {
+        let _web = crate::web::install(BTreeMap::new());
+        for kind in kinds {
+            context.message().add_failure("Not now", kind);
+        }
+        crate::script::run_script("ec.web.sendJsonResponse({done: false})").unwrap();
+        let (status, _headers, _body, _sent) = crate::web::take_output();
+        context.message().clear_errors();
+        assert_eq!(status, expected, "{kinds:?}");
+    }
 }
 
 /// P8-08: in a request a path-only link is empty, and a full URL is the conf webapp's, never the request's `Host`.

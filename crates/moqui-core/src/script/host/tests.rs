@@ -200,11 +200,38 @@ fn a_script_tells_a_caught_fault_from_a_refusal() {
           ec.message.isFault(marked({moquiErrorKind: 'Unauthorized'})), \
           ec.message.isFault(marked({moquiErrorKind: 'Unavailable'})), \
           ec.message.isFault(marked({moquiRefusal: true})), \
-          ec.message.isFault('a text')].map(String).join()",
+          ec.message.isFault('a text'), \
+          ec.message.isFault(marked({moquiErrorKind: 'Unavailable', moquiRefusal: true}))].map(String).join()",
+    )
+    .map(|value| moqui_lib::object::to_plain_string(&value));
+    // a fault kind wins over the refusal mark, as the engine reads a thrown error
+    assert_eq!(
+        checks.as_deref().ok(),
+        Some("true,false,false,false,false,true,false,true,true")
+    );
+    // the class of a caught error and of the errors held, the marks a helper throws with, the status of an answer
+    let classes = eval_value(
+        "const withMarks = (props) => Object.assign(new Error('x'), props); \
+         const before = [ec.message.errorClass(), ec.message.errorStatus()]; \
+         ec.message.addError('Not in stock'); \
+         const refused = [ec.message.errorClass(), ec.message.errorStatus(), JSON.stringify(ec.message.errorMark())]; \
+         ec.message.addError('Sign in first', 'authenticationRequired'); \
+         const signIn = [ec.message.errorClass(), ec.message.errorStatus(), JSON.stringify(ec.message.errorMark())]; \
+         ec.message.addError('Lock wait timeout', 'Fault'); \
+         const failed = [ec.message.errorClass(), ec.message.errorStatus(), JSON.stringify(ec.message.errorMark()), ec.message.hasFault()]; \
+         ec.message.clearErrors(); \
+         [...before, ...refused, ...signIn, ...failed, \
+          ec.message.errorClass(withMarks({moquiErrorKind: 'Unauthorized'})), \
+          ec.message.errorClass(withMarks({moquiRefusal: true})), \
+          JSON.stringify(ec.message.errorMark('unauthorized'))].map(String).join('|')",
     )
     .map(|value| moqui_lib::object::to_plain_string(&value));
     assert_eq!(
-        checks.as_deref().ok(),
-        Some("true,false,false,false,false,true,false,true")
+        classes.as_deref().map_err(|err| err.to_string()),
+        Ok(
+            "null|200|refusal|400|{\"moquiRefusal\":true}|authenticationRequired|401|\
+             {\"moquiRefusal\":true}|fault|500|{}|true|unauthorized|refusal|\
+             {\"moquiRefusal\":true}"
+        )
     );
 }

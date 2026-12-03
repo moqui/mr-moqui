@@ -386,3 +386,14 @@ fn a_file_below_a_parent_that_needs_a_user_is_in_the_device_route_check() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MD5-5: a device refused for now (an address, its display account) is answered 503, which a client's outbox tries
+/// again; an unknown, revoked or ended registration a 403 with its reason, which it fails as not allowed.
+#[test]
+fn a_device_refused_for_now_is_a_503_and_for_good_a_403() {
+    assert_eq!(Refusal::Address.status(), 503);
+    assert_eq!(Refusal::Account.status(), 503);
+    for refusal in [Refusal::Unknown, Refusal::Revoked, Refusal::Stopped] {
+        assert_eq!(refusal.status(), 403, "{refusal:?}");
+    }
+}

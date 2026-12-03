@@ -339,11 +339,17 @@ fn handle(
         Ok(user::device::DeviceRequest::Active(device)) => Some(device),
         Ok(user::device::DeviceRequest::Refused(refusal)) => {
             // a browser's page (a wall display) gets a plain page it can show, an API client the JSON error
+            let status = refusal.status();
             let mut response = if takes_html(request) {
-                device_page(403, refusal.page_text())
+                device_page(status, refusal.page_text())
             } else {
-                web::json_error(403, refusal.message())
+                web::json_error(status, refusal.message())
             };
+            if status == 503 {
+                response
+                    .headers
+                    .push(("Retry-After".to_string(), user::device::RETRY_AFTER_SECONDS.to_string()));
+            }
             if refusal.ends_cookie() {
                 response
                     .headers
@@ -776,6 +782,21 @@ fn dispatch_request(
         options: &BROWSER,
     };
     if let Err(err) = render::run_job(factory, &job) {
+        // An authorization refusal of a request with no user is a sign-in to ask for, a 401 (a client's outbox holds it
+        // for a sign-in), as the REST paths answer it; not a 403 it would fail as not allowed (MD5-5).
+        // Only the artifact authorization's own refusal (its artifact, or its words when a script carried it): a screen's
+        // configuration (allow-web-request, an item not available) stays a 403.
+        let err = if err.kind() == crate::context::ErrorKind::Unauthorized
+            && (err.denied().is_some()
+                || err
+                    .to_string()
+                    .contains(&format!("User {} is not authorized for ", user::NO_USER)))
+            && user::current_username().ok().flatten().is_none()
+        {
+            Error::of_kind(crate::context::ErrorKind::AuthenticationRequired, err.message())
+        } else {
+            err
+        };
         // Only a kind names a client error. A script or load failure is a 500 whatever it says, unless the database
         // was unavailable under it (a 503).
         let status = web::status_for(&err);

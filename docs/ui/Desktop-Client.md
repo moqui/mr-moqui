@@ -195,9 +195,14 @@ while the window is hidden.
 | `internal-send` | an internal message's send, once by its `clientRef`, where the server's `server.features.internalSendRef` says so (a `mail-send` of one becomes it); no files |
 | `map-place` | a place saved on the offline Maps screen (`{clientRef, label, longitude, latitude}`), sent to Maps' `savePlace` once by its `clientRef`, all in one order, where the server's `server.features.placeRef` says so; a refusal keeps no ref, so its retry may be saved, and a 403 with the server's reason fails rather than waiting for a sign-in (plans/archive/Maps-Offline.md §2.5) |
 
-- **WebrootChat's rules:** no answer, 408, 429 and 5xx are tried again after 2, 5, 15 and 60 seconds; 401 and 403 hold
-  until a sign-in or a renewed key, and an operation held three times in a row fails; another 4xx fails with the
-  server's message. The server answers a refusal (a service's error, such as a room the user was taken out of) 400 and
+- **WebrootChat's rules:** no answer, 408, 429 and 5xx are tried again after 2, 5, 15 and 60 seconds; 401, and a 403 with
+  no reason (a proxy's refusal, not the application's), hold until a sign-in or a renewed key (a key the server no
+  longer takes, revoked or expired, is a 401), and an operation held three times
+  in a row fails; a 403 with the application's reason (no permission, which a sign-in does not change) fails as "Not
+  sent: not allowed", and another 4xx fails with the server's message. A shared device refused for now (its address,
+  its display account) is a 503 with `Retry-After`, tried again; one unknown, revoked or ended a 403 with its reason. A mail state change's threads that failed on the
+  server (`fault: true`) are sent again under a new request ref, five sends in all; then they are failed, their rows
+  put back, and any that conflict are shown. The server answers a refusal (a service's error, such as a room the user was taken out of) 400 and
   a fault 500 ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). Operations of one target go in order. A discarded or deleted operation is not sent.
 - **Limits:** 50 waiting, 64 KB each; a chat message with files fails after 20 hours. The drafts are capped at 500 and
   16 MB of text, their files and the sends' at a quarter of `store-max-mb`. Files no operation or draft refers to are

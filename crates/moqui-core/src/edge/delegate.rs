@@ -128,8 +128,8 @@ pub(crate) fn send(
 }
 
 /// The errors of the local node's answer, added to this context's messages: a fault there stays one here (MD5-5), so a
-/// web answer with it is a 500 a client retries; an error with no mark (a node from before MD5-5) is a fault, the 500 it
-/// was answered with then.
+/// web answer with it is a 500 a client retries, and a sign-in or an authorization refusal stays one (a 401 or 403 a
+/// client holds); an error with no class (a node from before MD5-5) is a fault, the 500 it was answered with then.
 fn record_errors(answer: &DelegateAnswer) {
     if answer.errors.is_empty() {
         return;
@@ -137,13 +137,46 @@ fn record_errors(answer: &DelegateAnswer) {
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
         for (index, error) in answer.errors.iter().enumerate() {
-            if answer.faults.get(index) == Some(&false) {
-                messages.add_error(error.clone());
-            } else {
-                messages.add_fault(error.clone());
-            }
+            // its class; an error with no class a fault, and so is a sign-in or an authorization refusal (a node of the
+            // last round sent them): the call ran as _EDGE_, not as the end user
+            let class = as_edge(
+                answer
+                    .classes
+                    .get(index)
+                    .copied()
+                    .unwrap_or(crate::context::ErrorClass::Fault),
+            );
+            messages.add_classed(error.clone(), class);
         }
     });
+}
+
+/// The class an error of a delegated call keeps (MD5-5). The local node runs it as `_EDGE_`, so a sign-in or an
+/// authorization refusal there is about that node's configuration (`_EDGE_`'s grants), not the end user's session: a
+/// fault, which the operator fixes and a client tries again, never a 401 or 403 that holds the user's outbox for a sign-in.
+pub(crate) fn as_edge(class: crate::context::ErrorClass) -> crate::context::ErrorClass {
+    use crate::context::ErrorClass;
+    match class {
+        ErrorClass::AuthenticationRequired | ErrorClass::Unauthorized => ErrorClass::Fault,
+        other => other,
+    }
+}
+
+/// The classes of a local node's answer from what the link carried (MD5-5): its `classes` by name when it sent one for
+/// each error, else its `faults` (a node of the first MD5-5 round: a fault or a refusal), else none (a node from before,
+/// whose errors [`record_errors`] takes as faults).
+pub fn reply_classes(errors: &[String], classes: &[String], faults: &[bool]) -> Vec<crate::context::ErrorClass> {
+    use crate::context::ErrorClass;
+    if classes.len() == errors.len() {
+        return classes
+            .iter()
+            .map(|name| ErrorClass::from_name(name).unwrap_or(ErrorClass::Fault))
+            .collect();
+    }
+    faults
+        .iter()
+        .map(|fault| if *fault { ErrorClass::Fault } else { ErrorClass::Refusal })
+        .collect()
 }
 
 /// The parameters as a JSON object, without credentials, a caller, or `_` names.
@@ -190,12 +223,12 @@ pub fn run(factory: &ExecutionContextFactory, call: &DelegateCall) -> DelegateAn
     let refused = |message: String| DelegateAnswer {
         result: serde_json::Value::Null,
         errors: vec![message],
-        faults: vec![true],
+        classes: vec![crate::context::ErrorClass::Fault],
     };
     let refusal = |message: String| DelegateAnswer {
         result: serde_json::Value::Null,
         errors: vec![message],
-        faults: vec![false],
+        classes: vec![crate::context::ErrorClass::Refusal],
     };
     let settings = super::settings(factory);
     if settings.takes_links() {
@@ -269,8 +302,15 @@ pub fn run(factory: &ExecutionContextFactory, call: &DelegateCall) -> DelegateAn
     }
     match (outcome, ran) {
         (Some(called), Ok(())) => answer_of(called),
-        // its errors rolled it back, and go back as they are
-        (Some(called @ Ok(_)), Err(_)) => answer_of(called),
+        // its errors rolled it back, and go back as they are; with none, its commit failed (a fault), never a success
+        (Some(called @ Ok(_)), Err(err)) => {
+            let errors = ExecutionContext::with_current(|ctx| !ctx.message().errors().is_empty()).unwrap_or(false);
+            if errors {
+                answer_of(called)
+            } else {
+                refused(format!("the delegated call of {} did not commit: {err}", call.service))
+            }
+        }
         (Some(Err(err)), Err(_)) => failed(&err),
         (None, Err(err)) => refused(err.to_string()),
         (None, Ok(())) => refused("the delegated call did not run".to_string()),
@@ -285,14 +325,12 @@ const DEADLINE_MARGIN: std::time::Duration = std::time::Duration::from_millis(50
 fn answer_of(called: Result<BTreeMap<String, Value>, Error>) -> DelegateAnswer {
     match called {
         Ok(result) => {
-            let (errors, faults) = ExecutionContext::with_current(|ctx| {
+            let (errors, classes) = ExecutionContext::with_current(|ctx| {
                 let messages = ctx.message();
-                let faults = messages
-                    .classes()
-                    .iter()
-                    .map(|class| *class == crate::context::ErrorClass::Fault)
-                    .collect();
-                (messages.errors().to_vec(), faults)
+                (
+                    messages.errors().to_vec(),
+                    messages.classes().iter().copied().map(as_edge).collect(),
+                )
             })
             .unwrap_or_default();
             let object: serde_json::Map<String, serde_json::Value> = result
@@ -302,19 +340,20 @@ fn answer_of(called: Result<BTreeMap<String, Value>, Error>) -> DelegateAnswer {
             DelegateAnswer {
                 result: serde_json::Value::Object(object),
                 errors,
-                faults,
+                classes,
             }
         }
         Err(err) => failed(&err),
     }
 }
 
-/// The answer of a call that failed with `err`: a refusal when its kind is one, else a fault (MD5-5).
+/// The answer of a call that failed with `err`, of its class as a delegated call keeps it ([`as_edge`]): a refusal or a
+/// fault (MD5-5).
 fn failed(err: &Error) -> DelegateAnswer {
     DelegateAnswer {
         result: serde_json::Value::Null,
         errors: vec![err.message().to_string()],
-        faults: vec![crate::context::ErrorClass::of(err.kind()) == crate::context::ErrorClass::Fault],
+        classes: vec![as_edge(crate::context::ErrorClass::of(err.kind()))],
     }
 }
 

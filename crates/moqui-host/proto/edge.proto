@@ -298,6 +298,9 @@ message DelegateReply {
   // fault is a 500 a client retries. A node that sends none (before MD5-5) has its errors taken as faults, the 500
   // they were answered with then.
   repeated bool faults = 3;
+  // For each of errors, its class (MD5-5): refusal, fault, authenticationRequired or unauthorized, so a sign-in or an
+  // authorization refusal stays one (a 401 or 403 a client holds). A node that sends none has faults read instead.
+  repeated string classes = 4;
 }
 
 // One record of a replicated set.

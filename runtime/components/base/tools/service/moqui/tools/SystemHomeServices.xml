@@ -85,10 +85,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const out = ec.service.sync().name(serviceName).parameters(parameters || {}).call() || {}
                 if (ec.message.hasError()) {
                     const errors = ec.message.getErrorsString()
-                    // refusals only stay a refusal once cleared (moquiRefusal), a fault among them a fault (mr-moqui MD5-5)
-                    const refused = !ec.message.hasFault()
                     ec.message.clearErrors()
-                    throw Object.assign(new Error(errors), refused ? {moquiRefusal: true} : {})
+                    throw new Error(errors)
                 }
                 return out
             }

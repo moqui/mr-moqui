@@ -205,22 +205,29 @@ pub fn sync_checked(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ctx| ctx.message().error_mark());
     let results = sync_with(name, parameters, options)?;
-    let (errors, refused) = mark
+    let (errors, class) = mark
         .and_then(|mark| {
             ExecutionContext::with_current(|ctx| {
                 let messages = ctx.message();
-                (messages.errors_since(mark), messages.refusals_since(mark).is_some())
+                (messages.errors_since(mark), messages.class_since(mark))
             })
         })
         .unwrap_or_default();
     if errors.is_empty() {
         Ok(results)
     } else {
-        // Unprocessable only when the errors are all refusals: a fault among them stays a general error (MD5-5)
-        Err(if options.throw_on_error && refused {
-            Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
-        } else {
-            Error::new(errors.join("\n"))
+        // Unprocessable when the errors are all refusals; a sign-in or a permission refusal keeps its kind (a 401 a
+        // client holds for a sign-in, a 403 with its reason it fails as not allowed); a fault among them stays a general
+        // error (MD5-5)
+        use crate::context::ErrorClass;
+        Err(match class {
+            Some(ErrorClass::Refusal) if options.throw_on_error => {
+                Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
+            }
+            Some(class @ (ErrorClass::AuthenticationRequired | ErrorClass::Unauthorized)) if options.throw_on_error => {
+                Error::of_kind(class.kind(), errors.join("\n"))
+            }
+            _ => Error::new(errors.join("\n")),
         })
     }
 }
@@ -919,13 +926,13 @@ fn failure_kind(
     text: &str,
 ) -> crate::context::ErrorKind {
     use crate::context::ErrorKind;
+    // what the errors since the mark were, a sign-in or an authorization refusal kept as itself (MD5-5)
+    let recorded = since.and_then(|mark| messages.kind_since(mark));
     match kind {
-        ErrorKind::RollbackOnly if since.is_some_and(|mark| messages.refusals_since(mark).is_some()) => {
-            ErrorKind::Conflict
-        }
-        ErrorKind::RollbackOnly => ErrorKind::General,
+        // after refusals and no fault: theirs; else a fault marked it without a word
+        ErrorKind::RollbackOnly => recorded.unwrap_or(ErrorKind::General),
         ErrorKind::General if since.is_some_and(|mark| messages.restates_refusals_since(mark, text)) => {
-            ErrorKind::Conflict
+            recorded.unwrap_or(ErrorKind::Conflict)
         }
         other => other,
     }

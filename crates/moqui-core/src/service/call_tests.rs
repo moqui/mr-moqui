@@ -749,6 +749,23 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
                         ec.message.clearErrors()
                         throw Object.assign(new Error(errors), refused ? {moquiRefusal: true} : {})</script></actions>
                 </service>
+                <service verb="deny" noun="Helper">
+                    <actions><script>ec.message.addError('Not your record', 'Unauthorized')
+                        const mark = ec.message.errorMark()
+                        const errors = ec.message.errorsString
+                        ec.message.clearErrors()
+                        throw Object.assign(new Error(errors), mark)</script></actions>
+                </service>
+                <service verb="outer" noun="IgnoringHelper">
+                    <out-parameters><parameter name="after"/></out-parameters>
+                    <actions>
+                        <service-call name="deny#Helper" ignore-error="true"/>
+                        <set field="after" value="ran"/>
+                    </actions>
+                </service>
+                <service verb="deny" noun="Recorded">
+                    <actions><script>ec.message.addError('Not your record', 'Unauthorized')</script></actions>
+                </service>
                 <service verb="fault" noun="Recorded">
                     <actions><script>ec.message.addFault('The mail server did not answer')</script></actions>
                 </service>
@@ -845,6 +862,11 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     assert!(!fault, "a throw marked moquiRefusal is a refusal: {errors}");
     let (fault, errors) = fault_of("clear#ThenThrow");
     assert!(!fault, "refusals cleared and thrown marked: {errors}");
+    // a helper's authorization refusal it cleared and threw with errorMark() is a refusal recorded, not the framework's
+    // authorization failure, which would pass the caller's ignore-error (MD5-5)
+    let out = sync("outer#IgnoringHelper", &BTreeMap::new()).expect("the caller goes on");
+    assert_eq!(out.get("after").and_then(Value::as_str), Some("ran"));
+    ctx.message().clear_errors();
     // a checked call that throws its recorded errors: Unprocessable only when they are all refusals
     let checked = |name: &str| {
         let options = super::CallOptions {
@@ -859,6 +881,8 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     };
     assert_eq!(checked("refuse#Inner"), crate::context::ErrorKind::Unprocessable);
     assert_eq!(checked("fault#Recorded"), crate::context::ErrorKind::General);
+    // the user's own missing permission keeps its kind: a 403 with its reason, which an outbox fails as not allowed
+    assert_eq!(checked("deny#Recorded"), crate::context::ErrorKind::Unauthorized);
     // a tolerant call takes the errors back and keeps what they were, so a caller that records its error again (a
     // shell provider's mutation) records a fault as a fault
     let tolerant = |name: &str| {
@@ -2135,5 +2159,78 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         assert!(fresh(&stamp_of("moqui.test.StampLocked", "lockedId", "NEW")));
     }
     let _ = std::fs::remove_file(&screen);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD5-5, the server side of an outbox's mail state change (basic-comms InboxServices.set#ThreadState): a target whose
+/// change failed (a fault) is in failedList with fault true, which the apps' outbox sends again; one refused (a message
+/// not found, a store it does not know) has none. The mail service under it is a stub here, so the fault is a real one
+/// on any database.
+#[test]
+fn a_thread_state_target_that_faulted_is_marked_a_fault() {
+    let dir = std::env::temp_dir().join(format!("moqui-inbox-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mail = dir.join("service/org/moqui/mail");
+    std::fs::create_dir_all(&mail).unwrap();
+    std::fs::write(
+        mail.join("EmailClientServices.xml"),
+        r#"<services>
+    <service verb="set" noun="MessageFlags">
+        <in-parameters><parameter name="emailMessageId"/><parameter name="rootEmailMessageId"/>
+            <parameter name="read" type="Boolean"/><parameter name="flagged" type="Boolean"/></in-parameters>
+        <actions><script>
+            if (emailMessageId === 'FAULTS') ec.message.addFault('lock wait timeout')
+            else if (emailMessageId === 'MISSING') ec.message.addError('Email message MISSING not found')
+        </script></actions>
+    </service>
+</services>"#,
+    )
+    .unwrap();
+    let inbox = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/basic-comms/service/org/moqui/comms/InboxServices.xml");
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    // the file's other services may name what this test has not: only set#ThreadState runs
+    let _ = crate::service::lint(&[inbox, mail.join("EmailClientServices.xml")]).unwrap();
+    let target = |store: &str, field: &str, id: &str| {
+        let mut map = moqui_lib::object::ValueMap::default();
+        map.insert("store".to_string(), Value::string(store));
+        map.insert(field.to_string(), Value::string(id));
+        Value::Map(map)
+    };
+    let parameters = BTreeMap::from([
+        ("action".to_string(), Value::string("read")),
+        (
+            "targetList".to_string(),
+            Value::List(vec![
+                target("email", "emailMessageId", "FAULTS"),
+                target("email", "emailMessageId", "MISSING"),
+                target("elsewhere", "threadId", "X"),
+                target("email", "emailMessageId", "OK"),
+            ]),
+        ),
+    ]);
+    let out = sync("org.moqui.comms.InboxServices.set#ThreadState", &parameters).unwrap();
+    assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
+    let failed = match out.get("failedList") {
+        Some(Value::List(list)) => list.clone(),
+        other => panic!("no failedList: {other:?} {out:?}"),
+    };
+    let entry = |key: &str| {
+        failed
+            .iter()
+            .find_map(|entry| match entry {
+                Value::Map(map) if map.get("key").and_then(Value::as_str) == Some(key) => Some(map.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{key} is not in {failed:?}"))
+    };
+    assert_eq!(entry("email:FAULTS").get("fault"), Some(&Value::Bool(true)));
+    assert_eq!(entry("email:MISSING").get("fault"), None);
+    assert_eq!(entry("elsewhere:X").get("fault"), None);
+    assert_eq!(failed.len(), 3, "{failed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

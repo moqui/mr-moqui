@@ -535,10 +535,13 @@ test("the Inbox: a thread change that conflicted says it changed on the server a
     await open("/qapps/BasicComms/Inbox", "mail");
     await until(() => document.querySelector(".m-inbox-outbox") && document.querySelector(".m-inbox-outbox").textContent.includes("1 change waits to be made"), "the change waiting");
     const lists = asked("/apps/BasicComms/Inbox/Mail/threads").length;
-    move(state.id, { state: "conflict", current: { conflicts: [{ key: "email:E1", current: { archived: false }, message: "A new message came" }] } });
+    // with a thread that failed on the server every time beside it (MD5-5): named too, with its reason
+    move(state.id, { state: "conflict", current: { conflicts: [{ key: "email:E1", current: { archived: false }, message: "A new message came" }],
+        failed: [{ key: "email:T2", message: "lock wait timeout", fault: true }] } });
     const conflict = await until(() => document.querySelector(".m-inbox-outbox-change[data-outbox='conflict']"), "the conflict");
     assert.ok(conflict.textContent.includes("Archive"));
-    assert.ok(conflict.textContent.includes("Changed on the server: the thread shows its state there (A new message came)"));
+    assert.ok(conflict.textContent.includes("Changed on the server: the thread shows its state there (A new message came); Not made: lock wait timeout"),
+        conflict.textContent);
     await until(() => asked("/apps/BasicComms/Inbox/Mail/threads").length > lists, "the list read again");
     assert.ok(!document.querySelector(".m-inbox-outbox").textContent.includes("change waits"), "not counted as waiting");
     // a later change of the same thread waits: Retry would land after it and undo it, so it asks first

@@ -2256,18 +2256,10 @@ pub fn take_output() -> (u16, Vec<(String, String)>, Vec<u8>, bool) {
 /// sign-in or authorization refusal recorded as an error (a caught error of that kind) is 401 or 403, which a client holds
 /// until a sign-in, never a retried 500.
 pub(crate) fn error_status() -> u16 {
-    use crate::context::ErrorClass;
     ExecutionContext::with_current(|ec| {
-        let messages = ec.message();
-        if messages.has_fault() {
-            500
-        } else if messages.has_class(ErrorClass::AuthenticationRequired) {
-            401
-        } else if messages.has_class(ErrorClass::Unauthorized) {
-            403
-        } else {
-            400
-        }
+        ec.message()
+            .class_since(crate::context::ErrorMark::default())
+            .map_or(400, crate::context::ErrorClass::status)
     })
     .unwrap_or(500)
 }
