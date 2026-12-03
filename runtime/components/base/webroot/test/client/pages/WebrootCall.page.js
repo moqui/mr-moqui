@@ -99,6 +99,13 @@ test("the full-screen call keeps one column, and its tonal banners are a tint of
     const css = await (await fetch("/css/WebrootVue.qvt.css")).text();
     assert.ok(/\.m-call-full \.q-banner\.m-tonal\s*\{[^}]*background:rgba\(255,255,255,\.12\)/.test(css), "the full-screen call's tonal banners");
     assert.ok(/\.m-call-full > \.q-banner\s*\{[^}]*flex-shrink:0/.test(css), "a banner keeps its height in the column that does not wrap");
+    // in the light theme too: its text colors are the dark theme's (a light theme's warning or negative is about 2:1 on
+    // the dark tint), and the compact view (the stage and the hang-up bar) gives up the screen's min-height to the banners
+    const full = (css.match(/\.m-call-full\s*\{([^}]*)\}/) || [])[1] || "";
+    for (const name of ["--m-warning-text", "--m-negative-text", "--m-positive-text", "--m-link", "--m-text"]) {
+        assert.ok(new RegExp(name + ":").test(full), "the full-screen call sets " + name);
+    }
+    assert.ok(/\.m-call-full > \.m-call-compact\s*\{[^}]*flex:1 1 auto;[^}]*min-height:0 !important/.test(css), "the compact view fits the screen");
 });
 
 test("a call shows in the side panel on a desktop's width and on the call screen on a phone's", () => {
