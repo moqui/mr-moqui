@@ -50,11 +50,15 @@ class ChatActionReceiver : BroadcastReceiver() {
                 Native.work {
                     try {
                         val why = outbox.read(app, account, room, eventSeq)
-                        if (why != null) Log.w(ChatNotifications.TAG, "The read was not queued: $why")
-                        else FlushWorker.background(app)
+                        if (why != null) {
+                            // not queued: the notification stays, to mark read again or open
+                            Log.w(ChatNotifications.TAG, "The read was not queued: $why")
+                        } else {
+                            FlushWorker.background(app)
+                            // read up to the message it showed: a newer one that came meanwhile stays
+                            ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })
+                        }
                     } finally {
-                        // read up to the message it showed: a newer one that came meanwhile stays
-                        ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })
                         pending.finish()
                     }
                 }

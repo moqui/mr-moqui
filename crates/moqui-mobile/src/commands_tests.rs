@@ -13,8 +13,8 @@
  */
 
 use super::{
-    call_name, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title, orientation_of,
-    sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
+    call_name, chat_clear_of, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title,
+    orientation_of, sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
 };
 use crate::calls::notify_signature;
 
@@ -111,6 +111,18 @@ fn a_tag_is_one_notification_id_per_account() {
     assert_eq!(chat_room_of("chat-100"), Some("100"));
     assert_eq!(chat_room_of("call-100"), None);
     assert_eq!(chat_room_of("chat-a/b"), None);
+}
+
+/// A page's read of a room up to a message reaches the native code with that message (it keeps a newer message's
+/// notification, and shows none at or below it again); Mark all read is every room; no seq is 0, up to the newest.
+#[test]
+fn a_read_clears_a_rooms_notification_up_to_the_message_read() {
+    assert_eq!(chat_clear_of("chat-100", Some(8)), Some(("100", 8)));
+    assert_eq!(chat_clear_of(" chat-100 ", None), Some(("100", 0)));
+    assert_eq!(chat_clear_of("chat-100", Some(0)), Some(("100", 0)));
+    assert_eq!(chat_clear_of("chat-100", Some(-3)), Some(("100", 0)));
+    assert_eq!(chat_clear_of("chat-*", Some(8)), Some(("*", 0)));
+    assert_eq!(chat_clear_of("call-100", Some(8)), None);
 }
 
 /// A call's name as a car or a watch shows it: one line of at most 80 characters, none when the page gave none.

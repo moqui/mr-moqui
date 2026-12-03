@@ -161,16 +161,30 @@ class ChatRulesTest {
         assertTrue(order.take("r", 40, none, showing))
         assertTrue(order.take("r", 41, none, showing))
         // read up to 41 on the desktop (the server's clear), or by Mark read on 41: the notification goes
-        assertTrue(order.read("r", 41))
+        assertTrue(order.read("r", 41) { 41L })
         assertFalse("40's late push: read already", order.take("r", 40, none, gone))
         clock.now += 10 * ChatRules.ORDER_WINDOW_MS
         assertFalse("long after, the notification gone: still read", order.take("r", 40, none, gone))
         assertTrue("42 came after the read: it shows", order.take("r", 42, none, gone))
         // 43 opened just before a Mark read of 42: the read keeps it
         assertTrue(order.take("r", 43, none, showing))
-        assertFalse("the newer message stays", order.read("r", 42))
+        assertFalse("the newer message stays", order.read("r", 42) { 43L })
         assertEquals(42L, order.readUpTo("r"))
         assertTrue(order.take("r", 43, none, showing))
+    }
+
+    @Test
+    fun aReadGoesByWhatTheNotificationShowsAndAFreshProcessReadsIt() {
+        val order = Clock().order()
+        // a process started for the read: nothing taken, the notification shows 12 (its extras)
+        assertFalse("read up to 8 while 12 shows: it stays", order.read("r", 8) { 12L })
+        assertFalse("12 is the room's newest now: 11 does not show", order.take("r", 11, none, showing))
+        assertTrue("read up to 12: it goes", order.read("r", 12) { 12L })
+        // 13 taken but not posted yet, 12 shows: a read up to 12 cancels 12, and 13 (above the floor) is still posted
+        assertTrue(order.take("r", 13, none, showing))
+        assertTrue(order.read("r", 12) { 12L })
+        assertEquals(12L, order.readUpTo("r"))
+        assertTrue("nothing shows: goes", order.read("r", 12) { null })
     }
 
     @Test
@@ -178,7 +192,7 @@ class ChatRulesTest {
         val order = Clock().order()
         assertTrue("nothing taken: goes", order.read("empty", null))
         order.take("r", 30, none, showing)
-        assertTrue("the room shown in the app: up to 30", order.read("r", null))
+        assertTrue("the room shown in the app: up to 30", order.read("r", null) { 30L })
         assertFalse(order.take("r", 29, none, gone))
         assertTrue(order.take("r", 31, none, gone))
         assertTrue("a read never lowers the floor", order.read("r", 10).let { order.readUpTo("r") == 30L })

@@ -453,16 +453,22 @@ pub(crate) fn dial_account(on: bool) -> Result<bool, String> {
     })
 }
 
-/// A room of `account` read in the app: its notification from a push goes (`ChatNotifications.clearRoom`).
-pub(crate) fn chat_clear(account: &str, room: &str) -> Result<(), String> {
+/// A room of `account` read in the app or on another device, up to `up_to` (0: not known): its notification from a
+/// push goes unless it shows a newer message (`ChatNotifications.clearRoom`).
+pub(crate) fn chat_clear(account: &str, room: &str, up_to: i64) -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.ChatNotifications"))?;
         let (account, room) = (env.new_string(account)?, env.new_string(room)?);
         env.call_static_method(
             &class,
             jni_str!("clearRoom"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-            &[JValue::Object(app), JValue::Object(&account), JValue::Object(&room)],
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&account),
+                JValue::Object(&room),
+                JValue::Long(up_to),
+            ],
         )?;
         Ok(())
     })

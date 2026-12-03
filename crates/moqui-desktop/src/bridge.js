@@ -143,7 +143,7 @@
             return invoke("notify", { title: String(given.title || ""), body: text(given.body), link: absolute(given.link), tag: text(given.tag) });
         },
         // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5), on a node's page as in the shell
-        notifyClear: (tag) => invoke("notify_clear", { tag: String(tag || "") }),
+        notifyClear: (tag, upTo) => invoke("notify_clear", { tag: String(tag || ""), upTo: Number(upTo) > 0 ? Math.floor(Number(upTo)) : null }),
         // the shellCounts of the shell, each a number
         setCounts: (counts) => {
             const numbers = {};
