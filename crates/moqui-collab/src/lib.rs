@@ -1006,6 +1006,50 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Append `markdown` to the page of `key` (`WikiPage:<id>`) while it is open on this server, as `user_id`, who may
+/// change it (a capture, plans/Autofill-Tools.md §3.10): written into the document, so the next save keeps it, and
+/// its update given to the room's clients ([`Event::Update`]). Answers false when the page is not open here: then the
+/// caller writes the page's text, which the next editor to join reads. A page open on another server of a cluster
+/// gets it from the row once this one writes it.
+///
+/// # Errors
+///
+/// A key that is not a wiki page, no right to change it, or a document that would pass its size limit.
+pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal> {
+    let page_id = wiki_page_id(key)?;
+    let Some(room) = room_of(key) else {
+        return Ok(false);
+    };
+    if !access(page_id, user_id)?.can_edit {
+        return Err(Refusal::new(403, "you may not change this page"));
+    }
+    let mut room = lock(&room);
+    if room.closed || !matches!(room.target.codec, Codec::Markdown) {
+        return Ok(false);
+    }
+    // a markdown text makes a state of about its size: refused before it is written, as an editor's update is
+    if room.state_bytes.saturating_add(markdown.len().saturating_mul(2)) > max_state_bytes() {
+        return Err(Refusal::new(
+            413,
+            format!("the document is larger than {} bytes", max_state_bytes()),
+        ));
+    }
+    let before = room.doc.transact().state_vector();
+    markdown::append(&room.doc, markdown);
+    let update = room.doc.transact().encode_state_as_update_v1(&before);
+    room.state_bytes = room.state_bytes.saturating_add(update.len());
+    room.dirty = true;
+    room.changed_at = Instant::now();
+    room.unsaved.insert(user_id.to_string());
+    room.last_editor = Some(user_id.to_string());
+    drop(room);
+    lock(events()).push(Event::Update {
+        document_key: key.to_string(),
+        update,
+    });
+    Ok(true)
+}
+
 /// The most bytes a co-edited document's state may take: `resource-facade@collab-max-state-bytes`, 8 MiB by default.
 fn max_state_bytes() -> usize {
     moqui_core::context::conf_env::setting("resource-facade@collab-max-state-bytes")

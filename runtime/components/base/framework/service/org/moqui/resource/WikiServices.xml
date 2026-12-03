@@ -1325,6 +1325,92 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
+
+    <service verb="capture" noun="WikiPage">
+        <description>Something read on the web kept in a page (plans/Autofill-Tools.md §3.10): the markdown of a selection,
+            an article or a link, made by the desktop app from the page (never its HTML), appended as a section under a
+            heading with its source's title, its link and the time, to the page named (wikiPageId, or a path in a space),
+            or a new page (parentPath and pageName); with no page named, today's note in the user's notes space (a page
+            named by the date, made on first use). A page open in the co-editor on this server takes the section through
+            its document (append#CollabMarkdown), so its editors see it and their next save keeps it; any other page gets
+            it as a new version (update#WikiPage, which checks the right to change it and cleans the markdown of raw
+            HTML). The source's link is kept only for an http or https URL.</description>
+        <in-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="parentPath"><description>A new page's parent, with pageName</description></parameter>
+            <parameter name="pageName"/>
+            <parameter name="markdown" required="true" allow-html="any"/>
+            <parameter name="sourceUrl"/>
+            <parameter name="sourceTitle" allow-html="any"><description>The page's title, as it has it: written as one
+                line of text, its marks and brackets escaped</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="versionName"/>
+            <parameter name="coEdited" type="Boolean"><description>The section went to the page's open co-edited document</description></parameter>
+            <parameter name="createdRecord" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <set field="coEdited" from="false"/>
+            <set field="createdRecord" from="false"/>
+            <if condition="!markdown || !markdown.trim()"><return error="true" message="Nothing to keep: the capture is empty"/></if>
+            <if condition="markdown.length &gt; 1048576"><return error="true" message="A capture is at most 1 MiB of text"/></if>
+            <!-- no page named: today's note in the user's notes space -->
+            <if condition="!wikiSpaceId &amp;&amp; !wikiPageId">
+                <service-call name="org.moqui.resource.WikiServices.ensure#UserNotesSpace" out-map="notes"/>
+                <if condition="ec.message.hasError()"><return/></if>
+                <set field="wikiSpaceId" from="notes.wikiSpaceId"/>
+                <if condition="!pagePath &amp;&amp; !pageName"><set field="pageName" from="ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd')"/></if>
+            </if>
+            <script><![CDATA[
+                // the section: a heading of the source's title, its link (http or https only) and the time; the title is
+                // the page's, so it is one line with no markdown of its own
+                const plain = (text) => String(text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[\\`*_\[\]<>#|]/g, (c) => '\\' + c).trim()
+                const title = plain(sourceTitle).slice(0, 300) || ec.l10n.localize('Captured')
+                const url = /^https?:\/\//i.test(String(sourceUrl || '')) && !/[\s<>()]/.test(String(sourceUrl)) ? String(sourceUrl).slice(0, 2048) : ''
+                const when = ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HH:mm')
+                section = '### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' + String(markdown).trim() + '\n'
+                if (!pagePath && pageName) pagePath = parentPath ? parentPath + '/' + pageName : pageName
+                // the version's note: the source's title or link as plain words
+                note = ec.l10n.localize('Captured') + ': ' + String(sourceTitle || sourceUrl || '')
+                    .replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[<>&"]/g, '').trim().slice(0, 200)
+            ]]></script>
+            <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" out-map="info"
+                    in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pagePath:pagePath}"/>
+            <if condition="ec.message.hasError()"><return/></if>
+            <if condition="info.wikiPage">
+                <set field="wikiPageId" from="info.wikiPage.wikiPageId"/>
+                <set field="wikiSpaceId" from="info.wikiPage.wikiSpaceId"/>
+                <set field="pagePath" from="info.wikiPage.pagePath"/>
+                <!-- open in the co-editor here: through its document, so the next save does not write over it -->
+                <service-call name="org.moqui.resource.CollabServices.append#CollabMarkdown" out-map="appended"
+                        in-map="{documentKey:'WikiPage:' + wikiPageId, markdown:section}"/>
+                <if condition="appended?.appended"><set field="coEdited" from="true"/><return/></if>
+                <if condition="ec.message.hasError()"><return/></if>
+                <set field="current" from="info.pageReference?.getText() ?? ''"/>
+                <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="updated"
+                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName,
+                            pageText:(current.trim() ? current.replace(/\s+$/, '') + '\n\n' : '') + section,
+                            versionNote:note}"/>
+                <set field="versionName" from="updated.versionName"/>
+                <return/>
+            </if>
+            <if condition="!pageName"><return error="true" message="No such page to keep it in"/></if>
+            <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="made"
+                    in-map="{wikiSpaceId:wikiSpaceId, parentPath:parentPath, pageName:pageName,
+                        pageText:'# ' + pageName + '\n\n' + section,
+                        versionNote:note}"/>
+            <if condition="ec.message.hasError()"><return/></if>
+            <set field="wikiPageId" from="made.wikiPageId"/>
+            <set field="pagePath" from="made.pagePath"/>
+            <set field="versionName" from="made.versionName"/>
+            <set field="createdRecord" from="made.createdRecord"/>
+        </actions>
+    </service>
     <service verb="clone" noun="WikiSpace" transaction-timeout="1800">
         <description>A new space with the pages of another, on the storage chosen as for create#WikiSpace (repositoryKind db
             or local for a git repository; a clone is written, so not a mirror). With copyHistory the pages keep their

@@ -582,6 +582,18 @@ pub fn seed(doc: &Doc, markdown: &str) {
     write_blocks(&mut txn, &fragment, &blocks);
 }
 
+/// Add a markdown text after the document's content (a capture appended to an open page, plans/Autofill-Tools.md
+/// §3.10).
+pub fn append(doc: &Doc, markdown: &str) {
+    let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+    let blocks = parse(markdown);
+    if blocks.is_empty() {
+        return;
+    }
+    let mut txn = doc.transact_mut();
+    write_blocks(&mut txn, &fragment, &blocks);
+}
+
 // ---------- out of the document ----------
 
 /// The markdown of the document's fragment.
