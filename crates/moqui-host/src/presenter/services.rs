@@ -51,6 +51,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, get_presenter_panel)?;
     moqui_core::rust_service!(map, end_all_presenter_sessions)?;
     moqui_core::rust_service!(map, sign_in_presenter)?;
+    moqui_core::rust_service!(map, check_presenter_readiness)?;
     Ok(())
 }
 
@@ -1050,6 +1051,79 @@ fn get_presenter_sessions(_parameters: &Parameters, facade: &EntityFacade) -> Ou
     Ok(BTreeMap::from([(
         "sessions".to_string(),
         moqui_lib::json::from_json(&Json::Array(sessions)),
+    )]))
+}
+
+/// The readiness provider of the presenter's browser workers.
+const READINESS: &str = "agent.presenterWorkers";
+
+/// The readiness of the presenter's browsers: its state (`ready` or `warning`), reason code and message. `child` is a
+/// child worker of this server (no `worker-urls`), `blocked` why no worker may take a session when none may.
+pub(crate) fn readiness_of(
+    enabled: bool,
+    child: bool,
+    production: bool,
+    blocked: Option<&str>,
+) -> (&'static str, Option<&'static str>, String) {
+    if !enabled {
+        return ("ready", None, "The Assist presenter is off".to_string());
+    }
+    if child && production {
+        return (
+            "warning",
+            Some("CHILD_WORKER"),
+            "The presenter's browser worker runs as a child of this server, as its user, with its files, conf and \
+             database credentials in reach: run it under a user of its own or in a container (calls/presenter@worker-urls)"
+                .to_string(),
+        );
+    }
+    match blocked {
+        Some(why) if why != "every browser worker is full" => (
+            "warning",
+            Some("NO_WORKER"),
+            format!("No browser worker can take a presenter: {why}"),
+        ),
+        _ => (
+            "ready",
+            None,
+            "The presenter's browser workers are connected".to_string(),
+        ),
+    }
+}
+
+/// `check#PresenterReadiness`, the readiness provider `agent.presenterWorkers` (`ADMIN_OVERVIEW_VIEW` or
+/// `AgentAdmin`): one check, a warning for a child worker in production or no worker that may take a session.
+fn check_presenter_readiness(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if param(parameters, "providerKey") != READINESS {
+        return Err(LibError::new(format!(
+            "Unknown presenter readiness check {}",
+            param(parameters, "providerKey")
+        )));
+    }
+    let permitted = |name: &str| moqui_core::user::has_permission(name).unwrap_or(false);
+    if !permitted("ADMIN_OVERVIEW_VIEW") && !permitted("AgentAdmin") {
+        return Err(LibError::new("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required"));
+    }
+    let blocked = presenter().and_then(|presenter| match presenter.links.roomiest() {
+        Some(_) => None,
+        None => Some(presenter.links.why_none()),
+    });
+    let (state, reason, message) = readiness_of(
+        super::enabled(),
+        super::setting("worker-urls").is_empty(),
+        moqui_core::context::conf_env::setting("instance@instance-purpose").trim() == "production",
+        blocked.as_deref(),
+    );
+    let mut check = moqui_lib::object::ValueMap::default();
+    check.insert("checkKey".to_string(), Value::string(READINESS));
+    check.insert("title".to_string(), Value::string("Assist presenter's browsers"));
+    check.insert("state".to_string(), Value::string(state));
+    check.insert("reasonCode".to_string(), reason.map_or(Value::Null, Value::string));
+    check.insert("message".to_string(), Value::string(message));
+    check.insert("subject".to_string(), Value::string("Instance"));
+    Ok(BTreeMap::from([(
+        "checks".to_string(),
+        Value::List(vec![Value::Map(check)]),
     )]))
 }
 

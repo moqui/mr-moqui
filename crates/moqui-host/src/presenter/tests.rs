@@ -16,6 +16,7 @@ use moqui_llm::browser::BrowserError;
 use serde_json::json;
 
 use super::answer_of;
+use super::services::readiness_of;
 
 #[test]
 fn a_worker_reply_is_the_tools_answer_or_its_refusal() {
@@ -35,5 +36,24 @@ fn a_worker_reply_is_the_tools_answer_or_its_refusal() {
     assert_eq!(
         answer_of(&json!({"ok": false, "error": "failed"})),
         Err(BrowserError::Failed("failed".into()))
+    );
+}
+
+#[test]
+fn the_readiness_warns_of_a_child_worker_in_production_and_of_no_worker() {
+    assert_eq!(
+        readiness_of(false, true, true, Some("no browser worker is connected")).0,
+        "ready"
+    );
+    let (state, reason, _) = readiness_of(true, true, true, None);
+    assert_eq!((state, reason), ("warning", Some("CHILD_WORKER")));
+    assert_eq!(readiness_of(true, true, false, None).0, "ready");
+    let (state, reason, message) = readiness_of(true, false, true, Some("no browser worker is connected"));
+    assert_eq!((state, reason), ("warning", Some("NO_WORKER")));
+    assert!(message.contains("no browser worker is connected"));
+    // full is busy, not a problem to fix
+    assert_eq!(
+        readiness_of(true, false, true, Some("every browser worker is full")).0,
+        "ready"
     );
 }

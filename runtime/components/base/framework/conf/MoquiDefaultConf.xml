@@ -381,8 +381,8 @@
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
             opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit. -->
         <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
-                act-preview-ms="600" confirm-seconds="120" no-host-minutes="5" idle-minutes="30" max-minutes="240"
-                failure-limit="3" act-screenshots="false" warm-browsers="0" external-allow="" external-block=""/>
+                act-preview-ms="600" no-host-minutes="5" idle-minutes="30" max-minutes="240" failure-limit="3"
+                external-allow="" external-block=""/>
         <captions enabled="false" provider="llm" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
                 language="" store="false" retention-days="30" prompt-audio=""/>
         <queue tick-seconds="5" prompt-location=""/>

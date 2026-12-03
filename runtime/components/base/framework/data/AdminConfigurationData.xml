@@ -634,6 +634,12 @@ along with this software (see the LICENSE.md file). If not, see
             description="While mesh radios are attached, this server's clock is synchronized: a radio's clock is set from it and never goes back"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.chat.MeshClockServices.check#ClockReadiness"
             requiredPermission="ADMIN_CONNECTION_VIEW" sequenceNum="38"/>
+    <!-- The Assist presenter's browser workers (plans/Assist-Presenter.md §2.2), org.moqui.agent.PresenterServices.check#PresenterReadiness
+        (crates/moqui-host/src/presenter/services.rs; its grant is data/AgentTypeData.xml PresenterReadiness) -->
+    <moqui.server.ReadinessProvider providerKey="agent.presenterWorkers" version="1" ownerApp="System" title="Assist presenter's browsers"
+            description="A browser worker may take a presenter, and in production none runs as a child of this server"
+            healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.agent.PresenterServices.check#PresenterReadiness"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" sequenceNum="145"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminTopic" fixId="ReportAlert" sequenceNum="40"/>

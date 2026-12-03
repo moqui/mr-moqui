@@ -169,6 +169,13 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.StatusItem statusId="AgpqDropped" statusTypeId="AgentPresenterRequest" statusCode="dropped" sequenceNum="6" description="Dropped"/>
     <moqui.basic.StatusItem statusId="AgpqCancelled" statusTypeId="AgentPresenterRequest" statusCode="cancelled" sequenceNum="7" description="Cancelled"/>
     <moqui.basic.StatusItem statusId="AgpqDeclined" statusTypeId="AgentPresenterRequest" statusCode="declined" sequenceNum="8" description="Declined"/>
+    <!-- the readiness check of its browser workers (agent.presenterWorkers in AdminConfigurationData.xml), which checks
+        ADMIN_OVERVIEW_VIEW or AgentAdmin itself -->
+    <moqui.security.ArtifactGroup artifactGroupId="PresenterReadiness" description="Assist presenter: its readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="PresenterReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.agent.PresenterServices.check#PresenterReadiness"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="PresenterReadinessALL" userGroupId="ALL_USERS" artifactGroupId="PresenterReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
     <!-- ========== Enumerations ========== -->
     <moqui.basic.EnumerationType enumTypeId="AgentClassification" description="Agent Tool Classification"/>

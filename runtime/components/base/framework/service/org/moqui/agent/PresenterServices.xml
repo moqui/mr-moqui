@@ -170,6 +170,16 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="ended" type="Long"/><parameter name="reasonCode"/></out-parameters>
     </service>
 
+    <service verb="check" noun="PresenterReadiness" type="rust" location="moqui_host::presenter::services::check_presenter_readiness">
+        <description>The readiness provider agent.presenterWorkers, answering the readiness contract's checks and
+            changing nothing: warning CHILD_WORKER for a browser worker started as a child of a production server (as its
+            user, with its files in reach: plans/Assist-Presenter.md §2.2), NO_WORKER when no worker may take a session
+            (none connected, or its sandbox refused); ready otherwise, or while the presenter is off. Refuses
+            (PERMISSION_DENIED) a caller with neither ADMIN_OVERVIEW_VIEW nor AgentAdmin.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
+    </service>
+
     <service verb="claim" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::claim_presenter_session"
             authenticate="false" allow-remote="false">
         <description>From start#PresenterSession, in a transaction of its own: with the call's row locked, the session's

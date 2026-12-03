@@ -21,6 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -173,6 +174,8 @@ pub(crate) struct Session {
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The call tab (AP2): its target and flat session once opened.
     call: Mutex<Option<(String, String)>>,
+    /// The page asked for a file to upload since the last act: no file is ever given (§2.9), and the act says so.
+    upload_refused: AtomicBool,
 }
 
 /// Run in every frame of the content tab before its own scripts: no WebRTC there (the call tab's is the only media).
@@ -278,6 +281,7 @@ impl Session {
             busy: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(Vec::new()),
             call: Mutex::new(None),
+            upload_refused: AtomicBool::new(false),
         });
         // the page's events: requests to judge, navigations to report, and the end when the browser goes
         let sign_in = spec
@@ -298,6 +302,10 @@ impl Session {
         ));
         lock(&session.tasks).extend([page_task, browser_task]);
         session.page_call("Page.enable", json!({})).await?;
+        // uploads refused: a file chooser opens no dialog and is never given a file (Page.fileChooserOpened)
+        session
+            .page_call("Page.setInterceptFileChooserDialog", json!({ "enabled": true }))
+            .await?;
         session.page_call("DOM.enable", json!({})).await?;
         session.page_call("Accessibility.enable", json!({})).await?;
         session
@@ -695,6 +703,11 @@ impl Session {
         if lock(&self.refs).is_empty() {
             wait_for(&mut events, "Page.loadEventFired", LOAD_WAIT).await;
         }
+        let done = if self.upload_refused.swap(false, Ordering::Relaxed) {
+            format!("{done}; the page asked for a file to upload, and the presenter uploads nothing")
+        } else {
+            done
+        };
         self.answer(done).await
     }
 
@@ -1070,6 +1083,10 @@ async fn page_loop(
                 if let Err(err) = result {
                     tracing::debug!("presenter: a paused request was not answered: {err}");
                 }
+            }
+            "Page.fileChooserOpened" => {
+                tracing::info!("presenter: an upload was refused");
+                session.upload_refused.store(true, Ordering::Relaxed);
             }
             "Page.frameNavigated" if params.pointer("/frame/parentId").is_none() => {
                 lock(&session.refs).clear();
