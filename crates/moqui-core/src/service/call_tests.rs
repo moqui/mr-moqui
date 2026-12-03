@@ -1672,3 +1672,106 @@ fn checked_calls_preserve_conflicts_while_legacy_calls_record_them() {
     .unwrap_err();
     assert_eq!(error.kind(), crate::context::ErrorKind::Conflict);
 }
+
+/// A `lastUpdatedStamp` posted to an implicit entity-auto create or update from a web request is not written: the row
+/// takes the transaction's stamp, so a request cannot backdate it. An update of an entity with optimistic locking still
+/// checks it, and a call outside a request keeps a given stamp as before.
+#[test]
+fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
+    let dir = std::env::temp_dir().join(format!("moqui-svc-posted-stamp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["entity", "conf"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let real = crate::testing::framework_dir();
+    moqui_lib::fs_link::link(
+        &real.join("conf/MoquiDefaultConf.xml"),
+        &dir.join("conf/MoquiDefaultConf.xml"),
+    )
+    .unwrap();
+    for entry in std::fs::read_dir(real.join("entity")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            moqui_lib::fs_link::link(&entry.path(), &dir.join("entity").join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::write(
+        dir.join("entity/StampEntities.xml"),
+        r#"<entities><entity entity-name="StampLocked" package="moqui.test" optimistic-lock="true">
+            <field name="lockedId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+        </entity></entities>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_at(&dir);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let old = basic_convert(&Value::I64(1_000_000), "Timestamp").value;
+    let call = |service: &str, fields: &[(&str, Value)]| {
+        let params: BTreeMap<String, Value> = fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        super::sync_checked(service, &params, &super::CallOptions::default())
+    };
+    let stamp_of = |entity: &str, pk: &str, id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq(pk, Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the row")
+            .get("lastUpdatedStamp")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Access")),
+            bytes::Bytes::new(),
+        );
+        call(
+            "create#moqui.test.TestEntity",
+            &[("testId", Value::string("POSTED")), ("lastUpdatedStamp", old.clone())],
+        )
+        .unwrap();
+        let created = stamp_of("moqui.test.TestEntity", "testId", "POSTED");
+        assert!(!created.is_null() && created != old, "{created:?}");
+        call(
+            "update#moqui.test.TestEntity",
+            &[
+                ("testId", Value::string("POSTED")),
+                ("testMedium", Value::string("changed")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        )
+        .unwrap();
+        let updated = stamp_of("moqui.test.TestEntity", "testId", "POSTED");
+        assert!(!updated.is_null() && updated != old, "{updated:?}");
+        // optimistic locking: the posted stamp is the version read, and a stale one is refused
+        call("create#moqui.test.StampLocked", &[("lockedId", Value::string("L1"))]).unwrap();
+        let refused = call(
+            "update#moqui.test.StampLocked",
+            &[
+                ("lockedId", Value::string("L1")),
+                ("note", Value::string("stale")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        );
+        let text = refused.expect_err("a stale stamp is refused").message().to_string();
+        assert!(text.contains("updated by someone else"), "{text}");
+        ctx.message().clear_errors();
+    }
+    // outside a request a given stamp is kept, as Java's setFields
+    call(
+        "create#moqui.test.TestEntity",
+        &[("testId", Value::string("SCRIPTED")), ("lastUpdatedStamp", old.clone())],
+    )
+    .unwrap();
+    assert_eq!(stamp_of("moqui.test.TestEntity", "testId", "SCRIPTED"), old);
+    let _ = std::fs::remove_dir_all(&dir);
+}

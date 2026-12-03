@@ -471,3 +471,8 @@ Found when the Java System and Tools screens were compared with these ([Tools-Fa
 | schema | Liquibase changelog output is replaced by Download DDL | [Tools-Database](archive/Tools-Database.md) §2.1 |
 | artifact statistics | Monitor › Artifacts exports CSV and XLSX; the XML export of Java's Artifact Hit Summary and Bins is gone with them | [Monitoring](archive/Monitoring.md) |
 
+## Posted stamps (2026-12-03)
+
+| Area | Difference | Rationale / where documented |
+|---|---|---|
+| entity-auto | An implicit entity-auto call (`create#`, `update#`, `store#` of an entity) made while a web request runs, and the entity REST writes, do not write a `lastUpdatedStamp` they were given: the row takes the transaction's stamp. An update of an entity with optimistic locking still takes it as the version the caller read, checked and never written. Java's `setFields` copies it like any field, so a create keeps it and an update keeps a changed one | A request could backdate a row (System › Access's bare membership transitions, the entity REST); a stamp is the write's time, which other code (data feeds, sync, the location share snapshots) trusts. Calls outside a request (scripts, services, jobs, data loads) keep a given stamp. `posted_stamp_kept` and `run_entity`, `service/call.rs`; `service/rest.rs`; test `a_stamp_posted_from_a_request_is_replaced_by_the_transactions` |

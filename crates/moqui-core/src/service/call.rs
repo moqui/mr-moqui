@@ -1524,7 +1524,13 @@ fn execute(
                 .map_err(|err| LibError::new(err.message()).with_source(err))
             })
         }
-        ServiceKind::EntityAuto => run_entity(facade, &def.verb, &def.noun, parameters, 0, generic),
+        ServiceKind::EntityAuto => {
+            let call = AutoCall {
+                generic,
+                from_request: def.service_type == "entity-implicit" && crate::web::current_request().is_some(),
+            };
+            run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
+        }
         ServiceKind::Inline => run_inline(def, parameters),
     }
 }
@@ -1690,21 +1696,41 @@ pub fn account_write_refusal(
         }))
 }
 
-/// An entity-auto write of `noun` and the records nested in it. `generic`: the call is a generic one
-/// ([`CallOptions::generic`]), so the record and each nested one is refused where a generic write is refused; the
-/// framework's own calls (a service's or screen's `service-call`, [`store_entity`]) pass false.
+/// How an entity-auto write was called, for it and the records nested in it.
+#[derive(Clone, Copy, Default)]
+struct AutoCall {
+    /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
+    /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
+    generic: bool,
+    /// An implicit entity-auto call made while a web request runs: a `lastUpdatedStamp` it was given is not written
+    /// ([`posted_stamp_kept`]).
+    from_request: bool,
+}
+
+/// Whether a `lastUpdatedStamp` given to an entity-auto `verb` of `noun` from a web request is kept: only for an update
+/// of an entity with optimistic locking, where it is the version the caller read, checked and never written. Elsewhere
+/// the write takes the transaction's stamp, so a request cannot backdate a row (a deliberate difference from Java's
+/// `setFields`, plans/Parity-Diffs.md).
+pub(crate) fn posted_stamp_kept(facade: &EntityFacade, verb: &str, noun: &str) -> bool {
+    verb == "update"
+        && facade
+            .with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))
+            .unwrap_or(false)
+}
+
+/// An entity-auto write of `noun` and the records nested in it.
 fn run_entity(
     facade: &EntityFacade,
     verb: &str,
     noun: &str,
     parameters: &BTreeMap<String, Value>,
     depth: u32,
-    generic: bool,
+    call: AutoCall,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     if depth > 8 {
         return Err(LibError::new("nested entity-auto is too deep"));
     }
-    if generic {
+    if call.generic {
         let refusal = match generic_entity_refusal(facade, noun, parameters) {
             Ok(None) => account_write_refusal(facade, verb, noun, parameters)?,
             Ok(refusal) => refusal,
@@ -1722,9 +1748,14 @@ fn run_entity(
             "Entity {noun} is written only by its own services, not by {verb}#{noun}"
         )));
     }
-    // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came.
+    // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came, but
+    // for a `lastUpdatedStamp` posted to it from a web request, which is not written ([`posted_stamp_kept`]).
+    let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
-        !reserved(key) && entity.has_field(key) && !matches!(value, Value::Map(_) | Value::List(_))
+        !reserved(key)
+            && entity.has_field(key)
+            && !matches!(value, Value::Map(_) | Value::List(_))
+            && !(drop_stamp && key == "lastUpdatedStamp")
     };
     let pk_names = crate::entity::cache::pk_field_names(facade, noun)?;
     let pk_names: &[String] = &pk_names;
@@ -1811,7 +1842,7 @@ fn run_entity(
     }
     // a nested record takes the reasons passed with it, not its parent's
     drop(reasons);
-    nest(facade, verb, noun, parameters, &record, depth, generic)?;
+    nest(facade, verb, noun, parameters, &record, depth, call)?;
     let mut out = status_out;
     for pk in pk_names {
         if let Some(value) = record.get(pk) {
@@ -1876,7 +1907,7 @@ pub(crate) fn store_entity(
     entity_name: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    run_entity(facade, "store", entity_name, parameters, 0, false)
+    run_entity(facade, "store", entity_name, parameters, 0, AutoCall::default())
 }
 
 fn assign_sequence(facade: &EntityFacade, record: &mut EntityValue, pk_names: &[String]) -> Result<(), LibError> {
@@ -2007,7 +2038,7 @@ fn nest(
     parameters: &BTreeMap<String, Value>,
     record: &EntityValue,
     depth: u32,
-    generic: bool,
+    call: AutoCall,
 ) -> Result<(), LibError> {
     let child_verb = if verb == "delete" { "delete" } else { "store" };
     for (key, value) in parameters {
@@ -2023,7 +2054,7 @@ fn nest(
         };
         for mut child in children {
             fill_link(&mut child, parameters, record, &link);
-            run_entity(facade, child_verb, &link.entity, &child, depth + 1, generic)?;
+            run_entity(facade, child_verb, &link.entity, &child, depth + 1, call)?;
         }
     }
     Ok(())
