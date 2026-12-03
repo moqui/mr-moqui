@@ -15,8 +15,8 @@ import org.json.JSONObject
  * goes to Rust ([token]), which registers it with each account's server (`/qapps/registerClientPush`) with that
  * account's own push keys, tried again until each answers ([RegisterWorker]). An FCM push's data comes to [onMessage]:
  * a call's ring and its end to [CallManager] (opened first when it is sealed, so its caller is never in clear text at
- * Google, and by the account whose keys open it), the rest to [ChatNotifications]. A UnifiedPush message comes opened
- * ([UnifiedPushService]) to [onOpened].
+ * Google, and by the account whose keys open it), a contact book's change to [ContactsSync] (a sync of the account's
+ * contacts), the rest to [ChatNotifications]. A UnifiedPush message comes opened ([UnifiedPushService]) to [onOpened].
  */
 object Push {
     private const val TAG = "moqui-push"
@@ -93,6 +93,30 @@ object Push {
         val received = System.currentTimeMillis()
         val kind = data["kind"] ?: ""
         val enc = data["enc"]
+        // a contact book this phone syncs changed (plans/Comms-Messaging2.md §4): taken before the chat's hand-off, which
+        // drops a kind it does not know. Opened for its account, as a sealed ring is; with nothing sealed (a registration
+        // without push keys) every account with the sync on syncs
+        if (kind == "contactsChanged") {
+            PushCheck.arrived(app, kind)
+            if (enc == null) {
+                ContactsSync.requestSyncAll(app)
+                return
+            }
+            Native.open {
+                val opened = if (Native.ensure(app)) Native.openPush(Native.dataDir(app), data["pushId"] ?: "", kind, enc) else null
+                val json = try {
+                    opened?.let { JSONObject(it) }
+                } catch (err: Exception) {
+                    null
+                }
+                if (json == null) {
+                    Log.w(TAG, "A contactsChanged that does not open: dropped")
+                    return@open
+                }
+                main.post { onOpened(app, json, received) }
+            }
+            return
+        }
         if (kind != "ring" && kind != "ringEnded") {
             ChatNotifications.onPush(app, data)
             return
@@ -129,6 +153,12 @@ object Push {
     fun onOpened(context: Context, opened: JSONObject, received: Long = System.currentTimeMillis()) {
         val app = context.applicationContext
         val kind = opened.optString("kind", "")
+        // a contact book of the account the keys proved changed: its sync now, expedited (plans/Comms-Messaging2.md §4)
+        if (kind == "contactsChanged") {
+            val account = ChatRules.accountId(opened.optString("account", "")) ?: return
+            ContactsSync.requestSync(app, account)
+            return
+        }
         if (kind != "ring" && kind != "ringEnded") {
             ChatNotifications.show(app, opened)
             return

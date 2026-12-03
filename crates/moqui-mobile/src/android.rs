@@ -20,8 +20,9 @@
 //! `ndk-context` is never set here, since tao sets it once and would fail if it were set.
 //!
 //! The call path's call into the native code: the page's call state to `CallManager` ([`page_call_state`]); the
-//! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`]) and the calling account of the phone's
-//! dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
+//! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`], [`contact_photos`]), the contacts sync's
+//! permissions and Android account (`ContactsSync`, [`contacts_sync_ask`] and the rest, plans/Comms-Messaging2.md §4)
+//! and the calling account of the phone's dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
 //! plans/Chat-Mesh.md §4.7, CM10; `src/radio.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -329,6 +330,94 @@ pub(crate) fn contact_names(numbers: &[String]) -> Result<String, String> {
             .l()?;
         let named = env.cast_local::<jni::objects::JString>(named)?;
         named.try_to_string(env)
+    })
+}
+
+/// The thumbnails the phone's contacts have for `numbers` (`PhoneBook.photos`, JSON `{number: data URL}`); never asks.
+pub(crate) fn contact_photos(numbers: &[String]) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.PhoneBook"))?;
+        let numbers = env.new_string(numbers.join("\n"))?;
+        let photos = env
+            .call_static_method(
+                &class,
+                jni_str!("photos"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&numbers)],
+            )?
+            .l()?;
+        let photos = env.cast_local::<jni::objects::JString>(photos)?;
+        photos.try_to_string(env)
+    })
+}
+
+/// The contacts permissions for the contacts sync, asked after the app's dialog that says why when they are not given
+/// (`ContactsSync.ask`, plans/Comms-Messaging2.md §4): whether both are given. Waits for the answer, so never on the main
+/// thread.
+pub(crate) fn contacts_sync_ask() -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("ask"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(app)],
+        )?
+        .z()
+    })
+}
+
+/// The Android account of the MR Moqui account `account`, named `name`, made with its automatic and periodic syncs
+/// (every `period` seconds) and a first sync (`ContactsSync.addAccount`): whether Android took it.
+pub(crate) fn contacts_add_account(account: &str, name: &str, period: u32) -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        let (account, name) = (env.new_string(account)?, env.new_string(name)?);
+        env.call_static_method(
+            &class,
+            jni_str!("addAccount"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&account),
+                JValue::Object(&name),
+                JValue::Long(i64::from(period)),
+            ],
+        )?
+        .z()
+    })
+}
+
+/// The Android account of `account` removed, with its raw contacts and groups (`ContactsSync.removeAccount`).
+pub(crate) fn contacts_remove_account(account: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        let account = env.new_string(account)?;
+        env.call_static_method(
+            &class,
+            jni_str!("removeAccount"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&account)],
+        )?;
+        Ok(())
+    })
+}
+
+/// The phone's side of the sync's state of `account` (`ContactsSync.state`, JSON `{exists, lastSync, error, message}`).
+pub(crate) fn contacts_state(account: &str) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        let account = env.new_string(account)?;
+        let state = env
+            .call_static_method(
+                &class,
+                jni_str!("state"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&account)],
+            )?
+            .l()?;
+        let state = env.cast_local::<jni::objects::JString>(state)?;
+        state.try_to_string(env)
     })
 }
 

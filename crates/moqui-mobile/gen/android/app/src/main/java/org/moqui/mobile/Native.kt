@@ -48,6 +48,12 @@ object Native {
     @JvmStatic external fun chatRead(dataDir: String, account: String, chatRoomId: String, eventSeq: Long): String?
     @JvmStatic external fun ackPush(dataDir: String, account: String, ackId: String)
     /**
+     * One contacts sync of `account` ([ContactsSync.perform], plans/Comms-Messaging2.md §4): the phone's state as JSON in,
+     * Rust's CardDAV requests made, and `{plan, period}` or `{error: unauthorized | failed | off, message, period}` out
+     * (src/contacts.rs). On the sync adapter's thread, never the main one.
+     */
+    @JvmStatic external fun contactsSync(dataDir: String, account: String, localJson: String): String?
+    /**
      * A fix of a live location share ([LocationShareService]; JSON, empty for none: a point that waited) to Rust, the
      * host command `report_location`, which keeps the newest point and sends it with the account's device key: what it
      * came to, as JSON (`{state: sent | waiting | dropped | idle | stopped, waitMs, reason}`). Not on the main thread.

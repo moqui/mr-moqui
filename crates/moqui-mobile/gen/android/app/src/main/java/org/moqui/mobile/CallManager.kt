@@ -66,6 +66,8 @@ object CallManager {
         var answeredAt = 0L
         /** The page joined its media. */
         var joined = false
+        /** The caller's photo from the phone's contacts (a phone leg's number, [PhoneBook.lookup]), or null. */
+        var photo: android.graphics.Bitmap? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -166,7 +168,18 @@ object CallManager {
             return
         }
         if (opened != null) {
-            onMain { rang(context, data, id, opened, received) }
+            // a phone leg's caller (`callerNumber`, only in the sealed part): their name and photo from the phone's
+            // contacts, the synced ones too (plans/Comms-Messaging2.md §4), read off the main thread
+            val number = data["callerNumber"]?.takeIf { it.isNotBlank() }
+            if (number == null) {
+                onMain { rang(context, data, id, opened, received, null) }
+                return
+            }
+            Native.open {
+                val contact = PhoneBook.lookup(context, number)
+                val photo = PhoneBook.bitmap(context, contact)
+                onMain { rang(context, data, id, opened, received, contact?.name, photo) }
+            }
             return
         }
         val pushId = data["pushId"] ?: ""
@@ -174,12 +187,21 @@ object CallManager {
             val account = if (Native.ensure(context)) Native.ringAccount(Native.dataDir(context), pushId) else null
             onMain {
                 if (account == null) Log.w(TAG, "A ring of $id that is no one account's here (push $pushId): dropped")
-                else rang(context, data, id, account, received)
+                else rang(context, data, id, account, received, null)
             }
         }
     }
 
-    private fun rang(context: Context, data: Map<String, String>, id: String, account: String, received: Long) {
+    /** A ring shown: by the contact's name ([contactName], with its [photo]) when the phone has the caller, else the push's. */
+    private fun rang(
+        context: Context,
+        data: Map<String, String>,
+        id: String,
+        account: String,
+        received: Long,
+        contactName: String?,
+        photo: android.graphics.Bitmap? = null,
+    ) {
         val now = System.currentTimeMillis()
         ended.entries.removeAll { now - it.value > CallRules.ENDED_MEMORY_MS }
         if (ended.containsKey("$account/$id")) {
@@ -192,8 +214,9 @@ object CallManager {
             return
         }
         if (calls.containsKey(id)) return
-        val caller = data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
+        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         val call = Call(id, account, caller, data["title"]?.take(200) ?: "", data["video"] == "true", expiresAt, State.RINGING)
+        call.photo = photo
         calls[id] = call
         // timers check the call is still this one: a later ring of the same id has its own
         main.postDelayed({ if (calls[id] === call) ringEnded(context, id, "timedOut") }, expiresAt - now)

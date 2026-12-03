@@ -98,6 +98,9 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
+        // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
+        // plans/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
+        resValue("string", "account_type", "$appId.account")
         // the hosts of MOQUI_ANDROID_LINK_HOSTS: a shared text's first link to one of them opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:

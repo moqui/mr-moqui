@@ -535,7 +535,16 @@
         contactsSearch: (term) => shellAsk("contacts_search", { term: String(term || "") })
             .then((list) => (Array.isArray(list) ? list : []), () => []),
         contactNames: (numbers) => shellAsk("contact_names", { numbers: (Array.isArray(numbers) ? numbers : []).map(String) })
-            .then((named) => (named && typeof named === "object" && !Array.isArray(named) ? named : {}), () => ({}))
+            .then((named) => (named && typeof named === "object" && !Array.isArray(named) ? named : {}), () => ({})),
+        // ... and their thumbnails as data URLs (never asks), for the avatars of phone rooms
+        contactPhotos: (numbers) => shellAsk("contact_photos", { numbers: (Array.isArray(numbers) ? numbers : []).map(String) })
+            .then((photos) => (photos && typeof photos === "object" && !Array.isArray(photos) ? photos : {}), () => ({})),
+        // the server's contact books synced into the phone's contacts (plans/Comms-Messaging2.md §4): the current account's
+        // state ({available, on, lastSync, error, message}; with offer, offer true once after a sign-in), on (after
+        // moqui.reauth.ensure(); {state}: on, unavailable, permissionDenied, reauthRequired, refused) and off
+        contactsSyncState: (offer) => shellAsk("contacts_sync_state", { offer: offer === true }),
+        contactsSyncOn: () => shellAsk("contacts_sync_enable"),
+        contactsSyncOff: () => shellAsk("contacts_sync_disable")
     });
     console.info("moqui-mobile: the shell's bridge is ready");
 })();

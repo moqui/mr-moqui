@@ -16,12 +16,14 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 
 /**
- * The ring on the screen, over the lock screen (the ring notification's full-screen intent, or its Answer): who calls,
- * Answer and Decline, native and with no WebView. Answer asks for the microphone (and the camera for a video call)
+ * The ring on the screen, over the lock screen (the ring notification's full-screen intent, or its Answer): who calls
+ * (with their photo when the phone's contacts have them), Answer and Decline, native and with no WebView. Answer asks for the microphone (and the camera for a video call)
  * here, where the user acts, then opens the app at the call ([CallManager.answer]). A WebView too old for encrypted
  * calls is named, since those fail closed in the page.
  */
@@ -86,6 +88,15 @@ class IncomingCallActivity : Activity() {
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
         column.addView(text(if (call.video) "Incoming video call" else "Incoming call", 18f, Color.rgb(170, 184, 200)))
+        // the caller's photo when the phone's contacts have them (plans/Comms-Messaging2.md §4), round
+        call.photo?.let { photo ->
+            val image = ImageView(this).apply {
+                setImageDrawable(RoundedBitmapDrawableFactory.create(resources, photo).apply { isCircular = true })
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = call.caller
+            }
+            column.addView(image, LinearLayout.LayoutParams(dp(112), dp(112)).apply { setMargins(0, dp(24), 0, 0) })
+        }
         column.addView(text(call.caller, 32f, Color.WHITE, true).apply { setPadding(0, dp(16), 0, dp(8)) })
         if (call.title.isNotBlank() && call.title != call.caller) column.addView(text(call.title, 16f, Color.rgb(170, 184, 200)))
         val webView = CallManager.webViewMajor()
