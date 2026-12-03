@@ -527,7 +527,9 @@ process.
   session bus (GNOME, KDE); on Windows `WTS_SESSION_LOCK` and `PBT_APMSUSPEND` to a hidden window of the app's. Where a
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
-  front).
+  front). A page hears of a lock the app made on its own at its next call: `VaultClient.js` answers the module's
+  refusal for a key the session no longer holds with one that says the vault was locked, and the vault screens then
+  forget what they show (and offer Open from this device where the device remembers the key).
 - **Rollback memory** (decision (d) of §9). The app keeps, per account and vault, the highest key version and revision
   it accepted with the hash of that member list (`vault/<account>.seen.json` in the client's directory, owner-only),
   and hands it to `chain_verify`, `vault_key_open`, `key_version_next`, `vault_rotate`, `recovery_open_vault` and

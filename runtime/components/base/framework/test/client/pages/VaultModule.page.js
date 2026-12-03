@@ -109,6 +109,25 @@ test("in the desktop or mobile app the client calls the app's native vault and l
     }
 });
 
+test("in the app, a call refused for a key the app locked on its own says the vault was locked, so the page forgets it", async () => {
+    // the Android emulator, 2026-12-03: after the power button (or Home) the app locked the page's session, and the page's
+    // next call was refused "the personal key is locked" while the page still showed the key open, its Open from this device
+    // hidden; the page forgets what it shows on a refusal that says the vault was locked (Commons › Vault)
+    window.moquiDesktop = { vault: {
+        call: async (op) => { if (op === "configure") return {}; throw new Error("refused: the " + (op === "item_open" ? "vault" : "personal key") + " is locked"); },
+        memory: async () => { throw new Error("refused: the personal key is locked"); },
+    } };
+    try {
+        const app = new window.MoquiVaultClient({});
+        await assert.rejects(app.call("personal_sign", {}), /^refused: the personal key is locked \(the vault was locked by the app\)$/);
+        await assert.rejects(app.itemOpen({ vault_id: "v" }), /the vault is locked \(the vault was locked by the app\)/);
+        // device memory's answers are its own: unchanged
+        await assert.rejects(app.restore(), /^refused: the personal key is locked$/);
+    } finally {
+        delete window.moquiDesktop;
+    }
+});
+
 test("in the app, a vault page the app no longer lets call (it left for another screen and came back) loads itself again, once", async () => {
     // a desktop run, 2026-12-03: back on the Vault page by the app's menu, the key's passphrase was answered with the app's
     // refusal and nothing more; the app lets a vault screen call again only as a new document
