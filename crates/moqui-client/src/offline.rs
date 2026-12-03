@@ -645,13 +645,14 @@ fn room_view_json(store: &Store, params: &Params) -> Option<Value> {
         ..EventPage::default()
     };
     let slice = store.chat_events(room, &latest);
+    let head = store.chat_head(room, None);
     let field = |name: &str| meta.get(name).cloned().unwrap_or(Value::Null);
     Some(json!({
-        "room": room_up_to(field("room"), &slice, store.chat_head(room, None)),
+        "room": room_up_to(field("room"), &slice, head),
         "member": field("member"),
         "access": field("access"),
         "memberList": meta.get("memberList").cloned().unwrap_or_else(|| json!([])),
-        "timeline": page_json(&slice, &meta, store.chat_head(room, None)),
+        "timeline": page_json(&slice, &meta, head),
         "offline": true,
     }))
 }
