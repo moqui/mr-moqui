@@ -31,6 +31,7 @@ const TOPIC_USER: &str = "moqui.security.user.NotificationTopicUser";
 const MESSAGE: &str = "moqui.security.user.NotificationMessage";
 const MESSAGE_USER: &str = "moqui.security.user.NotificationMessageUser";
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
+const TOPIC_REGISTRATION: &str = "moqui.server.TopicRegistration";
 const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
 const EMAIL_SERVICE: &str = "org.moqui.mail.EmailServices.send#EmailTemplate";
 
@@ -523,12 +524,29 @@ fn resolve_users(
         }
     }
     // a direct-only message is its named recipients' alone: a subscription to the whole topic adds nobody
-    for row in topic_users.iter().filter(|_| !direct_only) {
-        if yn(row, "allNotifications") == Some(true) {
-            if let Some(user_id) = field_str(row, "userId") {
-                recipients.insert(user_id);
+    let every: Vec<&EntityValue> = topic_users
+        .iter()
+        .filter(|row| !direct_only && yn(row, "allNotifications") == Some(true))
+        .collect();
+    // a private topic's every message goes only to a subscriber in its registered audience; with no audience, to none
+    let audience = match (every.is_empty(), topic.and_then(|row| yn(row, "isPrivate"))) {
+        (false, Some(true)) => Some(private_audience(facade, topic_name)?),
+        _ => None,
+    };
+    for row in every {
+        let Some(user_id) = field_str(row, "userId") else {
+            continue;
+        };
+        if let Some(audience) = &audience {
+            let holds = match audience {
+                Some(permission) => crate::user::user_has_permission(&user_id, permission)?,
+                None => false,
+            };
+            if !holds {
+                continue;
             }
         }
+        recipients.insert(user_id);
     }
     let mut emails = HashMap::new();
     if !recipients.is_empty() {
@@ -555,6 +573,18 @@ fn resolve_users(
         emails,
         topic_users,
     })
+}
+
+/// The audience of a private topic: the `subscriptionPermission` of its `TopicRegistration`, None when it has no
+/// registration or no permission.
+fn private_audience(facade: &EntityFacade, topic_name: &str) -> Result<Option<String>, Error> {
+    let registration = facade
+        .find(TOPIC_REGISTRATION)?
+        .eq("topic", Value::string(topic_name))
+        .one()?;
+    Ok(registration
+        .and_then(|row| field_str(&row, "subscriptionPermission"))
+        .filter(|permission| !permission.is_empty()))
 }
 
 fn receives(user_id: &str, topic_users: &[EntityValue], topic: Option<&EntityValue>) -> bool {

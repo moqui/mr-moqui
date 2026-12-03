@@ -180,6 +180,45 @@ fn recipients_dedup_group_explicit_terminated_and_all() {
     assert_eq!(select_count(&sqls, "user_account"), 1, "{sqls:?}");
 }
 
+/// Every message of a private topic goes only to a subscriber in its registered audience
+/// (`TopicRegistration.subscriptionPermission`); a private topic with no registration has no such subscriber. A
+/// topic that is not private keeps every subscriber.
+#[test]
+fn every_message_of_a_private_topic_goes_only_to_its_audience() {
+    let (ctx, facade) = open();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    for user in ["held", "outside"] {
+        account(&facade, user, None, None);
+    }
+    member(&facade, "AUDIENCE", "held", stamp(1_000), None);
+    let mut grant = facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    grant.set("userGroupId", Value::string("AUDIENCE"));
+    grant.set("userPermissionId", Value::string("TOPIC_AUDIENCE"));
+    grant.set("fromDate", stamp(1_000));
+    grant.create(&facade).unwrap();
+    let mut registered = facade.make_value("moqui.server.TopicRegistration").unwrap();
+    registered.set("topic", Value::string("Registered"));
+    registered.set("subscriptionPermission", Value::string("TOPIC_AUDIENCE"));
+    registered.create(&facade).unwrap();
+    topic_row(&facade, "Registered", &[("isPrivate", "Y")]);
+    topic_row(&facade, "Unregistered", &[("isPrivate", "Y")]);
+    topic_row(&facade, "Open", &[]);
+    for topic in ["Registered", "Unregistered", "Open"] {
+        for user in ["held", "outside"] {
+            topic_user(&facade, topic, user, &[("allNotifications", "Y")]);
+        }
+    }
+    let sent_to = |topic: &str| {
+        let mut note = NotificationMessage::new();
+        note.topic(topic).persist(false).send().unwrap();
+        note.notify_user_ids().to_vec()
+    };
+    assert_eq!(sent_to("Registered"), ["held"]);
+    assert!(sent_to("Unregistered").is_empty());
+    assert_eq!(sent_to("Open"), ["held", "outside"]);
+}
+
 /// COM-UI-032: a send inside a transaction writes its rows in it, which a find in the transaction sees and a rollback
 /// takes away, and publishes nothing until it commits, then once for every recipient; nothing at all for a rollback.
 /// With no transaction in place the send writes and publishes in the call, as before.
