@@ -513,7 +513,8 @@ process.
   are seen by the scheme), and its current URL is still a vault screen. The page's own loads are not others: the
   screens above its document on its path (the app's root first, as WebrootVue loads them) and the header's components,
   which are no app's screens (`/ssstatic/lib/`).
-  Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. The app's
+  Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. A vault
+  page the app refuses for that (back by the app's menu) loads itself anew (`VaultClient.js`), at most once in ten seconds. The app's
   scripts run in the main frame only, and since a same-origin frame could reach its parent's adapter, any frame that
   is not a vault screen ends the page's right too. A script injected into the vault screen itself is still §3.12's
   limit.
