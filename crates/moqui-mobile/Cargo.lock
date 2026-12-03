@@ -3109,6 +3109,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
+ "tauri-plugin-sim-dialer",
+ "tauri-plugin-sim-sms",
  "tauri-runtime-wry",
  "tracing",
 ]
@@ -5577,6 +5579,30 @@ dependencies = [
  "time",
  "url",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "tauri-plugin-sim-dialer"
+version = "0.1.0"
+dependencies = [
+ "jni 0.22.4",
+ "log",
+ "ndk-context",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-sim-sms"
+version = "0.1.0"
+dependencies = [
+ "jni 0.22.4",
+ "log",
+ "ndk-context",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

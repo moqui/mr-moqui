@@ -33,6 +33,9 @@
 //!   Dialer places (plans/archive/Comms-Messaging.md §9.1).
 //! - [`contacts`]: the server's contact books synced into the phone's contacts by an Android sync adapter, its network
 //!   part in `moqui_client::carddav` (plans/Comms-Messaging2.md §4).
+//! - [`sim`] and [`screening`]: the phone APK's plugins (features `sim-sms` and `sim-dialer`, `phone` both;
+//!   plans/Comms-Messaging2.md §2, §3), the host they ask of the app, the shell's `sim_*` commands' work, their pushes
+//!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -51,8 +54,10 @@ mod push;
 mod radio;
 mod scheme;
 mod screen;
+mod screening;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod signin;
+mod sim;
 mod web;
 
 use std::borrow::Cow;
@@ -182,7 +187,19 @@ pub fn run() {
             commands::media_session,
             commands::fullscreen_orientation,
             commands::opened_links,
-            commands::site_sign_in
+            commands::site_sign_in,
+            commands::sim_state,
+            commands::sim_role_request,
+            commands::sim_sync_set,
+            commands::sim_import,
+            commands::sim_lines,
+            commands::sim_threads,
+            commands::sim_thread,
+            commands::sim_send,
+            commands::sim_read,
+            commands::sim_delete,
+            commands::sim_dial,
+            commands::sim_call_log
         ])
         .setup(move |app| {
             let embedded = files.take().ok_or("the app was set up twice")?;
@@ -213,6 +230,8 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
     let dir = app.path().app_data_dir()?.join("client");
     // the process's one client: a push that started the process may have made it already
     let core = native::core_in(&dir)?;
+    // the phone APK's plugins on it (Native.init gave them theirs when the native code came first)
+    sim::install(&dir);
     // the vault's device memory keys, in the Keystore key that needs the phone's lock (V5)
     keystore::set_vault_memory_keys(&core, &dir);
     let host = Arc::new(MobileHost::new(app.clone(), network, dir.clone()));
@@ -264,6 +283,10 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
     if let Some(number) = moqui_lib::sync::lock(&EARLY_DIAL).take() {
         let early = Arc::clone(&host);
         std::thread::spawn(move || early.open_dial(&number));
+    }
+    if let Some(compose) = moqui_lib::sync::lock(&EARLY_SIM).take() {
+        let early = Arc::clone(&host);
+        std::thread::spawn(move || open_compose(&early, &compose));
     }
     core.warm();
     shell_webview(app, &host)?;
@@ -446,6 +469,34 @@ fn opened_dial(app: &AppHandle, number: String) {
     }
 }
 
+/// A compose from the SIM texts' plugin taken before the app's host was made, opened once it is.
+static EARLY_SIM: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+/// A compose the SIM texts' plugin handed over (plans/Comms-Messaging2.md §2, `SimComposeActivity`): the current
+/// account's Chat with its numbers and text, off the main thread, or kept until the host is made.
+fn opened_sim(app: &AppHandle, compose: serde_json::Value) {
+    match app.try_state::<Arc<MobileHost>>() {
+        Some(host) => {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || open_compose(&host, &compose));
+        }
+        None => *moqui_lib::sync::lock(&EARLY_SIM) = Some(compose),
+    }
+}
+
+/// The current account's Chat with a compose's numbers and text ([`sim::compose_path`]); with no account signed in
+/// there is no Chat of the SIM alone, so nothing opens.
+fn open_compose(host: &MobileHost, compose: &serde_json::Value) {
+    let (Some(account), Ok(state)) = (host.signed_in(), moqui_client_tauri::state(&host.app)) else {
+        log::warn!("moqui-mobile: a compose from the phone, with no account signed in: not shown");
+        return;
+    };
+    match sim::compose_path(&state.core.comms_root_of(&account), compose) {
+        Some(path) => host.open_shell_path(&path),
+        None => log::warn!("moqui-mobile: a compose from the phone that is not one is refused"),
+    }
+}
+
 /// The app's events: the SSO hand-back, and the lifecycle.
 // on the desktop host, where tests build it, the mobile-only arms are gone and clippy would have the match collapsed
 #[cfg_attr(not(mobile), allow(clippy::collapsible_match))]
@@ -488,6 +539,12 @@ fn on_event(app: &AppHandle, event: RunEvent) {
                     match dial::nonce_of(&url).and_then(|nonce| native::take_dial_link(&nonce)) {
                         Some(number) => opened_dial(app, number),
                         None => log::warn!("A dial link the app did not make is refused"),
+                    }
+                } else if sim::is_sim_link(&url) {
+                    // as a dial link: only a compose the SIM texts' plugin handed over (its nonce, taken once) opens
+                    match sim::nonce_of(&url).and_then(|nonce| sim::take_link(&nonce)) {
+                        Some(compose) => opened_sim(app, compose),
+                        None => log::warn!("A SIM link the app did not make is refused"),
                     }
                 } else if links::opened(&url) {
                     // a web link to one of the build's hosts (src/links.rs): kept for the server page, which is told

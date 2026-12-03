@@ -19,7 +19,12 @@ object Native {
 
     @Volatile private var ready: Boolean? = null
 
-    @JvmStatic external fun init(context: Context): Boolean
+    /**
+     * The application context for Rust's JNI calls and its TLS verifier, and the phone APK's plugins given their context
+     * and their host on the client of [dataDir] (src/sim.rs), so a plugin's receiver that started the process (it calls
+     * [ensure] by reflection, never naming this class) has them before its first call.
+     */
+    @JvmStatic external fun init(context: Context, dataDir: String): Boolean
     @JvmStatic external fun pushToken(dataDir: String, token: String)
     @JvmStatic external fun decline(dataDir: String, callSessionId: String, account: String): String?
     @JvmStatic external fun ringAccount(dataDir: String, pushId: String): String?
@@ -47,6 +52,12 @@ object Native {
     @JvmStatic external fun chatReply(dataDir: String, account: String, chatRoomId: String, text: String): String?
     @JvmStatic external fun chatRead(dataDir: String, account: String, chatRoomId: String, eventSeq: Long): String?
     @JvmStatic external fun ackPush(dataDir: String, account: String, ackId: String)
+    /**
+     * A push of a plugin's kind (`simSend`, plans/Comms-Messaging2.md §2), opened with the keys of `account`: its JSON to
+     * the phone APK's plugin of that kind (src/sim.rs), dropped in a build without it. The app names no plugin class,
+     * so what passes to one goes through Rust. On the native code's thread, never the main one.
+     */
+    @JvmStatic external fun pluginPush(dataDir: String, account: String, kind: String, json: String)
     /**
      * One contacts sync of `account` ([ContactsSync.perform], plans/Comms-Messaging2.md §4): the phone's state as JSON in,
      * Rust's CardDAV requests made, and `{plan, period}` or `{error: unauthorized | failed | off, message, period}` out
@@ -113,7 +124,7 @@ object Native {
         ready?.let { return it }
         val done = try {
             System.loadLibrary("moqui_mobile")
-            init(context.applicationContext)
+            init(context.applicationContext, dataDir(context))
         } catch (err: Throwable) {
             Log.e(TAG, "The app's library did not load", err)
             false

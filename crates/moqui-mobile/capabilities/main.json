@@ -80,6 +80,18 @@
     "allow-media-session",
     "allow-fullscreen-orientation",
     "allow-site-sign-in",
-    "allow-opened-links"
+    "allow-opened-links",
+    "allow-sim-state",
+    "allow-sim-role-request",
+    "allow-sim-sync-set",
+    "allow-sim-import",
+    "allow-sim-lines",
+    "allow-sim-threads",
+    "allow-sim-thread",
+    "allow-sim-send",
+    "allow-sim-read",
+    "allow-sim-delete",
+    "allow-sim-dial",
+    "allow-sim-call-log"
   ]
 }

@@ -350,7 +350,7 @@ complete_task() {
         opensearch-download) filter_prefix "$cur" -f --force --cache-only "$OPENSEARCH_VERSION" ;;
         chromium-download) filter_prefix "$cur" --latest --cache-only ;;
         desktop) filter_prefix "$cur" dev build --release ;;
-        android) filter_prefix "$cur" emulator init dev build --release --window ;;
+        android) filter_prefix "$cur" emulator init dev build --release --phone --window ;;
         test-all | test-apps | test-framework) filter_prefix "$cur" --lite --debug --release --enterprise --nobuild ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
         accept) filter_prefix "$cur" $(spec_components test/acceptance "${COMPONENT_SETS[@]}") --spec --junit \

@@ -1011,6 +1011,9 @@ lacks "test-framework runs no app suite" '\(apps\)' -- dry "$M" test-framework
 check "help test-clients" 0 'crates/moqui-client-tauri' -- "$M" help test-clients
 check "test-clients runs the client's tests" 0 'cargo test -p moqui-client$' -- dry "$M" test-clients
 check "test-clients runs the apps' tests" 0 'cargo test --manifest-path crates/moqui-mobile/Cargo.toml$' -- dry "$M" test-clients
+check "test-clients runs the phone APK's and its plugins' tests" 0 \
+    'cargo test --manifest-path crates/moqui-mobile/Cargo.toml --workspace --features moqui-mobile/phone$' -- \
+    dry "$M" test-clients mobile
 check "test-clients builds into target/" 0 "export CARGO_TARGET_DIR=$R/target\$" -- dry "$M" test-clients tauri
 check "test-clients starts a crate's lock from the repository's" 0 \
     "cp $R/Cargo.lock $R/crates/moqui-client-tauri/Cargo.lock\$" -- dry "$M" test-clients tauri

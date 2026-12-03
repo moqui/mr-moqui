@@ -173,6 +173,9 @@ pub struct ServerSync {
     /// reads ([`crate::carddav`], plans/Comms-Messaging2.md §4); none on a server without contact books (no mr-mantle),
     /// where the app does not offer the sync.
     pub contacts_url: Option<String>,
+    /// `server.features.simSync`: the server keeps the phone's SIM threads as rooms (`chat@sim-sync`,
+    /// plans/Comms-Messaging2.md §2), so the phone APK's `sim-in` and `sim-sent` may be queued.
+    pub sim_sync: bool,
 }
 
 impl ServerSync {
@@ -192,6 +195,7 @@ impl ServerSync {
                 .map(str::trim)
                 .filter(|url| !url.is_empty())
                 .map(str::to_string),
+            sim_sync: features["simSync"].as_bool() == Some(true),
         }
     }
 
@@ -211,6 +215,12 @@ impl ServerSync {
     #[must_use]
     pub fn place_queue(&self) -> bool {
         self.syncs() && self.place_ref
+    }
+
+    /// Whether the phone's SIM texts and a send's answers may be queued (`sim-in`, `sim-sent`).
+    #[must_use]
+    pub fn sim_queue(&self) -> bool {
+        self.syncs() && self.sim_sync
     }
 }
 

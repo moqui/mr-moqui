@@ -50,6 +50,64 @@ fn source_sets() -> Vec<(String, PathBuf)> {
     sets
 }
 
+/// The phone APK's plugin crates (`crates/tauri-plugin-*`, plans/Comms-Messaging2.md §2): each has an Android library
+/// (`android/`) of its own package, merged into the APK only with its feature, and keep rules of its own
+/// (`android/consumer-rules.pro`).
+fn plugin_crates() -> Vec<PathBuf> {
+    let mut crates: Vec<PathBuf> = std::fs::read_dir(root().join("crates"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("tauri-plugin-"))
+        })
+        .collect();
+    crates.sort();
+    for wanted in ["tauri-plugin-sim-dialer", "tauri-plugin-sim-sms"] {
+        assert!(crates.iter().any(|path| path.ends_with(wanted)), "{wanted}: {crates:?}");
+    }
+    crates
+}
+
+/// The Kotlin package of a plugin crate's Android library (`tauri-plugin-sim-sms` → `org.moqui.simsms`).
+fn plugin_package(plugin: &Path) -> String {
+    let name = plugin.file_name().unwrap().to_string_lossy();
+    format!(
+        "org.moqui.{}",
+        name.trim_start_matches("tauri-plugin-").replace('-', "")
+    )
+}
+
+/// The source sets of the plugin libraries (`crates/tauri-plugin-*/android/src/<name>`), named `<crate>/<name>`, but for
+/// the unit and device tests'.
+fn plugin_sets() -> Vec<(String, PathBuf)> {
+    let mut sets = Vec::new();
+    for plugin in plugin_crates() {
+        let crate_name = plugin.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(entries) = std::fs::read_dir(plugin.join("android/src")) else {
+            continue;
+        };
+        for path in entries.map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()) {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name != "test" && name != "androidTest" {
+                sets.push((format!("{crate_name}/{name}"), path));
+            }
+        }
+    }
+    sets.sort();
+    assert!(sets.len() >= 2, "each plugin's main: {sets:?}");
+    sets
+}
+
+/// Every source set an APK may merge: the app's ([`source_sets`]) and the plugin libraries' ([`plugin_sets`]).
+fn every_set() -> Vec<(String, PathBuf)> {
+    let mut sets = source_sets();
+    sets.extend(plugin_sets());
+    sets
+}
+
 /// The files under `dir` (recursively) whose name `wanted` takes, but in a `build` directory.
 fn files_under(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -340,7 +398,7 @@ fn only_the_debug_build_lets_the_android_apps_webview_load_clear_text() {
         1,
         "set once, on the application"
     );
-    for (name, dir) in source_sets() {
+    for (name, dir) in every_set() {
         let path = dir.join("AndroidManifest.xml");
         if name == "main" || name == "debug" || !path.exists() {
             continue;
@@ -422,9 +480,10 @@ fn the_android_app_trusts_no_user_authority_and_permits_no_clear_text_by_its_net
         target[0].1
     );
 
-    let released: Vec<PathBuf> = source_sets()
+    // the app's and the phone APK's plugin libraries'
+    let released: Vec<PathBuf> = every_set()
         .into_iter()
-        .filter(|(name, _)| name != "debug")
+        .filter(|(name, _)| name != "debug" && !name.ends_with("/debug"))
         .map(|(_, dir)| dir)
         .collect();
     let mut configs = Vec::new();
@@ -462,18 +521,19 @@ fn the_android_app_trusts_no_user_authority_and_permits_no_clear_text_by_its_net
 }
 
 /// The security proof of OWASP MASVS v2.1.0 MASVS-NETWORK-1 (docs/security/proofs/clients/README.md), static: no code
-/// the mobile app ships turns a certificate or name check off. In the Kotlin (the app's and the patched wry's) no
-/// WebView `onReceivedSslError` handler (so the WebView's default, cancel, holds), no `SslErrorHandler` and no trust
-/// manager or host name verifier of its own; in the Rust of the client crates and the app (`moqui-client`,
-/// `moqui-client-tauri`, `moqui-mobile`; tests left out) no reqwest `danger_*` option and no rustls `dangerous()`
-/// verifier, so every request and socket keeps rustls-platform-verifier's check.
+/// the mobile app ships turns a certificate or name check off. In the Kotlin (the app's, the phone APK's plugin
+/// libraries' and the patched wry's) no WebView `onReceivedSslError` handler (so the WebView's default, cancel, holds),
+/// no `SslErrorHandler` and no trust manager or host name verifier of its own; in the Rust of the client crates, the
+/// app and its plugins (`moqui-client`, `moqui-client-tauri`, `moqui-mobile`, `tauri-plugin-*`; tests left out) no
+/// reqwest `danger_*` option and no rustls `dangerous()` verifier, so every request and socket keeps
+/// rustls-platform-verifier's check.
 #[test]
 fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
     let mobile = root().join("crates/moqui-mobile");
     let mut kotlin = files_under(&mobile.join("patches/wry/src/android/kotlin"), &|name| {
         name.ends_with(".kt")
     });
-    for (_, dir) in source_sets() {
+    for (_, dir) in every_set() {
         kotlin.extend(files_under(&dir, &|name| {
             name.ends_with(".kt") || name.ends_with(".java")
         }));
@@ -493,12 +553,18 @@ fn no_code_of_the_mobile_app_turns_a_certificate_or_name_check_off() {
     }
 
     let mut rust = Vec::new();
-    for dir in [
+    let mut dirs: Vec<PathBuf> = [
         "crates/moqui-client/src",
         "crates/moqui-client-tauri/src",
         "crates/moqui-mobile/src",
-    ] {
-        rust.extend(files_under(&root().join(dir), &|name| {
+    ]
+    .iter()
+    .map(|dir| root().join(dir))
+    .collect();
+    // the phone APK's plugins' too
+    dirs.extend(plugin_crates().iter().map(|plugin| plugin.join("src")));
+    for dir in &dirs {
+        rust.extend(files_under(dir, &|name| {
             name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs")
         }));
     }
@@ -644,15 +710,36 @@ fn keep_rules(text: &str) -> Vec<Keep> {
     rules
 }
 
-/// What the Rust file `path` asks for by name of the app's classes (`org.moqui.mobile.*`): a string that names one
-/// (`jni_str!("org.moqui.mobile.KeyVault")`, or `org/moqui/mobile/...`), with the methods named in the
-/// `call_static_method`s on the name its statement binds it to (`let class = app_class(..)`) in its block; and the
-/// native methods the file exports (`Java_org_moqui_mobile_Native_init`).
+/// The packages of the classes the APKs' code asks for by name: the app's, and the phone APK's plugin libraries'
+/// (plans/Comms-Messaging2.md §2), each outside the app's so a native export names its class after its own prefix.
+fn named_packages() -> Vec<String> {
+    let mut packages = vec!["org.moqui.mobile".to_string()];
+    packages.extend(plugin_crates().iter().map(|plugin| plugin_package(plugin)));
+    packages
+}
+
+/// What the Rust file `path` asks for by name of the APKs' classes (`org.moqui.mobile.*`, and the plugin libraries'
+/// `org.moqui.simsms.*` and `org.moqui.simdialer.*`): a string that names one (`jni_str!("org.moqui.mobile.KeyVault")`,
+/// or `org/moqui/mobile/...`), with the methods named in the `call_static_method`s on the name its statement binds it
+/// to (`let class = app_class(..)`) in its block; and the native methods the file exports
+/// (`Java_org_moqui_mobile_Native_init`, `Java_org_moqui_simsms_SimSmsNative_*`: the class is the part after the
+/// package's own prefix).
 fn rust_by_name(path: &Path) -> Vec<(String, Wanted)> {
+    let mut wanted = Vec::new();
+    for package in named_packages() {
+        wanted.extend(rust_by_name_in(path, &package));
+    }
+    wanted
+}
+
+/// [`rust_by_name`] for one package.
+fn rust_by_name_in(path: &Path, package: &str) -> Vec<(String, Wanted)> {
     let lexed = lex(&read(path));
     let (code, bare) = (&lexed.code, &lexed.bare);
     let mut wanted = Vec::new();
-    for prefix in ["org.moqui.mobile.", "org/moqui/mobile/"] {
+    let dotted = format!("{package}.");
+    let slashed = format!("{}/", package.replace('.', "/"));
+    for prefix in [dotted.as_str(), slashed.as_str()] {
         for (at, _) in code.match_indices(prefix) {
             // in a string, whose contents bare blanks
             if bare.as_bytes()[at] == code.as_bytes()[at] {
@@ -670,7 +757,7 @@ fn rust_by_name(path: &Path) -> Vec<(String, Wanted)> {
             {
                 continue;
             }
-            let class = format!("org.moqui.mobile.{}", name.replace('/', "."));
+            let class = format!("{package}.{}", name.replace('/', "."));
             let start = bare[..at].rfind([';', '{', '}']).map_or(0, |start| start + 1);
             let binding = code[start..at]
                 .trim_start()
@@ -704,8 +791,8 @@ fn rust_by_name(path: &Path) -> Vec<(String, Wanted)> {
             wanted.extend(methods.into_iter().map(|method| (class.clone(), method)));
         }
     }
-    let export = "Java_org_moqui_mobile_";
-    for (at, _) in code.match_indices(export) {
+    let export = format!("Java_{}_", package.replace('.', "_"));
+    for (at, _) in code.match_indices(&export) {
         if bare.as_bytes()[at] != code.as_bytes()[at] {
             continue;
         }
@@ -714,17 +801,19 @@ fn rust_by_name(path: &Path) -> Vec<(String, Wanted)> {
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
         if let Some((class, method)) = name.split_once('_') {
-            wanted.push((format!("org.moqui.mobile.{class}"), Wanted::Native(method.to_string())));
+            wanted.push((format!("{package}.{class}"), Wanted::Native(method.to_string())));
         }
     }
     wanted
 }
 
-/// What the Kotlin file `path` asks for by name of the app's classes through reflection
-/// (`Class.forName("org.moqui.mobile.FcmPush")`, `loadClass`): the method asked for on it by its name
-/// (`.getMethod("start", ...)`), every member for one asked for by another name, or the class only.
+/// What the Kotlin file `path` asks for by name of the APKs' classes through reflection
+/// (`Class.forName("org.moqui.mobile.FcmPush")`, `loadClass`; a plugin library's `org.moqui.mobile.Native` for its
+/// `ensure`): the method asked for on it by its name (`.getMethod("start", ...)`), every member for one asked for by
+/// another name, or the class only.
 fn kotlin_by_name(path: &Path) -> Vec<(String, Wanted)> {
     let code = lex(&read(path)).code;
+    let packages = named_packages();
     let mut wanted = Vec::new();
     for call in ["Class.forName(", ".loadClass("] {
         for (at, _) in code.match_indices(call) {
@@ -735,7 +824,7 @@ fn kotlin_by_name(path: &Path) -> Vec<(String, Wanted)> {
             else {
                 continue;
             };
-            if !name.starts_with("org.moqui.mobile.") {
+            if !packages.iter().any(|package| name.starts_with(&format!("{package}."))) {
                 continue;
             }
             let after = rest.split_once(')').map_or("", |(_, after)| after).trim_start();
@@ -763,13 +852,21 @@ fn kotlin_by_name(path: &Path) -> Vec<(String, Wanted)> {
 /// (`Java_org_moqui_mobile_Native_*`), or that its Kotlin asks for through reflection (`Push.startFcm`'s `FcmPush`)
 /// has a `-keep` rule in `proguard-rules.pro` that names it (or a wildcard that covers it) and keeps the methods named
 /// with it (`{ *; }` when they are not written there). `ScreenSecurity.set` and `CalendarIntent.insert` had none.
+///
+/// The phone APK's plugin libraries (plans/Comms-Messaging2.md §2, §3) too: their Rust (`crates/tauri-plugin-*/src`)
+/// and Kotlin (`android/src`) are scanned for their own packages (`org.moqui.simsms`, `org.moqui.simdialer`) and the
+/// app's, and a class of a plugin's package is kept by that plugin's `android/consumer-rules.pro`, which the APK merges
+/// only with it; a class of the app's (a plugin's reflection on `org.moqui.mobile.Native`) by `proguard-rules.pro`.
 #[test]
 fn every_class_and_method_the_mobile_apps_code_asks_for_by_name_has_a_keep_rule() {
     let mobile = root().join("crates/moqui-mobile");
+    let plugins = plugin_crates();
     let mut wanted = Vec::new();
-    let rust = files_under(&mobile.join("src"), &|name| {
-        name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs")
-    });
+    let not_a_test = |name: &str| name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs");
+    let mut rust = files_under(&mobile.join("src"), &not_a_test);
+    for plugin in &plugins {
+        rust.extend(files_under(&plugin.join("src"), &not_a_test));
+    }
     for path in &rust {
         wanted.extend(
             rust_by_name(path)
@@ -780,7 +877,7 @@ fn every_class_and_method_the_mobile_apps_code_asks_for_by_name_has_a_keep_rule(
     let mut kotlin = files_under(&mobile.join("patches/wry/src/android/kotlin"), &|name| {
         name.ends_with(".kt")
     });
-    for (_, dir) in source_sets() {
+    for (_, dir) in every_set() {
         kotlin.extend(files_under(&dir, &|name| {
             name.ends_with(".kt") || name.ends_with(".java")
         }));
@@ -809,18 +906,35 @@ fn every_class_and_method_the_mobile_apps_code_asks_for_by_name_has_a_keep_rule(
         ("org.moqui.mobile.ContactsSync", method("addAccount")),
         ("org.moqui.mobile.ContactsSync", method("removeAccount")),
         ("org.moqui.mobile.Native", Wanted::Native("contactsSync".to_string())),
+        // the phone APK's plugins' pushes (src/native.rs)
+        ("org.moqui.mobile.Native", Wanted::Native("pluginPush".to_string())),
     ] {
         assert!(
             wanted.iter().any(|(named, asked, _)| named == class && *asked == what),
             "{class} {what:?} was not found by the scan: {wanted:?}"
         );
     }
-    let rules = keep_rules(&read(&android().join("app/proguard-rules.pro")));
-    assert!(rules.len() > 10, "the rules were read");
+    let app_rules = keep_rules(&read(&android().join("app/proguard-rules.pro")));
+    assert!(app_rules.len() > 10, "the rules were read");
+    let plugin_rules: Vec<(String, PathBuf, Vec<Keep>)> = plugins
+        .iter()
+        .map(|plugin| {
+            let path = plugin.join("android/consumer-rules.pro");
+            let rules = keep_rules(&read(&path));
+            (format!("{}.", plugin_package(plugin)), path, rules)
+        })
+        .collect();
     for (class, what, path) in &wanted {
+        let (rules, file) = match plugin_rules
+            .iter()
+            .find(|(prefix, _, _)| class.starts_with(prefix.as_str()))
+        {
+            Some((_, file, rules)) => (rules, file.display().to_string()),
+            None => (&app_rules, "proguard-rules.pro".to_string()),
+        };
         assert!(
             rules.iter().any(|rule| rule.names(class) && rule.keeps(what)),
-            "{} asks for {class} {what:?} by name, which no -keep rule of proguard-rules.pro keeps",
+            "{} asks for {class} {what:?} by name, which no -keep rule of {file} keeps",
             path.display()
         );
     }
@@ -906,7 +1020,7 @@ fn a_firebase_build_asks_fcm_for_a_token_only_once_an_account_is_signed_in() {
         "src/fcm's manifest does not turn FCM's auto-init off: {:?}",
         meta_data(&fcm)
     );
-    for (_, dir) in source_sets() {
+    for (_, dir) in every_set() {
         let path = dir.join("AndroidManifest.xml");
         if !path.exists() {
             continue;
@@ -1097,7 +1211,7 @@ fn the_android_apps_webview_sends_google_no_metrics() {
         "the application's meta-data: {:?}",
         meta_data(&application)
     );
-    for (_, dir) in source_sets() {
+    for (_, dir) in every_set() {
         let path = dir.join("AndroidManifest.xml");
         if !path.exists() {
             continue;
@@ -1130,9 +1244,27 @@ fn every_activity_webview_and_dialog_of_the_android_app_drops_touches_through_an
         "RustWebView's init does not refuse obscured touches"
     );
 
+    // a plugin library names no app class (it builds without the app), so one with dialogs has a helper of its own,
+    // held to the app's
+    for plugin in plugin_crates() {
+        for path in files_under(&plugin.join("android/src/main"), &|name| name == "ObscuredTouches.kt") {
+            let helper = lex(&read(&path));
+            assert!(
+                body_of(&helper, "fun refuse(").is_some_and(|body| body.contains(on)),
+                "{}",
+                path.display()
+            );
+            assert!(
+                body_of(&helper, "fun show(").is_some_and(|body| body.contains("refuse(")),
+                "{}",
+                path.display()
+            );
+        }
+    }
+
     let mut kotlin = Vec::new();
     let mut activities = Vec::new();
-    for (_, dir) in source_sets() {
+    for (_, dir) in every_set() {
         kotlin.extend(files_under(&dir, &|name| name.ends_with(".kt")));
         let manifest = dir.join("AndroidManifest.xml");
         if manifest.exists() {
@@ -1815,6 +1947,151 @@ fn the_contacts_sync_is_turned_on_only_for_an_account_whose_server_has_contact_b
         assert!(
             refused.is_some_and(|refused| refused < at),
             "contacts::enable does {later} before it refuses a server without contact books"
+        );
+    }
+}
+
+/// The permissions only the phone APK asks for (plans/Comms-Messaging2.md §2, §3): the default SMS app's and the default
+/// phone app's. Google Play allows them only for an app that holds the role, so the default APK has none.
+const PHONE_APK_PERMISSIONS: [&str; 11] = [
+    "android.permission.SEND_SMS",
+    "android.permission.RECEIVE_SMS",
+    "android.permission.READ_SMS",
+    "android.permission.RECEIVE_MMS",
+    "android.permission.RECEIVE_WAP_PUSH",
+    "android.permission.CALL_PHONE",
+    "android.permission.READ_CALL_LOG",
+    "android.permission.WRITE_CALL_LOG",
+    "android.permission.ANSWER_PHONE_CALLS",
+    "android.permission.READ_PHONE_STATE",
+    "android.permission.PROCESS_OUTGOING_CALLS",
+];
+
+/// What a role's component is known by: the intents Android sends the default SMS app and phone app, and the system
+/// permissions that guard them.
+const ROLE_COMPONENT_NAMES: [&str; 10] = [
+    "android.provider.Telephony.SMS_DELIVER",
+    "android.provider.Telephony.WAP_PUSH_DELIVER",
+    "android.intent.action.RESPOND_VIA_MESSAGE",
+    "android.telecom.InCallService",
+    "android.telecom.CallScreeningService",
+    "android.permission.BROADCAST_SMS",
+    "android.permission.BROADCAST_WAP_PUSH",
+    "android.permission.SEND_RESPOND_VIA_MESSAGE",
+    "android.permission.BIND_INCALL_SERVICE",
+    "android.permission.BIND_SCREENING_SERVICE",
+];
+
+/// The phone APK (plans/Comms-Messaging2.md §2, §3): the default APK asks for no SMS, MMS, call log, call or phone-state
+/// permission and declares no component of the default SMS app's or phone app's role. Those are the plugin libraries'
+/// (`crates/tauri-plugin-sim-sms`, `-sim-dialer`), merged into the APK only with their features: none of the app's own
+/// manifests (`app/src/*`, every source set) names one.
+#[test]
+fn the_default_apk_asks_for_no_sms_call_or_phone_permission_and_has_no_role_component() {
+    let mut manifests = files_under(&android().join("app/src"), &|name| name == "AndroidManifest.xml");
+    manifests.push(android().join("app/build.gradle.kts"));
+    assert!(manifests.len() >= 3, "the app's manifests were found: {manifests:?}");
+    for path in &manifests {
+        let text = if path.extension().is_some_and(|extension| extension == "xml") {
+            without_xml_comments(&read(path))
+        } else {
+            lex(&read(path)).code
+        };
+        for permission in PHONE_APK_PERMISSIONS {
+            assert!(
+                !text.contains(&format!("\"{permission}\"")),
+                "{} asks for {permission}, which only the phone APK's plugins may",
+                path.display()
+            );
+        }
+        for name in ROLE_COMPONENT_NAMES {
+            assert!(
+                !text.contains(name),
+                "{} declares {name}, a role's component, which only the phone APK's plugins may",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The phone APK's plugin libraries and the app build without each other (plans/Comms-Messaging2.md §2): no Kotlin,
+/// Java or resource of the app (`app/src`, its tests too) names `org.moqui.simsms` or `org.moqui.simdialer` (it would not
+/// compile without the feature), and no plugin's Kotlin imports a class of the app's or is in its package (a library
+/// cannot depend on `:app`; it reaches `org.moqui.mobile.Native.ensure` by reflection only). Each library is an
+/// Android library of its own package on Tauri's Android API, with its keep rules for the app's release build, and its
+/// crate a member of moqui-mobile's workspace that builds the library (`links`, `tauri`, `tauri-plugin`'s
+/// `android_path`), an optional dependency of the app behind its feature.
+#[test]
+fn the_app_and_the_phone_apks_plugin_libraries_build_without_each_other() {
+    let packages: Vec<String> = plugin_crates().iter().map(|plugin| plugin_package(plugin)).collect();
+    assert_eq!(packages, ["org.moqui.simdialer", "org.moqui.simsms"]);
+    let app_files = files_under(&android().join("app/src"), &|name| {
+        name.ends_with(".kt") || name.ends_with(".java") || name.ends_with(".xml")
+    });
+    assert!(app_files.len() > 40, "the app's files were found");
+    for path in &app_files {
+        let text = read(path);
+        let code = if path.extension().is_some_and(|extension| extension == "xml") {
+            without_xml_comments(&text)
+        } else {
+            lex(&text).code
+        };
+        for package in &packages {
+            assert!(!code.contains(package.as_str()), "{} names {package}", path.display());
+        }
+    }
+
+    let mobile = read(&root().join("crates/moqui-mobile/Cargo.toml"));
+    for plugin in plugin_crates() {
+        let name = plugin.file_name().unwrap().to_string_lossy().into_owned();
+        let package = plugin_package(&plugin);
+        for (_, dir) in plugin_sets()
+            .into_iter()
+            .filter(|(set, _)| set.starts_with(&format!("{name}/")))
+        {
+            for path in files_under(&dir, &|file| file.ends_with(".kt") || file.ends_with(".java")) {
+                let code = lex(&read(&path)).code;
+                assert!(
+                    !code.contains("import org.moqui.mobile.") && !code.contains("package org.moqui.mobile"),
+                    "{} names a class of the app's",
+                    path.display()
+                );
+                assert!(
+                    code.contains(&format!("package {package}")),
+                    "{} is not in {package}",
+                    path.display()
+                );
+            }
+        }
+        let gradle = lex(&read(&plugin.join("android/build.gradle.kts"))).code;
+        for wanted in [
+            "id(\"com.android.library\")".to_string(),
+            format!("namespace = \"{package}\""),
+            "consumerProguardFiles(\"consumer-rules.pro\")".to_string(),
+            "project(\":tauri-android\")".to_string(),
+        ] {
+            assert!(gradle.contains(&wanted), "{name}'s build.gradle.kts has no {wanted}");
+        }
+        assert!(
+            !gradle.contains("project(\":app\")"),
+            "{name}'s library depends on the app"
+        );
+        let manifest = read(&plugin.join("Cargo.toml"));
+        for wanted in [
+            format!("links = \"{name}\""),
+            "workspace = \"../moqui-mobile\"".to_string(),
+            "tauri = {".to_string(),
+            "tauri-plugin = {".to_string(),
+        ] {
+            assert!(manifest.contains(&wanted), "{name}'s Cargo.toml has no {wanted}");
+        }
+        assert!(read(&plugin.join("build.rs")).contains(".android_path(\"android\")"));
+        let ignored = read(&plugin.join(".gitignore"));
+        assert!(ignored.contains("/android/.tauri") && ignored.contains("/android/build"));
+        assert!(
+            mobile.contains(&format!("{name} = {{ path = \"../{name}\", optional = true }}"))
+                && mobile.contains(&format!("\"../{name}\"")),
+            "{name} is not an optional dependency and a workspace member of moqui-mobile"
         );
     }
 }

@@ -19,7 +19,9 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   the phone, also in the background, by a foreground service of type location (`location.rs` and the Kotlin
   `LocationShare`, `LocationRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#live-location)), and the account's
   own mesh radio over USB (usb-serial-for-android) and Bluetooth LE, its device I/O in Kotlin and its codec in Rust
-  (`radio.rs` and the Kotlin `MeshRadio`, `MeshRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-mesh-radio)).
+  (`radio.rs` and the Kotlin `MeshRadio`, `MeshRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-mesh-radio)),
+  and the phone APK's plugins seen from the app (`sim.rs`: their host, the `sim_*` commands' work, their pushes and
+  the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into
@@ -111,10 +113,30 @@ A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.co
 Without the variable, the app has no such filter and takes no web link.
 - The start screen is the whole app: the shell shows no account menu. The server's page must offer sign-out.
 
+## The phone APK
+
+A second build, a direct download and not on Google Play: the default APK plus the phone's SIM texts as Android's
+default SMS app and the app as its default phone app ([Comms-Messaging2 §2, §3](../../plans/Comms-Messaging2.md)).
+Their Android parts are the libraries of two plugin crates, [tauri-plugin-sim-sms](../tauri-plugin-sim-sms/README.md)
+and [tauri-plugin-sim-dialer](../tauri-plugin-sim-dialer/README.md), members of this workspace and optional
+dependencies behind the features `sim-sms`, `sim-dialer` and `phone` (both). A build without them merges none of their
+libraries, so the default APK asks for no SMS, call log, call or phone-state permission (`android_settings` checks it).
+The shell's `sim_*` commands are in every build and answer `{unavailable: true}` without their part.
+
+```sh
+./moq android build --phone                   # org.moqui.phone, "MR Moqui Phone"
+./moq android build --release --phone         # a release makes both: build --release, then this
+```
+
+It uses the "Another app" variables (`MOQUI_ANDROID_APP_ID`, `MOQUI_ANDROID_APP_LABEL`, defaulting to the phone APK's),
+so it installs beside a Play copy of the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`, default
+`org.moqui.mobile`) it looks for. Native push needs a client for `org.moqui.phone` in `google-services.json` too.
+
 ## Test
 
 ```sh
-./moq test-clients mobile     # the host logic, on the desktop (cd crates/moqui-mobile && cargo test)
+./moq test-clients mobile     # the host logic, on the desktop (cd crates/moqui-mobile && cargo test), then the
+                              # phone APK's with its plugin crates (cargo test --workspace --features moqui-mobile/phone)
 scripts/check-android.sh      # clippy for aarch64-linux-android and x86_64-linux-android
 scripts/android-smoke.sh      # on the emulator, when asked: the shell's ready line, a forged notification tap
                               # refused, the frame check, a relaunch

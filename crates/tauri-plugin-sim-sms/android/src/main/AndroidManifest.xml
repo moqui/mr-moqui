@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sim-sms library's manifest (plans/Comms-Messaging2.md §2), merged into the APK only with the feature: the SMS
+     permissions and the default SMS app's components are the texts on the phone's (M1). The default APK's id
+     (defaultAppId, set by app/build.gradle.kts from MOQUI_ANDROID_DEFAULT_APP_ID) is visible to the phone APK, which says
+     to remove it when both are installed, so notifications do not come twice (Android 11 hides other packages without
+     it). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="${defaultAppId}" />
+    </queries>
+</manifest>
