@@ -308,8 +308,9 @@ object SimProvider {
         return JSONObject().put("recipients", recipients).put("rows", rows).put("done", merged.size <= count)
     }
 
-    /** The bytes of an MMS part, at most `max`; null when it is gone or larger. */
-    fun partBytes(context: Context, partId: Long, max: Int = 26 * 1024 * 1024): ByteArray? {
+    /** The bytes of an MMS part, at most `max` (the server's `chat@attachment-max-bytes` default); null when it is gone
+     *  or larger. */
+    fun partBytes(context: Context, partId: Long, max: Int = 25 * 1024 * 1024): ByteArray? {
         return try {
             context.contentResolver.openInputStream(Uri.withAppendedPath(MMS_PART, partId.toString()))?.use { input ->
                 val bytes = input.readBytes()

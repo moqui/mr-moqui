@@ -80,11 +80,8 @@ pub fn pending_of(row: &Row, recipients: &[Addr], state: &State, now: i64, impor
         return Vec::new();
     };
     let sender = if row.outgoing {
-        // the user's own: the SIM's number, else a key of the room's (the server keeps it as the owner's either way)
-        state
-            .own_number(row.sub_id)
-            .or_else(|| room.members.first().cloned())
-            .unwrap_or_else(|| room.key.clone())
+        // the user's own: the SIM's number, else none (a SIM that reports none; the server keeps it as the owner's)
+        state.own_number(row.sub_id).unwrap_or_default()
     } else if room.is_group() {
         match row.sender.as_ref().and_then(Addr::key) {
             Some(sender) => sender,

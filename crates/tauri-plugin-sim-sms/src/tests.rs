@@ -438,6 +438,11 @@ fn a_provider_row_is_a_sim_in_item_and_an_mms_of_fifteen_files_is_two() {
         (echo["ownerEcho"].clone(), echo["externalUserId"].clone()),
         (json!(true), json!(OWN))
     );
+    // a SIM that reports no number of its own: the echo names no sender
+    let mut unknown = state.clone();
+    unknown.lines.clear();
+    let echo = &queue::pending_of(&sent, &sent.recipients, &unknown, NOW, false)[0].item;
+    assert_eq!(echo["externalUserId"], "");
     sent.status = "sending".to_string();
     assert!(queue::pending_of(&sent, &sent.recipients, &state, NOW, false).is_empty());
 
