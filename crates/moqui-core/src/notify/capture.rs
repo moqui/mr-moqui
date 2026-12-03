@@ -18,6 +18,10 @@
 //! each message in memory, where the tool reads and clears it. A `moqui test` run has no socket otherwise. The most
 //! recent [`MAX_CAPTURED`] are kept.
 //!
+//! Only a `moqui test` run may capture ([`allowed`], the process flag the runner sets before it boots beside
+//! `mail_capture::allow`, never set on a server): elsewhere `enable()` throws, so no script on a running server can read
+//! the notifications in transit, live location pushes included. Each `enable()` is logged as a warning.
+//!
 //! The tool: `isEnabled()`, `enable()`, `disable()`, `getMessages(topic?)` (oldest first, each `{topic, subTopic,
 //! userIds, title, link, message, capturedDate}`), `count(topic?)`, `last(topic?)` and `clear()`.
 
@@ -53,15 +57,16 @@ impl NotificationCapture {
     }
 
     pub fn is_enabled(&self) -> bool {
-        lock(&self.subscription).is_some()
+        allowed() && lock(&self.subscription).is_some()
     }
 
-    /// Listen on the notification topic; a second enable keeps the one listener.
+    /// Listen on the notification topic; a second enable keeps the one listener. Refused outside a `moqui test` run.
     ///
     /// # Errors
     ///
-    /// Returns an error when the topic cannot be subscribed.
+    /// Returns an error when this process is not a test run or the topic cannot be subscribed.
     pub fn enable(&self) -> Result<(), Error> {
+        may_enable(allowed())?;
         let mut subscription = lock(&self.subscription);
         if subscription.is_none() {
             let messages = Arc::clone(&self.messages);
@@ -90,6 +95,30 @@ impl NotificationCapture {
             .map(|(at, message)| with_date(message, *at))
             .collect()
     }
+}
+
+/// Refuses turning the capture on in a process that is not a test run (`allowed` false); a turn on is logged.
+fn may_enable(allowed: bool) -> Result<(), Error> {
+    if !allowed {
+        return Err(Error::new(
+            "NotificationCapture can be enabled only in a moqui test run: it keeps every notification sent in memory",
+        ));
+    }
+    tracing::warn!("Notification capture enabled: notifications sent are kept in memory");
+    Ok(())
+}
+
+/// Whether this process may capture notifications: set only by the `moqui test` runner ([`allow`]).
+static ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let this process capture notifications: the `moqui test` runner calls it before it boots.
+pub fn allow() {
+    ALLOWED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this process may capture notifications ([`allow`]).
+pub fn allowed() -> bool {
+    ALLOWED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 fn record(messages: &Captured, message: &TopicMessage) {
@@ -216,6 +245,13 @@ mod tests {
         let _entered = ctx.enter();
         let capture = NotificationCapture::of(ctx.factory());
         assert!(!capture.is_enabled());
+        // only a test run turns it on
+        assert!(may_enable(false)
+            .unwrap_err()
+            .message()
+            .contains("only in a moqui test run"));
+        assert!(may_enable(true).is_ok());
+        allow();
         capture.enable().unwrap();
         capture.enable().unwrap();
         assert!(capture.is_enabled() && has_listeners(NOTIFICATION_MESSAGE));

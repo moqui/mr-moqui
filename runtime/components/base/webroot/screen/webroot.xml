@@ -60,10 +60,18 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- 401 without a user, before the path is read -->
     <transition name="menuData" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
-            const menuDataList = sri.getMenuData(sri.getScreenUrlInfo().extraPathNameList)
-            if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
+            const urlInfo = ec.user.userId ? sri.getScreenUrlInfo() : null
+            if (!ec.user.userId) {
+                ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            } else if (!urlInfo) {
+                ec.web.sendJsonError(404, ec.l10n.localize('Not found'))
+            } else {
+                const menuDataList = sri.getMenuData(urlInfo.extraPathNameList)
+                if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
+            }
             ]]></script></actions>
         <!-- NOTE DEJ 20200806 use save-parameters="true" to re-save parameters otherwise lost from the menuData request under qapps -->
         <default-response type="none" save-parameters="true"/>
@@ -73,8 +81,15 @@ along with this software (see the LICENSE.md file). If not, see
         m-ext-actions and m-ext-panel ask for their own screen's, which menuData also carries for the page's screen. -->
     <transition name="extItems" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
-            const items = sri.getExtItems(sri.getScreenUrlInfo().extraPathNameList)
-            if (items != null) ec.web.sendJsonResponse(items)
+            const urlInfo = ec.user.userId ? sri.getScreenUrlInfo() : null
+            if (!ec.user.userId) {
+                ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            } else if (!urlInfo) {
+                ec.web.sendJsonError(404, ec.l10n.localize('Not found'))
+            } else {
+                const items = sri.getExtItems(urlInfo.extraPathNameList)
+                if (items != null) ec.web.sendJsonResponse(items)
+            }
             ]]></script></actions>
         <default-response type="none"/>
     </transition>

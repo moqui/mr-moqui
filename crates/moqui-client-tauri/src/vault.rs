@@ -29,23 +29,30 @@
 //!
 //! - `vault_call`: one op of the module for the calling page, or the app's own `configure`, `lock` (with `forget`, the
 //!   device memory goes too) and `revisions_seen`.
-//! - `vault_memory`: device memory, `state`, `remember` (`minutes`), `restore` and `forget`. Remember and restore need
-//!   the page's user activation (a click in the vault's own form), which the bridge reads with the getter it captured
-//!   before any page script ran; a restore asks the server for its half of the key first. On the phone the Keystore
-//!   asks for the lock screen or a biometric at each use; on the desktop the OS key store opens with the computer's
-//!   sign-in, so the gesture and that store's access control are what a restore relies on there.
+//! - `vault_memory`: device memory, `state`, `remember` (`minutes`), `restore` and `forget`. Remember and restore go on
+//!   only once the person says so in the app's own native dialog ([`ShellHost::confirm_vault_memory`]), whose words are
+//!   the app's, never the page's: a server page's script can reach the IPC with any argument, so nothing the page sends
+//!   (a click it reports) counts as the person's consent. The dialog names the account, one shows at a time, none for
+//!   half a minute after the person declines ([`MemoryAsking`]), and a restore asks under the account's memory lock,
+//!   once it has read a memory kept. A restore asks the server for its half of the key first. On
+//!   the phone the Keystore then asks for the lock screen or a biometric at each use; on the desktop the OS key store
+//!   opens with the computer's sign-in, so the dialog and that store's access control are what a restore relies on.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_client::app::Client;
-use moqui_client::vault::server::RestMemoryServer;
-use moqui_client::vault::{forget_on, now_ms, Restore};
+use moqui_client::vault::server::{MemoryServer, RestMemoryServer};
+use moqui_client::vault::{forget_on, now_ms, Restore, MAX_MEMORY_MINUTES};
 use serde_json::{json, Value};
 use tauri::http::HeaderMap;
 use tauri::{AppHandle, Webview};
 
 use crate::commands::blocking;
-use crate::{state, ClientState, APP_ORIGIN};
+use crate::{state, ClientState, ShellHost, APP_ORIGIN};
 
 /// The screens that run the vault: Commons › Vault and its private contacts, the Vault key settings, BOSS Admin ›
 /// Security › Recovery keys, and System › Vaults with its lease dialog. A path is a vault screen when one of its names
@@ -198,26 +205,272 @@ pub async fn vault_call(app: AppHandle, webview: Webview, op: String, args: Opti
     .await
 }
 
-/// Device memory for the calling page: `state`, `remember` (for `minutes`), `restore` or `forget`. `gesture`: the page's
-/// user activation as the bridge read it, which remember and restore need.
+/// What the app asks the person before it uses the vault's device memory ([`ShellHost::confirm_vault_memory`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryAsk {
+    /// Keep the open personal key on this device for `minutes` (1 to [`MAX_MEMORY_MINUTES`]).
+    Remember { minutes: u32 },
+    /// Open the personal key from what this device keeps.
+    Restore,
+}
+
+impl MemoryAsk {
+    /// The action's name, as the page names it: `remember` or `restore`.
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::Remember { .. } => "remember",
+            Self::Restore => "restore",
+        }
+    }
+
+    /// The minutes a remember asks for; none for a restore.
+    pub fn minutes(self) -> u32 {
+        match self {
+            Self::Remember { minutes } => minutes,
+            Self::Restore => 0,
+        }
+    }
+}
+
+/// The answer to the app's question about the vault's device memory ([`ShellHost::confirm_vault_memory`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryAnswer {
+    /// The person confirmed.
+    Yes,
+    /// The person declined, gave no answer in time, or the dialog failed.
+    No,
+    /// Nothing was asked: an earlier dialog of the app is still open (the person has not closed it), and no second
+    /// one is shown. Not the person's decline.
+    Busy,
+}
+
+impl From<bool> for MemoryAnswer {
+    fn from(yes: bool) -> Self {
+        if yes {
+            Self::Yes
+        } else {
+            Self::No
+        }
+    }
+}
+
+/// `minutes` as the app's dialog says it: "15 minutes", "1 hour", "8 hours 30 minutes".
+pub fn duration_text(minutes: u32) -> String {
+    let unit = |count: u32, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
+    match (minutes / 60, minutes % 60) {
+        (0, rest) => unit(rest, "minute", "minutes"),
+        (hours, 0) => unit(hours, "hour", "hours"),
+        (hours, rest) => format!("{} {}", unit(hours, "hour", "hours"), unit(rest, "minute", "minutes")),
+    }
+}
+
+/// How long after the person declines the app asks nothing more about the account's device memory, so a page cannot
+/// put the dialog up again and again until a tired person says yes.
+pub const DECLINE_PAUSE: Duration = Duration::from_secs(30);
+
+/// The app's dialog of the vault's device memory, kept on the client's state: whether one is showing (one at a time,
+/// so a page cannot pile them up), and when the person last declined, by account ([`DECLINE_PAUSE`], on the monotonic
+/// clock, which a change of the wall clock does not move).
+#[derive(Default)]
+pub struct MemoryAsking {
+    pub showing: AtomicBool,
+    pub declined: Mutex<HashMap<String, Instant>>,
+}
+
+/// The longest username the dialog shows, in characters; more is cut with an ellipsis.
+const USERNAME_MAX: usize = 40;
+
+/// The account as the app's dialog names it, from the app's own record (never the page): `"john.doe" on
+/// moqui.example`. The username is the server's choice, so it is shown quoted and cut at [`USERNAME_MAX`] characters,
+/// with only visible characters ([`shown_char`]; others as `?`, line breaks and runs of spaces as one space); the host
+/// is the one of the address the person entered, as the URL parser gives it (an international name in its `xn--`
+/// form), always shown in full, so no username can hide it or read as more of the dialog's sentence.
+pub fn account_text(username: &str, server: &str) -> String {
+    let host = tauri::Url::parse(server.trim())
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_else(|| shown_text(server));
+    let user = shown_text(username).replace('"', "'");
+    let user = if user.chars().count() > USERNAME_MAX {
+        format!("{}…", user.chars().take(USERNAME_MAX - 1).collect::<String>())
+    } else {
+        user
+    };
+    match (user.is_empty(), host.is_empty()) {
+        (true, _) => host,
+        (false, true) => format!("\"{user}\""),
+        (false, false) => format!("\"{user}\" on {host}"),
+    }
+}
+
+/// `text` on one line of visible characters: whitespace and control characters as single spaces, each other character
+/// that is not [`shown_char`] as `?`.
+fn shown_text(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_whitespace() || c.is_control() {
+                ' '
+            } else if shown_char(c) {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether the dialog shows `c` as it is: an ASCII graphic character, or a letter or digit that is not one of those
+/// that draw nothing (the Hangul and halfwidth fillers, the Khmer inherent vowels). Every format character (category
+/// Cf: bidi controls, zero-width ones, tags, interlinear annotations, shorthand and musical format controls), mark,
+/// symbol and blank such as U+2800 is not.
+fn shown_char(c: char) -> bool {
+    c.is_ascii_graphic()
+        || (c.is_alphanumeric()
+            && !matches!(
+                c,
+                '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{3164}' | '\u{ffa0}'
+            ))
+}
+
+/// One page's device memory call, run off the async runtime: the vault, the host that asks the person, and whether
+/// the page may still call the vault once the person answered (it may have left the vault screens meanwhile).
+pub(crate) struct MemoryCall<'a> {
+    pub(crate) core: &'a Client,
+    pub(crate) shell: &'a dyn ShellHost,
+    pub(crate) asking: &'a MemoryAsking,
+    pub(crate) account: &'a str,
+    pub(crate) page: &'a str,
+    pub(crate) still: &'a dyn Fn() -> bool,
+}
+
+impl MemoryCall<'_> {
+    /// The person's answer to `ask` in the app's own dialog, which names the account: refused within
+    /// [`DECLINE_PAUSE`] of the person's last decline for the account, when another of these dialogs is showing,
+    /// when they decline (or the dialog fails), or when the page may no longer call the vault.
+    fn confirm(&self, ask: MemoryAsk) -> Result<(), String> {
+        let paused = moqui_lib::sync::lock(&self.asking.declined)
+            .get(self.account)
+            .is_some_and(|at| at.elapsed() < DECLINE_PAUSE);
+        if paused {
+            return Err("This was declined a moment ago: try again in half a minute".to_string());
+        }
+        if self.asking.showing.swap(true, Ordering::SeqCst) {
+            return Err("The app is already asking about the vault key on this device".to_string());
+        }
+        let who = self
+            .core
+            .account(self.account)
+            .map(|(account, _)| account_text(&account.username, &account.server))
+            .unwrap_or_default();
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.shell.confirm_vault_memory(ask, &who)
+        }))
+        .unwrap_or(MemoryAnswer::No);
+        self.asking.showing.store(false, Ordering::SeqCst);
+        match answer {
+            MemoryAnswer::Yes => {}
+            // nothing was shown: not the person's decline, so no pause, and the page says why
+            MemoryAnswer::Busy => {
+                return Err("A vault dialog of the app is still open: answer or close it first".to_string());
+            }
+            MemoryAnswer::No => {
+                moqui_lib::sync::lock(&self.asking.declined).insert(self.account.to_string(), Instant::now());
+                return Err(match ask {
+                    MemoryAsk::Remember { .. } => {
+                        "The key was not remembered: it was not confirmed in the app's dialog"
+                    }
+                    MemoryAsk::Restore => {
+                        "The key was not opened from this device: it was not confirmed in the app's dialog"
+                    }
+                }
+                .to_string());
+            }
+        }
+        if !(self.still)() {
+            return Err("Only the vault's own screens may use the vault".to_string());
+        }
+        Ok(())
+    }
+
+    /// Remember the page's open personal key for `minutes`, with `server`, once the person confirms. A call with nothing
+    /// to ask about (no key store here, no key open, minutes out of range) is refused before any dialog.
+    pub(crate) fn remember(&self, minutes: u32, device_name: &str, server: &dyn MemoryServer) -> Result<Value, String> {
+        let vault = self.core.vault();
+        let state = vault.memory_state_at(self.account, self.page, now_ms());
+        if state["available"] != Value::Bool(true) {
+            return Err("This device has no key store to remember the key in".to_string());
+        }
+        if state["open"] != Value::Bool(true) {
+            return Err("Open your vault key first".to_string());
+        }
+        if minutes == 0 || minutes > MAX_MEMORY_MINUTES {
+            return Err(format!("Remember the key for 1 to {MAX_MEMORY_MINUTES} minutes"));
+        }
+        self.confirm(MemoryAsk::Remember { minutes })?;
+        vault.remember_at(self.account, self.page, minutes, device_name, server, now_ms())
+    }
+
+    /// Open the personal key from device memory into the page, with `server`, once the person confirms; `signed_in`:
+    /// whether the account still has its device key here. The vault asks under the account's memory lock, once it
+    /// has read a memory kept ([`Vaults::restore_at`]), so one another page's remember records meanwhile is never
+    /// opened unasked; with nothing kept, or the account signed out, nothing can open and nothing is asked.
+    ///
+    /// [`Vaults::restore_at`]: moqui_client::vault::Vaults::restore_at
+    pub(crate) fn restore(&self, signed_in: bool, server: &dyn MemoryServer) -> Result<Value, String> {
+        let refused = RefCell::new(None);
+        let confirm = || match self.confirm(MemoryAsk::Restore) {
+            Ok(()) => Some(now_ms()),
+            Err(why) => {
+                *refused.borrow_mut() = Some(why);
+                None
+            }
+        };
+        let restored = self
+            .core
+            .vault()
+            .restore_at(self.account, self.page, signed_in, server, now_ms(), &confirm);
+        match restored {
+            Restore::Declined => Err(refused
+                .take()
+                .unwrap_or_else(|| "The key was not opened from this device".to_string())),
+            other => Ok(other.to_json()),
+        }
+    }
+}
+
+/// Device memory for the calling page: `state`, `remember` (for `minutes`), `restore` or `forget`. Remember and restore
+/// go on only once the person confirms in the app's own dialog ([`MemoryCall`]); nothing the page sends stands in for it.
 #[tauri::command]
 pub async fn vault_memory(
     app: AppHandle,
     webview: Webview,
     action: String,
     minutes: Option<u32>,
-    gesture: Option<bool>,
 ) -> Result<Value, String> {
     let state = state(&app)?;
     let id = caller(&state, &webview)?;
     let page = webview.label().to_string();
     let core = Arc::clone(&state.core);
     let shell = Arc::clone(&state.shell);
+    let asking = Arc::clone(&state.vault_asking);
     let online = state.shell.network_ready();
-    if matches!(action.as_str(), "remember" | "restore") && gesture != Some(true) {
-        return Err("Remembering or opening the key from this device needs a click in the vault".to_string());
-    }
+    // asked again once the person answered: the page may have left the vault screens while the dialog showed
+    let still = {
+        let (app, webview, id) = (app.clone(), webview.clone(), id.clone());
+        move || crate::state(&app).is_ok_and(|state| caller(&state, &webview).is_ok_and(|now| now == id))
+    };
     blocking(move || {
+        let call = MemoryCall {
+            core: &core,
+            shell: shell.as_ref(),
+            asking: &asking,
+            account: &id,
+            page: &page,
+            still: &still,
+        };
         let vault = core.vault();
         match action.as_str() {
             "state" => Ok(vault.memory_state_at(&id, &page, now_ms())),
@@ -231,14 +484,7 @@ pub async fn vault_memory(
                     server: &account.server,
                     key: &key,
                 };
-                vault.remember_at(
-                    &id,
-                    &page,
-                    minutes.unwrap_or(0),
-                    &shell.device_name(),
-                    &server,
-                    now_ms(),
-                )
+                call.remember(minutes.unwrap_or(0), &shell.device_name(), &server)
             }
             "restore" => {
                 if !online {
@@ -249,7 +495,7 @@ pub async fn vault_memory(
                     server: &account.server,
                     key: key.as_deref().unwrap_or(""),
                 };
-                Ok(vault.restore_at(&id, &page, key.is_some(), &server, now_ms()).to_json())
+                call.restore(key.is_some(), &server)
             }
             "forget" => {
                 let forgotten = vault.forget(&id);

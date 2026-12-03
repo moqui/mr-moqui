@@ -433,7 +433,8 @@ try {
 | `last(topic?)`, `count(topic?)`, `clear()` | The newest one (or null), how many, and forget them |
 | `enable()`, `disable()`, `isEnabled()` | Listen or stop; disable it when the spec ends, as the listener outlives the spec |
 
-The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`).
+The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`). Only the `moqui
+test` runner allows enabling it: on a server `enable()` throws, so no script there reads the notifications in transit.
 
 ## Agent specs
 

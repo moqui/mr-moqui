@@ -308,8 +308,9 @@ feature("A01 menu data for Tools without a login is not the menu", {
         return { res, body: res.text.toLowerCase() }
     },
     then({ res, body }) {
-        res.status == 401 || res.status == 403 || res.status == 302 || !body.includes('"schema"')
-        !body.includes("groovyshell") || res.status != 200
+        res.status == 401
+        !body.includes('"schema"')
+        !body.includes("groovyshell")
     },
 })
 

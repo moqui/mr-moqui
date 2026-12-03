@@ -163,6 +163,39 @@ fn check_tables(
     let groups = crate::group_db::list(parameters, "groupNames");
     let entities = names.len();
     let check = facade.check_tables_forced(names, (!groups.is_empty()).then_some(groups.as_slice()));
+    audit_table_check(facade, &groups, entities, &check);
+    let failed = check
+        .failed
+        .into_iter()
+        .map(|(name, error)| {
+            let mut row = indexmap::IndexMap::default();
+            row.insert("entityName".to_string(), Value::String(name));
+            row.insert("error".to_string(), Value::String(error));
+            Value::Map(row)
+        })
+        .collect();
+    Ok(BTreeMap::from([
+        (
+            "ddl".to_string(),
+            Value::List(check.ddl.into_iter().map(Value::String).collect()),
+        ),
+        (
+            "errors".to_string(),
+            Value::I64(i64::try_from(check.errors).unwrap_or(i64::MAX)),
+        ),
+        ("failed".to_string(), Value::List(failed)),
+    ]))
+}
+
+/// The `DbaTableCheck` audit row of a table check of `entities` entity names in `groups` (all when empty), with the
+/// statements that ran: `check#Tables` writes it, and so does a script's `ec.entity.checkTables`
+/// (`moqui_core::extension::TableCheckAudit`).
+pub(crate) fn audit_table_check(
+    facade: &EntityFacade,
+    groups: &[String],
+    entities: usize,
+    check: &moqui_core::entity::ForcedCheck,
+) {
     let mut statements = check.ddl.join(";\n");
     if statements.len() > MAX_AUDITED_DDL {
         let mut end = MAX_AUDITED_DDL;
@@ -192,27 +225,10 @@ fn check_tables(
             ..crate::audit::AuditEntry::default()
         },
     );
-    let failed = check
-        .failed
-        .into_iter()
-        .map(|(name, error)| {
-            let mut row = indexmap::IndexMap::default();
-            row.insert("entityName".to_string(), Value::String(name));
-            row.insert("error".to_string(), Value::String(error));
-            Value::Map(row)
-        })
-        .collect();
-    Ok(BTreeMap::from([
-        (
-            "ddl".to_string(),
-            Value::List(check.ddl.into_iter().map(Value::String).collect()),
-        ),
-        (
-            "errors".to_string(),
-            Value::I64(i64::try_from(check.errors).unwrap_or(i64::MAX)),
-        ),
-        ("failed".to_string(), Value::List(failed)),
-    ]))
+}
+
+moqui_core::extension::submit! {
+    moqui_core::extension::TableCheckAudit { record: audit_table_check }
 }
 
 /// `reset#QueryStats`: forget the entity facade's statement stats of this instance (`ec.entity.clearQueryStats()`),

@@ -418,6 +418,13 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     if let Some(Err(err)) = checked {
         return Err(err);
     }
+    // queued from a request, an entity-auto call goes without a stamp it was given, as it would run here: the worker has
+    // no request to tell it so
+    if def.kind == ServiceKind::EntityAuto && from_request() {
+        if let Some(facade) = &facade {
+            drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
+        }
+    }
     let username = crate::user::current_username().ok().flatten();
     cleaned.insert("authUsername".to_string(), username.map_or(Value::Null, Value::String));
     // The retry flag is not a declared parameter: it goes with the call to the worker's call, which takes it out.
@@ -1524,7 +1531,13 @@ fn execute(
                 .map_err(|err| LibError::new(err.message()).with_source(err))
             })
         }
-        ServiceKind::EntityAuto => run_entity(facade, &def.verb, &def.noun, parameters, 0, generic),
+        ServiceKind::EntityAuto => {
+            let call = AutoCall {
+                generic,
+                from_request: from_request(),
+            };
+            run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
+        }
         ServiceKind::Inline => run_inline(def, parameters),
     }
 }
@@ -1690,21 +1703,135 @@ pub fn account_write_refusal(
         }))
 }
 
-/// An entity-auto write of `noun` and the records nested in it. `generic`: the call is a generic one
-/// ([`CallOptions::generic`]), so the record and each nested one is refused where a generic write is refused; the
-/// framework's own calls (a service's or screen's `service-call`, [`store_entity`]) pass false.
+/// How an entity-auto write was called, for it and the records nested in it.
+#[derive(Clone, Copy, Default)]
+struct AutoCall {
+    /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
+    /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
+    generic: bool,
+    /// An entity-auto call made from a request ([`from_request`]): a `lastUpdatedStamp` it was given is not written
+    /// ([`posted_stamp_kept`]).
+    from_request: bool,
+}
+
+/// Whether the current call comes from outside: a web request runs, or a screen render does (a transition or an action
+/// of one, an agent's canvas write, which renders with no HTTP request), the services it calls included. An entity-auto
+/// write made here takes no `lastUpdatedStamp` it was given ([`posted_stamp_kept`]); an async call queued here is queued
+/// without one ([`prepare_async`]).
+pub(crate) fn from_request() -> bool {
+    crate::web::current_request().is_some() || crate::screen::active_depth() > 0
+}
+
+/// Whether a `lastUpdatedStamp` given to an entity-auto `verb` of `noun` from a request is kept: only for an update of
+/// an entity with optimistic locking, or a store of such an entity's existing row, where it is the version the caller
+/// read, checked and never written. Elsewhere the write takes the transaction's stamp, so a request cannot backdate a
+/// row (a deliberate difference from Java's `setFields`, plans/Parity-Diffs.md).
+pub(crate) fn posted_stamp_kept(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> bool {
+    // nothing to keep, so no row to look for
+    if !parameters.contains_key("lastUpdatedStamp") {
+        return false;
+    }
+    let optimistic = facade
+        .with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))
+        .unwrap_or(false);
+    match verb {
+        "update" => optimistic,
+        "store" => optimistic && row_exists(facade, noun, parameters),
+        _ => false,
+    }
+}
+
+/// Whether the row of `noun` that `parameters` name by their primary key is there; false when a key field is missing.
+fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, Value>) -> bool {
+    let found = || -> Result<bool, LibError> {
+        let mut find = facade.find(noun)?;
+        for name in crate::entity::cache::pk_field_names(facade, noun)?.iter() {
+            match parameters
+                .get(name)
+                .filter(|value| !value.is_null() && !is_empty(value))
+            {
+                Some(value) => find = find.eq(name, value.clone()),
+                None => return Ok(false),
+            }
+        }
+        Ok(find.use_cache(false).count()? > 0)
+    };
+    found().unwrap_or(false)
+}
+
+/// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
+/// nested in them (each stored, as [`nest`] runs it), unless [`posted_stamp_kept`] keeps it: as the call would if it
+/// ran here. A nested record's key takes what [`fill_link`] gives it from its parent's parameters. As [`run_entity`],
+/// no deeper than 8 levels: a call nested deeper is refused when it runs.
+fn drop_posted_stamps(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &mut BTreeMap<String, Value>,
+    depth: u32,
+) {
+    if depth > 8 {
+        return;
+    }
+    if !posted_stamp_kept(facade, verb, noun, parameters) {
+        parameters.remove("lastUpdatedStamp");
+    }
+    let parent = parameters.clone();
+    for (key, value) in parameters.iter_mut() {
+        if reserved(key) {
+            continue;
+        }
+        let Ok(Some(link)) = link_for(facade, noun, key) else {
+            continue;
+        };
+        let children: Vec<&mut Value> = if matches!(value, Value::Map(_)) {
+            vec![value]
+        } else if let Value::List(items) = value {
+            items.iter_mut().filter(|item| matches!(item, Value::Map(_))).collect()
+        } else {
+            continue;
+        };
+        for child in children {
+            let Value::Map(entries) = child else {
+                continue;
+            };
+            let mut record = copy_map(entries.iter());
+            fill_link(&mut record, &parent, None, &link);
+            let had_stamp = record.contains_key("lastUpdatedStamp");
+            drop_posted_stamps(facade, "store", &link.entity, &mut record, depth + 1);
+            if had_stamp && !record.contains_key("lastUpdatedStamp") {
+                entries.shift_remove("lastUpdatedStamp");
+            }
+            // the records nested in it, as dropped there
+            for (name, nested) in entries.iter_mut() {
+                if let Some(dropped) = record.remove(name.as_str()) {
+                    if matches!(nested, Value::Map(_) | Value::List(_)) {
+                        *nested = dropped;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An entity-auto write of `noun` and the records nested in it.
 fn run_entity(
     facade: &EntityFacade,
     verb: &str,
     noun: &str,
     parameters: &BTreeMap<String, Value>,
     depth: u32,
-    generic: bool,
+    call: AutoCall,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     if depth > 8 {
         return Err(LibError::new("nested entity-auto is too deep"));
     }
-    if generic {
+    if call.generic {
         let refusal = match generic_entity_refusal(facade, noun, parameters) {
             Ok(None) => account_write_refusal(facade, verb, noun, parameters)?,
             Ok(refusal) => refusal,
@@ -1722,9 +1849,15 @@ fn run_entity(
             "Entity {noun} is written only by its own services, not by {verb}#{noun}"
         )));
     }
-    // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came.
+    // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came, but
+    // for a `lastUpdatedStamp` given to it from a request, which is not written ([`posted_stamp_kept`]). A nested record
+    // is stored, so its given stamp is kept only for an optimistic-lock entity's existing row.
+    let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
-        !reserved(key) && entity.has_field(key) && !matches!(value, Value::Map(_) | Value::List(_))
+        !reserved(key)
+            && entity.has_field(key)
+            && !matches!(value, Value::Map(_) | Value::List(_))
+            && !(drop_stamp && key == "lastUpdatedStamp")
     };
     let pk_names = crate::entity::cache::pk_field_names(facade, noun)?;
     let pk_names: &[String] = &pk_names;
@@ -1811,7 +1944,7 @@ fn run_entity(
     }
     // a nested record takes the reasons passed with it, not its parent's
     drop(reasons);
-    nest(facade, verb, noun, parameters, &record, depth, generic)?;
+    nest(facade, verb, noun, parameters, &record, depth, call)?;
     let mut out = status_out;
     for pk in pk_names {
         if let Some(value) = record.get(pk) {
@@ -1876,7 +2009,7 @@ pub(crate) fn store_entity(
     entity_name: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    run_entity(facade, "store", entity_name, parameters, 0, false)
+    run_entity(facade, "store", entity_name, parameters, 0, AutoCall::default())
 }
 
 fn assign_sequence(facade: &EntityFacade, record: &mut EntityValue, pk_names: &[String]) -> Result<(), LibError> {
@@ -2007,7 +2140,7 @@ fn nest(
     parameters: &BTreeMap<String, Value>,
     record: &EntityValue,
     depth: u32,
-    generic: bool,
+    call: AutoCall,
 ) -> Result<(), LibError> {
     let child_verb = if verb == "delete" { "delete" } else { "store" };
     for (key, value) in parameters {
@@ -2022,8 +2155,8 @@ fn nest(
             continue;
         };
         for mut child in children {
-            fill_link(&mut child, parameters, record, &link);
-            run_entity(facade, child_verb, &link.entity, &child, depth + 1, generic)?;
+            fill_link(&mut child, parameters, Some(record), &link);
+            run_entity(facade, child_verb, &link.entity, &child, depth + 1, call)?;
         }
     }
     Ok(())
@@ -2205,12 +2338,23 @@ fn expand_key_map(relationship_type: &str, key_map: &[KeyMap], fields: &[FieldSn
         .collect()
 }
 
-fn fill_link(child: &mut BTreeMap<String, Value>, parent: &BTreeMap<String, Value>, record: &EntityValue, link: &Link) {
+/// Fill a nested record's link to its parent: the related fields from the parent's parameters, else its written
+/// `record`; the relationship's constant values; and the parent's primary key fields the child has, from the record, or
+/// from the parameters when there is no record yet (an async call checked before it is queued).
+fn fill_link(
+    child: &mut BTreeMap<String, Value>,
+    parent: &BTreeMap<String, Value>,
+    record: Option<&EntityValue>,
+    link: &Link,
+) {
     for (source, target) in &link.pairs {
         if !blank(child.get(target)) {
             continue;
         }
-        let value = parent.get(source).cloned().or_else(|| record.get(source).cloned());
+        let value = parent
+            .get(source)
+            .cloned()
+            .or_else(|| record.and_then(|record| record.get(source).cloned()));
         if let Some(value) = value {
             if !is_empty(&value) {
                 child.insert(target.clone(), value);
@@ -2226,7 +2370,11 @@ fn fill_link(child: &mut BTreeMap<String, Value>, parent: &BTreeMap<String, Valu
         if !link.child_fields.contains(pk) || !blank(child.get(pk)) {
             continue;
         }
-        if let Some(value) = record.get(pk).filter(|value| !is_empty(value)).cloned() {
+        let value = match record {
+            Some(record) => record.get(pk),
+            None => parent.get(pk),
+        };
+        if let Some(value) = value.filter(|value| !is_empty(value)).cloned() {
             child.insert(pk.clone(), value);
         }
     }

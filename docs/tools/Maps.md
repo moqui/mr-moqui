@@ -1296,10 +1296,9 @@ person's to share. The offline packages draw it where the mesh is the only netwo
   (`stop#RecordShares`, by Mantle's EECA when the work order completes or is cancelled). Mantle mails the link only once
   the technician's app has confirmed the share (or, in a browser, with the first position the server takes from the
   page), and keeps the mail's `EmailMessage` row for the mail queue with the link's secret blanked from its body when
-  the share ends or the link is revoked (mr-mantle `LocationShareServices.xml`). The send runs under the share's lock,
-  in a transaction of 60 seconds, while an SMTP session may take up to 120: a send that stalls between the two can
-  answer that the link could not be mailed for a mail that went out or is queued, so the page's "could not be mailed"
-  means the technician should check with the customer, not send again.
+  the share ends or the link is revoked (mr-mantle `LocationShareServices.xml`). Two sends of one share wait on the
+  service's semaphore (by share), not on a lock of the share's row, so no transaction holds the share while the mail
+  server answers (an SMTP session may take up to two minutes); the second then finds the first's mail and is refused.
 
 ### Settings
 

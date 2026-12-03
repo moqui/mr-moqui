@@ -55,6 +55,20 @@ fn the_permissions_name_the_commands_of_the_app_manifest() {
     }
 }
 
+/// The vault's device memory takes no consent from the page: the bridge sends the action and minutes only (no
+/// `gesture`, which a page's script could forge by calling the IPC itself); the app's own dialog asks the person.
+#[test]
+fn the_vault_memory_call_carries_no_consent_from_the_page() {
+    let memory = SCRIPT
+        .split("ask(\"vault_memory\"")
+        .nth(1)
+        .and_then(|rest| rest.split("})").next())
+        .unwrap();
+    assert!(memory.contains("action:") && memory.contains("minutes:"), "{memory}");
+    assert!(!SCRIPT.contains("gesture"));
+    assert!(!SCRIPT.contains("userActivation"));
+}
+
 #[test]
 fn clip_drops_control_characters_and_cuts_at_a_character() {
     assert_eq!(clip("  New\tmail\n ", 50), "New mail");

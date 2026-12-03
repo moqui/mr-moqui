@@ -84,6 +84,27 @@ impl Extension {
     };
 }
 
+/// The audit of a table check (`EntityFacade::check_tables_forced`) run from a script, `ec.entity.checkTables`: moqui-tools
+/// writes the `DbaTableCheck` row its `check#Tables` service writes. Submitted on its own, beside a crate's
+/// [`Extension`].
+pub struct TableCheckAudit {
+    /// Record the check of `entities` entity names in the entity groups `groups` (all when empty).
+    pub record: fn(&crate::entity::EntityFacade, &[String], usize, &crate::entity::ForcedCheck),
+}
+inventory::collect!(TableCheckAudit);
+
+/// Have each linked crate that audits table checks record `check` ([`TableCheckAudit`]).
+pub fn table_check_audited(
+    facade: &crate::entity::EntityFacade,
+    groups: &[String],
+    entities: usize,
+    check: &crate::entity::ForcedCheck,
+) {
+    for audit in inventory::iter::<TableCheckAudit> {
+        (audit.record)(facade, groups, entities, check);
+    }
+}
+
 /// Have each linked crate start what needs this member's cluster id: `crate::cluster::start` calls it at its end. A crate
 /// that fails logs it.
 pub fn cluster_started(factory: &ExecutionContextFactory) {

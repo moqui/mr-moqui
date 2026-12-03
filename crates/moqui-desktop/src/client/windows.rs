@@ -187,6 +187,14 @@ impl ShellHost for DesktopShell {
     fn is_shell_page(&self, webview: &Webview, nonce: Option<&str>) -> bool {
         webview.label() == super::SHELL_WINDOW && self.load.is_shell(webview.url().ok().as_ref(), nonce)
     }
+
+    fn confirm_vault_memory(
+        &self,
+        ask: moqui_client_tauri::vault::MemoryAsk,
+        account: &str,
+    ) -> moqui_client_tauri::vault::MemoryAnswer {
+        super::vault_confirm::confirm(&self.app, ask, account)
+    }
 }
 
 /// Tell the account's windows that its outbox changed: `event` to `window.__moquiOutboxEvent` in the shell (when it

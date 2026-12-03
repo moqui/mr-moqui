@@ -1685,12 +1685,17 @@ fn eeca_rule_texts(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// Java's `forceCheckExistingTables`: `{ddl, errors, failed}`. With `groups`, only the entities of those entity groups
 /// are checked. The names are checked together; when that fails (a view with a member that is not defined), each is
 /// checked on its own, and a name that fails is logged and listed in `failed` (`{entityName, error}`) while the rest
-/// go on.
+/// go on. It runs DDL, so it runs only where raw SQL does, with `DATABASE_ADMIN` for the permission (the
+/// `check#Tables` service's), and leaves the audit row that service does ([`crate::extension::TableCheckAudit`]).
 fn check_tables(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    held_or_unchecked("DATABASE_ADMIN", "The table check")?;
     let names = call.texts(0).unwrap_or_default().to_vec();
     let groups = call.texts(1);
     let facade = entity_facade()?;
-    let crate::entity::ForcedCheck { ddl, errors, failed } = facade.check_tables_forced(names, groups);
+    let entities = names.len();
+    let check = facade.check_tables_forced(names, groups);
+    crate::extension::table_check_audited(&facade, groups.unwrap_or_default(), entities, &check);
+    let crate::entity::ForcedCheck { ddl, errors, failed } = check;
     let mut map = indexmap::IndexMap::default();
     map.insert(
         "ddl".to_string(),
@@ -1720,6 +1725,12 @@ fn check_tables(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `SQL_RUNNER_WEB`, the SQL runner's permission. A screen's actions and widgets, a REST resource or a web script
 /// otherwise reach no row past entity authorization and filters by it (plans/archive/Security-Review-Low.md SEC-AI-102).
 fn sql_allowed() -> Result<(), HostError> {
+    held_or_unchecked("SQL_RUNNER_WEB", "Raw SQL")
+}
+
+/// Whether work past entity authorization (`what`, named in the refusal) may run here: in a service's own code, with
+/// authorization disabled outside a screen render, or for a holder of `permission`.
+fn held_or_unchecked(permission: &str, what: &str) -> Result<(), HostError> {
     let (service_body, unchecked) = with_ec(|ec| {
         (
             ec.in_service_body(),
@@ -1728,13 +1739,13 @@ fn sql_allowed() -> Result<(), HostError> {
     })?;
     if service_body
         || unchecked
-        || crate::user::has_permission("SQL_RUNNER_WEB").map_err(|err| HostError::message(err.message()))?
+        || crate::user::has_permission(permission).map_err(|err| HostError::message(err.message()))?
     {
         return Ok(());
     }
-    Err(HostError::message(
-        "Raw SQL runs only in a service's own code, or for a holder of SQL_RUNNER_WEB",
-    ))
+    Err(HostError::message(format!(
+        "{what} runs only in a service's own code, or for a holder of {permission}"
+    )))
 }
 
 fn run_sql_statement(call: &mut Call<'_>) -> Result<Ret, HostError> {

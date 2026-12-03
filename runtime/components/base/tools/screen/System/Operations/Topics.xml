@@ -33,7 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
             topics = Array.from(found?.topicList || []).map(row => Object.assign({}, row, {
                 kindText: [row.isPrivate ? 'Private' : 'Open', row.inboxText, row.actionable ? 'asks for a decision' : ''].filter(Boolean).join(' · '),
                 defaultsText: ['In app: ' + row.receiveText, 'Email: ' + row.emailText, 'Push: ' + row.pushText, 'Digest: ' + row.digestText].join(' · '),
-                subscriberText: row.subscriptionCount + (row.allNotificationsCount ? ' (' + row.allNotificationsCount + ' receive every message)' : '')}))
+                subscriberText: row.subscriptionCount + (row.allNotificationsCount ? ' (' + row.allNotificationsCount
+                    + (row.isPrivate ? ' set to every message, received only by its audience)' : ' receive every message)') : '')}))
             topicsCount = Number(found?.topicCount || 0)
             topicsPageIndex = Number(found?.pageIndex || 0)
             topicsPageSize = Number(found?.pageSize || 50)

@@ -31,7 +31,12 @@
 //!   exported activity by itself opens nothing; its numbers and text open the current account's Chat ([`compose_path`]).
 
 // The native code's entry points and the plugins' calls are Android's; their work is tested on the desktop.
-#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+// Its host side (PhoneHost and the rest) is what the plugins call: off Android, and in an Android build with neither
+// plugin (the store APK), nothing does.
+#![cfg_attr(
+    any(not(target_os = "android"), not(any(feature = "sim-sms", feature = "sim-dialer"))),
+    allow(dead_code)
+)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
