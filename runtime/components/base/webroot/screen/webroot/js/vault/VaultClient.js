@@ -44,11 +44,6 @@
     const REFUSED_HERE = "Only the vault's own screens may use the vault";
     // a page loaded anew for that within this long is not loaded again: a refusal that a new document does not end
     const RELOAD_GAP_MS = 10000;
-    // The module's refusal of a call that needs a key the page's session no longer holds. In an app that session is the
-    // app's, which locks it on its own (the phone locked or the app left the screen, the computer's lock or sleep, the
-    // idle sweep, sign-out): the page hears of it from this refusal, which says the vault was locked, as the worker's
-    // answer after a trap does, so a page that shows its keys open forgets them.
-    const LOCKED_BY_APP = /^refused: the (personal key|vault) is locked$/;
 
     class MoquiVaultClient {
         constructor(options) {
@@ -82,16 +77,13 @@
         /**
          * A call of the app's native vault (call or memory); when the app answers that this page may not call it, the page
          * loads itself again, as a new document the app lets call (once in RELOAD_GAP_MS, so a refusal that persists is
-         * shown instead), and the refusal still goes to the caller. A call refused for a key the app locked says the vault
-         * was locked (LOCKED_BY_APP).
+         * shown instead), and the refusal still goes to the caller.
          */
         async nativeDo(kind, ...args) {
             try {
                 return await this.native[kind](...args);
             } catch (err) {
-                const text = String((err && err.message) || err);
-                if (kind === "call" && LOCKED_BY_APP.test(text)) throw new Error(text + " (the vault was locked by the app)");
-                if (text === REFUSED_HERE) {
+                if (String((err && err.message) || err) === REFUSED_HERE) {
                     let last = 0;
                     try { last = Number(global.sessionStorage.getItem("moqui.vault.reloadedAt")) || 0; } catch (e) { last = 0; }
                     if (Date.now() - last > RELOAD_GAP_MS) {

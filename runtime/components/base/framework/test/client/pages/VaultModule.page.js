@@ -109,20 +109,22 @@ test("in the desktop or mobile app the client calls the app's native vault and l
     }
 });
 
-test("in the app, a call refused for a key the app locked on its own says the vault was locked, so the page forgets it", async () => {
-    // the Android emulator, 2026-12-03: after the power button (or Home) the app locked the page's session, and the page's
-    // next call was refused "the personal key is locked" while the page still showed the key open, its Open from this device
-    // hidden; the page forgets what it shows on a refusal that says the vault was locked (Commons › Vault)
+test("in the app, the app's refusal after it locked the page's session reaches the page saying the vault was locked", async () => {
+    // the Android emulator, 2026-12-03: after the power button the app locked the page's session and the page still showed
+    // the key open. The app's refusal then says so (moqui-client vault: LOCKED_BY_APP), and Commons › Vault forgets what
+    // it shows on a refusal that says the vault was locked; a refusal for a vault key the page never opened says nothing
+    // of the kind, as the page's personal key may still be open
     window.moquiDesktop = { vault: {
-        call: async (op) => { if (op === "configure") return {}; throw new Error("refused: the " + (op === "item_open" ? "vault" : "personal key") + " is locked"); },
-        memory: async () => { throw new Error("refused: the personal key is locked"); },
+        call: async (op, args) => {
+            if (op === "configure") return {};
+            throw new Error(args.vault_id === "locked" ? "refused: the vault is locked (the vault was locked by the app)" : "refused: the vault is locked");
+        },
+        memory: async () => ({}),
     } };
     try {
         const app = new window.MoquiVaultClient({});
-        await assert.rejects(app.call("personal_sign", {}), /^refused: the personal key is locked \(the vault was locked by the app\)$/);
-        await assert.rejects(app.itemOpen({ vault_id: "v" }), /the vault is locked \(the vault was locked by the app\)/);
-        // device memory's answers are its own: unchanged
-        await assert.rejects(app.restore(), /^refused: the personal key is locked$/);
+        await assert.rejects(app.itemOpen({ vault_id: "locked" }), /was locked/);
+        await assert.rejects(app.itemOpen({ vault_id: "never-opened" }), /^refused: the vault is locked$/);
     } finally {
         delete window.moquiDesktop;
     }

@@ -581,3 +581,59 @@ fn a_sleep_is_the_wall_clock_running_ahead_of_the_monotonic_one() {
     assert!(super::slept(Some(s(3600)), s(30)));
     assert!(!super::slept(None, s(30)), "the clock set back");
 }
+
+/// A page whose session the app locked on its own (the phone locked, the app left the screen, the idle sweep) hears so
+/// at its next call that needs a key: the module's refusal says the vault was locked by the app, so the page forgets
+/// what it shows (the Android emulator, 2026-12-03: after the power button the page still showed the key open). A
+/// refusal for a vault key the page never opened, or after the page's own Lock, is the module's alone: the page's
+/// personal key may still be open there.
+#[test]
+fn a_session_the_app_locked_says_so_at_the_pages_next_call() {
+    let (client, keys) = dirs("by-app");
+    let vaults = vaults(&client, &keys, KIND_OS);
+    make_key(&vaults);
+    let item = json!({ "vault_id": "v", "item_id": "i1", "key_version": 1,
+                       "wrapped_item_key": "00", "sealed_body": "00" });
+    let never_opened = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0)
+        .unwrap_err();
+    assert_eq!(
+        never_opened, "refused: the vault is locked",
+        "a vault this page never opened"
+    );
+    vaults.lock_all();
+    let after = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0)
+        .unwrap_err();
+    assert_eq!(after, format!("refused: the vault is locked {}", super::LOCKED_BY_APP));
+    let personal = vaults
+        .call_at(
+            ACCOUNT,
+            PAGE,
+            "personal_rewrap",
+            json!({ "passphrase": "another pass phrase" }),
+            T0,
+        )
+        .unwrap_err();
+    assert_eq!(
+        personal,
+        format!("refused: the personal key is locked {}", super::LOCKED_BY_APP)
+    );
+    // the page's own Lock: the page knows, so the refusals are the module's again
+    vaults.call_at(ACCOUNT, PAGE, "lock", json!({}), T0).unwrap();
+    let own = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0)
+        .unwrap_err();
+    assert_eq!(own, "refused: the vault is locked");
+    // the key open again, then the idle sweep: said again; the key opened again, no longer
+    make_key(&vaults);
+    vaults.sweep_at(T0 + 16 * MINUTE);
+    let idle = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0 + 16 * MINUTE)
+        .unwrap_err();
+    assert!(idle.ends_with(super::LOCKED_BY_APP), "{idle}");
+    // (made at T0, so asked at T0: at T0 + 16 minutes the sweep would lock it again)
+    make_key(&vaults);
+    let reopened = vaults.call_at(ACCOUNT, PAGE, "item_open", item, T0).unwrap_err();
+    assert_eq!(reopened, "refused: the vault is locked");
+}
