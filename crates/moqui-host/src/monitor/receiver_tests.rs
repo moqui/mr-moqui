@@ -108,3 +108,35 @@ fn a_managed_instance_id_is_taken_only_under_its_own_key() {
     let mut taken = vec![document(&[("name", "moqui.instance.sealed_seconds")], None)];
     assert_eq!(super::refuse_claims("otel_spans", &mut taken, &managed, "x"), 0);
 }
+
+/// With no exporter installed (search is not installed) the receiver answers 503 with its reason, rather than 200 for
+/// records that would wait in the queue and never be stored; once one is installed it takes them.
+#[test]
+fn a_receiver_with_no_store_answers_503() {
+    use moqui_core::entity::document::Document;
+    use moqui_core::telemetry::ingest::Decoded;
+    struct Kept;
+    impl moqui_core::telemetry::Exporter for Kept {
+        fn export(&self, _: &str, documents: Vec<Document>) -> Result<usize, moqui_lib::error::Error> {
+            Ok(documents.len())
+        }
+    }
+    let context = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        "<moqui-conf><telemetry enabled=\"true\"/></moqui-conf>",
+    );
+    let factory = context.factory();
+    let decoded = || {
+        Ok(Decoded {
+            index: "otel_logs",
+            documents: vec![Document::default()],
+            rejected: 0,
+            baselines: 0,
+            message: String::new(),
+        })
+    };
+    let refused = super::enqueue(factory, "test", |_| decoded()).unwrap_err();
+    assert_eq!(refused.0, 503);
+    assert!(refused.1.contains("search is not installed"), "{}", refused.1);
+    moqui_core::telemetry::for_factory(factory).set_exporter(std::sync::Arc::new(Kept));
+    assert!(super::enqueue(factory, "test", |_| decoded()).is_ok());
+}

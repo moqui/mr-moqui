@@ -695,6 +695,8 @@ struct Shared {
     drained: AtomicBool,
     warned_legacy: AtomicBool,
     gauges_registered: AtomicBool,
+    /// An exporter was handed to the worker: what is queued is stored, not only held.
+    exporter_set: AtomicBool,
     /// The running statistics of each artifact, in shards by its key so threads popping different artifacts do not
     /// wait on one lock (plans/Profiling3.md W6).
     slow: [Mutex<HashMap<u64, RunningStats>>; SLOW_SHARDS],
@@ -726,6 +728,7 @@ impl Telemetry {
             drained: AtomicBool::new(false),
             warned_legacy: AtomicBool::new(false),
             gauges_registered: AtomicBool::new(false),
+            exporter_set: AtomicBool::new(false),
             slow: Default::default(),
             received: Mutex::default(),
             operations: operation::Registry::default(),
@@ -815,9 +818,15 @@ impl Telemetry {
         }
     }
     pub fn set_exporter(&self, exporter: Arc<dyn Exporter>) {
-        if self.shared.config.enabled {
-            let _ = self.shared.sender.send(Command::Install(exporter));
+        if self.shared.config.enabled && self.shared.sender.send(Command::Install(exporter)).is_ok() {
+            self.shared.exporter_set.store(true, Ordering::Release);
         }
+    }
+
+    /// Whether an exporter was installed ([`Self::set_exporter`]), so records queued now are stored. With none (search
+    /// is not installed) they wait in the queue and are never written.
+    pub fn has_exporter(&self) -> bool {
+        self.shared.exporter_set.load(Ordering::Acquire)
     }
 
     pub fn start_span(&self, name: &str, kind: SpanKind, parent: Option<TraceContext>) -> Span {

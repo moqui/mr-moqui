@@ -189,8 +189,9 @@ The dedicated port uses TLS when the HTTPS listener has certificates, otherwise 
   sends, and belongs to a user who must keep the `MONITOR_INGEST` permission. Keys expire (90 days by default) and
   can be revoked. They cannot sign in.
 - Limits per `telemetry/receiver`: body size (4 MiB), requests per minute per key (600) and concurrent requests (8).
-  Redaction runs before indexing, with one rule for sensitive names (`context/identity.rs`) for parameters, URL
-  queries and attributes.
+  A server with no store for telemetry (search is not installed, or did not start) answers 503 with the reason, and
+  logs a warning once, rather than taking records it would never write. Redaction runs before indexing, with one rule
+  for sensitive names (`context/identity.rs`) for parameters, URL queries and attributes.
 - Cumulative metrics (Prometheus style) become deltas through a bounded cache of the last point per series; a lower
   value or a new start time is a reset. Exponential histograms become deltas the same way, and are merged (scaled down
   to common buckets) for the hour and day rollups.

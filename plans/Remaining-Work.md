@@ -338,7 +338,11 @@ items) and say how apps plug into the framework in §1.5. The framework items th
 
 - **Left from the dev CA's Linux run** ([Install-DevCA](archive/Install-DevCA.md#linux-verification), archived):
   Monitor › Logs (the Explore dataset `otel_logs`) showed no rows for any service in a dev run whose receiver accepted
-  OTLP log records over gRPC and HTTP, and whose spans showed in Traces. Not looked into. On Linux,
+  OTLP log records over gRPC and HTTP, and whose spans showed in Traces. Looked into on 2026-12-03: the read path
+  names `otel_logs` throughout. A server with no exporter (search not installed, or failed to start) took records
+  into a queue nothing wrote; the receiver now answers 503 then. That does not explain this run: a plain dev run
+  installs search (the default `search-facade` backend is Postgres), and spans in Traces mean an exporter was there.
+  Still open: reproduce with a dev run and an OTLP log sender, and follow a record to the store. On Linux,
   `./moq trust-dev-cert --system` also changes the user's NSS stores, and `--system --untrust` removes the root from
   them too, while on macOS `--system` touches only the System keychain: decide whether that is wanted and say so in
   `moq help trust-dev-cert`.
