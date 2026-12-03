@@ -122,8 +122,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   server matches by their user account's mail address (not a mail account they own or share) and the addresses you
   added to them; an outside person by their contact's addresses and those you added. Mail stays in the Inbox: there are
   no mail-only rows (`find#DirectChatMail` of `org.moqui.comms.ChatScreenServices`, the `mailLines` transition, one query a
-  person, of their own addresses (the newest few of 180 days), so a busy mailbox hides no one's line; the 100 people
-  with the latest chat messages are asked).
+  person, of their own addresses (the newest few of 180 days), so a busy mailbox hides no one's line; the 40 people
+  with the latest chat messages are asked, each query in a transaction of its own).
 - <a id="people-across-networks"></a>**People across networks** (plans/archive/Comms-Messaging.md §11.1, phase 22). Your rooms
   with one person on different networks are that one person: a direct chat with a user of this server, a phone number's
   SMS and RCS rooms, a GroupMe direct conversation, a conversation with a JID on another XMPP server. They are grouped by your own changes and by the contacts you can see

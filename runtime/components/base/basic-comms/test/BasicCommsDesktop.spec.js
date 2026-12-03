@@ -209,6 +209,10 @@ feature("the mail line of each person comes from their own mail: 300 newer messa
         const column = field => field.replace(/[A-Z]/g, letter => "_" + letter).toUpperCase()
         const at = new Date(Date.now() - 20 * 3600000).toISOString().replace("T", " ").replace(/\.\d+Z$/, "")
         const fields = ["emailMessageId", "rootEmailMessageId", "emailAccountId", "emailFolderId", "statusId", "messageDate", "isRead", "subject", "fromAddress"]
+        // a run before this one on the same database left them: gone first, and again at the end
+        const clearBusy = () => sys(() => ec.entity.runSqlStatement(definition.groupName || "transactional",
+            `DELETE FROM ${definition.tableName} WHERE EMAIL_MESSAGE_ID LIKE 'DESKTOP_SPEC_M_BUSY_%'`, 1))
+        clearBusy()
         const busy = sys(() =>
             ec.entity.runSqlStatement(
                 definition.groupName || "transactional",
@@ -218,10 +222,14 @@ feature("the mail line of each person comes from their own mail: 300 newer messa
                 1
             )
         )
-        return {withC, busy, mine: as(A, SCREEN + "find#DirectChatMail").mailList || []}
+        const mine = as(A, SCREEN + "find#DirectChatMail").mailList || []
+        clearBusy()
+        const left = sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailMessageId", "like", "DESKTOP_SPEC_M_BUSY_%").count())
+        return {withC, busy, mine, left}
     },
-    then({withC, busy, mine}) {
+    then({withC, busy, mine, left}) {
         busy.rowsAffected == 300
+        left == 0
         mine.some(line => line.chatRoomId == withC && line.subject == "From C, before B's many")
         // B's line is still B's latest thread, the reply in the shared account
         mine.some(line => line.userId == B && line.subject == "Re: To B, in the shared account")
