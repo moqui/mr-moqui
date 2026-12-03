@@ -33,6 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="ChatPrefs">
         <description>The current user's chat preferences with their defaults: enterSends (CHAT_ENTER_SENDS, Y: Enter sends and
             Shift+Enter is a new line; N: Ctrl+Enter sends), sounds (CHAT_SOUNDS, Y), readReceipts (CHAT_READ_RECEIPTS, Y),
+            rcsReadReceipts (CHAT_RCS_READ_RECEIPTS, N: Y tells the person of a business RCS room that the user read their
+            message, where the provider takes it, ChatBridgeServices.send#BridgeRead; never while readReceipts is off),
             typing (CHAT_TYPING, Y: send and show typing), linkPreviews (CHAT_LINK_PREVIEWS, Y: the framework fetches the
             previews of the links the user sends; N: none), notifyDefault (CHAT_NOTIFY_DEFAULT: all, mentions or none for the
             rooms the user makes or joins, which the framework's ChatServices start a membership at; empty for the room's own
@@ -64,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .selectField('userId').selectField('userFullName').selectField('username').disableAuthz().list()) names[row.userId] = row.userFullName || row.username
             const dndAllowed = allowedIds.filter((id) => names[id]).map((id) => ({userId: id, name: names[id]}))
             prefs = {enterSends: flag('CHAT_ENTER_SENDS', true), sounds: flag('CHAT_SOUNDS', true), readReceipts: flag('CHAT_READ_RECEIPTS', true),
+                rcsReadReceipts: flag('CHAT_RCS_READ_RECEIPTS', false),
                 typing: flag('CHAT_TYPING', true), linkPreviews: flag('CHAT_LINK_PREVIEWS', true), notifyDefault: ['all', 'mentions', 'none'].includes(level) ? level : '', notifyPreview: flag('CHAT_NOTIFY_PREVIEW', true),
                 autoAwayMinutes: minutes > 0 ? minutes : 10, dndFrom: pref('CHAT_DND_FROM'), dndTo: pref('CHAT_DND_TO'), dndAllowed: dndAllowed,
                 // screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21; ChatPrivacyServices)
@@ -82,6 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="enterSends"/>
             <parameter name="sounds"/>
             <parameter name="readReceipts"/>
+            <parameter name="rcsReadReceipts"/>
             <parameter name="typing"/>
             <parameter name="linkPreviews"/>
             <parameter name="notifyPreview"/>
@@ -100,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.user.setPreference('CHAT_ENTER_SENDS', yn(enterSends))
                 ec.user.setPreference('CHAT_SOUNDS', yn(sounds))
                 ec.user.setPreference('CHAT_READ_RECEIPTS', yn(readReceipts))
+                ec.user.setPreference('CHAT_RCS_READ_RECEIPTS', yn(rcsReadReceipts))
                 ec.user.setPreference('CHAT_TYPING', yn(typing))
                 ec.user.setPreference('CHAT_LINK_PREVIEWS', yn(linkPreviews))
                 ec.user.setPreference('CHAT_NOTIFY_PREVIEW', yn(notifyPreview))
@@ -107,6 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (enterSends != null) ec.user.setPreference('CHAT_ENTER_SENDS', yn(enterSends))
                 if (sounds != null) ec.user.setPreference('CHAT_SOUNDS', yn(sounds))
                 if (readReceipts != null) ec.user.setPreference('CHAT_READ_RECEIPTS', yn(readReceipts))
+                if (rcsReadReceipts != null) ec.user.setPreference('CHAT_RCS_READ_RECEIPTS', yn(rcsReadReceipts))
                 if (typing != null) ec.user.setPreference('CHAT_TYPING', yn(typing))
                 if (linkPreviews != null) ec.user.setPreference('CHAT_LINK_PREVIEWS', yn(linkPreviews))
                 if (notifyPreview != null) ec.user.setPreference('CHAT_NOTIFY_PREVIEW', yn(notifyPreview))

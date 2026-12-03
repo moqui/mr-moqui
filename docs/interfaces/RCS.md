@@ -26,17 +26,27 @@ RCS labels ([Rich messages](#rich-messages) and below).
     send) on `ChatBridgeDelivery` in `VoiceEntities.xml`;
   - a rich message's `content.rich` and an answer's `content.postback` on the message (`ChatEvent.contentJson`).
 - **Services:**
-  - `ChatBridgeServices.note#DeliveryPath`, `note#DeliveryContent`, `send#BridgeTyping`, `clean#ProviderContent`;
+  - `ChatBridgeServices.note#DeliveryPath`, `note#DeliveryContent`, `send#BridgeTyping`, `send#BridgeRead`,
+    `clean#ProviderContent`;
   - `ChatRichServices.send#Rich`, `reply#Suggestion`, `note#SuggestionReply` (`ChatRich.js`);
   - the SMS services, unchanged: `check#SmsSend`, `ensure#PairRoom`, `receive#Sms`.
 
 ## How it works
 
-- **The bridge and its number.** An RCS bridge is a chat bridge of network RCS whose adapter is `rcs-twilio` or
-  `rcs-sinch`. It has exactly one number, its home number (below), given it in System, Voice, Numbers (Texts through)
-  as an SMS bridge is. A second number is refused (`rcsOneNumber`), and so is a number that is not the bridge's home
-  number (`notHomeNumber`). Several numbers on one RCS bridge are later work: they need each person's replies and
-  opt-out followed across the bridge's numbers, since the agent's thread is one for all of them.
+- **The bridge and its numbers.** An RCS bridge is a chat bridge of network RCS whose adapter is `rcs-twilio` or
+  `rcs-sinch`. Its numbers are given it in System, Voice, Numbers (Texts through) as an SMS bridge's are. Its first
+  number is its home number (below): another is refused until the home number is the bridge's (`notHomeNumber`), and
+  the home number cannot leave the bridge, or be deleted, while the bridge has others (`homeNumberInUse`). After that
+  it takes any number of ours ([plan](../../plans/Comms-Messaging2.md#1-follow-ups)). The person has one thread with
+  the agent for all of them, so:
+  - **Each person's own number.** An RCS message names the agent, not a number. It comes to the room of the bridge's
+    number the person's latest conversation on the bridge was on (the room whose last event, theirs or ours, is the
+    newest: `Sms.js` `agentNumberOf`); a person with none comes to the home number's room. A reply from a room goes
+    from its number, and so does its SMS fallback, so the person keeps the number they know.
+  - **The opt-out across them.** A STOP to any of the bridge's numbers, or on RCS, opts the person out of all of them;
+    a START on any opts them back in to all; a HELP is kept on all. A send is refused while any number of the bridge
+    has the person's STOP, so a number given to the bridge after a STOP holds it too. Typing and read receipts follow
+    the same rule.
 - **The room.** One room for each outside number, `ours/theirs`, as for SMS. It is named after their number, and its
   topic says "RCS and texts".
   - The person's RCS replies come into it.
@@ -54,14 +64,16 @@ RCS labels ([Rich messages](#rich-messages) and below).
   (System, Voice, Fraud). Two refusals keep it on an SMS bridge, both with reason `systemNumber`:
   - Numbers refuses to give the system's number an RCS bridge.
   - Fraud refuses to make a number of an RCS bridge the system's number.
-- **The home number.** An RCS message that comes in names the agent, not a number. It goes to the room of the
+- **The home number.** An RCS message from a person with no conversation on the bridge goes to the room of the
   bridge's home number:
   - Twilio's `fallbackFrom`;
   - Sinch's `smsSender`.
 
   Set it in the bridge's configuration first, then give that number the bridge in Numbers. Until the number has the
-  bridge, the RCS messages are left (`unknownNumber`). Chat Bridges refuses a home number that is not the bridge's
-  number, and refuses to make a bridge RCS while it has several numbers or the system's.
+  bridge, those RCS messages are left (`unknownNumber`). Chat Bridges refuses a home number that is not one of the
+  bridge's numbers, and refuses to make a bridge RCS while it has the system's number. The adapters mark an RCS
+  message as to the agent (`toAgent` of `receive#Sms`), with the home number as its number; `receive#Sms` then takes
+  the person's own number of the bridge.
 - **The fallback.** `smsFallback` is true by default: a phone with no RCS gets the message as SMS, or as MMS for a
   file, from the room's number. Set it false to send RCS only; a phone with no RCS then gets nothing, and the
   delivery fails. RCS-only is a setting of the whole bridge. A switch for one room or one message is later work
@@ -93,8 +105,17 @@ RCS labels ([Rich messages](#rich-messages) and below).
   the bridge's `rcsSenderId`) or Sinch's `composing_event`, at most once in 15 seconds for a room (started only for a
   room with an RCS bridge), only to a person a message of ours reached, never to a person
   who sent STOP. `typingIndicators` false turns it off for the bridge. Neither provider documents the person's typing
-  coming in, so none is shown. Our own read receipts going back to the person (Sinch's `read_message_event`) are left
-  out: they need a setting of their own, later.
+  coming in, so none is shown.
+- **Our read receipts.** A user who chose to in Settings, Chat ("Read receipts to RCS", `CHAT_RCS_READ_RECEIPTS`, off
+  by default, and never while their read receipts are off) tells the person their message was read when the user's
+  read marker passes it (`mark#Read` starts `send#BridgeRead` asynchronously). It names the latest message from the
+  person the marker passed, once for each message on a node; never to a person who sent STOP; `readReceipts` false
+  turns it off for the bridge. Every user of the number is in the room, so one user's read tells the person.
+  - **Sinch:** `events:send` with a `read_message_event` to their `RCS` identity. The API reference says the event is
+    supported on WhatsApp and RCS; its WhatsApp guide says it marks the person's latest message read, so no message is
+    named.
+  - **Twilio:** none. Twilio documents no read receipt a business sends on RCS: its typing indicator marks a message
+    read on WhatsApp only (read 2026-12-02), so the adapter sends nothing.
 - **What comes in.**
   - Words and files, as for a text.
   - A shared place: its label and address, and an OpenStreetMap link built from its coordinates. The coordinates are
@@ -111,6 +132,7 @@ RCS labels ([Rich messages](#rich-messages) and below).
 | Delivery receipts | yes, `read` past delivered |
 | Rich messages: cards, carousels, suggestion buttons | yes ([Rich messages](#rich-messages)); every other bridge gets their text |
 | Typing indicator | out only, from a user of ours to the person |
+| Our read receipts | out, on Sinch only, when the user chose them |
 | The path a message went | yes (`deliveryPath`) |
 | Edit, delete, reaction | no (`bridgeUnsupported`) |
 | Group chats | no: a group room on an RCS bridge refuses to send (`groupTextsNotSupported`) |
@@ -227,6 +249,7 @@ Twilio's RCS is generally available since 2025-08-26 ([send RCS](https://www.twi
    | `smsFallback` | true (the default) or false (RCS only) |
    | `rcsSenderId` | The agent's id (the `rcs:` address of its inbound `To`), for the typing indicator; none sends none |
    | `typingIndicators` | true (the default) or false (no typing indicator) |
+   | `readReceipts` | true (the default) or false; Twilio takes none on RCS, so it changes nothing yet |
    | `contentLanguage` | The language of the Content made for a rich message (`en`) |
    | `contentBaseUrl`, `messagingBaseUrl` | `https://content.twilio.com` and `https://messaging.twilio.com` (a test's fake) |
 
@@ -239,7 +262,7 @@ Twilio's RCS is generally available since 2025-08-26 ([send RCS](https://www.twi
 
 **In.**
 - An RCS message's `From` is `rcs:+1…` and its `To` is the agent's `rcs:` address. The prefix is taken off, and our
-  number is `fallbackFrom`. A sender that is not in E.164 (a short code) is taken as `sms-twilio` takes it: a room of
+  number is `fallbackFrom`, or the person's own number of a bridge of several (above). A sender that is not in E.164 (a short code) is taken as `sms-twilio` takes it: a room of
   its own.
 - An SMS reply to a number is read as for `sms-twilio`.
 - A place: `Latitude`, `Longitude`, `Label`, `Address`.
@@ -277,6 +300,7 @@ Sinch's RCS is a channel of the Conversation API
    | `mmsSender` | The MMS channel's sender; a file whose fallback would be MMS from another number is refused (`mmsNotSetUp`) |
    | `smsFallback` | true (the default) or false (RCS only) |
    | `typingIndicators` | true (the default) or false (no typing indicator) |
+   | `readReceipts` | true (the default) or false (no read receipts from users who chose them) |
 
 **Out.** `messages:send` to the person's `RCS` identity and their `SMS` identity (`MMS` for a file), with
 `channel_priority_order` `["RCS","SMS"]` (or `["RCS","MMS"]`) and `SMS_SENDER` (or `MMS_SENDER`) set to the room's
@@ -292,8 +316,9 @@ number.
 - `location_message`: a place;
 - `choice_response_message`: a tapped suggestion, its `postback_data`.
 
-An RCS message's `sender_id` is not read, since it is the agent's and not a number: our number is `smsSender`. An
-`OPT_OUT` or `OPT_IN` on the `RCS` channel is a STOP or START, as an SMS one is. An `sms-sinch` bridge still leaves
+An RCS message's `sender_id` is not read, since it is the agent's and not a number: our number is `smsSender`, or the
+person's own number of a bridge of several (above). An `OPT_OUT` or `OPT_IN` on the `RCS` channel is a STOP or START, as
+an SMS one is, for every number of the bridge. An `sms-sinch` bridge still leaves
 every RCS message.
 
 **The path.** A delivery report's `channel_identity.channel` gives it: `RCS`, `SMS` or `MMS`. `SWITCHING_CHANNEL`
@@ -339,6 +364,23 @@ These are not in the providers' documentation, or it is unclear there. Check eac
   to a person a message of ours already reached, never after a STOP.
 - **Both, typing and read in.** Neither documents the person's typing coming to the webhook; read receipts come as
   documented (`read`, `READ`), untested.
+- **Sinch, our read receipt** (checked 2026-12-02). The Conversation API reference's `read_message_event` says it is
+  supported on WhatsApp and RCS
+  ([reference](https://developers.sinch.com/docs/conversation/api-reference/conversation/events)), while the release
+  note of 2026-06-23 and the guide name only WhatsApp
+  ([release notes](https://developers.sinch.com/docs/conversation/release-notes),
+  [WhatsApp](https://developers.sinch.com/docs/conversation/channel-support/whatsapp/message-support)), and the RCS
+  page lists no read event a business sends
+  ([RCS](https://developers.sinch.com/docs/conversation/channel-support/rcs/message-support)). The guide's example nests
+  the event as `event.app_event.read_message_event`, the reference (and the adapter, as for `composing_event`) as
+  `event.read_message_event`. Check both on RCS in the live test.
+- **Twilio, our read receipt** (checked 2026-12-02). Twilio's RCS pages document only the typing indicator
+  (`/v3/Indicators/Typing.json`, [send RCS](https://www.twilio.com/docs/rcs/send-an-rcs-message)), and its changelog
+  says the indicator marks a message read on WhatsApp only
+  ([changelog](https://www.twilio.com/en-us/changelog/v3-typing-indicator-api)). If Twilio adds one, it goes in
+  `rcs-twilio`'s `send_read`.
+- **Both, several numbers.** That a send's fallback goes from the room's number, whichever number of the bridge it is
+  (Twilio's `FallbackFrom`, Sinch's `SMS_SENDER`), and that a reply to it comes to that number.
 
 ## Tests
 
@@ -351,7 +393,11 @@ second:
 - a reply to a fallback text, to the RCS room and to a same-provider, same-account SMS bridge's room (Twilio and
   Sinch); left for another provider's, another account's and a disabled bridge's, and outside the bridge's webhook;
   the webhook mark put back after an error;
-- one number per RCS bridge, its home number; the network and adapter agreeing in Chat Bridges; a short-code sender;
+- an RCS bridge's numbers: its home number first, then any, the home number kept while there are others; the network
+  and adapter agreeing in Chat Bridges, the home number one of the bridge's; a short-code sender;
+- several numbers (Twilio and Sinch): an RCS message to the person's own number, a new person's to the home number,
+  the fallback from the room's number; a STOP or an RCS opt-out on one number for all, START for all, a number given
+  later held by the STOP;
 - the RCS opt-out;
 - the system's number kept on SMS;
 - rich messages: Twilio's content and send (a card, a text with buttons without the fallback, a carousel), its delete
@@ -359,9 +405,13 @@ second:
   content step; Sinch's choice, card and carousel messages with the SMS and MMS overrides; an SMS bridge sending the
   text and the picture;
 - `read` and `READ`, never back;
-- the typing indicator of each, throttled, off, without the agent's id, and never after a STOP.
+- the typing indicator of each, throttled, off, without the agent's id, and never after a STOP;
+- our read receipts: Sinch's `read_message_event` only for a user who chose them and has read receipts on, once a
+  message, none when the bridge's `readReceipts` is false or after a STOP; none on Twilio.
 
-`crates/moqui-core/src/service/chat_bridge_tests.rs` checks that a rich message reaches the adapter with its text, and
-the typing indicator's throttle past a failing bridge. `basic-comms/test/BasicCommsRich.spec.js` checks the limits, the
-text form, the refusals and the answers to buttons. `webroot/test/client/WebrootChat.spec.js` checks the caption's
+`crates/moqui-core/src/service/chat_bridge_tests.rs` checks that a rich message reaches the adapter with its text, the
+typing indicator's throttle past a failing bridge, and `send#BridgeRead`: the reader's preference, each bridge's
+latest message, once a message. `basic-comms/test/BasicCommsRich.spec.js` checks the limits, the
+text form, the refusals and the answers to buttons; `basic-comms/test/BasicComms.spec.js` the read receipts
+preference and its Settings, Chat field. `webroot/test/client/WebrootChat.spec.js` checks the caption's
 "as SMS", Info's "Sent as" and "Encryption" lines, the RCS label and the composer's text form.

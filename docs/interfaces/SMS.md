@@ -278,7 +278,10 @@ message in the room. Moqui sends no reply to a keyword: Telnyx's
 messaging profile answers STOP and HELP itself (its opt-out management), and blocks a send to a number that sent STOP
 (its error 40300, kept as `optedOut`; the pair's `SmsOptOut` is then marked too, so the next text is refused before the
 provider). A provider that tells of an opt-out or opt-in itself (an event, not a text) is kept the same way, once per
-event (`note#SmsOptSignal`). The opt-out also gates the system's texts.
+event (`note#SmsOptSignal`). The opt-out also gates the system's texts. On a number of an RCS bridge a keyword holds
+for every number of the bridge (the person writes to one agent for all of them): a STOP to one stops them all, a START
+starts them all again, and a send is refused while any of the bridge's numbers has the person's STOP
+([RCS](RCS.md#how-it-works)).
 
 ## Blocked numbers and spam
 

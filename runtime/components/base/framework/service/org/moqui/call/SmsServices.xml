@@ -157,7 +157,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="note" noun="SmsKeyword" allow-remote="false">
         <description>Internal: a person sent keyword STOP (opted out of our number), START (back in) or HELP (kept). A STOP
-            or START whose messageMillis is older than the pair's last change is stale and changes nothing.</description>
+            or START whose messageMillis is older than the pair's last change is stale and changes nothing. On a number of an
+            RCS bridge it is kept for every number of the bridge: the person has one thread with the agent for all of them.</description>
         <in-parameters>
             <parameter name="ourNumber" required="true"/>
             <parameter name="theirNumber" required="true"/>
@@ -233,7 +234,9 @@ along with this software (see the LICENSE.md file). If not, see
             RCS message's place (location: latitude, longitude, label, address) and tapped suggestion (postback), kept on the
             message; a place with no words is said as its text with a map link (an RCS bridge's: plans/archive/Comms-Messaging.md §16).
             ownerEcho: a text the number's owner sent from another app of theirs (a JMP account's sent carbon,
-            plans/JMP-Chat2.md JC1), stored in the pair room as the bridge owner's, unjudged and not sent again.</description>
+            plans/JMP-Chat2.md JC1), stored in the pair room as the bridge owner's, unjudged and not sent again. toAgent: an
+            RCS message to the business agent, which names no number (ourNumber is the bridge's home number): ours is the
+            person's own number of the RCS bridge, the one of their latest conversation on it, else the home number.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="eventId" required="true"/>
@@ -247,6 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="originMillis" type="Long"/>
             <parameter name="metadata" type="Map" allow-html="any"/>
             <parameter name="ownerEcho" type="Boolean" default="false"/>
+            <parameter name="toAgent" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>

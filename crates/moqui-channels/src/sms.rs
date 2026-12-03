@@ -354,6 +354,10 @@ pub struct Inbound {
     pub location: Option<Location>,
     /// The payload of a suggestion the person tapped (RCS; R2's chips answer to it).
     pub postback: Option<String>,
+    /// An RCS message to the business agent, which names no number of ours: [`Self::our_number`] is the bridge's home
+    /// number, and `receive#Sms` takes the person's own number of the bridge (the one of their latest conversation
+    /// on it), so a bridge of several numbers answers each person from the number they know.
+    pub to_agent: bool,
     /// The provider account the payload names (Twilio's `AccountSid`, Sinch's `project_id/app_id`): an RCS bridge hands
     /// a text to a number of an SMS bridge only of this same account ([`SmsProvider::account_of`]).
     pub account: Option<String>,
@@ -607,6 +611,24 @@ pub trait SmsProvider: Send + Sync + Sized + 'static {
         theirs: &str,
     ) -> Result<(), String> {
         let _ = (client, config, settings, ours, theirs);
+        Ok(())
+    }
+    /// Tell `theirs` that a user of ours read their message `remote_event_id` (an RCS provider's read receipt from the
+    /// business: Sinch's `read_message_event`), through `client`; nothing when the provider has none (Twilio documents
+    /// none for RCS). Nothing by default.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it was not sent.
+    fn send_read(
+        &self,
+        client: &RestClient,
+        config: &Self::Config,
+        settings: &Settings,
+        theirs: &str,
+        remote_event_id: &str,
+    ) -> Result<(), String> {
+        let _ = (client, config, settings, theirs, remote_event_id);
         Ok(())
     }
     /// The contents this provider made for sends before `before_millis` (ours by their name: Twilio's `moqui-...`
@@ -1052,13 +1074,39 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
             return Ok(());
         };
         // a STOP ends every contact, a typing indicator too; and none to a person we never sent a message
-        if opted_out(&ours, &theirs)? || !messaged(&bridge.chat_bridge_id, external_room_id)? {
+        if opted_out(&bridge.chat_bridge_id, &ours, &theirs)? || !messaged(&bridge.chat_bridge_id, external_room_id)? {
             return Ok(());
         }
         let settings = self.settings(bridge);
         let config = self.provider.config(&bridge.config);
         self.provider
             .send_typing(self.client(settings.allow_internal), &config, &settings, &ours, &theirs)
+    }
+
+    fn read(&self, bridge: &BridgeInfo, external_room_id: &str, remote_event_id: &str) -> Result<(), String> {
+        if self.provider.channel() != Channel::Rcs || !read_on(&bridge.config) {
+            return Ok(());
+        }
+        // a pair only (RBM has no groups), and never a room's text member
+        if member_of(external_room_id).is_some() {
+            return Ok(());
+        }
+        let Some((ours, theirs)) = pair_of(external_room_id) else {
+            return Ok(());
+        };
+        // a STOP ends every contact, a read receipt too
+        if opted_out(&bridge.chat_bridge_id, &ours, &theirs)? {
+            return Ok(());
+        }
+        let settings = self.settings(bridge);
+        let config = self.provider.config(&bridge.config);
+        self.provider.send_read(
+            self.client(settings.allow_internal),
+            &config,
+            &settings,
+            &theirs,
+            remote_event_id,
+        )
     }
 
     fn delete_content(&self, bridge: &BridgeInfo, content_id: &str) -> Result<(), String> {
@@ -1318,7 +1366,8 @@ impl<P: SmsProvider> SmsAdapter<P> {
     /// (the payload's, the RCS bridge's and the SMS bridge's account the same), and only inside this bridge's verified
     /// webhook (its mark); else it is left, before anything is kept, and logged.
     fn handover(&self, bridge: &BridgeInfo, text: &Inbound) -> Handover {
-        if self.provider.channel() != Channel::Rcs {
+        // a message to the agent names no number of ours: it is this bridge's, whose number receive#Sms picks
+        if self.provider.channel() != Channel::Rcs || text.to_agent {
             return Handover::Here;
         }
         let read = || -> Result<Option<(BridgeInfo, bool)>, moqui_lib::error::Error> {
@@ -1603,19 +1652,49 @@ pub fn typing_on(config: &Json) -> bool {
         .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
 }
 
-/// Whether the person at `theirs` opted out of texts from `ours` (`SmsOptOut`).
-fn opted_out(ours: &str, theirs: &str) -> Result<bool, String> {
+/// An RCS bridge's `readReceipts`: true unless it is false (or the text `false`); a user still sends none until they
+/// choose to (Settings › Chat).
+pub fn read_on(config: &Json) -> bool {
+    !config
+        .get("readReceipts")
+        .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
+}
+
+/// Whether the person at `theirs` opted out of texts from `ours` or from any other number of RCS bridge `bridge_id`
+/// (`SmsOptOut`): they write to one agent for all of the bridge's numbers, so a STOP to one holds for all (Sms.js
+/// `optOutNumbers`).
+fn opted_out(bridge_id: &str, ours: &str, theirs: &str) -> Result<bool, String> {
     let Some(facade) = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
         return Err("no entity facade to check the opt-out".to_string());
     };
-    let row = facade
-        .find("moqui.call.SmsOptOut")
-        .and_then(|find| {
-            find.eq("phoneNumber", Value::string(ours))
+    let read = || -> Result<bool, moqui_lib::error::Error> {
+        let mut numbers = vec![ours.to_string()];
+        for row in facade
+            .find("moqui.call.PhoneNumber")?
+            .eq("messagingBridgeId", Value::string(bridge_id))
+            .disable_authz()
+            .list()?
+            .values()
+        {
+            if let Some(number) = row.get("phoneNumber").map(to_plain_string) {
+                if !numbers.contains(&number) {
+                    numbers.push(number);
+                }
+            }
+        }
+        for number in &numbers {
+            let stopped = facade
+                .find("moqui.call.SmsOptOut")?
+                .eq("phoneNumber", Value::string(number))
                 .eq("otherNumber", Value::string(theirs))
+                .eq("optedOut", Value::string("Y"))
                 .disable_authz()
-                .one()
-        })
-        .map_err(|error| format!("the opt-out was not read: {error}"))?;
-    Ok(row.is_some_and(|row| row.get("optedOut").map(to_plain_string).as_deref() == Some("Y")))
+                .count()?;
+            if stopped > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    read().map_err(|error| format!("the opt-out was not read: {error}"))
 }

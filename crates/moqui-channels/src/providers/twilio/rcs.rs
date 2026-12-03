@@ -31,7 +31,9 @@
 //!   goes from it, not from another number of the pool, so a reply comes to the room's number), `Body`, `MediaUrl`,
 //!   `StatusCallback`. No group texts (RBM has none).
 //! - **In.** An RCS message's `From` is `rcs:` and the person's number, its `To` `rcs:` and the sender's id (Twilio's
-//!   "channel address"): the prefix is taken off their number, and our number is `fallbackFrom`. A reply to a fallback
+//!   "channel address"): the prefix is taken off their number, and our number is `fallbackFrom` (the message is
+//!   [`Inbound::to_agent`](crate::sms::Inbound::to_agent): `receive#Sms` takes the person's own number of a bridge of
+//!   several, the one of their latest conversation on it). A reply to a fallback
 //!   text is an SMS to the room's number, as for `sms-twilio`. A shared place (`Latitude`, `Longitude`, `Label`,
 //!   `Address`) and a tapped suggestion (`ButtonPayload`; its `Body` is the button's words) are kept on the message.
 //! - **The path.** A status callback's `From` is `rcs:` and the sender's id when the message went as RCS, else the
@@ -46,6 +48,8 @@
 //! - **Typing.** `POST {messagingBaseUrl}/v3/Indicators/Typing.json` ([`typing_request`]): `channel` RCS, `from`
 //!   `rcs:` and `rcsSenderId`, `to` `rcs:` and the person's number, `event` START. Twilio shows it up to 20 seconds or
 //!   until a message arrives. None comes in: Twilio documents no typing of the person.
+//! - **Our read receipts.** None: Twilio documents no read receipt a business sends on RCS (its typing indicator marks a
+//!   message read on WhatsApp only; read 2026-12-02), so [`SmsProvider::send_read`] sends nothing.
 
 use moqui_core::service::chat_bridge::{BridgeInfo, DeliveryOutcome, WebhookResponse};
 use moqui_lib::http::{Method, RestClient};

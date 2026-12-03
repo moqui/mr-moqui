@@ -3519,7 +3519,8 @@ along with this software (see the LICENSE.md file). If not, see
             tabs hear of it on chatUser:userId and the room's members on chatRoom:id (read receipts, unless the user's
             preference CHAT_READ_RECEIPTS is N); the user's counts are published. A marker moved forward drops the room's
             pushes not yet sent to the user's devices and sends the devices that showed one a clear push
-            (ChatPushServices.queue#ReadClear).</description>
+            (ChatPushServices.queue#ReadClear). In a business RCS room it tells the person their message was read, when the
+            user chose that (CHAT_RCS_READ_RECEIPTS Y: ChatBridgeServices.send#BridgeRead).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer"/>
@@ -3572,6 +3573,14 @@ along with this software (see the LICENSE.md file). If not, see
             const receiptsOff = ec.service.sync().name('org.moqui.chat.ChatServices.get#ReceiptsOffUsers').parameter('userIdList', [me]).call().offUserIdList || []
             if (others.length && !receiptsOff.length) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId,
                 userIdList: others, message: {kind: 'read', chatRoomId: chatRoomId, userId: me, lastReadEventSeq: next}}).call()
+            // the person of a business RCS room sees it read, when the user chose that (CHAT_RCS_READ_RECEIPTS Y,
+            // plans/Comms-Messaging2.md §1), never holding this read up
+            if (!markUnread && !receiptsOff.length && ec.user.getPreference('CHAT_RCS_READ_RECEIPTS') === 'Y') {
+                const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
+                        .selectField('chatBridgeId').disableAuthz().list()).map((row) => row.chatBridgeId)
+                if (bridgeIds.length && ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', 'in', bridgeIds).condition('typeEnumId', 'CbtRcs').disableAuthz().count())
+                    ec.service.async().name('org.moqui.chat.ChatBridgeServices.send#BridgeRead').parameters({chatRoomId: chatRoomId, eventSeq: next, userId: me}).call()
+            }
             ec.service.sync().name('org.moqui.chat.ChatServices.publish#ChatCounts').parameter('userIdList', [me]).call()
         ]]></script></actions>
     </service>

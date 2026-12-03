@@ -613,6 +613,7 @@ pub(crate) fn take(
                 postback: None,
                 account: None,
                 owner_echo: stanza.owner_echo,
+                to_agent: false,
             });
             events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
         }
