@@ -3,7 +3,8 @@
 # on the client crate, the client glue the apps share (crates/moqui-client-tauri) and the mobile app
 # (plans/archive/Mobile-Desktop.md §5, MD6): moqui-client, which has no Tauri, no
 # framework and no async API, so the client host keeps building for the mobile app, and crates/moqui-mobile, the Tauri
-# app that links it. Their TLS (rustls on aws-lc, and rustls-platform-verifier) compiles C with the NDK's clang, so
+# app that links it, also as the phone APK (--features phone) with its plugin crates (crates/tauri-plugin-sim-sms and
+# -sim-dialer). Their TLS (rustls on aws-lc, and rustls-platform-verifier) compiles C with the NDK's clang, so
 # this needs:
 #   rustup target add aarch64-linux-android x86_64-linux-android
 #   an Android NDK and CMake (scripts/android-env.sh finds the NDK: ANDROID_NDK_HOME, an SDK's, or Homebrew's)
@@ -35,4 +36,9 @@ for target in $targets; do
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --target "$target" -- -D warnings)
     echo "== cargo clippy -p moqui-client-tauri in $mobile --target $target" >&2
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy -p moqui-client-tauri --no-deps --target "$target" -- -D warnings)
+    # the phone APK (plans/Comms-Messaging2.md §2): the app with its plugins, and the plugin crates (members of the app's
+    # workspace, crates/tauri-plugin-sim-*), whose JNI is Android's only
+    echo "== cargo clippy in $mobile --features phone, with its plugin crates, --target $target" >&2
+    (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --workspace --features moqui-mobile/phone --no-deps \
+        --target "$target" -- -D warnings)
 done

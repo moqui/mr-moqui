@@ -674,6 +674,12 @@ task_test_clients() {
             write_desktop_app_crate
         fi
         suite "cargo test in $dir" cargo test --manifest-path "$dir/Cargo.toml" ${cargo_args[@]+"${cargo_args[@]}"}
+        if [ "$name" = mobile ]; then
+            # the phone APK (plans/Comms-Messaging2.md §2): the app with its plugins, and the plugin crates' own tests
+            # (members of the app's workspace, crates/tauri-plugin-sim-*)
+            suite "cargo test in $dir --features phone" cargo test --manifest-path "$dir/Cargo.toml" --workspace \
+                --features moqui-mobile/phone ${cargo_args[@]+"${cargo_args[@]}"}
+        fi
     done
     suite_summary test-clients
 }
@@ -827,7 +833,9 @@ the client under all three, the clients' MASVS proofs among them (docs/security/
 All four by default, or those named:
   client    cargo test -p moqui-client          a workspace member, which test-framework runs too
   tauri     cargo test in crates/moqui-client-tauri
-  mobile    cargo test in crates/moqui-mobile   the app's host logic, on this machine's webview
+  mobile    cargo test in crates/moqui-mobile   the app's host logic, on this machine's webview; then
+                                                with --workspace --features moqui-mobile/phone: the phone
+                                                APK's and its plugin crates' (crates/tauri-plugin-sim-*)
   desktop   cargo test in crates/moqui-desktop  after writing target/moqui-app (the crate that links the
                                                 framework and the component crates), as ./moq desktop does
 The last three are workspaces of their own, outside the repository's, so cargo test --workspace and
