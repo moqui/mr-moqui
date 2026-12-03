@@ -39,6 +39,9 @@ use crate::phone::{MmsSend, OutPart, Started, TextSend};
 use crate::state::Sending;
 use crate::{Ctx, QueueError, SIM_SENT};
 
+/// Why a send was not tried: its sending mark was not written (a full disk), so it waits for a later take.
+pub const NOT_KEPT: &str = "notKept";
+
 /// The tag of a server's delivery.
 pub fn delivery_tag(id: &str) -> String {
     format!("d:{id}")
@@ -408,7 +411,9 @@ fn take_once(ctx: &Ctx<'_>) -> bool {
             files,
             sub_id: delivery["subId"].as_i64(),
         };
-        let _ = send_marked(ctx, &job, Some(&id));
+        if send_marked(ctx, &job, Some(&id)).is_err_and(|why| why == NOT_KEPT) {
+            retry = true;
+        }
     }
     retry
 }
@@ -420,7 +425,8 @@ fn take_once(ctx: &Ctx<'_>) -> bool {
 ///
 /// Why it was not sent.
 pub fn send_marked(ctx: &Ctx<'_>, job: &Job, delivery: Option<&str>) -> Result<Started, String> {
-    ctx.store.with(|state| {
+    // sent once: never sent unless its mark is on the disk; a delivery not marked is left for a later take
+    let marked = ctx.store.try_with(|state| {
         state.sending.insert(
             job.tag.clone(),
             Sending {
@@ -430,6 +436,10 @@ pub fn send_marked(ctx: &Ctx<'_>, job: &Job, delivery: Option<&str>) -> Result<S
             },
         );
     });
+    if let Err(err) = marked {
+        log::error!("SIM texts: {} was not sent: its mark was not kept ({err})", job.tag);
+        return Err(NOT_KEPT.to_string());
+    }
     let sent = send_out(ctx, job).and_then(|started| match started.error.clone() {
         Some(error) => Err(error),
         None => Ok(started),
