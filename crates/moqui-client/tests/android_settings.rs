@@ -1559,3 +1559,70 @@ fn the_android_app_asks_for_the_microphone_only_after_a_dialog_that_says_why() {
         "the arms that ask for the microphone were found: {arms}"
     );
 }
+
+/// MG2 (Comms-Messaging2 row 12): the phone numbers permission, which Telecom asks of an app on Android 12 to 14 before it
+/// says whether the app's own calling account is on, is declared for those versions alone (`maxSdkVersion="34"`), and
+/// asked only by `DialAccount.fix` (the notification check's Calling accounts row) inside its one dialog, whose reason
+/// says what the app uses it for and that it reads no phone number; no other Kotlin of the app asks for it.
+#[test]
+fn the_phone_numbers_permission_is_asked_only_by_the_calling_account_check_after_a_dialog_that_says_why() {
+    let main = android().join("app/src/main");
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    let declared: Vec<&str> = start_tags(&manifest, "uses-permission")
+        .into_iter()
+        .filter(|tag| tag.contains("\"android.permission.READ_PHONE_NUMBERS\""))
+        .collect();
+    assert_eq!(declared.len(), 1, "{declared:?}");
+    assert!(
+        declared[0].contains("android:maxSdkVersion=\"34\""),
+        "READ_PHONE_NUMBERS is declared past Android 14: {}",
+        declared[0]
+    );
+
+    let java = main.join("java");
+    for path in files_under(&java, &|name| name.ends_with(".kt")) {
+        if path.ends_with("DialAccount.kt") {
+            continue;
+        }
+        assert!(
+            !lex(&read(&path)).code.contains("READ_PHONE_NUMBERS"),
+            "{} asks for the phone numbers permission",
+            path.display()
+        );
+    }
+    let path = java.join("org/moqui/mobile/DialAccount.kt");
+    let account = lex(&read(&path));
+    let header = account.code.find("fun fix(").expect("DialAccount.fix");
+    let open = header + account.bare[header..].find('{').expect("fix's body");
+    let close = closing(&account, open);
+    let shows: Vec<usize> = account.code[open..close]
+        .match_indices("ObscuredTouches.show(")
+        .map(|(at, _)| open + at)
+        .collect();
+    assert_eq!(shows.len(), 1, "{}: one dialog in fix", path.display());
+    let dialog_open = shows[0] + "ObscuredTouches.show".len();
+    let dialog_close = closing(&account, dialog_open);
+    let asks: Vec<usize> = account
+        .code
+        .match_indices("requestPermissions(")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(asks.len(), 1, "{}: one question, the fix's", path.display());
+    assert!(
+        (dialog_open..dialog_close).contains(&asks[0]),
+        "{}: the phone numbers permission is asked outside the fix's dialog",
+        path.display()
+    );
+    let dialog = &account.code[dialog_open..dialog_close];
+    assert!(
+        dialog.contains(".setTitle(R.string.ask_phone_numbers_title)")
+            && dialog.contains(".setMessage(R.string.ask_phone_numbers_reason)"),
+        "{dialog}"
+    );
+    let strings = read(&main.join("res/values/strings.xml"));
+    let reason = string_resource(&strings, "ask_phone_numbers_reason").expect("ask_phone_numbers_reason");
+    assert!(
+        reason.contains("calling account") && reason.contains("reads no phone number"),
+        "the reason does not say why: {reason}"
+    );
+}

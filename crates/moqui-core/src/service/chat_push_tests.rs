@@ -1242,6 +1242,136 @@ fn the_payload_is_encrypted_to_each_device() {
     assert!(said["snippet"].is_null());
     assert_eq!(said["roomName"], "Sealed");
     assert_eq!(said["senderName"], "Alice");
+    // the sender's id goes with the sender's name (an encrypted room's push names the sender too), and a local user has
+    // no avatar link: the app draws the initials
+    assert_eq!(said["senderUserId"], "alice");
+    assert!(said.get("senderAvatarUrl").is_none(), "{said}");
+}
+
+/// An event of an outside sender (`senderActorId`) in the bed's room, not stored: what a push of it says is read from it.
+fn outside_event(bed: &Bed, actor: &str, body: &str) -> EntityValue {
+    let mut event = bed.facade.make_value(EVENT).unwrap();
+    for (name, value) in [
+        ("chatRoomId", bed.room.as_str()),
+        ("eventTypeEnumId", "CetMessage"),
+        ("senderActorId", actor),
+        ("bodyText", body),
+    ] {
+        event.set(name, text(value));
+    }
+    event.set("eventSeq", Value::I64(9));
+    event
+}
+
+/// MG2 (Comms-Messaging2 row 7): a push carries the sender's face as ids and links only, never an image: a local
+/// sender's user id, an outside sender's https avatar URL (no other scheme, no user or password); none without the
+/// sender's name; and the whole payload, sealed for an FCM device, stays under the push services' 4096 bytes, the avatar
+/// URL left out where it would not fit.
+#[test]
+fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let outside = |id: &str, name: &str, avatar: &str| {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatExternalUser",
+            &[
+                ("chatExternalUserId", text(id)),
+                ("externalUserId", text("")),
+                ("displayName", text(name)),
+                ("avatarUrl", text(avatar)),
+            ],
+        );
+        row(
+            &bed.facade,
+            "moqui.chat.ChatActor",
+            &[("chatActorId", text(id)), ("chatExternalUserId", text(id))],
+        );
+    };
+    let pushed = |actor: &str| {
+        let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+        Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
+            .unwrap()
+            .payload(true, 1, false)
+    };
+    outside("XU1", "Gina", "https://i.example.com/gina.jpeg");
+    let said = pushed("XU1");
+    assert_eq!(said["senderName"], "Gina");
+    assert_eq!(said["senderAvatarUrl"], "https://i.example.com/gina.jpeg");
+    assert!(said["senderUserId"].is_null(), "{said}");
+    for (id, url) in [
+        ("XU2", "http://i.example.com/gina.jpeg"),
+        ("XU3", "https://user:secret@i.example.com/gina.jpeg"),
+        ("XU4", "mxc://example.org/abc"),
+        ("XU5", "https:///gina.jpeg"),
+    ] {
+        outside(id, "Gina", url);
+        assert!(pushed(id).get("senderAvatarUrl").is_none(), "{url}");
+    }
+    outside(
+        "XU6",
+        "Gina",
+        &format!("https://i.example.com/{}", "a".repeat(MAX_AVATAR_URL)),
+    );
+    assert!(pushed("XU6").get("senderAvatarUrl").is_none(), "too long");
+    // no name for the sender: no face either
+    outside("XU7", "", "https://i.example.com/nobody.jpeg");
+    let said = pushed("XU7");
+    assert_eq!(said["senderName"], "");
+    assert!(
+        said.get("senderAvatarUrl").is_none() && said["senderUserId"].is_null(),
+        "{said}"
+    );
+
+    // the longest names and snippet (4-byte characters) and the longest avatar URL
+    let long = |n: usize| "😀".repeat(n);
+    update(
+        &bed.facade,
+        ROOM,
+        &[("chatRoomId", &bed.room)],
+        &[("roomName", text(&long(MAX_NAME)))],
+    );
+    let url = format!("https://i.example.com/{}", "a".repeat(MAX_AVATAR_URL - 22));
+    assert_eq!(url.len(), MAX_AVATAR_URL);
+    outside("XU8", &long(MAX_NAME), &url);
+    let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+    let content = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", &long(MAX_SNIPPET))).unwrap();
+    for count in [1, 2] {
+        let mut payload = content.payload(true, count, false);
+        assert!(
+            payload.to_string().len() <= MAX_PAYLOAD_BYTES,
+            "{}",
+            payload.to_string().len()
+        );
+        // as the outbox sends it
+        payload["pushId"] = "PUSH-SUBSCRIPTION-0123456789".into();
+        payload["ackId"] = "100123456".into();
+        let sealed = push_crypto::encrypt(payload.to_string().as_bytes(), UA_PUBLIC, AUTH).unwrap();
+        assert!(sealed.len() <= 4096, "a Web Push body of {} bytes", sealed.len());
+        let body = fcm_body(
+            "token",
+            "PUSH-SUBSCRIPTION-0123456789",
+            false,
+            Some(&sealed),
+            60,
+            &bed.room,
+        );
+        let data = body["message"]["data"].to_string();
+        assert!(data.len() <= 4096, "an FCM data message of {} bytes", data.len());
+    }
+    // a short room name leaves room for the avatar
+    update(
+        &bed.facade,
+        ROOM,
+        &[("chatRoomId", &bed.room)],
+        &[("roomName", text("Team"))],
+    );
+    let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+    let said = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", "Hi"))
+        .unwrap()
+        .payload(true, 1, false);
+    assert_eq!(said["senderAvatarUrl"], url.as_str());
 }
 
 /// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an

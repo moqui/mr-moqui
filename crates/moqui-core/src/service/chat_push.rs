@@ -129,6 +129,12 @@ const KEEP_MILLIS: i64 = 7 * 86_400_000;
 const WAITED_CHECK: i64 = 30_000;
 const MAX_SNIPPET: usize = 140;
 const MAX_NAME: usize = 100;
+/// The longest outside sender's avatar URL a push carries (`senderAvatarUrl`), in bytes: a link, never the image.
+const MAX_AVATAR_URL: usize = 512;
+/// The most bytes a message push's payload takes as queued, before the outbox adds `pushId` and `ackId`: sealed (RFC
+/// 8291 adds 103 bytes) and in base64url in an FCM data message (4 bytes for 3), it stays under FCM's and a Web Push
+/// service's 4096 bytes. The sender's avatar URL is left out of a payload that would be longer.
+const MAX_PAYLOAD_BYTES: usize = 2_800;
 
 // ---- helpers ----
 
@@ -574,6 +580,10 @@ struct Content {
     room_name: Option<String>,
     direct: bool,
     sender_name: String,
+    /// The sender's user id, a local user's (none for an outside actor): the app's key of the person and their avatar.
+    sender_user_id: Option<String>,
+    /// An outside sender's avatar (`ChatExternalUser.avatarUrl`), an https URL of at most [`MAX_AVATAR_URL`] bytes.
+    sender_avatar_url: Option<String>,
     snippet: Option<String>,
     encrypted: bool,
     sent_date: i64,
@@ -696,15 +706,24 @@ impl Content {
                 }
             })
             .collect();
+        let sender_name = cut_chars(
+            &super::chat_bridge::sender_name(facade, event)?.unwrap_or_default(),
+            MAX_NAME,
+        );
+        // who sent it, for the app's avatar: only with the sender's name (a push that names no sender shows no face)
+        let (sender_user_id, sender_avatar_url) = if sender_name.is_empty() {
+            (None, None)
+        } else {
+            (text_of(event, "senderUserId"), sender_avatar_url(facade, event)?)
+        };
         Ok(Self {
             link: format!("{root}/Chat?chatRoomId={encoded}"),
             event_seq: count_of(event, "eventSeq"),
             room_name: text_of(room, "roomName").map(|name| cut_chars(&name, MAX_NAME)),
             direct: text_of(room, "roomTypeEnumId").as_deref() == Some("CrtDirect"),
-            sender_name: cut_chars(
-                &super::chat_bridge::sender_name(facade, event)?.unwrap_or_default(),
-                MAX_NAME,
-            ),
+            sender_name,
+            sender_user_id,
+            sender_avatar_url,
             snippet,
             encrypted,
             sent_date: millis_of(event, "sentDate").unwrap_or(0),
@@ -730,6 +749,7 @@ impl Content {
             "roomName": self.room_name,
             "direct": self.direct,
             "senderName": self.sender_name,
+            "senderUserId": self.sender_user_id,
             "snippet": if preview { self.snippet.clone() } else { None },
             "count": count,
             "mention": mention,
@@ -747,8 +767,58 @@ impl Content {
             payload["otp"] = json!({"code": code});
         }
         payload["title"] = title_of(&payload).into();
+        // the outside sender's avatar, a link the app fetches (never the image: a push is at most 4096 bytes), where it fits
+        if let Some(url) = &self.sender_avatar_url {
+            payload["senderAvatarUrl"] = url.as_str().into();
+            if payload.to_string().len() > MAX_PAYLOAD_BYTES {
+                if let Some(fields) = payload.as_object_mut() {
+                    fields.remove("senderAvatarUrl");
+                }
+            }
+        }
         payload
     }
+}
+
+/// An outside sender's avatar for a push (`ChatExternalUser.avatarUrl` of the event's actor): an https URL with a host
+/// and no user or password, at most [`MAX_AVATAR_URL`] bytes; none for a local user (the server keeps no image of them:
+/// a theme's `STRT_AVATAR_URL` is a template the browser fills in) or any other URL.
+fn sender_avatar_url(facade: &EntityFacade, event: &EntityValue) -> Result<Option<String>, LibError> {
+    if text_of(event, "senderUserId").is_some() {
+        return Ok(None);
+    }
+    let Some(actor) = text_of(event, "senderActorId") else {
+        return Ok(None);
+    };
+    let external = facade
+        .find("moqui.chat.ChatActor")?
+        .eq("chatActorId", Value::string(&actor))
+        .disable_authz()
+        .one()?
+        .and_then(|row| text_of(&row, "chatExternalUserId"));
+    let Some(external) = external else {
+        return Ok(None);
+    };
+    let url = facade
+        .find("moqui.chat.ChatExternalUser")?
+        .eq("chatExternalUserId", Value::string(&external))
+        .disable_authz()
+        .one()?
+        .and_then(|row| text_of(&row, "avatarUrl"));
+    Ok(url.map(|url| url.trim().to_string()).filter(|url| avatar_url_ok(url)))
+}
+
+/// Whether `url` may be a push's `senderAvatarUrl`: `https://`, a host, no user or password, no space or control
+/// character, at most [`MAX_AVATAR_URL`] bytes.
+fn avatar_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    url.len() <= MAX_AVATAR_URL
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// The level a member's pushes follow (§7.2 rule 1).

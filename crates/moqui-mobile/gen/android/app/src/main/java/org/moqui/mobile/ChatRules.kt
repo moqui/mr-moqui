@@ -67,4 +67,104 @@ object ChatRules {
 
     /** The text of a room's notification: the snippet, or nothing when there is none (an encrypted room, previews off). */
     fun snippet(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+
+    /** A text field of a payload as `optString` gives it: null for none, empty, or JSON's null (`"null"`). */
+    fun text(value: String?): String? = value?.takeIf { it.isNotEmpty() && it != "null" }
+
+    /**
+     * The room a `notification` push (a message reminder) opens at its message on a tap: its `chatRoomId` when it names a
+     * room, else null, and the tap opens the app (a notification of no room). Never the server's `link`, a web page: the
+     * app opens only room links it signed (`Native.roomLink`).
+     */
+    fun notificationRoom(chatRoomId: String?): String? = plainId(text(chatRoomId))
+
+    // ---- the sender's face (MG2): drawn initials, or an outside sender's avatar fetched over https ----
+
+    /** The longest avatar link taken from a push (the server sends at most 512 bytes). */
+    const val AVATAR_URL_MAX = 512
+
+    /** How long a fetched avatar is used before it is fetched again. */
+    const val AVATAR_FRESH_MS = 24 * 60 * 60 * 1000L
+
+    /** How long an avatar that did not come is not asked for again. */
+    const val AVATAR_RETRY_MS = 60 * 60 * 1000L
+
+    /** The colors of the initials, the web's (`moqui.avatar.color`, Quasar's brand colors), by a hash of the name. */
+    val AVATAR_COLORS = intArrayOf(
+        0xFF1976D2.toInt(), 0xFF26A69A.toInt(), 0xFF9C27B0.toInt(), 0xFF21BA45.toInt(), 0xFF31CCEC.toInt(),
+        0xFF673AB7.toInt(), 0xFF009688.toInt(), 0xFF3F51B5.toInt(), 0xFF795548.toInt(), 0xFF607D8B.toInt(),
+    )
+
+    /**
+     * The initials of a name as the web draws them (`moqui.avatar.initials`): the first letter or digit of its first and
+     * last words, upper case ("Ada Lovelace" AL; an email address its name, "ada.lovelace@example.com" AL; one word one
+     * letter); empty for none.
+     */
+    fun initials(name: String?): String {
+        val text = name?.trim()?.replace(Regex("@.*$"), "") ?: return ""
+        if (text.isEmpty()) return ""
+        var words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.size == 1) words = words[0].split(Regex("[._-]+")).filter { it.isNotEmpty() }
+        val first = firstLetter(words.firstOrNull() ?: "")
+        val last = if (words.size > 1) firstLetter(words.last()) else ""
+        return (first + last).uppercase(java.util.Locale.ROOT)
+    }
+
+    private fun firstLetter(word: String): String {
+        var at = 0
+        while (at < word.length) {
+            val point = word.codePointAt(at)
+            if (Character.isLetterOrDigit(point)) return String(Character.toChars(point))
+            at += Character.charCount(point)
+        }
+        return ""
+    }
+
+    /** The color of a name's initials, the same each time (the web's hash: `hash * 31 + code point`, 32 bits). */
+    fun avatarColor(name: String?): Int {
+        var hash = 0L
+        val text = name ?: ""
+        var at = 0
+        while (at < text.length) {
+            val point = text.codePointAt(at)
+            hash = (hash * 31 + point) and 0xFFFFFFFFL
+            at += Character.charCount(point)
+        }
+        return AVATAR_COLORS[(hash % AVATAR_COLORS.size).toInt()]
+    }
+
+    /**
+     * A push's `senderAvatarUrl` as the app fetches it: https, on port 443, to a host name with a dot that is not an IP
+     * address, `localhost` or `.local` (no fetch into the phone's own network), with no user or password, at most
+     * [AVATAR_URL_MAX] characters; else null, and the initials show.
+     */
+    fun avatarUrl(value: String?): String? {
+        val url = text(value)?.trim()?.takeIf { it.length <= AVATAR_URL_MAX } ?: return null
+        val uri = try {
+            java.net.URI(url)
+        } catch (err: Exception) {
+            return null
+        }
+        if (!"https".equals(uri.scheme, ignoreCase = true) || uri.rawUserInfo != null) return null
+        if (uri.port != -1 && uri.port != 443) return null
+        val host = uri.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.') ?: return null
+        val local = host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
+        val address = host.startsWith("[") || Regex("^[0-9.]+$").matches(host)
+        if (!host.contains('.') || local || address) return null
+        return url
+    }
+
+    /** The file name of an avatar fetched from [url], kept per account: its SHA-256 in hex. */
+    fun avatarKey(url: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** Whether an avatar fetched at [savedAt] (0: never) is used at [now] without fetching it again. */
+    fun avatarFresh(savedAt: Long, now: Long): Boolean = savedAt > 0 && now - savedAt in 0 until AVATAR_FRESH_MS
+
+    /**
+     * The key of a sender as a notification's person: the account's user id when the push names one (the same person
+     * under another name), else the name ([senderUserId] null: an outside sender).
+     */
+    fun personKey(account: String, senderUserId: String?, name: String): String =
+        text(senderUserId)?.let { "$account:user:$it" } ?: "$account:$name"
 }

@@ -59,4 +59,64 @@ class ChatRulesTest {
         assertNull(ChatRules.snippet("  "))
         assertEquals("Hi", ChatRules.snippet(" Hi "))
     }
+
+    /** MG2 (row 5): a reminder opens the room it names at its message, never the server's web link; else the app. */
+    @Test
+    fun aReminderOpensTheRoomItNames() {
+        assertEquals("100", ChatRules.notificationRoom("100"))
+        assertNull("no room: the app", ChatRules.notificationRoom(null))
+        assertNull("JSON's null", ChatRules.notificationRoom("null"))
+        assertNull(ChatRules.notificationRoom(""))
+        assertNull("a link is no room", ChatRules.notificationRoom("/qapps/BasicComms/Chat?chatRoomId=100"))
+        assertNull(ChatRules.text("null"))
+        assertEquals("Hi", ChatRules.text("Hi"))
+    }
+
+    /** MG2 (row 7): the initials and their color are the web's (moqui.avatar), so a person looks the same everywhere. */
+    @Test
+    fun theInitialsAndTheirColorAreTheWebs() {
+        assertEquals("AL", ChatRules.initials("Ada Lovelace"))
+        assertEquals("AL", ChatRules.initials("  ada  byron   lovelace "))
+        assertEquals("AL", ChatRules.initials("ada.lovelace@example.com"))
+        assertEquals("G", ChatRules.initials("Gina"))
+        assertEquals("ÉZ", ChatRules.initials("(émile) zola"))
+        assertEquals("", ChatRules.initials(" "))
+        assertEquals("", ChatRules.initials(null))
+        // the web's index for these names (the hash `hash * 31 + code point`, 32 bits, over ten colors)
+        assertEquals(ChatRules.AVATAR_COLORS[3], ChatRules.avatarColor("Ada Lovelace"))
+        assertEquals(ChatRules.AVATAR_COLORS[3], ChatRules.avatarColor("Gina"))
+        assertEquals(ChatRules.AVATAR_COLORS[2], ChatRules.avatarColor("😀x"))
+    }
+
+    /** MG2 (row 7): an avatar is fetched over https from a public host name only, and kept by a digest of its link. */
+    @Test
+    fun anAvatarIsFetchedOverHttpsFromAPublicHostOnly() {
+        val ok = "https://i.example.com/gina.jpeg?size=128"
+        assertEquals(ok, ChatRules.avatarUrl(ok))
+        assertEquals("https://i.example.com:443/a.png", ChatRules.avatarUrl("https://i.example.com:443/a.png"))
+        for (refused in listOf(
+            "http://i.example.com/a.png", "https://user:pw@i.example.com/a.png", "https://i.example.com:8443/a.png",
+            "https://localhost/a.png", "https://printer.local/a.png", "https://192.168.1.10/a.png", "https://[::1]/a.png",
+            "https://intranet/a.png", "mxc://example.org/abc", "null", "", "https://i.example.com/" + "a".repeat(600),
+        )) {
+            assertNull(refused, ChatRules.avatarUrl(refused))
+        }
+        assertNull(ChatRules.avatarUrl(null))
+        val key = ChatRules.avatarKey(ok)
+        assertTrue(Regex("^[0-9a-f]{64}$").matches(key))
+        assertTrue(key != ChatRules.avatarKey("https://i.example.com/other.jpeg"))
+        assertTrue(ChatRules.avatarFresh(1_000, 1_000 + ChatRules.AVATAR_FRESH_MS - 1))
+        assertFalse(ChatRules.avatarFresh(1_000, 1_000 + ChatRules.AVATAR_FRESH_MS))
+        assertFalse("never fetched", ChatRules.avatarFresh(0, 1_000))
+        assertFalse("a clock gone back", ChatRules.avatarFresh(5_000, 1_000))
+    }
+
+    /** MG2 (row 7): a sender with a user id is one person under any name; an outside sender is known by the name. */
+    @Test
+    fun aSendersPersonKeyIsTheirUserIdWhereThePushNamesOne() {
+        val a = "chat.example.com-0123456789ab"
+        assertEquals("$a:user:alice", ChatRules.personKey(a, "alice", "Alice"))
+        assertEquals("$a:Gina", ChatRules.personKey(a, null, "Gina"))
+        assertEquals("$a:Gina", ChatRules.personKey(a, "null", "Gina"))
+    }
 }

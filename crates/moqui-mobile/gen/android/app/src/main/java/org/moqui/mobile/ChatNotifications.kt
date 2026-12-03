@@ -27,8 +27,9 @@ import org.json.JSONObject
  * pushId, enc}` by FCM, or the whole payload by UnifiedPush, [UnifiedPushService]); Rust opens it, and only the account
  * whose keys open it is its (`Native.openPush`, src/push.rs); this shows it: one notification per room of an account
  * ([ChatRules.tag]), in the channel of its kind ([ChatRules.channel]), a `MessagingStyle` with the sender, grouped under a
- * summary per account, with a conversation shortcut; Reply (inline), Mark read and Mute 1 hour ([ChatActionReceiver]); a
- * tap opens the room at the message (a room link this app signed, `Native.roomLink`, src/lib.rs). An encrypted room's
+ * summary per account, with a conversation shortcut, the sender's face on both ([Avatars]: initials, or an outside
+ * sender's avatar); Reply (inline), Mark read and Mute 1 hour ([ChatActionReceiver]); a tap opens the room at the message
+ * (a room link this app signed, `Native.roomLink`, src/lib.rs), as a reminder's does ([showNotification]). An encrypted room's
  * push has the room and the sender only, and its Reply opens the app (the page encrypts). A `clear` (the room read on
  * another device) or a read in the app ([clearRoom]) removes the room's notification, and a room the app shows in front
  * ([roomShown]) shows none. Each push shown is acknowledged (`Native.ackPush`, System, Push Health) and noted for the
@@ -46,6 +47,9 @@ object ChatNotifications {
 
     /** The room the shell shows now, `<account>/<room>` (the page tells: `chat_room_shown`), or null. */
     @Volatile private var shownRoom: String? = null
+
+    /** The message each room notification shows (its tag's), so a face that came later redraws only the newest. */
+    private val shownSeq = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** The app's channels, made once (idempotent): Messages, Mentions, Texts, Missed calls, Other. */
     fun ensureChannels(context: Context) {
@@ -114,8 +118,7 @@ object ChatNotifications {
             "clear" -> clear(context, account, payload.optString("chatRoomId", ""))
             "test" -> showOther(context, account, payload, context.getString(R.string.push_test_title),
                 context.getString(R.string.push_test_body), ChatRules.channel(kind, false, null, false))
-            "notification" -> showOther(context, account, payload, payload.optString("title", context.getString(R.string.chat_new_message)),
-                null, ChatRules.OTHER)
+            "notification" -> showNotification(context, account, payload)
             "message" -> showRoom(context, account, payload)
             else -> Log.i(TAG, "A push of kind $kind is not shown")
         }
@@ -161,21 +164,43 @@ object ChatNotifications {
         notify(context, "chat-bare", ROOM_ID, builder)
     }
 
-    /** A test or a reminder of `account`, tagged by the account ([ChatRules.otherTag]) so its sign-out finds it. */
-    private fun showOther(context: Context, account: String, payload: JSONObject, title: String, body: String?, channel: String) {
+    /**
+     * A `notification` push (a message reminder, topic `ChatReminder`): its title and body (the message's start in a plain
+     * room, else the server's words), and a tap that opens the room at the message when it names one
+     * ([ChatRules.notificationRoom]: a link this app signs, never the server's web `link`), else the app.
+     */
+    private fun showNotification(context: Context, account: String, payload: JSONObject) {
+        val title = ChatRules.text(payload.optString("title", ""))?.take(200) ?: context.getString(R.string.chat_new_message)
+        val body = ChatRules.snippet(ChatRules.text(payload.optString("body", "")))
+        val link = ChatRules.notificationRoom(payload.optString("chatRoomId", ""))
+            ?.let { roomLink(context, account, it, payload.optLong("eventSeq", 0L)) }
+        showOther(context, account, payload, title, body, ChatRules.OTHER, link)
+    }
+
+    /**
+     * A test or a reminder of `account`, tagged by the account ([ChatRules.otherTag]) so its sign-out finds it; a tap opens
+     * `link` (a room link this app signed), else the app.
+     */
+    private fun showOther(context: Context, account: String, payload: JSONObject, title: String, body: String?, channel: String, link: String? = null) {
         if (!allowed(context)) return
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentIntent(openApp(context, null))
+            .setContentIntent(openApp(context, link))
             .setAutoCancel(true)
-        if (body != null) builder.setContentText(body)
+        if (body != null) builder.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
         val tag = payload.optString("tag", "moqui-other").ifEmpty { "moqui-other" }
         notify(context, ChatRules.otherTag(account, tag), ROOM_ID, builder)
     }
 
-    private fun showRoom(context: Context, account: String, payload: JSONObject) {
+    /**
+     * A message's room notification; `quiet`: shown again with the sender's face that came after it ([Avatars.fetch]),
+     * with no sound, and only while it shows that message.
+     */
+    private fun showRoom(context: Context, account: String, payload: JSONObject, quiet: Boolean = false) {
         val room = ChatRules.plainId(payload.optString("chatRoomId", "")) ?: return
+        val eventSeq = payload.optLong("eventSeq", 0L)
+        if (quiet && (shownSeq[ChatRules.tag(account, room)] != eventSeq || ChatRules.tag(account, room) !in roomTags(context, account))) return
         if (foreground && shownRoom == "$account/$room") {
             Log.i(TAG, "The room $room shows in the app: its push is not shown")
             return
@@ -196,7 +221,6 @@ object ChatNotifications {
             ?: roomName ?: context.applicationInfo.loadLabel(context.packageManager).toString()
         val direct = payload.optBoolean("direct", false)
         val count = payload.optInt("count", 1)
-        val eventSeq = payload.optLong("eventSeq", 0L)
         val text = when (call) {
             "missed" -> context.getString(R.string.chat_missed_call)
             "voicemail" -> context.getString(R.string.chat_voicemail)
@@ -205,14 +229,27 @@ object ChatNotifications {
         }
         val shown = if (count > 1) "$text (${context.getString(R.string.chat_new_messages, count)})" else text
         val me = Person.Builder().setName(context.getString(R.string.chat_you)).setKey("me").build()
-        val from = Person.Builder().setName(sender).setKey("$account:$sender").build()
+        // the sender's face: an outside sender's avatar kept here, else their initials; a push that names no sender has none
+        val named = ChatRules.text(payload.optString("senderName", "")) != null
+        val avatarUrl = if (named) ChatRules.avatarUrl(payload.optString("senderAvatarUrl", "")) else null
+        val face = if (named) Avatars.icon(context, account, sender, avatarUrl) else null
+        val from = Person.Builder().setName(sender)
+            .setKey(ChatRules.personKey(account, payload.optString("senderUserId", ""), sender))
+            .apply { if (face != null) setIcon(face) }
+            .build()
         val style = NotificationCompat.MessagingStyle(me)
             .setConversationTitle(if (direct) null else roomName)
             .setGroupConversation(!direct)
             .addMessage(shown, payload.optLong("sentDate", System.currentTimeMillis()), from)
         val link = roomLink(context, account, room, eventSeq)
         val shortcutId = ChatRules.shortcutId(account, room)
-        pushShortcut(context, shortcutId, roomName ?: sender, link)
+        // a direct room's shortcut has the person's face, another room's its name's initials
+        val shortcutIcon = if (direct && named) {
+            Avatars.shortcutIcon(context, account, sender, avatarUrl)
+        } else {
+            Avatars.shortcutIcon(context, account, roomName ?: sender, null)
+        }
+        pushShortcut(context, shortcutId, roomName ?: sender, link, shortcutIcon)
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setStyle(style)
@@ -224,7 +261,7 @@ object ChatNotifications {
             .setGroup(ChatRules.group(account))
             .setContentIntent(openApp(context, link))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(quiet)
         val room0 = RoomAction(account, room, eventSeq)
         if (encrypted) {
             // the page encrypts: Reply opens the room
@@ -255,7 +292,13 @@ object ChatNotifications {
             builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
         }
         notify(context, ChatRules.tag(account, room), ROOM_ID, builder)
+        shownSeq[ChatRules.tag(account, room)] = eventSeq
         summary(context, account)
+        // the face comes later: the notification is shown again with it, silently, if it still shows this message
+        if (!quiet && avatarUrl != null && Avatars.wanted(context, account, avatarUrl)) {
+            val app = context.applicationContext
+            Avatars.fetch(app, account, avatarUrl) { showRoom(app, account, payload, quiet = true) }
+        }
     }
 
     /** The summary of an account's room notifications, which groups them. */
@@ -295,6 +338,7 @@ object ChatNotifications {
         val tag = ChatRules.tag(account, plain)
         val others = roomTags(context, account, tag)
         manager(context).cancel(tag, ROOM_ID)
+        shownSeq.remove(tag)
         if (others.isEmpty()) manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
     }
 
@@ -302,6 +346,7 @@ object ChatNotifications {
     fun clearAll(context: Context, account: String) {
         for (tag in roomTags(context, account)) manager(context).cancel(tag, ROOM_ID)
         manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
+        shownSeq.keys.removeAll { it.startsWith(ChatRules.tag(account, "")) }
     }
 
     /**
@@ -317,6 +362,7 @@ object ChatNotifications {
         val app = context.applicationContext
         clearAll(app, plainAccount)
         for (tag in shownTags(app, ChatRules.otherTag(plainAccount, ""))) manager(app).cancel(tag, ROOM_ID)
+        Avatars.forget(app, plainAccount)
         if (shownRoom?.startsWith("$plainAccount/") == true) shownRoom = null
         try {
             val prefix = ChatRules.shortcutId(plainAccount, "")
@@ -391,8 +437,8 @@ object ChatNotifications {
         }
     }
 
-    /** The conversation shortcut of a room, so Android shows its notification as a conversation. */
-    private fun pushShortcut(context: Context, id: String, name: String, link: String?) {
+    /** The conversation shortcut of a room, so Android shows its notification as a conversation; `icon` null: the app's. */
+    private fun pushShortcut(context: Context, id: String, name: String, link: String?, icon: IconCompat?) {
         val intent = if (link != null) {
             Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(context.packageName)
         } else {
@@ -402,7 +448,7 @@ object ChatNotifications {
             val shortcut = ShortcutInfoCompat.Builder(context, id)
                 .setShortLabel(name.take(40))
                 .setLongLived(true)
-                .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                .setIcon(icon ?: IconCompat.createWithResource(context, R.mipmap.ic_launcher))
                 .setIntent(intent)
                 .build()
             ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
