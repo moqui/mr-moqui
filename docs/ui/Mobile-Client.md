@@ -631,16 +631,19 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   loaded again, a development server) shows nothing new of a room until its notification is dismissed. The newest is
   kept in memory and, in a process started for a push, read once from the notification's extras. A sign-out forgets
   the account's rooms; a read or a sign-out that comes while a room's notification waits or is being posted (in the
-  lock the posts hold) leaves nothing of it posted. A read raises the room's floor, how far it was read:
-  the server's `clear` up to its `lastReadEventSeq`, Mark read and a reply up to their message, a read with no seq (the
-  room shown in the app, the page's read, a mute) up to the room's newest here; no message at or below the floor shows
-  again (a late push of one read on the desktop), the notification goes only when what it shows is at or below it, and
-  a message above it (one that came meanwhile) still shows. Floors are in memory, so below one a server whose seqs
-  started again shows nothing until the app's process starts again. A sign-out is counted, and a push is stamped with
-  the count as it is received, before it is opened: one received before a sign-out shows nothing of the account after
-  it, and nor does a test, a reminder or a failed reply's notice. At most four rooms are posted at once, the rest at the
-  next post. The account's summary is posted again when its count changed or it was swiped or tapped away; a read leaves
-  it while another room of the account shows, by Android's list or the rooms posted here.
+  lock the posts hold) leaves nothing of it posted. A read raises the room's floor, how far it was read: the server's
+  `clear` up to its `lastReadEventSeq`; the page's read (this phone's or another device's, `notifyClear` with the read's
+  `lastReadEventSeq` through `notify_clear` to `clearRoom`) up to that message; Mark read (once queued) and a reply up to
+  their message; a read with no seq (the room shown in the app, a mute) up to the room's newest here. A mark unread (the
+  read's `markUnread`) clears nothing. No message at or below the floor shows again (a late push of one read on the
+  desktop); the notification goes only when the message it shows (posted here, else its extras) is at or below the
+  floor, and a message above it (one that came meanwhile, a partial read elsewhere) still shows. Floors are in memory,
+  so below one a server whose seqs started again shows nothing until the app's process starts again. A sign-out is
+  counted, and a push is stamped with the count as it is received, before it is opened: one received before a
+  sign-out shows nothing of the account after it, and nor does a test, a reminder or a failed reply's notice. At most
+  four rooms are posted at once, the rest at the next post. The account's summary is posted again when its count
+  changed or it was swiped or tapped away; a read leaves it while another room of the account shows, by Android's list
+  or a room posted here in the last two seconds (the list lags a post; a room swiped away long ago does not count).
 - **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
   `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
   the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct
@@ -651,7 +654,8 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   server keeps no image of a local user (a theme's `STRT_AVATAR_URL` is a template the browser fills in), so a local
   sender shows initials. A sign-out removes the account's faces.
 - **Actions.** Reply (inline) and Mark read go to the account's outbox in Rust (`chat-send`, `chat-read`) and
-  `FlushWorker` sends them, so they wait for the network; a reply that cannot be queued (the account is gone) shows
+  `FlushWorker` sends them, so they wait for the network; a reply that cannot be queued (the account is gone) shows, in a
+  notification of its own beside the room's (which keeps its message),
   "not sent" with its text and a tap to the room. An encrypted room's Reply opens the room, since the page encrypts.
   Mute 1 hour mutes the room on this phone. The account, room and message are the action intent's data, which the
   Reply's mutable intent cannot have filled in. A tap opens the room at the message

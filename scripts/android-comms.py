@@ -745,6 +745,32 @@ def notify_burst_debug():
     (passed if ok else differs)("notify-burst-debug", json.dumps(seen))
 
 
+@step("notify-rooms-debug")
+def notify_rooms_debug():
+    """Six rooms' pushes at once (DebugRingReceiver's debugChats): the app posts at most POSTS_PER_BATCH rooms (and the
+    summary) a post; every room shows, and Android's "Shedding" lines are counted."""
+    context()
+    awake_unlocked()
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(1)
+    adb("logcat", "-c", check=False)
+    rooms = [f"Debug Room {n}" for n in range(1, 7)]
+    for n, room in enumerate(rooms, 1):
+        state["rooms"][room] = str(990010 + n)
+    base = debug_base()
+    stamp = int(time.time()) % 100000
+    payloads = [debug_payload(room, f"Rooms {room} {stamp}", base + n) for n, room in enumerate(rooms, 1)]
+    adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChats", "--es", "payloads",
+        shlex.quote(json.dumps(payloads)))
+    time.sleep(4)
+    shown = {room: (room_notification(room) or {}).get("text") for room in rooms}
+    shed = [line for line in adb("logcat", "-d", check=False).splitlines() if "Shedding" in line and APP in line]
+    seen = {"shown": shown, "shedding": len(shed), "shed_lines": shed[:3]}
+    debug_clear(rooms)
+    ok = all(shown[room] == f"Rooms {room} {stamp}" for room in rooms) and not shed
+    (passed if ok else differs)("notify-rooms-debug", json.dumps(seen))
+
+
 @step("notify-read")
 def notify_read():
     """A message's notification on the phone; a3.droid reads the room on the desktop: the phone's notification goes."""
@@ -758,7 +784,9 @@ def notify_read():
         if not PUSH:
             # no push service: the message's push by the debug injector, with its real seq in its real room (the debug
             # steps use rooms of their own); the read's clear comes by the push service, so it is not seen
-            debug_chat("A3 Plain", text, int(seq) if str(seq).isdigit() else debug_base(), int(time.time() * 1000))
+            if not str(seq).isdigit():
+                fail(f"the server answered no seq for the message to A3 Plain ({seq}): its push cannot be stood in for")
+            debug_chat("A3 Plain", text, int(seq), int(time.time() * 1000))
         shown = wait_text("A3 Plain", text, 30)
         read_at = time.time()
         got = desktop.evaluate(f"moqui.request('/apps/BasicComms/Chat/markRead', {{ method: 'POST', params: {{ chatRoomId: {json.dumps(state['rooms']['A3 Plain'])} }} }}).then((r) => r.json, (e) => ({{ __error: String(e.status || e) }}))")
