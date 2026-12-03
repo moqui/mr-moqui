@@ -66,6 +66,14 @@ class ContactsRulesTest {
     }
 
     @Test
+    fun onlyThePhotosOwnDirtyMarkIsCleared() {
+        assertTrue("clean before, the photo landed, dirty now", ContactsRules.clearDirtyAfterPhoto(false, true, true))
+        assertFalse("an edit to send stays", ContactsRules.clearDirtyAfterPhoto(true, true, true))
+        assertFalse("the photo not landed yet", ContactsRules.clearDirtyAfterPhoto(false, false, true))
+        assertFalse("nothing to clear", ContactsRules.clearDirtyAfterPhoto(false, true, false))
+    }
+
+    @Test
     fun aRefusedPasswordIsToldApartFromAFailure() {
         assertEquals("unauthorized", ContactsRules.errorOf("unauthorized"))
         assertEquals("off", ContactsRules.errorOf("off"))
