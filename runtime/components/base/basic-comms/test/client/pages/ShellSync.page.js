@@ -1805,12 +1805,30 @@ test("the notification check shows the device's state, a fix for each item that 
     }
 });
 
+// plans/Comms-Messaging2.md §3: the phone APK's carrier call bar counts from the call's start as soon as it is told (a desktop
+// run found it at 0:00 until the clock's first tick, the clock left at the shell's start)
+test("the call bar shows a call's time from its start at once, and goes at its end", () => {
+    const shell = moqui.bundledComponent("Shell/Root");
+    const vm = { simCall: null, simCallNow: Date.now() - 3600000, simCallTimer: null };
+    try {
+        shell.methods.onSimTold.call(vm, { detail: { what: "simCall", json: { state: "active", startedMs: Date.now() - 65000, name: "Ann" } } });
+        assert.equal(shell.computed.simCallText.call(vm), "On a call · 1:05 · Ann");
+        shell.methods.onSimTold.call(vm, { detail: { what: "simCall", json: { state: "ended" } } });
+        assert.equal(vm.simCall, null);
+        assert.equal(vm.simCallTimer, null, "its clock stops");
+    } finally {
+        if (vm.simCallTimer) clearInterval(vm.simCallTimer);
+    }
+});
+
 // plans/Comms-Messaging2.md §1: the palette's Recent and Saved finds in the shell are the server's screens it opened in app
 // windows, titled and with their saved finds from their menu data (as the web's), kept in the account's storage
 test("the palette's Recent and Saved finds: the screens opened in app windows, from their menu data, kept for the account", async () => {
     await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
-    answers["/qapps/menuData/Orders/FindOrder"] = () => [{ title: "Orders", pathWithParams: "/qapps/Orders", savedFinds: [] },
-        { title: "Find Order", pathWithParams: "/qapps/Orders/FindOrder", savedFinds: [{ title: "Open orders", pathWithParams: "/qapps/Orders/FindOrder?formListFindId=F1" }] }];
+    // as the server answers it: webroot's menuData transition under /apps, with /apps links (a desktop run found the shell
+    // asking /qapps/menuData, which answers the Applications page)
+    answers["/menuData/apps/Orders/FindOrder"] = () => [{ title: "Orders", pathWithParams: "/apps/Orders", savedFinds: [] },
+        { title: "Find Order", pathWithParams: "/apps/Orders/FindOrder", savedFinds: [{ title: "Open orders", pathWithParams: "/apps/Orders/FindOrder?formListFindId=F1" }] }];
     try {
         root.setUrl("/qapps/Orders/FindOrder?statusId=open");
         await until(() => root.paletteSavedFinds.length, "the screen's saved finds");
@@ -1820,7 +1838,7 @@ test("the palette's Recent and Saved finds: the screens opened in app windows, f
         assert.equal(root.view, "chat", "the shell's own screen stays; the comms screens are not Recent");
         assert.ok(String(localStorage.getItem(moqui.scopedKey("moqui.shell.recent"))).includes("formListFindId=F1"), "kept for the account");
     } finally {
-        delete answers["/qapps/menuData/Orders/FindOrder"];
+        delete answers["/menuData/apps/Orders/FindOrder"];
         root.recentScreens = [];
         localStorage.removeItem(moqui.scopedKey("moqui.shell.recent"));
     }

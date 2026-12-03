@@ -846,6 +846,8 @@ module.exports = {
             if (!told || told.what !== 'simCall') return;
             const call = told.json || {};
             this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
+            // the clock from now, not from the shell's start: a call told mid-way shows its time before the first tick
+            this.simCallNow = Date.now();
             if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
             if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
         },
@@ -937,7 +939,9 @@ module.exports = {
         // on its path, from its menu data; an answer that did not come changes nothing
         readScreenMenu(url) {
             if (this.isOffline) return Promise.resolve();
-            return moqui.request('/qapps/menuData' + url.slice('/qapps'.length)).then((result) => {
+            // the menu data is webroot's transition under the apps' path (/menuData/apps/...), as the web asks for it; its
+            // links are /apps links, opened here as the app window's /qapps
+            return moqui.request('/menuData/apps' + url.slice('/qapps'.length)).then((result) => {
                 const list = Array.isArray(result.json) ? result.json : null;
                 if (!list || !list.length) return;
                 const current = list[list.length - 1] || {};
@@ -945,7 +949,8 @@ module.exports = {
                 const title = (parent && parent.title ? parent.title + ' - ' : '') + (current.title || titleOfPath(url));
                 const finds = [];
                 list.forEach((item) => (Array.isArray(item.savedFinds) ? item.savedFinds : []).forEach((find) => {
-                    if (find && find.pathWithParams && finds.length < FINDS_MAX) finds.push({ title: String(find.title || ''), subtitle: String(item.title || ''), url: String(find.pathWithParams) });
+                    if (find && find.pathWithParams && finds.length < FINDS_MAX) finds.push({ title: String(find.title || ''), subtitle: String(item.title || ''),
+                        url: String(find.pathWithParams).replace(/^\/apps(?=[/?]|$)/, '/qapps') });
                 }));
                 const at = this.recentScreens.findIndex((entry) => entry.url === url);
                 if (at < 0) return;
