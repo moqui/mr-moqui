@@ -624,12 +624,16 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   400 ms, else when that time is up, each room's newest message only, and the account's summary only when its count
   changed (`ChatRules.RoomOrder`, `POST_DELAY_MS`): Android drops a package's posts over about five a second ("Package
   enqueue rate … Shedding"), which ate a burst's last messages. Pushes can come out of order (two of a room sent at once,
-  or the push service's own order): one of an earlier message than the room's newest changes nothing, unless it was
-  sent later (a server whose seqs started again); with no sent dates the newest orders the room for a minute
-  (`ORDER_WINDOW_MS`). The newest is kept in memory (Android's list of shown notifications lags a post) and, in a process
-  started for a push, read from the notification's extras. A read (the server's `clear`), Mark all read and a sign-out
-  forget the newest, and one that comes while a room's notification waits or is being posted leaves nothing posted
-  (each room's and account's clears are counted under the lock the post holds).
+  or the push service's own order), and only the seq orders them (a bridged room's sent date is the network's, its seq
+  the arrival's): while the room's notification shows, a push of an earlier message changes nothing; for a minute after
+  the newest came (`ORDER_WINDOW_MS`) one is dropped even when Android's list, which lags a post, does not show it yet;
+  after that, with the notification gone, an earlier message shows. So a server whose seqs started again (its data
+  loaded again, a development server) shows nothing new of a room until its notification is dismissed. The newest is
+  kept in memory and, in a process started for a push, read once from the notification's extras. A read (the server's
+  `clear`), Mark all read and a sign-out forget the newest; one that comes while a room's notification waits or is being
+  posted leaves nothing posted (each room's and account's clears are counted under the lock the post holds, and a push
+  is stamped with them as it is opened, before it waits for the main thread). The account's summary is posted again
+  when its count changed or it was swiped or tapped away.
 - **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
   `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
   the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct

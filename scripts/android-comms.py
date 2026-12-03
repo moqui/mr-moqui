@@ -539,7 +539,7 @@ def debug_clear(rooms):
     their own seqs: a debug step ends with it for every room it touched."""
     payloads = [{"kind": "clear", "account": state["account"], "chatRoomId": str(state["rooms"][room])} for room in rooms]
     adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChats", "--es", "payloads",
-        "'" + json.dumps(payloads) + "'")
+        "'" + json.dumps(payloads).replace("'", "") + "'")
     time.sleep(1)
 
 
@@ -728,7 +728,7 @@ def notify_burst_debug():
         room = "A3 Second" if seq % 2 else "A3 Plain"
         payloads.append(debug_payload(room, f"Burst {seq} {stamp}", base + seq * 100))
     adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChats", "--es", "payloads",
-        "'" + json.dumps(payloads) + "'")
+        "'" + json.dumps(payloads).replace("'", "") + "'")
     time.sleep(5)
     finals = {room: (room_notification(room) or {}).get("text") for room in ("A3 Third", "A3 Second", "A3 Plain")}
     log = adb("logcat", "-d", check=False)
@@ -752,7 +752,7 @@ def notify_read():
         if not PUSH:
             # no push service: the message's push by the debug injector, with its real (small) seq, as a step after the
             # injector's own seqs must still show it; the read's clear comes by the push service, so it is not seen
-            debug_chat("A3 Plain", text, int(seq), int(time.time() * 1000))
+            debug_chat("A3 Plain", text, int(seq) if str(seq).isdigit() else debug_base(), int(time.time() * 1000))
         shown = wait_text("A3 Plain", text, 30)
         read_at = time.time()
         got = desktop.evaluate(f"moqui.request('/apps/BasicComms/Chat/markRead', {{ method: 'POST', params: {{ chatRoomId: {json.dumps(state['rooms']['A3 Plain'])} }} }}).then((r) => r.json, (e) => ({{ __error: String(e.status || e) }}))")
@@ -1750,7 +1750,7 @@ def faces():
     w.start_app()
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     text = f"Face check {int(time.time()) % 100000}"
-    if os.environ.get("MOQUI_COMMS_PUSH", "1") == "1":
+    if PUSH:
         send_as(browser, "A3 Third", text)
     else:  # no push service: the same opened payload by DebugRingReceiver
         if "account" not in state:
@@ -1768,7 +1768,7 @@ def faces():
             "shortcut": sc.group(0)[:600] if sc else None, "cache": [line for line in faces_dir.splitlines() if "avatar" in line.lower() or "face" in line.lower()][:6]}
     ok = bool(sc) and ("hasIcon" in (sc.group(0) if sc else "") or "icon" in (sc.group(0) if sc else "").lower())
     (passed if ok else differs)("faces", json.dumps(seen), {"notifications.txt": dump})
-    if os.environ.get("MOQUI_COMMS_PUSH", "1") != "1":
+    if not PUSH:
         debug_clear(["A3 Third"])
 
 
