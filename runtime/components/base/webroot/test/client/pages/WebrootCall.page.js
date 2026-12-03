@@ -265,6 +265,39 @@ test("call waiting: a refused hold keeps the call and answers nothing; a held le
 
 // plans/archive/Comms-Messaging.md §8.3 items 4, 5 and 7, the mobile app's side: the speaker button chooses the native call's
 // route, the app's picture-in-picture shows the video only, and Telecom's hold and resume reach the call
+test("the phone's Answer: the call's screen answers the call the app hands it, and the next one answered while the same screen shows (MD6 check 7 on the emulator)", async () => {
+    reset();
+    const host = window.moquiDesktop;
+    const saved = { request: call.request, answer: call.answer, loadRecording: call.loadRecording };
+    const answered = [];
+    window.moquiDesktop = { takeAnswer: () => Promise.resolve(true), callState: () => Promise.resolve() };
+    call.request = (name, params) => Promise.resolve(name === "callState" ? { call: view(params.callSessionId, { status: "ringing", myLegStatus: "offered" }) } : {});
+    call.answer = (id) => { answered.push(id); return Promise.resolve({ callLegId: "L-" + id }); };
+    call.loadRecording = () => {};
+    // the m-call screen's own code, with what its template and computed values would give
+    const screen = moqui.qvtComponents["m-call"];
+    const vm = Object.assign(screen.data.call({ $root: { currentParameters: {} } }), { callSessionId: "A1", $root: { currentParameters: { answer: "true" } },
+        e2eeUnsupported: false, offline: false, keysInShell: false, inThis: false, startPreview() {} });
+    Object.keys(screen.methods).filter((name) => !["startPreview"].includes(name)).forEach((name) => { vm[name] = screen.methods[name].bind(vm); });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    try {
+        vm.load();
+        await settle();
+        assert.deepEqual(answered, ["A1"], "the call answered on the phone is answered here");
+        // left, its screen still showing: the phone answers the next call, which opens on the same screen
+        vm.callSessionId = "A2";
+        screen.watch.callSessionId.call(vm);
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2"], "the next call answered on the phone is answered too");
+        vm.load();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2"], "a load again answers nothing twice");
+    } finally {
+        window.moquiDesktop = host;
+        Object.assign(call, saved);
+    }
+});
+
 test("the mobile app's native call: its audio routes, picture-in-picture, Telecom's hold, and the held call left", async () => {
     reset();
     const host = window.moquiDesktop;

@@ -3842,7 +3842,9 @@
             callKeys() { return moqui.callKeys ? moqui.callKeys.state : null; }
         },
         watch: {
-            callSessionId() { this.load(); },
+            // another call on the same screen (the phone's Answer of the next call while this one shows): its own answer,
+            // once; answered stayed true from the call before, and the phone's next Answer joined nothing
+            callSessionId() { this.answered = false; this.load(); },
             // the desktop client's connection back: the call as it is now
             offline(off) { if (!off) this.load(); }
         },
