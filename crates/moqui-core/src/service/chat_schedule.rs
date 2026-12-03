@@ -129,15 +129,31 @@ fn run_as_sender(
     let ran = crate::user::as_user(&user, || {
         ExecutionContext::with_current(
             |ec| -> (Option<&'static str>, Option<BTreeMap<String, Value>>, String) {
-                // the app's screens, root first, each checked as a request to it checks it
+                // the app's screens, root first, each checked as a render of the request checks it: every screen on
+                // the stack (its grant inherits down), the target one required when it requires authentication; a
+                // root such as apps.xml that needs no sign-in gives no grant and is not required
                 let mut pushed = 0;
                 let mut refused = false;
-                for screen in &screens {
+                let factory = std::sync::Arc::clone(ec.factory());
+                let facade = crate::screen::ScreenFacade::of(&factory);
+                for (index, screen) in screens.iter().enumerate() {
+                    let required = if index + 1 == screens.len() {
+                        match facade.screen_def(&factory, screen) {
+                            Ok(def) => def.authentication == crate::screen::Authentication::Required,
+                            // a screen that is gone is refused
+                            Err(_) => {
+                                refused = true;
+                                break;
+                            }
+                        }
+                    } else {
+                        false
+                    };
                     match ec.push_checked(
                         "AT_XML_SCREEN",
                         screen,
                         "AUTHZA_VIEW",
-                        Authz::Required,
+                        Authz::required_if(required),
                         Tarpit::Skip,
                         None,
                     ) {
