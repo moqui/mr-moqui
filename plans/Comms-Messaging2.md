@@ -98,14 +98,17 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
 - The SIM and a Google Messages for Web bridge (if one is ever built, [Future-Plans](Future-Plans.md#comms)) never
   serve the same number.
 
-**Design** (MG9, checked against the code, the Tauri crates in the cargo registry and Android's reference, 2026-12-02).
+**Design** (MG9, checked against the code, the Tauri crates in the cargo registry and Android's reference, 2026-12-02;
+revised after a review the same day).
 
 *The phone APK*, shared with §3.
 - Two crates, `crates/tauri-plugin-sim-sms` and `crates/tauri-plugin-sim-dialer`, each a Tauri plugin crate as
   `tauri-plugin-notification` is: `links = "tauri-plugin-sim-sms"` (the name; `tauri_plugin::Builder` refuses a crate
-  without it, tauri-plugin 3.0.0-alpha.4 `build/mod.rs:161-162`) and a `build.rs` of
-  `tauri_plugin::Builder::new(&[]).android_path("android").try_build()`. For an Android target that prints the crate's
-  `android_library_path` (`build/mobile.rs:119-137`), and moqui-mobile's tauri-build writes each
+  without it, tauri-plugin 3.0.0-alpha.4 `build/mod.rs:161-162`), `tauri` (`=3.0.0-alpha.6`) as a direct dependency (the
+  builder reads `DEP_TAURI_ANDROID_LIBRARY_PATH`, `build/mobile.rs:122-126`), `tauri-plugin` as a build dependency, and
+  a `build.rs` of `tauri_plugin::Builder::new(&[]).android_path("android").try_build()`. For an Android target that
+  copies tauri's Android API into `android/.tauri` (the crate's `.gitignore` has `android/.tauri` and `android/build`)
+  and prints the crate's `android_library_path` (`build/mobile.rs:119-137`), and moqui-mobile's tauri-build writes each
   `DEP_<NAME>_ANDROID_LIBRARY_PATH` into the gitignored `gen/android/tauri.settings.gradle` and
   `app/tauri.build.gradle.kts` as a Gradle project the app depends on (tauri-build 3.0.0-alpha.4 `mobile.rs:146-200`).
   An optional dependency that is off runs no build script, so its library, manifest and permissions are not in the APK.
@@ -115,12 +118,15 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
   `[features] sim-sms = ["dep:tauri-plugin-sim-sms"]`, `sim-dialer = ["dep:tauri-plugin-sim-dialer"]`,
   `phone = ["sim-sms", "sim-dialer"]`. The crates are members of moqui-mobile's workspace (`members` there, `workspace =
   "../moqui-mobile"` in their `[package]`), so they share its committed `Cargo.lock` (resolved for every feature: a phone
-  build changes no lock) and test with `cargo test -p tauri-plugin-sim-sms` in `crates/moqui-mobile`. The root
-  `Cargo.toml` excludes them beside `crates/moqui-desktop` (`:59`); `crates/README.md` lists them with the apps.
+  build changes no lock) and test with `cargo test -p tauri-plugin-sim-sms` in `crates/moqui-mobile`. With
+  `package.workspace` set, the root workspace needs no exclude; `crates/README.md` lists them with the apps.
 - No Tauri commands of their own. The shell's `sim_*` commands are moqui-mobile's (`commands.rs`, `lib.rs`
   `generate_handler` :105-179, `build.rs` `COMMANDS`, `capabilities/main.json`), registered in every build, so the ACL
   never names a permission a build lacks. Without the feature each answers `{unavailable: true}`; with it, it calls the
-  crate. Each checks the shell page first, as `contact_names` does (`commands.rs:674-698`).
+  crate. Each checks the shell page first, as `contact_names` does (`commands.rs:674-698`). The whole list, made by
+  the scaffolding so no later agent edits those four files: `sim_state`, `sim_role_request` (`sms` or `dialer`),
+  `sim_sync_set`, `sim_import`, `sim_lines`, `sim_threads`, `sim_thread`, `sim_send`, `sim_read`, `sim_delete` (§2), and
+  `sim_dial`, `sim_call_log` (§3).
 - Rust to Kotlin is direct JNI, as the app's: each crate has its own `android.rs` with `with_context` and `app_class`
   (moqui-mobile `android.rs:926-937`), which load `org.moqui.simsms.*` and `org.moqui.simdialer.*` through the app's
   class loader (a library's classes are in the app's dex). Kotlin to Rust: `Java_org_moqui_simsms_SimSmsNative_*` and
@@ -132,13 +138,17 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
   the process loads the library through `org.moqui.mobile.Native.ensure` (`Native.kt:106-117`) by reflection, and
   opens the app by class name. The app's Kotlin names no plugin class either (it would not compile without the
   feature); what passes between them goes through Rust.
-- Each crate defines a host trait, `SimHost`, that moqui-mobile implements: the data directory, queue an outbox
-  operation for an account (`native.rs` `queue_op` :676), post through `ProxyPoster` (:294), tell the page
-  (`tell_page` :191), and keep a link's payload under a nonce (as `make_dial_link` :114). `Native.init`
-  (`native.rs:1112`) installs it, so a cold start has it before the first call.
-- Pushes: `Push.onMessage` (`Push.kt:91-122`) gives a `simSend` push to `Native.openPush` with the account's keys and
-  then to a new `Native.pluginPush(dataDir, account, kind, json)`, which hands it to the crate of that kind (dropped
-  in a build without it).
+- Each crate defines a host trait, `SimHost`, that moqui-mobile implements: the data directory; queue an outbox
+  operation for an account (`native.rs` `queue_op` :676), which may answer that the outbox is full; count an account's
+  waiting operations of a kind; post through `ProxyPoster` (:294); tell the page (`tell_page` :191); keep a link's
+  payload under a nonce (as `make_dial_link` :114); and the screening copy (`screening(number)`: blocked, and whether
+  unknown callers are silenced; `refresh_screening()`), kept in moqui-mobile (`src/screening.rs`, §3) so a build with
+  one crate has it. `Native.init` (`native.rs:1112`) installs it, so a cold start has it before the first call. The
+  scaffolding writes every method, with the bodies the later agents fill.
+- Pushes: as §4 routes `contactsChanged`, `Push.onMessage` (`Push.kt:91-122`) opens a sealed `simSend` with
+  `Native.openPush` and hands it to `Push.onOpened`, where a UnifiedPush message also arrives
+  (`UnifiedPushService.kt:103`); `onOpened` gives it to a new `Native.pluginPush(dataDir, account, kind, json)`, which
+  hands it to the crate of that kind (dropped in a build without it).
 - Links: each crate has a translucent trampoline activity for the intents its role needs (`SimComposeActivity`,
   `SimDialActivity`, below). It keeps the intent's numbers and text with Rust under a nonce and starts `MainActivity`
   by class name with `org.moqui.mobile:/sim?nonce=` or the existing `/dial?nonce=` (`dial.rs`), which `lib.rs` routes
@@ -146,9 +156,17 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
   activity alone opens nothing.
 - `./moq android dev|build --phone` (`scripts/moq/desktop.sh` `task_android` :191-281) passes `--features phone` to
   `cargo tauri android`, and sets `MOQUI_ANDROID_APP_ID` (`org.moqui.phone`) and `MOQUI_ANDROID_APP_LABEL` ("MR Moqui
-  Phone") unless they are set (the "Another app" variables, `build.gradle.kts:31-36`). It installs beside a Play copy of
-  the default APK, whose signing key is Google's; its first start, when the other app is installed, says to remove it
-  so notifications do not come twice. A release makes both: `build --release`, then `build --release --phone`.
+  Phone") unless they are set (the "Another app" variables, `build.gradle.kts:31-36`), and passes the default build's
+  id as `MOQUI_ANDROID_DEFAULT_APP_ID`. Decided (2026-12-02): its own id, so it installs beside a Play copy of the
+  default APK (whose signing key is Google's). Its first start, when the other app is installed, says to remove it so
+  notifications do not come twice; `build.gradle.kts` puts the default id in a manifest placeholder for the sim-sms
+  crate's `<queries><package>` (Android 11 hides other packages without it). A release makes both: `build --release`,
+  then `build --release --phone`.
+- FCM: `google-services.json` must also have a client for the phone APK's package (one file holds several; the
+  google-services plugin fails a build whose `applicationId` has none), which the operator adds in the Firebase
+  project; README "Another app" says so. Without FCM, `simSend` comes by UnifiedPush where the phone has a distributor;
+  with neither, the phone takes at start, when it comes to the front and every 15 minutes (a WorkManager job of the
+  crate while the sync is on), and the room's line says "Your phone checks every 15 minutes".
 - Checks: `scripts/check-android.sh` adds a clippy run of moqui-mobile with `--features phone` and of the two crates;
   `./moq test-clients mobile` (`scripts/moq/test.sh` `CLIENT_CRATES`) runs the crates' tests and moqui-mobile's with
   `--features phone`.
@@ -158,7 +176,9 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
 *Taking the role.*
 - The shell's phone check (`crates/moqui-desktop/shell/screens/Root.qvue`, `pushRows` :242) gets, in the phone APK only
   (`sim_state`: `{sms: {built, held, syncAccount}, dialer: {built, held}}`), the rows "Default texting app" and "Texts
-  on the server" (and §3's "Default phone app"). The role is offered only while an account is signed in.
+  on the server" (and §3's "Default phone app"; the scaffolding adds all three). Decided (2026-12-02): the role is
+  offered only while an account is signed in, and there is no SIM-only Chat with none (texts still arrive, notify and
+  take a reply).
 - Make default: the warning first, in a dialog of the app's (`ObscuredTouches`, as `DialAccount.fix` does): "While MR
   Moqui is your texting app, RCS chats on this SIM fall back to SMS and MMS. They come back if you make Google Messages
   the default again." Continue or Cancel; then `RoleManager.createRequestRoleIntent(ROLE_SMS)` (Android 10+), or
@@ -169,39 +189,47 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
   apps settings: no app can give a role back by itself.
 
 *The Android parts* (`android/src/main`, package `org.moqui.simsms`).
-- The manifest (merged only with the feature): `SEND_SMS`, `RECEIVE_SMS`, `READ_SMS`, `RECEIVE_MMS`,
-  `RECEIVE_WAP_PUSH`, `READ_PHONE_STATE` (the SIMs, `getActiveSubscriptionInfoList`); `SmsDeliverReceiver`
-  (`SMS_DELIVER`, permission `BROADCAST_SMS`), `MmsDeliverReceiver` (`WAP_PUSH_DELIVER`, mime
-  `application/vnd.wap.mms-message`, permission `BROADCAST_WAP_PUSH`), `SimRespondService` (`RESPOND_VIA_MESSAGE` with
-  `sms`, `smsto`, `mms`, `mmsto`, permission `SEND_RESPOND_VIA_MESSAGE`), `SimComposeActivity` (`SENDTO` and `SEND` with
-  those schemes); `SimSentReceiver` (not exported: the sent and delivered intents); a `FileProvider`
-  `${applicationId}.simsms` for the MMS files the phone process reads and writes.
+- The manifest (merged only with the feature): `SEND_SMS`, `RECEIVE_SMS`, `READ_SMS`, `RECEIVE_MMS`, `RECEIVE_WAP_PUSH`,
+  `READ_PHONE_STATE` (the SIMs, `getActiveSubscriptionInfoList`); `SmsDeliverReceiver` (`SMS_DELIVER`, permission
+  `BROADCAST_SMS`), `MmsDeliverReceiver` (`WAP_PUSH_DELIVER`, mime `application/vnd.wap.mms-message`, permission
+  `BROADCAST_WAP_PUSH`), `SimRespondService` (`RESPOND_VIA_MESSAGE` with `sms`, `smsto`, `mms`, `mmsto`, permission
+  `SEND_RESPOND_VIA_MESSAGE`), `SimComposeActivity` (`SENDTO` with those schemes; `SEND` and `SEND_MULTIPLE` by MIME
+  type: `text/plain`, `image/*`, `video/*`); `SimSentReceiver` (not exported: the sent and delivered intents); a
+  `FileProvider` `${applicationId}.simsms` for the MMS files the phone process reads and writes.
 - The store is Android's Telephony provider. As the default SMS app the app writes every message: a received SMS into
   `Sms.Inbox` (its parts joined), a sent one into `Sms.Sent` (then its status from the sent intent), an MMS into
   `Mms` with its `addr` rows and its parts (`content://mms/part`, which keeps the bytes). The app keeps no copy; its
   views read the provider. Read and seen are set there when a thread is opened.
 - A received text: the receiver writes it, then notifies (a MessagingStyle notification of its own channel "Texts",
   the sender's name and photo from `ContactsContract.PhoneLookup`), with Reply (RemoteInput, sent on the same SIM) and
-  Mark read. A number on the Blocked list (§3's copy) is written but not notified, and its thread is shown under Spam
-  and blocked.
-- Sending: `SmsManager.getSmsManagerForSubscriptionId(subId)` `sendMultipartTextMessage` with a sent and a delivery
+  Mark read. A number on the Blocked list (the screening copy, `SimHost.screening`) is written but not notified, and
+  its thread is shown under Spam and blocked.
+- Sending: the SIM's `SmsManager` (`createForSubscriptionId` from Android 12; `getSmsManagerForSubscriptionId`,
+  deprecated at 31, below) `sendMultipartTextMessage` with a sent and a delivery
   intent per part; an MMS (pictures, more than one recipient, or a text over the carrier's
   `MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD`) through `sendMultimediaMessage`. The SIM: the thread's last used, else
   Android's default SMS subscription; a dual-SIM phone shows the SIM on each message and in the composer.
-- A received MMS: `MmsDeliverReceiver` hands the push's PDU (the intent's `data`) to Rust, which decodes the
-  m-notification-ind; Kotlin writes it as a pending message and calls `downloadMultimediaMessage` with its
-  `Content-Location` and a file of the FileProvider; the result's m-retrieve-conf is decoded in Rust and written to the
-  provider, then the file is deleted. Then, as AOSP's Messaging does, an m-notifyresp-ind (Retrieved) through
+- A received MMS: `MmsDeliverReceiver` hands the push's PDU (the intent's `data` byte-array extra, with its
+  `subscription` extra; not `getData()`) to Rust, which decodes it and answers its type. An m-delivery-ind (134) or an
+  m-read-orig-ind (136) is a receipt of a sent MMS (delivered, read), matched by its Message-ID. An
+  m-notification-ind (130): Kotlin writes it as a pending message and calls `downloadMultimediaMessage` with its
+  `Content-Location` and a file of the FileProvider; the result's m-retrieve-conf is decoded in Rust (its
+  `X-Mms-Retrieve-Status` not OK leaves the message failed to download, with Retry) and written to the provider, then
+  the file is deleted. Then, as AOSP's Messaging does, an m-notifyresp-ind (Retrieved) through
   `sendMultimediaMessage`, or an m-acknowledge-ind for one fetched later by hand; a carrier whose config says no
   (`SmsManager.getCarrierConfigValues`) gets none. Download is automatic on mobile data unless the user turns it off.
 - Pictures are scaled in Kotlin (`Bitmap`, JPEG) to fit the carrier's `MMS_CONFIG_MAX_MESSAGE_SIZE` less the headers;
   another file over it is refused with `mediaTooLarge` (so a synced send goes as its words alone, `FILE_REFUSALS`,
   `chat_bridge.rs:278`).
-- The SIMs' own numbers: Android gives them only with `READ_PHONE_NUMBERS` (`SubscriptionManager.getPhoneNumber`, API
-  33), which the app declares only for Android 12 to 14 and asks only from the calling account check (§1 row 12,
-  `android_settings.rs:1568`). So a group leaves out the SIM's own number by `SubscriptionInfo.getNumber` where the
-  SIM has one, else by the number the user typed once when the sync was turned on; without either, the user's own
-  number shows among the group's people.
+- The SIMs' own numbers: `SubscriptionManager.getPhoneNumber(subId)` from Android 13, `TelephonyManager`
+  (`createForSubscriptionId`) `getLine1Number` below. Android's reference names `READ_PHONE_NUMBERS`, but Telephony's
+  phone-number check also takes `READ_SMS` (`TelephonyPermissions.checkReadPhoneNumber`), which the default SMS app
+  holds; so the app's `READ_PHONE_NUMBERS` stays as it is (Android 12 to 14, asked only by the calling account check,
+  `android_settings.rs:1568`). Checked on a phone (Testing-Needed). A SIM that reports none: the number the user types
+  once when the sync is turned on. A group leaves the SIM's own number out; without one, it shows among the people.
+- Numbers are made E.164 on the phone with `PhoneNumberUtils.formatNumberToE164` and the SIM's country
+  (`SubscriptionInfo.getCountryIso`). A sender that is no number there (a short code, 72345; an alphanumeric sender,
+  AMAZON) keeps its own text, lower case, as `x:<text>`.
 
 *MMS PDUs*, `crates/tauri-plugin-sim-sms/src/pdu/`, written from OMA-MMS-ENC 1.2 and WAP-230 (WSP), no outside
 crate; pure Rust, host-tested:
@@ -211,91 +239,127 @@ crate; pure Rust, host-tested:
 - `headers.rs`: the MMS headers by their codes, in the order the spec wants (`X-Mms-Message-Type`, `Transaction-Id` and
   `MMS-Version` first, `Content-Type` last); an unknown header is skipped by its value's shape. Addresses as
   `+15551234567/TYPE=PLMN`, From as the insert-address token.
-- `multipart.rs`: the multipart body (count, then each part's headers and data), with `Content-ID` and
-  `Content-Location`; at most 20 parts and one level of nesting.
-- `mod.rs`: `encode` of m-send-req (128: To, Cc, Subject, Date, Delivery-Report, Expiry, and a
-  `multipart/related` body whose start is a SMIL part laid out from the parts: the text, then each picture),
-  m-notifyresp-ind (131) and m-acknowledge-ind (133); `decode` of m-send-conf (129: Response-Status and Message-ID),
-  m-notification-ind (130), m-retrieve-conf (132; also a `multipart/mixed` body, and a message with no SMIL) and
-  m-delivery-ind (134). The parts kept: `text/plain` (its charset), `image/jpeg`, `png`, `gif`, `webp`,
-  `video/3gpp` and `mp4`, `audio/amr` and `mp4`, `text/x-vcard`; others are kept as files with their type. A group is
-  several To (and Cc) addresses.
+- `multipart.rs`: the multipart body (count, then each part's headers and data), with `Content-ID`,
+  `Content-Location` and `Content-Disposition` (its `filename`), and part headers in text form (a token name and a
+  text value) as well as by code; at most 20 parts and one level of nesting.
+- `mod.rs`: `encode` of m-send-req (128: To, Cc, Subject, Date, Delivery-Report, Expiry, and a `multipart/related` body
+  whose start is a SMIL part laid out from the parts: the text, then each picture), m-notifyresp-ind (131) and
+  m-acknowledge-ind (133); `decode` of m-send-conf (129: Response-Status and Message-ID), m-notification-ind (130),
+  m-retrieve-conf (132: `X-Mms-Retrieve-Status`; also a `multipart/mixed` body, and a message with no SMIL),
+  m-delivery-ind (134: Message-ID, To, Status) and m-read-orig-ind (136: Message-ID, Read-Status). The parts kept:
+  `text/plain` (its charset), `image/jpeg`, `png`, `gif`, `webp`, `video/3gpp` and `mp4`, `audio/amr` and `mp4`,
+  `text/x-vcard`; others are kept as files with their type. A group is several To (and Cc) addresses.
 - Limits: a PDU over 2 MB, a part over the PDU, a length past the end and nesting past one level are errors, never
   a panic. A header that does not parse is an error when the PDU needs it (the message type, `Transaction-Id`, a
   notification's `Content-Location`); another one is left, with the headers after it.
 
 *The synced SIM thread.*
 - Bridge type `CbtSim` (description "SIM texts", `optionValue` SIM, `enumCode` sim, `sequenceNum` 16, after MG8's
-  `CbtIMessage` 15, `ChatEntities.xml:714-727`); adapter `sim`. One `ChatBridge` per user's phone: `ownerUserId` the
-  user, `configJson` `{deviceLoginKey (the hash of the phone's device key, as §4's UserAppPassword.deviceLoginKey),
-  phoneName, lines: [{subId, number, carrier}], importDone}`. The phone's device key ending (revoked, signed out) moves
-  the bridge to `CbsDisabled`, as §4's app password goes; its renewal moves `deviceLoginKey` where §4 moves the
-  password. A new phone makes a new bridge; Settings › Chat offers to move an old phone's disabled bridge to it.
+  `CbtIMessage` 15; the seeds end at `CbtMeshCore` 14, `ChatEntities.xml:731`); adapter `sim`.
+- One `ChatBridge` per phone install of a user, found by two new plain fields (configJson is encrypted and cannot be
+  queried): `deviceInstallId`, a random 128-bit id the crate makes once and keeps in its state file (it lasts across
+  sign-outs and key renewals; an uninstall or cleared data makes a new one), unique with `ownerUserId` for `CbtSim`;
+  and `deviceLoginKey`, the hash of the device key that last posted (`ec.user.loginKeyId`, `JS-Core-API.md:137`), which
+  every post from the phone sets, so a renewal (`move_device_key`, `login.rs:1638`) or a sign-out and sign-in needs no
+  hook: the next post writes the new key, and the bridge and its rooms stay. `configJson`: `{phoneName, lines: [{subId,
+  number, carrier, countryIso}], importDone}`.
+- The key is checked live on use, as §4 checks its app password's: a post is taken only from the bridge's owner with a
+  device key (`ec.user.loginKeyKind` `device`) and the bridge's `deviceInstallId`; the adapter pushes only to a
+  `deviceLoginKey` whose UserLoginKey row is there and not past its `thruDate`, and else waits with "Your phone is
+  signed out of this account".
 - Turning it on (the "Texts on the server" row, in an account the user picks when several are signed in): the switch
   says "Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other devices."
-  Then `/qapps/simBridge` (POST, a device key only; `SimServices.store#SimBridge`: one bridge a phone, made or
-  enabled again) makes the bridge, and the import starts. Off: the bridge is disabled, and the user chooses to
-  keep the synced rooms or delete them. Allowed by `chat@sim-sync` (new, true, beside `groupme-self-service` in
-  `MoquiDefaultConf.xml:133` and the XSD); the client config says `features.simSync` (`qapps.xml:42-96`).
+  Then `/qapps/simBridge` (POST, a device key only, with the install id, the phone's name and the lines;
+  `SimServices.store#SimBridge`: the user's bridge of that install made, or enabled again) and the import starts. The
+  phone also posts it at each start, as a check-in. Off: the bridge is disabled, and the user chooses to keep the synced
+  rooms or delete them. Allowed by `chat@sim-sync` (new, true). It and `chat@sim-send-wait-hours` (new, 72) go on the
+  `<chat>` element beside `groupme-self-service` (`MoquiDefaultConf.xml:133`), in its comment (:98) and in the XSD;
+  the client config says `features.simSync` (`qapps.xml:42-96`).
 - Rooms: one a SIM thread, made by a new `org.moqui.chat.SimServices.ensure#Room` (new `SimServices.xml` and `Sim.js`,
   as `Sms.js` `ensurePairRoom` :159): a `CrtExternal` room the owner owns, so the shell names it from the phone's
-  contacts as it does an SMS pair room. `externalRoomId`: the other number in E.164 for a thread of one (so phase 22's
-  people take it as `tel:`, `ChatPeople.js:7`), `g:` and the first 32 hex digits of the SHA-256 of the sorted numbers for
-  a group, its numbers in `externalRoomName` and the mapping's metadata. A room is made by the first message of a
-  thread; ingest refuses an unmapped room (`noMapping`, `ChatBridgeServices.xml:418`).
-- In (a text on the phone reaches the server): the phone queues an outbox operation `sim-in` (new in
-  `moqui-client/src/sync/outbox.rs` beside `mail-send`, whose files it shares; target the room's key, so a room's go in
-  order) for the bridge's account, which the sender and `FlushWorker` post to `/qapps/simIn` through the proxy with the
-  device key. Its items are `ingest#Event` items: `externalEventId` `s:<_id>:<date>` (an SMS) or `m:<_id>:<date>` (an
-  MMS) of the provider's row, so an id the provider reuses after a delete is another message; `externalUserId` the
-  sender's number; `originDate` the message's date; `metadata.subId` the SIM; a sent message as `ownerEcho`; pictures
-  as files.
-- `/qapps/simIn` (POST, 403 unless `ec.user.loginKeyKind` is `device` and the key is the bridge's phone,
-  `qapps.xml:139` does the same check): `SimServices.receive#SimItems` stores the files as the bridge's inbound media
-  (each item's `media` a `sim:upload/<id>` URL the adapter's `fetch_media` reads from the server's own store, once),
-  ensures the rooms, and calls `ingest#Event` with `transportVerified` under the bridge's webhook mark, as
+  contacts as it does an SMS pair room. `externalRoomId`: the other number in E.164 for a thread of one, `x:<text>` for
+  a sender that is no number, `g:` and the first 32 hex digits of the SHA-256 of the sorted keys for a group, its keys
+  in `externalRoomName` and the mapping's metadata. A room is made by the first message of a thread; ingest refuses an
+  unmapped room (`noMapping`, `ChatBridgeServices.xml:418`).
+- People: `ChatPeople.js` makes a `tel:` key only from an `ours/theirs` id (:208-210), so a SIM room gets a branch of
+  its own: network `sim` with a bare E.164 id is `tel:` (no `fromNumber`); an `x:` or `g:` room is no person, as a
+  group SMS room is not.
+- In (a text on the phone reaches the server): new outbox kind `sim-in` (`moqui-client/src/sync/outbox.rs`, beside
+  `mail-send`, whose files it shares; target the room's key, so a room's go in order), posted by the sender and
+  `FlushWorker` to `/qapps/simIn` through the proxy with the device key. Each operation stays within the outbox's
+  limits (`outbox.rs:65-76`): at most 48 KiB of JSON, 20 files and 50 items. An item is `{type message,
+  externalRoomId, externalEventId, externalUserId, text, originDate, subId, ownerEcho, files: [index]}`:
+  `externalEventId` `s:<_id>:<date>` (an SMS) or `m:<_id>:<date>` (an MMS) of the provider's row, so an id the provider
+  reuses after a delete is another message; `externalUserId` the sender's key; a message the user sent on the phone is
+  `ownerEcho`. Ingest takes at most 10 files a message (`ChatBridgeServices.xml:56`, :406), so an MMS with more (the
+  PDU code keeps up to 20) is two items, the second `m:<_id>:<date>:2` with the rest of the files and no text.
+- The crate's own queue: what waits to go (live texts and the import) is kept in the crate's state file, and the
+  crate gives the outbox at most 5 `sim-in` operations of the account at a time, counting them by `SimHost`; more go as
+  those are sent. So the outbox's 50 operations (:826, "The outbox is full") always have room for the user's chat sends,
+  and a full outbox only leaves a text in the crate's queue.
+- `/qapps/simIn` (POST; refused unless the request is the bridge's owner's device key with the bridge's install id,
+  as above): `SimServices.receive#SimItems` reads only the item fields above (any other is refused), checks each key
+  (E.164, `x:`, `g:`), stores the uploaded files as the bridge's inbound media and sets each item's `media` itself to a
+  `sim:upload/<id>` URL that the adapter's `fetch_media` reads, once, from the server's own store, never a URL from
+  the phone. It ensures the rooms and calls `ingest#Event` with `transportVerified` under the bridge's webhook mark, as
   `XmppFederation.js` `ingestMarked` does (:434-446; `chat_bridge_web.rs:94`). So `ownerEcho` is honored (it needs both,
   `ChatBridgeServices.xml:90-111`) and a repeat is dropped by ChatEventExternal's unique key (`ChatEntities.xml:826`).
+  Every post from the phone sets the bridge `CbsConnected` with `lastStatusDate` and its `deviceLoginKey`.
 - Dates: `ingest#Event` takes an item's `backfill` (with `transportVerified` only), and `send#Message`
-  (`ChatServices.xml:2560`) a `sentDate` (only with `sourceChatBridgeId`): a SIM item's message keeps its
-  `originDate` as `ChatEvent.sentDate` (`ChatEntities.xml:232`), and a backfilled one notifies nobody. iMessage's
-  backfill (§5) can use the same.
+  (`ChatServices.xml:2560`) gets a new `sentDate` parameter (honored only with `sourceChatBridgeId`): a SIM item's
+  message keeps its `originDate` as `ChatEvent.sentDate` (`ChatEntities.xml:232`), and a backfilled one notifies nobody.
+  iMessage's backfill (§5) can use the same.
 - Out (a text from the desktop goes through the phone): the adapter (`crates/moqui-channels/src/sim.rs`, no feature,
-  in `adapters()` `lib.rs:75-95`) has no network. Its `deliver` reads the delivery's row through `facade()`, as the
-  mesh adapter does (`mesh/mod.rs:563-577`): older than `chat@sim-send-wait-hours` (new, 72) it is `Failed`
-  `phoneUnreachable` ("Your phone did not send it"), which the user may retry; else it pushes the phone and answers
-  `Wait` ("Waiting for your phone", 10 minutes), which counts no attempt (`chat_bridge.rs:1665-1682`). The push is
-  `send#WebPush` with `kind` simSend and §4's `loginKeyList` the bridge's phone: FCM data `{kind, pushId,
-  chatBridgeId}` sealed to the device's keys, high priority, 10 minutes to live, one collapse key a bridge.
-- The phone, on that push, at start and when it comes to the front: `/qapps/simOutbox` (POST; it, `simFile` and
-  `simSent` refuse any key but the bridge's phone, as `simIn` does) answers the bridge's
-  pending deliveries `[{chatBridgeDeliveryId, externalRoomId, numbers, subId, text, files: [{index, contentType,
-  size}]}]`; a file comes from `/qapps/simFile` (the delivery's file, `chat_bridge_web::delivery_file`,
-  `chat_bridge_web.rs:482`). It sends each, keeping the delivery ids it sent in its state file until the server has
-  the answer, so a second take never sends twice, and writes them to the provider as sent. The answers go by the
-  outbox kind `sim-sent` to `/qapps/simSent` `{chatBridgeDeliveryId, status (sent, failed or delivered),
-  externalEventId, errorCode}`: `SimServices.finish#SimSend` sets a pending delivery `CdsAccepted` with `remoteEventId`
-  the `externalEventId` and writes its ChatEventExternal (`CeoOutbound`), so the phone's own report of that message is
-  a duplicate; failed is `CdsFailed` `simFailed` with Android's result code; delivered is `note#DeliveryReceipt`
-  (`ChatBridgeServices.xml:884`). Capabilities: no edit, delete or reaction; `idempotent` true (the phone keeps the
-  ids); `NoneByNetwork`; `group_max` 20 (the phone checks the carrier's `MMS_CONFIG_RECIPIENT_LIMIT`).
-- While the phone is off: each pending message reads "Waiting for your phone" (the delivery's `lastErrorText`), and the
-  room's bridge line reads "Waiting for your phone · last seen 10:42": every post from the phone sets the bridge
-  `CbsConnected` with `lastStatusDate`, and a `Wait` at the second push sets `CbsNotConnected`.
+  in `adapters()` `lib.rs:75-95`) has no network, and `keeps_status` true, so a start does not mark the bridge
+  connected (`chat_bridge.rs:1258-1263`). Its `deliver` reads the delivery's row through `facade()`, as the mesh
+  adapter does (`mesh/mod.rs:563-577`): older than `chat@sim-send-wait-hours` it is `Failed` `phoneUnreachable` ("Your
+  phone did not send it"), which the user may retry; else it answers `Wait` ("Waiting for your phone", 10 minutes),
+  which counts no attempt (`chat_bridge.rs:1665-1682`).
+- The push, at most once a bridge in 5 minutes on a node (a deliver within that answers `Wait` with no push), and only
+  to a live `deviceLoginKey`: `send#WebPush` with `kind` simSend and §4's `loginKeyList`; FCM data `{kind, pushId,
+  chatBridgeId}` sealed to the device's keys, high priority, 10 minutes to live, one collapse key a bridge. FCM may
+  lower the priority of a high-priority push that shows nothing, so the push only starts the crate's expedited
+  WorkManager job (`setExpedited`), which does the take; a start, the front and the 15-minute job (when there is no
+  push service) take as well.
+- Status: the adapter writes it itself. A `Wait` for a delivery older than 2 minutes sets the bridge `CbsNotConnected`
+  with "Waiting for your phone" (through `facade()`, only when it is connected, so once); the phone's next post sets it
+  back. The room's bridge line then reads "Waiting for your phone · last seen 10:42" (`lastStatusDate`), and each
+  pending message "Waiting for your phone" (the delivery's `lastErrorText`).
+- The take: `/qapps/simOutbox` (POST; it, `simFile` and `simSent` are refused, as `simIn` is, for any other key or
+  install) answers the bridge's pending deliveries `[{chatBridgeDeliveryId, externalRoomId, numbers, subId, text, files:
+  [{index, contentType, size}]}]`; a file comes from `/qapps/simFile` (the delivery's file,
+  `chat_bridge_web::delivery_file`, `chat_bridge_web.rs:482`). Sent once:
+  - One take at a time: the push, a start and the front all ask the crate's one taker (a lock in its Rust); one asked
+    while it runs makes it go round once more.
+  - Before `sendMultipartTextMessage` or `sendMultimediaMessage`, the delivery id is written to the state file as
+    sending; a take skips an id there. An id still sending at the next start, with no sent intent heard, is answered
+    `uncertain`, never sent again.
+  - The provider row the phone writes for it is kept with the id, and those rows never go back as `sim-in` (live or
+    import); the server's ChatEventExternal row (below) drops one that would.
+- The answers go by the outbox kind `sim-sent` to `/qapps/simSent` `{chatBridgeDeliveryId, status (sent, failed,
+  uncertain or delivered), externalEventId, errorCode}`. `SimServices.finish#SimSend`: sent sets the delivery
+  `CdsAccepted` with `remoteEventId` the `externalEventId` (a pending one, or one failed as `phoneUnreachable`, which
+  the late send corrects) and writes its ChatEventExternal (`CeoOutbound`); failed is `CdsFailed` `simFailed` with
+  Android's result code; uncertain is `CdsUncertain`; delivered is `note#DeliveryReceipt` (`ChatBridgeServices.xml:884`).
+  Capabilities: no edit, delete or reaction; `idempotent` true (the phone keeps the ids); `NoneByNetwork`; `group_max`
+  20 (the phone checks the carrier's `MMS_CONFIG_RECIPIENT_LIMIT`).
 - A text written on the phone in a synced room goes out on the SIM at once and reaches the server as the owner's
-  (`ownerEcho`), never round the server. The phone's notifications: `chat_push.rs` leaves out the bridge's phone for
-  the message pushes of its own `CbtSim` rooms (it notified from the SIM already), but sends it the room's clear,
-  which the crate takes to cancel its notification and mark the thread read.
+  (`ownerEcho`), never round the server.
+- The phone's notifications: `chat_push.rs` leaves the bridge's phone (its `deviceLoginKey`) out of the message pushes
+  of its own `CbtSim` rooms, since it notified from the SIM already. `queue#ReadClear` sends a clear only to a device
+  that was sent the message push (`chat_push.rs:36-38`), so it gets an exception: a read in a `CbtSim` room also sends
+  the bridge's phone a clear, which the crate takes to cancel its notification and mark the thread read.
 - Labels: `ChatPeople.js:70` `NETWORKS` gets `CbtSim: 'sim'`; `WebrootChat.js` `NETWORK_ICONS.sim` (`sym_o_sim_card`),
   the name "SIM", and the room's E2EE label is NoneByNetwork's.
 
 *The import*, once, when the sync is turned on (and again from the row, "Import again").
 - Kotlin reads the provider a page at a time (threads by their last message, each thread's messages oldest first) and
-  hands the rows to Rust, which makes `sim-in` operations of at most 200 items and 1 MB each. The ids are the live
-  ones (`s:<_id>:<date>`), so a second run, or a message the live path posted first, is a duplicate the server drops.
-- Live texts to a thread the import has not reached wait behind it: the import queues a thread whole before the next,
-  and a room's operations go in order. A stopped import resumes from its cursor (the thread and the date) in the
-  crate's state file.
+  hands the rows to Rust, which puts them in the crate's queue, a thread whole before the next; the queue feeds the
+  outbox as above. The ids are the live ones, so a second run, or a message the live path posted first, is a duplicate
+  the server drops.
+- A live text to a thread the import has not reached is left to the import, which reads it from the provider; one to
+  a thread it has reached goes after it in the queue. A stopped import resumes from its cursor (the thread and the
+  date) in the state file.
 - Pictures of the last 90 days go with their messages; an older MMS goes as its text and "[Picture]" (the outbox's
   files have a quarter of the store, `outbox.rs:80`). `importDone` is set when the last thread is posted.
 
@@ -307,25 +371,31 @@ crate; pure Rust, host-tested:
 - With the sync on, the bridge's rooms are the threads, and the page leaves out a SIM thread whose key a synced room
   has (one the import has not reached shows from the phone until it has).
 - A SIM thread and an SMS room on the user's number at the provider stay two rows, as two numbers of the user's; both
-  are named from the phone's contacts. Phase 22's person card lists both ways: a synced SIM room is a `room` way with
-  network `sim` (the best-way order, `ChatPeople.js:430-437`, gets `sim` beside `sms`: the room they last wrote in
+  are named from the phone's contacts. Phase 22's person card lists both ways: a synced SIM pair room is a `room` way
+  with network `sim` (the best-way order, `ChatPeople.js:430-437`, gets `sim` beside `sms`: the room they last wrote in
   wins, as now); unsynced, the phone's card adds "Text from this phone's SIM" from the host. The desktop's card shows
   the synced room only.
-- The SIM never serves a number a Google Messages for Web bridge serves: when that bridge is built, `check#Bridge`
-  refuses a number on a `CbtSim` bridge's `lines`, and the other way.
+- The SIM never serves a number a Google Messages for Web bridge serves: when that bridge is built, its `store#Bridge`
+  branch (`ChatBridgeServices.xml:1297`) refuses a number on a `CbtSim` bridge's `lines`, and the other way.
 
 *Tests.*
 - `cargo test -p tauri-plugin-sim-sms` (in `crates/moqui-mobile`): the PDUs (an m-send-req of a text, a picture and a
   group, its SMIL, read back by the decoder; m-notification-ind, m-retrieve-conf with `multipart/related` and
-  `multipart/mixed`, UTF-8 and UTF-16 text, m-send-conf, m-delivery-ind, from fixed bytes; m-notifyresp-ind and
-  m-acknowledge-ind; truncated, oversized, a bad uintvar, an unknown header, too deep, never a panic); the thread
-  keys; a provider row to a `sim-in` item; the import's cursor and its batches; the sent ids kept across a restart.
-- `cargo test -p moqui-channels sim`: Wait and the push to the phone's key only, `phoneUnreachable` past the wait.
-- `cargo test -p moqui-client outbox`: `sim-in` and `sim-sent` checked and posted with their files.
-- A new `basic-comms/test/BasicCommsSim.spec.js`: `simBridge` (a device key only, `chat@sim-sync` false refuses);
-  `simIn` (another device's key 403; a pair room is a `tel:` person; a group room; `ownerEcho` stored as the owner's;
-  `sentDate` from `originDate`; the same import twice adds nothing); `simOutbox` and `simSent` (accepted, failed,
-  delivered); the phone left out of its rooms' message pushes. On a fixture push transport.
+  `multipart/mixed`, a Retrieve-Status not OK, text-form part headers and `Content-Disposition`, UTF-8 and UTF-16 text,
+  m-send-conf, m-delivery-ind, m-read-orig-ind, from fixed bytes; m-notifyresp-ind and m-acknowledge-ind; truncated,
+  oversized, a bad uintvar, an unknown header, too deep, never a panic); the room keys (E.164, `x:`, `g:`); a provider
+  row to a `sim-in` item, an MMS of 15 files as two items, an operation never over 48 KiB or 20 files; the queue's
+  feed of at most 5 and its order; the import's cursor; a sending id never sent twice, and `uncertain` after a restart;
+  the ids sent for the server never posted back.
+- `cargo test -p moqui-channels sim`: Wait, one push a bridge in 5 minutes, none to a dead key; `CbsNotConnected` after
+  2 minutes; `phoneUnreachable` past the wait.
+- `cargo test -p moqui-client outbox`: `sim-in` and `sim-sent` checked and posted with their files, within the limits.
+- A new `basic-comms/test/BasicCommsSim.spec.js`: `simBridge` (a device key only; the same install after a new key is
+  the same bridge; `chat@sim-sync` false refuses); `simIn` (another install or a password session refused; an unknown
+  item field and a media URL refused; a pair room is a `tel:` person, an `x:` room none; a group room; `ownerEcho` stored
+  as the owner's; `sentDate` from `originDate`; the same import twice adds nothing); `simOutbox` and `simSent`
+  (accepted, failed, uncertain, delivered; a `phoneUnreachable` corrected); the phone left out of its rooms' message
+  pushes and sent their clear. On a fixture push transport.
 - `cargo test -p moqui-client --test android_settings`: the default APK's manifests (`app/src/*`) declare no SMS, MMS,
   call log, call or phone-state permission and no role component; the crate's manifest declares each role component
   with its system permission and `exported` true; the role is asked only after the RCS warning; the keep rules (§3's
@@ -334,29 +404,28 @@ crate; pure Rust, host-tested:
 **Done when:** with the role given, a text and an MMS each way on the SIM, a group MMS, a notification and a reply from
 it; with the sync on, the same thread on the desktop, and a text sent there goes out through the phone.
 
-Size: large. Files:
-- The phone APK (scaffolding, first): `crates/tauri-plugin-sim-sms` and `crates/tauri-plugin-sim-dialer` (their
-  `Cargo.toml`, `build.rs`, `src/lib.rs` and `android.rs`, `android/` with `build.gradle.kts`, `consumer-rules.pro`,
-  an empty manifest), moqui-mobile `Cargo.toml`, `lib.rs`, `build.rs`, `commands.rs`, `native.rs`, `bridge.js`,
-  `capabilities/main.json`; `Push.kt`; the root `Cargo.toml`, `crates/README.md`; `scripts/moq/desktop.sh`,
-  `scripts/moq/test.sh`, `scripts/check-android.sh`, `scripts/moq-test.sh`; `moqui-client` `outbox.rs` and `flush.rs`
-  (the two kinds); `android_settings.rs`; the shell's `Root.qvue` rows;
+Size: large. Files, by the agent that owns them (*Build order*, §3):
+- The scaffolding, first: `crates/tauri-plugin-sim-sms` and `crates/tauri-plugin-sim-dialer` (their `Cargo.toml`,
+  `build.rs`, `.gitignore`, `src/lib.rs` with the `SimHost` trait and `android.rs`, `android/` with `build.gradle.kts`,
+  `consumer-rules.pro` and an empty manifest); moqui-mobile `Cargo.toml`, `lib.rs`, `build.rs`, `commands.rs` (every
+  `sim_*` command), `native.rs` (the `SimHost` implementation with every method, `pluginPush`, the `/sim` link),
+  `bridge.js`, `capabilities/main.json`; `Push.kt`; `crates/README.md`; `scripts/moq/desktop.sh`,
+  `scripts/moq/test.sh`, `scripts/check-android.sh`, `scripts/moq-test.sh`; `build.gradle.kts` (the default id
+  placeholder); `moqui-client` `outbox.rs` and `flush.rs` (the two kinds); `android_settings.rs` (the plugin scan and
+  the rules on the default APK); the shell's `Root.qvue` (all three rows);
   [crates/moqui-mobile/README.md](../crates/moqui-mobile/README.md).
-- The texts: the crate's `src/pdu/`, `threads.rs`, `import.rs`, `send.rs`, and its Kotlin (`SimSms.kt`,
-  `SimSmsNative.kt`, the receivers, `SimRespondService.kt`, `SimComposeActivity.kt`, `SimSentReceiver.kt`,
-  `SimProvider.kt`, `SimNotifications.kt`, `SimRole.kt`), its manifest and `consumer-rules.pro`.
-- Server: `ChatEntities.xml` (the seed row), new `SimServices.xml` and `Sim.js`, `ChatBridgeServices.xml` (`backfill`),
-  `ChatServices.xml` (`sentDate`), `qapps.xml` (`simBridge`, `simIn`, `simOutbox`, `simFile`, `simSent`, the feature),
-  `moqui-channels` `sim.rs` and `lib.rs`, `chat_push.rs`, `fcm.rs` and `web_push.rs` (`simSend`),
-  `MoquiDefaultConf.xml` and the XSD, `ChatPeople.js`, `WebrootChat.js`, `Chat.qvue`; a new `docs/interfaces/SIM.md`.
+- The texts on the phone: the crate's `src/pdu/`, `keys.rs`, `queue.rs`, `import.rs`, `send.rs`, and its Kotlin
+  (`SimSms.kt`, `SimSmsNative.kt`, the receivers, `SimRespondService.kt`, `SimComposeActivity.kt`, `SimSentReceiver.kt`,
+  `SimProvider.kt`, `SimNotifications.kt`, `SimRole.kt`, `SimTakeWorker.kt`), its manifest and `consumer-rules.pro`.
+- The texts' server: `ChatEntities.xml` (the seed row, `ChatBridge.deviceInstallId` and `deviceLoginKey`), new
+  `SimServices.xml` and `Sim.js`, `ChatBridgeServices.xml` (`backfill`), `ChatServices.xml` (`sentDate`), `qapps.xml`
+  (`simBridge`, `simIn`, `simOutbox`, `simFile`, `simSent`, the feature), `moqui-channels` `sim.rs` and `lib.rs`,
+  `chat_push.rs` (the phone left out, its clear), `fcm.rs` and `web_push.rs` (`simSend`), `MoquiDefaultConf.xml` and
+  the XSD; `BasicCommsSim.spec.js`; a new `docs/interfaces/SIM.md`.
+- The texts' pages: `ChatPeople.js` (the `sim` branch, `NETWORKS`, the best way), `WebrootChat.js`, `Chat.qvue`.
 
-**Open:**
-- With no account signed in the app offers no role, and texts still arrive, notify and take a reply, but no list shows
-  them. A SIM-only Chat for the phone with no account? Recommended: not now; the app says at the last sign-out that it
-  is still the texting app, with Change.
-- The phone APK's own application id (`org.moqui.phone`), so it installs beside a Play copy, or the default's id, so it
-  replaces it (only after an uninstall, since Play signs with its own key)? Recommended: its own id, as the "Another
-  app" builds are.
+**Decided** (2026-12-02, with the review): the phone APK's own id; the role only with an account signed in, and no
+SIM-only Chat. Nothing is open.
 
 ## 3. The default phone app (`sim-dialer`)
 
@@ -383,7 +452,7 @@ phone APK). The default APK has no `CALL_PHONE`, `READ_CALL_LOG` or `READ_PHONE_
 only for the default phone app, so it is in this build only. `sim-sms` and `sim-dialer` ship as one "phone" APK, a
 direct download (§7).
 
-**Design** (MG9, checked against the code and Android's reference, 2026-12-02).
+**Design** (MG9, checked against the code and Android's reference, 2026-12-02; revised after a review the same day).
 
 *Which Telecom path each part uses.*
 - Carrier calls: the crate's `SimInCallService` (`android.telecom.InCallService`), which Telecom binds for the default
@@ -404,16 +473,22 @@ direct download (§7).
   2026-12-02), for the transactional `TelecomManager.addCall` (API 34, `CallControl`) that Core-Telecom's
   `CallsManager` wraps; it still works, and the app's `targetSdk` is 37 (`build.gradle.kts`). Nothing here needs the
   move: the `InCallService` is the managed side, and `CAPABILITY_CALL_PROVIDER` is not deprecated. Moving
-  `CallManager` to `CallsManager` (API 34 on, the `ConnectionService` below) stays its own later phase (Open).
+  `CallManager` to `CallsManager` (API 34 on, the `ConnectionService` below) stays its own later phase: decided
+  (2026-12-02), not in this batch, since it still works and the move rewrites `CallManager`, `CallConnectionService`
+  and the hold with nothing a user sees.
 
-*The call screen.*
-- A native `SimCallActivity` in the crate (Kotlin views, no WebView), shown over the lock screen: the ring (Answer,
-  Decline, and Reply with a text: `Call.reject(true, text)`, which Telecom sends through the default SMS app's
-  `RESPOND_VIA_MESSAGE` service, §2's when it holds that role) and the call (mute, keypad and DTMF, speaker and
-  Bluetooth, hold, add call, merge, swap, end), laid out as the shell's call screen. It works with no account signed
+*The call screen.* Decided (2026-12-02): a native screen of the crate's, not the shell's call screen (the plan's first
+sketch), since it must work with no account, no network and a locked phone.
+- A native `SimCallActivity` in the crate (Kotlin views, no WebView), shown over the lock screen (`showWhenLocked` and
+  `turnScreenOn` from Android 8.1, API 27; the window flags `FLAG_SHOW_WHEN_LOCKED` and `FLAG_TURN_SCREEN_ON` on 8.0):
+  the ring (Answer, Decline, and Reply with a text: `Call.reject(true, text)`, which Telecom sends through the default
+  SMS app's `RESPOND_VIA_MESSAGE` service, §2's when it holds that role) and the call (mute, keypad and DTMF, speaker
+  and Bluetooth, hold, add call, merge, swap, end), laid out as the shell's call screen. It works with no account signed
   in, no network and no server, which a phone's own calls need.
-- The ring, as Android's reference wants: on `onCallAdded` a CallStyle notification of the crate's channel with a
-  full-screen intent to `SimCallActivity` (heads-up while the phone is in use), Answer and Decline.
+- The ring, as Android's reference wants: on `onCallAdded` a call notification of the crate's channel
+  (`NotificationCompat.CallStyle`, since the platform's `CallStyle` is API 31; androidx core 1.13.1 is in the app's
+  Gradle build) with a full-screen intent to `SimCallActivity` (heads-up while the phone is in use), Answer and
+  Decline.
 - Controls: `Call.answer`, `reject`, `disconnect`, `hold`, `unhold`, `playDtmfTone`, `conference` (or
   `mergeConference` where the call has `CAPABILITY_MERGE_CONFERENCE`), `swapConference`; the screen shows only what
   the call's capabilities allow (`SimCallRules.kt`, pure, as `CallRules.kt`). Mute is `InCallService.setMuted`. Routes:
@@ -438,21 +513,29 @@ direct download (§7).
 *Emergency numbers.*
 - `SimCalls.place` checks first, before the line: `TelephonyManager.isEmergencyNumber` (API 29), else
   `PhoneNumberUtils.isEmergencyNumber` (deprecated at 29, there on 26 to 28). An emergency number goes to
-  `placeCall` at once with no account handle, whatever line was picked; Android shows its own emergency dialer, which
-  it always uses for an emergency call, even for the default dialer (its reference). It never reaches the server, the
-  page's `place#PhoneCall` or a wait. The no-account keypad does the same.
+  `placeCall` at once with no account handle, whatever line was picked. It never reaches the server, the page's
+  `place#PhoneCall` or a wait. The no-account keypad does the same.
+- Which screen shows it is Android's choice: its reference says the preloaded dialer is used for an emergency call,
+  while Telecom also binds the default dialer's `InCallService` for one, with the system dialer as its fallback. So
+  `SimCallActivity` handles an emergency call in full whenever it gets one (`Call.Details`
+  `PROPERTY_EMERGENCY_CALLBACK_MODE` and the handle's emergency check): every control shown, the screen kept on, no
+  Decline of an emergency callback, and no step that needs the network or the app's library. Checked on a phone with a
+  test number where the carrier has one (Testing-Needed).
 - A static rule holds it: in `SimCalls.kt` the emergency check is the first statement of each function that places a
   call, and no other Kotlin of the crate calls `placeCall`.
 
 *One call log.*
 - On the phone only: Android's `CallLog.Calls` (number, date, duration, type with missed, rejected and blocked, the
-  SIM's account, `READ_CALL_LOG`) and the server's `find#Calls` (`CallServices.xml:286`, `Calls.js` `history`
-  :2314), which gains `otherNumberList`, the phone legs' numbers (`CallLeg.phoneNumber`, `CallEntities.xml:180`), so a
-  provider call meets the same number's SIM calls. The phone's log is never sent to the server; the desktop's History
-  keeps the server's calls.
-- The Dialer's Recents: the page fetches a page of `find#Calls` and hands it to `sim_call_log(serverCalls, before,
-  limit)`, which reads the `CallLog` page and merges them in Rust (`log.rs`, pure): newest first, a person's key
-  `tel:` E.164 or `user:`, calls in a row of one person grouped ("(3)"), each with its line (SIM 1, a number, Moqui).
+  SIM's account, `READ_CALL_LOG`) and the server's `find#Calls` (`CallServices.xml:286`, `Calls.js` `history` :2314),
+  which gains `otherNumberList`, the phone legs' numbers (`CallLeg.phoneNumber`, `CallEntities.xml:180`), so a provider
+  call meets the same number's SIM calls, and `beforeDate` (only rows whose `logDate` is earlier; it pages by
+  `pageIndex` today, :294-295, which cannot meet the phone's log by time). The phone's log is never sent to the server;
+  the desktop's History keeps the server's calls.
+- The Dialer's Recents, a page at a time by time: the page fetches `find#Calls` with `beforeDate` and `pageSize` the
+  page's `before` and `limit`, and hands it to `sim_call_log(serverCalls, before, limit)`, which reads the `CallLog`
+  rows before the same time and merges them in Rust (`log.rs`, pure): newest first, at most `limit`, and the next
+  `before` the oldest kept (the rows of either side past it come again in the next page). A person's key is `tel:`
+  E.164 or `user:`; calls in a row of one person are grouped ("(3)"), each with its line (SIM 1, a number, Moqui).
   Names from the phone's contacts (the page's `contact_names`, `commands.rs:674`), else the server's. Missed calls of
   both are marked seen when Recents opens (`CallLog.Calls.NEW`, `WRITE_CALL_LOG`; `mark#MissedSeen`).
 - A History screen in the phone APK is not changed: `History.xml` is the server's (not in the shell).
@@ -462,15 +545,18 @@ direct download (§7).
   answer within 5 seconds, so it reads a copy on the phone, never the server: a number on the user's Blocked list
   (`CallerList` `CltBlocked` and its entries, `VoiceEntities.xml:484-511`; an E.164 number or a prefix ending in `*`)
   is refused (`setDisallowCall`, `setRejectCall`, `setSkipNotification`; kept in the log as blocked).
-- The copy: a new `qapps.xml` transition `phoneScreening` (device key) answers the union of `get#CallHandling`'s
-  `blockedList` (`CallHandlingServices.xml:100-120`) and `silenceUnknown`, kept per account in the crate's state file;
-  every signed-in account's list applies. Fetched at start, when the app comes to the front, right after a block or
-  unblock made on the phone, and every 6 hours by a WorkManager job of the crate. So a block made on the desktop holds
-  within hours, or at once when the phone is next opened.
+- The copy is moqui-mobile's (`src/screening.rs`, behind `SimHost.screening`), so §2's texts have it in a build without
+  this crate: a new `qapps.xml` transition `phoneScreening` (device key) answers `get#CallHandling`'s `blockedList`
+  (`CallHandlingServices.xml:100-120`) and `silenceUnknown`, kept per account in the app's data directory; every
+  signed-in account's list applies. Fetched at start, when the app comes to the front, right after a block or unblock
+  made on the phone, and every 6 hours by a WorkManager job that each crate schedules under one unique name (keep the
+  existing), so with both crates one runs. A block made on the desktop holds within hours, or at once when the phone
+  is next opened.
 - Silence unknown callers: a new `CallHandlingSetting.silenceUnknown` (`VoiceEntities.xml:558`), off by default, set in
   Settings › Calls beside the spam filter, "On the phone app: calls from numbers not in your contacts ring silently";
   `setSilenceCall(true)` for a number in no contact (`PhoneLookup`) and not in the log of the last 90 days.
-- The rules are Rust (`screen.rs`, pure: E.164 forms, the prefixes, the silence), called through JNI from the service.
+- The rules are Rust (in `src/screening.rs`, pure: E.164 forms, the prefixes, the silence), reached through the
+  crate's JNI and `SimHost` from the service.
   Android's own blocked numbers (`BlockedNumberContract`) are left alone: it has no prefixes, and Telecom applies it
   before screening anyway.
 
@@ -487,14 +573,17 @@ the keypad's long 1 calls the SIM's voicemail number (`TelephonyManager.getVoice
 `SimCallActivity` with `showWhenLocked` and `turnScreenOn`), `SimCalls.kt`, `SimCallActivity.kt`, `SimAudio.kt`,
 `SimCallRules.kt`, `SimScreeningService.kt`, `SimDialActivity.kt`, `SimRole.kt`, `SimDialerNative.kt`,
 `ScreeningWorker.kt`, `res/`, `consumer-rules.pro`; JVM tests of `SimCallRules` in `android/src/test` (run where a JDK
-17 is, not here). Rust: `src/lib.rs`, `android.rs`, `line.rs`, `log.rs`, `screen.rs`, `tests.rs`.
+17 is, not here). Rust: `src/lib.rs`, `android.rs`, `line.rs`, `log.rs`, `tests.rs`; moqui-mobile's `src/screening.rs`
+and its tests.
 
 *Tests.*
 - `cargo test -p tauri-plugin-sim-dialer`: the line's default (the person's latest, the user's latest, the first SIM;
   a typed number never Moqui); the merge (both sources, grouping, a provider call and a SIM call of one number as one
-  person, paging by `before`); screening (E.164 forms, a prefix, silence for an unknown number, a known one rings).
-- `basic-comms/test/BasicCommsCalls.spec.js`: `find#Calls` has `otherNumberList` for a phone call; `phoneScreening`
-  (a device key only; the Blocked list and `silenceUnknown`).
+  person, paging by `before` with rows of one side past the other's oldest held for the next page).
+- `cargo test --features phone screening` in moqui-mobile: E.164 forms, a prefix, silence for an unknown number, a
+  known one rings, the copy kept per account.
+- `basic-comms/test/BasicCommsCalls.spec.js`: `find#Calls` has `otherNumberList` for a phone call and honors
+  `beforeDate`; `phoneScreening` (a device key only; the Blocked list and `silenceUnknown`).
 - `cargo test -p moqui-client --test android_settings`: no `CALL_PHONE`, `READ_CALL_LOG`, `WRITE_CALL_LOG`,
   `ANSWER_PHONE_CALLS` or `READ_PHONE_STATE` in the default APK's manifests; the crate's services with their system
   permissions; the emergency rule above; the role asked only after its dialog; no Kotlin of `app/src` names
@@ -505,23 +594,29 @@ the keypad's long 1 calls the SIM's voicemail number (`TelephonyManager.getVoice
 **Done when:** with the role given, a carrier call in and out, a call in and out on the provider's number, and a Moqui
 call all use the app's screens and appear in one call log; an emergency number goes to the carrier at once.
 
-Size: large. Files: the crate's Rust and Kotlin above; moqui-mobile only through the scaffolding (§2); `Dialer.qvue`
-(the lines, Call through the host, Recents), the shell's call bar for a carrier call; `Calls.js` and
-`CallServices.xml` (`otherNumberList`), `VoiceEntities.xml` and `CallHandlingServices.xml` (`silenceUnknown`),
-Settings › Calls, `qapps.xml` (`phoneScreening`).
+Size: large. Files: the crate's Rust and Kotlin above; in moqui-mobile only `src/screening.rs` (the commands, the
+`SimHost` methods and the phone check's row are the scaffolding's, §2); `Dialer.qvue` (the lines, Call through the
+host, Recents), the shell's call bar for a carrier call; `Calls.js` and `CallServices.xml` (`otherNumberList`,
+`beforeDate`), `VoiceEntities.xml`, `CallHandlingServices.xml` and `CallHandling.js` (`silenceUnknown`), Settings ›
+Calls, `qapps.xml` (`phoneScreening`).
 
-*Build order* (§2 and §3): one agent first builds the phone APK's scaffolding (§2's first file list), with both crates
-as skeletons whose `sim_*` commands answer `unavailable`, and the checks passing; then the texts' Android and Rust, the
-texts' server, the texts' Chat pages and the dialer go on in parallel, each in its own files.
+*Build order* (§2 and §3), five agents:
+1. **S0, the scaffolding, alone and first** (§2's first file list): both crates as skeletons; every `sim_*` command and
+   every `SimHost` method registered in moqui-mobile (`commands.rs`, `lib.rs`, `build.rs`, `capabilities/main.json`,
+   `native.rs`), answering `unavailable` or empty until filled, so no later agent edits those files; `Push.kt`; the
+   three rows of `Root.qvue`; the two outbox kinds; the moq, check and test scripts; the `android_settings` plugin scan
+   and the default-APK rules. The checks pass with the crates empty.
+2. Then in parallel, each in its own files: **M1** the texts on the phone (the sim-sms crate); **M2** the texts' server
+   (entities, `SimServices`, `Sim.js`, the adapter, `chat_push.rs`, the push kind, the conf, the `sim*` transitions,
+   `BasicCommsSim.spec.js`, `docs/interfaces/SIM.md`); **M3** the texts' pages (`ChatPeople.js`, `WebrootChat.js` and
+   `Chat.qvue`, M3's only); **D** the dialer (the sim-dialer crate, moqui-mobile's `src/screening.rs`, `Dialer.qvue` and
+   the call bar, `find#Calls`, `silenceUnknown`, `phoneScreening`, `BasicCommsCalls.spec.js`).
+3. Shared as separate hunks: `qapps.xml` (M2's `sim*` transitions, D's `phoneScreening`) and `android_settings.rs`
+   (S0's scan and rules, then M1's and D's own tests). `crates/moqui-desktop/shell/js/bundled-screens.js` is
+   regenerated by the orchestrator at each merge (Chat.qvue, Dialer.qvue).
 
-**Open:**
-- Carrier calls on a native screen of the crate's, not the shell's call screen (the plan's first sketch): it works with
-  no account, no network and a locked phone, and Android's emergency dialer takes emergency calls anyway.
-  Recommended: native, laid out as the shell's.
-- Moving the Moqui and provider calls to Core-Telecom's `CallsManager` now, since `CAPABILITY_SELF_MANAGED` is
-  deprecated at API 37? Recommended: not in this batch; it still works, and the move is a rewrite of `CallManager`,
-  `CallConnectionService` and the hold with nothing a user sees.
-
+**Decided** (2026-12-02, with the review): carrier calls on the crate's native screen; no move to Core-Telecom in this
+batch. Nothing is open.
 ## 4. Android contacts sync
 
 An Android sync adapter: an Android account "MR Moqui" that syncs the server's CardDAV contact books into Android's
