@@ -186,3 +186,33 @@ fn leaves_go_until_the_newcomer_fits_or_none_is_dropped() {
     assert_eq!(ids(&buffer), [12, 13, 3]);
     assert_eq!(buffer.dropped(), 3);
 }
+
+/// Leaves picked in two passes come in walk order, not index order (here the last index, then the first): exactly
+/// those go, whatever their places, and the bytes held stay within the budget.
+#[test]
+fn leaves_picked_across_passes_are_the_ones_that_go() {
+    let size = |span: &Span| if span.id == 3 { 8 } else { 5 };
+    let budget = 15;
+    let mut buffer = TraceBuffer::default();
+    // two children of 3, then a leaf of another parent at the last index
+    for leaf in [span(10, Some(3)), span(11, Some(3)), span(20, Some(1))] {
+        add(&mut buffer, 3, leaf);
+    }
+    let held_bytes = |buffer: &TraceBuffer<Span>| buffer.spans().map(size).sum::<usize>();
+    assert_eq!(held_bytes(&buffer), budget);
+    // 3 needs 8: the first pass gives 20 (the last index), the second its child 10 (the first), keeping 11
+    let parent = span(3, Some(1));
+    let need = size(&parent);
+    let before = held_bytes(&buffer);
+    let mut freed = 0;
+    match buffer.add(parent, false, |gone| {
+        freed += size(gone);
+        before - freed + need <= budget
+    }) {
+        Added::Replaced(gone) => assert_eq!(gone.iter().map(|span| span.id).collect::<Vec<_>>(), [10, 20]),
+        _ => panic!("the parent was not admitted"),
+    }
+    assert_eq!(ids(&buffer), [11, 3]);
+    assert!(held_bytes(&buffer) <= budget, "{} bytes held", held_bytes(&buffer));
+    assert_no_orphan(&buffer, 1);
+}

@@ -1155,7 +1155,7 @@ fn take_lock_now(
         ))
     };
     let lock_row = facade.find(JOB_LOCK)?.eq("jobName", Value::string(&job_name)).one()?;
-    let last_run_time = lock_row
+    let mut last_run_time = lock_row
         .as_ref()
         .and_then(|row| row.get("lastRunTime").cloned())
         .unwrap_or(Value::Null);
@@ -1199,12 +1199,14 @@ fn take_lock_now(
         );
         match claim_or_free(
             &plan,
+            facade,
             &job_name,
             &run_id,
             &now_stamp,
             &lease,
             &expect,
             &own_instance(factory),
+            &mut last_run_time,
         )? {
             NowClaim::Held => {
                 delete_run(facade, &run_id);
@@ -1252,21 +1254,34 @@ enum NowClaim {
 
 /// [`LockPlan::claim_in_transaction`] for a run started now. A claim over a holder (`expect` [`Expect::Run`]) that
 /// updates nothing is tried once more as a free lock: the holder may have ended and released it since it was read.
+/// Then `last_run_time` becomes the run time that holder's release set, read before the claim replaces it, so a run
+/// that does not start gives that one back rather than the older one read first.
+#[allow(clippy::too_many_arguments)]
 fn claim_or_free(
     plan: &LockPlan,
+    facade: &EntityFacade,
     job: &str,
     run_id: &str,
     now: &Value,
     lease: &Value,
     expect: &Expect,
     instance: &str,
+    last_run_time: &mut Value,
 ) -> Result<NowClaim, Error> {
     if plan.claim_in_transaction(job, run_id, now, lease, expect, instance)? {
         return Ok(NowClaim::AsRead);
     }
-    if matches!(expect, Expect::Run(_))
-        && plan.claim_in_transaction(job, run_id, now, lease, &Expect::Free, instance)?
-    {
+    if !matches!(expect, Expect::Run(_)) {
+        return Ok(NowClaim::Held);
+    }
+    let released = facade
+        .find(JOB_LOCK)?
+        .eq("jobName", Value::string(job))
+        .one()?
+        .and_then(|row| row.get("lastRunTime").cloned())
+        .unwrap_or(Value::Null);
+    if plan.claim_in_transaction(job, run_id, now, lease, &Expect::Free, instance)? {
+        *last_run_time = released;
         return Ok(NowClaim::Freed);
     }
     Ok(NowClaim::Held)

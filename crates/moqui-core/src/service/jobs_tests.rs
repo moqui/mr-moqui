@@ -208,7 +208,8 @@ fn job_dates_are_inclusive_and_an_empty_paused_pauses() {
 }
 
 /// The holder a locked run read can end and let the lock go before the claim: the claim over it then updates nothing,
-/// and is tried again as a free lock, rather than refused naming no run.
+/// and is tried again as a free lock, rather than refused naming no run. The run time to give back is then the one the
+/// holder's release set, not the older one read first.
 #[test]
 fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
     let ctx = ExecutionContextFactory::test_context();
@@ -216,21 +217,47 @@ fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
     ctx.factory().set_entity(facade.clone());
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
-    // read as held by R-ENDED; released since
+    // read as held by R-ENDED with the run time before it; released since, with its own
+    let released = PREVIOUS + 60_000;
     let mut lock = facade.make_value(JOB_LOCK).unwrap();
     lock.set("jobName", Value::string("RaceJob"));
+    lock.set("lastRunTime", timestamp_value(released));
     lock.create(&facade).unwrap();
     let plan = super::LockPlan::new(&facade).unwrap();
     let (now, lease) = (super::now_stamp(), timestamp_value(PREVIOUS));
     let held = super::Expect::Run("R-ENDED".to_string());
-    let how = super::claim_or_free(&plan, "RaceJob", "R-NEXT", &now, &lease, &held, "here").unwrap();
+    let mut last_run = timestamp_value(PREVIOUS);
+    let how = super::claim_or_free(
+        &plan,
+        &facade,
+        "RaceJob",
+        "R-NEXT",
+        &now,
+        &lease,
+        &held,
+        "here",
+        &mut last_run,
+    )
+    .unwrap();
     assert_eq!(how, super::NowClaim::Freed);
+    assert_eq!(super::millis_of(&last_run), Some(released));
     assert_eq!(
         text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
         "R-NEXT"
     );
     // held by another run now: refused
-    let how = super::claim_or_free(&plan, "RaceJob", "R-LATE", &now, &lease, &held, "here").unwrap();
+    let how = super::claim_or_free(
+        &plan,
+        &facade,
+        "RaceJob",
+        "R-LATE",
+        &now,
+        &lease,
+        &held,
+        "here",
+        &mut last_run,
+    )
+    .unwrap();
     assert_eq!(how, super::NowClaim::Held);
     assert_eq!(
         text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
