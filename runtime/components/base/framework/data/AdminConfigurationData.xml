@@ -503,6 +503,10 @@ along with this software (see the LICENSE.md file). If not, see
         their own (the topic's default is not to). Its audience is who may be a job's recipient here. -->
     <moqui.server.TopicRegistration topic="ServiceJobError" ownerApp="Framework" purpose="A job run ended with an error: sent to the job's recipients"
             editableFields="showAlert,alertNoAutoHide,emailNotifications,digestDefault" subscriptionPermission="ADMIN_OPERATION_MANAGE" sequenceNum="10"/>
+    <!-- The web error topic: private, as the job error topic, with the same audience; a private topic with no audience
+        reaches no one who subscribed to every message of it -->
+    <moqui.server.TopicRegistration topic="WebServletError" ownerApp="Framework" purpose="A web request ended with a server error"
+            editableFields="showAlert,alertNoAutoHide,emailNotifications,digestDefault" subscriptionPermission="ADMIN_OPERATION_MANAGE" sequenceNum="11"/>
 
     <!-- Business data transfer (org.moqui.admin.DataTransferServices; impl-admin P15), named service by service. Each
         checks the caller itself: find#ImportTargets and find#Transfers ADMIN_TRANSFER_VIEW; the steps of an import the

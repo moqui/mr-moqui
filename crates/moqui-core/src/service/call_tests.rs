@@ -1672,3 +1672,289 @@ fn checked_calls_preserve_conflicts_while_legacy_calls_record_them() {
     .unwrap_err();
     assert_eq!(error.kind(), crate::context::ErrorKind::Conflict);
 }
+
+/// A framework directory whose entities are the framework's and two of the stamp tests': `moqui.test.StampLocked`,
+/// with optimistic locking, and `moqui.test.StampPlain`, without.
+fn stamp_fixture(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("moqui-svc-stamp-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["entity", "conf"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let real = crate::testing::framework_dir();
+    moqui_lib::fs_link::link(
+        &real.join("conf/MoquiDefaultConf.xml"),
+        &dir.join("conf/MoquiDefaultConf.xml"),
+    )
+    .unwrap();
+    for entry in std::fs::read_dir(real.join("entity")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            moqui_lib::fs_link::link(&entry.path(), &dir.join("entity").join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::write(
+        dir.join("entity/StampEntities.xml"),
+        r#"<entities><entity entity-name="StampLocked" package="moqui.test" optimistic-lock="true">
+            <field name="lockedId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+        </entity><entity entity-name="StampPlain" package="moqui.test">
+            <field name="plainId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+            <relationship type="many" related="moqui.test.StampLine" short-alias="lines"><key-map field-name="plainId"/></relationship>
+        </entity><entity entity-name="StampLine" package="moqui.test" optimistic-lock="true">
+            <field name="plainId" type="id" is-pk="true"/><field name="lineId" type="id" is-pk="true"/>
+        </entity><entity entity-name="StampNote" package="moqui.test" optimistic-lock="true">
+            <field name="plainId" type="id" is-pk="true"/><field name="noteId" type="id" is-pk="true"/>
+        </entity></entities>"#,
+    )
+    .unwrap();
+    dir
+}
+
+/// A `lastUpdatedStamp` posted to an implicit entity-auto create or update from a web request is not written: the row
+/// takes the transaction's stamp, so a request cannot backdate it. An update of an entity with optimistic locking still
+/// checks it, and a call outside a request keeps a given stamp as before.
+#[test]
+fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
+    let dir = stamp_fixture("posted");
+    let facade = crate::testing::open_at(&dir);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let old = basic_convert(&Value::I64(1_000_000), "Timestamp").value;
+    let call = |service: &str, fields: &[(&str, Value)]| {
+        let params: BTreeMap<String, Value> = fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        super::sync_checked(service, &params, &super::CallOptions::default())
+    };
+    let stamp_of = |entity: &str, pk: &str, id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq(pk, Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the row")
+            .get("lastUpdatedStamp")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Access")),
+            bytes::Bytes::new(),
+        );
+        call(
+            "create#moqui.test.TestEntity",
+            &[("testId", Value::string("POSTED")), ("lastUpdatedStamp", old.clone())],
+        )
+        .unwrap();
+        let created = stamp_of("moqui.test.TestEntity", "testId", "POSTED");
+        assert!(!created.is_null() && created != old, "{created:?}");
+        call(
+            "update#moqui.test.TestEntity",
+            &[
+                ("testId", Value::string("POSTED")),
+                ("testMedium", Value::string("changed")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        )
+        .unwrap();
+        let updated = stamp_of("moqui.test.TestEntity", "testId", "POSTED");
+        assert!(!updated.is_null() && updated != old, "{updated:?}");
+        // optimistic locking: the posted stamp is the version read, and a stale one is refused
+        call("create#moqui.test.StampLocked", &[("lockedId", Value::string("L1"))]).unwrap();
+        let refused = call(
+            "update#moqui.test.StampLocked",
+            &[
+                ("lockedId", Value::string("L1")),
+                ("note", Value::string("stale")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        );
+        let text = refused.expect_err("a stale stamp is refused").message().to_string();
+        assert!(text.contains("updated by someone else"), "{text}");
+        ctx.message().clear_errors();
+    }
+    // outside a request a given stamp is kept, as Java's setFields
+    call(
+        "create#moqui.test.TestEntity",
+        &[("testId", Value::string("SCRIPTED")), ("lastUpdatedStamp", old.clone())],
+    )
+    .unwrap();
+    assert_eq!(stamp_of("moqui.test.TestEntity", "testId", "SCRIPTED"), old);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stamp is dropped wherever a request's parameters reach an entity-auto write: a declared entity-auto service, a
+/// screen render with no HTTP request (an agent's canvas write), an async call queued from a request (queued without
+/// it) and a store; a store of an optimistic-lock entity's existing row still checks it.
+#[test]
+fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
+    let dir = stamp_fixture("gaps");
+    let services = write_fixture(
+        "stamp-declared",
+        r#"<services><service verb="update" noun="moqui.test.StampPlain" type="entity-auto">
+            <in-parameters><auto-parameters include="all"/></in-parameters>
+        </service></services>"#,
+    );
+    let screen = std::env::temp_dir().join(format!("moqui-svc-stamp-screen-{}.xml", std::process::id()));
+    std::fs::write(
+        &screen,
+        r#"<screen require-authentication="false"><actions><script>
+            ec.service.sync().name('create#moqui.test.StampPlain').parameters({plainId: 'RENDERED', lastUpdatedStamp: 1000000})
+                .disableAuthz().call()
+        </script></actions><widgets><label text="done"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_at(&dir);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    assert!(crate::service::lint(std::slice::from_ref(&services))
+        .unwrap()
+        .is_empty());
+    let old = basic_convert(&Value::I64(1_000_000), "Timestamp").value;
+    let params = |fields: &[(&str, Value)]| -> BTreeMap<String, Value> {
+        fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect()
+    };
+    let call = |service: &str, fields: &[(&str, Value)]| {
+        super::sync_checked(service, &params(fields), &super::CallOptions::default())
+    };
+    let stamp_of = |entity: &str, pk: &str, id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq(pk, Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the row")
+            .get("lastUpdatedStamp")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let fresh = |stamp: &Value| !stamp.is_null() && *stamp != old;
+    // a render with no HTTP request, and the service its action calls
+    crate::screen::make_render(ctx.factory())
+        .root_screen(screen.to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("text")
+        .render()
+        .unwrap();
+    assert!(
+        fresh(&stamp_of("moqui.test.StampPlain", "plainId", "RENDERED")),
+        "{:?}",
+        stamp_of("moqui.test.StampPlain", "plainId", "RENDERED")
+    );
+    call(
+        "create#moqui.test.StampPlain",
+        &[("plainId", Value::string("DECLARED"))],
+    )
+    .unwrap();
+    call(
+        "create#moqui.test.StampLocked",
+        &[("lockedId", Value::string("STORED"))],
+    )
+    .unwrap();
+    // outside a request an async call is queued with its stamp
+    let queued = |fields: &[(&str, Value)]| match super::prepare_async("create#moqui.test.StampPlain", &params(fields))
+        .unwrap()
+    {
+        super::AsyncCall::Run(parameters) => parameters,
+        super::AsyncCall::Skip(_) => panic!("not queued"),
+    };
+    call(
+        "create#moqui.test.StampLine",
+        &[("plainId", Value::string("QUEUED")), ("lineId", Value::string("1"))],
+    )
+    .unwrap();
+    call(
+        "create#moqui.test.StampNote",
+        &[("plainId", Value::string("QUEUED")), ("noteId", Value::string("1"))],
+    )
+    .unwrap();
+    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new; and two notes
+    // nested by their entity's name, with no relationship, whose key takes the parent's primary key
+    let child = |field: &str, id: &str| {
+        Value::Map(
+            [
+                (field.to_string(), Value::string(id)),
+                ("lastUpdatedStamp".to_string(), old.clone()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    };
+    let given = [
+        ("plainId", Value::string("QUEUED")),
+        ("lastUpdatedStamp", old.clone()),
+        ("lines", Value::List(vec![child("lineId", "1"), child("lineId", "2")])),
+        (
+            "moqui.test.StampNote",
+            Value::List(vec![child("noteId", "1"), child("noteId", "2")]),
+        ),
+    ];
+    assert!(queued(&given).contains_key("lastUpdatedStamp"));
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Uom")),
+            bytes::Bytes::new(),
+        );
+        // a declared entity-auto service
+        call(
+            "update#moqui.test.StampPlain",
+            &[
+                ("plainId", Value::string("DECLARED")),
+                ("note", Value::string("changed")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        )
+        .unwrap();
+        assert!(fresh(&stamp_of("moqui.test.StampPlain", "plainId", "DECLARED")));
+        // an async call queued from the request goes without the stamp, a nested new line's too; the existing line's
+        // optimistic-lock version stays, as it would in a call run here
+        let parameters = queued(&given);
+        assert!(!parameters.contains_key("lastUpdatedStamp"), "{parameters:?}");
+        let stamped = |key: &str| -> Vec<bool> {
+            let Some(Value::List(children)) = parameters.get(key) else {
+                panic!("{parameters:?}")
+            };
+            children
+                .iter()
+                .map(|child| matches!(child, Value::Map(map) if map.contains_key("lastUpdatedStamp")))
+                .collect()
+        };
+        assert_eq!(stamped("lines"), [true, false], "{parameters:?}");
+        assert_eq!(stamped("moqui.test.StampNote"), [true, false], "{parameters:?}");
+        // a store of an optimistic-lock entity's row checks the stamp; a new row's is dropped
+        let stale = call(
+            "store#moqui.test.StampLocked",
+            &[
+                ("lockedId", Value::string("STORED")),
+                ("note", Value::string("stale")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        );
+        let text = stale.expect_err("a stale stamp is refused").message().to_string();
+        assert!(text.contains("updated by someone else"), "{text}");
+        ctx.message().clear_errors();
+        call(
+            "store#moqui.test.StampLocked",
+            &[("lockedId", Value::string("NEW")), ("lastUpdatedStamp", old.clone())],
+        )
+        .unwrap();
+        assert!(fresh(&stamp_of("moqui.test.StampLocked", "lockedId", "NEW")));
+    }
+    let _ = std::fs::remove_file(&screen);
+    let _ = std::fs::remove_dir_all(&dir);
+}

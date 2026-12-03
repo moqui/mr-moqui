@@ -1532,6 +1532,7 @@ fn a_session_says_its_status_and_notifies_when_nobody_looks() {
     );
     let page = Page::signed_in(gate.server.address(), "john.doe");
     gate.server.factory().flush_sessions().unwrap();
+    moqui_core::notify::capture::allow();
     let capture = moqui_core::notify::capture::NotificationCapture::of(gate.server.factory());
     capture.enable().unwrap();
 
