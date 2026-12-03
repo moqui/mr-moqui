@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use cef::*;
 use tauri_runtime::{UserEvent, webview::DetachedWebview};
@@ -106,16 +107,53 @@ fn install_ipc_post_message(context: Option<&mut V8Context>) {
   window.set_value_bykey(Some(&CefString::from("ipc")), Some(&mut ipc), attributes);
 }
 
+/// MR Moqui patch: the browsers of this render process that hold web content (their `extra_info` says so,
+/// `webview::WEB_CONTENT_EXTRA_INFO`): their V8 contexts get no `window.ipc`. The browser process drops an IPC message
+/// of theirs anyway, as their client has no IPC handler.
+static WEB_CONTENT_BROWSERS: LazyLock<Mutex<HashSet<i32>>> = LazyLock::new(Mutex::default);
+
+fn is_web_content(browser: Option<&mut Browser>) -> bool {
+  browser.is_some_and(|browser| {
+    WEB_CONTENT_BROWSERS
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+      .contains(&browser.identifier())
+  })
+}
+
 wrap_render_process_handler! {
   pub struct TauriRenderProcessHandler;
 
   impl RenderProcessHandler {
+    fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
+      let web = extra_info.is_some_and(|info| {
+        info.bool(Some(&CefString::from(crate::webview::WEB_CONTENT_EXTRA_INFO))) != 0
+      });
+      if let (true, Some(browser)) = (web, browser) {
+        WEB_CONTENT_BROWSERS
+          .lock()
+          .unwrap_or_else(|poisoned| poisoned.into_inner())
+          .insert(browser.identifier());
+      }
+    }
+
+    fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
+      if let Some(browser) = browser {
+        WEB_CONTENT_BROWSERS
+          .lock()
+          .unwrap_or_else(|poisoned| poisoned.into_inner())
+          .remove(&browser.identifier());
+      }
+    }
     fn on_context_created(
       &self,
-      _browser: Option<&mut Browser>,
+      browser: Option<&mut Browser>,
       _frame: Option<&mut Frame>,
       context: Option<&mut V8Context>,
     ) {
+      if is_web_content(browser) {
+        return;
+      }
       install_ipc_post_message(context);
     }
   }

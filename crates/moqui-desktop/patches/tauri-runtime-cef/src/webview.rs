@@ -405,6 +405,14 @@ pub type ConsoleMessageHandler = dyn Fn(ConsoleMessage) + Send + Sync + 'static;
 /// Last look at a webview's [`cef::BrowserSettings`] before its browser is created.
 pub type BrowserSettingsCallback = dyn Fn(&mut cef::BrowserSettings) + Send + Sync + 'static;
 
+/// MR Moqui patch: whether a webview of web content may make a request to `url` (any request of any frame: a
+/// navigation, a subresource, a fetch). `false` cancels it.
+pub type WebRequestFilter = dyn Fn(&url::Url) -> bool + Send + Sync + 'static;
+
+/// MR Moqui patch: the key of a browser's `extra_info` that tells its render processes it holds web content, so they
+/// give its V8 contexts no `window.ipc`.
+pub(crate) const WEB_CONTENT_EXTRA_INFO: &str = "mr-moqui:web-content";
+
 impl ConsoleMessage {
   pub(crate) fn from_cef(
     level: cef::LogSeverity,
@@ -732,6 +740,16 @@ impl<T: UserEvent> WinitCefApp<T> {
       );
     }
 
+    // MR Moqui patch: web content gets none of the app's parts: no initialization script (Tauri's, with its invoke
+    // key, among them), none of the app's URI schemes, no IPC handler, no drag-drop bridge (a page could forge its
+    // requests).
+    let web_content = pending.runtime_specific_attributes.web_content;
+    if web_content {
+      pending.webview_attributes.initialization_scripts.clear();
+      pending.webview_attributes.drag_drop_handler_enabled = false;
+      pending.uri_scheme_protocols = Default::default();
+      pending.ipc_handler = None;
+    }
     let initialization_scripts = initialization_scripts(&mut pending.webview_attributes);
     let uri_scheme_protocols: Arc<HashMap<_, _>> = Arc::new(
       pending
@@ -798,6 +816,8 @@ impl<T: UserEvent> WinitCefApp<T> {
         window_id,
         webview_id,
         label: pending.label.clone(),
+        web_content,
+        request_filter: pending.runtime_specific_attributes.request_filter.clone(),
         initial_url: Some(pending.url.as_str().to_string()),
         devtools_enabled,
         zoom_hotkeys_enabled,
@@ -894,12 +914,17 @@ impl<T: UserEvent> WinitCefApp<T> {
         // Create with an inert document so the BrowserHost exists before the real
         // navigation; the real URL is loaded once the document-start script is set.
         let initial_url = CefString::from(INITIAL_LOAD_URL);
+        // MR Moqui patch: the render processes of web content hear it here (`cef_impl::ipc`)
+        let mut extra_info = web_content.then(cef::dictionary_value_create).flatten();
+        if let Some(extra_info) = extra_info.as_mut() {
+          extra_info.set_bool(Some(&CefString::from(WEB_CONTENT_EXTRA_INFO)), 1);
+        }
         let Some(browser) = cef::browser_host_create_browser_sync(
           Some(&window_info),
           Some(&mut client),
           Some(&initial_url),
           Some(&settings),
-          None,
+          extra_info.as_mut(),
           request_context.as_mut(),
         ) else {
           log::error!("failed to create CEF browser for webview {label:?}");
@@ -1527,6 +1552,12 @@ pub struct CefWebviewAttributes {
   /// equivalent — the font families and sizes, `remote_fonts`, `local_storage`,
   /// `databases`, `webgl`, `tab_to_links`, `javascript_dom_paste`, `default_encoding`.
   pub browser_settings_callback: Option<Arc<BrowserSettingsCallback>>,
+  /// MR Moqui patch: content nobody chose to trust (a web tab of the app). Its browser gets no initialization
+  /// script (Tauri's own, with its invoke key, among them), no IPC handler and no `window.ipc` in any frame, none of
+  /// the app's URI schemes, no drag-drop bridge, and a certificate error cancels its request.
+  pub web_content: bool,
+  /// MR Moqui patch: every request of the webview's frames goes past this first ([`WebRequestFilter`]).
+  pub request_filter: Option<Arc<WebRequestFilter>>,
 }
 
 impl std::fmt::Debug for CefWebviewAttributes {
@@ -1545,6 +1576,8 @@ impl std::fmt::Debug for CefWebviewAttributes {
         "browser_settings_callback",
         &self.browser_settings_callback.is_some(),
       )
+      .field("web_content", &self.web_content)
+      .field("request_filter", &self.request_filter.is_some())
       .finish()
   }
 }
