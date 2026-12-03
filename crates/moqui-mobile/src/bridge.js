@@ -293,32 +293,13 @@
         const backToShell = () => ask("client_show_shell");
         // the vault module the app runs natively for the page's account (moqui_client_tauri::vault, plans/archive/Vault-Instances.md
         // V5), which VaultClient.js calls in place of its wasm worker; memory is device memory (state, remember, restore,
-        // forget), opened with the phone's lock or biometrics
-        // the page's user activation (a click), read with the getter and navigator taken before any page script ran, so a
-    // script cannot change what this reads; but a page's script can call the app's IPC itself with any flag, so the host
-    // takes it as a hint and never as the person's consent: device memory still asks for the phone's lock or biometrics,
-    // and live location for the person's Send in the app's own dialog (LocationShare.start)
-    const userGesture = ((nav) => {
-        let getter = null;
-        try {
-            const described = Object.getOwnPropertyDescriptor(Navigator.prototype, "userActivation");
-            getter = described && described.get;
-        } catch (err) {
-            getter = null;
-        }
-        return () => {
-            try {
-                const activation = getter && getter.call(nav);
-                return !!(activation && activation.isActive);
-            } catch (err) {
-                return false;
-            }
-        };
-    })(navigator);
-    const vault = Object.freeze({
+        // forget). A page's script can call the app's IPC itself with any argument, so the page sends nothing that stands
+        // for the person's consent: remember and restore go on only once the person confirms in the app's own dialog
+        // (VaultConfirm.kt), and a restore then asks for the phone's lock or biometrics
+        const vault = Object.freeze({
             call: (op, args) => ask("vault_call", { op: String(op || ""), args: args || {} }),
-            memory: (action, minutes) => ask("vault_memory", { action: String(action || ""), minutes: minutes == null ? null : Math.max(0, Math.floor(Number(minutes)) || 0),
-            gesture: userGesture() })
+            memory: (action, minutes) => ask("vault_memory", { action: String(action || ""),
+                minutes: minutes == null ? null : Math.max(0, Math.floor(Number(minutes)) || 0) })
         });
         // live location from the phone (plans/archive/Location-Sharing.md §3.4): the permission, asked with the app's reason (allow:
         // exact for an exact share); a share sent by the app's foreground service, also in the background, with its

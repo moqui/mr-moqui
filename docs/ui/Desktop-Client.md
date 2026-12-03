@@ -79,6 +79,11 @@ Chromium's. An event stream is answered 503.
 - **Key store:** the macOS Keychain or the Secret Service (`keyring`), else a file in `client/keys/` that only the user
   can read, which the shell's account menu says. A development run uses the file unless `MOQUI_DESKTOP_KEY_STORE=os`
   (each build is a new unsigned binary the Keychain would ask about).
+- **The vault's device memory:** the vault page's remember and restore (`moquiDesktop.vault.memory`, `vault_memory`)
+  go on only once the person confirms in the app's own dialog (`client/vault_confirm.rs`, `rfd`; zenity on Linux,
+  without which the answer is Cancel): "Remember your vault key on this computer?" with the time, or "Open your vault
+  with the key this computer remembers?". Its words are the app's; the page sends only the action and the minutes, as
+  a server page's script can call the IPC itself ([Vaults](../security/Vaults.md#the-desktop-and-mobile-apps)).
 
 ## Device modes and client-conf
 

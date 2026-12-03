@@ -25,6 +25,10 @@
 
 # The device keys' Keystore vault (src/main/java/org/moqui/mobile/KeyVault.kt), called only through JNI.
 -keep class org.moqui.mobile.KeyVault { *; }
+# ... and the app's question before the vault's device memory keeps or opens the key (src/android.rs vault_confirm)
+-keep class org.moqui.mobile.VaultConfirm {
+    public static boolean confirm(android.content.Context, java.lang.String, int);
+}
 
 # The native code Rust calls (the page's call state) and the library's entry points (src/native.rs).
 -keep class org.moqui.mobile.CallManager { *; }

@@ -133,6 +133,16 @@ pub trait ShellHost: Send + Sync {
         false
     }
 
+    /// Ask the person, in the app's own native dialog, whether the vault's device memory may do `ask`: keep the open key
+    /// on this device for a time, or open it from there (plans/archive/Vault-Instances.md V5). Its words are the app's
+    /// own, never the page's, and it is the control: a server page's script can call `vault_memory` itself, so nothing
+    /// the page sends counts as the person's consent. Waits for the answer, on a thread that may block (never the main
+    /// thread). Whether they said yes; a host that cannot ask answers no, and device memory is refused there.
+    fn confirm_vault_memory(&self, ask: vault::MemoryAsk) -> bool {
+        let _ = ask;
+        false
+    }
+
     /// An account signed in (a new key) and is the current one: the mobile app registers its push token with it.
     fn account_signed_in(&self, account: &str) {
         let _ = account;
@@ -233,6 +243,8 @@ pub struct ClientState {
     /// Which pages (by webview label) may call the vault: those whose top-level document is a vault screen's and that
     /// loaded no other screen or frame since ([`vault::note_request`]).
     pub vault_pages: Mutex<HashMap<String, bool>>,
+    /// The app's dialog of the vault's device memory is showing ([`ShellHost::confirm_vault_memory`]): one at a time.
+    pub vault_asking: Arc<AtomicBool>,
 }
 
 impl ClientState {
@@ -254,6 +266,7 @@ impl ClientState {
             open_pending: Mutex::new(None),
             load_token: Mutex::new(None),
             vault_pages: Mutex::new(HashMap::new()),
+            vault_asking: Arc::new(AtomicBool::new(false)),
         }
     }
 

@@ -302,9 +302,10 @@ object LocationShare {
     /**
      * The confirmation's window before it shows, against tapjacking: other apps' overlays hidden (Android 12+,
      * HIDE_OVERLAY_WINDOWS) and its text kept from accessibility services that are not tools for the person (14+); a
-     * touch through another window is refused by the decor view's filter and by [guardSend].
+     * touch through another window is refused by the decor view's filter and by [guardSend]. The vault's device memory
+     * question guards its window the same way ([VaultConfirm]).
      */
-    private fun guardWindow(dialog: android.app.AlertDialog) {
+    internal fun guardWindow(dialog: android.app.AlertDialog) {
         val window = dialog.window ?: return
         if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         if (Build.VERSION.SDK_INT >= 34) window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
@@ -313,9 +314,10 @@ object LocationShare {
     /**
      * The shown dialog's Send: touches through another window refused, and enabled only [LocationRules.SEND_DELAY_MS]
      * after each time the dialog gains the window's focus, disabled again as soon as it loses it (another window over
-     * it, a notification shade), so a tap meant for what was over it never lands on Send.
+     * it, a notification shade), so a tap meant for what was over it never lands on Send. Also the vault's Remember and
+     * Open ([VaultConfirm]), the dialog's positive button too.
      */
-    private fun guardSend(dialog: android.app.AlertDialog) {
+    internal fun guardSend(dialog: android.app.AlertDialog) {
         val send = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE) ?: return
         send.isEnabled = false
         send.setOnTouchListener { _, event -> LocationRules.obscured(event.flags) }
