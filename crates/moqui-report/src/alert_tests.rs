@@ -252,9 +252,10 @@ fn a_contact_is_asked_again_at_each_send_as_the_rules_owner() {
     );
 }
 
-/// A notification group is sent at least once: a claim (`sendingHash`, `sendingSince`) is committed before the send
-/// and cleared after it, with `lastSent`. A fresh claim is another evaluator sending now, so the group is not sent
-/// beside it; a claim older than the send bound was left by one that stopped mid-send, and the group is sent again.
+/// A notification group is sent at least once: a claim (`sendingSince`, on the wall clock) is committed before the
+/// send and cleared after it, with `lastSent`. A fresh claim is another evaluator sending now, so the group is not
+/// sent beside it and its row is not written back; a claim older than the send bound was left by one that stopped
+/// mid-send, and the group is sent again. An effective time ahead of the wall clock changes neither.
 #[test]
 fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
     let facade = moqui_core::testing::open();
@@ -283,7 +284,9 @@ fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
     let events = [json!({"seriesId": "s1", "state": "Firing", "labels": {}})];
     let group = moqui_lib::json::canonical_sha256(&json!({}));
     let hash = moqui_lib::json::canonical_sha256(&json!([{"seriesId": "s1", "state": "Firing"}]));
-    let now = 1_800_000_000_000_i64;
+    // claims are on the wall clock; the evaluation's effective time is a day ahead of it
+    let wall = moqui_core::user::now_millis();
+    let now = wall + 86_400_000;
     let row = || {
         facade
             .find("moqui.report.AlertNotification")
@@ -302,32 +305,46 @@ fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
         ("groupId", Value::string(&group)),
         ("stateHash", Value::string(&hash)),
         ("firstPending", stamp(now - 600_000).unwrap()),
-        ("sendingHash", Value::string(&hash)),
-        ("sendingSince", stamp(now - 1_000).unwrap()),
+        ("sendingSince", stamp(wall - 1_000).unwrap()),
     ] {
         claimed.set(field, value);
     }
     claimed.create(&facade).unwrap();
 
-    // fresh: another evaluator is sending it
-    notify(&ctx, &definition, &body, &events, now, None).unwrap();
+    // fresh on the wall clock, though a day old by the effective time: another evaluator is sending it, and its row is
+    // left to that sender, so the rule's state write gets nothing of this group
+    let saved = notify(&ctx, &definition, &body, &events, now, None).unwrap();
     let fresh = row();
     assert_eq!(
         millis(fresh.get("lastSent")),
         0,
         "a group another evaluator is sending was sent beside it"
     );
-    assert_eq!(millis(fresh.get("sendingSince")), now - 1_000);
+    assert_eq!(millis(fresh.get("sendingSince")), wall - 1_000);
+    assert!(
+        saved.is_empty(),
+        "a skipped group's row went to the state write: {saved:?}"
+    );
+    // a new state while it is being sent: only that state's fields go to the state write, never the claim or lastSent
+    let resolved = [json!({"seriesId": "s1", "state": "Normal", "labels": {}})];
+    let saved = notify(&ctx, &definition, &body, &resolved, now, None).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert!(
+        empty(&saved[0], "sendingSince") && empty(&saved[0], "lastSent"),
+        "{saved:?}"
+    );
 
-    // old: its evaluator stopped mid-send, so it is sent again, and the send clears the claim
-    let later = now - 1_000 + SEND_CLAIM_MS;
-    notify(&ctx, &definition, &body, &events, later, None).unwrap();
+    // old on the wall clock: its evaluator stopped mid-send, so it is sent again, and the send clears the claim
+    let mut abandoned = row();
+    abandoned.set("sendingSince", stamp(wall - SEND_CLAIM_MS - 1_000).unwrap());
+    abandoned.update(&facade).unwrap();
+    notify(&ctx, &definition, &body, &events, now, None).unwrap();
     let sent = row();
     assert_eq!(
         millis(sent.get("lastSent")),
-        later,
+        now,
         "an abandoned claim was not sent again"
     );
     assert_eq!(sent.get("lastSentHash").and_then(Value::as_str), Some(hash.as_str()));
-    assert!(empty(&sent, "sendingHash") && empty(&sent, "sendingSince"), "{sent:?}");
+    assert!(empty(&sent, "sendingSince"), "{sent:?}");
 }
