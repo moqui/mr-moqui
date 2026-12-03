@@ -103,6 +103,7 @@ pub(crate) fn chat_room_of(tag: &str) -> Option<&str> {
 /// (`*`, Mark all read: each up to its newest), or one room up to `up_to`, the message it was read up to (0: not known,
 /// up to its newest), so a newer message's notification stays and nothing at or below it shows again. None for a tag
 /// that is no room's.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn chat_clear_of(tag: &str, up_to: Option<i64>) -> Option<(&str, i64)> {
     if tag.trim() == CHAT_ALL_TAG {
         return Some(("*", 0));

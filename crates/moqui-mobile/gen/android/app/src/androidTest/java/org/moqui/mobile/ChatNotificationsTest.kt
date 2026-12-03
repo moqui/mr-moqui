@@ -206,6 +206,25 @@ class ChatNotificationsTest {
     }
 
     /**
+     * A push received and opened before a sign-out, its show waiting for the main thread (busy until the sign-out is
+     * over): nothing of the account shows.
+     */
+    @Test
+    fun aPushOpenedBeforeASignOutAndShownAfterItShowsNothing() {
+        val sealed = "sealed".toByteArray()
+        val plain = payload().apply { remove("account") }.put("eventSeq", 9).toString().toByteArray()
+        val opener: (ByteArray) -> ByteArray? = { bytes -> if (bytes.contentEquals(sealed)) plain else null }
+        val main = java.util.concurrent.CountDownLatch(1)
+        android.os.Handler(android.os.Looper.getMainLooper()).post { main.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        UnifiedPushService.handle(context, org.unifiedpush.android.connector.data.PushMessage(sealed, false), A, opener)
+        Thread.sleep(500) // opened, its show queued behind the busy main thread
+        ChatNotifications.forgetAccount(context, A)
+        main.countDown()
+        Thread.sleep(1_500)
+        assertNull("opened before the sign-out: not shown", shownNow(TAG_A))
+    }
+
+    /**
      * A push received before a sign-out and opened after it (the opener held until the sign-out is over): stamped when
      * it was received, before it was opened, it shows nothing of the account.
      */
@@ -305,16 +324,46 @@ class ChatNotificationsTest {
         // a newer message of the room came while the reply was being queued: its notification is not posted over
         ChatNotifications.show(context, payload().put("eventSeq", 6).put("snippet", "Newer"))
         waitFor { shownNow(TAG_A)?.notification?.extras?.getCharSequence("android.text")?.toString() == "Newer" }
+        val postedBefore = ChatNotifications.postedAtOf(TAG_A)
+        Thread.sleep(50)
         context.sendBroadcast(intent)
         val failedTag = ChatRules.otherTag(A, "reply-failed-100")
         waitFor { shownNow(failedTag) != null }
+        // the room's notification posted again (Android spins the reply until then), with its newer message
+        waitFor { (ChatNotifications.postedAtOf(TAG_A) ?: 0L) > (postedBefore ?: 0L) }
+        assertTrue("the room's notification posted again", (ChatNotifications.postedAtOf(TAG_A) ?: 0L) > (postedBefore ?: 0L))
         val failed = shownNow(failedTag)!!.notification
         assertEquals("Kept", failed.extras.getCharSequence("android.text").toString())
         assertTrue(failed.extras.getCharSequence("android.title").toString().contains("not sent"))
         assertEquals("the room keeps its newer message", "Newer", shownNow(TAG_A)?.notification?.extras?.getCharSequence("android.text")?.toString())
-        // and a sign-out takes the failure's notice too
+        // a read of the room takes the failure's notice; and a sign-out would too
+        ChatNotifications.clear(context, A, "100", 4)
+        assertNull("the room read: the notice goes", gone(failedTag))
         ChatNotifications.forgetAccount(context, A)
         assertNull(gone(failedTag))
+    }
+
+    /**
+     * A reply from the notification of 5 while 6 came: the read is up to 5, so 6's notification stays, and it is posted
+     * again (Android spins the reply until it is).
+     */
+    @Test
+    fun aReplyKeepsANewerMessageAndPostsItAgain() {
+        val text = { shownNow(TAG_A)?.notification?.extras?.getCharSequence("android.text")?.toString() }
+        ChatNotifications.show(context, payload())
+        shown(TAG_A)
+        ChatNotifications.show(context, payload().put("eventSeq", 6).put("snippet", "Six"))
+        waitFor { text() == "Six" }
+        val postedBefore = ChatNotifications.postedAtOf(TAG_A)
+        Thread.sleep(50)
+        val intent = actionIntent(ChatActionReceiver.REPLY)
+        RemoteInput.addResultsToIntent(arrayOf(RemoteInput.Builder(ChatActionReceiver.REPLY_TEXT).build()), intent,
+            Bundle().apply { putCharSequence(ChatActionReceiver.REPLY_TEXT, "Yes") })
+        context.sendBroadcast(intent)
+        waitFor { synchronized(replies) { replies.isNotEmpty() } }
+        waitFor { (ChatNotifications.postedAtOf(TAG_A) ?: 0L) > (postedBefore ?: 0L) }
+        assertTrue("posted again", (ChatNotifications.postedAtOf(TAG_A) ?: 0L) > (postedBefore ?: 0L))
+        assertEquals("with the newer message", "Six", text())
     }
 
     /** Mark read on 5 while 6 came: the read is up to 5, so 6's notification stays; a read not queued clears nothing. */
@@ -335,7 +384,9 @@ class ChatNotificationsTest {
         }
         context.sendBroadcast(Intent(context, ChatActionReceiver::class.java).setAction(ChatActionReceiver.READ)
             .setData(ChatActionReceiver.actionUri(A, "100", 6L)))
-        Thread.sleep(1_000)
+        val notice = ChatRules.otherTag(A, "read-failed-100")
+        waitFor { shownNow(notice) != null }
+        assertNotNull("a read not queued says so", shownNow(notice))
         assertEquals("a read not queued: the notification stays", "Six", text())
     }
 

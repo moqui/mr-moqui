@@ -114,16 +114,10 @@ object ChatRules {
             if (seq <= (floors[tag] ?: 0L)) return false
             val now = clock()
             // what the notification shows, read once: kept as the room's newest
-            val known = rooms[tag] ?: shown()?.let { Taken(it.first, it.second).also { seen -> rooms[tag] = seen } }
+            val known = rooms[tag] ?: shown()?.let { Taken(it.first, it.second).also { seen -> remember(tag, seen) } }
             val shows = known == null || seq >= known.seq || (now - known.at >= ORDER_WINDOW_MS && !showing())
             if (shows) {
-                rooms.remove(tag)
-                rooms[tag] = Taken(seq, now)
-                while (rooms.size > keep) {
-                    val gone = rooms.keys.first()
-                    rooms.remove(gone)
-                    floors.remove(gone)
-                }
+                remember(tag, Taken(seq, now))
             }
             return shows
         }
@@ -138,11 +132,22 @@ object ChatRules {
         @Synchronized
         fun read(tag: String, upTo: Long?, shows: () -> Long? = { null }): Boolean {
             val shown = shows()?.takeIf { it > 0 }
-            if (rooms[tag] == null && shown != null) rooms[tag] = Taken(shown, clock())
+            if (rooms[tag] == null && shown != null) remember(tag, Taken(shown, clock()))
             val newest = rooms[tag]?.seq
             val floor = maxOf(floors[tag] ?: 0L, upTo ?: newest ?: 0L)
             if (floor > 0) floors[tag] = floor
             return shown == null || shown <= floor
+        }
+
+        /** The room's newest kept (the latest last), the oldest rooms let go past `keep`, with how far they were read. */
+        private fun remember(tag: String, taken: Taken) {
+            rooms.remove(tag)
+            rooms[tag] = taken
+            while (rooms.size > keep) {
+                val gone = rooms.keys.first()
+                rooms.remove(gone)
+                floors.remove(gone)
+            }
         }
 
         /** How far the room was read (0: not known): a message at or below it shows nothing. */

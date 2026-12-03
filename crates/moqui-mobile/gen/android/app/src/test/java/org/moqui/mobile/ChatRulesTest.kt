@@ -242,6 +242,11 @@ class ChatRulesTest {
         order.take("r3", 30, none, showing)
         assertEquals("the oldest room went, how far it was read too", 0L, order.readUpTo("r1"))
         assertTrue("and its newest", order.take("r1", 12, none, showing))
+        // a fresh process's read keeps what shows as the room's newest, and lets the oldest go as a push does
+        val fresh = Clock().order(keep = 1)
+        fresh.take("old", 30, none, showing)
+        fresh.read("new", 5) { 7L }
+        assertTrue("the oldest room let go", fresh.take("old", 12, none, showing))
     }
 
     @Test

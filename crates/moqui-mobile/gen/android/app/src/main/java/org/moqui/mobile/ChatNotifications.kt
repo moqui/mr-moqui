@@ -53,6 +53,9 @@ object ChatNotifications {
     /** The message each room notification shows (its tag's), so a face that came later redraws only the newest. */
     private val shownSeq = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** The push each room notification shows (its tag's), to post it again quietly ([repost]). */
+    private val shownPayload = java.util.concurrent.ConcurrentHashMap<String, Pair<String, JSONObject>>()
+
     /**
      * Each room's newest message and how far it was read, the accounts' sign-outs, the posts' pace and the summaries'
      * counts ([ChatRules.RoomOrder]).
@@ -432,6 +435,7 @@ object ChatNotifications {
             pushShortcut(context, shortcutId, roomName ?: sender, link, shortcutIcon)
             notify(context, tag, ROOM_ID, builder)
             shownSeq[tag] = eventSeq
+            shownPayload[tag] = Pair(account, payload)
             postedAt[tag] = System.currentTimeMillis()
         }
         // the face comes later: the notification is shown again with it, silently, if it still shows this message
@@ -497,17 +501,23 @@ object ChatNotifications {
      * ([ChatRules.RoomOrder.read]). The summary goes only when no other room of the account shows, by Android's list and
      * the rooms posted here (the list lags a post), read in the lock with the cancels.
      */
-    fun clear(context: Context, account: String, room: String, upTo: Long? = null) {
-        val plain = ChatRules.plainId(room) ?: return
+    fun clear(context: Context, account: String, room: String, upTo: Long? = null): Boolean {
+        val plain = ChatRules.plainId(room) ?: return true
         val tag = ChatRules.tag(account, plain)
         synchronized(pending) {
+            // a failed reply's or read's notice of the room goes with any read of it
+            for (notice in listOf(failedTag(account, plain, "reply"), failedTag(account, plain, "read"))) {
+                manager(context).cancel(notice, ROOM_ID)
+                otherTags.remove(notice)
+            }
             // what the notification shows: the message posted here, else its extras (a process that posted none)
             val goes = order.read(tag, upTo) { shownSeq[tag] ?: shownOf(context, tag)?.first }
             val floor = order.readUpTo(tag)
             pending[tag]?.let { waiting -> if (waiting.payload.optLong("eventSeq", 0L) in 1..floor) pending.remove(tag) }
-            if (!goes) return
+            if (!goes) return false
             manager(context).cancel(tag, ROOM_ID)
             shownSeq.remove(tag)
+            shownPayload.remove(tag)
             postedAt.remove(tag)
             val prefix = ChatRules.tag(account, "")
             val others = shownRooms(context, account, tag) + pending.keys.filter { it.startsWith(prefix) && it != tag }
@@ -516,7 +526,30 @@ object ChatNotifications {
                 order.summaryGone(account)
             }
         }
+        return true
     }
+
+    /** The tag of a room's notice that a reply (`what` reply) or a read (read) from a notification failed. */
+    private fun failedTag(account: String, room: String, what: String) = ChatRules.otherTag(account, "$what-failed-$room")
+
+    /**
+     * The room's notification posted again as it was, quietly, after a reply from it in the shade: Android shows the
+     * reply's spinner until the app posts or cancels that notification. With nothing posted here to post again (a
+     * process started for the reply), it goes.
+     */
+    fun repost(context: Context, account: String, room: String) {
+        val plain = ChatRules.plainId(room) ?: return
+        val tag = ChatRules.tag(account, plain)
+        val shown = shownPayload[tag]
+        if (shown == null) {
+            synchronized(pending) { manager(context).cancel(tag, ROOM_ID) }
+            return
+        }
+        postRoom(Pending(context.applicationContext, shown.first, shown.second, true, order.now()))
+    }
+
+    /** When the room's notification was last posted here (for the tests), or null. */
+    internal fun postedAtOf(tag: String): Long? = postedAt[tag]
 
     /**
      * Every room of `account` read (the page's Mark all read), each up to its newest here: their notifications and the
@@ -528,12 +561,13 @@ object ChatNotifications {
             val tags = roomTags(context, account).toSet() + shownSeq.keys.filter { it.startsWith(prefix) } + pending.keys.filter { it.startsWith(prefix) }
             pending.keys.removeAll { it.startsWith(prefix) }
             for (tag in tags) {
-                order.read(tag, null) { shownSeq[tag] }
+                order.read(tag, null) { shownSeq[tag] ?: shownOf(context, tag)?.first }
                 manager(context).cancel(tag, ROOM_ID)
             }
             manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
             order.summaryGone(account)
             shownSeq.keys.removeAll { it.startsWith(prefix) }
+            shownPayload.keys.removeAll { it.startsWith(prefix) }
             postedAt.keys.removeAll { it.startsWith(prefix) }
         }
     }
@@ -553,6 +587,7 @@ object ChatNotifications {
             for (tag in tags) manager(context).cancel(tag, ROOM_ID)
             manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
             shownSeq.keys.removeAll { it.startsWith(prefix) }
+            shownPayload.keys.removeAll { it.startsWith(prefix) }
             postedAt.keys.removeAll { it.startsWith(prefix) }
             for (tag in shownTags(context, others).toSet() + otherTags.filter { it.startsWith(others) }) manager(context).cancel(tag, ROOM_ID)
             otherTags.removeAll { it.startsWith(others) }
@@ -631,14 +666,36 @@ object ChatNotifications {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(context.getString(R.string.chat_reply_failed))
             .setContentText(text)
-            .setGroup(ChatRules.group(account))
             .setContentIntent(openApp(context, roomLink(context, account, plain, 0L)))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
         synchronized(pending) {
             // signed out since the reply was taken: the text is not shown again
             if (order.signedOutSince(account, stamp)) return
-            val tag = ChatRules.otherTag(account, "reply-failed-$plain")
+            val tag = failedTag(account, plain, "reply")
+            notify(context, tag, ROOM_ID, builder)
+            otherTags.add(tag)
+        }
+    }
+
+    /**
+     * A Mark read that could not be queued: a short notice of its own says so (the room's notification stays, to mark
+     * read again or open), and a tap opens the room; it goes with a read of the room or the account's sign-out.
+     */
+    fun readFailed(context: Context, account: String, room: String, stamp: Long) {
+        val plain = ChatRules.plainId(room) ?: return
+        if (!allowed(context)) return
+        val builder = NotificationCompat.Builder(context, ChatRules.MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.chat_read_failed))
+            .setContentIntent(openApp(context, roomLink(context, account, plain, 0L)))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(60_000)
+        synchronized(pending) {
+            if (order.signedOutSince(account, stamp)) return
+            val tag = failedTag(account, plain, "read")
             notify(context, tag, ROOM_ID, builder)
             otherTags.add(tag)
         }

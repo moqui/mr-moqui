@@ -656,7 +656,11 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
 - **Actions.** Reply (inline) and Mark read go to the account's outbox in Rust (`chat-send`, `chat-read`) and
   `FlushWorker` sends them, so they wait for the network; a reply that cannot be queued (the account is gone) shows, in a
   notification of its own beside the room's (which keeps its message),
-  "not sent" with its text and a tap to the room. An encrypted room's Reply opens the room, since the page encrypts.
+  "not sent" with its text and a tap to the room, and a Mark read that cannot be queued says so in a short notice; both
+  go with any read of the room and with a sign-out, and are in no group (a summary's cancel does not take them). After a
+  reply the room's notification goes when its message is read, else (a newer message came, or the reply failed) it is
+  posted again as it was, quietly: Android spins the reply until the app posts or cancels it. An encrypted room's Reply
+  opens the room, since the page encrypts.
   Mute 1 hour mutes the room on this phone. The account, room and message are the action intent's data, which the
   Reply's mutable intent cannot have filled in. A tap opens the room at the message
   (`org.moqui.mobile:/room?account=...&chatRoomId=...&eventSeq=...&sig=...`): the activity is exported, so the link is
