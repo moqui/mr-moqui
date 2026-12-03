@@ -16,8 +16,8 @@
 //! session's browser worker (its owner, `ownerInstanceId`) can reach its browser. A request, a host's resume, a run's
 //! end or an approval may come to any node of a cluster; there the work is asked of the owner over the cluster's
 //! `presenter` topic once the caller's transaction commits: the queue's next request (`next`), a paused run's resume
-//! (`resume`), and the browser closed after the session ended (`end`). So every run of a session starts and goes on at
-//! the owner, and its browser acts are local there.
+//! (`resume`), the browser closed after the session ended (`end`), and the content tab's new size (`size`). So every
+//! run of a session starts and goes on at the owner, and its browser acts are local there.
 
 use std::sync::Arc;
 
@@ -138,6 +138,7 @@ fn act(factory: &Arc<ExecutionContextFactory>, body: &Json) {
         match action.as_str() {
             "next" => super::services::start_next_here(factory, facade, &session_id),
             "end" => super::services::end_on_worker(&session),
+            "size" => super::services::apply_size(facade, &session),
             "resume" => {
                 let run = field("run");
                 if let Err(err) = moqui_llm::presenter::resume(factory, &run) {

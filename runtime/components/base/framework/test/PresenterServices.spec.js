@@ -292,3 +292,43 @@ feature("start#PresenterSession refuses: a call with a presenter, a call with no
         external.reasonCode == "notYet"
     }
 })
+
+feature("a host changes the size and the settings; raises the limit once, up to the profile's maximum, and a presenter paused at it goes on", {
+    when() {
+        const P = "org.moqui.agent.PresenterServices."
+        const id = "PRESENTER_SPEC_4"
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: id, callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnPaused", pauseReason: "sessionCap", size: "1440x900x1", guestsView: "N",
+            agentMayResize: "N", usedTokens: 1200, capTokens: 1000, startDate: ec.user.nowTimestamp})
+        const memberUpdate = as(MEMBER, P + "update#PresenterSession", {presenterSessionId: id, size: "390"})
+        const badSize = as(HOST, P + "update#PresenterSession", {presenterSessionId: id, size: "10x10"})
+        const updated = as(HOST, P + "update#PresenterSession", {presenterSessionId: id, size: "390", guestsView: true})
+        const kept = as(HOST, P + "update#PresenterSession", {presenterSessionId: id, agentMayResize: true})
+        const noMax = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id})
+        sys(() => { const row = ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", PROFILE).one()
+            row.set("sessionCapMaxTokens", 5000); row.update() })
+        const over = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id, capTokens: 9000})
+        const memberRaise = as(MEMBER, P + "raise#PresenterCap", {presenterSessionId: id})
+        const raised = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id})
+        const again = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id, capTokens: 4000})
+        const row = sys(() => ec.entity.find("moqui.agent.AgentPresenterSession").condition("presenterSessionId", id).one())
+        sys(() => { row.set("statusId", "AgpnEnded"); row.update() })
+        return {memberUpdate, badSize, updated, kept, noMax, over, memberRaise, raised, again, row}
+    },
+    then(r) {
+        r.memberUpdate.reasonCode == "notFound"
+        r.badSize.reasonCode == "badRequest"
+        r.updated.size == "844x390x1"
+        r.kept.errors == ""
+        r.row.guestsView == "Y"
+        r.row.agentMayResize == "Y"
+        r.row.size == "844x390x1"
+        r.noMax.reasonCode == "noMax"
+        r.over.reasonCode == "badRequest"
+        r.memberRaise.reasonCode == "notFound"
+        r.raised.statusId == "AgpnLive"
+        r.again.reasonCode == "raised"
+        r.row.capTokens == 5000
+        r.row.capRaised == "Y"
+    }
+})

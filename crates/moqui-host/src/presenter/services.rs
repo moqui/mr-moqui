@@ -43,6 +43,8 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, end_presenter_session)?;
     moqui_core::rust_service!(map, pause_presenter_session)?;
     moqui_core::rust_service!(map, resume_presenter_session)?;
+    moqui_core::rust_service!(map, update_presenter_session)?;
+    moqui_core::rust_service!(map, raise_presenter_cap)?;
     moqui_core::rust_service!(map, request_presenter)?;
     moqui_core::rust_service!(map, get_presenter_profiles)?;
     moqui_core::rust_service!(map, get_presenter_sessions)?;
@@ -679,6 +681,166 @@ fn pause_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
 /// `resume#PresenterSession`.
 fn resume_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     set_status(parameters, facade, "AgpnPaused", "AgpnLive", "")
+}
+
+/// `update#PresenterSession`: a host changes the content tab's size (the agent's permission does not gate it), whether
+/// guests may watch, and whether the agent may change the size; each given parameter is changed, the rest kept.
+fn update_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let id = param(parameters, "presenterSessionId");
+    let Some(mut session) = one(facade, SESSION, "presenterSessionId", &id)? else {
+        return refuse("notFound", "Presenter not found");
+    };
+    if !controls(facade, &session, &me())? {
+        return refuse("notFound", "Presenter not found");
+    }
+    if text(&session, "statusId") == "AgpnEnded" {
+        return refuse("ended", "The presenter has ended");
+    }
+    let size_text = param(parameters, "size");
+    let size = if size_text.is_empty() {
+        None
+    } else {
+        match BrowserSize::parse(&size_text) {
+            Some(size) => Some(size),
+            None => return refuse("badRequest", &format!("{size_text} is not a size")),
+        }
+    };
+    if let Some(size) = size {
+        session.set(
+            "size",
+            Value::string(format!("{}x{}x{}", size.width, size.height, size.scale)),
+        );
+    }
+    for field in ["guestsView", "agentMayResize"] {
+        if !param(parameters, field).is_empty() {
+            session.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
+        }
+    }
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        session.update(facade)?;
+    }
+    if size.is_some() {
+        apply_size(facade, &session);
+    }
+    // the notice carries guestsView, which the media node's guest gate follows
+    super::call::notify(facade, &session);
+    Ok(BTreeMap::from([
+        ("statusId".to_string(), Value::string(text(&session, "statusId"))),
+        ("size".to_string(), Value::string(text(&session, "size"))),
+    ]))
+}
+
+/// The content tab takes the session's stored size, at the node of its browser (failure tolerant: logged).
+pub(crate) fn apply_size(facade: &EntityFacade, session: &EntityValue) {
+    let Some(presenter) = presenter() else {
+        return;
+    };
+    let Some(factory) = presenter.factory() else {
+        return;
+    };
+    if !super::route::is_owner(&factory, session) {
+        super::route::ask_owner(facade, session, "size", None);
+        return;
+    }
+    let Some(size) = BrowserSize::parse(&text(session, "size")) else {
+        return;
+    };
+    let message = json!({ "type": "command", "session": text(session, "presenterSessionId"),
+        "command": moqui_llm::browser::BrowserCommand::Size { size }.to_json() });
+    let worker = text(session, "workerId");
+    let session_id = text(session, "presenterSessionId");
+    // after the caller's commit is not needed: the worker keeps no row; off this thread, as a command may take a while
+    std::thread::spawn(move || {
+        if let Err(err) = presenter.request(&worker, message, super::COMMAND_WAIT) {
+            tracing::warn!("Assist presenter {session_id}: the content tab did not take its new size: {err}");
+        }
+    });
+}
+
+/// `raise#PresenterCap`: a host raises the session's cap once, each part up to the profile's maximum (the maximum when
+/// not given); a session paused at its cap goes on when the new cap is above what it used.
+fn raise_presenter_cap(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let id = param(parameters, "presenterSessionId");
+    let Some(mut session) = one(facade, SESSION, "presenterSessionId", &id)? else {
+        return refuse("notFound", "Presenter not found");
+    };
+    if !controls(facade, &session, &me())? {
+        return refuse("notFound", "Presenter not found");
+    }
+    if text(&session, "statusId") == "AgpnEnded" {
+        return refuse("ended", "The presenter has ended");
+    }
+    if text(&session, "capRaised") == "Y" {
+        return refuse("raised", "The presenter's limit was raised once already for this call");
+    }
+    let profile = one(
+        facade,
+        "moqui.agent.AgentDefinition",
+        "agentId",
+        &text(&session, "agentId"),
+    )?;
+    let max = |field: &str| profile.as_ref().map(|p| text(p, field)).unwrap_or_default();
+    let (max_tokens, max_cost) = (max("sessionCapMaxTokens"), max("sessionCapMaxCost"));
+    if max_tokens.is_empty() && max_cost.is_empty() {
+        return refuse("noMax", "This presenter profile's limit cannot be raised");
+    }
+    let (tokens, cost) = match (
+        raised_part::<i64>(&param(parameters, "capTokens"), &max_tokens, "capTokens"),
+        raised_part::<f64>(&param(parameters, "capCost"), &max_cost, "capCost"),
+    ) {
+        (Ok(tokens), Ok(cost)) => (tokens, cost),
+        (Err(why), _) | (_, Err(why)) => return refuse("badRequest", &why),
+    };
+    if let Some(tokens) = tokens {
+        session.set("capTokens", Value::I64(tokens));
+    }
+    if let Some(cost) = cost {
+        session.set("capCost", Value::string(format!("{cost:.4}")));
+    }
+    session.set("capRaised", Value::string("Y"));
+    let goes_on = text(&session, "statusId") == "AgpnPaused"
+        && text(&session, "pauseReason") == "sessionCap"
+        && !over_cap(&session);
+    if goes_on {
+        session.set("statusId", Value::string("AgpnLive"));
+        session.set("pauseReason", Value::Null);
+    }
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        session.update(facade)?;
+    }
+    if goes_on {
+        start_next(&factory()?, facade, &id);
+    }
+    super::call::notify(facade, &session);
+    Ok(BTreeMap::from([(
+        "statusId".to_string(),
+        Value::string(text(&session, "statusId")),
+    )]))
+}
+
+/// A part of a raised cap: `given`, else the profile's maximum `max`, never over it; none when the profile has no
+/// maximum for it.
+pub(crate) fn raised_part<T>(given: &str, max: &str, name: &str) -> Result<Option<T>, String>
+where
+    T: std::str::FromStr + PartialOrd + Copy,
+{
+    if max.is_empty() {
+        return Ok(None);
+    }
+    let max_value: T = max
+        .parse()
+        .map_err(|_| format!("the profile's {name} maximum is not a number"))?;
+    let value: T = if given.is_empty() {
+        max_value
+    } else {
+        given.parse().map_err(|_| format!("{name} is not a number"))?
+    };
+    if value > max_value {
+        return Err(format!("{name} is over the profile's maximum, {max}"));
+    }
+    Ok(Some(value))
 }
 
 /// `request#Presenter`: a request of a host or a director to a live session, queued; the queue's first starts now.

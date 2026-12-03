@@ -3172,12 +3172,17 @@
         exists: "This call already has a presenter",
         failed: "The presenter's browser did not start"
     };
+    // a size of the start dialog or the panel: a preset, or the custom width, height and scale (WIDTHxHEIGHTxSCALE)
+    const presenterSizeOf = (choice, custom) => choice === "custom"
+        ? `${Math.round(Number(custom.width) || 0)}x${Math.round(Number(custom.height) || 0)}x${custom.scale2 ? 2 : 1}` : choice;
     components["m-call-presenter"] = {
         name: "mCallPresenter",
         props: { view: Object },
         data() {
             return { call: state, profiles: [], agentId: null, size: "1440", guestsView: false, agentMayResize: false,
                 busy: false, refusal: "", requestText: "", askText: "", directorId: null,
+                // Custom in the size menus: its width and height in CSS pixels, and a device scale of 2
+                custom: { width: 1600, height: 1000, scale2: false }, panelSize: null,
                 // the panel's data (get#PresenterPanel), fetched on each notice: never in the notice every leg gets
                 panelData: { queue: [], acts: [] } };
         },
@@ -3201,13 +3206,24 @@
                     !x.agent && !x.browser && !this.directors.includes(x.userId)).map((x) => ({ value: x.userId, label: x.displayName }));
             },
             onStage() { return this.call.stage.kind === "browser"; },
-            sizeOptions() { return PRESENTER_SIZES.map((value) => ({ value, label: value.replace("-tall", " " + t("tall")) })); },
+            sizeOptions() {
+                return PRESENTER_SIZES.map((value) => ({ value, label: value.replace("-tall", " " + t("tall")) }))
+                    .concat([{ value: "custom", label: t("Custom") }]);
+            },
+            // the stage is free again after another presenter, or a host's Stop: a host may take it back
+            stageBack() { return this.paused && ["stageTaken", "stopped"].includes(this.p.pauseReason) && !!this.p.stageFree; },
+            // a host raises the cap once, up to the profile's maximum (§2.11)
+            canRaise() { return this.host && this.paused && this.p.pauseReason === "sessionCap" && !this.p.capRaised; },
             // the notice's revision while this person sees the panel
             panelRev() { return this.panel ? this.p.presenterSessionId + ":" + this.p.rev : null; },
             pauseText() {
                 const why = this.p && this.p.pauseReason;
+                if (this.stageBack) return t("The stage is free: present again?");
                 return why === "sessionCap" ? t("Paused: the presenter reached its limit for this call")
-                    : why === "failures" ? t("Paused: its last requests failed") : t("Paused");
+                    : why === "failures" ? t("Paused: its last requests failed")
+                    : why === "stageTaken" ? t("Paused: someone else is presenting")
+                    : why === "stopped" ? t("Paused: a host stopped the presentation")
+                    : why === "noHost" ? t("Paused: no host is in the call") : t("Paused");
             }
         },
         watch: {
@@ -3237,7 +3253,7 @@
                 if (!this.agentId || this.busy) return;
                 this.busy = true;
                 this.refusal = "";
-                moqui.call.request("startPresenter", { callSessionId: this.call.current, agentId: this.agentId, size: this.size,
+                moqui.call.request("startPresenter", { callSessionId: this.call.current, agentId: this.agentId, size: presenterSizeOf(this.size, this.custom),
                     guestsView: this.guestsView, agentMayResize: this.agentMayResize }, "POST", true).then((json) => {
                     this.busy = false;
                     if (json.reasonCode) this.refusal = t(PRESENTER_REFUSALS[json.reasonCode] || "The presenter could not start");
@@ -3251,6 +3267,13 @@
                 });
             },
             stopPresentation() { moqui.call.stageCommand("stop", { previousLegId: this.call.stage.callLegId }); },
+            // the panel's size menu: a preset at once, Custom once its width and height are given
+            changeSize(choice) {
+                this.panelSize = choice;
+                if (choice !== "custom") this.act("updatePresenter", { size: choice });
+            },
+            applyCustomSize() { this.act("updatePresenter", { size: presenterSizeOf("custom", this.custom) }); },
+            setToggle(name, value) { this.act("updatePresenter", { [name]: value }); },
             end() {
                 const text = t("End the Assist presenter? Its browser closes and its requests are dropped.");
                 const ok = moqui.confirmAction ? moqui.confirmAction(text) : Promise.resolve(root.confirm(text));
@@ -3281,6 +3304,8 @@
             '<q-select dense outlined emit-value map-options v-model="agentId" :options="profiles" :label="t(\'Presenter profile\')">' +
             '<template v-slot:no-option><q-item><q-item-section class="text-grey">{{t(\'No presenter profile you may use\')}}</q-item-section></q-item></template></q-select>' +
             '<q-select dense outlined emit-value map-options v-model="size" :options="sizeOptions" :label="t(\'Size\')"></q-select>' +
+            '<div v-if="size === \'custom\'" class="row q-gutter-sm items-center"><q-input dense outlined type="number" class="col" v-model.number="custom.width" :label="t(\'Width\')"></q-input>' +
+            '<q-input dense outlined type="number" class="col" v-model.number="custom.height" :label="t(\'Height\')"></q-input><q-toggle v-model="custom.scale2" :label="t(\'Scale 2\')"></q-toggle></div>' +
             '<q-toggle v-model="guestsView" :label="t(\'Guests may watch\')"></q-toggle>' +
             '<q-toggle v-model="agentMayResize" :label="t(\'Let the presenter change its size\')"></q-toggle>' +
             '<q-toggle :model-value="false" disable :label="t(\'External sites (not available yet)\')"></q-toggle>' +
@@ -3296,9 +3321,18 @@
             '<span class="text-caption m-muted">· {{p.size}} · {{p.externalWeb ? t(\'external sites on\') : t(\'internal only\')}}{{p.guestsView ? \' · \' + t(\'guests may watch\') : \'\'}}</span>' +
             '<q-chip v-if="paused" dense square color="warning" text-color="black">{{pauseText}}</q-chip><q-space></q-space>' +
             '<q-btn v-if="!paused" flat dense no-caps icon="sym_o_pause" :label="t(\'Pause\')" @click="act(\'pausePresenter\')"></q-btn>' +
-            '<q-btn v-if="paused && host" flat dense no-caps icon="sym_o_play_arrow" :label="t(\'Resume\')" @click="act(\'resumePresenter\')"></q-btn>' +
+            '<q-btn v-if="paused && host" flat dense no-caps icon="sym_o_play_arrow" :color="stageBack ? \'primary\' : undefined" :label="stageBack ? t(\'Present again\') : t(\'Resume\')" @click="act(\'resumePresenter\')"></q-btn>' +
+            '<q-btn v-if="canRaise" flat dense no-caps icon="sym_o_trending_up" :label="t(\'Raise the limit\')" @click="act(\'raisePresenterCap\')"></q-btn>' +
             '<q-btn v-if="host && onStage" flat dense no-caps icon="sym_o_cancel_presentation" :label="t(\'Stop presentation\')" @click="stopPresentation"></q-btn>' +
             '<q-btn v-if="host" flat dense no-caps color="negative" icon="sym_o_stop_circle" :label="t(\'End\')" @click="end"></q-btn></div>' +
+            // a host's settings (§2.5, §2.10): the size, guests watching, and the presenter changing its own size
+            '<div v-if="host" class="row items-center q-gutter-xs q-mt-xs m-call-presenter-settings">' +
+            '<q-select dense outlined emit-value map-options :model-value="panelSize || p.size" :options="sizeOptions" :label="t(\'Size\')" style="min-width:9rem" @update:model-value="changeSize"></q-select>' +
+            '<template v-if="panelSize === \'custom\'"><q-input dense outlined type="number" style="width:6rem" v-model.number="custom.width" :label="t(\'Width\')"></q-input>' +
+            '<q-input dense outlined type="number" style="width:6rem" v-model.number="custom.height" :label="t(\'Height\')"></q-input>' +
+            '<q-toggle v-model="custom.scale2" :label="t(\'Scale 2\')"></q-toggle><q-btn flat dense no-caps :label="t(\'Apply\')" @click="applyCustomSize"></q-btn></template>' +
+            '<q-toggle :model-value="!!p.guestsView" :label="t(\'Guests may watch\')" @update:model-value="(v) => setToggle(\'guestsView\', v)"></q-toggle>' +
+            '<q-toggle :model-value="!!p.agentMayResize" :label="t(\'Let the presenter change its size\')" @update:model-value="(v) => setToggle(\'agentMayResize\', v)"></q-toggle></div>' +
             '<form class="row q-gutter-xs q-mt-xs" @submit.prevent="sendRequest"><q-input dense outlined class="col" v-model="requestText" :label="t(\'Ask Assist to…\')"></q-input>' +
             '<q-btn unelevated no-caps color="primary" type="submit" :disable="!requestText.trim()" :label="t(\'Send\')"></q-btn></form>' +
             '<q-list v-if="queue.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Requests\')}}</q-item-label>' +

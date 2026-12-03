@@ -1691,6 +1691,11 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
   }, true, null, null)
   conn.create()
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
+  // the presenter's call tab connected again: it presents again once this commits (plans/Assist-Presenter.md §2.4)
+  if (replaced && isBrowserLeg(leg)) {
+    ec.service.special().name('org.moqui.agent.PresenterServices.rebound#Presenter')
+      .parameters({ callLegId: leg.callLegId }).registerOnCommit()
+  }
   // W8: a new connection of a leg (a reconnect, a reload) is a new key generation: everyone hears the roster and rotates
   if (isE2ee(session)) {
     bump(session)

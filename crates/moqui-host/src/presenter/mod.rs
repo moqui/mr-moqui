@@ -38,7 +38,7 @@ pub(crate) const WORKER: &str = "moqui.agent.BrowserWorker";
 /// How long a worker may take to start a session (Chromium's start, the sign-in, the first page).
 const START_WAIT: Duration = Duration::from_secs(60);
 /// How long a worker may take to answer a command.
-const COMMAND_WAIT: Duration = Duration::from_secs(60);
+pub(crate) const COMMAND_WAIT: Duration = Duration::from_secs(60);
 
 /// `calls/presenter@name`, trimmed.
 pub(crate) fn setting(name: &str) -> String {

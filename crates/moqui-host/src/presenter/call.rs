@@ -39,6 +39,8 @@ moqui_core::extension::submit! {
 fn register_services(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, stage_lost)?;
     moqui_core::rust_service!(map, leg_left)?;
+    moqui_core::rust_service!(map, rebound)?;
+    moqui_core::rust_service!(map, stage_freed)?;
     Ok(())
 }
 
@@ -312,6 +314,7 @@ pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
         "guestsView": text(session, "guestsView") == "Y",
         "tabAudio": text(session, "tabAudio") == "Y",
         "agentMayResize": text(session, "agentMayResize") == "Y",
+        "capRaised": text(session, "capRaised") == "Y",
         "size": text(session, "size"),
         "pauseReason": text(session, "pauseReason"),
         "callLegId": text(session, "callLegId"),
@@ -319,7 +322,20 @@ pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
         "directors": super::direct::directors(facade, &session_id),
         // a change the panel fetches again for (each notice is one: a request, an ask, a director, a page, a pause)
         "rev": moqui_core::user::now_millis(),
+        // nobody presents: a presenter paused because its stage was taken may take it back (Present again)
+        "stageFree": stage_free(facade, &text(session, "callSessionId")),
     })
+}
+
+/// Whether nobody presents in the call (its stage has no leg).
+fn stage_free(facade: &EntityFacade, call_id: &str) -> bool {
+    let Ok(Some(call)) = one(facade, "moqui.call.CallSession", "callSessionId", call_id) else {
+        return false;
+    };
+    serde_json::from_str::<Json>(&text(&call, "stageState"))
+        .ok()
+        .and_then(|stage| stage.get("callLegId").and_then(Json::as_str).map(str::to_string))
+        .is_none_or(|leg| leg.is_empty())
 }
 
 /// `stageLost#Presenter` (internal, from CallStage after the commit): the presenter's stage was stopped or taken; the
@@ -348,6 +364,49 @@ pub(crate) fn stage_lost(parameters: &BTreeMap<String, Value>, facade: &EntityFa
     session.update(facade)?;
     super::services::cancel_running(facade, &text(&session, "presenterSessionId"))?;
     notify(facade, &session);
+    Ok(BTreeMap::new())
+}
+
+/// `rebound#Presenter` (internal, from Calls.js after the commit): the call tab connected again, which ended its stage;
+/// a live presenter takes it again, or pauses when another presenter took it meanwhile.
+pub(crate) fn rebound(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> super::services::Out {
+    let leg = parameters
+        .get("callLegId")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let Some(mut session) = one(facade, SESSION, "callLegId", &leg)? else {
+        return Ok(BTreeMap::new());
+    };
+    if text(&session, "statusId") != "AgpnLive" || present(&leg) {
+        return Ok(BTreeMap::new());
+    }
+    session.set("statusId", Value::string("AgpnPaused"));
+    session.set("pauseReason", Value::string("stageTaken"));
+    session.update(facade)?;
+    super::services::cancel_running(facade, &text(&session, "presenterSessionId"))?;
+    notify(facade, &session);
+    Ok(BTreeMap::new())
+}
+
+/// `stageFreed#Presenter` (internal, from CallStage after the commit): another presenter's stage ended; a presenter
+/// paused because it was taken tells its hosts (the notice's `stageFree`), who may take it back with Present again.
+pub(crate) fn stage_freed(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> super::services::Out {
+    let call = parameters
+        .get("callSessionId")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let sessions = facade
+        .find(SESSION)?
+        .eq("callSessionId", Value::string(&call))
+        .eq("statusId", Value::string("AgpnPaused"))
+        .eq("pauseReason", Value::string("stageTaken"))
+        .use_cache(false)
+        .list()?;
+    for session in sessions.values() {
+        notify(facade, session);
+    }
     Ok(BTreeMap::new())
 }
 

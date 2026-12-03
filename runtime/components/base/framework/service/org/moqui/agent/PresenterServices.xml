@@ -66,6 +66,32 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
     </service>
 
+    <service verb="update" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::update_presenter_session">
+        <description>A host of the call, or an AgentAdmin, changes the content tab's size (whether or not the presenter
+            may change it itself), whether guests may watch, and whether the presenter may change its size; a parameter
+            not given is kept. Refused: notFound, ended, badRequest (a size that is not one).</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="size"><description>A preset or WIDTHxHEIGHT[x2], as at the start</description></parameter>
+            <parameter name="guestsView" type="Boolean"/>
+            <parameter name="agentMayResize" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="size"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="raise" noun="PresenterCap" type="rust" location="moqui_host::presenter::services::raise_presenter_cap">
+        <description>A host of the call, or an AgentAdmin, raises the session's cap of tokens and cost once, each up to
+            the profile's sessionCapMaxTokens and sessionCapMaxCost (the maximum when not given); a presenter paused at its
+            cap goes on when the new cap is above what it used. Refused: notFound, ended, raised (once already), noMax
+            (the profile has no maximum), badRequest (over the maximum).</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="capTokens" type="Long"/>
+            <parameter name="capCost" type="BigDecimal"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
     <service verb="request" noun="Presenter" type="rust" location="moqui_host::presenter::services::request_presenter">
         <description>A request of a host or a director, queued; one runs at a time, each as its requester in their own
             conversation with the profile (D25). A director's mention of the presenter in the call's room is one too.</description>
@@ -161,6 +187,21 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reason"/>
             <parameter name="byLegId"/>
         </in-parameters>
+    </service>
+
+    <service verb="rebound" noun="Presenter" type="rust" location="moqui_host::presenter::call::rebound"
+            authenticate="false" allow-remote="false">
+        <description>From Calls.js after the commit: the presenter's call tab connected again (its socket was lost and came
+            back), which ended its stage; a live presenter takes the stage again, or pauses (stageTaken) when another
+            presenter took it meanwhile (plans/Assist-Presenter.md §2.4).</description>
+        <in-parameters><parameter name="callLegId" required="true"/></in-parameters>
+    </service>
+
+    <service verb="stageFreed" noun="Presenter" type="rust" location="moqui_host::presenter::call::stage_freed"
+            authenticate="false" allow-remote="false">
+        <description>From CallStage after the commit: another presenter's stage ended; a presenter of the call paused
+            because it was taken tells its hosts the stage is free, and a host's Present again takes it back.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
     </service>
 
     <service verb="legLeft" noun="Presenter" type="rust" location="moqui_host::presenter::call::leg_left"

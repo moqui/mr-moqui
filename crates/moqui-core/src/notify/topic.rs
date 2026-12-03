@@ -79,9 +79,9 @@ pub const EDGE_STATE: &str = "edge-state";
 pub const VAULT_LEASE: &str = "vault-lease";
 
 /// A presenter session's work for the node that holds its browser worker's link (plans/Assist-Presenter.md §2.2, the
-/// node named by `AgentPresenterSession.ownerInstanceId`), `{"member", "action": "next"|"resume"|"end", "session",
-/// "run"}`: the queue's next request, a paused run resumed after an approval decided on another member, or the browser
-/// closed after the session ended there (moqui-host `presenter::route`).
+/// node named by `AgentPresenterSession.ownerInstanceId`), `{"member", "action": "next"|"resume"|"end"|"size",
+/// "session", "run"}`: the queue's next request, a paused run resumed after an approval decided on another member, the
+/// browser closed after the session ended there, or the content tab's new size (moqui-host `presenter::route`).
 pub const PRESENTER: &str = "presenter";
 
 /// A listener change made on one member for every member (`set#Listener`'s `allMembers`, plans/archive/Runtime-Config.md §3.6,
