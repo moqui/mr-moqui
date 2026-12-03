@@ -1,6 +1,6 @@
 # Comms Messaging 2
 
-Status 2026-12-02: being built in phases MG1 to MG12 (§1 status below; §2 to §5 designed, then built, in that order of batches). The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
+Status 2026-12-03: built (MG1 to MG12, Dec 2 to 3), each batch reviewed and its findings fixed; §1's follow-ups but row 6 (moved to Future-Plans), §2 to §5 designed here and built. Not yet tried on a phone, a Mac or with live providers: the Android code is checked statically only (no NDK or JDK 17 on the build machine), and every phone, Mac and provider check is in [Testing-Needed](Testing-Needed.md#comms-on-a-phone). §1's Status lists what each phase built. The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
 archived with its phases 0 to 22 built (2026-11-16 to 18): the phone layout, notifications, E2EE labels and E2EE by
 default, calls, reactions and details, the user's own number, business RCS and its rich features, block and spam,
 GroupMe, scheduled send, disappearing messages, invite links, text members of a room, events, stickers and location,
