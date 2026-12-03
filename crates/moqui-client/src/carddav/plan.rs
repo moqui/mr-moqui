@@ -25,8 +25,9 @@
 //!    card new or with another etag is fetched (multiget, at most [`MULTIGET`] hrefs a request), and a raw contact
 //!    whose href the server no longer lists is deleted on the phone.
 //!
-//! The phone applies a plan in this order: `clean` (each only where `VERSION` is still the one read, so an edit made
-//! during the sync goes next time), the groups, `deletes`, then `cards`, photos last.
+//! The phone applies a plan in this order: `clean` (its href, etag and book always, so an upload is never made again
+//! as a new card nor sent with an old etag; `DIRTY` 0 only where `VERSION` is still the one read, so an edit made
+//! during the sync goes next time, with the new etag), the groups, `deletes`, then `cards`, photos last.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -182,7 +183,8 @@ pub struct LocalContact {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Plan {
-    /// Uploaded cards to mark clean: `DIRTY` 0 with these columns, only where `VERSION` is still `version`.
+    /// Uploaded cards: these columns written always (the card's href and new etag, so an edit made during the sync is
+    /// sent next time over this card), and `DIRTY` 0 only where `VERSION` is still `version`.
     pub clean: Vec<Clean>,
     pub groups_add: Vec<GroupAdd>,
     /// A group whose title, ctag or read-only flag changed; a changed `readOnly` goes to its raw contacts'
@@ -346,6 +348,12 @@ pub fn parent_of(href: &str) -> String {
         Some(at) => href[..=at].to_string(),
         None => String::new(),
     }
+}
+
+/// The UID a card made on the phone was given: its name (`<book><uid>.vcf`).
+pub fn uid_of(href: &str) -> String {
+    let name = href.rsplit('/').next().unwrap_or_default();
+    name.strip_suffix(".vcf").unwrap_or(name).to_string()
 }
 
 /// A random UUID (version 4), the name and UID of a card made on the phone.
@@ -592,7 +600,13 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
             }
             continue;
         }
-        let (text, sent_bytes) = match card_text(contact, None) {
+        // a card made on the phone has no UID row (the plan's clean writes columns only): its UID is its name
+        let has_uid = contact
+            .rows
+            .iter()
+            .any(|row| rows::column(row, "mimetype") == rows::CARD_MIMETYPE && !rows::column(row, "data1").is_empty());
+        let named_uid = (!has_uid).then(|| uid_of(&href)).filter(|uid| !uid.is_empty());
+        let (text, sent_bytes) = match card_text(contact, named_uid.as_deref()) {
             Ok(written) => written,
             Err(err) => {
                 fail(&mut out, format!("raw contact {}: {err}", contact.id));

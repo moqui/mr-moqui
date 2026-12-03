@@ -44,8 +44,8 @@ import java.util.concurrent.TimeUnit
  * `DELETED`, and the data rows and photo of the dirty ones only) go to Rust as JSON (`Native.contactsSync`), which makes
  * the CardDAV requests and answers a plan. The plan is applied in this order, in `applyBatch` batches of at most
  * [ContactsRules.BATCH_MAX] operations as the sync adapter (`CALLER_IS_SYNCADAPTER`, so its writes leave `DIRTY` alone):
- * the uploaded cards marked clean, each only where `VERSION` is still the one read (an edit made during the sync goes
- * next time); the groups; the raw contacts to delete; the cards; photos last, through `RawContacts.DisplayPhoto`. A
+ * the uploaded cards' href, etag and book, and `DIRTY` 0 only where `VERSION` is still the one read (an edit made during
+ * the sync goes next time, over the same card with its new etag); the groups; the raw contacts to delete; the cards; photos last, through `RawContacts.DisplayPhoto`. A
  * read-only book's group is `GROUP_IS_READ_ONLY` and its raw contacts `RAW_CONTACT_IS_READ_ONLY`, so Android's editor
  * offers no edit; the server wins a conflict.
  *
@@ -63,8 +63,8 @@ object ContactsSync {
     const val USER_ACCOUNT_ID = "accountId"
     private const val PREFS = "moqui-contacts-sync"
     /** How long a photo's thumbnail is waited for (Android makes it in the background), in steps of [PHOTO_STEP_MS]. */
-    private const val PHOTO_STEPS = 25
-    private const val PHOTO_STEP_MS = 200L
+    private const val PHOTO_STEPS = 15
+    private const val PHOTO_STEP_MS = 100L
     private val AUTHORITY = ContactsContract.AUTHORITY
 
     @Volatile private var answer: CountDownLatch? = null
@@ -509,20 +509,27 @@ object ContactsSync {
         for (id in local.deletedGroups) {
             batch.add(ContentProviderOperation.newUpdate(byId(Groups.CONTENT_URI, id, account)).withValue(Groups.DELETED, 0).build())
         }
-        // 1. the uploaded cards, clean only where VERSION is still the one read
+        // 1. the uploaded cards: DIRTY 0 only where VERSION is still the one read (an edit made since goes next time),
+        // then their href, etag and book always, so that edit goes over this card with its new etag, never as a new card
+        // or against an old etag. In this order, so the second write cannot move VERSION before the check.
         for (clean in objects(plan.optJSONArray("clean"))) {
-            batch.add(
-                ContentProviderOperation.newUpdate(rawUri)
-                    .withSelection(
-                        "${RawContacts._ID}=? AND ${RawContacts.VERSION}=?",
-                        arrayOf(clean.optLong("id").toString(), clean.optLong("version").toString())
-                    )
-                    .withValue(RawContacts.DIRTY, 0)
-                    .withValue(RawContacts.SOURCE_ID, clean.optString("sourceId"))
-                    .withValue(RawContacts.SYNC1, clean.optString("etag"))
-                    .withValue(RawContacts.SYNC2, clean.optString("book"))
-                    .build()
-            )
+            val id = clean.optLong("id")
+            batch.add(2, {
+                listOf(
+                    ContentProviderOperation.newUpdate(rawUri)
+                        .withSelection(
+                            "${RawContacts._ID}=? AND ${RawContacts.VERSION}=?",
+                            arrayOf(id.toString(), clean.optLong("version").toString())
+                        )
+                        .withValue(RawContacts.DIRTY, 0)
+                        .build(),
+                    ContentProviderOperation.newUpdate(byId(RawContacts.CONTENT_URI, id, account))
+                        .withValue(RawContacts.SOURCE_ID, clean.optString("sourceId"))
+                        .withValue(RawContacts.SYNC1, clean.optString("etag"))
+                        .withValue(RawContacts.SYNC2, clean.optString("book"))
+                        .build(),
+                )
+            })
             result.stats.numUpdates++
         }
         // 2. the groups: one per book
@@ -651,10 +658,29 @@ object ContactsSync {
         provider.update(byId(RawContacts.CONTENT_URI, rawId, account), values, null, null)
     }
 
+    /** The raw contact's photo row: a stamp its every write changes (its id and data version), and its thumbnail. */
+    private class PhotoRow(val stamp: String, val thumbnail: ByteArray?)
+
+    private fun photoRow(provider: ContentProviderClient, rawId: Long): PhotoRow? =
+        provider.query(
+            Data.CONTENT_URI, arrayOf(Data._ID, Data.DATA_VERSION, Photo.PHOTO), "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?",
+            arrayOf(rawId.toString(), Photo.CONTENT_ITEM_TYPE), null
+        )?.use { if (it.moveToFirst()) PhotoRow("${it.getLong(0)}/${it.getLong(1)}", it.getBlob(2)) else null }
+
+    /** The raw contact's `VERSION` and `DIRTY`, or null when it is gone. */
+    private fun rawState(provider: ContentProviderClient, rawId: Long): Pair<Long, Boolean>? =
+        provider.query(
+            ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawId), arrayOf(RawContacts.VERSION, RawContacts.DIRTY),
+            null, null, null
+        )?.use { if (it.moveToFirst()) it.getLong(0) to (it.getInt(1) != 0) else null }
+
     /**
-     * The card's photo ([data], base64) written as the raw contact's display photo; once Android made its thumbnail (in
-     * the background, waited for a few seconds), its SHA-256 is kept in `SYNC4` and the card photo's id in `SYNC3`, so an
-     * upload tells an unchanged photo by it.
+     * The card's photo ([data], base64) written as the raw contact's display photo; once Android stored it (in the
+     * background: its photo row's stamp changes, waited for at most [PHOTO_STEPS] x [PHOTO_STEP_MS]), the SHA-256 of its
+     * thumbnail is kept in `SYNC4` and the card photo's id in `SYNC3`, so an upload tells an unchanged photo by it. The
+     * provider's own write of the photo may mark the raw contact dirty (it is not the sync adapter's): when it was clean
+     * before, `DIRTY` is cleared again only at the `VERSION` read after the photo landed
+     * ([ContactsRules.clearDirtyAfterPhoto]).
      */
     private fun writePhoto(account: Account, provider: ContentProviderClient, rawId: Long, data: String, photoId: String) {
         val bytes = try {
@@ -663,24 +689,33 @@ object ContactsSync {
             null
         }
         if (bytes == null || bytes.isEmpty()) return
-        val before = thumbnailOf(provider, rawId)?.let { ContactsRules.photoHash(it) }
+        val before = photoRow(provider, rawId)?.stamp
+        val wasDirty = rawState(provider, rawId)?.second ?: return
         provider.openAssetFile(displayPhotoUri(rawId, account), "rw")?.use { file ->
             file.createOutputStream().use { it.write(bytes) }
         }
-        var hash: String? = null
+        var stored: PhotoRow? = null
         for (step in 0 until PHOTO_STEPS) {
-            val now = thumbnailOf(provider, rawId)?.let { ContactsRules.photoHash(it) }
-            if (now != null && now != before) {
-                hash = now
+            val now = photoRow(provider, rawId)
+            if (now?.thumbnail != null && now.stamp != before) {
+                stored = now
                 break
             }
             Thread.sleep(PHOTO_STEP_MS)
         }
+        val hash = stored?.thumbnail?.let { ContactsRules.photoHash(it) }
         val values = ContentValues().apply {
             if (photoId.isNotEmpty()) put(RawContacts.SYNC3, photoId) else putNull(RawContacts.SYNC3)
             if (hash != null) put(RawContacts.SYNC4, hash) else putNull(RawContacts.SYNC4)
         }
         provider.update(byId(RawContacts.CONTENT_URI, rawId, account), values, null, null)
+        val (version, dirty) = rawState(provider, rawId) ?: return
+        if (ContactsRules.clearDirtyAfterPhoto(wasDirty, stored != null, dirty)) {
+            provider.update(
+                byId(RawContacts.CONTENT_URI, rawId, account), ContentValues().apply { put(RawContacts.DIRTY, 0) },
+                "${RawContacts.VERSION}=?", arrayOf(version.toString())
+            )
+        }
     }
 
     /** The account's contacts out of any group are shown too (its Settings row). */

@@ -368,6 +368,64 @@ fn a_phone_edit_add_and_delete_go_up() {
     assert_eq!(plan.groups_update[0].ctag, fake.books.borrow()[0].ctag);
 }
 
+/// The phone's apply of a plan's `clean` when the user edited each contact during the sync (`VERSION` moved on): the
+/// href, etag and book are written, `DIRTY` stays (ContactsSync.kt), and the groups take the plan's ctags.
+fn applied_with_edits(plan: &Plan, mut local: LocalState, edit: &str) -> LocalState {
+    for clean in &plan.clean {
+        let contact = local
+            .contacts
+            .iter_mut()
+            .find(|contact| contact.id == clean.id)
+            .unwrap();
+        contact.source_id = Some(clean.source_id.clone());
+        contact.etag = Some(clean.etag.clone());
+        contact.book = Some(clean.book.clone());
+        contact.version = clean.version + 1;
+        contact.rows = name_rows(edit);
+    }
+    for update in &plan.groups_update {
+        let group = local.groups.iter_mut().find(|group| group.id == update.id).unwrap();
+        group.ctag = Some(update.ctag.clone());
+    }
+    local
+}
+
+#[test]
+fn an_edit_during_the_sync_goes_up_next_time_over_the_same_card_with_its_new_etag() {
+    let fake = Fake::new();
+    fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{MINE}a.vcf"));
+    ann.dirty = true;
+    ann.rows = name_rows("Annie");
+    local.contacts.push(LocalContact {
+        id: 7,
+        version: 1,
+        dirty: true,
+        rows: name_rows("Neo"),
+        ..LocalContact::default()
+    });
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.clean.len(), 2);
+    let new_href = plan.clean.iter().find(|clean| clean.id == 7).unwrap().source_id.clone();
+    let local = applied_with_edits(&plan, local, "Edited");
+    let again = super::plan(&fake, &local).unwrap();
+    assert_eq!(again.stats.uploaded, 2, "{:#?}", again.stats);
+    assert_eq!(again.stats.conflicts, 0, "the new etag matched: no edit lost");
+    let cards = fake.cards.borrow();
+    let mine: Vec<&String> = cards.keys().filter(|href| href.starts_with(MINE)).collect();
+    assert_eq!(mine.len(), 2, "no card made twice: {mine:?}");
+    for href in [format!("{MINE}a.vcf"), new_href.clone()] {
+        assert!(cards[&href].1.contains("FN:Edited"), "{href}: {}", cards[&href].1);
+    }
+    let uid = uid_of(&new_href);
+    assert!(
+        cards[&new_href].1.contains(&format!("UID:{uid}")),
+        "the card made on the phone keeps its UID"
+    );
+    assert!(again.cards.is_empty(), "nothing fetched back: {:#?}", again.cards);
+}
+
 #[test]
 fn a_412_the_server_wins_and_a_deleted_card_comes_back() {
     let fake = Fake::new();
