@@ -21,7 +21,7 @@
 //!   asynchronously, so the user's signal never waits on a network.
 //! - `send#BridgeRead`: a user of ours read a room up to a message (`ChatServices.mark#Read`, asynchronously); each
 //!   outbound bridge of the room whose business sender may send read receipts tells the other side that their latest
-//!   message the marker passed was read ([`super::ChatBridgeAdapter::read`]: Sinch's RCS). Only for a user who chose to
+//!   message was read, only once the marker reached it ([`super::ChatBridgeAdapter::read`]: Sinch's RCS). Only for a user who chose to
 //!   ([`RCS_READ_PREFERENCE`] Y, and their read receipts not off), once for each message of theirs on this node; nothing
 //!   is kept or retried, and a bridge whose receipt fails is logged and the next goes on (plans/Comms-Messaging2.md §1).
 //! - `clean#ProviderContent` and [`sweep_contents`], once a day from the delivery worker: the contents an adapter made
@@ -179,8 +179,9 @@ fn preference(facade: &EntityFacade, user_id: &str, key: &str) -> Result<Option<
 }
 
 /// `send#BridgeRead` (chatRoomId, eventSeq: the user's read marker, userId: the reader): our read receipt of the room's
-/// latest message from the network at or before the marker, to each outbound bridge of the room, when the reader chose
-/// to send them ([`RCS_READ_PREFERENCE`] Y and [`READ_RECEIPTS_PREFERENCE`] not N). Once for each message on this node.
+/// latest message from the network, to each outbound bridge of the room whose latest message the marker reached (none
+/// while a newer one is unread: Sinch's receipt names no message and marks all of the person's read), when the reader
+/// chose to send them ([`RCS_READ_PREFERENCE`] Y and [`READ_RECEIPTS_PREFERENCE`] not N). Once for each message on this node.
 /// Out: `sent` (the bridges whose adapter was asked), `off` (true when the reader sends none).
 fn send_bridge_read(
     parameters: &BTreeMap<String, Value>,
@@ -220,14 +221,15 @@ fn send_bridge_read(
         else {
             continue;
         };
-        // the latest message from the other side the marker passed
+        // the latest message from the other side, only once the marker reached it: a network's receipt may name no
+        // message and mark all of theirs read (Sinch's), so none goes while a newer one of theirs is unread, and one
+        // that came after the marker was set waits for the next read
         let latest = match facade
             .find("moqui.chat.ChatEventExternal")?
             .eq("chatRoomId", Value::string(&room_id))
             .eq("chatBridgeId", Value::string(&bridge_id))
             .eq("externalRoomId", Value::string(&external))
             .eq("originEnumId", Value::string("CeoInbound"))
-            .condition(Condition::less_equal("eventSeq", Value::I64(marker)))
             .order_by("eventSeq", true)
             .limit(1)
             .disable_authz()
@@ -247,6 +249,9 @@ fn send_bridge_read(
         }) else {
             continue;
         };
+        if seq > marker {
+            continue;
+        }
         {
             let mut sent = lock(&reads.sent);
             let key = (room_id.clone(), bridge_id.clone());

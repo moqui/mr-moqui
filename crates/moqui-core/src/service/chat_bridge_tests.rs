@@ -1463,7 +1463,7 @@ fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing
 }
 
 /// Our read receipts (plans/Comms-Messaging2.md §1): only for a reader who chose them, of each bridge's latest message
-/// the marker passed, once for each message.
+/// the marker reached (none while a newer one is unread), once for each message.
 #[test]
 fn a_read_receipt_goes_for_each_bridges_latest_message_once_and_only_when_the_reader_chose_it() {
     let bed = bed("reads", false);
@@ -1519,6 +1519,14 @@ fn a_read_receipt_goes_for_each_bridges_latest_message_once_and_only_when_the_re
         "only the bridge with a new message"
     );
     assert_eq!(bed.a.reads().last().unwrap().1, "a-3");
+    // a newer message of theirs unread: none (a network's receipt may mark all of theirs read), until the marker
+    // reaches it
+    message("BA", "token-a", "+1555000A", "a-4");
+    message("BA", "token-a", "+1555000A", "a-5");
+    assert_eq!(out_number(&read(mine + 2), "sent"), 0, "a-5 is not read yet");
+    assert_eq!(bed.a.reads().len(), 2);
+    assert_eq!(out_number(&read(mine + 3), "sent"), 1);
+    assert_eq!(bed.a.reads().last().unwrap().1, "a-5");
 }
 
 /// The spam filter's number lookup (plans/archive/Comms-Messaging.md §18.3 phase 11): a bridge whose adapter has none, and a

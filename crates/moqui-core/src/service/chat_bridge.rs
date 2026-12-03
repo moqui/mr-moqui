@@ -468,8 +468,9 @@ pub trait ChatBridgeAdapter: Send + Sync {
         Ok(())
     }
     /// Tell the other side of `external_room_id` that a user of ours read their message `remote_event_id` (the network's
-    /// id of the latest message from them the user's read marker passed: `send#BridgeRead`, a network whose business
-    /// sender may send read receipts: Sinch's RCS). Nothing is kept or retried. The default sends nothing.
+    /// id of their latest message, asked only once the user's read marker reached it, since a network's receipt may
+    /// name no message and mark all of theirs read: `send#BridgeRead`, a network whose business sender may send read
+    /// receipts: Sinch's RCS). Nothing is kept or retried. The default sends nothing.
     ///
     /// # Errors
     ///

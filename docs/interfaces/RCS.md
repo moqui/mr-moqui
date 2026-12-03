@@ -107,10 +107,11 @@ RCS labels ([Rich messages](#rich-messages) and below).
   who sent STOP. `typingIndicators` false turns it off for the bridge. Neither provider documents the person's typing
   coming in, so none is shown.
 - **Our read receipts.** A user who chose to in Settings, Chat ("Read receipts to RCS", `CHAT_RCS_READ_RECEIPTS`, off
-  by default, and never while their read receipts are off) tells the person their message was read when the user's
-  read marker passes it (`mark#Read` starts `send#BridgeRead` asynchronously). It names the latest message from the
-  person the marker passed, once for each message on a node; never to a person who sent STOP; `readReceipts` false
-  turns it off for the bridge. Every user of the number is in the room, so one user's read tells the person.
+  by default, and never while their read receipts are off) tells the person their messages were read when the user's
+  read marker reaches the latest of them (`mark#Read` starts `send#BridgeRead` asynchronously). Sinch's receipt names
+  no message and marks all of the person's read, so none goes while a newer message of theirs is unread (one that came
+  after the marker was set waits for the next read); once for each message on a node; never to a person who sent
+  STOP; `readReceipts` false turns it off for the bridge. Every user of the number is in the room, so one user's read tells the person.
   - **Sinch:** `events:send` with a `read_message_event` to their `RCS` identity. The API reference says the event is
     supported on WhatsApp and RCS; its WhatsApp guide says it marks the person's latest message read, so no message is
     named.
@@ -407,7 +408,8 @@ second:
 - `read` and `READ`, never back;
 - the typing indicator of each, throttled, off, without the agent's id, and never after a STOP;
 - our read receipts: Sinch's `read_message_event` only for a user who chose them and has read receipts on, once a
-  message, none when the bridge's `readReceipts` is false or after a STOP; none on Twilio.
+  message, none when the bridge's `readReceipts` is false or after a STOP; none on Twilio; `mark#Read` starting it only
+  with the preference, and none while a newer message of the person's is unread.
 
 `crates/moqui-core/src/service/chat_bridge_tests.rs` checks that a rich message reaches the adapter with its text, the
 typing indicator's throttle past a failing bridge, and `send#BridgeRead`: the reader's preference, each bridge's

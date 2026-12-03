@@ -1826,3 +1826,36 @@ fn twilio_rcs_takes_no_read_receipt_from_a_business() {
         "and sends nothing: Twilio documents none"
     );
 }
+
+/// `mark#Read` (ChatServices.xml) starts `send#BridgeRead` in an RCS room only for a user who chose read receipts to RCS,
+/// and Sinch's receipt, which names no message and marks all of the person's read, goes only once their latest is read.
+#[test]
+fn marking_an_rcs_room_read_sends_our_receipt_only_by_choice_and_once_their_latest_message_is_read() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.sinch_event(&sinch_rcs_in("01MARK1", json!({"text_message": {"text": "One"}})));
+    let room = bed.room(THEIRS).unwrap();
+    let one = bed.last_seq(&room);
+    bed.sinch_event(&sinch_rcs_in("01MARK2", json!({"text_message": {"text": "Two"}})));
+    let two = bed.last_seq(&room);
+    bed.sinch_event(&sinch_rcs_in("01MARK3", json!({"text_message": {"text": "Three"}})));
+    let mark = |seq: Option<i64>| {
+        login("alice");
+        let mut parameters = vec![("chatRoomId", text(&room))];
+        if let Some(seq) = seq {
+            parameters.push(("eventSeq", Value::I64(seq)));
+        }
+        ok("org.moqui.chat.ChatServices.mark#Read", &parameters);
+        bed.ctx.factory().run_pending();
+        bed.sent_to(EVENTS_PATH).len()
+    };
+    // the preference off: none
+    assert_eq!(mark(Some(one)), 0);
+    bed.alice_pref("CHAT_RCS_READ_RECEIPTS", "Y");
+    // read up to the second of three: the third is unread, so none (it would mark all three read)
+    assert_eq!(mark(Some(two)), 0);
+    // read to the end: one receipt
+    assert_eq!(mark(None), 1);
+    let body: Json = serde_json::from_str(&bed.sent_to(EVENTS_PATH)[0].body).unwrap();
+    assert_eq!(body["event"], json!({"read_message_event": {}}));
+}
