@@ -57,8 +57,6 @@ pub(crate) use login::login_user_local;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth;
 pub use login::stamp_value;
-pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
-pub(crate) use login::stop_key_location_shares;
 pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
@@ -74,8 +72,10 @@ pub use login::{
 };
 pub use login::{check_counted_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};
+pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
+pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
 pub(crate) use login::{AUTHC_FACTOR_REQUIRED, PRE_AUTHC_USERNAME};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};

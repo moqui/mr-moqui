@@ -85,6 +85,15 @@ along with this software (see the LICENSE.md file). If not, see
                     if (ec.message.hasError()) { ec.logger.warn(`Client config mesh: ${ec.message.errorsString}`); ec.message.clearErrors() }
                     else if (mesh) features.mesh = mesh
                 }
+                // the phone's contacts sync (plans/Comms-Messaging2.md §4): the user's address-book home, on a server that
+                // serves contact books (dav-server@contact-services, mr-mantle's); absent otherwise, and the app offers nothing
+                try {
+                    const sync = ec.service.sync().name('org.moqui.resource.DavServices.get#SyncAddresses').disableAuthz().call() || {}
+                    if (ec.message.hasError()) { ec.logger.warn(`Client config contacts: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                    else if (sync.enabled && sync.addressBooksUrl) features.contacts = { addressBooksUrl: String(sync.addressBooksUrl) }
+                } catch (err) {
+                    ec.logger.warn(`Client config contacts not read: ${err && err.message ? err.message : err}`)
+                }
                 ec.web.sendJsonResponse(config)
             }
             ]]></script></actions>
@@ -109,6 +118,63 @@ along with this software (see the LICENSE.md file). If not, see
             else {
                 ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey}).disableAuthz().call()
                 if (ec.message.hasError()) ec.web.sendJsonError(400, ec.message.errorsString)
+                else ec.web.sendJsonResponse({revoked: true})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The phone's contacts sync (plans/Comms-Messaging2.md §4, docs/interfaces/Sync.md): an app password of the carddav
+        scope for the address books alone, bound to the device key of this request (create#UserAppPassword forThisDevice),
+        named after the device; it lives only as long as that key. To a device key's request alone, else 403. Without a
+        sign-in in the last five minutes (check#RecentAuth; a device key keeps a re-authentication made in a request it
+        signed) it answers reasonCode reauthRequired, 200 so the app reads it, and makes nothing; on a server with no
+        contact books (no dav-server@contact-services) reasonCode unavailable. replaceAppPasswordId, the one the app kept,
+        is revoked first. Answers {appPasswordId, password, username, addressBooksUrl}. create#UserAppPassword is called
+        with authorization on, as an account page calls it, so its own recent sign-in check applies. revokeContactsAppPassword
+        revokes one (the sync turned off). The services act on the current user's own passwords alone. 401 without a
+        user. -->
+    <transition name="contactsAppPassword" method="post">
+        <parameter name="replaceAppPasswordId"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            // an app's own key only: the password goes into the app's key store, never to a page or a browser session
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a contacts password'))
+            else {
+                const sync = ec.service.sync().name('org.moqui.resource.DavServices.get#SyncAddresses').disableAuthz().call() || {}
+                const recent = ec.service.sync().name('org.moqui.sso.RecentAuthServices.check#RecentAuth').disableAuthz().call() || {}
+                if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: 'refused', reason}) }
+                else if (!sync.enabled || !sync.addressBooksUrl) ec.web.sendJsonResponse({reasonCode: 'unavailable'})
+                else if (recent.recent !== true) ec.web.sendJsonResponse({reasonCode: 'reauthRequired'})
+                else {
+                    // the password the app kept from an earlier turn on: one that is gone or revoked already is no matter
+                    if (replaceAppPasswordId) {
+                        ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword')
+                            .parameters({appPasswordId: String(replaceAppPasswordId)}).disableAuthz().call()
+                        ec.message.clearErrors()
+                    }
+                    const devices = ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || []
+                    const device = Array.from(devices).find((row) => row.current)?.deviceName || ec.l10n.localize('This device')
+                    const out = ec.service.sync().name('org.moqui.impl.UserServices.create#UserAppPassword')
+                        .parameters({name: device + ' · ' + ec.l10n.localize('Phone contacts'), scope: 'carddav', forThisDevice: true}).call() || {}
+                    if (ec.message.hasError() || !out.password) {
+                        const reason = ec.message.errorsString
+                        ec.message.clearErrors()
+                        ec.web.sendJsonResponse({reasonCode: 'refused', reason})
+                    } else ec.web.sendJsonResponse({appPasswordId: out.appPasswordId, password: out.password,
+                        username: sync.username, addressBooksUrl: sync.addressBooksUrl})
+                }
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="revokeContactsAppPassword" method="post">
+        <parameter name="appPasswordId" required="true"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a contacts password'))
+            else {
+                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword').parameters({appPasswordId: String(appPasswordId)}).disableAuthz().call()
+                if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason}) }
                 else ec.web.sendJsonResponse({revoked: true})
             }
             ]]></script></actions>

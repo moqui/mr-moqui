@@ -1374,6 +1374,58 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     assert_eq!(said["senderAvatarUrl"], url.as_str());
 }
 
+/// The phone's contacts name a text's sender (plans/Comms-Messaging2.md §4): a push of an outside sender whose id is an
+/// E.164 number (an SMS or RCS bridge's) carries it as `senderAddress`, in the payload that goes sealed; no other id.
+#[test]
+fn a_push_carries_an_outside_senders_number() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let outside = |id: &str, name: &str, external: &str| {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatExternalUser",
+            &[
+                ("chatExternalUserId", text(id)),
+                ("externalUserId", text(external)),
+                ("displayName", text(name)),
+            ],
+        );
+        row(
+            &bed.facade,
+            "moqui.chat.ChatActor",
+            &[("chatActorId", text(id)), ("chatExternalUserId", text(id))],
+        );
+    };
+    let pushed = |actor: &str| {
+        let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+        Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
+            .unwrap()
+            .payload(true, 1, false)
+    };
+    outside("XN1", "+1 801 555 0142", "+18015550142");
+    assert_eq!(pushed("XN1")["senderAddress"], "+18015550142");
+    outside("XN2", "Tel", "tel:+447700900123");
+    assert_eq!(pushed("XN2")["senderAddress"], "+447700900123");
+    for (id, external) in [
+        ("XN3", "gina@xmpp.example.com"),
+        ("XN4", "@gina:matrix.org"),
+        ("XN5", "+0123456789"),
+        ("XN6", "+1234"),
+        ("XN7", "38383"),
+    ] {
+        outside(id, "Gina", external);
+        assert!(pushed(id).get("senderAddress").is_none(), "{external}");
+    }
+    // a sender with no display name is named by the number, which is then its address too
+    outside("XN8", "", "+18015550199");
+    let said = pushed("XN8");
+    assert_eq!(
+        (&said["senderName"], &said["senderAddress"]),
+        (&"+18015550199".into(), &"+18015550199".into())
+    );
+}
+
 /// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an
 /// encrypted room's, and is not sent after the message's own time.
 #[test]
@@ -1933,7 +1985,9 @@ fn a_test_push_goes_the_full_path_to_the_device() {
     assert!(!test_too_soon(&bed.facade, &["OTHER".to_string()], bed.now + 5_000).unwrap());
 }
 
-/// A ring to a device with keys has its caller and call sealed: only its kind and registration in clear text.
+/// A ring to a device with keys has its caller and call sealed: only its kind and registration in clear text. A phone
+/// leg's number (`callerNumber`, plans/Comms-Messaging2.md §4) is in the sealed part alone: a device without keys gets
+/// none.
 #[test]
 fn a_ring_to_a_keyed_device_is_sealed() {
     let notice = super::super::fcm::Notice {
@@ -1947,6 +2001,7 @@ fn a_ring_to_a_keyed_device_is_sealed() {
             caller: "Ann".to_string(),
             video: true,
             expires_at: 1_800_000_045_000,
+            caller_number: "+18015550142".to_string(),
         }),
         high: true,
         ttl: 45,
@@ -1966,7 +2021,52 @@ fn a_ring_to_a_keyed_device_is_sealed() {
     assert_eq!(opened["caller"], "Ann");
     assert_eq!(opened["callSessionId"], "CS1");
     assert_eq!(opened["ringSeconds"], "45");
+    assert_eq!(opened["callerNumber"], "+18015550142");
+    assert!(!clear.to_string().contains("5550142"), "{clear}");
     assert_eq!(body["message"]["android"]["priority"], "HIGH");
+    let unsealed = super::super::fcm::device_message("t", "D1", None, &notice, 1_800_000_000);
+    assert_eq!(unsealed["message"]["data"]["caller"], "Ann");
+    assert!(unsealed["message"]["data"].get("callerNumber").is_none(), "{unsealed}");
+    // UnifiedPush encrypts the whole of it: the number is there
+    let unified = super::super::fcm::device_data("D1", &notice, 1_800_000_000);
+    assert_eq!(unified["callerNumber"], "+18015550142");
+}
+
+/// A contacts change (plans/Comms-Messaging2.md §4) is a normal-priority data message of its kind and registration,
+/// sealed as a notification is, with one collapse key per device; never a title or a link.
+#[test]
+fn a_contacts_change_is_a_quiet_sealed_message() {
+    let notice = super::super::fcm::Notice {
+        kind: super::super::fcm::Kind::ContactsChanged,
+        ttl: 3600,
+        ..super::super::fcm::Notice::default()
+    };
+    let body = super::super::fcm::device_message("t", "D1", Some((UA_PUBLIC, AUTH)), &notice, 1_800_000_000);
+    let data = body["message"]["data"].as_object().unwrap();
+    assert_eq!(
+        data.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from(["enc", "kind", "pushId"])
+    );
+    assert_eq!(data["kind"], "contactsChanged");
+    let opened = decrypt(&push_crypto::decode_b64(data["enc"].as_str().unwrap()).unwrap());
+    assert!(
+        opened.get("title").is_none() && opened.get("link").is_none(),
+        "{opened}"
+    );
+    assert_eq!(
+        body["message"]["android"],
+        serde_json::json!({"priority": "NORMAL", "ttl": "3600s", "collapse_key": "contactsChanged"})
+    );
+    let unsealed = super::super::fcm::device_message("t", "D1", None, &notice, 1_800_000_000);
+    assert_eq!(
+        unsealed["message"]["data"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["kind", "pushId", "tag", "topic"])
+    );
 }
 
 /// A disappearing message merged into a push that waits for an ordinary one: the push lasts as long as the ordinary

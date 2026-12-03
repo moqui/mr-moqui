@@ -13,7 +13,8 @@
  */
 
 //! The framework's `VCard` and `ICalendar` tools: contacts and calendars as files, with no crate beyond jiff (time
-//! zones) and encoding_rs (2.1 character sets). `MoquiDefaultConf.xml` selects both (`<tool-factory
+//! zones). The content lines and the vCard reader and writer are `moqui_lib::pim`'s, which the phone's CardDAV client
+//! shares (`crates/moqui-client/src/carddav`). `MoquiDefaultConf.xml` selects both (`<tool-factory
 //! class="moqui_core::pim::VCardToolFactory"/>`, `...::ICalendarToolFactory`), so `ec.factory.getToolFactory('VCard')`
 //! is not null and `ec.factory.getTool('VCard')` gives the tool; a runtime conf can turn one off with
 //! `disabled="true"`. Both are stateless.
@@ -21,7 +22,8 @@
 //! **VCard**:
 //! - `parse(text)`: a list of maps, one per contact card of a vCard 2.1, 3.0 or 4.0 file, keyed by the target fields
 //!   of Mantle's contact import (the `vcard` module lists them). Folded lines, escapes, TYPE and PREF parameters,
-//!   Apple item labels and group cards, quoted-printable values in their CHARSET.
+//!   Apple item labels and group cards, quoted-printable values in their CHARSET, and PHOTO (`photo`, `photo.type`,
+//!   `photo.id`, `photo.uri`).
 //! - `write(contacts, version)`: vCard text, `4.0` (the default) or `3.0`, from the maps of
 //!   `mantle.party.ContactImportServices.export#Contacts` (emails, phones, addresses and websites as lists with a
 //!   contactMechPurposeId) or the flat maps `parse` gives.
@@ -55,10 +57,9 @@ use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Tool, ToolFactory};
 
 pub(crate) mod ics;
-pub(crate) mod line;
 pub(crate) mod rrule;
-pub(crate) mod vcard;
 pub(crate) mod zones;
+pub(crate) use moqui_lib::pim::{line, vcard};
 
 #[cfg(test)]
 mod tests;

@@ -169,6 +169,10 @@ pub struct ServerSync {
     /// `server.features.mediaHosts`: the hosts of the media a server page plays through the app's media relay
     /// (`moquiDesktop.mediaRelay`), from `client-pages@media-hosts`.
     pub media_hosts: Vec<String>,
+    /// `server.features.contacts.addressBooksUrl`: the user's CardDAV address-book home, which the phone's contacts sync
+    /// reads ([`crate::carddav`], plans/Comms-Messaging2.md §4); none on a server without contact books (no mr-mantle),
+    /// where the app does not offer the sync.
+    pub contacts_url: Option<String>,
 }
 
 impl ServerSync {
@@ -183,6 +187,11 @@ impl ServerSync {
             mail_uncovered: strings(&features["mailChangesUncovered"]),
             web_hosts: strings(&features["webHosts"]),
             media_hosts: strings(&features["mediaHosts"]),
+            contacts_url: features["contacts"]["addressBooksUrl"]
+                .as_str()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string),
         }
     }
 
