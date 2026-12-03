@@ -660,6 +660,20 @@ fn a_room_view_and_the_room_list_answer_offline_from_the_rows() {
     .unwrap();
     assert_eq!(read["member"]["lastReadEventSeq"], json!(3));
     assert_eq!(read["timeline"]["lastReadEventSeq"], json!(3));
+    // a message kept after the room's fields were (a push): the room's last seq is that message's, which Chat reads the
+    // room up to offline; its fields said 3 and the read was one message short (MD6 on the emulator)
+    let pushed = super::chat_event("R1", &json!({ "eventSeq": 4, "type": "message", "bodyText": "pushed" })).unwrap();
+    store.put_chat_pushed(&pushed).unwrap();
+    let newer = offline(
+        &store,
+        Kind::RoomView,
+        "/apps/BasicComms/Chat/roomView",
+        "chatRoomId=R1",
+    )
+    .unwrap();
+    assert_eq!(seqs(&newer["timeline"]), [1, 2, 3, 4]);
+    assert_eq!(newer["room"]["lastEventSeq"], json!(4));
+    assert_eq!(newer["timeline"]["room"]["lastEventSeq"], json!(4));
     // a room never read: nothing to build
     assert_eq!(
         offline(
