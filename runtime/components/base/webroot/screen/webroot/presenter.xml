@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Assist presenter's browser (plans/Assist-Presenter.md §2.3): its worker posts the one-time key here, in the body
+<!-- The Assist presenter's browser (plans/archive/Assist-Presenter.md §2.3): its worker posts the one-time key here, in the body
     (never in a URL), and the web session is signed in and marked; the worker then opens the profile's start path. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">

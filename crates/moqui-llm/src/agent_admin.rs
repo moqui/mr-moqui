@@ -406,8 +406,8 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
             problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
         }
     }
-    // a presenter profile (plans/Assist-Presenter.md §2.1, D22): a chat user to join the call as, and a run-as user
-    // that is a service user whose own groups only view, since the browser is signed in as it
+    // a presenter profile (plans/archive/Assist-Presenter.md §2.1, D22): a chat user to join the call as, and a run-as
+    // user that is a service user whose own groups only view, since the browser is signed in as it
     let presenter = text_of(&row, "surfaces").is_some_and(|names| list_of(&names).contains(&"presenter"));
     if presenter {
         match text_of(&row, "runAsUserId") {

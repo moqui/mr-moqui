@@ -732,8 +732,8 @@ impl Sfu {
         }
     }
 
-    /// Whether only members, never guests, get the room's presenter screen (the Assist presenter, plans/Assist-Presenter.md
-    /// §2.10).
+    /// Whether only members, never guests, get the room's presenter screen (the Assist presenter,
+    /// plans/archive/Assist-Presenter.md §2.10).
     pub fn set_members_screen_only(&mut self, room: &str, on: bool) {
         if let Some(room) = self.rooms.get_mut(room) {
             room.members_screen_only = on;

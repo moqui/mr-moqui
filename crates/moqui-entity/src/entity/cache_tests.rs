@@ -858,8 +858,8 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentMcpServerTool",
         "moqui.agent.AgentMcpUserToken",
         "moqui.agent.AgentMemory",
-        // the presenter's sessions, requests and directors (plans/Assist-Presenter.md), written by its services, never
-        // by a run's sim
+        // the presenter's sessions, requests and directors (plans/archive/Assist-Presenter.md), written by its
+        // services, never by a run's sim
         "moqui.agent.AgentPresenterDirector",
         "moqui.agent.AgentPresenterRequest",
         "moqui.agent.AgentPresenterSession",

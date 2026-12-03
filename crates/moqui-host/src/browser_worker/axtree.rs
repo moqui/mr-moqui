@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The page as text for the `browser` tool's `read` (plans/Assist-Presenter.md §2.7): Chromium's accessibility tree
-//! (`Accessibility.getFullAXTree`) as one indented line per element that matters, `[e<id>] role "name"` with its value
-//! and states, the id being the element's backend DOM node id (its ref for an `act` or a `point`). Containers with no
-//! role of their own are left out and their children lifted; text is kept as `text "..."` lines. The page's URL and
-//! title come first, and the text is cut to a budget.
+//! The page as text for the `browser` tool's `read` (plans/archive/Assist-Presenter.md §2.7): Chromium's accessibility
+//! tree (`Accessibility.getFullAXTree`) as one indented line per element that matters, `[e<id>] role "name"` with its
+//! value and states, the id being the element's backend DOM node id (its ref for an `act` or a `point`). Containers
+//! with no role of their own are left out and their children lifted; text is kept as `text "..."` lines. The page's URL
+//! and title come first, and the text is cut to a budget.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;

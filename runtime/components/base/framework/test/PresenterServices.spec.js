@@ -1,7 +1,9 @@
-// The Assist presenter's services (org.moqui.agent.PresenterServices, plans/Assist-Presenter.md §2.1, §2.3): a
+// The Assist presenter's services (org.moqui.agent.PresenterServices, plans/archive/Assist-Presenter.md §2.1, §2.3): a
 // presenter profile's run-as user is a service user whose own groups only view (D22), and start#PresenterSession
 // refuses when the presenter is off, for a caller who is not a host of the call, in an end-to-end encrypted call, for a
-// profile the host may not use, and when no browser worker has room (none runs under moqui test). The worker, the
+// profile the host may not use, a call with a presenter or no room, a profile whose account writes, external sites, and
+// when no browser worker has room (none runs under moqui test). Directors pause, hosts resume, and the panel's data is
+// theirs alone. The worker, the
 // sign-in key and the read fence over the browser's web session are Rust tests (moqui-host browser_worker,
 // moqui-core user::session and screen::tests::servlets).
 // Run: ./moq test framework --spec PresenterServices
@@ -226,5 +228,133 @@ feature("directing: a host or a director requests; anyone else in the call asks 
         r.hostStatus == "AgpqQueued"
         r.revoked.errors == ""
         r.afterRevoke.reasonCode == "notFound"
+    }
+})
+
+feature("a director pauses and only a host resumes; the panel's requests and acts are for the hosts and the directors", {
+    when() {
+        const P = "org.moqui.agent.PresenterServices."
+        const id = "PRESENTER_SPEC_3"
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: id, callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnLive", startDate: ec.user.nowTimestamp})
+        // MEMBER's director grant was revoked above
+        const panelBefore = as(MEMBER, P + "get#PresenterPanel", {presenterSessionId: id})
+        const pauseBefore = as(MEMBER, P + "pause#PresenterSession", {presenterSessionId: id})
+        as(HOST, P + "grant#PresenterDirector", {presenterSessionId: id, userId: MEMBER})
+        const panel = as(MEMBER, P + "get#PresenterPanel", {presenterSessionId: id})
+        const paused = as(MEMBER, P + "pause#PresenterSession", {presenterSessionId: id})
+        const memberResume = as(MEMBER, P + "resume#PresenterSession", {presenterSessionId: id})
+        const hostResume = as(HOST, P + "resume#PresenterSession", {presenterSessionId: id})
+        return {panelBefore, pauseBefore, panel, paused, memberResume, hostResume}
+    },
+    then(r) {
+        r.panelBefore.reasonCode == "notFound"
+        r.panelBefore.queue == null
+        r.pauseBefore.reasonCode == "notFound"
+        r.panel.errors == ""
+        r.panel.directors.includes(MEMBER)
+        Array.isArray(r.panel.queue)
+        r.paused.statusId == "AgpnPaused"
+        r.memberResume.reasonCode == "notFound"
+        r.hostResume.statusId == "AgpnLive"
+    }
+})
+
+feature("start#PresenterSession refuses: a call with a presenter, a call with no room, a profile whose account writes, external sites", {
+    when() {
+        const writer = "presenter-spec-writer"
+        make("moqui.agent.AgentDefinition", {agentId: writer, agentName: "Presenter spec writer", surfaces: "presenter",
+            chatUserId: CHAT, runAsUserId: RUNAS_W})
+        try {
+            return withConf("calls/presenter@enabled", "true", () => {
+                // PRESENTER_SPEC_3 is live on the call
+                const exists = as(HOST, START, {callSessionId: callId, agentId: PROFILE})
+                // a meeting link made without a room is such a call
+                const direct = as(HOST, "org.moqui.call.CallServices.start#Call", {calleeUserIdList: [MEMBER]})
+                sys(() => { const row = ec.entity.find("moqui.call.CallSession").condition("callSessionId", direct.callSessionId).one()
+                    row.set("chatRoomId", null); row.update() })
+                const noRoom = as(HOST, START, {callSessionId: direct.callSessionId, agentId: PROFILE})
+                sys(() => { const row = ec.entity.find("moqui.agent.AgentPresenterSession").condition("presenterSessionId", "PRESENTER_SPEC_3").one()
+                    row.set("statusId", "AgpnEnded"); row.update() })
+                const profile = as(HOST, START, {callSessionId: callId, agentId: writer})
+                const external = as(HOST, START, {callSessionId: callId, agentId: PROFILE, externalWeb: true})
+                return {exists, noRoom, profile, external}
+            })
+        } finally {
+            sys(() => ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", writer).deleteAll())
+        }
+    },
+    then({exists, noRoom, profile, external}) {
+        exists.reasonCode == "exists"
+        noRoom.reasonCode == "noRoom"
+        profile.reasonCode == "profile"
+        profile.errors.includes("grant more than view")
+        external.reasonCode == "notYet"
+    }
+})
+
+feature("a host changes the size and the settings; raises the limit once, up to the profile's maximum, and a presenter paused at it goes on", {
+    when() {
+        const P = "org.moqui.agent.PresenterServices."
+        const id = "PRESENTER_SPEC_4"
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: id, callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnPaused", pauseReason: "sessionCap", size: "1440x900x1", guestsView: "N",
+            agentMayResize: "N", usedTokens: 1200, capTokens: 1000, startDate: ec.user.nowTimestamp})
+        const memberUpdate = as(MEMBER, P + "update#PresenterSession", {presenterSessionId: id, size: "390"})
+        const badSize = as(HOST, P + "update#PresenterSession", {presenterSessionId: id, size: "10x10"})
+        const updated = as(HOST, P + "update#PresenterSession", {presenterSessionId: id, size: "390", guestsView: true})
+        const kept = as(HOST, P + "update#PresenterSession", {presenterSessionId: id, agentMayResize: true})
+        const noMax = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id})
+        sys(() => { const row = ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", PROFILE).one()
+            row.set("sessionCapMaxTokens", 5000); row.update() })
+        const over = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id, capTokens: 9000})
+        const memberRaise = as(MEMBER, P + "raise#PresenterCap", {presenterSessionId: id})
+        const raised = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id})
+        const again = as(HOST, P + "raise#PresenterCap", {presenterSessionId: id, capTokens: 4000})
+        const row = sys(() => ec.entity.find("moqui.agent.AgentPresenterSession").condition("presenterSessionId", id).one())
+        sys(() => { row.set("statusId", "AgpnEnded"); row.update() })
+        return {memberUpdate, badSize, updated, kept, noMax, over, memberRaise, raised, again, row}
+    },
+    then(r) {
+        r.memberUpdate.reasonCode == "notFound"
+        r.badSize.reasonCode == "badRequest"
+        r.updated.size == "844x390x1"
+        r.kept.errors == ""
+        r.row.guestsView == "Y"
+        r.row.agentMayResize == "Y"
+        r.row.size == "844x390x1"
+        r.noMax.reasonCode == "noMax"
+        r.over.reasonCode == "badRequest"
+        r.memberRaise.reasonCode == "notFound"
+        r.raised.statusId == "AgpnLive"
+        r.again.reasonCode == "raised"
+        r.row.capTokens == 5000
+        r.row.capRaised == "Y"
+    }
+})
+
+feature("a director a host removed from the call no longer directs", {
+    when() {
+        const P = "org.moqui.agent.PresenterServices."
+        const id = "PRESENTER_SPEC_5"
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: id, callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnPaused", pauseReason: "spec", startDate: ec.user.nowTimestamp})
+        as(HOST, P + "grant#PresenterDirector", {presenterSessionId: id, userId: MEMBER})
+        const before = as(MEMBER, P + "get#PresenterPanel", {presenterSessionId: id})
+        const participant = sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: callId, userId: MEMBER}).one())
+        sys(() => { participant.set("admissionStatusId", "CasRevoked"); participant.update() })
+        try {
+            return {before, panel: as(MEMBER, P + "get#PresenterPanel", {presenterSessionId: id}),
+                request: as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "one more"})}
+        } finally {
+            sys(() => { participant.set("admissionStatusId", "CasAdmitted"); participant.update()
+                const row = ec.entity.find("moqui.agent.AgentPresenterSession").condition("presenterSessionId", id).one()
+                row.set("statusId", "AgpnEnded"); row.update() })
+        }
+    },
+    then({before, panel, request}) {
+        before.errors == ""
+        panel.reasonCode == "notFound"
+        request.reasonCode == "notFound"
     }
 })

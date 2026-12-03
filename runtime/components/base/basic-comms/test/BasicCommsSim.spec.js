@@ -5,7 +5,7 @@
 // its limits refused whole), makes a pair, a sender and a group room, keeps an old text at its own time (the room dated
 // by it and read), stores the owner's echo as the owner's and drops a repeat, and keeps the phone's files itself; a text from
 // the desktop waits for the phone (Waiting for your phone), is listed by simOutbox with its file (simFile), and ends by
-// simSent as accepted, failed, uncertain or delivered; past chat@sim-sync-wait-hours it fails phoneUnreachable, which a
+// simSent as accepted, failed, uncertain or delivered; past chat@sim-send-wait-hours it fails phoneUnreachable, which a
 // late send corrects. A SIM room's bridge (get#RoomBridges) says when its phone was last seen and whether it is signed
 // out, for Chat's line, and no other text of the bridge. The adapter's push, its status and the phone's place in the push
 // worker are cargo tests (moqui-channels sim, moqui-core chat_push).

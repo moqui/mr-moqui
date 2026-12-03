@@ -44,6 +44,7 @@ pub const OBSERVED: &[&str] = &[
     "approval.decided",
     "question.asked",
     "tool.call",
+    "tool.result",
 ];
 
 /// How often the worker ticks when no event comes.

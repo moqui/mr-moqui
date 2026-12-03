@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('joinAgent', context))</script></actions>
     </service>
 
-    <!-- The Assist presenter's call tab (plans/Assist-Presenter.md §2.4), for org.moqui.agent.PresenterServices -->
+    <!-- The Assist presenter's call tab (plans/archive/Assist-Presenter.md §2.4), for org.moqui.agent.PresenterServices -->
     <service verb="join" noun="BrowserLeg" authenticate="false" allow-remote="false">
         <description>The presenter's chat user, an agent member of the call's room, gets an answered CltBrowser leg its call
             tab binds as a publish-only leg; its leg again when it has one (repeated). Refused in an encrypted call.</description>

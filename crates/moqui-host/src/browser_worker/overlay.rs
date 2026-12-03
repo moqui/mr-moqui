@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Pointing (plans/Assist-Presenter.md §2.7, D21): a pointer, an outline and a short label drawn over an element in the
-//! content tab, so it is in the picture every viewer and a recording get, and the act preview before a click or a
-//! typed value. The functions run in an isolated world of the page (`Page.createIsolatedWorld`), on the element
-//! resolved there, so the page's own scripts never call them; the drawing is a closed shadow root on `<html>` that is
-//! removed after its time.
+//! Pointing (plans/archive/Assist-Presenter.md §2.7, D21): a pointer, an outline and a short label drawn over an
+//! element in the content tab, so it is in the picture every viewer and a recording get, and the act preview before a
+//! click or a typed value. The functions run in an isolated world of the page (`Page.createIsolatedWorld`), on the
+//! element resolved there, so the page's own scripts never call them; the drawing is a closed shadow root on `<html>`
+//! that is removed after its time.
 
 /// The name of the worker's isolated world.
 pub(crate) const WORLD: &str = "moqui-presenter";
@@ -112,7 +112,8 @@ pub(crate) fn find_expression(text: &str) -> String {
 }
 
 /// The reason an element may not be typed into or acted on by the agent: a password, a one-time code or a card
-/// number (plans/Assist-Presenter.md §2.8, D10), judged by its `type`, `autocomplete` and `name` from [`DESCRIBE_FN`].
+/// number (plans/archive/Assist-Presenter.md §2.8, D10), judged by its `type`, `autocomplete` and `name` from
+/// [`DESCRIBE_FN`].
 #[must_use]
 pub(crate) fn secret_field(kind: &str, autocomplete: &str, name: &str) -> bool {
     const SECRET_AUTOCOMPLETE: [&str; 7] = [

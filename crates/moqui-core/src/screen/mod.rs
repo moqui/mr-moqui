@@ -404,8 +404,8 @@ fn handle(
         Some(_) => (None, false),
         None => authenticate(request, parameters)?,
     };
-    // a presenter's content tab (plans/Assist-Presenter.md §2.3, D22): every request of its web session runs in the
-    // read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
+    // a presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of its web session runs in
+    // the read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
     let _presenter_fence = user::session::presenter_mark()
         .filter(|mark| mark.starts_with("content:"))
         .map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));

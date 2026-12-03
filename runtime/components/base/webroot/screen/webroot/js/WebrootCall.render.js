@@ -3188,7 +3188,7 @@
               ]))
             }
         } },
-        "m-call-presentation": { hash: "c353b42d", make: function (Vue) {
+        "m-call-presentation": { hash: "b18ec85f", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withModifiers: _withModifiers, vModelSelect: _vModelSelect, vModelText: _vModelText, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -3785,7 +3785,7 @@
                         : _createCommentVNode("", true)
                     ]))
                   : _createCommentVNode("", true),
-                (_ctx.sharing && _ctx.stream)
+                (_ctx.sharing && _ctx.stream && !_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 8,
                       ref: "viewport",
@@ -3818,7 +3818,7 @@
                       ], 4)
                     ], 46, ["onWheel", "onPointerdown", "onPointermove", "onPointerup", "onPointercancel"]))
                   : _createCommentVNode("", true),
-                (_ctx.sharing && _ctx.stream && !_ctx.mine)
+                (_ctx.sharing && _ctx.stream && !_ctx.mine && !_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 9,
                       class: "row items-center q-gutter-xs"
@@ -3881,14 +3881,15 @@
               ]))
             }
         } },
-        "m-call-presenter": { hash: "217341f8", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createBlock: _createBlock, withModifiers: _withModifiers, renderList: _renderList, Fragment: _Fragment } = Vue
+        "m-call-presenter": { hash: "34340854", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createBlock: _createBlock, Fragment: _Fragment, withModifiers: _withModifiers, renderList: _renderList } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_card_section = _resolveComponent("q-card-section")
               const _component_q_item_section = _resolveComponent("q-item-section")
               const _component_q_item = _resolveComponent("q-item")
               const _component_q_select = _resolveComponent("q-select")
+              const _component_q_input = _resolveComponent("q-input")
               const _component_q_toggle = _resolveComponent("q-toggle")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_card_actions = _resolveComponent("q-card-actions")
@@ -3897,7 +3898,6 @@
               const _component_q_icon = _resolveComponent("q-icon")
               const _component_q_chip = _resolveComponent("q-chip")
               const _component_q_space = _resolveComponent("q-space")
-              const _component_q_input = _resolveComponent("q-input")
               const _component_q_item_label = _resolveComponent("q-item-label")
               const _component_q_list = _resolveComponent("q-list")
               const _component_q_expansion_item = _resolveComponent("q-expansion-item")
@@ -3958,6 +3958,38 @@
                               options: _ctx.sizeOptions,
                               label: _ctx.t('Size')
                             }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                            (_ctx.size === 'custom')
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  class: "row q-gutter-sm items-center"
+                                }, [
+                                  _createVNode(_component_q_input, {
+                                    dense: "",
+                                    outlined: "",
+                                    type: "number",
+                                    class: "col",
+                                    modelValue: _ctx.custom.width,
+                                    "onUpdate:modelValue": $event => ((_ctx.custom.width) = $event),
+                                    modelModifiers: { number: true },
+                                    label: _ctx.t('Width')
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_input, {
+                                    dense: "",
+                                    outlined: "",
+                                    type: "number",
+                                    class: "col",
+                                    modelValue: _ctx.custom.height,
+                                    "onUpdate:modelValue": $event => ((_ctx.custom.height) = $event),
+                                    modelModifiers: { number: true },
+                                    label: _ctx.t('Height')
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_toggle, {
+                                    modelValue: _ctx.custom.scale2,
+                                    "onUpdate:modelValue": $event => ((_ctx.custom.scale2) = $event),
+                                    label: _ctx.t('Scale 2')
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                                ]))
+                              : _createCommentVNode("", true),
                             _createVNode(_component_q_toggle, {
                               modelValue: _ctx.guestsView,
                               "onUpdate:modelValue": $event => ((_ctx.guestsView) = $event),
@@ -3975,7 +4007,7 @@
                             }, null, 8, ["label"]),
                             (_ctx.refusal)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 0,
+                                  key: 1,
                                   role: "alert",
                                   class: "text-negative text-caption"
                                 }, _toDisplayString(_ctx.refusal), 1))
@@ -4061,13 +4093,25 @@
                                 dense: "",
                                 "no-caps": "",
                                 icon: "sym_o_play_arrow",
-                                label: _ctx.t('Resume'),
+                                color: _ctx.stageBack ? 'primary' : undefined,
+                                label: _ctx.stageBack ? _ctx.t('Present again') : _ctx.t('Resume'),
                                 onClick: $event => (_ctx.act('resumePresenter'))
+                              }, null, 8, ["color", "label", "onClick"]))
+                            : _createCommentVNode("", true),
+                          (_ctx.canRaise)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 4,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                icon: "sym_o_trending_up",
+                                label: _ctx.t('Raise the limit'),
+                                onClick: $event => (_ctx.act('raisePresenterCap'))
                               }, null, 8, ["label", "onClick"]))
                             : _createCommentVNode("", true),
                           (_ctx.host && _ctx.onStage)
                             ? (_openBlock(), _createBlock(_component_q_btn, {
-                                key: 4,
+                                key: 5,
                                 flat: "",
                                 dense: "",
                                 "no-caps": "",
@@ -4078,7 +4122,7 @@
                             : _createCommentVNode("", true),
                           (_ctx.host)
                             ? (_openBlock(), _createBlock(_component_q_btn, {
-                                key: 5,
+                                key: 6,
                                 flat: "",
                                 dense: "",
                                 "no-caps": "",
@@ -4089,6 +4133,70 @@
                               }, null, 8, ["label", "onClick"]))
                             : _createCommentVNode("", true)
                         ]),
+                        (_ctx.host)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 0,
+                              class: "row items-center q-gutter-xs q-mt-xs m-call-presenter-settings"
+                            }, [
+                              _createVNode(_component_q_select, {
+                                dense: "",
+                                outlined: "",
+                                "emit-value": "",
+                                "map-options": "",
+                                "model-value": _ctx.panelSize || _ctx.p.size,
+                                options: _ctx.sizeOptions,
+                                label: _ctx.t('Size'),
+                                style: {"min-width":"9rem"},
+                                "onUpdate:modelValue": _ctx.changeSize
+                              }, null, 8, ["model-value", "options", "label", "onUpdate:modelValue"]),
+                              (_ctx.panelSize === 'custom')
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                    _createVNode(_component_q_input, {
+                                      dense: "",
+                                      outlined: "",
+                                      type: "number",
+                                      style: {"width":"6rem"},
+                                      modelValue: _ctx.custom.width,
+                                      "onUpdate:modelValue": $event => ((_ctx.custom.width) = $event),
+                                      modelModifiers: { number: true },
+                                      label: _ctx.t('Width')
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                    _createVNode(_component_q_input, {
+                                      dense: "",
+                                      outlined: "",
+                                      type: "number",
+                                      style: {"width":"6rem"},
+                                      modelValue: _ctx.custom.height,
+                                      "onUpdate:modelValue": $event => ((_ctx.custom.height) = $event),
+                                      modelModifiers: { number: true },
+                                      label: _ctx.t('Height')
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                    _createVNode(_component_q_toggle, {
+                                      modelValue: _ctx.custom.scale2,
+                                      "onUpdate:modelValue": $event => ((_ctx.custom.scale2) = $event),
+                                      label: _ctx.t('Scale 2')
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                    _createVNode(_component_q_btn, {
+                                      flat: "",
+                                      dense: "",
+                                      "no-caps": "",
+                                      label: _ctx.t('Apply'),
+                                      onClick: _ctx.applyCustomSize
+                                    }, null, 8, ["label", "onClick"])
+                                  ], 64))
+                                : _createCommentVNode("", true),
+                              _createVNode(_component_q_toggle, {
+                                "model-value": !!_ctx.p.guestsView,
+                                label: _ctx.t('Guests may watch'),
+                                "onUpdate:modelValue": (v) => _ctx.setToggle('guestsView', v)
+                              }, null, 8, ["model-value", "label", "onUpdate:modelValue"]),
+                              _createVNode(_component_q_toggle, {
+                                "model-value": !!_ctx.p.agentMayResize,
+                                label: _ctx.t('Let the presenter change its size'),
+                                "onUpdate:modelValue": (v) => _ctx.setToggle('agentMayResize', v)
+                              }, null, 8, ["model-value", "label", "onUpdate:modelValue"])
+                            ]))
+                          : _createCommentVNode("", true),
                         _createElementVNode("form", {
                           class: "row q-gutter-xs q-mt-xs",
                           onSubmit: _withModifiers(_ctx.sendRequest, ["prevent"])
@@ -4112,7 +4220,7 @@
                         ], 40, ["onSubmit"]),
                         (_ctx.queue.length)
                           ? (_openBlock(), _createBlock(_component_q_list, {
-                              key: 0,
+                              key: 1,
                               dense: "",
                               class: "q-mt-xs"
                             }, {
@@ -4138,7 +4246,7 @@
                                           }, 1024),
                                           _createVNode(_component_q_item_label, { caption: "" }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(r.requestedBy) + " · " + _toDisplayString(r.status === 'running' ? _ctx.t('running') : _ctx.t('waiting')), 1)
+                                              _createTextVNode(_toDisplayString(r.requestedByName || r.requestedBy) + " · " + _toDisplayString(r.status === 'running' ? _ctx.t('running') : _ctx.t('waiting')), 1)
                                             ]),
                                             _: 2
                                           }, 1024)
@@ -4172,7 +4280,7 @@
                           : _createCommentVNode("", true),
                         (_ctx.host && _ctx.asks.length)
                           ? (_openBlock(), _createBlock(_component_q_list, {
-                              key: 1,
+                              key: 2,
                               dense: "",
                               class: "q-mt-xs"
                             }, {
@@ -4198,7 +4306,7 @@
                                           }, 1024),
                                           _createVNode(_component_q_item_label, { caption: "" }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(r.requestedBy), 1)
+                                              _createTextVNode(_toDisplayString(r.requestedByName || r.requestedBy), 1)
                                             ]),
                                             _: 2
                                           }, 1024)
@@ -4245,7 +4353,7 @@
                           : _createCommentVNode("", true),
                         (_ctx.host)
                           ? (_openBlock(), _createElementBlock("div", {
-                              key: 2,
+                              key: 3,
                               class: "row items-center q-gutter-xs q-mt-xs"
                             }, [
                               _createElementVNode("span", { class: "text-caption" }, _toDisplayString(_ctx.t('Directors')) + ":", 1),
@@ -4290,7 +4398,7 @@
                           : _createCommentVNode("", true),
                         (_ctx.acts.length)
                           ? (_openBlock(), _createBlock(_component_q_expansion_item, {
-                              key: 3,
+                              key: 4,
                               dense: "",
                               label: _ctx.t('What it did'),
                               class: "q-mt-xs"
@@ -4311,7 +4419,7 @@
                                               }, 1024),
                                               _createVNode(_component_q_item_label, { caption: "" }, {
                                                 default: _withCtx(() => [
-                                                  _createTextVNode(_toDisplayString(a.by ? a.by + ' · ' : '') + _toDisplayString(a.url), 1)
+                                                  _createTextVNode(_toDisplayString(a.by ? _ctx.nameOf(a.by) + ' · ' : '') + _toDisplayString(a.url), 1)
                                                 ]),
                                                 _: 2
                                               }, 1024)
@@ -4331,7 +4439,7 @@
                           : _createCommentVNode("", true),
                         (_ctx.refusal)
                           ? (_openBlock(), _createElementBlock("div", {
-                              key: 4,
+                              key: 5,
                               role: "alert",
                               class: "text-negative text-caption"
                             }, _toDisplayString(_ctx.refusal), 1))

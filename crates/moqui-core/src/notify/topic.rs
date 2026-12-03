@@ -78,6 +78,13 @@ pub const EDGE_STATE: &str = "edge-state";
 /// two-second poll of the row (moqui-vault-server `lease`).
 pub const VAULT_LEASE: &str = "vault-lease";
 
+/// A presenter session's work for the node that holds its browser worker's link (plans/archive/Assist-Presenter.md
+/// §2.2, the node named by `AgentPresenterSession.ownerInstanceId`), `{"member", "action":
+/// "next"|"resume"|"end"|"size", "session", "run"}`: the queue's next request, a paused run resumed after an approval
+/// decided on another member, the browser closed after the session ended there, or the content tab's new size
+/// (moqui-host `presenter::route`).
+pub const PRESENTER: &str = "presenter";
+
 /// A listener change made on one member for every member (`set#Listener`'s `allMembers`, plans/archive/Runtime-Config.md §3.6,
 /// RC10), `{"changeId", "from", "user", "listener", "service", "settings": [{"selector", "value"}], "reason", ..}`: each
 /// other member makes the same change of itself, once, with its own guards (`crate::listeners::receive`, called from
@@ -106,6 +113,7 @@ pub const TOPICS: &[&str] = &[
     VAULT_LEASE,
     LISTENER_CHANGE,
     KEYRING_RELOAD,
+    PRESENTER,
 ];
 
 const RECENT_IDS: usize = 1024;

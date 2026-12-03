@@ -1326,6 +1326,11 @@ fn resume(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id:
     if run.surface == Surface::Mcp {
         return Ok(());
     }
+    // a presenter run goes on at the node of its session's browser, which acts on it (plans/archive/Assist-Presenter.md
+    // §2.2)
+    if run.surface == Surface::Presenter && crate::presenter::resume_elsewhere(factory, run_id) {
+        return Ok(());
+    }
     let engine = engine(factory);
     let mut sink = EventSink::new(factory, facade, run_id, &run.user_id);
     if run.pause_kind == Some(PauseKind::Budget) {

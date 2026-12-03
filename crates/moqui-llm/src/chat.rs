@@ -537,9 +537,9 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     }
-    // a mention of a presenter's chat user in its call's room is a request to the presenter (plans/Assist-Presenter.md
-    // §2.6): queued as its sender's, or answered with why not; its run holds only the request and the session's state,
-    // never the room's history, so the external-member rule below is not its
+    // a mention of a presenter's chat user in its call's room is a request to the presenter
+    // (plans/archive/Assist-Presenter.md §2.6): queued as its sender's, or answered with why not; its run holds only
+    // the request and the session's state, never the room's history, so the external-member rule below is not its
     let room_request = crate::presenter::RoomRequest {
         room_id: room_id.clone(),
         agent_user_id: agent_user_id.clone(),

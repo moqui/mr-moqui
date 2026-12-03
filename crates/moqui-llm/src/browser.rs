@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The presenter's browser (plans/Assist-Presenter.md §2.7, D26): the commands of the `browser` tool and the
+//! The presenter's browser (plans/archive/Assist-Presenter.md §2.7, D26): the commands of the `browser` tool and the
 //! [`BrowserSessions`] provider the host installs, which sends them to the worker that runs the presenter session's
 //! Chromium. The tool knows a run, not a session: the provider finds the live presenter session whose request that run
 //! is. A command is parsed by hand from JSON, never through a tagged enum, since the workspace's `serde_json` has
@@ -26,7 +26,7 @@ use serde_json::{json, Map, Value};
 /// The kinds of act on an element.
 pub const ACT_KINDS: [&str; 6] = ["click", "type", "select", "check", "scroll", "press"];
 
-/// The size presets of plans/Assist-Presenter.md §2.5: name, CSS width, height, device scale.
+/// The size presets of plans/archive/Assist-Presenter.md §2.5: name, CSS width, height, device scale.
 pub const SIZE_PRESETS: [(&str, u32, u32, u32); 12] = [
     ("390", 844, 390, 1),
     ("390-tall", 390, 844, 1),

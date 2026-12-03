@@ -13,7 +13,7 @@
  */
 
 //! A Chromium process driven over DevTools, for the PDF engine ([`crate::pdf`]) and the presenter's browser worker
-//! (plans/Assist-Presenter.md §2.2): started with only a named environment, in a process group of its own, with
+//! (plans/archive/Assist-Presenter.md §2.2): started with only a named environment, in a process group of its own, with
 //! DevTools on its pipe on Unix (a loopback port elsewhere), and its profile directory removed when it stops.
 
 use std::path::{Path, PathBuf};

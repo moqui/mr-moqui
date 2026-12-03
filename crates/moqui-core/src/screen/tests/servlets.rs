@@ -541,8 +541,9 @@ fn a_page_that_declines_a_session_sends_none_and_starts_no_visit() {
     );
 }
 
-/// A presenter's content tab (plans/Assist-Presenter.md §2.3, D22): every request of a web session its one-time key
-/// signed in runs in the read fence, so a servlet's entity write is refused, while another session's same write runs.
+/// A presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of a web session its one-time
+/// key signed in runs in the read fence, so a servlet's entity write is refused, while another session's same write
+/// runs.
 #[test]
 fn a_presenter_content_session_writes_nothing() {
     let scripts = Scripts::new("presenter");

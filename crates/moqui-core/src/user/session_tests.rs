@@ -1075,8 +1075,8 @@ fn login_key_header_logs_in_and_an_expired_key_does_not() {
     assert_eq!(guard.session_id(), rotated);
 }
 
-/// A presenter's sign-in key (plans/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in takes it
-/// once and marks the session, and the attribute setters app code reaches leave the mark alone.
+/// A presenter's sign-in key (plans/archive/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in
+/// takes it once and marks the session, and the attribute setters app code reaches leave the mark alone.
 #[test]
 fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
     let (_lock, ctx, facade, _key) = setup();
@@ -1114,6 +1114,25 @@ fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
         .update_all([("thruDate".to_string(), stamp(1))])
         .unwrap();
     assert!(login::sign_in_presenter_key(&late).is_err(), "past its minute");
+}
+
+/// The sockets that check a session cookie outside the screen requests find a presenter's mark by the session's id once
+/// its request ended (live on this node), and refuse a content tab (notws `user_of`).
+#[test]
+fn a_presenter_sessions_mark_is_found_by_its_id() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "presenter.socket", "Secret1!");
+    let key = login::make_presenter_key("presenter.socket", "content:P3").unwrap();
+    let id = {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::sign_in_presenter_key(&key).unwrap();
+        guard.session_id()
+    };
+    assert_eq!(presenter_mark_of(&factory, &id).as_deref(), Some("content:P3"));
+    assert_eq!(presenter_mark_of(&factory, "no-such-session"), None);
 }
 
 #[test]

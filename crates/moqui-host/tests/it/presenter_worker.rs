@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The presenter's browser worker on its own (plans/Assist-Presenter.md §2.2, §2.7 to §2.9): no database and no
+//! The presenter's browser worker on its own (plans/archive/Assist-Presenter.md §2.2, §2.7 to §2.9): no database and no
 //! server, a loopback page standing in for the server's origin. The worker's socket refuses a node without its token;
-//! a session signs in with its one-time key in a POST body, reads the page, types and clicks, refuses a password field
-//! and an external site, and ends. With no Chromium, or one that will not run with its sandbox, the test logs that and
-//! passes.
+//! a session signs in with its one-time key in a POST body, reads the page, types and clicks, refuses a password field,
+//! an upload and an external site, and ends. With no Chromium, or one that will not run with its sandbox, the test logs
+//! that and passes.
 #![cfg(feature = "presenter")]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -33,6 +33,7 @@ use tokio_tungstenite::tungstenite::Message;
 const HOME: &str = "<!doctype html><title>Orders</title><h1>Find Orders</h1>\
     <label>Region <input id=region></label>\
     <label>Password <input id=pw type=password></label>\
+    <label>Attachment <input id=file type=file></label>\
     <button onclick=\"document.getElementById('out').textContent = document.getElementById('region').value + ' shown'\">Show</button>\
     <p id=out>nothing yet</p>";
 
@@ -240,6 +241,21 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         assert_eq!(secret["ok"], false);
         assert_eq!(secret["error"], "refused");
         assert!(secret["message"].as_str().unwrap().contains("no passwords"), "{secret}");
+
+        // a file input opens no chooser and is given nothing
+        let attachment = text
+            .lines()
+            .find(|line| line.trim_start().starts_with('[') && line.contains("Attachment"))
+            .map(|line| ref_of(line, "Attachment"))
+            .unwrap_or_else(|| panic!("the file input in {text}"));
+        let upload = ask(
+            &mut socket,
+            &mut id,
+            command(json!({ "action": "act", "ref": attachment, "kind": "click" })),
+        )
+        .await;
+        assert_eq!(upload["ok"], true, "{upload}");
+        assert!(upload["text"].as_str().unwrap().contains("uploads nothing"), "{upload}");
 
         let stale = ask(
             &mut socket,

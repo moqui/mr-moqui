@@ -324,6 +324,40 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
+## Assist presenter
+
+From [Assist-Presenter](archive/Assist-Presenter.md), archived 2026-12-02 with AP0 run and AP1 to AP3 built and
+finished (the panel's settings, the owner node's work in a cluster, the acceptance walk `PresenterFlow`); the checks in
+a live call are in [Testing-Needed](Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway). Guide
+[Assist, Presenter in a call](../docs/ai/Assist.md#presenter-in-a-call). The phases not built, each designed in the
+archived plan:
+- **AP4, a host's takeover** (§2.6, D18): Take over and Hand back, a host's clicks, scrolls and keys on the stream held
+  to the content tab and its read-only session, one driver at a time, the act log's host lines.
+- **AP5, external sites** (§2.8, §2.9, D6, D27, D28): the start's toggle (refused `notYet` today; the proxy's public
+  addresses and `calls/presenter@external-allow` and `@external-block` are built), the submit cards that ask the
+  requester before a request that is not a GET or a form submit leaves (`Fetch.requestPaused`, with a
+  `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](Autofill-Tools.md) §7.4 decides, a bot
+  check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
+  cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
+  Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
+- **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
+  computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
+- **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker.
+- **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.
+- **AP9, the browser in the host's desktop app** (§2.15) and **AP10, control of a desktop or a phone** (§2.16,
+  research: a spike, then a plan of its own).
+- **Left from AP2**: tab audio (a host's toggle, and the presenter's audio kept out of phone legs' mix; `tabAudio`
+  stays off); a session placed on a worker of the call's media node, then any worker with room (D17: today the node
+  that starts it places it on its own workers); "sharp" capture at device pixels up to 3840 at a lower frame rate,
+  which AP0 left to a measurement; a warm pool of started browsers (`@warm-browsers`, 0 by default, for busy servers).
+- **From the security pass** ([Attack-Surface-AI, The presenter](../docs/security/Attack-Surface-AI.md#the-presenter)):
+  `wss://` to the workers with a pinned certificate (SEC-AI-104; a readiness warning covers a remote `ws://` worker in
+  production today); popups of the content tab attached, or closed at once, so none escapes the WebRTC removal and the
+  `Fetch` rules, before AP5 (SEC-AI-106); the call tab's web session held to the call page, its transitions and
+  `/notws` (SEC-AI-108).
+- **Later and not in scope** (§7): an agent with a vault's lease that signs in to an external site, more than one
+  presenter in a call or one in a call nobody started, presenting into another meeting service, the iOS app.
+
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
 

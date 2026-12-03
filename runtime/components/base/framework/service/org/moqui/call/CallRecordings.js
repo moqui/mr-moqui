@@ -112,10 +112,14 @@ function canRead(recording, userId) {
   return isHost(one(SESSION, { callSessionId: recording.callSessionId }), userId)
 }
 
+/**
+ * The presenter's call tab is no one to tell or to wait for: the recording's notice to the people covers its picture
+ * (plans/archive/Assist-Presenter.md §2.10).
+ */
+const isPersonLeg = (leg) => leg.legTypeEnumId !== 'CltBrowser'
+
 function currentLegs(callSessionId) {
-  // the presenter's call tab is no one to tell or to wait for: the recording's notice to the people covers its picture
-  // (plans/Assist-Presenter.md §2.10)
-  return rows(LEG, { callSessionId, statusId: 'ClsAnswered' }).filter((leg) => leg.legTypeEnumId !== 'CltBrowser')
+  return rows(LEG, { callSessionId, statusId: 'ClsAnswered' }).filter(isPersonLeg)
 }
 
 function activeRecording(callSessionId) {
@@ -457,7 +461,7 @@ function withdraw(p) {
  */
 function notifyLeg(p) {
   const leg = one(LEG, { callLegId: p.callLegId })
-  if (!leg || WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) return { notified: false }
+  if (!leg || !isPersonLeg(leg) || WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) return { notified: false }
   const out = ec.service.sync().name('org.moqui.call.VoiceServices.notify#PhoneLeg').parameters({
     callLegId: leg.callLegId, notice: p.ackRequired === true || p.ackRequired === 'true' ? 'recordingAck' : 'recording',
   }).disableAuthz().call() || {}
@@ -494,7 +498,7 @@ function callChange(p) {
       return {}
     }
     const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
-    if (p.change === 'legBound' && leg?.statusId === 'ClsAnswered') {
+    if (p.change === 'legBound' && leg?.statusId === 'ClsAnswered' && isPersonLeg(leg)) {
       notice(recording, leg, false)
     } else if (p.change === 'legLeft' && leg) {
       const now = ec.user.nowTimestamp

@@ -133,7 +133,7 @@
         // ({route, routes}: earpiece, speaker, wired, bluetooth), and the app in picture-in-picture
         hostAudio: null,
         hostPip: false,
-        // the Assist presenter of the current call (plans/Assist-Presenter.md §2.10): its last notice ({presenterSessionId,
+        // the Assist presenter of the current call (plans/archive/Assist-Presenter.md §2.10): its last notice ({presenterSessionId,
         // state, agentName, account, externalWeb, guestsView, size, pauseReason, directors, queue, acts}) or null; the
         // internal screen its browser shows, for Open in my view ({path, params}); the Add Assist presenter dialog
         presenter: null,
@@ -1100,7 +1100,7 @@
             }
             // the call on hold joined again (its lobby's Join): it is held no more
             if (state.held && state.held.callSessionId === callSessionId) state.held = null;
-            // the presenter's call tab (plans/Assist-Presenter.md §2.4): no camera or microphone, only its capture
+            // the presenter's call tab (plans/archive/Assist-Presenter.md §2.4): no camera or microphone, only its capture
             const publishOnly = !!options.publishOnly;
             if (publishOnly) call.presenterTab = true;
             const video = !publishOnly && options.video !== false && !state.settings.cameraOff;
@@ -1521,7 +1521,7 @@
         // ---- screen share: a track of its own, offered by the page; the SFU answers ----
         // The engine grants a leg the stage before it can publish. The browser's picker is
         // opened by a second user gesture after the grant, including an asynchronous host approval.
-        // ---- the Assist presenter (plans/Assist-Presenter.md §2.4, §2.6, §2.10) ----
+        // ---- the Assist presenter (plans/archive/Assist-Presenter.md §2.4, §2.6, §2.10) ----
         // A share's kinds: a person's screen, and the presenter's browser.
         shareKind(kind) { return kind === "screen" || kind === "browser"; },
         presenterFrame(frame) {
@@ -2934,7 +2934,7 @@
             sealable() { return call.nativeSealSupported(); },
             host() { return !!this.view?.participants?.some(p => p.userId && p.userId === call.me && p.role === "host"); },
             sharing() { return call.shareKind(this.call.stage.kind); },
-            // the Assist presenter's browser on the stage (plans/Assist-Presenter.md §2.4, §2.10)
+            // the Assist presenter's browser on the stage (plans/archive/Assist-Presenter.md §2.4, §2.10)
             browserStage() { return this.call.stage.kind === "browser"; },
             presenterNotice() { return this.browserStage ? this.call.presenter : null; },
             presenterBanner() {
@@ -2944,7 +2944,8 @@
                     n.externalWeb ? t("external sites on") : t("internal only")].filter((part) => part).join(" · ");
             },
             presenterPaused() { return !!this.presenterNotice && this.presenterNotice.state === "paused"; },
-            guestHidden() { return this.guest && this.browserStage && !this.stream && !(this.presenterNotice && this.presenterNotice.guestsView); },
+            // a guest is offered the presenter's track but sent no media until the host lets guests watch (§2.10)
+            guestHidden() { return this.guest && this.browserStage && !(this.presenterNotice && this.presenterNotice.guestsView); },
             inkAllowed() {return this.mine || this.call.stage.inkMode==="everyone" || (this.call.stage.inkMode==="hosts" && this.host);},
             boardId() { return this.call.stage.kind === "board" ? this.call.stage.wikiPageId : null; },
             guest() { return call.guest; },
@@ -3135,7 +3136,7 @@
                 <q-btn v-if="mine || host" dense flat :disable="!call.inkStrokes.length" :label="t('Clear ink')" @click="drawInk('clear')"/>
                 <q-btn v-if="!guest" dense flat icon="sym_o_camera_alt" :label="t('Snapshot to board')" @click="snapshot"/>
             </div>
-            <div v-if="sharing && stream" ref="viewport" class="m-present-viewport relative-position" :class="{'m-present-preview':mine}"
+            <div v-if="sharing && stream && !guestHidden" ref="viewport" class="m-present-viewport relative-position" :class="{'m-present-preview':mine}"
                 :style="{height:mine?'8rem':landscape?'calc(100dvh - 3rem)':'min(58dvh,48rem)',maxWidth:mine?'15rem':'100%',background:'#121212',borderRadius:'8px',overflow:'hidden',touchAction:'none'}"
                 @wheel="wheel" @pointerdown="pointer($event,'start')" @pointermove="pointer($event,'move')" @pointerup="pointer($event,'end')" @pointercancel="pointer($event,'end')">
                 <div class="relative-position" :style="{width:'100%',height:'100%',transform:'translate('+x+'px,'+y+'px) scale('+scale+')'}">
@@ -3143,7 +3144,7 @@
                     <m-ink-layer :active="inkAllowed && annotating" :strokes="call.inkStrokes" :hidden-echo="call.stage.inkEmbedded" :tool="inkTool" :color="inkColor" :pin="inkPin" @stroke="s=>drawInk('stroke',{stroke:s})"/>
                 </div>
             </div>
-            <div v-if="sharing && stream && !mine" class="row items-center q-gutter-xs">
+            <div v-if="sharing && stream && !mine && !guestHidden" class="row items-center q-gutter-xs">
                 <q-btn flat dense :label="t('Fit')" @click="fit"/><q-btn flat dense label="100%" @click="actual"/>
                 <q-btn flat dense icon="sym_o_fullscreen" :aria-label="t('Full screen stage')" @click="fullscreen"/>
             </div>
@@ -3156,7 +3157,7 @@
         </section>`
     };
 
-    // The Assist presenter of a call (plans/Assist-Presenter.md §2.1, §2.6, §2.11): a host's dialog that starts one, and the
+    // The Assist presenter of a call (plans/archive/Assist-Presenter.md §2.1, §2.6, §2.11): a host's dialog that starts one, and the
     // panel of a live one for the call's hosts and its directors (its queue, asks, directors, acts, Pause, Resume, Stop
     // presentation and End), and Ask the presenter for the rest of the signed-in members. The services are
     // org.moqui.agent.PresenterServices through the transitions of BasicComms Calls.xml.
@@ -3172,12 +3173,19 @@
         exists: "This call already has a presenter",
         failed: "The presenter's browser did not start"
     };
+    // a size of the start dialog or the panel: a preset, or the custom width, height and scale (WIDTHxHEIGHTxSCALE)
+    const presenterSizeOf = (choice, custom) => choice === "custom"
+        ? `${Math.round(Number(custom.width) || 0)}x${Math.round(Number(custom.height) || 0)}x${custom.scale2 ? 2 : 1}` : choice;
     components["m-call-presenter"] = {
         name: "mCallPresenter",
         props: { view: Object },
         data() {
             return { call: state, profiles: [], agentId: null, size: "1440", guestsView: false, agentMayResize: false,
-                busy: false, refusal: "", requestText: "", askText: "", directorId: null };
+                busy: false, refusal: "", requestText: "", askText: "", directorId: null,
+                // Custom in the size menus: its width and height in CSS pixels, and a device scale of 2
+                custom: { width: 1600, height: 1000, scale2: false }, panelSize: null,
+                // the panel's data (get#PresenterPanel), fetched on each notice: never in the notice every leg gets
+                panelData: { queue: [], acts: [] } };
         },
         computed: {
             p() { return this.call.presenter; },
@@ -3189,9 +3197,9 @@
             // Ask the presenter: a signed-in member who does not direct it; guests and phones never direct or ask
             canAsk() { return !!this.p && !this.panel && !moqui.call.guest && this.p.state !== "ended"; },
             paused() { return !!this.p && this.p.state === "paused"; },
-            queue() { return ((this.p && this.p.queue) || []).filter((r) => ["queued", "running"].includes(r.status)); },
-            asks() { return ((this.p && this.p.queue) || []).filter((r) => r.status === "asked"); },
-            acts() { return ((this.p && this.p.acts) || []).slice(-20); },
+            queue() { return (this.panelData.queue || []).filter((r) => ["queued", "running"].includes(r.status)); },
+            asks() { return (this.panelData.queue || []).filter((r) => r.status === "asked"); },
+            acts() { return (this.panelData.acts || []).slice(-20); },
             directors() { return (this.p && this.p.directors) || []; },
             // the signed-in people in the call a host may name: not hosts, not agents or the presenter, not directors yet
             candidates() {
@@ -3199,21 +3207,41 @@
                     !x.agent && !x.browser && !this.directors.includes(x.userId)).map((x) => ({ value: x.userId, label: x.displayName }));
             },
             onStage() { return this.call.stage.kind === "browser"; },
-            sizeOptions() { return PRESENTER_SIZES.map((value) => ({ value, label: value.replace("-tall", " " + t("tall")) })); },
+            sizeOptions() {
+                return PRESENTER_SIZES.map((value) => ({ value, label: value.replace("-tall", " " + t("tall")) }))
+                    .concat([{ value: "custom", label: t("Custom") }]);
+            },
+            // the stage is free again after another presenter, or a host's Stop: a host may take it back
+            stageBack() { return this.paused && ["stageTaken", "stopped"].includes(this.p.pauseReason) && !!this.p.stageFree; },
+            // a host raises the cap once, up to the profile's maximum (§2.11)
+            canRaise() { return this.host && this.paused && this.p.pauseReason === "sessionCap" && !this.p.capRaised; },
+            // the notice's revision while this person sees the panel
+            panelRev() { return this.panel ? this.p.presenterSessionId + ":" + this.p.rev : null; },
             pauseText() {
                 const why = this.p && this.p.pauseReason;
+                if (this.stageBack) return t("The stage is free: present again?");
                 return why === "sessionCap" ? t("Paused: the presenter reached its limit for this call")
-                    : why === "failures" ? t("Paused: its last requests failed") : t("Paused");
+                    : why === "failures" ? t("Paused: its last requests failed")
+                    : why === "stageTaken" ? t("Paused: someone else is presenting")
+                    : why === "stopped" ? t("Paused: a host stopped the presentation")
+                    : why === "noHost" ? t("Paused: no host is in the call") : t("Paused");
             }
         },
         watch: {
-            "call.presenterDialog"(open) { if (open) this.loadProfiles(); }
+            "call.presenterDialog"(open) { if (open) this.loadProfiles(); },
+            panelRev: { handler() { this.loadPanel(); }, immediate: true }
         },
         methods: {
             t,
             nameOf(userId) {
                 const found = ((this.view && this.view.participants) || []).find((x) => x.userId === userId);
                 return found ? found.displayName : userId;
+            },
+            loadPanel() {
+                if (!this.panelRev) { this.panelData = { queue: [], acts: [] }; return; }
+                const rev = this.panelRev;
+                moqui.call.request("presenterPanel", { callSessionId: this.call.current, presenterSessionId: this.p.presenterSessionId }, "GET", true)
+                    .then((json) => { if (rev === this.panelRev && !json.reasonCode) this.panelData = { queue: json.queue || [], acts: json.acts || [] }; }, () => {});
             },
             loadProfiles() {
                 this.refusal = "";
@@ -3226,7 +3254,7 @@
                 if (!this.agentId || this.busy) return;
                 this.busy = true;
                 this.refusal = "";
-                moqui.call.request("startPresenter", { callSessionId: this.call.current, agentId: this.agentId, size: this.size,
+                moqui.call.request("startPresenter", { callSessionId: this.call.current, agentId: this.agentId, size: presenterSizeOf(this.size, this.custom),
                     guestsView: this.guestsView, agentMayResize: this.agentMayResize }, "POST", true).then((json) => {
                     this.busy = false;
                     if (json.reasonCode) this.refusal = t(PRESENTER_REFUSALS[json.reasonCode] || "The presenter could not start");
@@ -3240,6 +3268,13 @@
                 });
             },
             stopPresentation() { moqui.call.stageCommand("stop", { previousLegId: this.call.stage.callLegId }); },
+            // the panel's size menu: a preset at once, Custom once its width and height are given
+            changeSize(choice) {
+                this.panelSize = choice;
+                if (choice !== "custom") this.act("updatePresenter", { size: choice });
+            },
+            applyCustomSize() { this.act("updatePresenter", { size: presenterSizeOf("custom", this.custom) }); },
+            setToggle(name, value) { this.act("updatePresenter", { [name]: value }); },
             end() {
                 const text = t("End the Assist presenter? Its browser closes and its requests are dropped.");
                 const ok = moqui.confirmAction ? moqui.confirmAction(text) : Promise.resolve(root.confirm(text));
@@ -3270,6 +3305,8 @@
             '<q-select dense outlined emit-value map-options v-model="agentId" :options="profiles" :label="t(\'Presenter profile\')">' +
             '<template v-slot:no-option><q-item><q-item-section class="text-grey">{{t(\'No presenter profile you may use\')}}</q-item-section></q-item></template></q-select>' +
             '<q-select dense outlined emit-value map-options v-model="size" :options="sizeOptions" :label="t(\'Size\')"></q-select>' +
+            '<div v-if="size === \'custom\'" class="row q-gutter-sm items-center"><q-input dense outlined type="number" class="col" v-model.number="custom.width" :label="t(\'Width\')"></q-input>' +
+            '<q-input dense outlined type="number" class="col" v-model.number="custom.height" :label="t(\'Height\')"></q-input><q-toggle v-model="custom.scale2" :label="t(\'Scale 2\')"></q-toggle></div>' +
             '<q-toggle v-model="guestsView" :label="t(\'Guests may watch\')"></q-toggle>' +
             '<q-toggle v-model="agentMayResize" :label="t(\'Let the presenter change its size\')"></q-toggle>' +
             '<q-toggle :model-value="false" disable :label="t(\'External sites (not available yet)\')"></q-toggle>' +
@@ -3285,17 +3322,26 @@
             '<span class="text-caption m-muted">· {{p.size}} · {{p.externalWeb ? t(\'external sites on\') : t(\'internal only\')}}{{p.guestsView ? \' · \' + t(\'guests may watch\') : \'\'}}</span>' +
             '<q-chip v-if="paused" dense square color="warning" text-color="black">{{pauseText}}</q-chip><q-space></q-space>' +
             '<q-btn v-if="!paused" flat dense no-caps icon="sym_o_pause" :label="t(\'Pause\')" @click="act(\'pausePresenter\')"></q-btn>' +
-            '<q-btn v-if="paused && host" flat dense no-caps icon="sym_o_play_arrow" :label="t(\'Resume\')" @click="act(\'resumePresenter\')"></q-btn>' +
+            '<q-btn v-if="paused && host" flat dense no-caps icon="sym_o_play_arrow" :color="stageBack ? \'primary\' : undefined" :label="stageBack ? t(\'Present again\') : t(\'Resume\')" @click="act(\'resumePresenter\')"></q-btn>' +
+            '<q-btn v-if="canRaise" flat dense no-caps icon="sym_o_trending_up" :label="t(\'Raise the limit\')" @click="act(\'raisePresenterCap\')"></q-btn>' +
             '<q-btn v-if="host && onStage" flat dense no-caps icon="sym_o_cancel_presentation" :label="t(\'Stop presentation\')" @click="stopPresentation"></q-btn>' +
             '<q-btn v-if="host" flat dense no-caps color="negative" icon="sym_o_stop_circle" :label="t(\'End\')" @click="end"></q-btn></div>' +
+            // a host's settings (§2.5, §2.10): the size, guests watching, and the presenter changing its own size
+            '<div v-if="host" class="row items-center q-gutter-xs q-mt-xs m-call-presenter-settings">' +
+            '<q-select dense outlined emit-value map-options :model-value="panelSize || p.size" :options="sizeOptions" :label="t(\'Size\')" style="min-width:9rem" @update:model-value="changeSize"></q-select>' +
+            '<template v-if="panelSize === \'custom\'"><q-input dense outlined type="number" style="width:6rem" v-model.number="custom.width" :label="t(\'Width\')"></q-input>' +
+            '<q-input dense outlined type="number" style="width:6rem" v-model.number="custom.height" :label="t(\'Height\')"></q-input>' +
+            '<q-toggle v-model="custom.scale2" :label="t(\'Scale 2\')"></q-toggle><q-btn flat dense no-caps :label="t(\'Apply\')" @click="applyCustomSize"></q-btn></template>' +
+            '<q-toggle :model-value="!!p.guestsView" :label="t(\'Guests may watch\')" @update:model-value="(v) => setToggle(\'guestsView\', v)"></q-toggle>' +
+            '<q-toggle :model-value="!!p.agentMayResize" :label="t(\'Let the presenter change its size\')" @update:model-value="(v) => setToggle(\'agentMayResize\', v)"></q-toggle></div>' +
             '<form class="row q-gutter-xs q-mt-xs" @submit.prevent="sendRequest"><q-input dense outlined class="col" v-model="requestText" :label="t(\'Ask Assist to…\')"></q-input>' +
             '<q-btn unelevated no-caps color="primary" type="submit" :disable="!requestText.trim()" :label="t(\'Send\')"></q-btn></form>' +
             '<q-list v-if="queue.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Requests\')}}</q-item-label>' +
             '<q-item v-for="r in queue" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label>' +
-            '<q-item-label caption>{{r.requestedBy}} · {{r.status === \'running\' ? t(\'running\') : t(\'waiting\')}}</q-item-label></q-item-section>' +
+            '<q-item-label caption>{{r.requestedByName || r.requestedBy}} · {{r.status === \'running\' ? t(\'running\') : t(\'waiting\')}}</q-item-label></q-item-section>' +
             '<q-item-section v-if="host" side><q-btn flat dense no-caps :label="r.status === \'running\' ? t(\'Cancel\') : t(\'Drop\')" @click="act(r.status === \'running\' ? \'cancelPresenterRequest\' : \'dropPresenterRequest\', {presenterRequestId: r.presenterRequestId})"></q-btn></q-item-section></q-item></q-list>' +
             '<q-list v-if="host && asks.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Asks\')}}</q-item-label>' +
-            '<q-item v-for="r in asks" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label><q-item-label caption>{{r.requestedBy}}</q-item-label></q-item-section>' +
+            '<q-item v-for="r in asks" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label><q-item-label caption>{{r.requestedByName || r.requestedBy}}</q-item-label></q-item-section>' +
             '<q-item-section side class="row no-wrap"><q-btn flat dense no-caps :label="t(\'Approve once\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'once\'})"></q-btn>' +
             '<q-btn flat dense no-caps :label="t(\'Approve and make director\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'director\'})"></q-btn>' +
             '<q-btn flat dense no-caps color="negative" :label="t(\'Decline\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'decline\'})"></q-btn></q-item-section></q-item></q-list>' +
@@ -3305,7 +3351,7 @@
             '<q-btn v-if="directorId" flat dense no-caps :label="t(\'Add\')" @click="grant"></q-btn></div>' +
             '<q-expansion-item v-if="acts.length" dense :label="t(\'What it did\')" class="q-mt-xs"><q-list dense>' +
             '<q-item v-for="(a, i) in acts" :key="i"><q-item-section><q-item-label class="text-caption">{{a.summary || (a.tool + \' \' + (a.action || \'\'))}}</q-item-label>' +
-            '<q-item-label caption>{{a.by ? a.by + \' · \' : \'\'}}{{a.url}}</q-item-label></q-item-section></q-item></q-list></q-expansion-item>' +
+            '<q-item-label caption>{{a.by ? nameOf(a.by) + \' · \' : \'\'}}{{a.url}}</q-item-label></q-item-section></q-item></q-list></q-expansion-item>' +
             '<div v-if="refusal" role="alert" class="text-negative text-caption">{{refusal}}</div></q-card>' +
             // Ask the presenter (§2.6): a host approves it in the panel
             '<form v-if="canAsk" class="m-call-presenter-ask row q-gutter-xs q-mb-sm" @submit.prevent="sendAsk">' +
@@ -4197,7 +4243,7 @@
         computed: {
             phoneParticipants() { return (this.view.participants || []).filter((p) => p.identity === "phone" && p.inCall); },
             host() { return (this.view.participants || []).some((p) => p.userId && p.userId === moqui.call.me && p.role === "host"); },
-            // a host adds the Assist presenter (plans/Assist-Presenter.md §2.1): not in an encrypted call, one at a time
+            // a host adds the Assist presenter (plans/archive/Assist-Presenter.md §2.1): not in an encrypted call, one at a time
             canAddPresenter() { return this.host && !this.view.e2ee && !this.state.presenter; },
             hasPhone() { return this.phoneParticipants.length > 0; },
             held() { return this.phoneParticipants.some((p) => p.onHold); },

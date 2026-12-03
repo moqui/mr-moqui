@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The presenter in its call (plans/Assist-Presenter.md §2.4, §2.10, §2.11): the agent's membership of the call's
-//! room, its CltBrowser leg and the call tab the worker opens after the start commits, the `browser` stage, the notice
-//! every leg gets, a stage taken or a leg gone, and the automatic stops.
+//! The presenter in its call (plans/archive/Assist-Presenter.md §2.4, §2.10, §2.11): the agent's membership of the
+//! call's room, its CltBrowser leg and the call tab the worker opens after the start commits, the `browser` stage, the
+//! notice every leg gets, a stage taken or a leg gone, and the automatic stops.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -39,6 +39,8 @@ moqui_core::extension::submit! {
 fn register_services(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, stage_lost)?;
     moqui_core::rust_service!(map, leg_left)?;
+    moqui_core::rust_service!(map, rebound)?;
+    moqui_core::rust_service!(map, stage_freed)?;
     Ok(())
 }
 
@@ -267,7 +269,8 @@ pub(crate) fn notify(facade: &EntityFacade, session: &EntityValue) {
     }
 }
 
-/// The notice's fields (the call client's banner and panel).
+/// The notice's fields (the call client's banner, and whether the panel shows): every leg of the call gets them,
+/// guests included, so they say nothing of the requests, the acts or the content tab's page.
 pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
     let state = match text(session, "statusId").as_str() {
         "AgpnLive" => "live",
@@ -302,7 +305,7 @@ pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
         })
         .unwrap_or_default();
     let session_id = text(session, "presenterSessionId");
-    let mut notice = json!({
+    json!({
         "presenterSessionId": session_id,
         "state": state,
         "agentName": profile.as_ref().map(|p| text(p, "agentName")).unwrap_or_default(),
@@ -311,14 +314,28 @@ pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
         "guestsView": text(session, "guestsView") == "Y",
         "tabAudio": text(session, "tabAudio") == "Y",
         "agentMayResize": text(session, "agentMayResize") == "Y",
+        "capRaised": text(session, "capRaised") == "Y",
         "size": text(session, "size"),
         "pauseReason": text(session, "pauseReason"),
         "callLegId": text(session, "callLegId"),
-        "url": text(session, "currentUrl"),
-        "title": text(session, "currentTitle"),
-    });
-    super::services::add_queue_to_notice(facade, &session_id, &mut notice);
-    notice
+        // who sees the panel; the panel's data is get#PresenterPanel's, so a guest never gets the requests or the acts
+        "directors": super::direct::directors(facade, &session_id),
+        // a change the panel fetches again for (each notice is one: a request, an ask, a director, a page, a pause)
+        "rev": moqui_core::user::now_millis(),
+        // nobody presents: a presenter paused because its stage was taken may take it back (Present again)
+        "stageFree": stage_free(facade, &text(session, "callSessionId")),
+    })
+}
+
+/// Whether nobody presents in the call (its stage has no leg).
+fn stage_free(facade: &EntityFacade, call_id: &str) -> bool {
+    let Ok(Some(call)) = one(facade, "moqui.call.CallSession", "callSessionId", call_id) else {
+        return false;
+    };
+    serde_json::from_str::<Json>(&text(&call, "stageState"))
+        .ok()
+        .and_then(|stage| stage.get("callLegId").and_then(Json::as_str).map(str::to_string))
+        .is_none_or(|leg| leg.is_empty())
 }
 
 /// `stageLost#Presenter` (internal, from CallStage after the commit): the presenter's stage was stopped or taken; the
@@ -350,8 +367,51 @@ pub(crate) fn stage_lost(parameters: &BTreeMap<String, Value>, facade: &EntityFa
     Ok(BTreeMap::new())
 }
 
+/// `rebound#Presenter` (internal, from Calls.js after the commit): the call tab connected again, which ended its stage;
+/// a live presenter takes it again, or pauses when another presenter took it meanwhile.
+pub(crate) fn rebound(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> super::services::Out {
+    let leg = parameters
+        .get("callLegId")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let Some(mut session) = one(facade, SESSION, "callLegId", &leg)? else {
+        return Ok(BTreeMap::new());
+    };
+    if text(&session, "statusId") != "AgpnLive" || present(&leg) {
+        return Ok(BTreeMap::new());
+    }
+    session.set("statusId", Value::string("AgpnPaused"));
+    session.set("pauseReason", Value::string("stageTaken"));
+    session.update(facade)?;
+    super::services::cancel_running(facade, &text(&session, "presenterSessionId"))?;
+    notify(facade, &session);
+    Ok(BTreeMap::new())
+}
+
+/// `stageFreed#Presenter` (internal, from CallStage after the commit): another presenter's stage ended; a presenter
+/// paused because it was taken tells its hosts (the notice's `stageFree`), who may take it back with Present again.
+pub(crate) fn stage_freed(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> super::services::Out {
+    let call = parameters
+        .get("callSessionId")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let sessions = facade
+        .find(SESSION)?
+        .eq("callSessionId", Value::string(&call))
+        .eq("statusId", Value::string("AgpnPaused"))
+        .eq("pauseReason", Value::string("stageTaken"))
+        .use_cache(false)
+        .list()?;
+    for session in sessions.values() {
+        notify(facade, session);
+    }
+    Ok(BTreeMap::new())
+}
+
 /// `legLeft#Presenter` (internal, from Calls.js after the commit): the call tab's leg left (a host removed it, its
-/// socket was lost, the call ended); the session ends.
+/// socket was lost, the call ended, the call was merged into another); the session ends.
 pub(crate) fn leg_left(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> super::services::Out {
     let leg = parameters
         .get("callLegId")
@@ -363,7 +423,11 @@ pub(crate) fn leg_left(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
         .unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     if let Some(session) = one(facade, SESSION, "callLegId", &leg)? {
-        let why = if reason == "CerRemoved" { "removed" } else { "legLeft" };
+        let why = match reason.as_str() {
+            "CerRemoved" => "removed",
+            "CerMerged" => "merged",
+            _ => "legLeft",
+        };
         if end_row(facade, &text(&session, "presenterSessionId"), why)? {
             super::services::end_on_worker(&session);
         }
@@ -471,6 +535,19 @@ fn check(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> Resul
             super::services::cancel_running(facade, &id)?;
             notify(facade, &row);
         }
+    }
+    // the sessions ended lately, here or on another node whose ask did not come: their browsers close (the worker
+    // answers an ended one as not found)
+    let since = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 2 * CHECK_EVERY.as_millis() as i64);
+    let ended = facade
+        .find(SESSION)?
+        .eq("ownerInstanceId", Value::string(&node))
+        .eq("statusId", Value::string("AgpnEnded"))
+        .condition(moqui_core::entity::Condition::greater("endDate", since))
+        .use_cache(false)
+        .list()?;
+    for session in ended.values() {
+        super::services::end_on_worker(session);
     }
     Ok(())
 }

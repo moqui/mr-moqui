@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Directing a presenter (plans/Assist-Presenter.md §2.6, AP3): the call's hosts and the directors they name send
-//! requests (a mention of the presenter in the call's room, or the panel's box); anyone else in the call asks, and a
-//! host approves the ask once, approves it and makes the asker a director, or declines it; a host drops a waiting
+//! Directing a presenter (plans/archive/Assist-Presenter.md §2.6, AP3): the call's hosts and the directors they name
+//! send requests (a mention of the presenter in the call's room, or the panel's box); anyone else in the call asks, and
+//! a host approves the ask once, approves it and makes the asker a director, or declines it; a host drops a waiting
 //! request or cancels the running one. The narration line before a run's first browser act, and the content tab's
 //! reload after a write the room approved.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
@@ -119,9 +119,11 @@ fn is_director(facade: &EntityFacade, session_id: &str, user_id: &str) -> Result
         > 0)
 }
 
-/// Whether `user_id` directs the session: a host of its call, or a director.
+/// Whether `user_id` directs the session: a host of its call, or a director still admitted to it (a participant a host
+/// removed no longer directs).
 pub(crate) fn may_direct(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
-    Ok(is_host(facade, session, user_id)? || is_director(facade, &text(session, "presenterSessionId"), user_id)?)
+    Ok(is_host(facade, session, user_id)?
+        || (is_director(facade, &text(session, "presenterSessionId"), user_id)? && in_call(facade, session, user_id)?))
 }
 
 /// Whether `user_id` is a signed-in participant of the session's call (an ask's sender); guests and phones are not.
@@ -460,8 +462,14 @@ fn pending_text() -> &'static Mutex<HashMap<String, String>> {
     TEXT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The tool calls of each run whose approval was given and whose result has not come yet.
+fn approved_calls() -> &'static Mutex<HashMap<String, HashSet<String>>> {
+    static CALLS: OnceLock<Mutex<HashMap<String, HashSet<String>>>> = OnceLock::new();
+    CALLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// The narration line (§2.6): the run's first text, posted in the room as the presenter's before its first browser act;
-/// and the content tab reloaded after an approval was decided (an internal write the room approved, §2.8).
+/// and the content tab reloaded once a write the room approved is done (§2.8), never at the decision or on a decline.
 pub(crate) fn narrate(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, batch: &RunEvents) {
     for (_, kind, payload) in &batch.events {
         match kind.as_str() {
@@ -488,9 +496,27 @@ pub(crate) fn narrate(factory: &Arc<ExecutionContextFactory>, facade: &EntityFac
                     lock(pending_text()).remove(&batch.run_id);
                 }
             }
-            "approval.decided" => reload_after_write(factory, facade, &batch.run_id),
+            "approval.decided" => {
+                let approved = payload.get("decision").and_then(Json::as_str) == Some("approve");
+                if let (true, Some(call)) = (approved, payload.get("toolCallId").and_then(Json::as_str)) {
+                    lock(approved_calls())
+                        .entry(batch.run_id.clone())
+                        .or_default()
+                        .insert(call.to_string());
+                }
+            }
+            "tool.result" => {
+                let call = payload.get("toolCallId").and_then(Json::as_str).unwrap_or_default();
+                let written = lock(approved_calls())
+                    .get_mut(&batch.run_id)
+                    .is_some_and(|calls| calls.remove(call));
+                if written && payload.get("status").and_then(Json::as_str) == Some("done") {
+                    reload_after_write(factory, facade, &batch.run_id);
+                }
+            }
             "run.done" => {
                 lock(pending_text()).remove(&batch.run_id);
+                lock(approved_calls()).remove(&batch.run_id);
             }
             _ => {}
         }

@@ -1293,8 +1293,8 @@ pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
     }
 }
 
-/// The session attribute that marks a presenter's web session (plans/Assist-Presenter.md §2.3): `content:<id>` for
-/// the content tab, whose every request runs in the read fence, `call:<id>` for the call tab. Only
+/// The session attribute that marks a presenter's web session (plans/archive/Assist-Presenter.md §2.3): `content:<id>`
+/// for the content tab, whose every request runs in the read fence, `call:<id>` for the call tab. Only
 /// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
 pub const PRESENTER_MARK: &str = "moqui.presenter";
 
@@ -1307,6 +1307,35 @@ pub fn set_presenter_mark(mark: &str) {
 #[must_use]
 pub fn presenter_mark() -> Option<String> {
     session_attribute(PRESENTER_MARK).filter(|mark| !mark.is_empty())
+}
+
+/// The presenter mark of the web session `session_id`, live on this node or else in its row: the sockets and streams
+/// that check a session cookie outside the screen requests refuse a presenter's content tab, which only reads
+/// (plans/archive/Assist-Presenter.md §2.3; a screen request of it runs in the read fence instead).
+#[must_use]
+pub fn presenter_mark_of(factory: &ExecutionContextFactory, session_id: &str) -> Option<String> {
+    {
+        let table = lock_sessions(factory);
+        if let Some(live) = table.sessions.get(session_id) {
+            return attribute_text(live.attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty());
+        }
+    }
+    let facade = factory.entity()?;
+    let _authz = without_authz();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .ok()?
+        .eq("sessionId", Value::string(session_id))
+        .list()
+        .ok()?;
+    let text = rows
+        .iter()
+        .next()?
+        .get("attributes")
+        .and_then(Value::as_str)?
+        .to_string();
+    let attributes = parse_attributes(&text).ok()?;
+    attribute_text(attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty())
 }
 
 /// One session attribute as text. Maps and lists are returned as JSON.

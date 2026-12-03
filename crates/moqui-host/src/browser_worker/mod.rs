@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui browser-worker` (plans/Assist-Presenter.md §2.2): the process that runs the presenter sessions' Chromium, one
-//! per session ([`session`]), and answers its nodes over the worker socket ([`protocol`]). It loads no conf and opens
-//! no database: a worker in production runs under a user of its own or in a container, with nothing of the node's.
+//! `moqui browser-worker` (plans/archive/Assist-Presenter.md §2.2): the process that runs the presenter sessions'
+//! Chromium, one per session ([`session`]), and answers its nodes over the worker socket ([`protocol`]). It loads no
+//! conf and opens no database: a worker in production runs under a user of its own or in a container, with nothing of
+//! the node's.
 //!
 //! A node dials it (`ws://`, `Authorization: Bearer <token>`, the token from `--token-file` or `--token-env`, compared
 //! in constant time). The sessions a connection starts are that connection's: they end when it closes or has been
@@ -182,6 +183,10 @@ impl Worker {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         let binary = crate::chromium::find_worker_browser(&configured);
+        // its profiles' directory, which a fresh runtime (a child's runtime/tmp) may not have yet
+        if let Err(err) = std::fs::create_dir_all(&options.temp) {
+            tracing::error!("browser worker: {} could not be made: {err}", options.temp.display());
+        }
         let sandbox = match &binary {
             Ok(binary) => probe(binary, &options.temp).await,
             Err(why) => why.clone(),
@@ -311,15 +316,26 @@ pub async fn serve(options: WorkerOptions) -> Result<(), Error> {
     Ok(())
 }
 
+/// How long a connection may take to send its handshake, before which it holds no session.
+const HANDSHAKE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// The most connections at once that have not finished their handshake; more are closed at once.
+const MAX_HANDSHAKING: usize = 16;
+
 /// Serve the nodes that dial `listener`.
 pub async fn serve_on(listener: TcpListener, worker: Arc<Worker>) {
+    let handshaking = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKING));
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
             continue;
         };
+        // a peer that opens connections and never finishes a handshake holds at most these, each for a moment
+        let Ok(permit) = Arc::clone(&handshaking).try_acquire_owned() else {
+            tracing::warn!(%peer, "browser worker: too many connections waiting for their handshake; closed");
+            continue;
+        };
         let worker = Arc::clone(&worker);
         tokio::spawn(async move {
-            if let Err(why) = connection(stream, worker).await {
+            if let Err(why) = connection(stream, worker, permit).await {
                 tracing::info!(%peer, "browser worker: connection ended: {why}");
             }
         });
@@ -337,7 +353,11 @@ fn authorized(request: &Request, token: &str) -> bool {
 }
 
 /// One node's connection.
-async fn connection(stream: TcpStream, worker: Arc<Worker>) -> Result<(), String> {
+async fn connection(
+    stream: TcpStream,
+    worker: Arc<Worker>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Result<(), String> {
     let token = worker.options.token.clone();
     // tungstenite's handshake callback: its error is the response it sends
     #[allow(clippy::result_large_err)]
@@ -353,9 +373,14 @@ async fn connection(stream: TcpStream, worker: Arc<Worker>) -> Result<(), String
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
-    let socket = tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config))
-        .await
-        .map_err(|err| format!("handshake: {err}"))?;
+    let socket = tokio::time::timeout(
+        HANDSHAKE_WAIT,
+        tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config)),
+    )
+    .await
+    .map_err(|_| "no handshake in time".to_string())?
+    .map_err(|err| format!("handshake: {err}"))?;
+    drop(permit);
     let (mut sink, mut stream) = socket.split();
     let (out, mut queue) = mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {

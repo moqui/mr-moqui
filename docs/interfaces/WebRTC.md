@@ -601,15 +601,19 @@ which ends only the share. See [Mobile-Client, Sharing the screen](../ui/Mobile-
 
 **Present this screen** lets signed-in participants follow the presenter's application screens. Each follower loads the screen with their own account. If the account cannot read a record, the call shows an access message without its parameters. **Stop following** lets the viewer browse independently. **Follow again** opens the current presentation. A guest can watch only when the presenter shares this tab through the browser picker. Phone legs receive no screen-navigation messages.
 
-**The Assist presenter** ([Assist-Presenter](../../plans/Assist-Presenter.md)) is a stage of kind `browser`: its presenter
+**The Assist presenter** ([Assist-Presenter](../../plans/archive/Assist-Presenter.md)) is a stage of kind `browser`: its presenter
 is a `CltBrowser` leg of the presenter profile's chat user, which a server browser's call tab
 (`/qapps/BasicComms/Calls/PresenterCall` with `callSessionId`, `callLegId` and `presenterSessionId`) binds with no
 camera or microphone (`call.join` with `publishOnly`), capturing the content tab with `getDisplayMedia` and no picker
-and publishing it as the leg's `screen` (and `screenAudio` when a host turned tab audio on). Every page shows a `browser`
-stage as a screen share (the share's view, pan, zoom, fullscreen and ink), with a banner from the presenter's notice,
-`{rtc: "presenter", presenterSessionId, state, agentName, account, externalWeb, guestsView, size, pauseReason, directors,
-queue, acts}`, which every leg gets; the leg is not a tile. The call tab keeps its capture off the stage (a host's Stop
-presentation pauses the agent, and the stage comes back to it). While the content tab is on an internal screen, the call
-tab sends `rtc: "follow"` `navigate` frames with its path; a member page offers it as **Open in my view**, opening that
-screen in its own shell under the member's account, and never follows it. A guest's page gets the video only when the
-host let guests watch, and says so otherwise.
+and publishing it as the leg's `screen` (tab audio stays off: its toggle is after the first release). Every page shows a
+`browser` stage as a screen share (the share's view, pan, zoom, fullscreen and ink), with a banner from the presenter's
+notice, `{rtc: "presenter", presenterSessionId, state, agentName, account, externalWeb, guestsView, agentMayResize,
+capRaised, size, pauseReason, directors, rev, stageFree}`, which every leg gets, guests included, so it holds no request,
+act or page: the panel of the hosts and the directors fetches those (`presenterPanel`, `get#PresenterPanel`) at each
+notice. The leg is not a tile. The call tab keeps its capture off the stage (a host's Stop presentation pauses the agent,
+and Present again brings the stage back to it); when another presenter's stage ends, `stageFree` tells the hosts they may
+take it back; when the call tab's socket comes back, its leg takes its stage again once bound. While the content tab is
+on an internal screen, the call tab sends `rtc: "follow"` `navigate` frames with its path; a member page offers it as
+**Open in my view**, opening that screen in its own shell under the member's account, and never follows it. A guest's
+page gets the video only when the host let guests watch, and says so otherwise: the media node offers a guest the track
+and sends it no media, so a host turning guests on needs no new negotiation.

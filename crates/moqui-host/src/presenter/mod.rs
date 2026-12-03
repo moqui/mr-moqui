@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The node's side of the Assist presenter (plans/Assist-Presenter.md): the browser workers this node dials
+//! The node's side of the Assist presenter (plans/archive/Assist-Presenter.md): the browser workers this node dials
 //! ([`link`], D23), the presenter sessions it owns, the `browser` tool's provider ([`moqui_llm::browser`]) and the
 //! hooks of presenter runs, and `org.moqui.agent.PresenterServices` ([`services`]). The settings are the conf's
 //! `calls/presenter` element, read when used, so a change applies to the next session.
@@ -20,6 +20,7 @@
 pub(crate) mod call;
 pub(crate) mod direct;
 pub(crate) mod link;
+pub(crate) mod route;
 pub(crate) mod services;
 
 use std::sync::{Arc, OnceLock, Weak};
@@ -37,7 +38,7 @@ pub(crate) const WORKER: &str = "moqui.agent.BrowserWorker";
 /// How long a worker may take to start a session (Chromium's start, the sign-in, the first page).
 const START_WAIT: Duration = Duration::from_secs(60);
 /// How long a worker may take to answer a command.
-const COMMAND_WAIT: Duration = Duration::from_secs(60);
+pub(crate) const COMMAND_WAIT: Duration = Duration::from_secs(60);
 
 /// `calls/presenter@name`, trimmed.
 pub(crate) fn setting(name: &str) -> String {
@@ -77,12 +78,23 @@ impl Settings {
     }
 }
 
-/// The origin the worker's browser opens the server at: `calls/presenter@server-url`, else this node's HTTPS
-/// listener on localhost (a worker on this machine).
+/// The origin a test server serves on (`moqui test --serve`, on a free loopback port), noted once it is bound.
+static SERVED_ORIGIN: OnceLock<String> = OnceLock::new();
+
+/// Note the origin `moqui test --serve` serves on, which a session's browser opens when `server-url` is empty.
+pub fn note_served_origin(origin: &str) {
+    let _ = SERVED_ORIGIN.set(origin.trim_end_matches('/').to_string());
+}
+
+/// The origin the worker's browser opens the server at: `calls/presenter@server-url`, else the origin a test server
+/// serves on, else this node's HTTPS listener on localhost (a worker on this machine).
 pub(crate) fn server_origin() -> String {
     let given = setting("server-url");
     if !given.is_empty() {
         return given.trim_end_matches('/').to_string();
+    }
+    if let Some(served) = SERVED_ORIGIN.get() {
+        return served.clone();
     }
     let port = conf_env::setting("webapp-list/webapp[webroot]@https-port");
     let port = port.trim();
@@ -148,6 +160,7 @@ pub fn install(factory: &Arc<ExecutionContextFactory>) {
     if on {
         link::start(factory, &presenter);
         call::start_checks(factory);
+        route::listen(factory);
     }
 }
 
@@ -199,8 +212,8 @@ impl BrowserSessions for Provider {
                 ));
             }
         }
-        if services::text(&session, "ownerInstanceId") != own_node(&factory) {
-            // AP2 sends it to the node that holds the worker's link
+        if !route::is_owner(&factory, &session) {
+            // a safety net: the session's runs start and resume at the node of its browser (route)
             return Err(BrowserError::Failed(
                 "the presenter's browser is on another node".into(),
             ));

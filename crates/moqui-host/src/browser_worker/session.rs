@@ -12,15 +12,16 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! One presenter session's browser (plans/Assist-Presenter.md §2.2, §2.7 to §2.9): its own Chromium with a fresh
-//! profile removed at the end, behind the session's filtering proxy ([`super::proxy`]), the content tab in a browser
-//! context of its own, sized by device metrics as AP0 found (§2.12). Downloads and permissions are refused, a popup is
-//! opened in the content tab instead, and every request the tab makes is paused in `Fetch`: one that is not http or
-//! https is failed, the sign-in is sent on as a POST with its one-time key in the body, and the rest go on to the
-//! proxy, which decides by host. The commands of the `browser` tool run here, one at a time.
+//! One presenter session's browser (plans/archive/Assist-Presenter.md §2.2, §2.7 to §2.9): its own Chromium with a
+//! fresh profile removed at the end, behind the session's filtering proxy ([`super::proxy`]), the content tab in a
+//! browser context of its own, sized by device metrics as AP0 found (§2.12). Downloads and permissions are refused, a
+//! popup is opened in the content tab instead, and every request the tab makes is paused in `Fetch`: one that is not
+//! http or https is failed, the sign-in is sent on as a POST with its one-time key in the body, and the rest go on to
+//! the proxy, which decides by host. The commands of the `browser` tool run here, one at a time.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -173,6 +174,8 @@ pub(crate) struct Session {
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The call tab (AP2): its target and flat session once opened.
     call: Mutex<Option<(String, String)>>,
+    /// The page asked for a file to upload since the last act: no file is ever given (§2.9), and the act says so.
+    upload_refused: AtomicBool,
 }
 
 /// Run in every frame of the content tab before its own scripts: no WebRTC there (the call tab's is the only media).
@@ -278,6 +281,7 @@ impl Session {
             busy: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(Vec::new()),
             call: Mutex::new(None),
+            upload_refused: AtomicBool::new(false),
         });
         // the page's events: requests to judge, navigations to report, and the end when the browser goes
         let sign_in = spec
@@ -298,6 +302,10 @@ impl Session {
         ));
         lock(&session.tasks).extend([page_task, browser_task]);
         session.page_call("Page.enable", json!({})).await?;
+        // uploads refused: a file chooser opens no dialog and is never given a file (Page.fileChooserOpened)
+        session
+            .page_call("Page.setInterceptFileChooserDialog", json!({ "enabled": true }))
+            .await?;
         session.page_call("DOM.enable", json!({})).await?;
         session.page_call("Accessibility.enable", json!({})).await?;
         session
@@ -331,9 +339,9 @@ impl Session {
         !self.connection.is_closed() && lock(&self.process).as_mut().is_some_and(ChromiumProcess::running)
     }
 
-    /// Open the call tab (plans/Assist-Presenter.md §2.4): a browser context of its own, signed in by `key` (the
-    /// profile's chat user), at `path`; once its page says it joined the call, the content tab's title is the capture
-    /// title for a moment and the page captures it (`presenterCall.capture`), then the title is put back.
+    /// Open the call tab (plans/archive/Assist-Presenter.md §2.4): a browser context of its own, signed in by `key`
+    /// (the profile's chat user), at `path`; once its page says it joined the call, the content tab's title is the
+    /// capture title for a moment and the page captures it (`presenterCall.capture`), then the title is put back.
     pub(crate) async fn open_call(&self, path: &str, key: &str, sign_in_path: &str, audio: bool) -> Answer {
         let base = origin_base(&self.policy);
         let browser = |method: &'static str, params: Value| async move {
@@ -695,6 +703,11 @@ impl Session {
         if lock(&self.refs).is_empty() {
             wait_for(&mut events, "Page.loadEventFired", LOAD_WAIT).await;
         }
+        let done = if self.upload_refused.swap(false, Ordering::Relaxed) {
+            format!("{done}; the page asked for a file to upload, and the presenter uploads nothing")
+        } else {
+            done
+        };
         self.answer(done).await
     }
 
@@ -907,7 +920,8 @@ fn launch_arguments(spec: &StartSpec, proxy_port: u16, capture_title: &str) -> V
     args.push(format!("--proxy-server=127.0.0.1:{proxy_port}"));
     args.push("--proxy-bypass-list=<-loopback>".to_string());
     // no --force-webrtc-ip-handling-policy: the call tab's media goes to the media server; the content tab's WebRTC
-    // is taken away in its own pages instead (NO_WEBRTC). Revisit with external sites (plans/Assist-Presenter.md AP5).
+    // is taken away in its own pages instead (NO_WEBRTC). Revisit with external sites
+    // (plans/archive/Assist-Presenter.md AP5).
     args.push(format!("--auto-select-tab-capture-source-by-title={capture_title}"));
     args.push(format!(
         "--window-size={},{}",
@@ -1070,6 +1084,10 @@ async fn page_loop(
                 if let Err(err) = result {
                     tracing::debug!("presenter: a paused request was not answered: {err}");
                 }
+            }
+            "Page.fileChooserOpened" => {
+                tracing::info!("presenter: an upload was refused");
+                session.upload_refused.store(true, Ordering::Relaxed);
             }
             "Page.frameNavigated" if params.pointer("/frame/parentId").is_none() => {
                 lock(&session.refs).clear();

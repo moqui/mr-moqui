@@ -30,7 +30,8 @@ fn policy(external: bool, allow: &[&str], block: &[&str]) -> Policy {
     }
 }
 
-/// plans/Assist-Presenter.md §2.9: the server's origins always, internal only by default, then the lists and ports.
+/// plans/archive/Assist-Presenter.md §2.9: the server's origins always, internal only by default, then the lists and
+/// ports.
 #[test]
 fn decisions_by_origin_policy_lists_and_port() {
     let off = policy(false, &[], &[]);

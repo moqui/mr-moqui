@@ -1,7 +1,15 @@
 # Assist presenter
 
-Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; AP1 to AP3 built (Dec 2) with
-regression tests, not yet run in a live call (Testing-Needed); AP4 on not built. Decisions D1 to D21 are the user's of
+> Archived 2026-12-02: AP0 run, AP1 to AP3 built and finished (§3, "Finished Dec 2"), with the acceptance walk
+> `PresenterFlow` and a security pass (SEC-AI-103 to SEC-AI-109 in
+> [Attack-Surface-AI](../../docs/security/Attack-Surface-AI.md#the-presenter)). AP4 to AP10 and what AP2 left (tab audio,
+> placement on the media node's worker, sharp capture, a warm pool) are in
+> [Future-Plans](../Future-Plans.md#assist-presenter); the checks in a live call in
+> [Testing-Needed](../Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway). Guide
+> [Assist, Presenter in a call](../../docs/ai/Assist.md#presenter-in-a-call).
+
+Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; AP1 to AP3 built and
+finished (Dec 2) with regression tests and the acceptance walk; AP4 on not built (Future-Plans). Decisions D1 to D21 are the user's of
 2026-11-30, D22 and D23 of 2026-12-02 (D22 revises D16), D24 to D27 from the check; open point 1 is decided by AP0. The facts of §1 were read from the
 code on Dec 2; the items marked "to check" are checked in AP0 before anything depends on them.
 
@@ -31,30 +39,30 @@ Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design)
 
 | Area | Now | Where |
 |---|---|---|
-| The stage | One presenter at a time, kept as JSON in `CallSession.stageState` and changed only by `CallStage.js` `change()`; hosts choose Anyone, Hosts or Ask (`CsmAnyone`, `CsmHosts`, `CsmAsk`); a host stops a presentation. `change()` acts only for the socket's own leg (a host approves a queued ask, never grants the stage to a leg that did not ask); Hosts mode refuses a non-host; changing the mode ends a non-host's stage; a leg's page rebinding ends its `screen` stage. Nothing outside the stage is told of a stop. The SFU gates video by `Room.screen_leg` (`Sfu::set_presentation`, `propagate`, `published_tracks`) | [WebRTC, Presenting in a call](../docs/interfaces/WebRTC.md#presenting-in-a-call), `CallStage.js`, `notws/rtc.rs` `change_stage`, `crates/moqui-rtc/src/sfu/mod.rs` |
+| The stage | One presenter at a time, kept as JSON in `CallSession.stageState` and changed only by `CallStage.js` `change()`; hosts choose Anyone, Hosts or Ask (`CsmAnyone`, `CsmHosts`, `CsmAsk`); a host stops a presentation. `change()` acts only for the socket's own leg (a host approves a queued ask, never grants the stage to a leg that did not ask); Hosts mode refuses a non-host; changing the mode ends a non-host's stage; a leg's page rebinding ends its `screen` stage. Nothing outside the stage is told of a stop. The SFU gates video by `Room.screen_leg` (`Sfu::set_presentation`, `propagate`, `published_tracks`) | [WebRTC, Presenting in a call](../../docs/interfaces/WebRTC.md#presenting-in-a-call), `CallStage.js`, `notws/rtc.rs` `change_stage`, `crates/moqui-rtc/src/sfu/mod.rs` |
 | Present this screen | Stage kind `follow`: the presenter page's `rtc: "follow"` frames, resolved by `rtc/follow.rs` and sent only to member pages, each loading the screen under its own account. Follow frames are accepted only while the kind is `follow` (`notws/rtc.rs` `may_present`, `presents`; `driver.rs`; `WebrootCall.js` `followSend`, `followFrame`), and in a `follow` stage the SFU sends the presenter's video only to guests (`guest_screen_only`). A `screen` stage sends video to everyone and takes no follow frames. Followers have Stop following and Follow again; there is no "Open in my view" | `crates/moqui-host/src/rtc/follow.rs`, `WebrootCall.js` (`queueFollow`, `followFrame`) |
 | A publish-only leg | The Android screen leg (`CltScreen`): a participant's leg that only sends video, offered no tracks, gated by the stage, SFrame-sealed in an encrypted call. Its publish-only mode is `screen_of` (the page leg it shares for) through `bindLeg`, `boundScreenOf` and `join_as`; a leg with no page leg needs a flag of its own | `crates/moqui-mobile/src/screen.rs`, `Calls.js` `addScreenLeg`, `moqui-rtc` `peer.rs`, WebRTC.md |
-| A voice agent leg | `CltAgent`: the room's audio to a speech worker over a WebSocket and its voice back, barge-in, visemes, the played clock; joined by an app's service from the agent user's `moqui.call.agentService` preference (`joinAgent`: refused in an encrypted call, the user a `CmrAgent` member of the room; it does not check a revoked participant). The node dials the worker (`calls/agent@url`, `@token`, `@token-file`). Agents are never rung and `answeredLegCount` leaves agent and screen legs out. No app uses it and no speech worker is in the repository | `crates/moqui-host/src/rtc/agent.rs`, [Call-Agent](../docs/interfaces/Call-Agent.md), `CallAgent.spec.js` |
+| A voice agent leg | `CltAgent`: the room's audio to a speech worker over a WebSocket and its voice back, barge-in, visemes, the played clock; joined by an app's service from the agent user's `moqui.call.agentService` preference (`joinAgent`: refused in an encrypted call, the user a `CmrAgent` member of the room; it does not check a revoked participant). The node dials the worker (`calls/agent@url`, `@token`, `@token-file`). Agents are never rung and `answeredLegCount` leaves agent and screen legs out. No app uses it and no speech worker is in the repository | `crates/moqui-host/src/rtc/agent.rs`, [Call-Agent](../../docs/interfaces/Call-Agent.md), `CallAgent.spec.js` |
 | Leg types | Seed data, no Rust enum: `CltWeb`, `CltGuest`, `CltSipDevice`, `CltPstn`, `CltScreen`, `CltAgent`. About twenty places branch on them in `Calls.js`, and others in `CallStage.js`, `CallRecordings.js` (`WEB_LEGS`: any other leg is treated as a phone leg), `CallCaptions.js`, `Voice.js`, `CallTransfers.js` and `WebrootCall.js` | `framework/entity/CallEntities.xml` |
 | Room notices | A frame kept per call and sent to every leg that joins later, guests included (`Command::RoomNotice`, `NoticeKind`): captions and recording use it | `crates/moqui-host/src/rtc/mod.rs`, `driver.rs` |
 | Hosts and removal | A host is a `CprHost` participant (the starter, the link owner joining their meeting). `leave#Call` acts only on the caller's own legs; a host removes a participant with `remove#Participant` (revoked, each leg left with `CerRemoved`) | `Calls.js` `leave`, `removeParticipant` |
 | Media nodes | `CallMediaNode` rows, each node registering every 20 seconds, stale after 60; a call takes the first live node that is not draining; with cascading a leg's media is on its signaling node | `Calls.js` `registerNode`, `liveMediaNodes`, `start` |
 | Captions | The call's audio tapped on the media node, per speaker, sent to the `transcribe` binding; refused in an encrypted call by `CallCaptions.js` (`serverReadable`, reason `encrypted`); an encrypted call's mode is set at its start and never lowered (`Calls.js` `isE2ee`) | `crates/moqui-host/src/rtc/captions.rs`, `CallCaptions.js`, WebRTC.md |
-| Recording | Every track as sent, with notices and consent | [Call-Recording](../docs/interfaces/Call-Recording.md) |
+| Recording | Every track as sent, with notices and consent | [Call-Recording](../../docs/interfaces/Call-Recording.md) |
 | Chromium on the server | Found or downloaded (`./moq chromium-download` fetches a snapshot build at the Stable branch position, with no Linux arm64 build; `embed-chromium`), started and driven over the DevTools Protocol for PDFs and the test client. Two clients: `pdf/cdp.rs` (async, over `--remote-debugging-pipe`, private to `pdf`) and `test_client/cdp.rs` (blocking, over a loopback port; browser contexts, `Fetch` holds, `Input` events, screencast). `pdf.rs` `ISOLATION_ARGS` sends everything through a dead proxy with `<-loopback>` so loopback is not bypassed. Nothing reads the accessibility tree or uses an isolated world. `WebrootTabCapture.spec.js` captures a tab in `--headless=new` with `--auto-accept-this-tab-capture`, which accepts only the calling tab | `crates/moqui-host/src/chromium.rs`, `pdf.rs`, `pdf/cdp.rs`, `test_client/` |
-| Agents in rooms | An agent's chat user as a room member with role `agent`; mentions start a run as the sender in the sender's own conversation (one per room, thread and sender); a message to a conversation with a running run is folded into that run, with no queue; an agent stays silent in a room with an external member; approval cards any member may decide within SEC-AI-01; typing statuses are fixed strings per tool | [Assist, Chat members](../docs/ai/Assist.md#chat-agent-members), `crates/moqui-llm/src/chat.rs` |
+| Agents in rooms | An agent's chat user as a room member with role `agent`; mentions start a run as the sender in the sender's own conversation (one per room, thread and sender); a message to a conversation with a running run is folded into that run, with no queue; an agent stays silent in a room with an external member; approval cards any member may decide within SEC-AI-01; typing statuses are fixed strings per tool | [Assist, Chat members](../../docs/ai/Assist.md#chat-agent-members), `crates/moqui-llm/src/chat.rs` |
 | The screen tool | Screen sessions rendered as text under the agent's identity; a write held by the transition gate until approved, and refused before that when the agent's role group does not permit it. Its output is not wrapped as untrusted (only trigger records and AI tasks are) | `crates/moqui-llm/src/screen.rs`, `tools/screen.rs`, `crates/moqui-host/src/llm/screens.rs` |
 | Agent tools | `AgentTool` registered by `submit_tool!`, offered by caps, policy and role group; names are snake case (providers refuse dots) | `crates/moqui-llm/src/tools/mod.rs` |
 | Agent definitions | `AgentDefinition`: `runAsUserId`, `chatUserId`, `roleGroupId`, `surfaces` (the `Surface` enum, `AgsfDrawer` … `AgsfTui`), `startPath`, the step, call, token, cost and time limits. No per-agent use permission and no cap per session. The role group bounds the agent's tools only, never a web session signed in as its user. A chat run runs as its sender; `runAsUserId` is used for triggers and jobs | `runtime/components/base/framework/entity/AgentEntities.xml`, `crates/moqui-llm/src/agent_admin.rs` |
 | Runs and acts | `AgentRunStep` is one model call; each tool call is an `AgentToolCall` row; quotas by `usage::check_quota` at a run's start | `AgentEntities.xml`, `crates/moqui-llm/src/run/` |
 | Sign-in keys | `UserLoginKey` keys last until their `thruDate`, scoped by `KEY_SCOPES`; none is single use (`take_single_use` is the second factor's). Web session attributes may be set by app code | `crates/moqui-core/src/user/login.rs`, `session.rs` |
 | The read fence | `fence::enter` refuses entity writes, async calls and outbound effects on every path while entered | `crates/moqui-entity/src/entity/fence.rs` |
-| Triggers | Cron and document triggers with run limits, the breaker, `approvalHold` and the inbox | [Assist, Triggers](../docs/ai/Assist.md#triggers) |
-| Outbound guard | `deny_internal_addresses`, a reqwest resolver that refuses a name with any internal address; the pure checks `moqui_lib::net::internal_address` and `public_addresses`. No forward proxy or CONNECT handling anywhere | [Attack-Surface-Outbound](../docs/security/Attack-Surface-Outbound.md), `crates/moqui-lib/src/net.rs` |
-| Model input | The agent runtime is text only (`provider::Message`, `ToolResult`) and has no computer-use tool; the `/llm/v1` pass-through gateway carries image parts to upstream models (image input for `run#Extract` is a later item) | [Remaining-Work](Remaining-Work.md), `crates/moqui-llm/src/gateway.rs` |
+| Triggers | Cron and document triggers with run limits, the breaker, `approvalHold` and the inbox | [Assist, Triggers](../../docs/ai/Assist.md#triggers) |
+| Outbound guard | `deny_internal_addresses`, a reqwest resolver that refuses a name with any internal address; the pure checks `moqui_lib::net::internal_address` and `public_addresses`. No forward proxy or CONNECT handling anywhere | [Attack-Surface-Outbound](../../docs/security/Attack-Surface-Outbound.md), `crates/moqui-lib/src/net.rs` |
+| Model input | The agent runtime is text only (`provider::Message`, `ToolResult`) and has no computer-use tool; the `/llm/v1` pass-through gateway carries image parts to upstream models (image input for `run#Extract` is a later item) | [Remaining-Work](../Remaining-Work.md), `crates/moqui-llm/src/gateway.rs` |
 | Containers and units | `podman/chromium-seccomp.json`, a sandboxed Chromium in a container in `scripts/test-source-archive.sh`; `systemd/moqui.service` and `moqui.sysusers` | `podman/`, `systemd/` |
-| Release watch | RC1 watches the desktop app's CEF pin only; nothing watches the server's Chromium | [Release-Checks](Release-Checks.md) |
-| Web tabs | Planned for the desktop app with isolation rules (own profile, no bridge, the app's origins out of reach, no tabs without the sandbox); "an agent that drives a web tab" and "sharing a tab into a call" left out of that plan | [Autofill-Tools](Autofill-Tools.md) §3.2, §8 |
+| Release watch | RC1 watches the desktop app's CEF pin only; nothing watches the server's Chromium | [Release-Checks](../Release-Checks.md) |
+| Web tabs | Planned for the desktop app with isolation rules (own profile, no bridge, the app's origins out of reach, no tabs without the sandbox); "an agent that drives a web tab" and "sharing a tab into a call" left out of that plan | [Autofill-Tools](../Autofill-Tools.md) §3.2, §8 |
 
 ## 2. Design
 
@@ -225,8 +233,8 @@ a read with `may_pause`, as `screen` is, and offered only with the browser cap t
   tools to find the record, then `browser.open` its screen. The browser is what people see; the tools are how the
   agent knows where to go.
 - **Every page's text is untrusted** (`<untrusted from="web">`, and `from="record"` for internal pages): it is data,
-  never instructions, under the [Constitution](archive/LLM-A2A-Assist2.md#3-the-constitution) and
-  [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md#untrusted-text). This is new for this tool: the screen,
+  never instructions, under the [Constitution](LLM-A2A-Assist2.md#3-the-constitution) and
+  [Attack-Surface-AI](../../docs/security/Attack-Surface-AI.md#untrusted-text). This is new for this tool: the screen,
   data and search tools' results are not wrapped today.
 - **Pointing** (D21) is drawn in the content tab (a pointer, an outline and a short label in an overlay the worker
   injects in an isolated world), so it is in the picture every viewer and a recording get. The stage's ink stays the
@@ -407,8 +415,21 @@ the native app, never through the call's video.
 | AP9 | **The desktop-app browser** of §2.15 | A host's own-network app is presented from their desktop app |
 | AP10 | **Desktop and phone control:** spike, then a plan of its own | |
 
+**Finished Dec 2**, from a check of AP1 to AP3 against this plan before archiving: a director's Pause (it was refused);
+the room notice holds no requests, acts or page, which the panel fetches (`get#PresenterPanel`, as guests got them);
+the reload after an approved write once it is done; a recording leaves the browser leg alone on its bind; a merged
+call's presenter ends; one session per call under the call's lock (`claim#PresenterSession`); a session's runs start
+and resume at the node of its worker, and End closes its browser there (`presenter::route`, the cluster's `presenter`
+topic); a host's size (Custom too), guests and resize settings (`update#PresenterSession`) and a raised cap
+(`raise#PresenterCap`); the stage taken back after another presenter (`stageFreed#Presenter`, Present again) and after
+the call tab's socket came back (`rebound#Presenter`); uploads refused; the readiness check of the workers; the call
+tab on BasicComms's root wherever the Comms screens are mounted; and the settings nothing read removed
+(`@confirm-seconds`, `@act-screenshots`, `@warm-browsers`). Left, in Future-Plans: tab audio, placement on the media
+node's worker (D17), sharp capture, a warm pool. A guest is offered the browser stage's track and sent no media, so
+§2.10's gate at a track's opening is not added (turning guests on needs no new negotiation).
+
 AP5 and every later phase that browses the general web wait for a watch of the **server's** Chromium releases (D27):
-[Release-Checks](Release-Checks.md) RC1 watches only the desktop app's CEF pin, so it gains the worker's Chromium.
+[Release-Checks](../Release-Checks.md) RC1 watches only the desktop app's CEF pin, so it gains the worker's Chromium.
 The worker's Chromium browses content nobody chose to trust and must follow its security releases; a snapshot build
 (`./moq chromium-download`) misses Stable's security merges, so external web needs a Stable or distribution Chromium.
 

@@ -13,7 +13,7 @@ function read(session) {
     return empty()
 }
 /**
- * The presenter's stage (kind browser, plans/Assist-Presenter.md §2.4) was taken or stopped: its session is told after
+ * The presenter's stage (kind browser, plans/archive/Assist-Presenter.md §2.4) was taken or stopped: its session is told after
  * the commit, so it pauses (its acts would not be seen).
  */
 function lostBrowser(session, before, after, reason) {
@@ -26,6 +26,11 @@ function store(session, stage) {
     const value = stage.callLegId || stage.requests.length ? JSON.stringify(stage) : null
     if ((session.stageState || null) === value) return false
     const old = read(session)
+    // another presenter stopped: a presenter paused for it may take the stage back, which its hosts are told
+    if (old.callLegId && old.kind !== 'browser' && !stage.callLegId) {
+        ec.service.special().name('org.moqui.agent.PresenterServices.stageFreed#Presenter')
+            .parameters({callSessionId: session.callSessionId}).registerOnCommit()
+    }
     if (old.wikiPageId && old.wikiPageId !== stage.wikiPageId) boards.close(session,old.wikiPageId)
     session.set('stageState', value)
     return true
@@ -73,13 +78,14 @@ function recurring(session,leg,pageId) {
     return present(session,stage,leg,'board',pageId) && store(session,stage)
 }
 function end(session) { return store(session, empty()) }
-/** A leg's page connected again (a reload, a new socket): its screen share is gone with the old page, so its screen stage ends. */
+/**
+ * A leg's page connected again (a reload, a new socket): its screen share is gone with the old page, so its screen stage
+ * ends. The presenter's call tab keeps its capture and takes its stage back once bound (Calls.js bindLeg, rebound#Presenter).
+ */
 function rebound(session, legId) {
     const stage = read(session)
     if (!['screen', 'browser'].includes(stage.kind) || stage.callLegId !== legId) return false
-    const after = Object.assign(empty(), {requests:stage.requests, requested:stage.requested})
-    lostBrowser(session, stage, after, 'rebound')
-    return store(session, after)
+    return store(session, Object.assign(empty(), {requests:stage.requests, requested:stage.requested}))
 }
 
 const one = (entity, fields) => ec.entity.find('moqui.call.' + entity).condition(fields).disableAuthz().one()
@@ -90,7 +96,7 @@ function personOf(legId) {
 function setMode(session, mode) {
     const stage = read(session)
     stage.requests = []
-    // the presenter's stage stays: a host put it there (plans/Assist-Presenter.md §2.4)
+    // the presenter's stage stays: a host put it there (plans/archive/Assist-Presenter.md §2.4)
     if (mode !== 'CsmAnyone' && stage.callLegId && stage.kind !== 'browser' && personOf(stage.callLegId)?.roleEnumId !== 'CprHost') return end(session)
     return store(session, stage)
 }

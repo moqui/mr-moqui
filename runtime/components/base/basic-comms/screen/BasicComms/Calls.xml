@@ -448,7 +448,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the Assist presenter (plans/Assist-Presenter.md §2.1, §2.6, §2.11): org.moqui.agent.PresenterServices, which check the
+    <!-- the Assist presenter (plans/archive/Assist-Presenter.md §2.1, §2.6, §2.11): org.moqui.agent.PresenterServices, which check the
         caller's part (a host of the call, a director, a member who asks) themselves; each answers reasonCode and errors -->
     <transition name="presenterProfiles" method="get" read-only="true">
         <actions><script><![CDATA[
@@ -456,6 +456,15 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, profiles: out.profiles == null ? null : out.profiles})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="presenterPanel" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.agent.PresenterServices.get#PresenterPanel').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, queue: out.queue || [], directors: out.directors || [], acts: out.acts || []})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -489,6 +498,26 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="resumePresenter">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.resume#PresenterSession').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, statusId: out.statusId == null ? null : out.statusId})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="updatePresenter">
+        <actions><script><![CDATA[
+            // a toggle not sent is kept
+            const flag = value => value == null || value === '' ? null : String(value) === 'true'
+            const out = ec.service.sync().name('org.moqui.agent.PresenterServices.update#PresenterSession').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, size: (typeof size !== 'undefined' && size) || null, guestsView: flag(typeof guestsView !== 'undefined' ? guestsView : null), agentMayResize: flag(typeof agentMayResize !== 'undefined' ? agentMayResize : null)}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, statusId: out.statusId == null ? null : out.statusId, size: out.size == null ? null : out.size})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="raisePresenterCap">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.agent.PresenterServices.raise#PresenterCap').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, statusId: out.statusId == null ? null : out.statusId})

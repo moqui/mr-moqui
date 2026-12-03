@@ -519,7 +519,7 @@ fn join(
             // a native screen share's leg (CltScreen) and its page leg: publish-only at the media node, its video the
             // screen, which its page leg is not sent
             // the Assist presenter's call tab (CltBrowser, publishOnly) is publish-only the same way, its own leg named
-            // as the page leg it shares for, which is never sent anything (plans/Assist-Presenter.md §2.4)
+            // as the page leg it shares for, which is never sent anything (plans/archive/Assist-Presenter.md §2.4)
             let publish_only = matches!(out.get("publishOnly"), Some(Value::Bool(true)));
             match out
                 .get("screenOfLegId")
@@ -985,7 +985,7 @@ fn deliver_signal(message: &TopicMessage) {
                     return;
                 }
                 // the Assist presenter's notice to every leg, kept for later ones until it ends, and whether guests get
-                // its video (plans/Assist-Presenter.md §2.10)
+                // its video (plans/archive/Assist-Presenter.md §2.10)
                 Some("presenterNotice") => {
                     let guests = Command::PresenterGuests {
                         room: room.clone(),

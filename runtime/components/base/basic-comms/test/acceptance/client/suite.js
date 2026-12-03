@@ -7,7 +7,10 @@
 // scripts/call-network.sh and skips here, saying why. Chat's walks on the web with the users and number of
 // test/acceptance/ChatWalkFixtures: Send later and Remind me (ChatSendLater), the invite links and the join page
 // (ChatInvites), Add by phone number and a new chat with a number (ChatPhoneNumbers), and Spam & blocked (ChatSpam).
+// The Assist presenter in a call (PresenterFlow) on the presenter profile of test/acceptance/PresenterWalkFixtures: the
+// server turns the presenter on, with a browser worker of its own as a child.
 suite(["CallFlow", "CallGuestFlow", "MeetingBoards", "ChatLabels", "EncryptedCallFlow", "EncryptedChatFlow", "PhoneChat", "PhoneReactions", "ChatDetails", "ChatDesktop",
-    "ChatPalette", "ChatSendLater", "ChatInvites", "ChatPhoneNumbers", "ChatSpam", "CallDirect", "CallNetwork"], {
-    server: { components: ["basic-comms"], specs: ["CallClientFixtures", "CryptoClientFixtures", "ChatWalkFixtures"] },
+    "ChatPalette", "ChatSendLater", "ChatInvites", "ChatPhoneNumbers", "ChatSpam", "PresenterFlow", "CallDirect", "CallNetwork"], {
+    server: { components: ["basic-comms"], specs: ["CallClientFixtures", "CryptoClientFixtures", "ChatWalkFixtures", "PresenterWalkFixtures"],
+        properties: { moqui_conf__calls__presenter__enabled: "true" } },
 })

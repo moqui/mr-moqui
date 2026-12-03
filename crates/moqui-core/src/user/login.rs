@@ -1860,7 +1860,7 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     Ok(login_key)
 }
 
-/// The scope of a presenter's one-time sign-in key (plans/Assist-Presenter.md §2.3): every key login refuses it
+/// The scope of a presenter's one-time sign-in key (plans/archive/Assist-Presenter.md §2.3): every key login refuses it
 /// ([`check_login_key`] takes a scoped key only where a login names its scope, and none does); only
 /// [`sign_in_presenter_key`] takes it.
 pub const PRESENTER_KEY_SCOPE: &str = "presenter";

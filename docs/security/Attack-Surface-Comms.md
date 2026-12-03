@@ -114,8 +114,11 @@ The Assist presenter's call tab binds a `CltBrowser` leg of the profile's chat u
 publish-only at the media node (its own leg named as `screen_of`), never a person in the call, and refused in an
 end-to-end encrypted call. Its stage kind `browser` is set only by `present#BrowserLeg` (internal, after a host started
 the presenter), and takes follow frames from that leg alone. While the host has not let guests watch, the SFU keeps the
-presenter's screen from guest recipients (`set_members_screen_only`, checked where guest screens are gated). The
-`presenter` notice reaches every leg; its queue names requesters by display name.
+presenter's screen from guest recipients (`set_members_screen_only`, checked where guest screens are gated): a guest
+is offered the track and sent no media, so turning guests on needs no new negotiation. The `presenter` notice reaches
+every leg, guests included, so it carries the banner's state and the directors' user ids only; the requests, their
+requesters, the act log and the content tab's page are `get#PresenterPanel`'s, for the call's hosts and the directors
+still admitted to it.
 
 ## Call captions
 

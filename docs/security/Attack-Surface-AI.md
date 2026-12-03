@@ -212,16 +212,33 @@ message; its answer comes back to the manager as untrusted text (`crates/moqui-l
 
 ### The presenter
 
-A presenter profile's browser (plans/Assist-Presenter.md) is signed in as the profile's run-as user by a one-time key
-of scope `presenter` (a minute, taken once by `/presenter/signin` from the POST body, refused by every other key login),
-which marks the web session; every request of a marked content session runs in the read fence, and the run-as user has
-no password and its own groups only view (checked when the profile is stored and when a session starts). The `browser`
-tool sends a fixed set of actions to the worker (no DevTools leaves it), refuses an act on a ref not from the last read
-and on a password, one-time code or card field, and returns page text as `<untrusted from="record">` or `from="web"`.
-A request runs as its requester (a host or a director; others only ask and a host decides), so its writes go through
-the screen tool and the requester's approval. A mention routed to the presenter carries only its own text and the
-session's state, never the room's history (`crates/moqui-host/src/presenter/`, `browser_worker/`,
-`crates/moqui-llm/src/tools/browser.rs`).
+A presenter profile's browser (plans/archive/Assist-Presenter.md) is signed in as the profile's run-as user by a
+one-time key of scope `presenter` (a minute, taken once by `/presenter/signin` from the POST body, refused by every
+other key login), which marks the web session; every screen request of a marked content session runs in the read
+fence, and the sockets and streams that check the session cookie outside the screen requests (`/notws`, `/termws`,
+`/agentws`, the agent run events and the upload admission, through `notws::user_of` and
+`moqui_core::user::presenter_mark_of`) refuse a content session, as no user (SEC-AI-103: they ran outside the fence
+under the account's `ALL_USERS` grants, which the view-only check leaves to the fence). The run-as user has no password
+and its own groups only view (checked when the profile is stored and when a session starts). The call tab signs in as
+the profile's chat user by a second key; both tabs' web sessions end with the presenter (SEC-AI-108: the call tab's was
+left open). The `browser` tool sends a fixed set of actions to the worker (no DevTools leaves it), refuses an act on a
+ref not from the last read and on a password, one-time code or card field, and returns page text, with its url and
+title, as `<untrusted from="record">` or `from="web"`; the run's context names the page as `<untrusted from="page">`
+(SEC-AI-107: a page's title, which a record's name can set, came outside the wrapper). A request runs as its requester
+(a host or a director still admitted to the call; others only ask and a host decides), so its writes go through the
+screen tool and the requester's approval (SEC-AI-105: a director a host removed went on directing). A mention routed to
+the presenter carries only its own text and the session's state, never the room's history. A cluster member's
+`presenter` topic message is acted on only by the session's owner, and a `resume` only for a run of that session's
+requests (`crates/moqui-host/src/presenter/`, `browser_worker/`, `crates/moqui-llm/src/tools/browser.rs`).
+
+The worker's socket compares its bearer token in constant time, closes a connection that sends no handshake within 5
+seconds and holds at most 16 such at once (SEC-AI-109). Its link is `ws://`, which carries the token and the one-time
+keys in the clear: a worker belongs on a private network that only its nodes reach, and the readiness check
+`agent.presenterWorkers` warns of a `ws://` worker on another machine in production (SEC-AI-104; `wss://` with a pinned
+certificate is after the first release, [Future-Plans](../../plans/Future-Plans.md#assist-presenter)). Left for the
+external web (AP5): a popup the content tab opens is not attached, so a page's script can reach WebRTC in it (the
+content tab's own pages have it taken away) and send UDP outside the proxy (SEC-AI-106; today only the server's own
+pages run there), and the call tab's web session is not held to the call page (SEC-AI-108).
 
 ## Agent permissions
 
