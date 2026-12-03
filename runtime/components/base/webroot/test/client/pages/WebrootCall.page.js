@@ -98,6 +98,7 @@ test("the full-screen call keeps one column, and its tonal banners are a tint of
     assert.ok(js.includes("'<div class=\"m-call column no-wrap\" data-call-keys"), "the call's root is a column that does not wrap");
     const css = await (await fetch("/css/WebrootVue.qvt.css")).text();
     assert.ok(/\.m-call-full \.q-banner\.m-tonal\s*\{[^}]*background:rgba\(255,255,255,\.12\)/.test(css), "the full-screen call's tonal banners");
+    assert.ok(/\.m-call-full > \.q-banner\s*\{[^}]*flex-shrink:0/.test(css), "a banner keeps its height in the column that does not wrap");
 });
 
 test("a call shows in the side panel on a desktop's width and on the call screen on a phone's", () => {

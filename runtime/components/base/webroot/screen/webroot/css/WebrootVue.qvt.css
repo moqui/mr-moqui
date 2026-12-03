@@ -1395,3 +1395,5 @@ html.m-call-panel-open #m-canvas > .q-page, html.m-call-panel-open .m-shell-view
 /* the full-screen call (a phone's) is white on #111: its tonal banners (the other side's video, the call on hold) are a light
    tint of that, not a white banner whose white text did not show */
 .m-call-full .q-banner.m-tonal { background:rgba(255,255,255,.12); color:#fff; }
+/* its rows keep their height in the column that does not wrap: the stage below takes what is left */
+.m-call-full > .q-banner { flex-shrink:0; }
