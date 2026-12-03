@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The phone's SIM texts on the server (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): a ChatBridge of type CbtSim
+    (adapter sim, crates/moqui-channels/src/sim.rs) is one phone install of a user, whose phone APK syncs its SIM threads
+    to rooms. The logic is Sim.js beside this file. store#SimBridge, receive#SimItems, get#SimOutbox, get#SimFile and
+    finish#SimSend are the phone's own (/qapps simBridge, simIn, simOutbox, simFile, simSent): each takes only a request
+    signed in by a device key of the bridge's owner with the bridge's install id (reasonCode deviceKeyRequired,
+    notThisPhone), and only while chat@sim-sync is not false (syncOff); each sets the bridge connected, last seen now and
+    keyed to that device key. A refusal answers httpStatus, the HTTP status the transition gives (401, 403, 400, 404; 200 for
+    syncOff and bridgeDisabled, which the phone reads). ensure#Room and check#SimPhone are internal. No Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="store" noun="SimBridge" allow-remote="false">
+        <description>The phone's check-in, at each start and when its "Texts on the server" is turned on: the current user's SIM
+            bridge of installId (32 hex digits) made, or enabled again, with phoneName and lines (at most 4 of {subId, number
+            in E.164 or none, carrier, countryIso}); importDone as given, else kept. sync false turns it off: the bridge is
+            disabled, and with deleteRooms its rooms are left by their owner, archived, unmapped and their texts deleted by
+            retention within a day. Refused without a device key (deviceKeyRequired), with chat@sim-sync false (syncOff), and
+            for a bad install id or lines (badInstall, badLines).</description>
+        <in-parameters>
+            <parameter name="installId" required="true"/>
+            <parameter name="phoneName"/>
+            <parameter name="lines" type="Object"/>
+            <parameter name="importDone" type="Boolean"/>
+            <parameter name="sync" type="Boolean" default="true"/>
+            <parameter name="deleteRooms" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="importDone" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="httpStatus" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('storeBridge', context))</script></actions>
+    </service>
+
+    <service verb="receive" noun="SimItems" allow-remote="false" transaction="ignore">
+        <description>Texts from the phone, live or its import's. itemList: at most 50 items of these fields only (any other
+            refuses the whole post, unknownField): type (message), externalRoomId (+E.164 for a thread of one, x:(sender) for a
+            sender that is no number, lower case, g:(32 hex) for a group: the first 32 hex digits of the SHA-256 of the other
+            members' keys, sorted and joined by ","), externalEventId (s:(provider _id):(date) for an SMS, m:(_id):(date) for an
+            MMS, m:(_id):(date):2 for the rest of an MMS of more than 10 files), externalUserId (the sender's key; in a thread
+            of one, the room's), text, originDate (epoch milliseconds), subId (the SIM), ownerEcho (true: the owner sent it on
+            the phone), files (indexes into fileList, at most 10), members (a group's keys, needed by the group's first text).
+            fileList: at most 20 uploaded files, each at most 25 MB, kept by the server and given to its item as media
+            sim:upload/(id), which the adapter reads once from the server's store: never an address from the phone. An item
+            seen before is a duplicate; the rooms are ensured (ensure#Room); then ingest#Event on the bridge under its mark
+            (transportVerified, so ownerEcho is the owner's own), a text older than 10 minutes as backfill (kept at its
+            originDate, notifying nobody). importDone true marks the bridge's import done. Out: outcomeList
+            [{externalEventId, outcome (accepted, duplicate, echo, waiting, rejected), reasonCode}].</description>
+        <in-parameters>
+            <parameter name="installId" required="true"/>
+            <parameter name="itemList" type="Object" required="true"/>
+            <parameter name="fileList" type="List"/>
+            <parameter name="importDone" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="outcomeList" type="List"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="httpStatus" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('receiveItems', context))</script></actions>
+    </service>
+
+    <service verb="check" noun="SimPhone" allow-remote="false">
+        <description>Internal (receive#SimItems, in a transaction of its own): the caller is the phone of its SIM bridge of
+            installId, which is set connected, last seen now and keyed to the request's device key; importDone true marks its
+            import done. Out: chatBridgeId, else reasonCode and status.</description>
+        <in-parameters>
+            <parameter name="installId" required="true"/>
+            <parameter name="importDone" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="reasonCode"/>
+            <parameter name="httpStatus" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('checkPhone', context))</script></actions>
+    </service>
+
+    <service verb="ensure" noun="Room" allow-remote="false">
+        <description>Internal (receive#SimItems): the room of a SIM thread externalRoomId, found or made under the bridge's row
+            lock: a CrtExternal room the bridge's owner owns and is the one local member of (named from the phone's contacts,
+            as an SMS pair room is), with a mapping both ways. A group's first time needs members, whose key is externalRoomId,
+            kept in the mapping's metadataJson and externalRoomName. subId, the SIM the thread last used, is kept in the
+            mapping's metadataJson. reasonCode roomLimit, with no error, past the bridge's maxRooms (2000).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalRoomId" required="true"/>
+            <parameter name="members" type="Object"/>
+            <parameter name="subId" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="chatRoomBridgeId"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('ensureRoom', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="SimOutbox" allow-remote="false">
+        <description>What waits for the phone to send, oldest first, at most 50: deliveryList [{chatBridgeDeliveryId,
+            externalRoomId, numbers (the number, a short code's digits, or a group's members), subId (the SIM the thread last
+            used; none for Android's default), text (plain), files [{index, contentType, size}] (each by get#SimFile)}].</description>
+        <in-parameters><parameter name="installId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="deliveryList" type="List"/>
+            <parameter name="reasonCode"/>
+            <parameter name="httpStatus" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('outbox', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="SimFile" allow-remote="false">
+        <description>File index of pending delivery chatBridgeDeliveryId of the phone's bridge: its location, fileName and
+            contentType, which the transition sends; reasonCode notFound (404) for any other.</description>
+        <in-parameters>
+            <parameter name="installId" required="true"/>
+            <parameter name="chatBridgeDeliveryId" required="true"/>
+            <parameter name="index" type="Integer" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="location"/>
+            <parameter name="fileName"/>
+            <parameter name="contentType"/>
+            <parameter name="reasonCode"/>
+            <parameter name="httpStatus" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('file', context))</script></actions>
+    </service>
+
+    <service verb="finish" noun="SimSend" allow-remote="false">
+        <description>What came of the phone's send of delivery chatBridgeDeliveryId of its bridge. status sent (externalEventId,
+            the provider row's s:/m: id): the delivery accepted with that remoteEventId (a pending one, or one failed as
+            phoneUnreachable, which the late send corrects) and its ChatEventExternal (CeoOutbound), so the text never comes
+            back as the phone's; failed (errorCode, Android's result code): CdsFailed simFailed; uncertain (the phone cannot
+            tell, after a restart): CdsUncertain; delivered: the delivery's receipt (note#DeliveryReceipt). The room hears of
+            it. Out: outcome (accepted, failed, uncertain, delivered, duplicate: sent before with the same id, stale: the
+            delivery is past that).</description>
+        <in-parameters>
+            <parameter name="installId" required="true"/>
+            <parameter name="chatBridgeDeliveryId" required="true"/>
+            <parameter name="status" required="true"/>
+            <parameter name="externalEventId"/>
+            <parameter name="errorCode"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/>
+            <parameter name="reasonCode"/>
+            <parameter name="httpStatus" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('finishSend', context))</script></actions>
+    </service>
+</services>

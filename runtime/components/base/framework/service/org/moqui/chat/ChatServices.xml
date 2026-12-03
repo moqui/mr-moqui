@@ -425,6 +425,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once message (phase 16)</description></parameter>
             <parameter name="privateText" type="Boolean" default="false"><description>A message whose text is shown in
                 the room only (send#Message privateText): the room's last message snippet is a fixed text</description></parameter>
+            <parameter name="sentDate" type="Long"><description>When the event was sent, epoch milliseconds, where not now (a
+                bridge's message kept at its network's time, send#Message sentDate); never later than now. A message older
+                than the room's last message does not become it</description></parameter>
+            <parameter name="noDevicePush" type="Boolean" default="false"><description>No push to the members' devices (a
+                bridge's backfilled message, send#Message backfill): the socket's push and the feeds as usual</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -448,6 +453,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!room) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
             const now = ec.user.nowTimestamp
             eventSeq = Number(room.lastEventSeq || 0) + 1
+            // a bridge's message at its network's time (send#Message sentDate), never later than now
+            const sentAt = sentDate != null && !Number.isNaN(Number(sentDate)) && Number(sentDate) > 0 && Number(sentDate) < Number(now)
+                    ? new Date(Number(sentDate)) : now
             // disappearing messages and view-once (phase 16): its time, from the room's timer or the message's
             const expiry = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('expiryOf', {chatRoomId: chatRoomId, eventTypeEnumId: eventTypeEnumId,
                 messageTimerSeconds: room.messageTimerSeconds, viewOnce: viewOnce, editsEventSeq: editsEventSeq, relatesToEventSeq: relatesToEventSeq,
@@ -458,17 +466,19 @@ along with this software (see the LICENSE.md file). If not, see
                 senderActorId: senderActorId || null,
                 contentJson: content ? JSON.stringify(content) : null, bodyText: encrypted ? null : bodyText || null, encrypted: encrypted ? 'Y' : null,
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
-                editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null, sentDate: now,
+                editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null, sentDate: sentAt,
                 expireDate: expiry.expireDate ?? null, viewOnce: expiry.viewOnce ?? null, megolmSessionId: expiry.megolmSessionId ?? null}, true, null, null)
             row.create()
             if (expiry.expireDate != null) ec.service.sync().name('org.moqui.chat.ChatExpiryServices.wake#ChatExpiry').parameter('dueMillis', String(expiry.expireDate)).disableAuthz().call()
             room.set('lastEventSeq', eventSeq)
             room.set('lastEventDate', now)
-            if (eventTypeEnumId === 'CetMessage' && threadRootEventSeq == null) {
+            // a message older than the room's last one (a bridge's backfill reaching a room after a newer message) is not its last
+            const older = sentAt !== now && room.lastMessageDate != null && Number(sentAt) < Number(room.lastMessageDate)
+            if (eventTypeEnumId === 'CetMessage' && threadRootEventSeq == null && !older) {
                 room.set('lastMessageSeq', eventSeq)
                 room.set('lastMessageUserId', senderUserId || null)
                 room.set('lastMessageActorId', senderActorId || null)
-                room.set('lastMessageDate', now)
+                room.set('lastMessageDate', sentAt)
                 room.set('lastMessageSnippet', encrypted ? null : privateText ? ec.l10n.localize('Command answer')
                         : snippetOf(bodyText, content ? content.attachments : null) || null)
             }
@@ -487,7 +497,7 @@ along with this software (see the LICENSE.md file). If not, see
             const body = content && content.body != null ? content.body : null
             event = {chatRoomId: chatRoomId, eventSeq: eventSeq, eventTypeEnumId: eventTypeEnumId, type: CODES[eventTypeEnumId] || null,
                 senderUserId: senderUserId || null, senderActorId: senderActorId || null, senderName: senderName, senderExternal: senderExternal,
-                sentDate: Number(now), content: content || {},
+                sentDate: Number(sentAt), content: content || {},
                 body: encrypted ? null : body, bodyText: encrypted ? null : bodyText || null,
                 encrypted: encrypted && content ? content.encrypted || null : null, mentions: (content && content.mentions) || [],
                 attachments: (content && content.attachments) || [], records: (content && content.records) || [],
@@ -598,7 +608,7 @@ along with this software (see the LICENSE.md file). If not, see
             // missed call (the users it names) or a voicemail (§7.2 rule 6)
             const callPush = eventTypeEnumId === 'CetCall' && (about.action === 'voicemail'
                     || (about.action === 'ended' && Array.isArray(about.missedUserIdList) && about.missedUserIdList.length > 0))
-            if (!noPush && (eventTypeEnumId === 'CetMessage' || eventTypeEnumId === 'CetEdit' || callPush)) {
+            if (!noPush && !noDevicePush && (eventTypeEnumId === 'CetMessage' || eventTypeEnumId === 'CetEdit' || callPush)) {
                 const job = ec.entity.makeValue('moqui.chat.ChatPushJob')
                 job.setSequencedIdPrimary()
                 job.setFields({chatRoomId: chatRoomId, eventSeq: eventSeq, createdDate: now, attemptCount: 0}, true, null, null)
@@ -2636,6 +2646,12 @@ along with this software (see the LICENSE.md file). If not, see
                 mesh with no server, filed later (MeshServices.file#DirectMessages, plans/Chat-Mesh.md §4.7), kept as
                 content.mesh {senderKey, sentDate (its original time, ms), verified, reportedFrom, reportedFromName} and given by
                 get#Timeline as mesh</description></parameter>
+            <parameter name="sentDate" type="Long"><description>Authorization disabled, with sourceChatBridgeId only (an
+                external actor's or the owner's echo): when the network says it was sent, epoch milliseconds, kept as the
+                event's sentDate (never later than now; a SIM text keeps its phone's time, plans/Comms-Messaging2.md §2)</description></parameter>
+            <parameter name="backfill" type="Boolean" default="false"><description>Authorization disabled, with
+                sourceChatBridgeId only: an old message a bridge brings in (a SIM import, a text the phone held): it
+                notifies nobody (no device push, no mention notification)</description></parameter>
             <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge, over the room's
                 (ChatRoom.rcsOnly) and the bridge's (smsFallback): true RCS only (a phone without RCS gets nothing), false
                 RCS and then SMS; empty leaves it to them. Kept as content.rcsOnly; ignored in an encrypted room.</description></parameter>
@@ -2686,6 +2702,10 @@ along with this software (see the LICENSE.md file). If not, see
             // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
             const ownEcho = ownerEcho === true && ec.artifactExecution.authzDisabled() && !externalActor && !!senderActorId && !!sourceChatBridgeId
             if (!externalActor && !ownEcho) sourceChatBridgeId = null
+            // a bridge's own time and backfill (ChatBridgeServices.process#InboundItem): only for what came in on a bridge
+            const fromBridge = !!sourceChatBridgeId && ec.artifactExecution.authzDisabled()
+            const bridgeSentDate = fromBridge && sentDate != null && !Number.isNaN(Number(sentDate)) ? Number(sentDate) : null
+            const quiet = fromBridge && backfill === true
             let access
             if (externalActor) {
                 sender = null
@@ -2925,7 +2945,7 @@ along with this software (see the LICENSE.md file). If not, see
                 eventTypeEnumId: 'CetMessage', senderUserId: sender, senderActorId: senderActor, content: content, bodyText: ciphertext ? null : storedText,
                 replyToEventSeq: replyTo, threadRootEventSeq: threadRoot, clientRef: clientRef, sourceChatBridgeId: sourceChatBridgeId || null,
                 replyUserIdList: replyActivity.map((item) => item.userId), encrypted: !!ciphertext, viewOnce: !!viewOnce,
-                privateText: !!privateText}).call()
+                privateText: !!privateText, sentDate: bridgeSentDate, noDevicePush: quiet}).call()
             if (ec.message.hasError()) return
             eventSeq = appended.eventSeq
             event = appended.event
@@ -2963,7 +2983,7 @@ along with this software (see the LICENSE.md file). If not, see
                     mention.create()
                 }
                 const notify = mentionIds.filter((id) => !memberOf[id] || (memberOf[id].notificationLevelEnumId || 'CnlAll') !== 'CnlNone')
-                if (notify.length) ec.service.special().name('org.moqui.chat.ChatServices.notify#Mention').parameters({userIdList: notify,
+                if (notify.length && !quiet) ec.service.special().name('org.moqui.chat.ChatServices.notify#Mention').parameters({userIdList: notify,
                     chatRoomId: chatRoomId, eventSeq: eventSeq, roomName: room.roomName || event.senderName || chatRoomId, authorUserId: sender,
                     authorName: event.senderName || sender, bodyText: ciphertext || expiring ? null : bodyText, roomUrl: roomUrl || null, encrypted: !!ciphertext}).registerOnCommit()
             }
