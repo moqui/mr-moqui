@@ -23,6 +23,7 @@
 //! and opens one item when a value is asked for. Only the personal vaults: an operational item is read through the
 //! server's reveal, which records it (AT4).
 
+use moqui_vault::rng::OsRng;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -172,6 +173,8 @@ struct HeldVault {
     /// `VsPassword` or `VsGenerated`, for a single-secret vault.
     secret_kind: String,
     open: bool,
+    /// Its key's current version, which a new item is sealed at.
+    key_version: i64,
     /// Someone besides the user holds its key (not a recovery key): its use is recorded (§3.4, D8).
     shared: bool,
     /// Why it did not open, when it did not.
@@ -248,6 +251,60 @@ pub fn item_args(vault_id: &str, row: &Value) -> Value {
     };
     json!({ "vault_id": vault_id, "item_id": text("vaultItemId"), "key_version": row["keyVersion"], "label": label,
             "revision": row["revision"], "wrapped_item_key": row["wrappedItemKey"], "sealed_body": row["bodyCipher"] })
+}
+
+/// A website of an item for a site's `origin`: by its site (the default), or for an `http` origin by its origin, the
+/// only mode that fills there.
+fn site_entry(origin: &str) -> Value {
+    if origin.starts_with("http://") {
+        json!({ "uri": origin, "match": "origin" })
+    } else {
+        json!(origin)
+    }
+}
+
+/// A sign-in to save from a form.
+pub struct NewLogin {
+    pub name: String,
+    pub username: String,
+    pub password: Zeroizing<String>,
+    pub origin: String,
+}
+
+/// The characters of a generated password, by class: each class is used at least once.
+const PASSWORD_CLASSES: [&str; 4] = [
+    "abcdefghijkmnopqrstuvwxyz",
+    "ABCDEFGHJKLMNPQRSTUVWXYZ",
+    "23456789",
+    "-_.!@#%^*+=",
+];
+
+/// A password of `length` characters (16 at least) from the OS's random source, with each of [`PASSWORD_CLASSES`]
+/// (letters without the look-alike `l`, `I`, `O`, digits without `0` and `1`, symbols most sites take), every
+/// character drawn without bias (§3.6, the generator on a `new-password` field).
+pub fn generate_password(length: usize) -> Zeroizing<String> {
+    let length = length.max(16);
+    let all: Vec<char> = PASSWORD_CLASSES.concat().chars().collect();
+    let pick = |from: &[char]| -> char {
+        // rejection sampling: no byte past the last whole multiple of the set's size
+        let limit = 256 - 256 % from.len();
+        loop {
+            let mut byte = [0_u8; 1];
+            moqui_vault::rng::Rng::fill(&mut OsRng, &mut byte);
+            if usize::from(byte[0]) < limit {
+                return from[usize::from(byte[0]) % from.len()];
+            }
+        }
+    };
+    loop {
+        let password: String = (0..length).map(|_| pick(&all)).collect();
+        let every = PASSWORD_CLASSES
+            .iter()
+            .all(|class| password.chars().any(|c| class.contains(c)));
+        if every {
+            return Zeroizing::new(password);
+        }
+    }
 }
 
 /// Whether the frame at `frame_url` is the same site as its top document at `top_url` (§3.4: a frame of another site
@@ -387,6 +444,7 @@ impl Vaults {
                 lock: text("lockEnumId"),
                 secret_kind: text("secretKindEnumId"),
                 open: before.is_some() || opened == Some(text("vaultId").as_str()),
+                key_version: row["keyVersion"].as_i64().unwrap_or(1),
                 shared: before.is_some_and(|(_, shared)| *shared),
                 error: None,
             };
@@ -577,20 +635,94 @@ impl Vaults {
         item_id: &str,
         origin: &str,
     ) -> Result<Value, String> {
+        let entry = site_entry(origin);
+        self.edit_body(account, rest, vault_id, item_id, move |body| {
+            match body["uris"].as_array_mut() {
+                Some(uris) => uris.push(entry),
+                None => body["uris"] = json!([entry]),
+            }
+        })
+    }
+
+    /// A sign-in's password changed to `password`, as the user asked from a form (§3.6: "Update the password"): a new
+    /// revision of the item.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::host_add_uri`].
+    pub fn host_set_password(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        item_id: &str,
+        password: &str,
+    ) -> Result<Value, String> {
+        let password = Zeroizing::new(password.to_string());
+        self.edit_body(account, rest, vault_id, item_id, move |body| {
+            body["fields"]["password"] = json!(password.as_str());
+        })
+    }
+
+    /// A new sign-in in `vault_id` (an open vault of the session), as the user asked from a form (§3.6: "Save this
+    /// sign-in"): named `name`, its username and password, the site's `origin` its website; sealed at the vault's key
+    /// version and made on the server; the session's items are read again.
+    ///
+    /// # Errors
+    ///
+    /// The vault locked or not open here, the module's refusal, or the server's (no right to write in the vault).
+    pub fn host_new_login(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        sign_in: &NewLogin,
+    ) -> Result<Value, String> {
+        let key_version = moqui_lib::sync::lock(&self.open)
+            .get(&slot(account, HOST_PAGE))
+            .and_then(|entry| entry.host.as_ref())
+            .and_then(|held| held.vaults.iter().find(|vault| vault.id == vault_id && vault.open))
+            .map(|vault| vault.key_version)
+            .ok_or("That vault is not open here")?;
+        let mut bytes = [0_u8; 12];
+        moqui_vault::rng::Rng::fill(&mut OsRng, &mut bytes);
+        let item_id = format!("i-{}", moqui_vault::text::hex(&bytes));
+        let body = Zeroizing::new(
+            json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
+                        "username": sign_in.username, "password": sign_in.password.as_str() },
+                    "uris": [site_entry(&sign_in.origin)] })
+            .to_string(),
+        );
+        let sealed = self.call(
+            account,
+            HOST_PAGE,
+            "item_seal",
+            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "body": body.as_str() }),
+        )?;
+        let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
+                             "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
+        rest.send("POST", &format!("/vaults/{}/items", segment(vault_id)), Some(&create))
+            .map_err(|err| err.to_string())?;
+        let mut status = self.load(account, rest, None)?;
+        status["itemId"] = json!(item_id);
+        Ok(status)
+    }
+
+    /// An item's body opened, changed by `change`, sealed again and sent as its next revision; the items read again.
+    fn edit_body(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        item_id: &str,
+        change: impl FnOnce(&mut Value),
+    ) -> Result<Value, String> {
         let args = self.held_args(account, vault_id, item_id)?;
         let mut opened = self.call(account, HOST_PAGE, "item_open", args.clone())?;
         let text = Zeroizing::new(opened["body"].as_str().unwrap_or("").to_string());
         moqui_vault::ops::shapes::scrub(&mut opened);
         let mut body: Value = serde_json::from_str(&text).map_err(|_| "the item does not read".to_string())?;
-        let entry = if origin.starts_with("http://") {
-            json!({ "uri": origin, "match": "origin" })
-        } else {
-            json!(origin)
-        };
-        match body["uris"].as_array_mut() {
-            Some(uris) => uris.push(entry),
-            None => body["uris"] = json!([entry]),
-        }
+        change(&mut body);
         let body = Zeroizing::new(body.to_string());
         let sealed = self.call(
             account,

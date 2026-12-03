@@ -35,6 +35,15 @@ struct FakeRest {
 
 impl VaultRest for FakeRest {
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        // a new item, as the server makes it
+        if (method, path) == ("POST", "/vaults/v1/items") {
+            let given = body.cloned().unwrap_or(Value::Null);
+            moqui_lib::sync::lock(&self.rows).push(
+                json!({ "vaultItemId": given["vaultItemId"], "keyVersion": given["keyVersion"],
+                "revision": 1, "wrappedItemKey": given["wrappedItemKey"], "bodyCipher": given["bodyCipher"] }),
+            );
+            return Ok(json!({}));
+        }
         // a new revision of an item, refused when it was not made from the one kept
         if let ("PUT", Some(id)) = (method, path.strip_prefix("/items/")) {
             let given = body.cloned().unwrap_or(Value::Null);
@@ -335,4 +344,56 @@ fn a_site_added_to_an_item_is_a_new_revision_that_then_matches() {
     assert!(router[0].1.insecure);
     let item = vaults.host_item(ACCOUNT, "v1", "i-shop").unwrap();
     assert_eq!(item.uris.last().unwrap().mode, moqui_vault::fill::Match::Origin);
+}
+
+/// §3.6: a generated password is long, has each class, and differs each time; a form's sign-in is saved as a new
+/// item of an open vault, which then matches its site; a password changed is a new revision.
+#[test]
+fn a_sign_in_is_saved_from_a_form_and_its_password_changed() {
+    for _ in 0..50 {
+        let password = generate_password(20);
+        assert_eq!(password.chars().count(), 20);
+        for class in super::PASSWORD_CLASSES {
+            assert!(password.chars().any(|c| class.contains(c)), "{}", password.as_str());
+        }
+        assert!(password.chars().all(|c| super::PASSWORD_CLASSES.concat().contains(c)));
+    }
+    assert_eq!(generate_password(4).chars().count(), 16, "at least 16");
+    assert_ne!(generate_password(20).as_str(), generate_password(20).as_str());
+
+    let vaults = Vaults::new(&dir("save"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let sign_in = NewLogin {
+        name: "forum.example".to_string(),
+        username: "ada".to_string(),
+        password: generate_password(20),
+        origin: "https://forum.example".to_string(),
+    };
+    let made = vaults.host_new_login(ACCOUNT, &rest, "v1", &sign_in).unwrap();
+    let item_id = made["itemId"].as_str().unwrap().to_string();
+    assert!(item_id.starts_with("i-") && item_id.len() == 26, "{item_id}");
+    let found = vaults.host_matches(ACCOUNT, "https://forum.example/login", "https://forum.example/login");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0.item_id, item_id);
+    assert_eq!(
+        vaults.host_field(ACCOUNT, "v1", &item_id, "password").unwrap().as_str(),
+        sign_in.password.as_str()
+    );
+    assert!(
+        vaults.host_new_login(ACCOUNT, &rest, "nope", &sign_in).is_err(),
+        "a vault not open here"
+    );
+
+    vaults
+        .host_set_password(ACCOUNT, &rest, "v1", &item_id, "a new one")
+        .unwrap();
+    assert_eq!(
+        vaults.host_field(ACCOUNT, "v1", &item_id, "password").unwrap().as_str(),
+        "a new one"
+    );
+    assert_eq!(
+        vaults.host_item(ACCOUNT, "v1", &item_id).unwrap().shown["username"],
+        json!("ada")
+    );
 }
