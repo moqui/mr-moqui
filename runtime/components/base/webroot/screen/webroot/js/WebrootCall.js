@@ -3863,8 +3863,12 @@
             t,
             load() {
                 if (!this.callSessionId) return;
+                // the call this load is for: a late answer of the call before (a leave's load as the next call's screen
+                // opens) is dropped, or it would take the next call's Answer and tell the app that call was left
+                const asked = this.callSessionId;
                 this.loading = true;
-                moqui.call.request("callState", { callSessionId: this.callSessionId }, "GET").then((json) => {
+                moqui.call.request("callState", { callSessionId: asked }, "GET").then((json) => {
+                    if (this.callSessionId !== asked) return;
                     this.view = json.call || null;
                     this.loading = false;
                     // answered on the mobile app's call screen (answer=true, and the host's one answer for it): answered and
@@ -3894,7 +3898,7 @@
                     if (this.view && this.view.kind === "phone") this.video = false;
                     if (this.view && !this.inThis && this.view.status !== "ended" && !this.keysInShell) this.startPreview();
                     if (this.view && this.inThis) moqui.call.loadCaptions(this.callSessionId);
-                }, () => (this.loading = false));
+                }, () => { if (this.callSessionId === asked) this.loading = false; });
             },
             listDevices() {
                 const media = root.navigator && root.navigator.mediaDevices;
