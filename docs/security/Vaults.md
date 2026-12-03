@@ -609,7 +609,12 @@ Chromium, and fills only an item one of whose URIs matches the frame; at the fil
 only the document it checked. A site no item names is filled only after the user adds it to the item, a new revision
 (`host_add_uri`). A fill or a copy of an item of a vault someone else holds too is an event, `record#VaultItemUse`
 (`VeItemFill`, `VeItemCopy`, the item and its own URI that matched, never the page's URL); for a vault the user holds
-alone the app sends nothing, and the service refuses it (D8).
+alone the app sends nothing, and the service refuses it (D8). An identity, a contact or a card fills the fields a form
+names by their autocomplete tokens (§3.8; the types have the address in its parts and a card its brand and expiry month
+and year, D10), a card only into an https frame of an https page. A form's sign-in is saved as a new item
+(`host_new_login`, sealed at the vault's key version) or as a matching item's new password (`host_set_password`), and a
+generated password (`generate_password`: 20 characters of the OS's random source, every class) goes only into the
+form's new-password fields.
 
 ## Tests and vectors
 

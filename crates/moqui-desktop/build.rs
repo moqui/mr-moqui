@@ -121,6 +121,9 @@ fn main() {
         "browser_fill_code",
         "browser_fill_add_site",
         "browser_fill_unlock",
+        "browser_fill_profile",
+        "browser_fill_save",
+        "browser_fill_generate",
         "browser_keep",
         "browser_quick_create",
     ]);

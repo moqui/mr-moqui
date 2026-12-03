@@ -1,12 +1,13 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The tools walk (plans/Autofill-Tools.md §3.4, §3.6, §3.10; AT4 and AT5): the app, run as `./moq desktop dev` with the node in
+// The tools walk (plans/Autofill-Tools.md §3.4, §3.6, §3.8, §3.10; AT4 to AT6): the app, run as `./moq desktop dev` with the node in
 // process and its DevTools port, fills a sign-in into a web tab only where the rules allow. It serves its own site
 // (site/) on two origins, 127.0.0.1:8621 and localhost:8622 (another site), makes a single-secret vault with one
 // sign-in for the first from the node's page (the page's own vault client), unlocks it in the quick viewer, and checks:
 // the sign-in fills the form; the frame of the other site gets nothing; the lookalike site gets no match until the
 // user adds it to the item; a page that moves between the pick and the fill is not filled; the code fills a
-// one-time-code field; then the page kept in today's note (its article as markdown, never its HTML), and handed to
+// one-time-code field; a details form fills from an identity, a card is refused over http; a generated password is
+// saved as a new sign-in and updates the old one; then the page kept in today's note (its article as markdown, never its HTML), and handed to
 // quick create as a task. An acceptance walk, run alone:
 //
 //   MOQUI_DESKTOP_DEVTOOLS_PORT=9333 MOQUI_DESKTOP_NODE=in-process ./moq desktop dev
@@ -111,8 +112,20 @@ async function main() {
             password: ${JSON.stringify(SIGN_IN.password)}, totp: ${JSON.stringify(SEED)} }, uris: [{ uri: ${JSON.stringify(A)}, match: "origin" }] });
         const sealed = await c.itemSeal({ vault_id: id, item_id: itemId, key_version: 1, body });
         await api("POST", "/vaults/" + id + "/items", { vaultItemId: itemId, keyVersion: 1, wrappedItemKey: sealed.wrapped_item_key, bodyCipher: sealed.sealed_body });
+        // an identity and a card, for a details form and a card form (§3.8)
+        const more = { identityId: { v: 1, type: "identity", name: "Me", fields: { fullName: "Walk Er", email: "walker@example.com",
+                phone: "+1 555 0100", address1: "1 Walk Way", city: "Springfield", postalCode: "12345", country: "GB" } },
+            cardId: { v: 1, type: "card", name: "Walk card", fields: { cardholder: "WALK ER", number: "4111111111111111",
+                expMonth: "3", expYear: "2031", code: "123" } } };
+        const ids = {};
+        for (const [key, body] of Object.entries(more)) {
+            const one = "i-walk-" + key + "-" + Date.now().toString(36);
+            const s2 = await c.itemSeal({ vault_id: id, item_id: one, key_version: 1, body: JSON.stringify(body) });
+            await api("POST", "/vaults/" + id + "/items", { vaultItemId: one, keyVersion: 1, wrappedItemKey: s2.wrapped_item_key, bodyCipher: s2.sealed_body });
+            ids[key] = one;
+        }
         c.terminate();
-        return { vaultId: id, itemId };
+        return Object.assign({ vaultId: id, itemId }, ids);
     })().catch(e => ({ error: String(e && e.message || e) }))`);
     check(made && made.vaultId, "a single-secret vault with a sign-in for " + A, made);
     page.close();
@@ -201,6 +214,54 @@ async function main() {
     t = await tab(A + "/code.html");
     const code = await t.ev(`document.getElementById("code").value`);
     check(/^\d{6}$/.test(code), "the field holds a six-digit code", code);
+    t.close();
+
+    // §3.8: a details form filled from the identity by its fields' tokens, a select among them; a card refused over http
+    check((await c.invoke("browser_open", { address: A + "/profile.html", private: false })).ok, "a tab with a details form");
+    await sleep(1500);
+    scan = (await c.invoke("browser_fill_scan")).ok || {};
+    check((scan.profiles || []).some((p) => p.itemId === made.identityId), "the picker offers the identity", scan.profiles);
+    const details = await c.invoke("browser_fill_profile", { scan: scan.scan, vaultId: made.vaultId, itemId: made.identityId });
+    check(details.ok && details.ok.filled >= 6, "the details filled", details);
+    t = await tab(A + "/profile.html");
+    const form = await t.ev(`Object.fromEntries(["name", "email", "tel", "line1", "city", "zip", "country"].map((id) => [id, document.getElementById(id).value]))`);
+    check(form.name === "Walk Er" && form.email === "walker@example.com" && form.line1 === "1 Walk Way" && form.zip === "12345"
+        && form.country === "GB", "the form holds the identity's details, its country chosen", form);
+    t.close();
+    check((await c.invoke("browser_open", { address: A + "/card.html", private: false })).ok, "a tab with a card form over http");
+    await sleep(1500);
+    scan = (await c.invoke("browser_fill_scan")).ok || {};
+    check((scan.cards || []).length > 0 && scan.cardSecure === false, "the card offered, marked not for an http page", scan.cardSecure);
+    const carded = await c.invoke("browser_fill_profile", { scan: scan.scan, vaultId: made.vaultId, itemId: made.cardId });
+    check(carded.err && carded.err.includes("secure"), "a card is not filled into an http page", carded);
+    t = await tab(A + "/card.html");
+    check((await t.ev(`document.getElementById("ccnumber").value`)) === "", "the card field holds nothing");
+    t.close();
+
+    // §3.6: a generated password into a sign-up's new password fields, saved as a new sign-in, then the old item's
+    // password updated from the form
+    check((await c.invoke("browser_open", { address: A + "/signup.html", private: false })).ok, "a tab with a sign-up form");
+    await sleep(1500);
+    scan = (await c.invoke("browser_fill_scan")).ok || {};
+    check(scan.fields && scan.fields.fresh === 2, "two new-password fields found", scan.fields);
+    const generated = await c.invoke("browser_fill_generate", { scan: scan.scan });
+    check(generated.ok && generated.ok.typed === 2, "a password generated into both", generated);
+    t = await tab(A + "/signup.html");
+    const fresh = await t.ev(`[document.getElementById("pass1").value, document.getElementById("pass2").value]`);
+    t.close();
+    check(fresh[0].length === 20 && fresh[0] === fresh[1], "the same 20 characters in both", fresh.map((v) => v.length));
+    const saved = await c.invoke("browser_fill_save", { scan: scan.scan, vaultId: made.vaultId, itemId: null });
+    check(saved.ok && saved.ok.saved && saved.ok.itemId, "saved as a new sign-in", saved);
+    const updated = await c.invoke("browser_fill_save", { scan: scan.scan, vaultId: made.vaultId, itemId: made.itemId });
+    check(updated.ok && updated.ok.saved, "the old sign-in's password updated from the form", updated);
+    check((await c.invoke("browser_open", { address: A + "/login.html?again=1", private: false })).ok, "the sign-in page again");
+    await sleep(1500);
+    scan = (await c.invoke("browser_fill_scan")).ok || {};
+    const both = (scan.matches || []).map((m) => m.itemId);
+    check(both.includes(made.itemId) && both.includes(saved.ok && saved.ok.itemId), "both sign-ins are for the site", both);
+    await c.invoke("browser_fill", { scan: scan.scan, vaultId: made.vaultId, itemId: made.itemId });
+    t = await tab(A + "/login.html?again=1");
+    check((await t.ev(`document.getElementById("pass").value`)) === fresh[0], "the updated sign-in fills the new password");
     t.close();
 
     // §3.10: the article kept in today's note, as markdown; the page handed to quick create as a task

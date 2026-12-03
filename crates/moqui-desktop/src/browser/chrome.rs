@@ -30,7 +30,7 @@ use super::{guard, store};
 pub(crate) const CHROME: &str = "chrome";
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 21] = [
+pub(crate) const PERMISSIONS: [&str; 24] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -50,6 +50,9 @@ pub(crate) const PERMISSIONS: [&str; 21] = [
     "allow-browser-fill-code",
     "allow-browser-fill-add-site",
     "allow-browser-fill-unlock",
+    "allow-browser-fill-profile",
+    "allow-browser-fill-save",
+    "allow-browser-fill-generate",
     "allow-browser-keep",
     "allow-browser-quick-create",
 ];
@@ -445,4 +448,37 @@ pub(crate) async fn browser_quick_create(app: AppHandle, webview: Webview, kind:
         return Err(format!("not a quick create: {kind}"));
     }
     waiting(move || super::capture::to_quick_create(&app, &kind)).await
+}
+
+/// Fill an identity, a contact or a card into the form the scan read (§3.8).
+#[tauri::command]
+pub(crate) async fn browser_fill_profile(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    vault_id: String,
+    item_id: String,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::fill_profile(&app, scan, &vault_id, &item_id)).await
+}
+
+/// Save the form's sign-in: a new item in an open vault, or a matching item's password changed (§3.6).
+#[tauri::command]
+pub(crate) async fn browser_fill_save(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    vault_id: String,
+    item_id: Option<String>,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::save_sign_in(&app, scan, &vault_id, item_id.as_deref())).await
+}
+
+/// Generate a password into the form's new-password fields (§3.6).
+#[tauri::command]
+pub(crate) async fn browser_fill_generate(app: AppHandle, webview: Webview, scan: u64) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::generate(&app, scan)).await
 }

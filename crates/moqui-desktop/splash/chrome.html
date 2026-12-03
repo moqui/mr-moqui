@@ -87,6 +87,17 @@
         <p id="pickerNote"></p>
         <div class="error" id="pickerError"></div>
         <ul id="matches"></ul>
+        <div id="profileBox" style="display:none"><h2>Your details</h2><ul id="profiles"></ul></div>
+        <div id="cardBox" style="display:none"><h2>A card</h2><p class="about" id="cardNote"></p><ul id="cards"></ul></div>
+        <div id="saveBox" style="display:none">
+            <h2>Save this sign-in</h2>
+            <div class="row" id="generateRow" style="display:none">
+                <button id="generate" type="button">Generate a password</button>
+                <span class="about">Typed into the form's new password fields; save it below once the site takes it.</span>
+            </div>
+            <ul id="updates"></ul>
+            <div class="row"><select id="saveVault"></select><button id="saveNew" type="button">Save as a new sign-in</button></div>
+        </div>
         <div id="addSite" style="display:none">
             <h2>Add this site to a sign-in</h2>
             <p class="about">The site is added to the item's websites, a change you can see in the vault; then it fills.
@@ -282,11 +293,49 @@
         $("key").disabled = !front();
         if (!on) return;
         const p = picking;
+        const fields = p.fields || {};
+        const signIn = !!(fields.user || fields.pass);
         $("pickerLocked").style.display = p.locked ? "" : "none";
-        $("addSite").style.display = !p.locked && p.found && !(p.matches || []).length ? "" : "none";
+        $("addSite").style.display = !p.locked && p.found && signIn && !(p.matches || []).length ? "" : "none";
         $("pickerNote").textContent = p.locked ? "Your vault is locked."
-            : !p.found ? "There is no sign-in field on this page, or it is in a frame of another site."
+            : !p.found ? "There is no field to fill on this page, or it is in a frame of another site."
+            : !signIn ? "Pick what to fill:"
             : (p.matches || []).length ? "Pick a sign-in to fill:" : "Nothing in your vault is for " + (p.site || "this site") + ".";
+        const listOf = (box, items, disabled) => {
+            box.replaceChildren();
+            for (const item of items) {
+                const row = el("li");
+                const shown = item.shown || {};
+                row.append(el("span", item.name, "t"), el("span", [shown.fullName, shown.email, shown.cardholder, shown.brand].filter((v) => v).join(" · "), "u"));
+                if (disabled) row.style.opacity = ".5";
+                else row.addEventListener("click", () => doFill("browser_fill_profile", item));
+                box.appendChild(row);
+            }
+            if (!items.length) box.appendChild(el("li", "None in your vault", "u"));
+        };
+        const tokens = fields.tokens || [];
+        const wantsProfile = tokens.some((token) => !token.startsWith("cc-"));
+        const wantsCard = tokens.some((token) => token.startsWith("cc-"));
+        $("profileBox").style.display = !p.locked && wantsProfile ? "" : "none";
+        $("cardBox").style.display = !p.locked && wantsCard ? "" : "none";
+        listOf($("profiles"), p.profiles || [], false);
+        listOf($("cards"), p.cards || [], !p.cardSecure);
+        $("cardNote").textContent = p.cardSecure ? "" : "A card fills only a secure (https) page.";
+        // the form's sign-in saved, or a matching item's password changed; the generator on a new password field
+        const canSave = !p.locked && p.found && (fields.pass || fields.fresh > 0);
+        $("saveBox").style.display = canSave ? "" : "none";
+        $("generateRow").style.display = canSave && fields.fresh > 0 ? "" : "none";
+        const updates = $("updates");
+        updates.replaceChildren();
+        for (const item of p.matches || []) {
+            const row = el("li");
+            row.append(el("span", "Update the password of " + item.name, "t"), el("span", (item.shown && item.shown.username) || "", "u"));
+            row.addEventListener("click", () => save(item.vaultId, item.itemId));
+            updates.appendChild(row);
+        }
+        const pick = $("saveVault");
+        pick.replaceChildren(...(p.vaults || []).map((vault) => { const o = el("option", vault.name || vault.vaultId); o.value = vault.vaultId; return o; }));
+        $("saveNew").disabled = !(p.vaults || []).length;
         const box = $("matches");
         box.replaceChildren();
         for (const item of p.matches || []) {
@@ -329,12 +378,24 @@
     function doFill(command, item) {
         $("pickerError").textContent = "";
         ask(command, { scan: picking.scan, vaultId: item.vaultId, itemId: item.itemId }).then((answer) => {
+            if (command === "browser_fill_profile") { picking = null; expand(false); return; }
             codeFor = answer && answer.hasCode ? { scan: picking.scan, vaultId: item.vaultId, itemId: item.itemId, at: Date.now() } : null;
             $("code").style.display = codeFor ? "" : "none";
             picking = null;
             expand(false);
         }, (err) => { $("pickerError").textContent = message(err); });
     }
+    function save(vaultId, itemId) {
+        $("pickerError").textContent = "";
+        ask("browser_fill_save", { scan: picking.scan, vaultId, itemId: itemId || null })
+            .then(() => { picking = null; expand(false); }, (err) => { $("pickerError").textContent = message(err); });
+    }
+    $("saveNew").addEventListener("click", () => save($("saveVault").value, null));
+    $("generate").addEventListener("click", () => {
+        $("pickerError").textContent = "";
+        ask("browser_fill_generate", { scan: picking.scan }).then(() => { $("pickerError").textContent = ""; },
+            (err) => { $("pickerError").textContent = message(err); });
+    });
     window.browserFill = startFill;
     $("key").addEventListener("click", startFill);
     $("rescan").addEventListener("click", startFill);

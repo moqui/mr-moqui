@@ -327,6 +327,8 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
         pass,
         otp: false,
         focused,
+        tokens: Vec::new(),
+        fresh: 0,
     };
     assert_eq!(fill::pick(&[]), None);
     assert_eq!(fill::pick(&[(0, found(false, false, true))]), None, "no field");
@@ -356,7 +358,7 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     assert!(fill::focus_script("pass").contains(r#"window.__moquiFill["pass"]"#));
     assert!(fill::focus_script("x\"]); alert(1); //").contains(r#"["x\"]); alert(1); //"]"#));
     // the find script keeps its fields in the isolated world and answers only what it found
-    assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp }"));
+    assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp, named, fresh }"));
     assert!(!fill::FIND_SCRIPT.contains("value ="), "it reads no value of the page");
 }
 
@@ -402,4 +404,75 @@ fn a_capture_names_its_page_and_hands_the_page_as_data() {
     assert!(script.contains(r#""title":"\"); alert(1); (\"""#), "{script}");
     assert!(script.matches('x').count() <= 4000 + 10);
     assert!(script.starts_with("window.dispatchEvent(new CustomEvent(\"moqui-page-context\""));
+}
+
+/// §3.8, D10: a form's tokens filled from an identity, a contact or a card, each only from its own type; a month with
+/// its 0, a card's expiry as MM/YY; a select's option chosen by data, never by code.
+#[test]
+fn a_form_s_tokens_take_an_item_s_fields_of_its_type() {
+    let person = |name: &str| -> Option<String> {
+        match name {
+            "fullName" => Some("Ada King Lovelace".to_string()),
+            "email" => Some("ada@example.com".to_string()),
+            "phone" => Some("+44 20 7946 0000".to_string()),
+            "organization" => Some("Analytical".to_string()),
+            "address1" => Some("12 St James's Square".to_string()),
+            "address2" => Some("Flat 2".to_string()),
+            "city" => Some("London".to_string()),
+            "region" => None,
+            "postalCode" => Some("SW1Y 4JH".to_string()),
+            "country" => Some("GB".to_string()),
+            _ => None,
+        }
+    };
+    let card = |name: &str| -> Option<String> {
+        match name {
+            "cardholder" => Some("A K LOVELACE".to_string()),
+            "brand" => Some("Visa".to_string()),
+            "number" => Some("4111 1111 1111 1111".to_string()),
+            "expMonth" => Some("3".to_string()),
+            "expYear" => Some("2031".to_string()),
+            "code" => Some("123".to_string()),
+            _ => None,
+        }
+    };
+    for (item_type, token, want) in [
+        ("identity", "name", Some("Ada King Lovelace")),
+        ("identity", "given-name", Some("Ada")),
+        ("identity", "family-name", Some("King Lovelace")),
+        ("contact", "email", Some("ada@example.com")),
+        ("contact", "tel", Some("+44 20 7946 0000")),
+        ("contact", "organization", Some("Analytical")),
+        ("identity", "street-address", Some("12 St James's Square\nFlat 2")),
+        ("identity", "address-line2", Some("Flat 2")),
+        ("identity", "address-level2", Some("London")),
+        ("identity", "address-level1", None),
+        ("identity", "postal-code", Some("SW1Y 4JH")),
+        ("identity", "country", Some("GB")),
+        // a person's item fills no card field, nor a card a person's
+        ("identity", "cc-number", None),
+        ("card", "name", None),
+        ("login", "email", None),
+    ] {
+        assert_eq!(
+            fill::token_value(item_type, token, &person).as_deref(),
+            want,
+            "{item_type} {token}"
+        );
+    }
+    for (token, want) in [
+        ("cc-name", Some("A K LOVELACE")),
+        ("cc-type", Some("Visa")),
+        ("cc-number", Some("4111111111111111")),
+        ("cc-exp-month", Some("03")),
+        ("cc-exp-year", Some("2031")),
+        ("cc-exp", Some("03/31")),
+        ("cc-csc", Some("123")),
+        ("email", None),
+    ] {
+        assert_eq!(fill::token_value("card", token, &card).as_deref(), want, "card {token}");
+    }
+    let script = fill::named_script("country", "GB\"); alert(1); (\"");
+    assert!(script.contains(r#"named["country"]"#), "{script}");
+    assert!(script.contains(r#"String("GB\"); alert(1); (\"")"#), "{script}");
 }
