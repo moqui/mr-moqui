@@ -186,12 +186,15 @@ fn on_notification_click(app: &AppHandle) {
 }
 
 /// The capability of the node's pages: the bridge's permissions for `origin` (`http://127.0.0.1:<port>`, any path) on
-/// the main window, and not for the app's own pages. The node in process is on the app scheme
-/// (`node::scheme::NODE_ORIGIN`), whose pages Tauri counts as local: its capability names the main window, whose
+/// the main window's own webview, and not for the app's own pages. The node in process is on the app scheme
+/// (`node::scheme::NODE_ORIGIN`), whose pages Tauri counts as local: its capability names the main webview, whose
 /// navigation stays on the node's origin and the app's own pages, and has the sockets too, which the host holds.
+///
+/// It names the webview, not the window: Tauri grants a command when either label matches, so a capability on the
+/// window would cover any child webview put in it, a web tab included (plans/Autofill-Tools.md §3.2 rule 2).
 fn capability(origin: &str) -> CapabilityBuilder {
     if origin == crate::node::scheme::NODE_ORIGIN {
-        let capability = CapabilityBuilder::new("node-bridge").local(true).window("main");
+        let capability = CapabilityBuilder::new("node-bridge").local(true).webview("main");
         return PERMISSIONS
             .iter()
             .chain(SOCKET_PERMISSIONS.iter())
@@ -200,7 +203,7 @@ fn capability(origin: &str) -> CapabilityBuilder {
     let capability = CapabilityBuilder::new("node-bridge")
         .remote(origin.to_string())
         .local(false)
-        .window("main");
+        .webview("main");
     PERMISSIONS
         .iter()
         .fold(capability, |capability, permission| capability.permission(*permission))

@@ -40,15 +40,15 @@ A page's navigation to a web URL, or to a `mailto:`, `tel:` or `sip:` link, star
 
 ## Commands a page can call (Tauri IPC)
 
-A page calls a command through Tauri's IPC. Which page may call which command is set by capabilities: `crates/moqui-desktop/capabilities/splash.json`, `crates/moqui-mobile/capabilities/main.json`, and three the desktop app adds at run time (`capability` in `crates/moqui-desktop/src/bridge.rs`, `add_capabilities` in `crates/moqui-desktop/src/client/windows.rs`). Tauri counts a page of the app's own schemes (`moqui-node`, `moqui-shell`, `moqui-app`) as local, so a local capability names a window, and some commands check the calling page themselves.
+A page calls a command through Tauri's IPC. Which page may call which command is set by capabilities: `crates/moqui-desktop/capabilities/splash.json`, `crates/moqui-mobile/capabilities/main.json`, and three the desktop app adds at run time (`capability` in `crates/moqui-desktop/src/bridge.rs`, `add_capabilities` in `crates/moqui-desktop/src/client/windows.rs`). Tauri counts a page of the app's own schemes (`moqui-node`, `moqui-shell`, `moqui-app`) as local, so a local capability names a webview, and some commands check the calling page themselves. Tauri grants a command when either the window's or the webview's label matches, so the desktop's capabilities name the webview (the main window's own webview is `main`, an app window's `remote-<n>`): a child webview put in one of those windows, a web tab of [Autofill-Tools](../../plans/Autofill-Tools.md#32-isolation-of-a-web-tab), resolves to no command (`a_child_webview_of_an_app_window_resolves_to_no_command`).
 
 | Capability | Granted to | Commands |
 |---|---|---|
-| `splash` (desktop, file) | Local pages of window `main` | `restart_node` |
-| `node-bridge` (desktop, sidecar) | Remote origin `http://127.0.0.1:<port>` in window `main`, not local pages | `notify`, `set_counts`, `set_presence`, `open_external`, `set_comms_root`, `notification:allow-is-permission-granted` |
-| `node-bridge` (desktop, node in process) | Local pages of window `main` | the same, and `socket_open`, `socket_send`, `socket_close` |
-| `client-shell` (desktop, client mode) | Local pages of window `main` | the twelve `client_*` commands, `socket_*`, `outbox_*`, `draft_*`, `file_save`, `notify`, `set_counts`, `set_presence`, `open_external` |
-| `client-app` (desktop, client mode) | Local pages of windows `remote-*` | `socket_*`, `outbox_add`, `outbox_list`, `outbox_kinds`, `outbox_retry`, `outbox_discard`, `draft_*`, `file_save`, `open_in_shell`, `vault_call`, `vault_memory` |
+| `splash` (desktop, file) | Local pages of the webview `main` | `restart_node` |
+| `node-bridge` (desktop, sidecar) | Remote origin `http://127.0.0.1:<port>` in the webview `main`, not local pages | `notify`, `set_counts`, `set_presence`, `open_external`, `set_comms_root`, `notification:allow-is-permission-granted` |
+| `node-bridge` (desktop, node in process) | Local pages of the webview `main` | the same, and `socket_open`, `socket_send`, `socket_close` |
+| `client-shell` (desktop, client mode) | Local pages of the webview `main` | the twelve `client_*` commands, `socket_*`, `outbox_*`, `draft_*`, `file_save`, `notify`, `set_counts`, `set_presence`, `open_external` |
+| `client-app` (desktop, client mode) | Local pages of the webviews `remote-*` | `socket_*`, `outbox_add`, `outbox_list`, `outbox_kinds`, `outbox_retry`, `outbox_discard`, `draft_*`, `file_save`, `open_in_shell`, `vault_call`, `vault_memory` |
 | `main` (mobile, file) | Local pages of the one webview `main` (the shell and the server's pages alike) | every command of the mobile app |
 
 What each command does and what it checks:
