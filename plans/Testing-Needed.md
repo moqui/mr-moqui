@@ -325,6 +325,20 @@ installed apps has shared a screen yet.
 | Android, screen security | A room with Block screenshots opened during a share, by its own switch, is black to the others (FLAG_SECURE in the projection through `moqui.chat.screen.set` is checked on the emulator) | `ScreenSecurity.kt` |
 | Android, encrypted call | In an end-to-end encrypted call, an older app build (one that joins encrypted calls but cannot seal its screen) is refused the share with its message; the rest (two browsers decrypt within 2 s, a third joining, recording and captions refused) is checked on the emulator | `src/screen.rs`, `WebrootCallKeys.js` |
 
+### Web tabs and the tools
+
+The Linux half of the Autofill-Tools spike (AT0, run on macOS: [§9](Autofill-Tools.md#9-at0-findings)) and its key
+check, before AT3's web tabs are in a release. Each with `./moq desktop dev`, `MOQUI_DESKTOP_DEVTOOLS_PORT` set and a
+web tab on a page with a cross-site frame.
+
+| Area | Item | Source |
+|---|---|---|
+| Linux, X11 and Wayland | A child webview in the main window: its own profile folder made, the app's webview as a 400 px column, a webview stacked over the tab, the column covered by the tab with its page `visible` and its timers at full rate | [§9](Autofill-Tools.md#9-at0-findings) items 4 and 6 |
+| Linux, the global key | `tauri-plugin-global-shortcut` on X11, and on Wayland through the desktop portal's global shortcuts (GNOME, KDE): a press and a release reported, and what happens where the portal has none | §9 item 7, [open point 5](Autofill-Tools.md#7-open-points) |
+| Linux, on top | An always-on-top window (the quick viewer's, AT1) over another application on X11 and on Wayland | §3.7 |
+| macOS, the global key | A person presses the registered key with another application in front: a press and a release reach the app (the spike could not send a key to the OS) | §9 item 7 |
+| AppImage without the sandbox | Web tabs off, with the reason, where Chromium runs with `--no-sandbox` | [§3.2](Autofill-Tools.md#32-isolation-of-a-web-tab) rule 5 |
+
 ## Related documents
 
 [Remaining-Work](Remaining-Work.md) (open work for v0.1.0), [Future-Plans](Future-Plans.md) (after it),
