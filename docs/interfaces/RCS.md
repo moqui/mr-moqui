@@ -29,6 +29,8 @@ RCS labels ([Rich messages](#rich-messages) and below).
   - `ChatBridgeServices.note#DeliveryPath`, `note#DeliveryContent`, `send#BridgeTyping`, `send#BridgeRead`,
     `clean#ProviderContent`;
   - `ChatRichServices.send#Rich`, `reply#Suggestion`, `note#SuggestionReply` (`ChatRich.js`);
+  - `ChatBridgeServices.set#RoomRcsOnly` (a room's RCS only, `ChatRoom.rcsOnly`), `send#BridgeDirect` (`rich`,
+    `rcsOnly`);
   - the SMS services, unchanged: `check#SmsSend`, `ensure#PairRoom`, `receive#Sms`.
 
 ## How it works
@@ -76,8 +78,22 @@ RCS labels ([Rich messages](#rich-messages) and below).
   the person's own number of the bridge.
 - **The fallback.** `smsFallback` is true by default: a phone with no RCS gets the message as SMS, or as MMS for a
   file, from the room's number. Set it false to send RCS only; a phone with no RCS then gets nothing, and the
-  delivery fails. RCS-only is a setting of the whole bridge. A switch for one room or one message is later work
-  (§16 RCS phase 1 step 5).
+  delivery fails. A room and a message choose too ([plan §1](../../plans/Comms-Messaging2.md#1-follow-ups)): a message
+  goes by its own choice (`content.rcsOnly`), else its room's (`ChatRoom.rcsOnly`: Y RCS only, N RCS then SMS, empty
+  the bridge's), else the bridge's `smsFallback` (`sms.rs` `may_fall_back`).
+  - **The room's.** Its menu's RCS only (and a line in Room settings), shown in a room with an RCS bridge:
+    `set#RoomRcsOnly`, by any member of a number's room (its users' one conversation with the person) and by a
+    moderator or owner of another; refused with no RCS bridge (`notRcs`). A change is a system event ("made the room RCS
+    only"). The terminal shows the setting and links to change it.
+  - **A message's.** The composer's Send menu (a right click or long press on Send, or its arrow): "Send as RCS only",
+    or "Send, SMS allowed" in a room that is RCS only, for that message alone (`send#Message` `rcsOnly`). The terminal's
+    Send form and its Card or buttons form have "On RCS".
+  - **When it fails.** An RCS only send is noted on its delivery (`deliveryNote` `rcsOnly`; Info: "RCS only: Sent with
+    no SMS fallback"). Twilio is sent `rcs:` with no `FallbackFrom`, Sinch the `RCS` channel alone, so the provider
+    reports it failed (Twilio `undelivered` or `failed`, Sinch `FAILED`) rather than send SMS; that failure is
+    `rcsOnlyFailed`, and the caption and Info say "RCS did not reach the phone, and the message was RCS only, so it did
+    not go as SMS", to every reader (the provider's error is a bridge administrator's). Send again sends it RCS only
+    again.
 - **A reply to a fallback text** comes to the number the fallback went from:
   - When that number's bridge is this RCS bridge, the reply goes to its RCS room.
   - When the number's bridge is an enabled SMS bridge of the same provider (`sms-twilio` for `rcs-twilio`,
@@ -163,8 +179,15 @@ picture, the first, which is left out (the fallback is then text alone) when it 
 
 - **Who sends one.** An app or a service: `ChatRichServices.send#Rich` (mr-boss, marketing, an agent). A member: the
   composer's Card (a title, words, a picture and up to 4 buttons; with no title and no picture, a text with buttons),
-  which shows the text people without RCS get. A carousel and a provider's template come from apps only. None in an
-  encrypted room: the server makes its text.
+  which shows the text people without RCS get. The terminal's Card or buttons form: words with reply buttons (comma
+  separated), or a card of a title and words with up to 4 (a picture, links and calls are the browser's: the terminal
+  uploads nothing). A carousel and a provider's template come from apps only. None in an encrypted room: the server
+  makes its text.
+- **A direct send** (`send#BridgeDirect`, `SmsServices.send#SmsMessage`: a campaign's text, kept in no room) takes
+  `rich` too, checked by `normalize#Rich` as an app's, with no files: a direct send has no message whose file the
+  provider could fetch, so no picture and no carousel. Its text form is the text, as for a room's. On Twilio each one
+  makes a Content named `moqui-` and its idempotency key, which no delivery keeps, so the daily sweep deletes it after 2
+  days; an app that sends one card to many people names its own template (`providerContent`) instead.
 - **A tap here.** In a room with no outbound bridge, a member taps a reply on another's message: a message with its
   words (`reply#Suggestion`). In an RCS room the buttons are the person's, on their phone: here they show only.
 - **An answer.** A message answering a button has `content.postback` and the caption "Chose a suggestion". An app that
@@ -257,7 +280,8 @@ Twilio's RCS is generally available since 2025-08-26 ([send RCS](https://www.twi
 **Out.** `POST /2010-04-01/Accounts/{AccountSid}/Messages.json` with `MessagingServiceSid`, `To` the person's number,
 `FallbackFrom` the room's number, `Body`, a `MediaUrl` for each file, and `StatusCallback`.
 - Twilio falls back from `FallbackFrom`, so a reply comes to the room's number and not to another number in the pool.
-- With `smsFallback` false, `To` is `rcs:+1…` and there is no `FallbackFrom`: Twilio sends RCS only.
+- RCS only (`smsFallback` false, or the room's or message's choice), `To` is `rcs:+1…` and there is no `FallbackFrom`:
+  Twilio sends RCS only.
 - Twilio packs words and a picture into one rich card.
 - Its error codes are read as for SMS.
 
@@ -306,7 +330,7 @@ Sinch's RCS is a channel of the Conversation API
 **Out.** `messages:send` to the person's `RCS` identity and their `SMS` identity (`MMS` for a file), with
 `channel_priority_order` `["RCS","SMS"]` (or `["RCS","MMS"]`) and `SMS_SENDER` (or `MMS_SENDER`) set to the room's
 number.
-- With `smsFallback` false: only the `RCS` identity and `["RCS"]`.
+- RCS only (`smsFallback` false, or the room's or message's choice): only the `RCS` identity and `["RCS"]`.
 - The message is a text, a file, or a card for words and a file; Sinch renders it for each channel.
 - Sinch's RCS takes 3072 characters and files up to 100 MiB, but the bridge's defaults are the fallback's: 1600
   characters and one file of 1 MiB.
@@ -380,6 +404,10 @@ These are not in the providers' documentation, or it is unclear there. Check eac
   says the indicator marks a message read on WhatsApp only
   ([changelog](https://www.twilio.com/en-us/changelog/v3-typing-indicator-api)). If Twilio adds one, it goes in
   `rcs-twilio`'s `send_read`.
+- **Both, an RCS only send to a phone without RCS** (checked 2026-12-02). Twilio's send page says the `rcs:` prefix
+  turns the fallback off and names no status or error code for it (its RCS FAQ has the codes); Sinch's callbacks page
+  says `FAILED` is a delivery with no channel left, and lists `RECIPIENT_NOT_REACHABLE`, without an RCS example. The
+  adapters read any failed report of an RCS only send as `rcsOnlyFailed`, whatever its code.
 - **Both, several numbers.** That a send's fallback goes from the room's number, whichever number of the bridge it is
   (Twilio's `FallbackFrom`, Sinch's `SMS_SENDER`), and that a reply to it comes to that number.
 
@@ -406,6 +434,9 @@ second:
   content step; Sinch's choice, card and carousel messages with the SMS and MMS overrides; an SMS bridge sending the
   text and the picture;
 - `read` and `READ`, never back;
+- RCS only by the room and by the message over the bridge's fallback (Twilio and Sinch), and a failed report of one
+  `rcsOnlyFailed`; a direct send's rich message (Twilio's Content, Sinch's choice) and its refusals (a long button, a
+  picture), and on an SMS bridge (`tests/twilio.rs`) its text form;
 - the typing indicator of each, throttled, off, without the agent's id, and never after a STOP;
 - our read receipts: Sinch's `read_message_event` only for a user who chose them and has read receipts on, once a
   message, none when the bridge's `readReceipts` is false or after a STOP; none on Twilio; `mark#Read` starting it only
@@ -414,6 +445,8 @@ second:
 `crates/moqui-core/src/service/chat_bridge_tests.rs` checks that a rich message reaches the adapter with its text, the
 typing indicator's throttle past a failing bridge, and `send#BridgeRead`: the reader's preference, each bridge's
 latest message, once a message. `basic-comms/test/BasicCommsRich.spec.js` checks the limits, the
-text form, the refusals and the answers to buttons; `basic-comms/test/BasicComms.spec.js` the read receipts
+text form, the refusals and the answers to buttons, and RCS only: who sets the room's, a message's own choice kept, and
+a direct send's rich message checked first; `basic-comms/test/BasicComms.spec.js` the read receipts
 preference and its Settings, Chat field. `webroot/test/client/WebrootChat.spec.js` checks the caption's
-"as SMS", Info's "Sent as" and "Encryption" lines, the RCS label and the composer's text form.
+"as SMS", Info's "Sent as" and "Encryption" lines, an RCS only message's line and failure, the RCS label and the
+composer's text form.

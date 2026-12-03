@@ -528,6 +528,207 @@ fn without_its_fallback_a_twilio_rcs_send_goes_rcs_only_and_its_path_is_known_at
     assert_eq!(bed.path(&room, seq), "rcs");
 }
 
+// ---- RCS only for a room and a message (plans/Comms-Messaging2.md §1) ----
+
+/// alice sends `body` in `room` with the message's own way (`rcsOnly`, none for the room's): its eventSeq.
+fn send_way(room: &str, body: &str, rcs_only: Option<bool>) -> i64 {
+    login("alice");
+    let mut parameters = vec![("chatRoomId", text(room)), ("body", text(&format!("<p>{body}</p>")))];
+    if let Some(only) = rcs_only {
+        parameters.push(("rcsOnly", Value::Bool(only)));
+    }
+    let out = ok("org.moqui.chat.ChatServices.send#Message", &parameters);
+    out_text(&out, "eventSeq").parse().unwrap()
+}
+
+/// alice sets `room`'s RCS only (Y, N or empty).
+fn set_rcs_only(room: &str, value: &str) {
+    login("alice");
+    ok(
+        "org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly",
+        &[("chatRoomId", text(room)), ("rcsOnly", text(value))],
+    );
+}
+
+#[test]
+fn a_rooms_rcs_only_and_a_messages_own_choice_win_over_the_bridges_and_a_failure_says_why() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.twilio_room();
+    let sent = |seq: i64| {
+        bed.round(0);
+        let pairs = posted(&bed.fake.sends().pop().unwrap());
+        let to = value(&pairs, "To").unwrap_or_default().to_string();
+        (to, value(&pairs, "FallbackFrom").map(str::to_string), seq)
+    };
+    let rcs_to = format!("rcs:{THEIRS}");
+
+    // the bridge falls back; the room is made RCS only by a user of its number (any of them, in a number's room)
+    set_rcs_only(&room, "Y");
+    assert_eq!(
+        bed.one("moqui.chat.ChatRoom", &[("chatRoomId", text(&room))])["rcsOnly"],
+        "Y"
+    );
+    let (to, fallback, only) = sent(send_way(&room, "Room's RCS only", None));
+    assert_eq!(
+        (to.as_str(), fallback),
+        (rcs_to.as_str(), None),
+        "RCS only: no fallback asked"
+    );
+    assert_eq!(bed.delivery_field(&room, only, "deliveryNote"), "rcsOnly");
+    // a message's own choice wins over the room's
+    let (to, fallback, _) = sent(send_way(&room, "SMS allowed", Some(false)));
+    assert_eq!((to.as_str(), fallback.as_deref()), (THEIRS, Some(OURS)));
+
+    // the phone did not take it: failed for that reason, never as SMS
+    let remote = bed.delivery(&room, only).3;
+    assert_eq!(status(&bed.rcs_status(&remote, "undelivered", AGENT)), 200);
+    let (state, reason, ..) = bed.delivery(&room, only);
+    assert_eq!((state.as_str(), reason.as_str()), ("CdsFailed", "rcsOnlyFailed"));
+    assert!(bed
+        .delivery_field(&room, only, "lastErrorText")
+        .starts_with("RCS did not reach the phone"));
+
+    // the bridge RCS only: the room's N lets its messages fall back, and a message's own true is RCS only again
+    bed.set_config(|config| config["smsFallback"] = json!(false));
+    set_rcs_only(&room, "N");
+    let (to, fallback, _) = sent(send_way(&room, "Room allows SMS", None));
+    assert_eq!((to.as_str(), fallback.as_deref()), (THEIRS, Some(OURS)));
+    let (to, fallback, _) = sent(send_way(&room, "This one RCS only", Some(true)));
+    assert_eq!((to.as_str(), fallback), (rcs_to.as_str(), None));
+    // empty: the bridge's again
+    set_rcs_only(&room, "");
+    let (to, _, _) = sent(send_way(&room, "As the bridge", None));
+    assert_eq!(to, rcs_to);
+}
+
+#[test]
+fn a_sinch_message_rcs_only_asks_for_the_rcs_channel_alone_and_its_failure_says_why() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.sinch_event(&sinch_rcs_in("01ONLY0", json!({"text_message": {"text": "Hi"}})));
+    let room = bed.room(THEIRS).unwrap();
+    let only = send_way(&room, "RCS only", Some(true));
+    bed.round(0);
+    let body: Json = serde_json::from_str(&bed.sent_to(SEND_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(body["channel_priority_order"], json!(["RCS"]));
+    assert_eq!(
+        body["recipient"]["identified_by"]["channel_identities"],
+        json!([{"channel": "RCS", "identity": THEIRS}])
+    );
+    // no channel left after RCS: FAILED, for the reason it was RCS only
+    let remote = bed.delivery(&room, only).3;
+    let mut report = sinch_report(&remote, "FAILED", "RCS");
+    report["message_delivery_report"]["reason"] = json!({"code": "RECIPIENT_NOT_REACHABLE", "description": "no RCS"});
+    bed.sinch_event(&report);
+    assert_eq!(bed.delivery(&room, only).1, "rcsOnlyFailed");
+    // the room RCS only, the message's own false: the fallback
+    set_rcs_only(&room, "Y");
+    send_way(&room, "SMS allowed", Some(false));
+    bed.round(0);
+    let body: Json = serde_json::from_str(&bed.sent_to(SEND_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(body["channel_priority_order"], json!(["RCS", "SMS"]));
+}
+
+/// `send#BridgeDirect` (an app's direct send, authorization disabled) of `rich` to the pair of [`OURS`] and [`THEIRS`].
+fn direct_rich(bed: &Bed, rich: Json, rcs_only: Option<bool>) -> BTreeMap<String, Value> {
+    let _authz = bed.ctx.disable_authz();
+    let mut parameters = vec![
+        ("chatBridgeId", text(BRIDGE)),
+        ("externalRoomId", text(&format!("{OURS}/{THEIRS}"))),
+        ("rich", moqui_lib::json::from_json(&rich)),
+    ];
+    if let Some(only) = rcs_only {
+        parameters.push(("rcsOnly", Value::Bool(only)));
+    }
+    ok("org.moqui.chat.ChatBridgeServices.send#BridgeDirect", &parameters)
+}
+
+#[test]
+fn a_direct_send_takes_a_checked_rich_message_and_refuses_a_bad_one() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    bed.twilio_room();
+    // an app's buttons (its own postback), RCS only: Twilio's card of chips, no fallback type, to the rcs: address
+    let out = direct_rich(
+        &bed,
+        json!({"kind": "text", "text": "Table for two?", "suggestions": [{"type": "reply", "text": "Yes", "postback": "t:yes"}]}),
+        Some(true),
+    );
+    assert_eq!(out_text(&out, "outcome"), "accepted", "{out:?}");
+    let content: Json = serde_json::from_str(&bed.sent_to(CONTENT_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(
+        content["types"],
+        json!({"twilio/card": {"body": "Table for two?", "actions": [
+            {"type": "QUICK_REPLY", "title": "Yes", "id": "t:yes", "chip_list": true}]}})
+    );
+    assert!(content["friendly_name"]
+        .as_str()
+        .unwrap()
+        .starts_with("moqui-moqui-direct"));
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "To"), Some(format!("rcs:{THEIRS}").as_str()));
+    assert!(value(&pairs, "ContentSid").is_some());
+    // with the fallback: its text form as Twilio's text type, the same rule as a room's rich message
+    direct_rich(
+        &bed,
+        json!({"kind": "card", "cards": [{"title": "Ready", "description": "Your table", "suggestions": [{"type": "reply", "text": "Coming"}]}]}),
+        None,
+    );
+    let content: Json = serde_json::from_str(&bed.sent_to(CONTENT_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(
+        content["types"]["twilio/text"]["body"],
+        "Ready\nYour table\nReply: Coming"
+    );
+    assert_eq!(
+        value(&posted(&bed.fake.sends().pop().unwrap()), "FallbackFrom"),
+        Some(OURS)
+    );
+
+    // refused before the provider: a button too long, and a picture (a direct send has no files)
+    let sends = bed.fake.sends().len();
+    let bad = direct_rich(
+        &bed,
+        json!({"kind": "text", "text": "Hi", "suggestions": [{"type": "reply", "text": "A button far too long to fit"}]}),
+        None,
+    );
+    assert_eq!(
+        (
+            out_text(&bad, "outcome").as_str(),
+            out_text(&bad, "reasonCode").as_str()
+        ),
+        ("failed", "badSuggestion")
+    );
+    let picture = direct_rich(
+        &bed,
+        json!({"kind": "card", "cards": [{"title": "Look", "description": "here", "attachmentSeq": 1}]}),
+        None,
+    );
+    assert_eq!(out_text(&picture, "reasonCode"), "badImage");
+    assert_eq!(bed.fake.sends().len(), sends, "nothing sent");
+}
+
+#[test]
+fn a_sinch_direct_send_of_buttons_is_a_choice_message_with_our_fallback() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    let out = direct_rich(
+        &bed,
+        json!({"kind": "text", "text": "Ready?", "suggestions": [{"type": "reply", "text": "Yes", "postback": "r:yes"}]}),
+        None,
+    );
+    assert_eq!(out_text(&out, "outcome"), "accepted", "{out:?}");
+    let body: Json = serde_json::from_str(&bed.sent_to(SEND_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(
+        body["message"]["choice_message"],
+        json!({"text_message": {"text": "Ready?"}, "choices": [{"text_message": {"text": "Yes"}, "postback_data": "r:yes"}]})
+    );
+    assert_eq!(
+        body["message"]["explicit_channel_omni_message"],
+        json!({"SMS": {"text_message": {"text": "Ready?\n\nReply: Yes"}}})
+    );
+}
+
 #[test]
 fn a_reply_to_a_fallback_text_goes_to_the_rcs_room_or_to_a_same_account_sms_bridges_room() {
     let bed = twilio_bed();

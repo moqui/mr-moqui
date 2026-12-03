@@ -76,6 +76,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="directoryListed" type="text-indicator"><description>Y: a private room its owner lists in Browse, by its
             name, topic and member count, where a user may ask to join it (ChatInviteServices request#Join,
             plans/archive/Comms-Messaging.md §18.3 phase 17). Its messages stay its members'.</description></field>
+        <field name="rcsOnly" type="text-indicator"><description>A room with an RCS bridge (its own mapping or a text
+            member's): Y sends its messages as RCS only, so a phone without RCS gets nothing and the delivery fails; N lets
+            them fall back to SMS or MMS; empty follows each bridge's smsFallback. A message's own choice (content.rcsOnly)
+            wins over it. ChatBridgeServices set#RoomRcsOnly sets it (plans/Comms-Messaging2.md §1).</description></field>
         <index name="CHAT_ROOM_WIKI_SPACE" unique="true"><index-field name="wikiSpaceId"/></index>
         <relationship type="one-nofk" related="moqui.resource.wiki.WikiSpace" short-alias="boardSpace"/>
         <relationship type="one" title="ChatRoomType" related="moqui.basic.Enumeration" short-alias="type">

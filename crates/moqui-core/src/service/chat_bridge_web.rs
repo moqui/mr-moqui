@@ -747,9 +747,11 @@ fn store_bridge_media(
 // ---- send#BridgeDirect ----
 
 /// `send#BridgeDirect`: one message straight to bridge `chatBridgeId`'s adapter, to `externalRoomId`, outside any room:
-/// `text`, `idempotencyKey` (made when empty), `senderUserId`. No delivery row is kept and nothing is tried again; the
-/// caller checked what the network's rules need. Out: outcome (accepted, retry, failed, uncertain), remoteEventId,
-/// reasonCode, error.
+/// `text`, `idempotencyKey` (made when empty), `senderUserId`, `rcsOnly`. `rich` (plans/Comms-Messaging2.md §1) is
+/// checked by `ChatRichServices.normalize#Rich` as an app's (its own postbacks and template) with no files, so no
+/// pictures; its text form is then the text, as a room's rich message's is. No delivery row is kept and nothing is tried
+/// again; the caller checked what the network's rules need. Out: outcome (accepted, retry, failed, uncertain),
+/// remoteEventId, reasonCode, error.
 fn send_bridge_direct(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -765,6 +767,22 @@ fn send_bridge_direct(
             ("error".to_string(), text(error)),
         ]))
     };
+    // a rich message: checked and cleaned as an app's, its text form the text (no files: a direct send has no room),
+    // refused before anything of the bridge is asked
+    let mut text = parameters
+        .get("text")
+        .filter(|value| !is_empty(value))
+        .map(to_plain_string);
+    let mut rich = None;
+    if let Some(given) = parameters.get("rich").filter(|value| !is_empty(value)) {
+        match normalize_rich(given) {
+            Ok((clean, fallback)) => {
+                rich = Some(clean);
+                text = Some(fallback);
+            }
+            Err((reason, error)) => return answer("failed", None, Some(&reason), Some(error)),
+        }
+    }
     let Some(row) = facade
         .find(BRIDGE)?
         .eq("chatBridgeId", Value::string(&bridge_id))
@@ -795,6 +813,15 @@ fn send_bridge_direct(
             Some(format!("No chat bridge adapter for {bridge_id} in this build")),
         );
     };
+    let rcs_only = match parameters.get("rcsOnly") {
+        Some(Value::Bool(only)) => Some(*only),
+        Some(value) if !is_empty(value) => match to_plain_string(value).as_str() {
+            "true" | "Y" => Some(true),
+            "false" | "N" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    };
     let key = param(parameters, "idempotencyKey").unwrap_or_else(|| {
         let mut bytes = [0u8; 12];
         let _ = getrandom::fill(&mut bytes);
@@ -811,10 +838,7 @@ fn send_bridge_direct(
         external_room_id: param(parameters, "externalRoomId").unwrap_or_default(),
         external_thread_id: None,
         kind: DeliveryKind::Message,
-        text: parameters
-            .get("text")
-            .filter(|value| !is_empty(value))
-            .map(to_plain_string),
+        text,
         html: None,
         sender_name: None,
         sender_user_id: param(parameters, "senderUserId"),
@@ -823,10 +847,11 @@ fn send_bridge_direct(
         attachments: Vec::new(),
         target_remote_id: None,
         reaction_key: None,
-        rich: None,
+        rich,
         location: None,
         text_form: None,
         poll: None,
+        rcs_only,
         attempt: 1,
     };
     match std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(&info, &request))) {
@@ -842,6 +867,54 @@ fn send_bridge_direct(
             Some("uncertain"),
             Some("the adapter failed while it sent".to_string()),
         ),
+    }
+}
+
+/// A direct send's `rich`, by `ChatRichServices.normalize#Rich` as an app's with no files: the clean rich message and its
+/// text form, or the reason code and the error of its refusal (the refusal's errors taken, so the caller sees an
+/// outcome, as for any other failed send).
+fn normalize_rich(given: &Value) -> Result<(serde_json::Value, String), (String, String)> {
+    let parameters = BTreeMap::from([
+        ("rich".to_string(), given.clone()),
+        ("attachmentTypeList".to_string(), Value::List(Vec::new())),
+        ("allowProviderContent".to_string(), Value::Bool(true)),
+    ]);
+    let mark = crate::context::ExecutionContext::with_current(|ec| ec.message().error_mark());
+    let result = crate::service::call::sync_with(
+        "org.moqui.chat.ChatRichServices.normalize#Rich",
+        &parameters,
+        // it reads nothing: outside the caller's transaction, so its refusal marks none for rollback
+        &crate::service::call::CallOptions {
+            ignore_transaction: Some(true),
+            ..crate::service::call::CallOptions::default()
+        },
+    );
+    let errors: Vec<String> = mark
+        .and_then(|mark| crate::context::ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+        .unwrap_or_default();
+    let out = match result {
+        Ok(out) => out,
+        Err(error) => return Err(("badRich".to_string(), error.to_string())),
+    };
+    let reason = out
+        .get("reasonCode")
+        .filter(|value| !is_empty(value))
+        .map(to_plain_string);
+    let clean = out.get("rich").filter(|value| !is_empty(value));
+    let fallback = out
+        .get("fallbackText")
+        .filter(|value| !is_empty(value))
+        .map(to_plain_string);
+    match (errors.is_empty(), reason, clean, fallback) {
+        (true, None, Some(clean), Some(fallback)) => Ok((moqui_lib::json::to_json(clean), fallback)),
+        (_, reason, ..) => Err((
+            reason.unwrap_or_else(|| "badRich".to_string()),
+            if errors.is_empty() {
+                "The rich message was refused".to_string()
+            } else {
+                errors.join("; ")
+            },
+        )),
     }
 }
 

@@ -1197,6 +1197,12 @@ test("an RCS room's label (§16.5): in transit only from the brand's verified ag
     const refused = chat.messageInfoLines(chat.messageInfo({ eventSeq: 5, sentDate: 1000, senderUserId: "ann", delivery: { state: "accepted", destinations: [
         { networkName: "RCS", state: "accepted", receipt: "delivered", path: "rcs", adapterName: "rcs-twilio", note: "richRefused" }] } }, [], { me: "ann" }), String);
     assert.deepEqual(refused.filter((line) => line.key === "deliveryNote").map((line) => line.text), ["The provider refused the card; its text went instead."]);
+    // an RCS only message (plans/Comms-Messaging2.md §1) says so, and its failure says why to a reader who sees no error
+    const only = chat.messageInfoLines(chat.messageInfo({ eventSeq: 6, sentDate: 1000, senderUserId: "ann", delivery: { state: "failed", destinations: [
+        { networkName: "RCS", state: "failed", reasonCode: "rcsOnlyFailed", path: "rcs", adapterName: "rcs-sinch", note: "rcsOnly" }] } }, [], { me: "ann" }), String);
+    assert.deepEqual(only.filter((line) => line.key === "deliveryNote").map((line) => line.label), ["RCS only"]);
+    assert.equal(only.find((line) => line.key === "delivered").text,
+        "Not delivered: RCS did not reach the phone, and the message was RCS only, so it did not go as SMS");
 });
 
 test("a rich message's text form (§18.3 phase 13) is the server's (ChatRich.js): words, each card, links and calls, then the replies", () => {

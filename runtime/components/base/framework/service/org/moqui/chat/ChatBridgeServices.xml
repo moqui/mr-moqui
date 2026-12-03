@@ -884,7 +884,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="note" noun="DeliveryReceipt" allow-remote="false">
         <description>Internal (an adapter, for its network's delivery receipts): what became of message remoteEventId on bridge
             chatBridgeId: status sent, delivered, unconfirmed or failed (with error), at receiptDate. A failed one fails its
-            delivery (reasonCode deliveryFailed, retryable); the others are kept as its receipt (receiptStatus) on an accepted
+            delivery (reasonCode deliveryFailed, retryable; rcsOnlyFailed for an RCS only message, deliveryNote rcsOnly,
+            which did not go as SMS: plans/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
             delivery. A receipt never takes a delivered message back to sent, and the same receipt again changes nothing. A
             group text has one receipt a recipient (recipientNumber; a network may name the delivery by its group's id or by
             otherRemoteEventId, its own): each recipient's is kept (recipientReceipts), and the delivery's receipt is theirs
@@ -948,8 +949,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (status === 'read' && (row.receiptStatus === 'failed' || row.statusEnumId === 'CdsFailed')) return
             const fields = {receiptStatus: overall, receiptDate: receiptDate || ec.user.nowTimestamp}
             if (recipientsText) fields.recipientReceipts = recipientsText
-            if (overall === 'failed' && row.statusEnumId === 'CdsAccepted') Object.assign(fields, {statusEnumId: 'CdsFailed', reasonCode: 'deliveryFailed',
-                lastErrorText: error ? String(error).slice(0, 2000) : ec.l10n.localize('The network could not deliver it')})
+            // an RCS only message (deliveryNote rcsOnly) did not go as SMS: its own reason, so the room says why
+            const rcsOnlyFailed = row.deliveryNote === 'rcsOnly'
+            if (overall === 'failed' && row.statusEnumId === 'CdsAccepted') Object.assign(fields, {statusEnumId: 'CdsFailed', reasonCode: rcsOnlyFailed ? 'rcsOnlyFailed' : 'deliveryFailed',
+                lastErrorText: ((rcsOnlyFailed ? ec.l10n.localize('RCS did not reach the phone, and the message was RCS only, so it did not go as SMS') + (error ? ': ' : '') : '')
+                    + (error ? String(error) : rcsOnlyFailed ? '' : ec.l10n.localize('The network could not deliver it'))).slice(0, 2000)})
             row.setFields(fields, true, null, null)
             row.update()
             changed = true
@@ -1042,6 +1046,51 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="set" noun="RoomRcsOnly">
+        <description>Whether a room's messages go as RCS only (ChatRoom.rcsOnly, plans/Comms-Messaging2.md §1): rcsOnly Y (RCS
+            only: a phone without RCS gets nothing, and the delivery fails), N (they may fall back to SMS or MMS) or empty
+            (each RCS bridge's smsFallback). A message's own choice (send#Message rcsOnly) wins over it. Set by a member of
+            a room of a number (CrtExternal, whose members are its number's users), else by a moderator or owner. A change
+            is a system event {action: rcsOnly, rcsOnly: true, false or null} and a room change in the members' feeds.
+            Refused (reasonCode): notAllowed, archived, notRcs (the room has no RCS bridge), badValue. Out: rcsOnly.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="rcsOnly"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="rcsOnly"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            reasonCode = null
+            const refuse = (code, message) => { reasonCode = code; ec.message.addError(ec.l10n.localize(message)) }
+            const value = rcsOnly == null ? '' : String(rcsOnly).trim()
+            if (!['', 'Y', 'N'].includes(value)) { refuse('badValue', 'RCS only is Y, N or empty'); return }
+            const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
+            if (ec.message.hasError()) return
+            if (!access || !access.isMember) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
+            const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).disableAuthz().one()
+            // a number's room is its users' one conversation with the person: any of them, as in a direct room
+            if (room.roomTypeEnumId !== 'CrtExternal' && !access.canModerate) { refuse('notAllowed', 'Only a moderator or owner may change how the room\'s messages go'); return }
+            if (room.archivedDate) { refuse('archived', 'The room is archived'); return }
+            const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
+                    .selectField('chatBridgeId').disableAuthz().list()).map((row) => row.chatBridgeId)
+            if (!bridgeIds.length || !ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', 'in', bridgeIds).condition('typeEnumId', 'CbtRcs').disableAuthz().count()) {
+                refuse('notRcs', 'This room has no RCS bridge'); return }
+            rcsOnly = value || null
+            if ((room.rcsOnly || null) === rcsOnly) return
+            room.set('rcsOnly', rcsOnly)
+            room.update()
+            ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetSystem',
+                senderUserId: ec.user.userId, content: {action: 'rcsOnly', rcsOnly: rcsOnly === 'Y' ? true : rcsOnly === 'N' ? false : null}}).call()
+            if (ec.message.hasError()) return
+            const memberIds = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('leftDate', null)
+                    .selectField('userId').disableAuthz().list()).map((row) => row.userId).filter((id) => id)
+            ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameters({userIdList: memberIds, changeKind: 'room',
+                chatRoomId: chatRoomId, change: {reason: 'rcsOnly'}, pushMessage: {kind: 'room', action: 'changed', chatRoomId: chatRoomId}}).call()
+        ]]></script></actions>
+    </service>
+
     <service verb="send" noun="BridgeTyping" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_typing"
             allow-remote="false" transaction="ignore">
         <description>Internal (ChatServices.signal#Typing, asynchronously; plans/archive/Comms-Messaging.md §18.3 phase 13): show the
@@ -1096,11 +1145,18 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Internal (SmsServices.send#SmsMessage): one message straight to a bridge's adapter, to externalRoomId,
             outside any room: no delivery row, no retry, nothing kept. The caller has checked what the network's rules need.
-            Out: outcome (accepted, retry, failed or uncertain), remoteEventId, reasonCode, error.</description>
+            rich (plans/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
+            ChatRichServices.normalize#Rich as an app's (its own postbacks and template) and with no files, so no picture
+            and no carousel (a refusal is outcome failed with its reasonCode: badRich, badSuggestion, badImage, tooLong);
+            business RCS sends the cards, and its text form is the text every other bridge sends, in place of text.
+            rcsOnly: true RCS only, false RCS then SMS, empty the bridge's smsFallback. Out: outcome (accepted, retry,
+            failed or uncertain), remoteEventId, reasonCode, error.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="externalRoomId" required="true"/>
-            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="rich" type="Map"/>
+            <parameter name="rcsOnly" type="Boolean"/>
             <parameter name="idempotencyKey"/>
             <parameter name="senderUserId"/>
         </in-parameters>

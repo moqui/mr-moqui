@@ -107,6 +107,7 @@ fn bot_request() -> DeliveryRequest {
         location: None,
         text_form: None,
         poll: None,
+        rcs_only: None,
         attempt: 1,
     }
 }
