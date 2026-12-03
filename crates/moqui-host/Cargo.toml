@@ -22,8 +22,9 @@ default = ["maximal", "devtools"]
 lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite", "lan"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
 enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan", "presenter"]
-# Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded.
-maximal = ["enterprise", "embedded-postgres"]
+# Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded, and
+# the iMessage adapter (imessage).
+maximal = ["enterprise", "embedded-postgres", "imessage"]
 
 # How much of the runtime is built into the binary (crates/moqui-embedded, `./moq build --embed <level>`): with
 # neither, the framework level (framework, tools, a webroot stub and the confs); embed-production adds the whole webroot
@@ -113,6 +114,10 @@ sip = ["rtc", "dep:moqui-sip", "dep:str0m", "dep:moqui-xmpp"]
 # plans/Chat-Mesh.md §4.3). The /channels/ routes (src/channels.rs) are in every build with axum and answer only when
 # channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not Lite.
 channels = ["dep:moqui-channels", "moqui-channels/mesh", "moqui-channels/jmp-client"]
+# The iMessage adapter (moqui-channels' imessage feature, src/bluebubbles; plans/Comms-Messaging2.md §5,
+# docs/interfaces/iMessage.md): BlueBubbles Server on the user's Mac. In Maximal only (not Enterprise or Lite) until it
+# is checked with a Mac.
+imessage = ["channels", "moqui-channels/imessage"]
 # XMPP for local users (crates/moqui-xmpp, plans/archive/Comms-Framework.md §4.3 C3a, docs/interfaces/XMPP.md): the listeners
 # (src/xmpp/), /xmpp-websocket and /xmpp-upload/ on the HTTP listener. It starts only when xmpp-server@enabled is true, for
 # xmpp-server@domain. Federation (C3b, plans/archive/JMP-Chat.md §4.2) with xmpp-server@s2s-enabled: hickory for remote servers' SRV

@@ -676,7 +676,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A connector account or federated network: one row each. typeEnumId is the network; adapterName picks the
             ChatBridgeAdapter registered through moqui_core::extension that serves it (empty: the network's code; an SMS
             bridge's names its provider's adapter: sms for Telnyx; an RCS bridge, CbtRcs, rcs-twilio or rcs-sinch; a GroupMe bridge,
-            CbtGroupMe, groupme: one person's account, its configJson's ownerUserId, org.moqui.chat.GroupMeServices). configJson
+            CbtGroupMe, groupme: one person's account, its configJson's ownerUserId, org.moqui.chat.GroupMeServices; an iMessage
+            bridge, CbtIMessage, bluebubbles: one person's Apple ID through BlueBubbles Server on their Mac,
+            org.moqui.chat.IMessageServices). configJson
             holds the provider account's settings and secrets, encrypted; inboundTokenHash is the SHA-256 (hex) of the token
             an adapter gives ingest#Event. statusId: CbsConnected, CbsNotConnected (its rooms show "not connected" and keep
             their local timeline), CbsDisabled (no deliveries, no input). sendsPerMinute caps the deliveries a node sends to
@@ -704,6 +706,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="retryDate" type="date-time"><description>An adapter's own connection (GroupMe's push channel) tries
             again from then: a refused token, or failures in a row. Whichever node holds the connection reads it, so a
             hand-over keeps the wait</description></field>
+        <field name="healthJson" type="text-long"><description>What the adapter last read of the bridge's own server, as
+            JSON (an iMessage bridge: its Mac's BlueBubbles Server, {serverVersion, osVersion, privateApi, helperConnected,
+            imessageAddress, proxyService, webhook {on, reason}, checkedDate}), written by the node that holds the bridge
+            and shown by System, Chat Bridges</description></field>
+        <field name="syncCursor" type="text-medium"><description>An adapter's catch-up mark for the whole bridge (an
+            iMessage bridge: the Mac's message time, epoch milliseconds, up to which every message was taken); a room's own
+            mark is ChatRoomBridge.syncCursor</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -729,6 +738,8 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="RCS" enumId="CbtRcs" enumCode="rcs" enumTypeId="ChatBridgeType" sequenceNum="12"/>
             <moqui.basic.Enumeration description="GroupMe" enumId="CbtGroupMe" enumCode="groupme" enumTypeId="ChatBridgeType" sequenceNum="13"/>
             <moqui.basic.Enumeration description="MeshCore" optionValue="Mesh" enumId="CbtMeshCore" enumCode="meshcore" enumTypeId="ChatBridgeType" sequenceNum="14"/>
+            <!-- one person's iMessage, through BlueBubbles Server on their Mac (adapter bluebubbles, plans/Comms-Messaging2.md §5) -->
+            <moqui.basic.Enumeration description="iMessage" enumId="CbtIMessage" enumCode="imessage" enumTypeId="ChatBridgeType" sequenceNum="15"/>
 
             <moqui.basic.StatusType description="Chat Bridge" statusTypeId="ChatBridge"/>
             <moqui.basic.StatusItem statusId="CbsConnected" statusTypeId="ChatBridge" sequenceNum="1" description="Connected"/>

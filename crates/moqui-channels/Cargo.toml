@@ -6,7 +6,7 @@
 
 [package]
 name = "moqui-channels"
-description = "Business messaging channels: the SMS adapters, one for each provider, business RCS on them, GroupMe and mesh radios."
+description = "Business messaging channels: the SMS adapters, one for each provider, business RCS on them, GroupMe, iMessage and mesh radios."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,10 @@ default = ["mesh"]
 # Mesh radios (plans/Chat-Mesh.md §4.2, §4.3; docs/interfaces/Chat-Mesh.md): the MeshCore adapter (src/mesh) on
 # moqui-mesh's serial and TCP links. moqui-host's channels feature turns it on.
 mesh = ["dep:moqui-mesh"]
+# The iMessage adapter, bluebubbles (src/bluebubbles, plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): BlueBubbles
+# Server on the user's Mac, on this crate's own HTTP client; no crate of its own. moqui-host's imessage feature turns it on
+# (in Maximal only, until it is checked with a Mac).
+imessage = []
 # The sms-jmp-client adapter (plans/archive/JMP-Chat.md J6). moqui-host's channels feature turns it on.
 jmp-client = ["dep:moqui-xmpp", "dep:tokio", "dep:rustls", "dep:webpki-roots", "dep:hickory-resolver"]
 
