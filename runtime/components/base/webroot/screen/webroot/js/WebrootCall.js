@@ -3880,6 +3880,9 @@
                         const id = this.callSessionId;
                         moqui.call.takeHostAnswer(id).then((taken) => {
                             if (!taken) return;
+                            // the screen moved on to another call meanwhile: its view is that call's, so this one is not
+                            // answered from it, and the app is told at once rather than waiting for a join
+                            if (this.callSessionId !== id) { moqui.call.hostCallState(id, "left"); return; }
                             const v = this.view;
                             if (v && v.myLegStatus === "offered" && !this.e2eeUnsupported && !this.offline && !this.keysInShell) {
                                 // call waiting answered on the phone: the call this page is in goes on hold first

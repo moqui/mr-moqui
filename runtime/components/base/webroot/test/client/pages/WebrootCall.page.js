@@ -272,7 +272,9 @@ test("the phone's Answer: the call's screen answers the call the app hands it, t
     const told = [];
     const taken = new Set();
     // the app's one answer for each call it rang (`call_take_answer`)
-    window.moquiDesktop = { takeAnswer: (id) => Promise.resolve(!taken.has(id) && taken.add(id) && true),
+    const heldTakes = {};
+    window.moquiDesktop = { takeAnswer: (id) => heldTakes[id] ? new Promise((resolve) => { heldTakes[id] = () => resolve(!taken.has(id) && taken.add(id) && true); })
+        : Promise.resolve(!taken.has(id) && taken.add(id) && true),
         callState: (id, what) => { told.push(id + ":" + what); return Promise.resolve(); } };
     // callState answers at once, but for a call whose answer is held until let go
     const held = {};
@@ -316,6 +318,17 @@ test("the phone's Answer: the call's screen answers the call the app hands it, t
         await settle();
         assert.deepEqual(answered, ["A1", "A2", "B2"], "the next call is answered, not told left by the late answer");
         assert.ok(!told.includes("B2:left"), "the app is not told the next call was left: " + told.join(", "));
+        // the app's answer for a call comes after the screen moved on to the next call: that call is not answered from
+        // the next one's view, and the app is told it was left
+        heldTakes.C1 = true;
+        open("C1");
+        await settle();
+        open("C2");
+        await settle();
+        heldTakes.C1();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2", "B2", "C2"], "C1 not answered from C2's view");
+        assert.ok(told.includes("C1:left"), "the app is told C1 was left: " + told.join(", "));
     } finally {
         window.moquiDesktop = host;
         Object.assign(call, saved);
