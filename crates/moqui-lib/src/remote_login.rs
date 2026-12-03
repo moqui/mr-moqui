@@ -53,6 +53,12 @@ pub struct Sendable {
 /// stay signed in, so it is an error and not a session.
 pub const NO_KEY: &str = "the server signed in but made no login key";
 
+/// A sign-in's request that reached no server (no network, a wrong address, a server that is down, no answer in
+/// time): the transport's own text says neither, and the apps show this to the person signing in (the Android app's
+/// first open with no network, plans/Mobile-Desktop-Exit-Checks.md MD6 check 2). The request's URL follows it.
+pub const UNREACHABLE: &str =
+    "The server could not be reached: check this device's connection and the server's address";
+
 /// The answer of `/rest/login` (its status and JSON, `null` when it is not JSON) as a [`SignIn`]. `code_given` says a
 /// code went with the password, so a second ask means it was not valid.
 ///
@@ -139,8 +145,18 @@ pub use self::requests::{form_body, post_form, send_code, sign_in};
 
 #[cfg(feature = "http")]
 mod requests {
-    use super::{send_refusal, signed_in, SignIn};
+    use super::{send_refusal, signed_in, SignIn, UNREACHABLE};
     use crate::error::Error;
+
+    /// A request that got no answer as an error: [`UNREACHABLE`] when no server was reached, else the transport's
+    /// own text, each with the URL.
+    fn not_answered(url: &str, err: &reqwest::Error) -> Error {
+        if err.is_connect() || err.is_timeout() {
+            Error::new(format!("{UNREACHABLE} ({url})"))
+        } else {
+            Error::new(format!("{url}: {err}"))
+        }
+    }
 
     /// Sign in to `base` (`https://host:port[/path]`, no trailing slash) as `username`. With `device` the key is that
     /// device's, shown in the user's device list, where the user can revoke it; `code` is the second factor's, or
@@ -193,7 +209,7 @@ mod requests {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(form_body(&[("username", username), ("password", password)]))
             .send()
-            .map_err(|err| Error::new(format!("{url}: {err}")))?;
+            .map_err(|err| not_answered(&url, &err))?;
         let status = response.status().as_u16();
         if status >= 400 {
             return Err(Error::new(format!("HTTP {status}")));
@@ -245,7 +261,7 @@ mod requests {
         let response = request
             .body(form_body(form))
             .send()
-            .map_err(|err| Error::new(format!("{url}: {err}")))?;
+            .map_err(|err| not_answered(url, &err))?;
         let status = response.status().as_u16();
         let value = serde_json::from_str(&response.text().unwrap_or_default()).unwrap_or(serde_json::Value::Null);
         Ok((status, value))

@@ -126,3 +126,33 @@ fn a_key_signed_out_unheard_is_revoked_at_a_later_pass() {
     assert!(keys.pending_revokes().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A sign-in that reaches no server (the Android app's first open with no network, Mobile-Desktop-Exit-Checks MD6
+/// check 2) says so in words the sign-in page shows, not the transport's "error sending request".
+#[test]
+fn a_sign_in_that_reaches_no_server_says_so() {
+    // a port nothing listens on: bound, then let go
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let base = format!("http://127.0.0.1:{port}");
+    let err = sign_in(&base, "ann", "secret", "", "a phone").unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::UNREACHABLE),
+        "{}",
+        err.message()
+    );
+    assert!(
+        err.message().contains(&format!("{base}/rest/login")),
+        "{}",
+        err.message()
+    );
+    let err = send_code(&base, "ann", "secret", "factor").unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::UNREACHABLE),
+        "{}",
+        err.message()
+    );
+}
