@@ -38,7 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
         (MeshServices.get#ClientMesh, plans/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
-        the pre-actions below. 401 without a user. -->
+        the pre-actions below. simSync: whether the phone APK may sync its SIM texts to the server (chat@sim-sync,
+        plans/Comms-Messaging2.md §2). 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -94,6 +95,8 @@ along with this software (see the LICENSE.md file). If not, see
                 } catch (err) {
                     ec.logger.warn(`Client config contacts not read: ${err && err.message ? err.message : err}`)
                 }
+                // the phone's SIM texts on the server (plans/Comms-Messaging2.md §2): whether its "Texts on the server" is offered
+                features.simSync = String(ec.factory.getConfValue('chat@sim-sync') || '').trim().toLowerCase() !== 'false'
                 ec.web.sendJsonResponse(config)
             }
             ]]></script></actions>
@@ -179,6 +182,103 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword').parameters({appPasswordId: String(appPasswordId)}).disableAuthz().call()
                 if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason}) }
                 else ec.web.sendJsonResponse({revoked: true})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The phone's SIM texts (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's own calls, to a request
+        signed in by a device key alone (else 403), each with installId, the phone install's 32 hex digits, and taken only
+        from the owner of that install's SIM bridge (403 notThisPhone) while chat@sim-sync is not false (reasonCode syncOff,
+        200). simBridge (installId, phoneName, lines JSON [{subId, number, carrier, countryIso}], importDone; sync false,
+        deleteRooms): the check-in, or the sync turned off (store#SimBridge) → {chatBridgeId, created, importDone}. simIn
+        (multipart: installId, items, the JSON array of items, importDone, and the files file0 to file19, an item's files
+        their indexes; or a JSON body with no files): the phone's texts (receive#SimItems) → {outcomeList}. simOutbox
+        (installId) → {deliveryList} (get#SimOutbox). simFile (installId, chatBridgeDeliveryId, index): the file's bytes.
+        simSent (installId, chatBridgeDeliveryId, status sent, failed, uncertain or delivered, externalEventId, errorCode) →
+        {outcome} (finish#SimSend). A refusal answers {reasonCode, reason} with its status (400 a post that is not the
+        phone's shape, 404 a delivery or file not the bridge's). The services check the caller themselves and act on the
+        current user's own bridge alone, so they run without authorization. 401 without a user. -->
+    <transition name="simBridge" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                const flag = (value) => value === true || value === 'true' ? true : value === false || value === 'false' ? false : null
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.store#SimBridge').parameters({installId: p.installId,
+                    phoneName: p.phoneName, lines: p.lines ?? null, importDone: flag(p.importDone), sync: flag(p.sync) !== false,
+                    deleteRooms: flag(p.deleteRooms) === true}).disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simIn" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                // the files file0 to file19, at their indexes (one missing is refused with the items that name it)
+                const fileList = []
+                for (let at = 0; at < 20; at++) fileList.push(p['file' + at] ?? null)
+                while (fileList.length && fileList[fileList.length - 1] == null) fileList.pop()
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.receive#SimItems').parameters({installId: p.installId,
+                    itemList: p.items ?? null, fileList, importDone: p.importDone === true || p.importDone === 'true'}).disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simOutbox" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.get#SimOutbox').parameters({installId: ec.web.parameters.installId})
+                    .disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simFile" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.get#SimFile').parameters({installId: p.installId,
+                    chatBridgeDeliveryId: p.chatBridgeDeliveryId, index: p.index}).disableAuthz().call() || {}
+                // the file of the user's own delivery, which get#SimFile checked: read with authorization off, as the service reads it
+                if (out.location && !ec.message.hasError()) {
+                    const wasDisabled = ec.artifactExecution.disableAuthz()
+                    try {
+                        ec.web.sendResourceResponse(out.location, false, out.fileName)
+                    } finally {
+                        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+                    }
+                }
+                else sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simSent" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.finish#SimSend').parameters({installId: p.installId,
+                    chatBridgeDeliveryId: p.chatBridgeDeliveryId, status: p.status, externalEventId: p.externalEventId, errorCode: p.errorCode})
+                    .disableAuthz().call() || {}
+                sim.execute('respond', {out})
             }
             ]]></script></actions>
         <default-response type="none"/>
