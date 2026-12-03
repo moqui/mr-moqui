@@ -27,6 +27,12 @@
 //! - **The rules** ([`screened`]): a number is blocked when an entry is it (both made E.164 by [`e164`]) or a prefix
 //!   of it; whether unknown callers are silenced is any account's `silenceUnknown` (the phone decides which numbers are
 //!   unknown: none of its contacts and not in its log of 90 days).
+// The Blocked list's copy is read by the phone APK's plugins (through crate::sim's host): an Android build with neither
+// plugin (the store APK) has no reader of it.
+#![cfg_attr(
+    all(target_os = "android", not(any(feature = "sim-sms", feature = "sim-dialer"))),
+    allow(dead_code)
+)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
