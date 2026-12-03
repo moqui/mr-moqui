@@ -342,7 +342,7 @@ pub(crate) async fn viewer_code(
 
 /// Open the vault screen in the app's window, on the item when one is named.
 #[tauri::command]
-pub(crate) fn viewer_open_vault(
+pub(crate) async fn viewer_open_vault(
     app: AppHandle,
     webview: Webview,
     vault_id: Option<String>,
@@ -364,7 +364,7 @@ pub(crate) fn viewer_open_vault(
 
 /// Lock the tools' vault session.
 #[tauri::command]
-pub(crate) fn viewer_lock(app: AppHandle, webview: Webview) -> Result<(), String> {
+pub(crate) async fn viewer_lock(app: AppHandle, webview: Webview) -> Result<(), String> {
     caller(&webview)?;
     let host = host(&app)?;
     host.vaults().lock_page(&host.account, HOST_PAGE);
@@ -373,7 +373,7 @@ pub(crate) fn viewer_lock(app: AppHandle, webview: Webview) -> Result<(), String
 
 /// Close the viewer: its window goes, and with it what the page showed.
 #[tauri::command]
-pub(crate) fn viewer_close(webview: Webview) -> Result<(), String> {
+pub(crate) async fn viewer_close(webview: Webview) -> Result<(), String> {
     caller(&webview)?;
     if let Some(window) = webview.app_handle().get_webview_window(VIEWER) {
         let _ = window.destroy();

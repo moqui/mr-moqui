@@ -369,7 +369,7 @@ fn from_mini(webview: &Webview) -> Result<(), String> {
 
 /// The page's call joined, its kind (voice or video), held or left.
 #[tauri::command]
-pub(crate) fn call_state(
+pub(crate) async fn call_state(
     app: AppHandle,
     webview: Webview,
     call_session_id: String,
@@ -392,7 +392,7 @@ pub(crate) fn call_state(
 
 /// The page's microphone and who speaks in its call.
 #[tauri::command]
-pub(crate) fn call_status(
+pub(crate) async fn call_status(
     app: AppHandle,
     webview: Webview,
     call_session_id: String,
@@ -410,7 +410,7 @@ pub(crate) fn call_status(
 
 /// The live call, for the mini window: null when there is none.
 #[tauri::command]
-pub(crate) fn call_mini_state(app: AppHandle, webview: Webview) -> Result<Value, String> {
+pub(crate) async fn call_mini_state(app: AppHandle, webview: Webview) -> Result<Value, String> {
     from_mini(&webview)?;
     let calls = app.state::<Calls>();
     let live = moqui_lib::sync::lock(&calls.inner).live.clone();
@@ -419,7 +419,7 @@ pub(crate) fn call_mini_state(app: AppHandle, webview: Webview) -> Result<Value,
 
 /// The mini window's buttons: an action of [`ACTIONS`], `show` (the main window in front) or `close`.
 #[tauri::command]
-pub(crate) fn call_mini_act(app: AppHandle, webview: Webview, action: String) -> Result<(), String> {
+pub(crate) async fn call_mini_act(app: AppHandle, webview: Webview, action: String) -> Result<(), String> {
     from_mini(&webview)?;
     match action.as_str() {
         "show" => crate::show_main(&app),
