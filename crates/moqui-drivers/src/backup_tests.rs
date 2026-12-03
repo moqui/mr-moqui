@@ -76,6 +76,39 @@ fn a_backup_directory_inside_the_data_directory_is_refused() {
     assert!(!data.join("backup").exists());
 }
 
+/// A backup whose directory another backup holds fails before its sweep, so the other's unfinished archive stays.
+#[test]
+fn a_backup_while_another_holds_the_directory_fails_and_leaves_its_partial() {
+    let base = temp_dir();
+    let _guard = DirGuard(base.clone());
+    let data = base.join("data");
+    let backup = base.join("backup");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&backup).unwrap();
+    let partial = backup.join("moqui-20261101T020000Z-d.dump.partial");
+    std::fs::write(&partial, b"another run's archive").unwrap();
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(backup.join(".backup.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let target = ToolTarget {
+        prefix: "moqui".to_string(),
+        bin_dir: base.join("bin"),
+        username: "postgres".to_string(),
+        password: "secret".to_string(),
+        port: 5432,
+        host: data.display().to_string(),
+        database: "moqui".to_string(),
+        data_dir: data.clone(),
+    };
+    let err = run(&[target], &base, &request(BackupMode::Dump, backup.clone(), 7)).unwrap_err();
+    assert!(err.to_string().contains("another backup is running"), "{err}");
+    assert!(partial.exists(), "the other run's partial was removed");
+}
+
 #[cfg(unix)]
 #[test]
 fn dump_round_trip_rotates_the_same_week_and_incremental_when_the_tools_exist() {
