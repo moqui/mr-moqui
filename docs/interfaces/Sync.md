@@ -132,8 +132,11 @@ parameter, the server's id of the photo) or `photo.uri` for a URI value: from 2.
 `ENCODING=b;TYPE=` and `VALUE=uri`, and 4.0 `data:` and other URIs; a PHOTO over 1 MB of text is left out and the rest of
 the card read. A contact map's `photo` (`{data, mediaType, id, uri}`, or the flat keys) is written as 3.0
 `PHOTO;ENCODING=b;TYPE=PNG;X-MOQUI-ID=<id>:<base64>` or 4.0 `PHOTO;X-MOQUI-ID=<id>:data:image/png;base64,<base64>`, folded,
-and a URI alone as `PHOTO;VALUE=uri:<uri>` or `PHOTO:<uri>`. Mantle's adapter keeps it as the party's face image
-(plans/Comms-Messaging2.md §4, PHOTO).
+and a URI alone as `PHOTO;VALUE=uri:<uri>` or `PHOTO:<uri>`. Mantle keeps it as the party's newest PcntFaceImage
+(plans/Comms-Messaging2.md §4, PHOTO): a card carries its card.png (256 px, made when the photo is stored) or a JPEG,
+PNG or GIF original of at most 512 KB, with `X-MOQUI-ID` its PartyContent id; the photo as served sent back, or any
+URI, keeps it with the same tag; other base64 (JPEG, PNG, GIF or WebP, at most 512 KB) replaces it
+(`store#CardPhoto`); a card with no PHOTO removes it.
 
 ## The phone's contacts sync
 
@@ -158,7 +161,10 @@ password of its own (plans/Comms-Messaging2.md §4; the phone's side is [Mobile-
 - A change: `org.moqui.ui.NotificationServices.send#WebPush` with `kind` contactsChanged, `userIdList` and `loginKeyList`
   (the device keys that sync the book; required for this kind) pushes a data message of `kind` and `pushId` alone, sealed
   to the device's push keys as a notification is (`enc`), by FCM and UnifiedPush only (no browser), normal priority, an
-  hour to live, collapse key `contactsChanged`. mr-mantle's contact feed sends it for the books' sync devices.
+  hour to live, collapse key `contactsChanged`. mr-mantle's contact feed sends it for the books' sync devices
+  (the real-time DataFeed MantleContactDav, documents MantleContactCard and MantleContactBookShare;
+  `ContactDavServices.notify#ContactSyncDevices`: the books' owner, share users and group members with a current
+  carddav password whose device key is live).
 - A ring's push carries a phone leg's caller as `callerNumber` (E.164), and a chat push an outside sender's E.164
   number as `senderAddress`, each in the sealed or encrypted part only, so the app names and shows them from the phone's
   contacts.
