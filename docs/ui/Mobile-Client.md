@@ -538,14 +538,33 @@ and `contact_names`.
 
 ## The contacts sync
 
-The Android app syncs the user's CardDAV address books into an Android account "MR Moqui" (plans/Comms-Messaging2.md
-§4; the server side in [Sync](../interfaces/Sync.md#the-phones-contacts-sync)). The network part and the sync plan are
-Rust (`moqui_client::carddav`, `sync_account(keys, account, localJson)`); Kotlin reads and writes ContactsContract. The
-app password comes from `/qapps/contactsAppPassword` (a device key's request, after `moqui.reauth`), is kept as
-`<account>.carddav` in the key store, ends with the device key, and is revoked by `/qapps/revokeContactsAppPassword` when
-the sync is turned off. It is offered only when clientConfig has `server.features.contacts` (`ServerSync.contacts_url`).
-A `contactsChanged` push (FCM or UnifiedPush) requests an expedited sync. Calls carry `callerNumber` and texts
-`senderAddress` (sealed) for names and photos from the phone's contacts.
+[plans/Comms-Messaging2.md §4](../../plans/Comms-Messaging2.md); the server side in
+[Sync](../interfaces/Sync.md#the-phones-contacts-sync). Kotlin `ContactsSync`, `ContactsSyncAdapter`,
+`ContactsSyncService`, `ContactsAuthenticator`; Rust `src/contacts.rs` (on `moqui_client::carddav`), commands
+`contacts_sync_enable`, `contacts_sync_disable`, `contacts_sync_state`, `contact_photos`.
+- **On** (the phone check's "Contacts on this phone" row, or the one-time offer after a sign-in to a server with
+  `server.features.contacts`; `client/contacts.json` notes the offer until the account signs out): the page runs
+  `moqui.reauth.ensure()` (the shell loads `WebrootReAuth.js`), then `contacts_sync_enable`: `unavailable` without the
+  server's contact books, before anything is asked; READ_CONTACTS and WRITE_CONTACTS asked by `ContactsSync.ask` after
+  its reason dialog (`permissionDenied` makes nothing); `/qapps/contactsAppPassword` with the device key
+  (`reauthRequired`: the page runs `moqui.reauth.confirm()` and asks once more); the credentials in the key store as
+  `<account>.carddav`, never in AccountManager; an Android account of type `<applicationId>.account` named
+  `username@host` (`accountId` in its user data), syncing automatically, periodically (an hour with a push
+  registration, else 15 minutes) and at once.
+- **Off** (`contacts_sync_disable`): the password revoked, the entry deleted, the account removed with its contacts. A
+  sign-out does the last two with no request; the server ends the password with the device key. A revoked password
+  makes the next sync's 401, and the row says to turn the sync on again.
+- **A sync** (`ContactsSync.perform`): groups (a book each: `SOURCE_ID` href, `SYNC1` ctag, `GROUP_IS_READ_ONLY`) and raw
+  contacts (`SOURCE_ID` href, `SYNC1` etag, `SYNC2` book, `SYNC3` photo id, `SYNC4` thumbnail SHA-256, `DIRTY`,
+  `DELETED`; rows and photo of the dirty ones) go to Rust (`Native.contactsSync`), which answers a plan applied as the
+  sync adapter in batches of 100: clean where `VERSION` is unchanged, groups, deletes, cards, photos last through
+  `RawContacts.DisplayPhoto`. Read-only books' raw contacts are `RAW_CONTACT_IS_READ_ONLY`; the server wins a conflict.
+  No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
+- **Changes:** a `contactsChanged` push (FCM in `Push.onMessage` before the chat's hand-off, UnifiedPush in
+  `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
+- **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with
+  `PhoneBook.lookup` (never asking): the Telecom name, the ring notification's Person icon, the ring screen's photo, and
+  the chat notification's Person; otherwise the push's name. No page shows `contact_photos` yet (phone rooms' avatars).
 
 ## Chat notifications
 

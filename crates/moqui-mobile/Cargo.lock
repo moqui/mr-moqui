@@ -3047,6 +3047,7 @@ dependencies = [
  "bytes",
  "csv",
  "datamatrix",
+ "encoding_rs",
  "foldhash",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
