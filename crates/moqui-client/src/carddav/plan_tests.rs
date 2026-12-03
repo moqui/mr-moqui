@@ -38,6 +38,8 @@ struct Fake {
     asked: RefCell<Vec<String>>,
     puts: RefCell<Vec<(String, String)>>,
     tick: RefCell<u32>,
+    /// The id a PUT's photo is kept under (`X-MOQUI-ID`), as Mantle gives a new photo one.
+    photo_id: RefCell<Option<String>>,
 }
 
 impl Fake {
@@ -164,7 +166,11 @@ impl Dav for Fake {
             _ => {}
         }
         let etag = format!("\"e-{}\"", self.puts.borrow().len());
-        self.card_text(href, &etag, card);
+        let card = match self.photo_id.borrow().as_deref() {
+            Some(id) => card.replacen("PHOTO;", &format!("PHOTO;X-MOQUI-ID={id};"), 1),
+            None => card.to_string(),
+        };
+        self.card_text(href, &etag, &card);
         self.bump(&parent_of(href));
         Ok(Answer {
             status: if current.is_some() { 204 } else { 201 },
@@ -618,6 +624,68 @@ fn a_phone_photo_goes_up_by_its_uri_when_unchanged_by_its_bytes_when_changed() {
     }
     super::plan(&fake, &local).unwrap();
     assert!(!fake.puts.borrow().last().unwrap().1.contains("PHOTO"));
+}
+
+#[test]
+fn a_card_fetched_back_for_its_photo_id_is_guarded_by_its_version_and_keeps_the_phones_photo() {
+    let fake = Fake::new();
+    *fake.photo_id.borrow_mut() = Some("PC2".into());
+    let href = format!("{MINE}p.vcf");
+    fake.card(&href, "\"1\"", "Pia");
+    let mut local = synced(&fake);
+    let display = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xe0 a new photo");
+    let pia_id = {
+        let pia = contact_mut(&mut local, &href);
+        pia.dirty = true;
+        pia.version = 4;
+        pia.rows = name_rows("Pia");
+        pia.photo_id = Some("PC1".into());
+        pia.photo_hash = Some("not the thumbnail's".into());
+        pia.thumbnail = Some(PIXEL.into());
+        pia.display_photo = Some(display.clone());
+        pia.id
+    };
+    // made on the phone with a photo: no source id yet
+    local.contacts.push(LocalContact {
+        id: 7,
+        version: 2,
+        dirty: true,
+        rows: name_rows("Neo"),
+        thumbnail: Some(PIXEL.into()),
+        ..LocalContact::default()
+    });
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.stats.uploaded, 2);
+    let new_href = plan.clean.iter().find(|clean| clean.id == 7).unwrap().source_id.clone();
+    for (href, id, version) in [(&href, pia_id, 4), (&new_href, 7, 2)] {
+        let back = written(&plan, href);
+        assert_eq!(
+            back.id,
+            Some(id),
+            "over the raw contact it came from, never a second one"
+        );
+        assert_eq!(back.version, Some(version), "guarded by the VERSION read");
+        assert!(!back.clear_dirty);
+        assert_eq!(
+            back.photo,
+            Some(PhotoWrite {
+                keep: true,
+                data: None,
+                id: Some("PC2".into())
+            }),
+            "the phone's photo stays; the server's id of it is kept"
+        );
+    }
+    assert_eq!(plan.cards.len(), 2);
+    // a card fetched for any other reason is not guarded
+    fake.card(&href, "\"9\"", "Pia Server");
+    fake.bump(MINE);
+    let plan = super::plan(&fake, &synced(&fake)).unwrap();
+    assert!(
+        plan.cards.iter().all(|card| card.version.is_none()),
+        "{:#?}",
+        plan.cards
+    );
 }
 
 #[test]

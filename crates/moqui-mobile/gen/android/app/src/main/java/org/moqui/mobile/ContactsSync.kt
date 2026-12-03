@@ -11,6 +11,7 @@ import android.content.ContentProviderResult
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.OperationApplicationException
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.SyncResult
@@ -45,8 +46,9 @@ import java.util.concurrent.TimeUnit
  * the CardDAV requests and answers a plan. The plan is applied in this order, in `applyBatch` batches of at most
  * [ContactsRules.BATCH_MAX] operations as the sync adapter (`CALLER_IS_SYNCADAPTER`, so its writes leave `DIRTY` alone):
  * the uploaded cards' href, etag and book, and `DIRTY` 0 only where `VERSION` is still the one read (an edit made during
- * the sync goes next time, over the same card with its new etag); the groups; the raw contacts to delete; the cards; photos last, through `RawContacts.DisplayPhoto`. A
- * read-only book's group is `GROUP_IS_READ_ONLY` and its raw contacts `RAW_CONTACT_IS_READ_ONLY`, so Android's editor
+ * the sync goes next time, over the same card with its new etag); the groups; the raw contacts to delete; the cards (one
+ * fetched back after its upload, for its photo's id, only where `VERSION` is still the one read); photos last, through
+ * `RawContacts.DisplayPhoto`. A read-only book's group is `GROUP_IS_READ_ONLY` and its raw contacts `RAW_CONTACT_IS_READ_ONLY`, so Android's editor
  * offers no edit; the server wins a conflict.
  *
  * A server change comes by push ([Push]: `contactsChanged`, [requestSync], expedited); a periodic sync every hour while a
@@ -577,10 +579,17 @@ object ContactsSync {
             result.stats.numDeletes++
         }
         batch.flush()
-        // 4. the cards; a new raw contact's id comes with its batch's results
+        // 4. the cards; a new raw contact's id comes with its batch's results. One fetched back after its upload (for
+        // its photo's id) is guarded by the VERSION read, each in a batch of its own (4b)
         val written = ArrayList<Pair<JSONObject, Long>>()
+        val guarded = ArrayList<JSONObject>()
         for (card in objects(plan.optJSONArray("cards"))) {
             val id = if (card.isNull("id")) null else card.optLong("id")
+            if (id != null && !card.isNull("version")) {
+                guarded.add(card)
+                result.stats.numUpdates++
+                continue
+            }
             val rows = objects(card.optJSONArray("rows"))
             val size = rows.size + if (id == null) 1 else 2
             batch.add(size, { start -> cardOps(account, card, id, rows, start) }) { results, start ->
@@ -590,6 +599,10 @@ object ContactsSync {
             if (id == null) result.stats.numInserts++ else result.stats.numUpdates++
         }
         batch.flush()
+        var guardsFailed = 0
+        for (card in guarded) {
+            if (!writeGuarded(account, provider, card)) guardsFailed++
+        }
         // 5. the photos, last
         var photosFailed = 0
         for ((card, rawId) in written) {
@@ -605,7 +618,53 @@ object ContactsSync {
                 Log.w(TAG, "A contact's photo was not written: ${err.message}")
             }
         }
-        return batch.failed + photosFailed
+        return batch.failed + guardsFailed + photosFailed
+    }
+
+    /**
+     * A card fetched back after this sync uploaded it (`version`, the `VERSION` read): its rows, and the hash of the
+     * photo the raw contact has (the one that went up) in `SYNC4`, only where `VERSION` is still that one, by an assert
+     * that fails the batch when it moved. Then an edit made during the sync stays as it is, dirty, and goes next time.
+     * The server's id of the photo goes to `SYNC3` either way: by id, as the sync adapter, it touches nothing else.
+     * Whether nothing failed (a moved `VERSION` is no failure).
+     */
+    private fun writeGuarded(account: Account, provider: ContentProviderClient, card: JSONObject): Boolean {
+        val id = card.optLong("id")
+        val version = card.optLong("version")
+        val photoId = card.optJSONObject("photo")?.optString("id", "")?.takeIf { it.isNotEmpty() }
+        var done = true
+        try {
+            val ops = ArrayList<ContentProviderOperation>()
+            ops.add(
+                ContentProviderOperation.newAssertQuery(byId(RawContacts.CONTENT_URI, id, account))
+                    .withSelection("${RawContacts.VERSION}=?", arrayOf(version.toString()))
+                    .withExpectedCount(1)
+                    .build()
+            )
+            thumbnailOf(provider, id)?.let { thumbnail ->
+                ops.add(
+                    ContentProviderOperation.newUpdate(byId(RawContacts.CONTENT_URI, id, account))
+                        .withValue(RawContacts.SYNC4, ContactsRules.photoHash(thumbnail))
+                        .build()
+                )
+            }
+            ops.addAll(cardOps(account, card, id, objects(card.optJSONArray("rows")), 0))
+            provider.applyBatch(ops)
+        } catch (err: OperationApplicationException) {
+            Log.i(TAG, "A contact edited during the sync keeps its edit: it goes at the next sync")
+        } catch (err: Exception) {
+            done = false
+            Log.w(TAG, "A contact fetched back after its upload was not written: ${err.message}")
+        }
+        if (photoId != null) {
+            try {
+                provider.update(byId(RawContacts.CONTENT_URI, id, account), ContentValues().apply { put(RawContacts.SYNC3, photoId) }, null, null)
+            } catch (err: Exception) {
+                done = false
+                Log.w(TAG, "A contact's photo id was not kept: ${err.message}")
+            }
+        }
+        return done
     }
 
     /** A card's writes: its raw contact (made, or updated with its data rows but the photo deleted), then its rows. */
