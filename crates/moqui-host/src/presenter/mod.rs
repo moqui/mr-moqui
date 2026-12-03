@@ -78,12 +78,23 @@ impl Settings {
     }
 }
 
-/// The origin the worker's browser opens the server at: `calls/presenter@server-url`, else this node's HTTPS
-/// listener on localhost (a worker on this machine).
+/// The origin a test server serves on (`moqui test --serve`, on a free loopback port), noted once it is bound.
+static SERVED_ORIGIN: OnceLock<String> = OnceLock::new();
+
+/// Note the origin `moqui test --serve` serves on, which a session's browser opens when `server-url` is empty.
+pub fn note_served_origin(origin: &str) {
+    let _ = SERVED_ORIGIN.set(origin.trim_end_matches('/').to_string());
+}
+
+/// The origin the worker's browser opens the server at: `calls/presenter@server-url`, else the origin a test server
+/// serves on, else this node's HTTPS listener on localhost (a worker on this machine).
 pub(crate) fn server_origin() -> String {
     let given = setting("server-url");
     if !given.is_empty() {
         return given.trim_end_matches('/').to_string();
+    }
+    if let Some(served) = SERVED_ORIGIN.get() {
+        return served.clone();
     }
     let port = conf_env::setting("webapp-list/webapp[webroot]@https-port");
     let port = port.trim();

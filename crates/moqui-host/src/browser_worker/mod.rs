@@ -182,6 +182,10 @@ impl Worker {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         let binary = crate::chromium::find_worker_browser(&configured);
+        // its profiles' directory, which a fresh runtime (a child's runtime/tmp) may not have yet
+        if let Err(err) = std::fs::create_dir_all(&options.temp) {
+            tracing::error!("browser worker: {} could not be made: {err}", options.temp.display());
+        }
         let sandbox = match &binary {
             Ok(binary) => probe(binary, &options.temp).await,
             Err(why) => why.clone(),

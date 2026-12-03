@@ -2944,7 +2944,8 @@
                     n.externalWeb ? t("external sites on") : t("internal only")].filter((part) => part).join(" · ");
             },
             presenterPaused() { return !!this.presenterNotice && this.presenterNotice.state === "paused"; },
-            guestHidden() { return this.guest && this.browserStage && !this.stream && !(this.presenterNotice && this.presenterNotice.guestsView); },
+            // a guest is offered the presenter's track but sent no media until the host lets guests watch (§2.10)
+            guestHidden() { return this.guest && this.browserStage && !(this.presenterNotice && this.presenterNotice.guestsView); },
             inkAllowed() {return this.mine || this.call.stage.inkMode==="everyone" || (this.call.stage.inkMode==="hosts" && this.host);},
             boardId() { return this.call.stage.kind === "board" ? this.call.stage.wikiPageId : null; },
             guest() { return call.guest; },
@@ -3135,7 +3136,7 @@
                 <q-btn v-if="mine || host" dense flat :disable="!call.inkStrokes.length" :label="t('Clear ink')" @click="drawInk('clear')"/>
                 <q-btn v-if="!guest" dense flat icon="sym_o_camera_alt" :label="t('Snapshot to board')" @click="snapshot"/>
             </div>
-            <div v-if="sharing && stream" ref="viewport" class="m-present-viewport relative-position" :class="{'m-present-preview':mine}"
+            <div v-if="sharing && stream && !guestHidden" ref="viewport" class="m-present-viewport relative-position" :class="{'m-present-preview':mine}"
                 :style="{height:mine?'8rem':landscape?'calc(100dvh - 3rem)':'min(58dvh,48rem)',maxWidth:mine?'15rem':'100%',background:'#121212',borderRadius:'8px',overflow:'hidden',touchAction:'none'}"
                 @wheel="wheel" @pointerdown="pointer($event,'start')" @pointermove="pointer($event,'move')" @pointerup="pointer($event,'end')" @pointercancel="pointer($event,'end')">
                 <div class="relative-position" :style="{width:'100%',height:'100%',transform:'translate('+x+'px,'+y+'px) scale('+scale+')'}">
@@ -3143,7 +3144,7 @@
                     <m-ink-layer :active="inkAllowed && annotating" :strokes="call.inkStrokes" :hidden-echo="call.stage.inkEmbedded" :tool="inkTool" :color="inkColor" :pin="inkPin" @stroke="s=>drawInk('stroke',{stroke:s})"/>
                 </div>
             </div>
-            <div v-if="sharing && stream && !mine" class="row items-center q-gutter-xs">
+            <div v-if="sharing && stream && !mine && !guestHidden" class="row items-center q-gutter-xs">
                 <q-btn flat dense :label="t('Fit')" @click="fit"/><q-btn flat dense label="100%" @click="actual"/>
                 <q-btn flat dense icon="sym_o_fullscreen" :aria-label="t('Full screen stage')" @click="fullscreen"/>
             </div>

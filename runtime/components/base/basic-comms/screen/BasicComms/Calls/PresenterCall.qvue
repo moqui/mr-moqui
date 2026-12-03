@@ -60,6 +60,9 @@ module.exports = {
         };
         window.presenterCall = api;
         this.api = api;
+        // this page is BasicComms's, whichever app mounts the Comms screens for people (BOSS's Comms): the call store's
+        // requests go to BasicComms's root, which BASIC_COMMS_USERS opens (D28)
+        if (moqui.config) moqui.config.calls = Object.assign({}, moqui.config.calls, { appRoot: '/qapps/BasicComms' });
         if (!this.callSessionId || !this.callLegId) { this.set('failed', 'no call or leg'); return; }
         // ready once the call store is started and the notification socket is open, and the call is known
         let asked = false;

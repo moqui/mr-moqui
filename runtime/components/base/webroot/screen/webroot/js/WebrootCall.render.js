@@ -3188,7 +3188,7 @@
               ]))
             }
         } },
-        "m-call-presentation": { hash: "c353b42d", make: function (Vue) {
+        "m-call-presentation": { hash: "b18ec85f", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withModifiers: _withModifiers, vModelSelect: _vModelSelect, vModelText: _vModelText, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -3785,7 +3785,7 @@
                         : _createCommentVNode("", true)
                     ]))
                   : _createCommentVNode("", true),
-                (_ctx.sharing && _ctx.stream)
+                (_ctx.sharing && _ctx.stream && !_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 8,
                       ref: "viewport",
@@ -3818,7 +3818,7 @@
                       ], 4)
                     ], 46, ["onWheel", "onPointerdown", "onPointermove", "onPointerup", "onPointercancel"]))
                   : _createCommentVNode("", true),
-                (_ctx.sharing && _ctx.stream && !_ctx.mine)
+                (_ctx.sharing && _ctx.stream && !_ctx.mine && !_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 9,
                       class: "row items-center q-gutter-xs"
