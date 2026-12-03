@@ -1,11 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The sim-sms library's manifest (plans/Comms-Messaging2.md §2), merged into the APK only with the feature: the SMS
-     permissions and the default SMS app's components are the texts on the phone's (M1). The default APK's id
-     (defaultAppId, set by app/build.gradle.kts from MOQUI_ANDROID_DEFAULT_APP_ID) is visible to the phone APK, which says
-     to remove it when both are installed, so notifications do not come twice (Android 11 hides other packages without
-     it). -->
+     permissions and the default SMS app's components. Android gives the SMS role only to an app with each of them: the
+     SMS_DELIVER receiver (BROADCAST_SMS), the WAP_PUSH_DELIVER receiver for MMS (BROADCAST_WAP_PUSH), the
+     RESPOND_VIA_MESSAGE service (SEND_RESPOND_VIA_MESSAGE) and the sms:, smsto:, mms: and mmsto: compose links. Each
+     system component is exported with the system permission that only Android holds; the rest are not exported.
+
+     The default APK's id (defaultAppId, set by app/build.gradle.kts from MOQUI_ANDROID_DEFAULT_APP_ID) is visible to the
+     phone APK, which says to remove it when both are installed, so notifications do not come twice (Android 11 hides
+     other packages without it). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the texts themselves; Android grants these with the SMS role -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
+    <!-- the SIMs (SubscriptionManager.getActiveSubscriptionInfoList), asked after the role if it did not come with it -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
     <queries>
         <package android:name="${defaultAppId}" />
     </queries>
+
+    <application>
+        <!-- a text received: written to the provider, then notified -->
+        <receiver
+            android:name="org.moqui.simsms.SmsDeliverReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- an MMS's WAP push: a notification fetched, or a sent MMS's report -->
+        <receiver
+            android:name="org.moqui.simsms.MmsDeliverReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+
+        <!-- a quick reply to a call declined with a text -->
+        <service
+            android:name="org.moqui.simsms.SimRespondService"
+            android:exported="true"
+            android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </service>
+
+        <!-- a compose from another app: its numbers and text kept with Rust under a nonce, and the app opened with it -->
+        <activity
+            android:name="org.moqui.simsms.SimComposeActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- the RCS warning, then Android's role dialog (SimRole.request) -->
+        <activity
+            android:name="org.moqui.simsms.SimRoleActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- the crate's own PendingIntents: sent, delivered, an MMS sent or fetched, a notification's Reply and Mark read -->
+        <receiver
+            android:name="org.moqui.simsms.SimSentReceiver"
+            android:exported="false" />
+
+        <!-- the MMS PDUs the phone process reads (a send) and writes (a download) -->
+        <provider
+            android:name="org.moqui.simsms.SimFileProvider"
+            android:authorities="${applicationId}.simsms"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/sim_sms_files" />
+        </provider>
+    </application>
 </manifest>

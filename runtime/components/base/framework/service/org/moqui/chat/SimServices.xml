@@ -104,6 +104,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalRoomId" required="true"/>
             <parameter name="members" type="Object"/>
             <parameter name="subId" type="Integer"/>
+            <parameter name="originDate" type="Long"><description>The time of the text that makes the room: a new room is dated
+                by it (lastEventDate), so an import's rooms keep their order below newer ones</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="chatRoomId"/>

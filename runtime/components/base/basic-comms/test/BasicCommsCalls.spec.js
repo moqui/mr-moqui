@@ -4,7 +4,9 @@
 // either mount (IronStone's /qapps/Comms when it is installed); the terminal twin shows the call and leaves it; a stored
 // recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for its owner.
 // An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and the terminal twin
-// shows its encryption without Answer.
+// shows its encryption without Answer. The phone APK (plans/Comms-Messaging2.md §3): find#Calls gives a phone call's
+// numbers and pages by beforeDate; silenceUnknown is the user's setting; phoneScreening answers the Blocked list to a
+// device key alone.
 // Run: ./moq test basic-comms --spec BasicCommsCalls
 const root = "component://basic-comms/screen/BasicComms.xml"
 const bossRoot = "component://mr-boss/screen/Comms.xml"
@@ -441,5 +443,191 @@ feature("call-context: a phone caller's providers answer for the user rung, one 
         skip || !mine.contactList.some((c) => c.sourceId == "gallery.callContextFailing")
         skip || stranger.reasonCode == "notFound"
         skip || JSON.stringify(stranger.contactList) == "[]"
+    }
+})
+
+// The phone APK's one call log (plans/Comms-Messaging2.md §3): find#Calls gives a phone call's numbers (its phone legs',
+// not a forward's) in otherNumberList, so the phone meets a provider call with the same number's SIM calls, and pages by
+// time with beforeDate (only rows logged earlier).
+feature("find#Calls has a phone call's numbers in otherNumberList and pages by beforeDate", {
+    when() {
+        const me = john()
+        // two calls of john's at a time no other call of his has
+        const at = Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 1e9)
+        const ids = ["BCC_PHONE_NEW", "BCC_PHONE_OLD"]
+        const make = (entity, fields) => {
+            const value = ec.entity.makeValue(entity)
+            value.setFields(fields, true, null, null)
+            value.create()
+        }
+        const clean = () => {
+            for (const entity of [
+                "moqui.call.CallUserLog",
+                "moqui.call.CallLeg",
+                "moqui.call.CallParticipant",
+                "moqui.call.CallSession"
+            ]) {
+                ec.entity.find(entity).condition("callSessionId", "in", ids).deleteAll()
+            }
+        }
+        sys(() => {
+            clean()
+            ids.forEach((id, index) => {
+                const when = new Date(at - index * 1000)
+                make("moqui.call.CallSession", {
+                    callSessionId: id,
+                    kindEnumId: "CskPhone",
+                    statusId: "CssEnded",
+                    startedDate: when
+                })
+                make("moqui.call.CallParticipant", {
+                    callParticipantId: id + "_ME",
+                    callSessionId: id,
+                    identityKindEnumId: "CikLocal",
+                    userId: me,
+                    roleEnumId: "CprMember"
+                })
+                make("moqui.call.CallParticipant", {
+                    callParticipantId: id + "_PH",
+                    callSessionId: id,
+                    identityKindEnumId: "CikPhone",
+                    displayName: "Ana",
+                    roleEnumId: "CprMember"
+                })
+                make("moqui.call.CallParticipant", {
+                    callParticipantId: id + "_FW",
+                    callSessionId: id,
+                    identityKindEnumId: "CikPhone",
+                    displayName: "Fwd",
+                    roleEnumId: "CprForward"
+                })
+                make("moqui.call.CallLeg", {
+                    callLegId: id + "_L1",
+                    callSessionId: id,
+                    callParticipantId: id + "_PH",
+                    legTypeEnumId: "CltPstn",
+                    phoneNumber: "+18015550142",
+                    offeredDate: when,
+                    statusId: "ClsLeft"
+                })
+                make("moqui.call.CallLeg", {
+                    callLegId: id + "_L2",
+                    callSessionId: id,
+                    callParticipantId: id + "_FW",
+                    legTypeEnumId: "CltPstn",
+                    phoneNumber: "+18015550177",
+                    offeredDate: when,
+                    statusId: "ClsCanceled"
+                })
+                make("moqui.call.CallUserLog", {
+                    callSessionId: id,
+                    userId: me,
+                    roleEnumId: "CurCaller",
+                    outcomeEnumId: "CuoPlaced",
+                    logDate: when,
+                    durationSeconds: 30
+                })
+            })
+        })
+        ec.user.internalLoginUser("john.doe")
+        // through the Dialer's dialRecents, as the phone's Recents ask it
+        const page = beforeDate =>
+            request(root, "Calls/Dialer/dialRecents", {beforeDate: String(beforeDate), pageSize: "1"}, "get").json
+        const first = page(at + 1)
+        const next = page(at)
+        sys(clean)
+        return {first: first.callList || [], next: next.callList || []}
+    },
+    then({first, next}) {
+        first.length == 1
+        first[0].callSessionId == "BCC_PHONE_NEW"
+        JSON.stringify(first[0].otherNumberList) == '["+18015550142"]'
+        first[0].otherNames.includes("Ana")
+        next.length == 1
+        next[0].callSessionId == "BCC_PHONE_OLD"
+    }
+})
+
+const LOGIN_KEY = "moqui.security.UserLoginKey"
+// a key of john's as the REST login's createLoginKey with deviceName makes it: the key, and the hash that is stored
+function deviceKey(deviceName) {
+    ec.user.logoutLocal()
+    ec.user.internalLoginUser("john.doe")
+    const hashes = () =>
+        sys(() =>
+            ec.entity
+                .find(LOGIN_KEY)
+                .condition("userId", john())
+                .list()
+                .map(row => row.loginKey)
+        )
+    const before = hashes()
+    const key = ec.user.getLoginKey()
+    const hash = hashes().find(found => !before.includes(found))
+    sys(() => {
+        const row = ec.entity.find(LOGIN_KEY).condition("loginKey", hash).one()
+        row.deviceName = deviceName
+        row.update()
+    })
+    return {key, hash}
+}
+// a /qapps post as the phone sends it, signed in by its device key, or by john's internal login alone
+function qapps(transition, key) {
+    ec.user.logoutLocal()
+    ec.user.internalLoginUser("john.doe")
+    if (key && !ec.user.loginUserKey(key)) {
+        ec.message.clearErrors()
+        return {status: 401, json: null}
+    }
+    let test = ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+    if (key) test = test.header("login_key", key)
+    const str = test.render("qapps/" + transition, {}, "post")
+    ec.message.clearErrors()
+    let json = null
+    try {
+        json = JSON.parse(String(str.output || ""))
+    } catch (err) {
+        json = null
+    }
+    return {status: str.status, json}
+}
+
+// The phone's call screening (plans/Comms-Messaging2.md §3): silenceUnknown is the user's own setting, off by default;
+// phoneScreening answers the user's Blocked list and it to the phone app's device key alone.
+feature("silenceUnknown is the user's setting, and phoneScreening answers the Blocked list and it to a device key alone", {
+    when() {
+        const BLOCKED = "+18015550199"
+        ec.user.internalLoginUser("john.doe")
+        const handling = (name, parameters) =>
+            ec.service
+                .sync()
+                .name("org.moqui.call.CallHandlingServices." + name)
+                .parameters(parameters || {})
+                // as the Call handling screen calls them: they act for the current user alone
+                .disableAuthz()
+                .call() || {}
+        const before = handling("get#CallHandling").settings || {}
+        const on = handling("update#CallHandlingSetting", {silenceUnknown: "true"}).settings || {}
+        handling("block#PhoneNumber", {phoneNumber: BLOCKED})
+        const phone = deviceKey("Calls spec phone")
+        const plain = qapps("phoneScreening", null)
+        const keyed = qapps("phoneScreening", phone.key)
+        ec.user.logoutLocal()
+        ec.user.internalLoginUser("john.doe")
+        handling("unblock#PhoneNumber", {phoneNumber: BLOCKED})
+        const off = handling("update#CallHandlingSetting", {silenceUnknown: "false"}).settings || {}
+        ec.message.clearErrors()
+        sys(() => ec.entity.find(LOGIN_KEY).condition("loginKey", phone.hash).deleteAll())
+        return {before, on, off, plain, keyed, blocked: BLOCKED}
+    },
+    then({before, on, off, plain, keyed, blocked}) {
+        before.silenceUnknown == false
+        on.silenceUnknown == true
+        off.silenceUnknown == false
+        plain.status == 403
+        keyed.status == 200
+        keyed.json.silenceUnknown == true
+        keyed.json.blockedList.some(entry => entry.phoneNumber == blocked)
+        keyed.json.blockedList.every(entry => Object.keys(entry).join() == "phoneNumber")
     }
 })

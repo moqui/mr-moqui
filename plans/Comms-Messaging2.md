@@ -1,6 +1,6 @@
 # Comms Messaging 2
 
-Status 2026-12-02: being built in phases MG1 to MG12 (§1 status below; §2 to §5 designed, then built, in that order of batches). The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
+Status 2026-12-03: built (MG1 to MG12, Dec 2 to 3), each batch reviewed and its findings fixed; §1's follow-ups but row 6 (moved to Future-Plans), §2 to §5 designed here and built. Not yet tried on a phone, a Mac or with live providers: the Android code is checked statically only (no NDK or JDK 17 on the build machine), and every phone, Mac and provider check is in [Testing-Needed](Testing-Needed.md#comms-on-a-phone). §1's Status lists what each phase built. The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
 archived with its phases 0 to 22 built (2026-11-16 to 18): the phone layout, notifications, E2EE labels and E2EE by
 default, calls, reactions and details, the user's own number, business RCS and its rich features, block and spam,
 GroupMe, scheduled send, disappearing messages, invite links, text members of a room, events, stickers and location,
@@ -84,6 +84,14 @@ Built 2026-12-02 (Android parts read and checked statically only; their phone ch
   phone's push), `simSend`, the phone's clear, backfill and `sentDate`. Added to the design: the item field `members` (a
   group's first text) and `ChatRoomBridge.metadataJson`; the server marks an item backfill when its `originDate` is more
   than 10 minutes old; Delete rooms removes the texts by retention within a day.
+- **MG7b, MG7c** (§4, mr-mantle and the phone): PHOTO in Mantle's cards (`store#CardPhoto`, the served `card.png`), the
+  real-time feed MantleContactDav and its `contactsChanged` pushes; the Android account, sync adapter and caller names;
+  an edit during a sync kept. A framework fix found on the way: a DataFeed's ids of a timestamp-keyed record match its
+  document's `_id`.
+- **S0, M3, D** (§2, §3): the phone APK's scaffolding (`--phone`, the plugin crates, `SimHost`, the `sim_*` commands,
+  the outbox kinds), the SIM threads in Chat, and the default phone app (`sim-dialer`). MG11's review fixes: simIn
+  answers per item under one set of rules (SIM.md, In), an import dates its rooms only up to itself and adds nothing
+  unread, `store#RoomBridge` refuses personal bridges, "not connected" after about 2 minutes.
 - Row 6 moved to [Future-Plans](Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
   `CryptoFlow`.
 
@@ -524,12 +532,24 @@ sketch), since it must work with no account, no network and a locked phone.
 - `SimCalls.place` checks first, before the line: `TelephonyManager.isEmergencyNumber` (API 29), else
   `PhoneNumberUtils.isEmergencyNumber` (deprecated at 29, there on 26 to 28). An emergency number goes to
   `placeCall` at once with no account handle, whatever line was picked. It never reaches the server, the page's
-  `place#PhoneCall` or a wait. The no-account keypad does the same.
+  `place#PhoneCall` or a wait. The no-account keypad does the same, asking on the main thread, never queued behind the
+  library's loading. Rust hands every number to `place` whatever the line (one that does not parse is no SIM; a SIM
+  line's subscription goes only with a dial number), so nothing refuses before the check.
+- When Android does not place it (the phone APK installed but the role not held, so no `CALL_PHONE`; no Telecom; any
+  failure), the phone's own emergency dialer opens with the number, which needs no permission:
+  `TelecomManager.createLaunchEmergencyDialerIntent(number)` from Android 10, else `ACTION_DIAL` `tel:` to a dialer that
+  is not this app. `sim_dial` answers `{state: dialer, emergency: true}` and the Dialer says the phone's own emergency
+  dialer opened.
+- The callback: for 30 minutes after an emergency call (noted when placed, handed to the emergency dialer, or added to
+  the in-call service) and whenever Telecom says emergency callback mode or the network's emergency word, the screening
+  lets every call ring before anything else (no Blocked prefix, no Silence unknown callers; `screen.rs` and
+  `SimScreeningService`), and a ring is answer-only on the call screen and its notification.
 - Which screen shows it is Android's choice: its reference says the preloaded dialer is used for an emergency call,
   while Telecom also binds the default dialer's `InCallService` for one, with the system dialer as its fallback. So
   `SimCallActivity` handles an emergency call in full whenever it gets one (`Call.Details`
   `PROPERTY_EMERGENCY_CALLBACK_MODE` and the handle's emergency check): every control shown, the screen kept on, no
-  Decline of an emergency callback, and no step that needs the network or the app's library. Checked on a phone with a
+  Decline of an emergency callback, no overlay tap dropped on its screen (the overlay defence is below Android 12 only,
+  and never for an emergency call), and no step that needs the network or the app's library. Checked on a phone with a
   test number where the carrier has one (Testing-Needed).
 - A static rule holds it: in `SimCalls.kt` the emergency check is the first statement of each function that places a
   call, and no other Kotlin of the crate calls `placeCall`.

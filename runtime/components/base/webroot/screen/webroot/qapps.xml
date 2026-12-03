@@ -297,6 +297,22 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- The phone APK's copy of the user's Blocked list (plans/Comms-Messaging2.md §3, Screening and the Blocked list): its
+        call screening and its texts read the copy on the phone, never the server within a call. To a request signed in by
+        a device key alone (else 403; 401 without a user): {blockedList: [{phoneNumber}], silenceUnknown}
+        (CallHandlingServices get#PhoneScreening, the current user's own). -->
+    <transition name="phoneScreening" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key reads the Blocked list'))
+            else {
+                const out = ec.service.sync().name('org.moqui.call.CallHandlingServices.get#PhoneScreening').disableAuthz().call() || {}
+                ec.message.clearErrors()
+                ec.web.sendJsonResponse({blockedList: Array.from(out.blockedList || []), silenceUnknown: out.silenceUnknown === true})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- An app's own mesh radio (plans/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
         radio sends to the server's (create#LinkCode); a command key for one of the user's addresses (create#CommandKey,
         with a strong sign-in in the last hour: else reasonCode reauthRequired, answered 200 so the app reads it; to a device

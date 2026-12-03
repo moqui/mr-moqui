@@ -1763,6 +1763,299 @@ fn the_phone_numbers_permission_is_asked_only_by_the_calling_account_check_after
     );
 }
 
+/// The sim-sms library's main source set (plans/Comms-Messaging2.md §2).
+fn sim_sms_main() -> PathBuf {
+    root().join("crates/tauri-plugin-sim-sms/android/src/main")
+}
+
+/// The element `<kind android:name="name"...>` of the manifest `xml`: its start tag to its end tag, or the empty
+/// element.
+fn manifest_element<'a>(xml: &'a str, kind: &str, name: &str) -> &'a str {
+    let (open, close) = (format!("<{kind}"), format!("</{kind}>"));
+    let named = format!("android:name=\"{name}\"");
+    let mut from = 0;
+    while let Some(at) = xml[from..].find(&open).map(|at| from + at) {
+        let tag_end = at + xml[at..].find('>').unwrap_or(xml.len() - at) + 1;
+        if xml[at..tag_end].contains(&named) {
+            if xml[..tag_end].ends_with("/>") {
+                return &xml[at..tag_end];
+            }
+            let end = xml[tag_end..]
+                .find(&close)
+                .map_or(xml.len(), |end| tag_end + end + close.len());
+            return &xml[at..end];
+        }
+        from = tag_end;
+    }
+    panic!("no {kind} {name} in the sim-sms manifest")
+}
+
+/// The phone APK's SIM texts (plans/Comms-Messaging2.md §2, *The Android parts*): the sim-sms library declares the SMS
+/// permissions (and READ_PHONE_STATE for the SIMs; not READ_PHONE_NUMBERS, which the default SMS app's READ_SMS stands
+/// for) and each component Android's SMS role needs, exported only with the system permission that guards it:
+/// `SmsDeliverReceiver` (`SMS_DELIVER`, `BROADCAST_SMS`), `MmsDeliverReceiver` (`WAP_PUSH_DELIVER` of
+/// `application/vnd.wap.mms-message`, `BROADCAST_WAP_PUSH`), `SimRespondService` (`RESPOND_VIA_MESSAGE`,
+/// `SEND_RESPOND_VIA_MESSAGE`), and `SimComposeActivity` for the `sms:`, `smsto:`, `mms:` and `mmsto:` links (`SENDTO`)
+/// and `SEND`/`SEND_MULTIPLE` by type. The crate's own receiver, the role's activity and the MMS FileProvider are not
+/// exported. Each component has its Kotlin class.
+#[test]
+fn the_sim_texts_role_components_are_declared_each_with_its_system_permission() {
+    let main = sim_sms_main();
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    let declared: Vec<String> = start_tags(&manifest, "uses-permission")
+        .into_iter()
+        .flat_map(|tag| attribute_values(tag, "android:name"))
+        .collect();
+    for permission in [
+        "android.permission.SEND_SMS",
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_SMS",
+        "android.permission.RECEIVE_MMS",
+        "android.permission.RECEIVE_WAP_PUSH",
+        "android.permission.READ_PHONE_STATE",
+    ] {
+        assert!(
+            declared.iter().any(|name| name == permission),
+            "sim-sms does not declare {permission}"
+        );
+    }
+    assert!(
+        !manifest.contains("READ_PHONE_NUMBERS"),
+        "sim-sms asks for READ_PHONE_NUMBERS"
+    );
+
+    for (kind, name, permission, action) in [
+        (
+            "receiver",
+            "org.moqui.simsms.SmsDeliverReceiver",
+            "android.permission.BROADCAST_SMS",
+            "android.provider.Telephony.SMS_DELIVER",
+        ),
+        (
+            "receiver",
+            "org.moqui.simsms.MmsDeliverReceiver",
+            "android.permission.BROADCAST_WAP_PUSH",
+            "android.provider.Telephony.WAP_PUSH_DELIVER",
+        ),
+        (
+            "service",
+            "org.moqui.simsms.SimRespondService",
+            "android.permission.SEND_RESPOND_VIA_MESSAGE",
+            "android.intent.action.RESPOND_VIA_MESSAGE",
+        ),
+    ] {
+        let element = manifest_element(&manifest, kind, name);
+        let tag = &element[..element.find('>').unwrap()];
+        assert!(
+            tag.contains("android:exported=\"true\""),
+            "{name} is not exported: {tag}"
+        );
+        assert!(
+            tag.contains(&format!("android:permission=\"{permission}\"")),
+            "{name} is not guarded by {permission}: {tag}"
+        );
+        assert!(
+            element.contains(&format!("<action android:name=\"{action}\"")),
+            "{name} takes no {action}"
+        );
+    }
+    assert!(
+        manifest_element(&manifest, "receiver", "org.moqui.simsms.MmsDeliverReceiver")
+            .contains("android:mimeType=\"application/vnd.wap.mms-message\""),
+        "the WAP push receiver is not for MMS"
+    );
+    let compose = manifest_element(&manifest, "activity", "org.moqui.simsms.SimComposeActivity");
+    assert!(compose.contains("android:exported=\"true\""));
+    assert!(compose.contains("<action android:name=\"android.intent.action.SENDTO\""));
+    for action in ["android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"] {
+        assert!(
+            compose.contains(&format!("<action android:name=\"{action}\"")),
+            "the compose takes no {action}"
+        );
+    }
+    for mime in ["text/plain", "image/*", "video/*"] {
+        assert!(
+            compose.contains(&format!("android:mimeType=\"{mime}\"")),
+            "the compose takes no {mime}"
+        );
+    }
+    let respond = manifest_element(&manifest, "service", "org.moqui.simsms.SimRespondService");
+    for scheme in ["sms", "smsto", "mms", "mmsto"] {
+        let data = format!("<data android:scheme=\"{scheme}\"");
+        assert!(compose.contains(&data), "the compose takes no {scheme}: link");
+        assert!(respond.contains(&data), "the quick reply takes no {scheme}:");
+    }
+    for (kind, name) in [
+        ("receiver", "org.moqui.simsms.SimSentReceiver"),
+        ("activity", "org.moqui.simsms.SimRoleActivity"),
+        ("provider", "org.moqui.simsms.SimFileProvider"),
+    ] {
+        let element = manifest_element(&manifest, kind, name);
+        assert!(
+            element.contains("android:exported=\"false\""),
+            "{name} is exported: {element}"
+        );
+    }
+    assert!(
+        manifest_element(&manifest, "provider", "org.moqui.simsms.SimFileProvider")
+            .contains("android:authorities=\"${applicationId}.simsms\"")
+    );
+
+    let java = main.join("java/org/moqui/simsms");
+    for kind in ["receiver", "service", "activity", "provider"] {
+        for tag in start_tags(&manifest, kind) {
+            for name in attribute_values(tag, "android:name") {
+                let class = name.rsplit('.').next().unwrap_or_default();
+                assert!(java.join(format!("{class}.kt")).exists(), "no Kotlin file of {name}");
+            }
+        }
+    }
+}
+
+/// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
+/// (`RoleManager.createRequestRoleIntent(ROLE_SMS)`, and `ACTION_CHANGE_DEFAULT` below Android 10) is asked only by
+/// `SimRoleActivity`, inside the Continue of its one dialog, which shows the warning that RCS chats on this SIM fall back
+/// to SMS and MMS while MR Moqui is the texting app, and come back with Google Messages; no other Kotlin of the library
+/// asks for the role, and the role's activity is reached only through `SimRole.request`.
+#[test]
+fn the_sms_role_is_asked_only_after_the_rcs_warning() {
+    let main = sim_sms_main();
+    let java = main.join("java/org/moqui/simsms");
+    let asks = ["createRequestRoleIntent(", "ACTION_CHANGE_DEFAULT"];
+    for path in files_under(&java, &|name| name.ends_with(".kt")) {
+        if path.ends_with("SimRoleActivity.kt") {
+            continue;
+        }
+        let code = lex(&read(&path)).code;
+        for ask in asks {
+            assert!(!code.contains(ask), "{} asks for the SMS role ({ask})", path.display());
+        }
+    }
+    let path = java.join("SimRoleActivity.kt");
+    let activity = lex(&read(&path));
+    let shows: Vec<usize> = activity
+        .code
+        .match_indices("ObscuredTouches.show(")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(shows.len(), 1, "{}: one dialog", path.display());
+    let dialog_open = shows[0] + "ObscuredTouches.show".len();
+    let dialog_close = closing(&activity, dialog_open);
+    let dialog = &activity.code[dialog_open..dialog_close];
+    assert!(
+        dialog.contains(".setMessage(R.string.sim_sms_rcs_warning)"),
+        "{}: the dialog is not the RCS warning",
+        path.display()
+    );
+    let positive = dialog_open
+        + activity.code[dialog_open..dialog_close]
+            .find(".setPositiveButton(")
+            .expect("the warning's Continue")
+        + ".setPositiveButton".len();
+    // its listener, the lambda after its arguments
+    let arguments_close = closing(&activity, positive);
+    let listener = arguments_close
+        + activity.bare[arguments_close..]
+            .find('{')
+            .expect("the Continue's listener");
+    let positive_close = closing(&activity, listener);
+    for ask in asks {
+        let found: Vec<usize> = activity.code.match_indices(ask).map(|(at, _)| at).collect();
+        assert_eq!(found.len(), 1, "{}: one {ask}", path.display());
+        assert!(
+            (positive..positive_close).contains(&found[0]),
+            "{}: {ask} is outside the warning's Continue",
+            path.display()
+        );
+    }
+    let strings = read(&main.join("res/values/strings.xml"));
+    let warning = string_resource(&strings, "sim_sms_rcs_warning").expect("sim_sms_rcs_warning");
+    assert_eq!(
+        warning,
+        "While MR Moqui is your texting app, RCS chats on this SIM fall back to SMS and MMS. They come back if you make \
+         Google Messages the default again."
+    );
+    let role = lex(&read(&java.join("SimRole.kt"))).code;
+    assert!(role.contains("Intent(context, SimRoleActivity::class.java)"));
+    for path in files_under(&java, &|name| name.ends_with(".kt")) {
+        if path.ends_with("SimRole.kt") || path.ends_with("SimRoleActivity.kt") {
+            continue;
+        }
+        assert!(
+            !lex(&read(&path)).code.contains("SimRoleActivity"),
+            "{} starts the role's activity",
+            path.display()
+        );
+    }
+}
+
+/// The sim-sms library's classes its Rust names (src/android.rs): the two calls into `SimSms` (`call`, `bytes`) and the
+/// `SimSmsNative` methods it exports, each with its `external fun` in the Kotlin, are found by the keep-rule scan and
+/// kept by the library's `consumer-rules.pro`, as are the take's and the Blocked list's workers, which WorkManager makes
+/// by their class names.
+#[test]
+fn the_sim_texts_classes_rust_names_are_kept_by_the_librarys_rules() {
+    let plugin = root().join("crates/tauri-plugin-sim-sms");
+    let wanted = rust_by_name(&plugin.join("src/android.rs"));
+    let method = |name: &str| Wanted::Method(name.to_string());
+    let native = |name: &str| Wanted::Native(name.to_string());
+    let mut expected = vec![
+        ("org.moqui.simsms.SimSms", method("call")),
+        ("org.moqui.simsms.SimSms", method("bytes")),
+    ];
+    for name in [
+        "received",
+        "outgoing",
+        "sent",
+        "delivered",
+        "mmsSent",
+        "mmsPush",
+        "mmsDownloaded",
+        "notifyResp",
+        "acknowledge",
+        "roleAnswered",
+        "take",
+        "reply",
+        "compose",
+        "refreshScreening",
+    ] {
+        expected.push(("org.moqui.simsms.SimSmsNative", native(name)));
+    }
+    for (class, what) in &expected {
+        assert!(
+            wanted
+                .iter()
+                .any(|(named, asked)| named.as_str() == *class && asked == what),
+            "{class} {what:?} was not found in src/android.rs: {wanted:?}"
+        );
+    }
+    let natives = lex(&read(
+        &plugin.join("android/src/main/java/org/moqui/simsms/SimSmsNative.kt"),
+    ))
+    .code;
+    for (_, what) in &wanted {
+        if let Wanted::Native(name) = what {
+            assert!(
+                natives.contains(&format!("external fun {name}(")),
+                "SimSmsNative.kt has no external fun {name}"
+            );
+        }
+    }
+    let rules = keep_rules(&read(&plugin.join("android/consumer-rules.pro")));
+    for (class, what) in &wanted {
+        assert!(
+            rules.iter().any(|rule| rule.names(class) && rule.keeps(what)),
+            "consumer-rules.pro does not keep {class} {what:?}"
+        );
+    }
+    for worker in ["org.moqui.simsms.SimTakeWorker", "org.moqui.simsms.SimScreeningWorker"] {
+        assert!(
+            rules.iter().any(|rule| rule.names(worker)),
+            "consumer-rules.pro does not keep {worker}"
+        );
+    }
+}
+
 /// The service element of the manifest `xml` whose `android:name` is `name`, from its start tag to its end tag.
 fn service_element<'a>(xml: &'a str, name: &str) -> &'a str {
     let named = format!("android:name=\"{name}\"");
@@ -2011,6 +2304,294 @@ fn the_default_apk_asks_for_no_sms_call_or_phone_permission_and_has_no_role_comp
                 path.display()
             );
         }
+    }
+}
+
+/// The sim-dialer library's Android sources (`crates/tauri-plugin-sim-dialer/android/src/main`).
+fn dialer_main() -> PathBuf {
+    root().join("crates/tauri-plugin-sim-dialer/android/src/main")
+}
+
+/// The element `<tag ... android:name="name" ...>` of `xml` (to its end tag, or its own end): `tag` is `activity`,
+/// `receiver` or `provider`.
+fn element_named<'a>(xml: &'a str, tag: &str, name: &str) -> &'a str {
+    let named = format!("android:name=\"{name}\"");
+    let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+    let mut rest = xml;
+    while let Some(at) = rest.find(&open) {
+        let element = &rest[at..];
+        let tag_end = element.find('>').unwrap_or(element.len());
+        if element[..tag_end].contains(&named) {
+            let end = if element[..=tag_end.min(element.len() - 1)].ends_with("/>") {
+                tag_end + 1
+            } else {
+                element.find(&close).map_or(element.len(), |end| end + close.len())
+            };
+            return &element[..end];
+        }
+        rest = &element[tag_end..];
+    }
+    panic!("no {tag} {name} in the manifest")
+}
+
+/// The phone APK's emergency rule (plans/Comms-Messaging2.md §3, Emergency numbers): in the sim-dialer library only
+/// `SimCalls.kt` calls `placeCall`, and in each of its functions that does, the first statement asks `isEmergency`
+/// (Telephony's check from Android 10, `PhoneNumberUtils`' below), and the SIM's account handle is put only when the
+/// number is not an emergency one (`if (!emergency)`), so an emergency number goes to the carrier at once with no
+/// account handle, whatever line was picked; the keypad and the call screen place nothing themselves.
+#[test]
+fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcalls_places_a_call() {
+    let dir = dialer_main().join("java/org/moqui/simdialer");
+    let kotlin = files_under(&dir, &|name| name.ends_with(".kt"));
+    assert!(kotlin.len() >= 8, "the library's Kotlin was found: {kotlin:?}");
+    let mut placing = 0;
+    for path in &kotlin {
+        let lexed = lex(&read(path));
+        let calls: Vec<usize> = lexed.code.match_indices("placeCall(").map(|(at, _)| at).collect();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if name != "SimCalls.kt" {
+            assert!(
+                calls.is_empty(),
+                "{} calls placeCall: only SimCalls.place does",
+                path.display()
+            );
+            assert!(
+                !lexed.code.contains("ACTION_CALL"),
+                "{} places a call by an intent",
+                path.display()
+            );
+            continue;
+        }
+        for at in calls {
+            placing += 1;
+            let (open, close) = function_around(&lexed, at).expect("placeCall in a function");
+            let body = &lexed.code[open + 1..close];
+            let first = body.trim_start().lines().next().unwrap_or_default();
+            assert!(
+                first.contains("isEmergency("),
+                "{}: the first statement of a function that places a call is not the emergency check: {first}",
+                path.display()
+            );
+            for handle in body.match_indices("EXTRA_PHONE_ACCOUNT_HANDLE") {
+                assert!(
+                    block_of(&lexed, open + 1 + handle.0).contains("if (!emergency)"),
+                    "{}: the SIM's account handle is put for an emergency number",
+                    path.display()
+                );
+            }
+        }
+        let check = body_of(&lexed, "fun isEmergency(").expect("SimCalls.isEmergency");
+        assert!(
+            check.contains(".isEmergencyNumber(plain)") && check.contains("PhoneNumberUtils.isEmergencyNumber(plain)"),
+            "isEmergency asks Telephony (Android 10+) and the older check"
+        );
+    }
+    assert_eq!(placing, 1, "one placeCall, in SimCalls.place");
+    // the keypad's Call and the long 1 go through SimCalls.place; its emergency check and call are on the main thread,
+    // before anything is queued behind the library's loading
+    let keypad = lex(&read(&dir.join("SimDialActivity.kt")));
+    assert!(keypad.code.contains("SimCalls.place("));
+    let call = body_of(&keypad, "fun call(").expect("SimDialActivity.call");
+    let checked = call
+        .find("SimCalls.isEmergency(")
+        .expect("the keypad's emergency check");
+    assert!(
+        call[checked..].find("SimCalls.place(") < call[checked..].find("worker.execute"),
+        "the keypad's emergency call waits behind its worker"
+    );
+    assert!(checked < call.find("worker.execute").unwrap_or(usize::MAX));
+
+    // Android refusing an emergency call (no CALL_PHONE without the role): the phone's own emergency dialer, which needs
+    // no permission, opens with the number
+    let calls = lex(&read(&dir.join("SimCalls.kt")));
+    let place = body_of(&calls, "fun place(").unwrap();
+    assert!(
+        place.matches("toEmergencyDialer(").count() >= 3,
+        "each way place fails for an emergency number opens the emergency dialer"
+    );
+    let opens = body_of(&calls, "fun openEmergencyDialer(").expect("openEmergencyDialer");
+    assert!(opens.contains("createLaunchEmergencyDialerIntent(") && opens.contains("Intent.ACTION_DIAL"));
+
+    // the emergency centre's callback always rings: the screening's first statement lets it through
+    let screening = lex(&read(&dir.join("SimScreeningService.kt")));
+    let screen = body_of(&screening, "fun onScreenCall(").unwrap();
+    assert!(
+        screen.trim_start().starts_with("if (emergencyCallback(callDetails))"),
+        "the screening asks about an emergency callback first"
+    );
+    let callback = body_of(&screening, "fun emergencyCallback(").unwrap();
+    for wanted in [
+        "PROPERTY_EMERGENCY_CALLBACK_MODE",
+        "PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL",
+        "inEmergencyWindow(",
+    ] {
+        assert!(
+            callback.contains(wanted),
+            "the screening's emergency callback has no {wanted}"
+        );
+    }
+
+    // overlay taps are let through only on an emergency call's screen and the keypad of an emergency number
+    let touches = lex(&read(&dir.join("ObscuredTouches.kt")));
+    let for_call = body_of(&touches, "fun forCall(").expect("ObscuredTouches.forCall");
+    assert!(for_call.contains("VERSION_CODES.S") && for_call.contains("= !emergency"));
+    for path in &kotlin {
+        let name = path.file_name().unwrap().to_string_lossy();
+        if !["SimCallActivity.kt", "SimDialActivity.kt"].contains(&name.as_ref()) {
+            assert!(
+                !lex(&read(path)).code.contains("ObscuredTouches.forCall("),
+                "{} lets overlay taps through",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The phone APK's default phone app components (plans/Comms-Messaging2.md §3): Telecom alone binds them, each with its
+/// system permission and exported as Android's reference wants (`SimInCallService` with `BIND_INCALL_SERVICE`, its UI
+/// and not its ringing, and no `INCLUDE_SELF_MANAGED_CALLS`, so the app's own calls never show twice;
+/// `SimScreeningService` with `BIND_SCREENING_SERVICE`); the role's `DIAL` filters with and without `tel:`; the call
+/// screen over the lock screen and not exported, as are the role's activity, the notification's receiver and the start
+/// provider; the call and phone permissions are this library's (the default APK has none); and no Kotlin of the library
+/// turns a component off at run time (Android takes the role from an app that does).
+#[test]
+fn the_phone_apps_services_are_bound_by_telecom_alone_and_its_permissions_are_the_librarys() {
+    let manifest = without_xml_comments(&read(&dialer_main().join("AndroidManifest.xml")));
+    for permission in [
+        "android.permission.CALL_PHONE",
+        "android.permission.READ_CALL_LOG",
+        "android.permission.WRITE_CALL_LOG",
+        "android.permission.READ_PHONE_STATE",
+    ] {
+        assert!(
+            manifest.contains(&format!("<uses-permission android:name=\"{permission}\" />")),
+            "the library does not ask for {permission}"
+        );
+    }
+    assert!(
+        !manifest.contains("ANSWER_PHONE_CALLS"),
+        "Call.answer needs no ANSWER_PHONE_CALLS"
+    );
+    assert!(!manifest.contains("INCLUDE_SELF_MANAGED_CALLS"));
+
+    let in_call = service_element(&manifest, ".SimInCallService");
+    assert!(in_call.contains("android:exported=\"true\""));
+    assert!(in_call.contains("android:permission=\"android.permission.BIND_INCALL_SERVICE\""));
+    assert!(in_call.contains("<action android:name=\"android.telecom.InCallService\" />"));
+    let meta = meta_data(in_call);
+    assert!(meta.contains(&("android.telecom.IN_CALL_SERVICE_UI".to_string(), "true".to_string())));
+    assert!(meta.contains(&(
+        "android.telecom.IN_CALL_SERVICE_RINGING".to_string(),
+        "false".to_string()
+    )));
+
+    let screening = service_element(&manifest, ".SimScreeningService");
+    assert!(screening.contains("android:exported=\"true\""));
+    assert!(screening.contains("android:permission=\"android.permission.BIND_SCREENING_SERVICE\""));
+    assert!(screening.contains("<action android:name=\"android.telecom.CallScreeningService\" />"));
+
+    let dial = element_named(&manifest, "activity", ".SimDialActivity");
+    assert_eq!(
+        dial.matches("<action android:name=\"android.intent.action.DIAL\" />")
+            .count(),
+        2
+    );
+    assert!(dial.contains("<data android:scheme=\"tel\" />"));
+    let screen = element_named(&manifest, "activity", ".SimCallActivity");
+    for wanted in [
+        "android:exported=\"false\"",
+        "android:showWhenLocked=\"true\"",
+        "android:turnScreenOn=\"true\"",
+    ] {
+        assert!(screen.contains(wanted), "SimCallActivity has no {wanted}");
+    }
+    for (tag, name) in [
+        ("activity", ".SimRoleActivity"),
+        ("receiver", ".SimCallActionReceiver"),
+        ("provider", ".SimDialerStart"),
+    ] {
+        assert!(
+            element_named(&manifest, tag, name).contains("android:exported=\"false\""),
+            "{name} is exported"
+        );
+    }
+
+    let call_screen = lex(&read(
+        &dialer_main().join("java/org/moqui/simdialer/SimCallActivity.kt"),
+    ));
+    let created = body_of(&call_screen, "fun onCreate(").unwrap();
+    assert!(
+        created.contains("setShowWhenLocked(true)")
+            && created.contains("setTurnScreenOn(true)")
+            && created.contains("FLAG_SHOW_WHEN_LOCKED"),
+        "the call screen shows over the lock screen from Android 8.0"
+    );
+    for path in files_under(&dialer_main(), &|name| name.ends_with(".kt")) {
+        let code = lex(&read(&path)).code;
+        assert!(
+            !code.contains("setComponentEnabledSetting"),
+            "{} turns a component off",
+            path.display()
+        );
+    }
+}
+
+/// The default phone app's role is asked only after the app's dialog (plans/Comms-Messaging2.md §3, Taking the role):
+/// Android's question (`RoleManager.createRequestRoleIntent(ROLE_DIALER)`, `ACTION_CHANGE_DEFAULT_DIALER` below Android
+/// 10) is only in `SimRoleActivity.askRole`, which only the Continue of its one dialog calls; the dialog's reason says
+/// emergency calls stay with the carrier; no other Kotlin of the library asks for the role.
+#[test]
+fn the_phone_apps_role_is_asked_only_after_a_dialog_that_says_what_it_means() {
+    let dir = dialer_main().join("java/org/moqui/simdialer");
+    let path = dir.join("SimRoleActivity.kt");
+    let lexed = lex(&read(&path));
+    let ask = body_of(&lexed, "fun askRole(").expect("askRole");
+    assert!(
+        ask.contains("createRequestRoleIntent(RoleManager.ROLE_DIALER)")
+            && ask.contains("ACTION_CHANGE_DEFAULT_DIALER")
+    );
+    for asks in ["createRequestRoleIntent(", "ACTION_CHANGE_DEFAULT_DIALER"] {
+        assert_eq!(lexed.code.matches(asks).count(), 1, "{asks} outside askRole");
+    }
+    let explain = lexed.code.find("fun explain(").expect("explain");
+    let shows: Vec<usize> = lexed
+        .code
+        .match_indices("ObscuredTouches.show(")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(shows.len(), 1, "one dialog");
+    assert!(shows[0] > explain);
+    let dialog_open = shows[0] + "ObscuredTouches.show".len();
+    let dialog = dialog_open..closing(&lexed, dialog_open);
+    let calls: Vec<usize> = lexed
+        .code
+        .match_indices("askRole()")
+        .map(|(at, _)| at)
+        .filter(|at| !lexed.code[..*at].ends_with("fun "))
+        .collect();
+    assert!(!calls.is_empty(), "askRole is called");
+    for at in calls {
+        assert!(
+            dialog.contains(&at),
+            "askRole is called outside the dialog's buttons (byte {at})"
+        );
+    }
+    let buttons = &lexed.code[dialog];
+    assert!(buttons.contains(".setPositiveButton(R.string.simdialer_continue)") && buttons.contains("askRole()"));
+    assert!(buttons.contains(".setMessage(R.string.simdialer_role_reason)"));
+    let strings = read(&dialer_main().join("res/values/strings.xml"));
+    let reason = string_resource(&strings, "simdialer_role_reason").expect("the role's reason");
+    assert!(
+        reason.contains("Emergency calls") && reason.contains("carrier"),
+        "the role's reason does not say emergency calls stay with the carrier: {reason}"
+    );
+    for other in files_under(&dir, &|name| name.ends_with(".kt") && name != "SimRoleActivity.kt") {
+        let code = lex(&read(&other)).code;
+        assert!(
+            !code.contains("createRequestRoleIntent(") && !code.contains("ACTION_CHANGE_DEFAULT_DIALER"),
+            "{} asks for the role",
+            other.display()
+        );
     }
 }
 

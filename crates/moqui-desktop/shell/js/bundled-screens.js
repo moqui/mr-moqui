@@ -275,12 +275,15 @@ module.exports = {
             const room = this.rooms.find((item) => item.chatRoomId === payload.chatRoomId);
             if (!room) { this.scheduleRooms(); return; }
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            if (event.type === 'message' && event.threadRootEventSeq == null) {
+            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
+            // only up to itself, as the server does (append#Event)
+            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.sentDate;
+                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
             } else if (event.type === 'redaction' || event.type === 'membership' || event.type === 'system') this.scheduleRooms();
         },
         measure() {
@@ -1292,6 +1295,8 @@ module.exports = {
             recentScreens: readRecent(), recentReadAt: 0,
             // another person's request to verify, asked here (askVerify): the flow asked now and those answered
             verifyAsk: { flowId: null, answered: {} },
+            // the phone APK's carrier call, as the host tells it (simCall), and the clock of its call bar
+            simCall: null, simCallNow: Date.now(),
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
@@ -1301,6 +1306,19 @@ module.exports = {
         };
     },
     computed: {
+        // the carrier call's bar: "On a call · 2:31" and who
+        simCallText() {
+            const call = this.simCall;
+            if (!call) return '';
+            const words = { ringing: t('Incoming call'), dialing: t('Calling…'), holding: t('On hold') };
+            let text = words[call.state];
+            if (!text) {
+                const seconds = call.startedMs ? Math.max(0, Math.floor((this.simCallNow - call.startedMs) / 1000)) : 0;
+                text = t('On a call') + (call.startedMs ? ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : '');
+            }
+            const who = call.name || call.number;
+            return who ? text + ' · ' + who : text;
+        },
         accounts() { return (this.state && this.state.accounts) || []; },
         // the host has mesh radios (a build with them)
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
@@ -1656,6 +1674,20 @@ module.exports = {
         }
     },
     methods: {
+        // what the phone APK's host tells the page (moqui.sim.told, as a moqui-sim-told event): a carrier call's state
+        onSimTold(event) {
+            const told = event && event.detail;
+            if (!told || told.what !== 'simCall') return;
+            const call = told.json || {};
+            this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
+            if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
+            if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
+        },
+        // the call bar's tap: the call's own screen
+        openSimCall() {
+            const desktop = host();
+            if (desktop && desktop.sim) Promise.resolve(desktop.sim.dial({ open: 'callScreen' })).catch(() => null);
+        },
         t,
         // what a host command that failed says, in a toast
         failed(err) { this.$q.notify({ type: 'negative', message: String((err && err.message) || err) }); },
@@ -2198,6 +2230,12 @@ module.exports = {
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
         if (this.callsOn) moqui.call.start(this);
         this.tellDialAccount();
+        // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
+        // event); before that is there, this one dispatches it
+        if (!moqui.sim) moqui.sim = {};
+        if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
+        this.onSimToldEvent = (event) => this.onSimTold(event);
+        window.addEventListener('moqui-sim-told', this.onSimToldEvent);
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
         // my presence on the tray, as m-qapps-root hands it
@@ -2217,6 +2255,8 @@ module.exports = {
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
+        if (this.simCallTimer) clearInterval(this.simCallTimer);
         clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);
         clearInterval(this.meshTimer);
@@ -2231,7 +2271,7 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, withKeys: _withKeys, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
                 return function render(_ctx, _cache) {
                   const _component_q_btn = _resolveComponent("q-btn")
@@ -3757,6 +3797,23 @@ module.exports = {
                       _createVNode(_component_m_shell_palette),
                       (_ctx.callsOn)
                         ? (_openBlock(), _createBlock(_component_m_call_dock, { key: 0 }))
+                        : _createCommentVNode("", true),
+                      (_ctx.simCall)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
+                            class: "m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer",
+                            style: {"z-index":"3000"},
+                            role: "button",
+                            tabindex: "0",
+                            onClick: _ctx.openSimCall,
+                            onKeyup: _withKeys(_ctx.openSimCall, ["enter"])
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_call",
+                              class: "q-mr-xs"
+                            }),
+                            _createTextVNode(_toDisplayString(_ctx.simCallText), 1)
+                          ], 40, ["onClick", "onKeyup"]))
                         : _createCommentVNode("", true),
                       _createVNode(_component_q_page_container, null, {
                         default: _withCtx(() => [
@@ -11579,18 +11636,21 @@ module.exports = {
             if (!room) { this.scheduleRooms(); return; }
             const me = this.me.userId;
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            if (event.type === 'message' && event.threadRootEventSeq == null) {
+            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
+            // only up to itself, as the server does (append#Event)
+            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.sentDate;
+                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
             } else if (event.type === 'edit' && room.lastMessage && Number(event.editsEventSeq) === Number(room.lastMessage.eventSeq)) {
                 room.lastMessage.snippet = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
             } else if (event.type === 'redaction' && room.lastMessage && Number(event.relatesToEventSeq) === Number(room.lastMessage.eventSeq)) {
                 this.scheduleRooms();
             }
-            if (event.type === 'message' && event.senderUserId !== me && room.chatRoomId !== this.roomId) {
+            if (event.type === 'message' && !event.backfill && event.senderUserId !== me && room.chatRoomId !== this.roomId) {
                 const mentioned = (event.mentions || []).includes(me);
                 const wants = mentioned || ((room.notificationLevelEnumId || 'CnlAll') === 'CnlAll' && !room.isMuted);
                 if (wants && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet())) chime();
@@ -32478,6 +32538,8 @@ module.exports = {
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+// a line's key for the line select: sim:<subId>, number:<number>, moqui
+const lineKeyOf = (line) => (line.kind === 'sim' ? 'sim:' + line.subId : line.kind === 'number' ? 'number:' + (line.number || '') : 'moqui');
 const KEYS = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'],
     ['*', ''], ['0', '+'], ['#', '']].map(([key, letters]) => ({ key, letters }));
 module.exports = {
@@ -32485,7 +32547,10 @@ module.exports = {
     inject: { mScreen: { default: null } },
     data() {
         return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
-            fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0 };
+            fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
+            // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
+            phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
+            recents: [], recentsBefore: null, recentsBusy: false, recentsLoaded: false, serverFirst: [], contactNames: {} };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
@@ -32499,7 +32564,9 @@ module.exports = {
         params() { return (this.mScreen && this.mScreen.parameters) || this.$root.currentParameters || {}; },
         callerIdOptions() {
             return this.data.callerIdList.map((n) => ({ value: n.phoneNumber, label: n.phoneNumber + (n.description ? ' · ' + n.description : '') }));
-        }
+        },
+        lineOptions() { return this.lineList.map((line) => ({ value: lineKeyOf(line), label: this.lineLabel(line) })); },
+        selectedLine() { return this.lineList.find((line) => lineKeyOf(line) === this.lineKey) || null; }
     },
     watch: {
         // another tel: or sip: link while the Dialer is shown (the desktop client's shell keeps the screen): its number
@@ -32512,6 +32579,7 @@ module.exports = {
         this.load();
         this.fill(this.numberParam);
         if (this.chooseParam) this.askAccount();
+        this.detectPhone();
     },
     beforeUnmount() { if (this.timer) clearTimeout(this.timer); },
     methods: {
@@ -32549,15 +32617,18 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadLines();
             }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
         press(key) {
             // 00 at the start is read as + by the server's rules; a live call's keys are m-call's keypad
             this.text = (this.text || '') + key;
-            this.search();
+            this.typed();
         },
-        back() { this.text = (this.text || '').slice(0, -1); this.search(); },
-        pick(number) { this.text = number; this.results = []; this.search(); },
+        back() { this.text = (this.text || '').slice(0, -1); this.typed(); },
+        // typed: no person picked, so never a Moqui call (chat never links a number to a user)
+        typed() { this.pickedUserId = null; this.search(); },
+        pick(number, userId) { this.text = number; this.pickedUserId = userId || null; this.results = []; this.search(); },
         search() {
             if (this.timer) clearTimeout(this.timer);
             const text = (this.text || '').trim();
@@ -32569,10 +32640,145 @@ module.exports = {
                     const json = result.json || {};
                     this.number = json.number || null;
                     this.results = /^[+0-9*#()\-. ]+$/.test(text) && json.number ? [] : (json.resultList || []);
-                }, () => null);
+                    this.loadLines();
+                }, () => this.loadLines());
             }, 250);
         },
+        // ---- the phone APK (plans/Comms-Messaging2.md §3) ----
+        simHost() { const desktop = window.moquiDesktop; return desktop && desktop.sim ? desktop.sim : null; },
+        detectPhone() {
+            const sim = this.simHost();
+            if (!sim) return;
+            Promise.resolve(sim.state()).then((state) => {
+                if (!state || !state.dialer || state.dialer.built !== true) return;
+                this.phone = true;
+                this.loadRecents(true);
+            }, () => null);
+        },
+        // the lines for this call and the default among them, from the merged log (the host's line.rs)
+        loadLines() {
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim) return;
+            const seq = ++this.lineSeq;
+            Promise.resolve(sim.lines({ for: 'dial', numbers: this.data.callerIdList.map((n) => n.phoneNumber),
+                person: { number: this.number || this.text || '', userId: this.pickedUserId || '' }, serverCalls: this.serverFirst }))
+                .then((answer) => {
+                    if (seq !== this.lineSeq || !answer || Array.isArray(answer)) return;
+                    this.sims = answer.simList || [];
+                    this.lineList = answer.lineList || [];
+                    const chosen = answer.defaultLine || this.lineList[0] || null;
+                    this.lineKey = chosen ? lineKeyOf(chosen) : null;
+                }, () => null);
+        },
+        lineLabel(line) {
+            if (!line) return '';
+            if (line.kind === 'sim') {
+                const sim = this.sims.find((one) => one.subId === line.subId);
+                return t('SIM {slot}').replace('{slot}', sim ? sim.slot : '') + (sim && sim.carrier ? ' · ' + sim.carrier : '');
+            }
+            if (line.kind === 'number') return line.number || t('Your number');
+            return t('MR Moqui call');
+        },
+        // Recents: the server's calls before the page's time (dialRecents; none offline) merged by the host with the
+        // phone's call log; the first page marks missed calls seen on both
+        loadRecents(first) {
+            const sim = this.simHost();
+            if (!sim || this.recentsBusy) return;
+            this.recentsBusy = true;
+            const before = first ? null : this.recentsBefore;
+            moqui.request(this.url('dialRecents'), { params: { pageSize: 30, beforeDate: before || '' } })
+                .then((result) => (result.json && result.json.callList) || [], () => [])
+                .then((serverCalls) => Promise.resolve(sim.callLog({ serverCalls, before, limit: 30, markSeen: !!first })).then((answer) => {
+                    const calls = (answer && answer.calls) || [];
+                    this.recents = first ? calls : this.recents.concat(calls);
+                    this.recentsBefore = (answer && answer.before) || null;
+                    this.recentsLoaded = true;
+                    this.recentsBusy = false;
+                    this.nameRecents(calls);
+                    if (first) {
+                        this.serverFirst = serverCalls;
+                        this.loadLines();
+                        moqui.request(this.url('dialMissedSeen'), { method: 'POST', params: {} }).catch(() => null);
+                    }
+                }))
+                .catch(() => { this.recentsBusy = false; this.recentsLoaded = true; });
+        },
+        // names from the phone's contacts (the shell's contactNames), else the server's
+        nameRecents(calls) {
+            const desktop = window.moquiDesktop;
+            const numbers = calls.filter((r) => r.number && /^tel:/.test(r.key)).map((r) => r.number).slice(0, 50);
+            if (!desktop || typeof desktop.contactNames !== 'function' || !numbers.length) return;
+            Promise.resolve(desktop.contactNames(numbers)).then((names) => {
+                if (names && typeof names === 'object') this.contactNames = Object.assign({}, this.contactNames, names);
+            }, () => null);
+        },
+        recentName(r) { return this.contactNames[r.number] || r.name || r.number || t('Unknown number'); },
+        recentIcon(r) {
+            if (r.outcome === 'missed') return 'sym_o_call_missed';
+            if (r.outcome === 'blocked') return 'sym_o_block';
+            if (r.outcome === 'declined') return 'sym_o_call_end';
+            return r.direction === 'out' ? 'sym_o_call_made' : 'sym_o_call_received';
+        },
+        when(time) {
+            const date = new Date(Number(time) || 0);
+            return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+        pickRecent(r) {
+            this.pickedUserId = r.userId || null;
+            this.text = r.number || this.recentName(r);
+            this.number = r.number || null;
+            this.results = [];
+            if (r.number) this.search(); else this.loadLines();
+        },
+        // Call: in the phone APK the host first (a SIM call, or an emergency number whatever the line); a Moqui call to the
+        // user picked; else the provider's number as before
         call() {
+            if (!this.text || this.busy) return;
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim) { this.callServer(); return; }
+            const line = this.selectedLine;
+            if (line && line.kind === 'moqui' && this.pickedUserId && !this.number) { this.callMoqui(); return; }
+            this.busy = true;
+            // as typed, so a SIM call keeps the carrier's own codes
+            Promise.resolve(sim.dial({ number: this.text, line })).then((answer) => {
+                this.busy = false;
+                const state = answer && answer.state;
+                if (state === 'dialer') {
+                    // an emergency number Android did not let the app place (it is not the phone app): the phone's own
+                    // emergency dialer opened with it
+                    this.$q.notify({ type: 'warning', timeout: 0, message: t("The phone's own emergency dialer opened with the number: press Call there."),
+                        actions: [{ label: t('OK'), color: 'white' }] });
+                    this.text = '';
+                    this.number = null;
+                    this.pickedUserId = null;
+                } else if (state === 'placed') {
+                    this.text = '';
+                    this.number = null;
+                    this.pickedUserId = null;
+                    setTimeout(() => this.loadRecents(true), 3000);
+                } else if (state === 'goOn') {
+                    if (line && line.kind === 'moqui' && this.pickedUserId) this.callMoqui();
+                    else {
+                        if (line && line.kind === 'number' && line.number) this.fromNumber = line.number;
+                        this.callServer();
+                    }
+                } else if (answer && answer.reason === 'noNumber' && !(line && line.kind === 'sim')) {
+                    // not a number the phone calls (a name): the server's search and call
+                    this.callServer();
+                } else {
+                    const reason = answer && answer.reason;
+                    moqui.notifyMessages([], reason === 'permission' ? t('Allow MR Moqui to make phone calls: the notification check has the fix.')
+                        : reason === 'noSim' ? t('No SIM can place this call.') : t('The call was not placed.'));
+                }
+            }, (err) => { this.busy = false; moqui.notifyMessages([], String((err && err.message) || err)); });
+        },
+        callMoqui() {
+            if (!moqui.call || !this.pickedUserId) return;
+            moqui.call.startCall({ calleeUserIdList: [this.pickedUserId], video: false });
+            this.text = '';
+            this.pickedUserId = null;
+        },
+        callServer() {
             if (!this.text || this.busy || this.noConnection) return;
             // a Hide my number code typed on the keypad
             const coded = this.hideCode(this.text);
@@ -32643,7 +32849,7 @@ module.exports = {
                           ]),
                           _: 1
                         }))
-                      : (_ctx.loaded && !_ctx.data.phoneActive)
+                      : (_ctx.loaded && !_ctx.phone && !_ctx.data.phoneActive)
                         ? (_openBlock(), _createBlock(_component_q_banner, {
                             key: 2,
                             dense: "",
@@ -32655,7 +32861,7 @@ module.exports = {
                             ]),
                             _: 1
                           }))
-                        : (_ctx.loaded && !_ctx.data.callerIdList.length)
+                        : (_ctx.loaded && !_ctx.phone && !_ctx.data.callerIdList.length)
                           ? (_openBlock(), _createBlock(_component_q_banner, {
                               key: 3,
                               dense: "",
@@ -32671,7 +32877,7 @@ module.exports = {
                     _createVNode(_component_q_input, {
                       outlined: "",
                       modelValue: _ctx.text,
-                      "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.search],
+                      "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.typed],
                       label: _ctx.t('Name or number'),
                       autofocus: "",
                       clearable: "",
@@ -32721,7 +32927,7 @@ module.exports = {
                                   return (_openBlock(), _createBlock(_component_q_item, {
                                     key: ph.number,
                                     clickable: "",
-                                    onClick: $event => (_ctx.pick(ph.number))
+                                    onClick: $event => (_ctx.pick(ph.number, r.userId))
                                   }, {
                                     default: _withCtx(() => [
                                       _createVNode(_component_q_item_section, { avatar: "" }, {
@@ -32790,24 +32996,37 @@ module.exports = {
                         }, 1032, ["onClick", "aria-label"]))
                       }), 128))
                     ], 8, ["aria-label"]),
-                    (_ctx.data.callerIdList.length > 1)
+                    (_ctx.phone && _ctx.lineOptions.length)
                       ? (_openBlock(), _createBlock(_component_q_select, {
                           key: 6,
                           dense: "",
                           outlined: "",
                           "emit-value": "",
                           "map-options": "",
-                          modelValue: _ctx.fromNumber,
-                          "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
-                          options: _ctx.callerIdOptions,
-                          label: _ctx.t('Call from')
+                          modelValue: _ctx.lineKey,
+                          "onUpdate:modelValue": $event => ((_ctx.lineKey) = $event),
+                          options: _ctx.lineOptions,
+                          label: _ctx.t('Call on'),
+                          class: "m-dialer-line"
                         }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                      : (_ctx.data.callerIdList.length === 1)
-                        ? (_openBlock(), _createElementBlock("div", {
+                      : (!_ctx.phone && _ctx.data.callerIdList.length > 1)
+                        ? (_openBlock(), _createBlock(_component_q_select, {
                             key: 7,
-                            class: "text-caption m-muted"
-                          }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
-                        : _createCommentVNode("", true),
+                            dense: "",
+                            outlined: "",
+                            "emit-value": "",
+                            "map-options": "",
+                            modelValue: _ctx.fromNumber,
+                            "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
+                            options: _ctx.callerIdOptions,
+                            label: _ctx.t('Call from')
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                        : (!_ctx.phone && _ctx.data.callerIdList.length === 1)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 8,
+                              class: "text-caption m-muted"
+                            }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
+                          : _createCommentVNode("", true),
                     _createVNode(_component_q_toggle, {
                       modelValue: _ctx.hideCallerId,
                       "onUpdate:modelValue": $event => ((_ctx.hideCallerId) = $event),
@@ -32821,11 +33040,86 @@ module.exports = {
                       icon: "sym_o_call",
                       label: _ctx.t('Call'),
                       loading: _ctx.busy,
-                      disable: !_ctx.text || !_ctx.data.phoneActive || _ctx.noConnection,
+                      disable: !_ctx.text || (!_ctx.phone && (!_ctx.data.phoneActive || _ctx.noConnection)),
                       onClick: _ctx.call
                     }, null, 8, ["label", "loading", "disable", "onClick"]),
-                    (_ctx.data.recentList.length)
-                      ? (_openBlock(), _createElementBlock("div", { key: 8 }, [
+                    (_ctx.phone)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 9,
+                          class: "m-dialer-recents"
+                        }, [
+                          _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recents')), 1),
+                          _createVNode(_component_q_list, {
+                            dense: "",
+                            separator: ""
+                          }, {
+                            default: _withCtx(() => [
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.recents, (r) => {
+                                return (_openBlock(), _createBlock(_component_q_item, {
+                                  key: r.key + ':' + r.time,
+                                  clickable: "",
+                                  onClick: $event => (_ctx.pickRecent(r))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_item_section, { avatar: "" }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_icon, {
+                                          name: _ctx.recentIcon(r),
+                                          color: r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null
+                                        }, null, 8, ["name", "color"])
+                                      ]),
+                                      _: 2
+                                    }, 1024),
+                                    _createVNode(_component_q_item_section, null, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_label, {
+                                          class: _normalizeClass(r.unseen ? 'text-weight-bold' : '')
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.recentName(r)), 1),
+                                            (r.count > 1)
+                                              ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (" + _toDisplayString(r.count) + ")", 1))
+                                              : _createCommentVNode("", true)
+                                          ]),
+                                          _: 2
+                                        }, 1032, ["class"]),
+                                        _createVNode(_component_q_item_label, { caption: "" }, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.lineLabel(r.line)) + " · " + _toDisplayString(_ctx.when(r.time)), 1)
+                                          ]),
+                                          _: 2
+                                        }, 1024)
+                                      ]),
+                                      _: 2
+                                    }, 1024)
+                                  ]),
+                                  _: 2
+                                }, 1032, ["onClick"]))
+                              }), 128))
+                            ]),
+                            _: 1
+                          }),
+                          (_ctx.recentsLoaded && !_ctx.recents.length)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 0,
+                                class: "text-caption m-muted"
+                              }, _toDisplayString(_ctx.t('No calls yet')), 1))
+                            : _createCommentVNode("", true),
+                          (_ctx.recentsBefore)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 1,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                label: _ctx.t('More'),
+                                loading: _ctx.recentsBusy,
+                                onClick: $event => (_ctx.loadRecents(false))
+                              }, null, 8, ["label", "loading", "onClick"]))
+                            : _createCommentVNode("", true)
+                        ]))
+                      : _createCommentVNode("", true),
+                    (!_ctx.phone && _ctx.data.recentList.length)
+                      ? (_openBlock(), _createElementBlock("div", { key: 10 }, [
                           _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recent')), 1),
                           _createElementVNode("div", { class: "row q-gutter-xs" }, [
                             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.data.recentList, (r) => {

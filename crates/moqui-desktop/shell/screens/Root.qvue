@@ -305,6 +305,10 @@ along with this software (see the LICENSE.md file). If not, see
     <m-shell-palette></m-shell-palette>
     <!-- calls: the ring bar, the LiveCall window off the call's screen and the call's audio (WebrootCall.js) -->
     <m-call-dock v-if="callsOn"></m-call-dock>
+    <!-- a carrier call on the phone APK's own call screen (plans/Comms-Messaging2.md §3, the host's simCall): a tap opens it -->
+    <div v-if="simCall" class="m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer"
+            style="z-index: 3000" role="button" tabindex="0" @click="openSimCall" @keyup.enter="openSimCall">
+        <q-icon name="sym_o_call" class="q-mr-xs"></q-icon>{{simCallText}}</div>
     <q-page-container>
         <q-page v-if="view" class="m-shell-view">
             <component v-if="viewComponent" ref="view" :is="viewComponent" :key="view"></component>
@@ -426,6 +430,8 @@ module.exports = {
             recentScreens: readRecent(), recentReadAt: 0,
             // another person's request to verify, asked here (askVerify): the flow asked now and those answered
             verifyAsk: { flowId: null, answered: {} },
+            // the phone APK's carrier call, as the host tells it (simCall), and the clock of its call bar
+            simCall: null, simCallNow: Date.now(),
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
@@ -435,6 +441,19 @@ module.exports = {
         };
     },
     computed: {
+        // the carrier call's bar: "On a call · 2:31" and who
+        simCallText() {
+            const call = this.simCall;
+            if (!call) return '';
+            const words = { ringing: t('Incoming call'), dialing: t('Calling…'), holding: t('On hold') };
+            let text = words[call.state];
+            if (!text) {
+                const seconds = call.startedMs ? Math.max(0, Math.floor((this.simCallNow - call.startedMs) / 1000)) : 0;
+                text = t('On a call') + (call.startedMs ? ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : '');
+            }
+            const who = call.name || call.number;
+            return who ? text + ' · ' + who : text;
+        },
         accounts() { return (this.state && this.state.accounts) || []; },
         // the host has mesh radios (a build with them)
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
@@ -790,6 +809,20 @@ module.exports = {
         }
     },
     methods: {
+        // what the phone APK's host tells the page (moqui.sim.told, as a moqui-sim-told event): a carrier call's state
+        onSimTold(event) {
+            const told = event && event.detail;
+            if (!told || told.what !== 'simCall') return;
+            const call = told.json || {};
+            this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
+            if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
+            if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
+        },
+        // the call bar's tap: the call's own screen
+        openSimCall() {
+            const desktop = host();
+            if (desktop && desktop.sim) Promise.resolve(desktop.sim.dial({ open: 'callScreen' })).catch(() => null);
+        },
         t,
         // what a host command that failed says, in a toast
         failed(err) { this.$q.notify({ type: 'negative', message: String((err && err.message) || err) }); },
@@ -1332,6 +1365,12 @@ module.exports = {
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
         if (this.callsOn) moqui.call.start(this);
         this.tellDialAccount();
+        // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
+        // event); before that is there, this one dispatches it
+        if (!moqui.sim) moqui.sim = {};
+        if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
+        this.onSimToldEvent = (event) => this.onSimTold(event);
+        window.addEventListener('moqui-sim-told', this.onSimToldEvent);
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
         // my presence on the tray, as m-qapps-root hands it
@@ -1351,6 +1390,8 @@ module.exports = {
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
+        if (this.simCallTimer) clearInterval(this.simCallTimer);
         clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);
         clearInterval(this.meshTimer);

@@ -777,8 +777,9 @@ fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
 
 /// The phone's texts of one SIM thread (plans/Comms-Messaging2.md §2): `installId`, `items` (their JSON), `importDone`
 /// when the import ends with them, and each of the operation's files as `file0` on, in their order (an item names its
-/// files by those indexes). Done when the server answered: it keeps each message once by its ids (an item it does not
-/// take is in its `outcomeList`, and the sync turned off there answers `syncOff`), so a repeat adds nothing.
+/// files by those indexes). Done when the server answered: it keeps each message once by its ids, and answers each item
+/// (one it does not take is `rejected` in its `outcomeList`, logged here; the rest are taken), so a repeat adds nothing.
+/// The sync turned off there answers `syncOff`. Only a post malformed as a whole is a 400, which fails it.
 fn send_sim_in(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
     if !job.server.sim_queue() {
         return Outcome::NotSent(400, Some("This server does not keep the phone's texts".to_string()));
@@ -834,7 +835,20 @@ fn send_sim_in(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
         job.transport.post(SIM_IN_PATH, &form_type, body)
     };
     if is_ok(&sent) {
-        Outcome::Done(Some(sent.json()))
+        // done, whatever it took: an item the server rejected (by a rule the host's check missed) is logged, and sending
+        // it again would change nothing
+        let answer = sent.json();
+        for outcome in answer["outcomeList"].as_array().into_iter().flatten() {
+            if outcome["outcome"] == "rejected" {
+                tracing::warn!(
+                    "Outbox {}: the server rejected SIM text {} ({})",
+                    op.id,
+                    outcome["externalEventId"],
+                    outcome["reasonCode"]
+                );
+            }
+        }
+        Outcome::Done(Some(answer))
     } else {
         not_sent(&sent)
     }

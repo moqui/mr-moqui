@@ -86,6 +86,13 @@ object ContactsRules {
         return out.toByteArray()
     }
 
+    /**
+     * Whether `DIRTY` is cleared after a photo was written as the server's (ContactsSync's writePhoto): the provider's
+     * write may mark the raw contact dirty, so it is cleared when the raw contact was clean before and the photo landed;
+     * one dirty before (an edit to send) stays dirty, and one whose photo did not land in time is left as it is.
+     */
+    fun clearDirtyAfterPhoto(wasDirty: Boolean, landed: Boolean, dirtyNow: Boolean): Boolean = !wasDirty && landed && dirtyNow
+
     /** What the phone check says of a sync that failed, by the error of Rust's answer (`unauthorized`, `off`, other). */
     fun errorOf(error: String): String = when (error) {
         "unauthorized" -> "unauthorized"

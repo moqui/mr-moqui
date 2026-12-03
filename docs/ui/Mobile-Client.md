@@ -883,6 +883,23 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - `openExternal` opens any app's own scheme a server page names, with no gesture or confirmation, as a link to that
   scheme would in a browser that asks no question.
 
+## The default phone app (phone APK)
+
+`crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/Comms-Messaging2.md)): `SimInCallService` (managed
+calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
+ask every time offers the SIMs, `phoneAccountSelected`); `SimCalls.place` checks `isEmergencyNumber` first and places an
+emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
+that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
+the emergency call (the role not held, so no `CALL_PHONE`), the phone's own emergency dialer opens with the number
+(`createLaunchEmergencyDialerIntent` from Android 10, else `ACTION_DIAL` to a dialer that is not the app) and the page
+says so (`sim_dial` answers `dialer`). For 30 minutes after an emergency call every incoming call rings (no Blocked prefix
+or Silence unknown callers holds it) and a ring is answer-only, as in emergency callback mode; overlay taps are not
+dropped on an emergency call's screen (the overlay defence is below Android 12 only). `SimScreeningService` reads the
+Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
+`moqui-screening`); `SimDialActivity` hands DIAL to the shell's Dialer through `/dial?nonce=` with an account, else
+shows its own keypad; the role after the app's dialog. The Dialer's lines and Recents are `sim_lines` and
+`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`).
+
 ## The phone APK
 
 A second build, a direct download: `./moq android build --phone` (cargo feature `phone` = `sim-sms` + `sim-dialer`,
@@ -893,7 +910,12 @@ build merges the plugins' Android libraries, so the default APK has no SMS, call
 part; the plugins reach the app through `SimHost` (`src/sim.rs`, installed by `Native.init(context, dataDir)`), their
 pushes (`sim*` kinds, `simSend`) through `Native.pluginPush`, and a compose from Android through
 `org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`). The phone check shows "Default texting app", "Texts on the
-server" and "Default phone app". Chat reads the SIM threads through `moquiDesktop.sim` (threads, thread, send,
+server" and "Default phone app". As the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
+arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen), and a text from a number on
+a Blocked list is kept but not notified. Taking the role first warns that RCS chats on this SIM fall back to SMS and
+MMS. With Texts on the server on, each thread syncs as a room, and a text written on the desktop goes out through the
+phone (a `simSend` push, or the 15-minute job). A read on the desktop does not yet clear the SIM thread's notification
+on the phone. Chat reads the SIM threads through `moquiDesktop.sim` (threads, thread, send,
 read, remove) and hears `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`.
 Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 

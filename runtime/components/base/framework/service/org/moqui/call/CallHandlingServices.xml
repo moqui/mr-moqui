@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The signed-in user's call handling: their rules in order (ruleList: kind, target and its
             name, caller list, schedule and whether it applies while open or closed), their caller lists with their entries,
             the schedules they may use (their own and the deployment's), the ring groups they may forward to, settings
-            (callWaiting, mobileNumber, ringMobile, mobileScheduleId, hideCallerId, dnd, spamFilter, and forwardEnabled: whether an
+            (callWaiting, mobileNumber, ringMobile, mobileScheduleId, hideCallerId, dnd, spamFilter, silenceUnknown, and forwardEnabled: whether an
             administrator lets their calls go to outside numbers), and the kinds and targets with their labels. The Blocked
             list is not one of callerListList: blockedList has its entries [{phoneNumber, name}].</description>
         <out-parameters>
@@ -118,14 +118,29 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallHandling.js').execute('getSettings', context))</script></actions>
     </service>
 
+    <service verb="get" noun="PhoneScreening">
+        <description>The phone APK's copy for its call screening and its texts (plans/Comms-Messaging2.md §3; qapps.xml
+            phoneScreening, a device key's request only): the signed-in user's Blocked list entries, blockedList
+            [{phoneNumber}] (E.164 numbers, and prefixes ending in *), and silenceUnknown (unknown callers ring silently on the
+            phone). The phone keeps it per account and reads it within the screening's five seconds.</description>
+        <out-parameters>
+            <parameter name="blockedList" type="List"/>
+            <parameter name="silenceUnknown" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallHandling.js').execute('phoneScreening', context))</script></actions>
+    </service>
+
     <service verb="update" noun="CallHandlingSetting">
         <description>The signed-in user's phone settings: callWaiting (a call while they are in one rings
             them too), mobileNumber and ringMobile (rung with them, under mobileScheduleId when set), hideCallerId (their
             outbound calls withhold their number), dnd (do not disturb, their UserStatus: calls go to voicemail), spamFilter
-            (false: the spam filter never puts their phone rooms in Spam, and those in it come back). A parameter not given
-            stays. warning when the mobile cannot ring for want of the forward permission.</description>
+            (false: the spam filter never puts their phone rooms in Spam, and those in it come back), silenceUnknown (true: on
+            the phone app, calls from numbers in no contact ring silently). A parameter not given stays. warning when the
+            mobile cannot ring for want of the forward permission.</description>
         <in-parameters>
             <parameter name="spamFilter"/>
+            <parameter name="silenceUnknown"/>
             <parameter name="callWaiting"/>
             <parameter name="mobileNumber"/>
             <parameter name="ringMobile"/>

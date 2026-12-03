@@ -37,7 +37,6 @@ const MAX_FILES = 20
 const MAX_ITEM_FILES = 10
 const MAX_LINES = 4
 const MAX_TEXT = 65536
-const MAX_FILE_BYTES = 26214400
 // a text older than this when it comes is backfill: kept at its own time, notifying nobody (the phone notified of it)
 const BACKFILL_MILLIS = 10 * 60000
 const ITEM_FIELDS = [
@@ -119,6 +118,12 @@ function syncAllowed() {
 /** A room's key: E.164, x:<sender>, or g:<32 hex>. */
 function roomKeyOk(key) {
     return E164.test(key) || NAMED.test(key) || GROUP.test(key)
+}
+
+/** The largest file the phone posts: chat@attachment-max-bytes (25 MB by default), as a chat file. */
+function maxFileBytes() {
+    const max = Number(ec.factory.getConfValue("chat@attachment-max-bytes"))
+    return max > 0 ? max : 26214400
 }
 
 /** A person's key: E.164 or x:<sender>. */
@@ -333,6 +338,7 @@ function ensureRoom(p) {
     const owner = bridge.ownerUserId
     const subId = p.subId != null && Number.isInteger(Number(p.subId)) ? Number(p.subId) : null
     const now = ec.user.nowTimestamp
+    const originAt = Number(p.originDate) > 0 && Number(p.originDate) < Number(now) ? new Date(Number(p.originDate)) : now
     let mapping = Array.from(
         find(MAPPING)
             .condition("chatBridgeId", chatBridgeId)
@@ -377,7 +383,8 @@ function ensureRoom(p) {
             createdByUserId: owner,
             createdDate: now,
             lastEventSeq: 0,
-            lastEventDate: now
+            // dated by the text that makes it: an import's rooms stay in their own order, below newer rooms
+            lastEventDate: originAt
         },
         true,
         null,
@@ -468,8 +475,11 @@ function checkPhone(p) {
     return {chatBridgeId: found.bridge.chatBridgeId}
 }
 
-/** An item of the phone checked: null when it is good, else why not (its reasonCode). */
-function itemRefusal(item, fileCount) {
+/**
+ * An item of the phone checked: null when it is good, else why not (its reasonCode), the item alone refused. files are
+ * the post's files; used holds the indexes earlier items took (a file is one item's: its stored copy is read once).
+ */
+function itemRefusal(item, files, used) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return "malformed"
     if (Object.keys(item).some(key => !ITEM_FIELDS.includes(key))) return "unknownField"
     if (item.type !== "message") return "malformed"
@@ -485,22 +495,36 @@ function itemRefusal(item, fileCount) {
     if (!echo && !GROUP.test(room) && sender !== room) return "badSender"
     if (item.text != null && (typeof item.text !== "string" || item.text.length > MAX_TEXT)) return "malformed"
     const origin = Number(item.originDate)
-    if (!Number.isFinite(origin) || origin <= 0 || origin > nowMs() + 86400000) return "badDate"
+    if (!Number.isFinite(origin) || origin <= 0) return "badDate"
     if (item.subId != null && !Number.isInteger(Number(item.subId))) return "malformed"
-    const files = item.files == null ? [] : listOf(item.files)
-    if (files === null || files.length > MAX_ITEM_FILES || files.some(at => !Number.isInteger(at) || at < 0 || at >= fileCount))
+    if (item.members != null) {
+        const members = listOf(item.members)
+        if (!GROUP.test(room) || members === null || members.length < 2 || members.length > 20 || !members.every(personKeyOk))
+            return "badMembers"
+    }
+    const indexes = item.files == null ? [] : listOf(item.files)
+    if (
+        indexes === null ||
+        indexes.length > MAX_ITEM_FILES ||
+        indexes.some(at => !Number.isInteger(at) || at < 0 || at >= files.length)
+    )
         return "badFiles"
-    if (blank(item.text) && !files.length) return "empty"
-    if (item.members != null && (!GROUP.test(room) || listOf(item.members) === null)) return "malformed"
+    if (new Set(indexes).size !== indexes.length || indexes.some(at => used.has(at))) return "fileReused"
+    if (indexes.some(at => !files[at] || typeof files[at] !== "object")) return "badFiles"
+    if (indexes.some(at => Number(files[at].size) > maxFileBytes())) return "fileTooLarge"
+    if (blank(item.text) && !indexes.length) return "empty"
     return null
 }
 
 /**
- * simIn: texts from the phone, live or the import's: itemList (at most 50, each only ITEM_FIELDS; any other field, an
- * address or a bad key refuses the whole post) and fileList (at most 20, an item's files their indexes). Each file is
- * kept by the server and the item's media set to its sim:upload/<id>; an item seen before (ChatEventExternal) is a
- * duplicate; the rooms are ensured; then one ingest#Event under the bridge's mark (transportVerified), a text older than
- * 10 minutes as backfill. Out: outcomeList [{externalEventId, outcome, reasonCode}], reasonCode, httpStatus.
+ * simIn: texts from the phone, live or the import's: itemList (at most 50) and fileList (at most 20, an item's files their
+ * indexes, each file one item's). Only a post that is not a list or is over those limits is refused whole (400); an item
+ * that breaks a rule (another field than ITEM_FIELDS, a bad key, id or sender, a file over chat@attachment-max-bytes or
+ * taken by an earlier item) is rejected alone, with its reasonCode, and the others are taken. A date ahead of the
+ * server's clock is taken as now. Each file is kept by the server and the item's media set to its sim:upload/<id>; an
+ * item seen before (ChatEventExternal) is a duplicate; the rooms are ensured; then one ingest#Event under the bridge's
+ * mark (transportVerified), a text older than 10 minutes as backfill. A stored file no message took is removed, however
+ * the post ends. Out: outcomeList [{externalEventId, outcome, reasonCode}], reasonCode, httpStatus.
  */
 function receiveItems(p) {
     const items = listOf(p.itemList)
@@ -508,13 +532,6 @@ function receiveItems(p) {
     if (items === null) return Object.assign(deny("malformed", "The items are a list"), {httpStatus: 400})
     if (items.length > MAX_ITEMS || files.length > MAX_FILES)
         return Object.assign(deny("tooMany", "A post has at most 50 items and 20 files"), {httpStatus: 400})
-    for (const item of items) {
-        const reasonCode = itemRefusal(item, files.length)
-        if (reasonCode) return Object.assign(deny(reasonCode, "An item from the phone is not a SIM text"), {httpStatus: 400})
-    }
-    if (files.some(file => !file || typeof file !== "object" || Number(file.size) > MAX_FILE_BYTES)) {
-        return Object.assign(deny("badFiles", "A file from the phone is at most 25 MB"), {httpStatus: 400})
-    }
     const checked =
         ec.service
             .sync()
@@ -530,7 +547,18 @@ function receiveItems(p) {
     const chatBridgeId = checked.chatBridgeId
     const outcomeList = []
     const work = []
+    // each item on its own: one that breaks a rule is rejected, and the rest go on
+    const used = new Set()
     for (const item of items) {
+        const reasonCode = itemRefusal(item, files, used)
+        const id =
+            item && typeof item === "object" && !blank(item.externalEventId) ? String(item.externalEventId).slice(0, 64) : null
+        if (reasonCode) {
+            ec.logger.warn(`SIM bridge ${chatBridgeId}: item ${id} from the phone rejected: ${reasonCode}`)
+            outcomeList.push({externalEventId: id, outcome: "rejected", reasonCode})
+            continue
+        }
+        for (const at of Array.from(item.files || [])) used.add(at)
         const known = one(EXTERNAL, {chatBridgeId, externalRoomId: item.externalRoomId, externalEventId: item.externalEventId})
         if (known)
             outcomeList.push({
@@ -549,7 +577,14 @@ function receiveItems(p) {
             ec.service
                 .sync()
                 .name("org.moqui.chat.SimServices.ensure#Room")
-                .parameters({chatBridgeId, externalRoomId: key, members: item.members || null, subId: item.subId ?? null})
+                .parameters({
+                    chatBridgeId,
+                    externalRoomId: key,
+                    // a group's members from any item of the room, so a first item refused leaves the rest a room
+                    members: item.members || (work.find((other) => other.externalRoomId === key && other.members) || {}).members || null,
+                    subId: item.subId ?? null,
+                    originDate: Math.min(Number(item.originDate), nowMs())
+                })
                 .requireNewTransaction(true)
                 .disableAuthz()
                 .call() || {}
@@ -559,7 +594,23 @@ function receiveItems(p) {
     }
     const now = nowMs()
     const stored = {}
-    const ingestItems = []
+    const taken = new Set()
+    try {
+        return ingestItems(p, {chatBridgeId, work, roomOf, files, stored, taken, outcomeList, now})
+    } finally {
+        // a file no message took (its text refused, the ingest refused) is not kept
+        for (const item of work) {
+            if (taken.has(item.externalEventId)) continue
+            for (const at of Array.from(item.files || [])) {
+                if (stored[at]) ec.resource.getLocationReference(`dbresource://chat-sim/${chatBridgeId}/${stored[at]}`).delete()
+            }
+        }
+    }
+}
+
+/** receiveItems' ingest of the items it took: their files stored, then ingest#Event under the bridge's mark. */
+function ingestItems(p, {chatBridgeId, work, roomOf, files, stored, taken, outcomeList, now}) {
+    const ingestList = []
     for (const item of work) {
         const room = roomOf[item.externalRoomId]
         if (room.reasonCode) {
@@ -584,7 +635,8 @@ function receiveItems(p) {
                 size: Number(file.size) || null
             })
         }
-        const origin = Number(item.originDate)
+        // a phone clock ahead of the server's: taken as now
+        const origin = Math.min(Number(item.originDate), now)
         const entry = {
             itemId: item.externalEventId,
             type: "message",
@@ -602,10 +654,10 @@ function receiveItems(p) {
         }
         if (item.ownerEcho === true) entry.ownerEcho = true
         if (now - origin > BACKFILL_MILLIS) entry.backfill = true
-        ingestItems.push(entry)
+        ingestList.push(entry)
     }
-    if (ingestItems.length) {
-        const ids = ingestItems
+    if (ingestList.length) {
+        const ids = ingestList
             .map(item => item.externalEventId)
             .sort()
             .join(",")
@@ -619,7 +671,7 @@ function receiveItems(p) {
                 ec.service
                     .sync()
                     .name("org.moqui.chat.ChatBridgeServices.ingest#Event")
-                    .parameters({chatBridgeId, transactionId, transportVerified: true, itemList: ingestItems})
+                    .parameters({chatBridgeId, transactionId, transportVerified: true, itemList: ingestList})
                     .disableAuthz()
                     .call() || {}
         } finally {
@@ -634,14 +686,7 @@ function receiveItems(p) {
             outcomeList.push({externalEventId: outcome.itemId, outcome: outcome.outcome, reasonCode: outcome.reasonCode || null})
         }
     }
-    // a file no message took (its text refused) is not kept
-    const taken = new Set(outcomeList.filter(outcome => outcome.outcome === "accepted").map(outcome => outcome.externalEventId))
-    for (const item of work) {
-        if (taken.has(item.externalEventId)) continue
-        for (const at of Array.from(item.files || [])) {
-            if (stored[at]) ec.resource.getLocationReference(`dbresource://chat-sim/${chatBridgeId}/${stored[at]}`).delete()
-        }
-    }
+    for (const outcome of outcomeList) if (outcome.outcome === "accepted") taken.add(outcome.externalEventId)
     return {chatBridgeId, outcomeList}
 }
 
@@ -661,7 +706,15 @@ function pendingOf(chatBridgeId, chatBridgeDeliveryId) {
     for (const row of Array.from(rows.orderBy("createdDate").limit(50).list())) {
         const event = one(EVENT, {chatRoomId: row.chatRoomId, eventSeq: row.eventSeq})
         const mapping = one(MAPPING, {chatRoomBridgeId: row.chatRoomBridgeId})
-        if (!event || !mapping || event.eventTypeEnumId !== "CetMessage" || event.redactedDate) continue
+        // a key that is not the SIM's (a mapping not made by ensure#Room) is never handed to the phone to text
+        if (
+            !event ||
+            !mapping ||
+            !roomKeyOk(String(mapping.externalRoomId || "")) ||
+            event.eventTypeEnumId !== "CetMessage" ||
+            event.redactedDate
+        )
+            continue
         out.push({row, event, mapping, content: parseJson(event.contentJson, {}) || {}})
     }
     return out

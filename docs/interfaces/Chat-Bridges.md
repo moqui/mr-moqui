@@ -312,7 +312,8 @@ adapters that declare marks.
 The `ChatBridgeAdmin` permission (the `ADMIN` group has it, `ChatBridgeSetupData.xml`): `find#Bridges` (status, last
 error, mapped rooms, the deliveries waiting, failed and uncertain, the latest ones that did not go), `store#Bridge` (the
 configuration is encrypted and never returned; the inbound token is kept only as its hash), `store#RoomBridge` (one active
-mapping of an external room per bridge; no direct conversation) and `end#RoomBridge`. System, Chat Bridges lists the
+mapping of an external room per bridge; no direct conversation; none to one person's own bridge, one with an
+`ownerUserId`, whose rooms its adapter's services make: `personalBridge`) and `end#RoomBridge`. System, Chat Bridges lists the
 bridges and the failed deliveries with Send again, and disables or enables a bridge. A room's mappings are in Chat, Room
 settings, Bridges: each with its network, its name there, which way it carries, its policy where it is not the
 default, and for a mesh whether its airtime is short and how many of the room's messages wait; and for a bridge administrator

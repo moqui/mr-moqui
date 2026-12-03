@@ -1,8 +1,9 @@
 // The phone's SIM texts on the server (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's /qapps
 // calls, a device key's alone with its install id. simBridge makes the user's bridge of the install (the same after a
-// new key; refused with chat@sim-sync false, and turned off); simIn takes only the item fields of the design (an unknown
-// one, or a file address from the phone, refused), makes a pair, a sender and a group room, keeps an old text at its
-// own time, stores the owner's echo as the owner's and drops a repeat, and keeps the phone's files itself; a text from
+// new key; refused with chat@sim-sync false, and turned off); simIn takes only the item fields of the design (an item
+// with another field, a file address, a file over the limit or another item's refused alone, the rest taken; a post over
+// its limits refused whole), makes a pair, a sender and a group room, keeps an old text at its own time (the room dated
+// by it and read), stores the owner's echo as the owner's and drops a repeat, and keeps the phone's files itself; a text from
 // the desktop waits for the phone (Waiting for your phone), is listed by simOutbox with its file (simFile), and ends by
 // simSent as accepted, failed, uncertain or delivered; past chat@sim-send-wait-hours it fails phoneUnreachable, which a
 // late send corrects. A SIM room's bridge (get#RoomBridges) says when its phone was last seen and whether it is signed
@@ -27,21 +28,23 @@ function sys(run) {
         if (!wasDisabled) ec.artifactExecution.enableAuthz()
     }
 }
-const keyHashes = () =>
+const OTHER = "BASIC_COMMS_SIM_OTHER"
+const keyHashes = userId =>
     sys(() =>
         ec.entity
             .find(LOGIN_KEY)
-            .condition("userId", JOHN)
+            .condition("userId", userId)
             .list()
             .map(row => row.loginKey)
     )
-// a key of john's as the REST login's createLoginKey with deviceName makes it: the key, and the hash that is stored
-function deviceKey(deviceName) {
+// a key of john's (or another user's) as the REST login's createLoginKey with deviceName makes it: the key, and the hash
+// that is stored
+function deviceKey(deviceName, username, userId) {
     ec.user.logoutLocal()
-    ec.user.internalLoginUser("john.doe")
-    const before = keyHashes()
+    ec.user.internalLoginUser(username || "john.doe")
+    const before = keyHashes(userId || JOHN)
     const key = ec.user.getLoginKey()
-    const hash = keyHashes().find(found => !before.includes(found))
+    const hash = keyHashes(userId || JOHN).find(found => !before.includes(found))
     sys(() => {
         const row = ec.entity.find(LOGIN_KEY).condition("loginKey", hash).one()
         row.deviceName = deviceName
@@ -123,6 +126,7 @@ let phone = null
 let install = null
 let bridgeId = null
 let anaRoom = null
+let secondInstall = null
 
 feature(
     "simBridge: a device key's alone; the same install after a new key is the same bridge; chat@sim-sync false and sync off",
@@ -137,7 +141,8 @@ feature(
             const renewed = deviceKey("Sim spec phone renewed")
             const again = post("simBridge", {installId: install, phoneName: "Pixel 9", lines}, renewed.key)
             const row = one(BRIDGE, {chatBridgeId: first.json.chatBridgeId})
-            const other = post("simBridge", {installId: installId(), phoneName: "Tablet", lines: "[]"}, renewed.key)
+            secondInstall = installId()
+            const other = post("simBridge", {installId: secondInstall, phoneName: "Tablet", lines: "[]"}, renewed.key)
             const turnedOff = post("simBridge", {installId: install, sync: "false"}, renewed.key)
             const offRow = one(BRIDGE, {chatBridgeId: first.json.chatBridgeId})
             const refusedOff = post("simIn", {installId: install, items: items([text(ANA, "s:1:1", "Hi")])}, renewed.key)
@@ -183,14 +188,37 @@ feature(
             ]
             const browser = post("simIn", {installId: install, items: items(posted)})
             const otherInstall = post("simIn", {installId: installId(), items: items(posted)}, phone.key)
-            const unknown = post(
+            // another user's device key with the owner's install
+            sys(() => {
+                if (!ec.entity.find("moqui.security.UserAccount").condition("userId", OTHER).count())
+                    ec.entity
+                        .makeValue("moqui.security.UserAccount")
+                        .setAll({userId: OTHER, username: "basic.comms.sim.other", userFullName: "Sim Other"})
+                        .create()
+            })
+            const stranger = deviceKey("Sim spec stranger", "basic.comms.sim.other", OTHER)
+            const strangerPost = post("simIn", {installId: install, items: items(posted)}, stranger.key)
+            const tooMany = post(
                 "simIn",
-                {installId: install, items: items([text(ANA, "s:15:1", "x", {color: "red"})])},
+                {installId: install, items: items(Array.from({length: 51}, (_, at) => text(ANA, "s:9" + at + ":1", "x")))},
                 phone.key
             )
-            const address = post(
+            // each item on its own: another field or a file address refused alone, an import's old texts and a date ahead
+            // of the server's clock taken
+            const imported = "+18015550150"
+            const ahead = "+18015550151"
+            const mixed = post(
                 "simIn",
-                {installId: install, items: items([text(ANA, "s:16:1", "x", {media: [{url: "https://example.com/a.jpg"}]})])},
+                {
+                    installId: install,
+                    items: items([
+                        text(ANA, "s:15:1", "x", {color: "red"}),
+                        text(ANA, "s:16:1", "x", {media: [{url: "https://example.com/a.jpg"}]}),
+                        text(imported, "s:17:" + old, "Old one", {originDate: old}),
+                        text(imported, "s:18:" + (old + 1000), "Old two", {originDate: old + 1000}),
+                        text(ahead, "s:19:1", "From the future", {originDate: Date.now() + 3 * 24 * HOUR})
+                    ])
+                },
                 phone.key
             )
             const taken = post("simIn", {installId: install, items: items(posted)}, phone.key)
@@ -209,15 +237,83 @@ feature(
             const groupMapping = mappingOf(bridgeId, groupKey(group))
             const named = mappingOf(bridgeId, "x:amazon")
             const bridge = one(BRIDGE, {chatBridgeId: bridgeId})
-            return {browser, otherInstall, unknown, address, taken, twice, room, owner, events, old, groupMapping, named, bridge}
+            const importedRoom = one("moqui.chat.ChatRoom", {chatRoomId: mappingOf(bridgeId, imported).chatRoomId})
+            const importedOwner = one("moqui.chat.ChatRoomMember", {chatRoomId: importedRoom.chatRoomId, userId: JOHN})
+            const aheadEvent = lastEvent(mappingOf(bridgeId, ahead).chatRoomId)
+            // the room list: the import's room below Ana's, which has a text of now, and nothing unread in it
+            ec.user.logoutLocal()
+            ec.user.internalLoginUser("john.doe")
+            const roomList = sys(() =>
+                ec.service
+                    .sync()
+                    .name(CHAT + ".find#Rooms")
+                    .parameters({})
+                    .call()
+            ).roomList
+            const at = id => roomList.findIndex(row => row.chatRoomId == id)
+            const listed = roomList.find(row => row.chatRoomId == importedRoom.chatRoomId)
+            return {
+                browser,
+                otherInstall,
+                strangerPost,
+                tooMany,
+                mixed,
+                taken,
+                twice,
+                room,
+                owner,
+                events,
+                old,
+                groupMapping,
+                named,
+                bridge,
+                importedRoom,
+                importedOwner,
+                aheadEvent,
+                anaAt: at(anaRoom),
+                importedAt: at(importedRoom.chatRoomId),
+                listed
+            }
         },
-        then({browser, otherInstall, unknown, address, taken, twice, room, owner, events, old, groupMapping, named, bridge}) {
+        then({
+            browser,
+            otherInstall,
+            strangerPost,
+            tooMany,
+            mixed,
+            taken,
+            twice,
+            room,
+            owner,
+            events,
+            old,
+            groupMapping,
+            named,
+            bridge,
+            importedRoom,
+            importedOwner,
+            aheadEvent,
+            anaAt,
+            importedAt,
+            listed
+        }) {
             browser.status == 403
             otherInstall.status == 403
             otherInstall.json.reasonCode == "notThisPhone"
-            unknown.status == 400
-            unknown.json.reasonCode == "unknownField"
-            address.json.reasonCode == "unknownField"
+            strangerPost.status == 403
+            strangerPost.json.reasonCode == "notThisPhone"
+            tooMany.status == 400
+            tooMany.json.reasonCode == "tooMany"
+            mixed.status == 200
+            mixed.json.outcomeList.filter(outcome => outcome.outcome == "rejected" && outcome.reasonCode == "unknownField")
+                .length == 2
+            mixed.json.outcomeList.filter(outcome => outcome.outcome == "accepted").length == 3
+            Number(importedRoom.lastEventDate) == old + 1000
+            Number(importedOwner.lastReadEventSeq) == Number(importedRoom.lastEventSeq)
+            Number(aheadEvent.sentDate) <= Date.now()
+            anaAt >= 0
+            importedAt > anaAt
+            listed.unreadCount == 0
             taken.status == 200
             taken.json.outcomeList.filter(outcome => outcome.outcome == "accepted").length == 5
             twice.json.outcomeList.every(outcome => outcome.outcome == "duplicate")
@@ -244,13 +340,37 @@ feature("simIn: a picture from the phone is kept by the server and becomes the m
             fileList: [picture]
         })
         const event = lastEvent(anaRoom)
-        return {out, attachments: JSON.parse(event.contentJson).attachments}
+        const now = Date.now()
+        const shared = asPhone(phone.key, "org.moqui.chat.SimServices.receive#SimItems", {
+            installId: install,
+            itemList: [
+                text(ANA, "m:21:" + now, "Second", {files: [0]}),
+                text(ANA, "m:22:" + now, "Eleven", {files: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}),
+                text(ANA, "m:23:" + now, "First", {files: [0]})
+            ].reverse(),
+            fileList: [
+                uploadedFile("IMG_2.jpg", "ÿØÿà two", "image/jpeg", true),
+                uploadedFile("IMG_3.jpg", "ÿØÿà three", "image/jpeg", true)
+            ]
+        })
+        const large = withConf("chat@attachment-max-bytes", "4", () =>
+            asPhone(phone.key, "org.moqui.chat.SimServices.receive#SimItems", {
+                installId: install,
+                itemList: [text(ANA, "m:24:" + now, "", {files: [0]})],
+                fileList: [uploadedFile("IMG_4.jpg", "ÿØÿà too large", "image/jpeg", true)]
+            })
+        )
+        return {out, attachments: JSON.parse(event.contentJson).attachments, shared, large}
     },
-    then({out, attachments}) {
+    then({out, attachments, shared, large}) {
         out.errors == ""
         out.outcomeList[0].outcome == "accepted"
         attachments.length == 1
         attachments[0].contentType == "image/jpeg"
+        // a file is one item's, an item has at most 10, and none is over chat@attachment-max-bytes: each refused alone
+        shared.outcomeList.map(outcome => outcome.outcome + ":" + (outcome.reasonCode || "")).join(" ") ==
+            "rejected:badFiles rejected:fileReused accepted:"
+        large.outcomeList[0].reasonCode == "fileTooLarge"
     }
 })
 
@@ -301,6 +421,21 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
             {installId: install, chatBridgeDeliveryId: waiting.chatBridgeDeliveryId, index: 3},
             phone.key
         )
+        // another bridge's delivery (john's other phone install) is no file of its
+        const otherBridge = post(
+            "simFile",
+            {installId: secondInstall, chatBridgeDeliveryId: waiting.chatBridgeDeliveryId, index: 0},
+            phone.key
+        )
+        // a room mapped by hand to a person's own bridge would send from their SIM: refused
+        const mapped = sys(() =>
+            ec.service
+                .sync()
+                .name("org.moqui.chat.ChatBridgeServices.store#RoomBridge")
+                .parameters({chatRoomId: anaRoom, chatBridgeId: bridgeId, externalRoomId: "+18015550199"})
+                .call()
+        )
+        ec.message.clearErrors()
         const accepted = post(
             "simSent",
             {
@@ -312,6 +447,11 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
             phone.key
         )
         const acceptedRow = deliveryOf(anaRoom, sent.eventSeq)
+        const notPending = post(
+            "simFile",
+            {installId: install, chatBridgeDeliveryId: waiting.chatBridgeDeliveryId, index: 0},
+            phone.key
+        )
         // the phone's own row of the send never comes back as its text
         const echo = post(
             "simIn",
@@ -339,6 +479,9 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
             listed,
             file,
             noFile,
+            otherBridge,
+            mapped,
+            notPending,
             accepted,
             acceptedRow,
             echo,
@@ -355,6 +498,9 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         listed,
         file,
         noFile,
+        otherBridge,
+        mapped,
+        notPending,
         accepted,
         acceptedRow,
         echo,
@@ -365,6 +511,9 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         failedRow,
         unsureRow
     }) {
+        otherBridge.status == 404
+        notPending.status == 404
+        mapped.reasonCode == "personalBridge"
         waiting.statusEnumId == "CdsPending"
         waiting.lastErrorText == "Waiting for your phone"
         Number(waiting.attemptCount) == 0
@@ -434,30 +583,33 @@ feature(
     }
 )
 
-feature("a SIM room's bridge says when its phone was last seen and whether it is signed out, for the room's line; no other text of the bridge", {
-    when() {
-        const seen = new Date(Date.now() - 5 * 60000)
-        const bridgesOf = () =>
-            sys(() =>
-                ec.service
-                    .sync()
-                    .name(CHAT + ".get#RoomBridges")
-                    .parameter("chatRoomIdList", [anaRoom])
-                    .call()
-            ).bridgeMap[anaRoom].find(bridge => bridge.chatBridgeId == bridgeId)
-        const state = fields => sys(() => ec.entity.find(BRIDGE).condition("chatBridgeId", bridgeId).updateAll(fields))
-        state({statusId: "CbsNotConnected", lastErrorText: "Waiting for your phone", lastStatusDate: seen})
-        const waiting = bridgesOf()
-        state({lastErrorText: "Your phone is signed out of this account"})
-        const out = bridgesOf()
-        state({statusId: "CbsConnected", lastErrorText: null})
-        return {seen: seen.getTime(), waiting, out}
-    },
-    then({seen, waiting, out}) {
-        waiting.network == "sim" && waiting.connected == false
-        waiting.phone.lastSeenDate == seen
-        waiting.phone.signedOut == false
-        out.phone.signedOut == true
-        waiting.lastErrorText == null
+feature(
+    "a SIM room's bridge says when its phone was last seen and whether it is signed out, for the room's line; no other text of the bridge",
+    {
+        when() {
+            const seen = new Date(Date.now() - 5 * 60000)
+            const bridgesOf = () =>
+                sys(() =>
+                    ec.service
+                        .sync()
+                        .name(CHAT + ".get#RoomBridges")
+                        .parameter("chatRoomIdList", [anaRoom])
+                        .call()
+                ).bridgeMap[anaRoom].find(bridge => bridge.chatBridgeId == bridgeId)
+            const state = fields => sys(() => ec.entity.find(BRIDGE).condition("chatBridgeId", bridgeId).updateAll(fields))
+            state({statusId: "CbsNotConnected", lastErrorText: "Waiting for your phone", lastStatusDate: seen})
+            const waiting = bridgesOf()
+            state({lastErrorText: "Your phone is signed out of this account"})
+            const out = bridgesOf()
+            state({statusId: "CbsConnected", lastErrorText: null})
+            return {seen: seen.getTime(), waiting, out}
+        },
+        then({seen, waiting, out}) {
+            waiting.network == "sim" && waiting.connected == false
+            waiting.phone.lastSeenDate == seen
+            waiting.phone.signedOut == false
+            out.phone.signedOut == true
+            waiting.lastErrorText == null
+        }
     }
-})
+)

@@ -548,6 +548,8 @@ along with this software (see the LICENSE.md file). If not, see
                     member.create()
                     ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetMembership',
                         senderActorId: actor.chatActorId, content: {action: 'join', chatActorId: actor.chatActorId, external: true},
+                        // an old message's sender joins at its time, so a backfill does not date the room now
+                        sentDate: item.backfill === true && originMillis != null ? originMillis : null,
                         sourceChatBridgeId: chatBridgeId}).call()
                     if (ec.message.hasError()) return
                 }
@@ -1432,7 +1434,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Map a room to a room or conversation of a bridge's network (ChatBridgeAdmin): externalRoomId, its name and
             link, directionEnumId (CrbBoth by default, CrbIn, CrbOut). An external room has one active mapping per bridge
             (reasonCode mappingExists); a room of a direct conversation or an encrypted room is not bridged, nor one with
-            disappearing messages (reasonCode timerOn). With
+            disappearing messages (reasonCode timerOn), nor a room to one person's own bridge, one with an ownerUserId (reasonCode
+            personalBridge: a SIM, iMessage, GroupMe or JMP bridge maps its rooms itself). With
             chatRoomBridgeId, changes the mapping's name, link and direction. filterEnumId, digestMinutes and
             priorityEnumId, when given, are its policy (store#RoomBridgePolicy).</description>
         <in-parameters>
@@ -1479,7 +1482,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (room.encrypted === 'Y') { reasonCode = 'encryptedRoom'; ec.message.addError(ec.l10n.localize('An encrypted room is not bridged: the server has no text to send')); return }
             // disappearing messages cannot be deleted on another network (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if ((reasonCode = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('checkBridge', {chatRoomId: chatRoomId}).reasonCode || null)) return
-            if (!ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).disableAuthz().one()) { ec.message.addError(`Chat bridge ${chatBridgeId} not found`); return }
+            const bridgeRow = ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).disableAuthz().one()
+            if (!bridgeRow) { ec.message.addError(`Chat bridge ${chatBridgeId} not found`); return }
+            // one person's own bridge (a phone's SIM texts, their iMessage, GroupMe or JMP number): its rooms are its adapter's,
+            // made by its own services, so no one maps a room to it and sends the room's messages from that person's account
+            if (bridgeRow.ownerUserId) { reasonCode = 'personalBridge'; ec.message.addError(ec.l10n.localize('A person\'s own bridge maps its rooms itself')); return }
             ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).forUpdate(true).disableAuthz().one()
             if (ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                     .condition('thruDate', null).disableAuthz().count()) {
