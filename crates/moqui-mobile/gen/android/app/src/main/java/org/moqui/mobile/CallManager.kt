@@ -632,6 +632,17 @@ object CallManager {
     /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
     fun appActivity(): MainActivity? = appScreen?.get()
 
+    /**
+     * An account signed in (src/android.rs ask_for_calls): what calls need is asked now, in the app's activity, not
+     * only at its next resume, which a first sign-in does not bring (the app stays in front), so a ring before it
+     * found no notifications allowed (Mobile-Desktop-Exit-Checks MD6 check 3). Asked once, as at a resume.
+     */
+    @JvmStatic
+    fun accountSignedIn() {
+        val activity = appActivity() ?: return
+        activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) activity.askForCallsOnce() }
+    }
+
     private fun closeRingScreen() {
         ringScreen?.get()?.finish()
         ringScreen = null
