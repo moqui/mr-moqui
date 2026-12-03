@@ -64,7 +64,13 @@ A room is a `CrtExternal` room the user owns, so the apps name it from the phone
 - `g:` and the first 32 hex digits of the SHA-256 of the other members' keys, sorted and joined by `,`, for a group. The
   group's first text names its members (`members`); they are kept in the mapping (`metadataJson`, `externalRoomName`).
 
-A bridge has at most 2000 rooms.
+A bridge has at most 2000 rooms. Only the bridge's own services make them: `store#RoomBridge` refuses to map a room to
+a bridge that is one person's own (`personalBridge`: a SIM, iMessage, GroupMe or JMP bridge), and the outbox hands the
+phone only a mapping whose key is one of the forms above.
+
+A room made by an old text (the import's) is dated by it, and each old text dates its room only up to itself, so an
+import's rooms keep their own order below the newer rooms; an old text is read for the user who had read every text
+before it, so an import adds nothing unread.
 
 ## How it works
 
@@ -74,7 +80,8 @@ Anything else is refused:
 - 403 for a request not signed in by a device key (`deviceKeyRequired`), or another user's or another install's
   (`notThisPhone`);
 - 200 with `reasonCode` `syncOff` or `bridgeDisabled`, which the phone reads;
-- 400 with `reasonCode` for a post that is not the phone's shape; 404 for a delivery or file not the bridge's.
+- 400 with `reasonCode` for a post malformed as a whole (`simIn`: `items` not a list, `tooMany`); 404 for a delivery
+  or file not the bridge's, or no longer pending.
 
 Each answer is JSON; a refusal is `{reasonCode, reason}`.
 
@@ -88,7 +95,9 @@ Each answer is JSON; a refusal is `{reasonCode, reason}`.
 
 ### In
 
-An item of `simIn` has these fields and no others; any other field refuses the whole post (`unknownField`):
+An item of `simIn` has these fields and no others. Each item is checked on its own: one that breaks a rule is
+`rejected` in `outcomeList` with its `reasonCode`, and the others are taken (the phone keeps the post as done and logs the
+rejected ones; its outbox checks the same rules when it queues them, `moqui-client` `outbox.rs`):
 
 | Field | |
 |---|---|
@@ -103,8 +112,26 @@ An item of `simIn` has these fields and no others; any other field refuses the w
 | `files` | Its files, as indexes of the post's files, at most 10 |
 | `members` | A group's keys, needed by its first text |
 
+The rules, the same in `Sim.js` and the phone's outbox:
+
+| Rule | `reasonCode` |
+|---|---|
+| no field but those above | `unknownField` |
+| `type` is `message` | `malformed` |
+| a room key: `+` and 5 to 15 digits, the first not 0; `x:` and 1 to 50 of `a-z 0-9` space `. _ & ' + -`, starting with a letter or digit; `g:` and 32 lower-case hex digits | `badRoom` |
+| `externalEventId`: `s:` or `m:`, 1 to 19 digits, `:`, 1 to 15 digits, and optionally `:` and 1 or 2 digits | `badEvent` |
+| `externalUserId`: a person's key (a number or `x:`); in a thread of one, the room's; empty only with `ownerEcho` | `badSender` |
+| `text` at most 65536 characters; `subId` an integer; `ownerEcho` a boolean | `malformed` |
+| `originDate` a number above 0 (one ahead of the server's clock is taken as now) | `badDate` |
+| `members` only on a `g:` room, 2 to 20 person keys; on a group's first text their key must be the room's | `badMembers`, `noMembers`, `badRoom` |
+| `files` at most 10 indexes of the post's files | `badFiles` |
+| a file is one item's (no index twice, nor one an earlier item took) | `fileReused` |
+| a file at most `chat@attachment-max-bytes` (25 MB) | `fileTooLarge` |
+| a text or a file | `empty` |
+
 - A file is kept by the server, and the item's file is `sim:upload/<id>`, which the adapter reads once from the server's
-  store. A file address from the phone is never taken (`media` is no item field).
+  store. A file address from the phone is never taken (`media` is no item field). A stored file no message took is
+  removed, however the post ends.
 - An item seen before is a `duplicate`; the provider row of a text the phone sent for the server is an `echo`.
 - The rooms are made, then the items go to `ingest#Event` under the bridge's own mark (`transportVerified`), so
   `ownerEcho` is stored as the user's own.
@@ -115,7 +142,8 @@ An item of `simIn` has these fields and no others; any other field refuses the w
 ### Out
 
 A text written on the desktop or the web in a synced room is a delivery to the bridge. The adapter has no network:
-- each try answers "Waiting for your phone", again in 10 minutes, and counts no attempt;
+- each try answers "Waiting for your phone" and counts no attempt; it is tried again when the delivery is 2 minutes
+  old (when the bridge says not connected), then every 10 minutes;
 - it pushes the phone a `simSend`, at most once a bridge in 5 minutes on a node, and only to a live `deviceLoginKey`;
 - the phone takes `simOutbox` (and each file by `simFile`), sends on its SIM, and answers `simSent`.
 
@@ -147,7 +175,8 @@ phone takes to mark the thread read.
 - A phone whose device key is gone or past its time is pushed nothing: the bridge and each waiting text say "Your phone
   is signed out of this account".
 - No edits, deletes or reactions. A group text has at most 20 others (the phone checks its carrier's own limit).
-- A post: at most 50 items and 20 files, each file at most 25 MB, 10 files a text.
+- A post: at most 50 items and 20 files, each file at most `chat@attachment-max-bytes` (25 MB), 10 files a text, each
+  file one text's.
 
 ## In Chat
 
@@ -192,16 +221,23 @@ the desktop through the phone, and the notifications.
 
 ## Tests
 
-`cargo test -p moqui-channels sim`: a send waits and pushes once a bridge in 5 minutes; none to a signed-out phone; not
-connected after 2 minutes, once; `phoneUnreachable` past the wait; a posted file read once and no address fetched.
+`cargo test -p moqui-channels sim`: a send waits and pushes once a bridge in 5 minutes; none to a signed-out phone; the
+first wait ends past 2 minutes; not connected after 2 minutes, once; `phoneUnreachable` past the wait; a posted file read
+once and no address fetched.
+
+`cargo test -p moqui-client outbox sim`: the outbox's `sim-in` rules (the server's: keys, ids, senders, `members`, a file
+one item's, a text or a file), and a post whose items were partly rejected kept as done.
 
 `cargo test -p moqui-core --lib chat_push`: the phone left out of its room's message pushes and sent the clear; the
 `simSend` push's fields, priority, time to live and collapse key.
 
 `basic-comms/test/BasicCommsSim.spec.js`: `simBridge` (a device key's alone, the same bridge after a new key,
-`chat@sim-sync` false, off); `simIn` (another install and a password session refused, an unknown field and a file
-address refused, a pair, sender and group room, an old text at its own time, the owner's echo, no repeat, a picture
-kept by the server); a desktop text waiting, in the outbox with its file, then accepted, its echo, delivered, failed and
+`chat@sim-sync` false, off); `simIn` (another install, another user's key and a password session refused, a post over
+its limits refused whole, an item with another field or a file address rejected alone and the rest taken, a date ahead
+taken as now, a pair, sender and group room, an import's room dated by its texts, below a newer room and with nothing
+unread, the owner's echo, no repeat, a picture kept by the server, a file shared by two items, over 10 files or over
+the size rejected alone); `simFile` of another bridge's or a delivery no longer pending refused; `store#RoomBridge` to
+the SIM bridge refused; a desktop text waiting, in the outbox with its file, then accepted, its echo, delivered, failed and
 uncertain; `phoneUnreachable` and its late correction; a signed-out key refused; the room's bridge with its phone's last
 seen and signed out.
 

@@ -17,8 +17,8 @@
 //! posts what it takes in to `/qapps/simIn` (`org.moqui.chat.SimServices`, `Sim.js`), and takes what goes out from
 //! `/qapps/simOutbox`.
 //!
-//! - Out: [`SimAdapter::deliver`] never sends. It answers [`DeliveryOutcome::Wait`] ("Waiting for your phone", 10
-//!   minutes; no attempt counted) and pushes the phone a `simSend` (`send#WebPush`, to the bridge's `deviceLoginKey`
+//! - Out: [`SimAdapter::deliver`] never sends. It answers [`DeliveryOutcome::Wait`] ("Waiting for your phone"; asked
+//!   again when the delivery is 2 minutes old, then every 10 minutes; no attempt counted) and pushes the phone a `simSend` (`send#WebPush`, to the bridge's `deviceLoginKey`
 //!   alone) at most once a bridge in [`PUSH_EVERY_MILLIS`] on this node, so its crate takes the outbox. The phone's
 //!   answer (`/qapps/simSent`, `finish#SimSend`) ends the delivery. A delivery older than `chat@sim-send-wait-hours`
 //!   (72) fails `phoneUnreachable` ("Your phone did not send it"), which the user may send again and a late send from
@@ -26,8 +26,8 @@
 //! - The phone's key is checked live: a push goes only to a `deviceLoginKey` whose `UserLoginKey` is the owner's and
 //!   not past its `thruDate`; else the delivery waits with "Your phone is signed out of this account".
 //! - Status: [`keeps_status`](ChatBridgeAdapter::keeps_status), so a start does not mark the bridge connected; the
-//!   phone's posts do. A wait for a delivery older than [`UNSEEN_MILLIS`] marks a connected bridge not connected with
-//!   "Waiting for your phone", once; the phone's next post marks it connected again.
+//!   phone's posts do. A wait for a delivery older than [`UNSEEN_MILLIS`] (2 minutes, the second ask) marks a connected
+//!   bridge not connected with "Waiting for your phone", once; the phone's next post marks it connected again.
 //! - In: a file the phone posted is kept by `receive#SimItems` at [`upload_location`] and named `sim:upload/<id>`;
 //!   [`SimAdapter::fetch_media`] reads it from the server's own store, once (it is deleted), never from an address.
 
@@ -273,10 +273,22 @@ fn push_phone(phone: &Phone) -> Result<(), String> {
     crate::call("org.moqui.ui.NotificationServices.send#WebPush", parameters).map(|_| ())
 }
 
-fn wait(error: &str) -> DeliveryOutcome {
+/// A wait for the phone: asked again once the delivery is [`UNSEEN_MILLIS`] old (so the bridge says "not connected" then),
+/// and every [`WAIT_MILLIS`] after.
+fn wait(error: &str, age: i64) -> DeliveryOutcome {
     DeliveryOutcome::Wait {
         error: error.to_string(),
-        retry_after_ms: WAIT_MILLIS,
+        retry_after_ms: first_wait(age),
+    }
+}
+
+/// How long a delivery `age` milliseconds old waits before the next ask: until it is just past [`UNSEEN_MILLIS`] old,
+/// then [`WAIT_MILLIS`].
+pub fn first_wait(age: i64) -> i64 {
+    if age <= UNSEEN_MILLIS {
+        (UNSEEN_MILLIS - age.max(0) + 1_000).max(1_000)
+    } else {
+        WAIT_MILLIS
     }
 }
 
@@ -331,7 +343,7 @@ impl ChatBridgeAdapter for SimAdapter {
             };
         }
         let Some(facade) = facade() else {
-            return wait(WAITING);
+            return wait(WAITING, 0);
         };
         let now = (self.clock)();
         let bridge_id = &bridge.chat_bridge_id;
@@ -358,7 +370,7 @@ impl ChatBridgeAdapter for SimAdapter {
             },
             Verdict::SignedOut => {
                 mark_unseen(&facade, bridge_id, SIGNED_OUT, now);
-                wait(SIGNED_OUT)
+                wait(SIGNED_OUT, age)
             }
             Verdict::Waiting { push, unseen } => {
                 if let (true, Some(phone)) = (push, phone.as_ref()) {
@@ -369,7 +381,7 @@ impl ChatBridgeAdapter for SimAdapter {
                 if unseen {
                     mark_unseen(&facade, bridge_id, WAITING, now);
                 }
-                wait(WAITING)
+                wait(WAITING, age)
             }
         }
     }

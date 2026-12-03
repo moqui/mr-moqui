@@ -201,8 +201,18 @@ fn request(id: &str, room: &str) -> DeliveryRequest {
     }
 }
 
+/// A wait saying `text`, asked again within the 2 minutes of a fresh delivery or the 10 of an older one.
 fn waits_with(outcome: &DeliveryOutcome, text: &str) -> bool {
-    matches!(outcome, DeliveryOutcome::Wait { error, retry_after_ms } if error == text && *retry_after_ms == 600_000)
+    matches!(outcome, DeliveryOutcome::Wait { error, retry_after_ms } if error == text && *retry_after_ms <= 600_000 && *retry_after_ms >= 1_000)
+}
+
+/// A fresh delivery is asked again once it is just past 2 minutes old, so "not connected" comes then; later every 10.
+#[test]
+fn the_first_wait_ends_past_two_minutes() {
+    assert_eq!(super::first_wait(0), 121_000);
+    assert_eq!(super::first_wait(MINUTE), 61_000);
+    assert_eq!(super::first_wait(2 * MINUTE), 1_000);
+    assert_eq!(super::first_wait(3 * MINUTE), 600_000);
 }
 
 #[test]
