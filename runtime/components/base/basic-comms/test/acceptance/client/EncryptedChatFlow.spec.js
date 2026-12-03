@@ -13,7 +13,9 @@
 // until it is verified (the send then goes) or let through for the room, which "only verified devices" still leaves out
 // (§6.1 rule 3). A
 // store re-made under another key is reported and kept, never deleted unasked, until "Start over". A store from before the
-// derived store key (its random key stored, set here through Tools) moves to a new device with its room keys.
+// derived store key (its random key stored, set here through Tools) moves to a new device with its room keys. A new device of
+// chat.crypto.b, who has no key backup, reads an older message once b's first device verifies it by emoji: that device forwards
+// the room key the new one asks for.
 // Run: ./moq accept basic-comms --spec EncryptedChatFlow
 const PASSWORD = "CallsClient1!!"
 const SECRET = "Encrypted lunch plans 7f3a"
@@ -432,5 +434,83 @@ feature("a new device of the same user reads older messages only after restoring
         wrong == "wrongRecoveryKey" || wrong == "badRecoveryKey"
         restored.imported > 0
         after.content.body == expected
+    }
+})
+
+// The SDK's key forwarding (plans/Comms-Messaging2.md §1 Tests, T1; the gap of Comms-Messaging phase 12): chat.crypto.b has no key
+// backup. A message chat.crypto.a sent before b's newest device existed reaches that device once b's first device verifies it by
+// emoji: as the new device fails to read it, the SDK asks b's devices for the room key (m.room_key_request), and the first, now
+// verified, forwards it (m.forwarded_room_key) over Olm. Nothing is restored from a backup: b has none. The new device does not
+// try the message before the verification: the SDK does not ask again for a key it asked for once
+feature("a new device of a user with no key backup reads an older message once their first device verifies it: the first device forwards the room key", {
+    when() {
+        const members = [room.a, room.b]
+        // chat.crypto.a's own new devices of the backup feature are let through for the room first (Send anyway)
+        const older = a.evaluate(([roomId, members]) => {
+            const send = () => window.__e2ee.send(roomId, members, "<p>Before b's newest device</p>")
+            return send().catch((err) => {
+                if (!err || err.reasonCode !== "verifiedUserProblem") throw err
+                return window.moqui.crypto.acceptProblems(roomId, err.problems).then(send)
+            })
+        }, [room.id, members])
+        const item = a.evaluate(([roomId, seq]) => window.__e2ee.get("timeline", {chatRoomId: roomId, eventSeq: seq}).then((p) => p.eventList[0]),
+            [room.id, older.eventSeq])
+        const firstReads = b.evaluate(([roomId, item]) => window.moqui.crypto.decryptRoom(roomId, item).then((out) => (out.content ? out.content.body : null)),
+            [room.id, item])
+        // b's newest browser: a new store, so a new device, which notes each to-device event it decrypts
+        const fresh = browser.newPage({user: "chat.crypto.b", password: PASSWORD, timeout: 30})
+        fresh.allowProblems(/userPhoto\?userId=/)
+        fresh.goto("/qapps/BasicComms/Home")
+        const device = fresh.evaluate(() => {
+            window.__received = []
+            window.moqui.crypto.onToDevice((event) => window.__received.push(event.type))
+            return window.moqui.crypto.ensureDevice()
+        })
+        const setupBefore = fresh.evaluate(() => window.moqui.crypto.setupStatus().then((status) => JSON.parse(JSON.stringify(status))))
+        // b's first device asks to verify the new one, once it knows it (its own user's device list, by a sync)
+        const flowId = b.waitFor(async (d) => {
+            await window.moqui.crypto.sync()
+            try { return await window.moqui.crypto.verifyDevice(d.userId, d.deviceId) } catch (err) { return null }
+        }, {arg: device, timeout: 15})
+        // a page opened late may not hear its pushes yet: each look syncs first
+        const shown = (page, check) => page.waitFor(async ([id, test]) => {
+            await window.moqui.crypto.sync().catch(() => null)
+            const v = (window.moqui.crypto.state.verifications || []).find((item) => item.flowId === id)
+            const checks = {requested: (x) => x.phase === "requested", ready: (x) => x.ready, emoji: (x) => x.emojis && x.emojis.length === 7, done: (x) => x.done}
+            return v && checks[test](v) ? JSON.parse(JSON.stringify(v)) : null
+        }, {arg: [flowId, check], timeout: 15})
+        shown(fresh, "requested")
+        fresh.evaluate((id) => window.moqui.crypto.verification(id, "accept").then(() => true), flowId)
+        shown(b, "ready")
+        b.evaluate((id) => window.moqui.crypto.verification(id, "sas").then(() => true), flowId)
+        const firstEmoji = shown(b, "emoji").emojis.map((e) => e.symbol)
+        const newEmoji = shown(fresh, "emoji").emojis.map((e) => e.symbol)
+        for (const page of [b, fresh]) page.evaluate((id) => window.moqui.crypto.verification(id, "confirm").then(() => true), flowId)
+        shown(b, "done")
+        shown(fresh, "done")
+        // the new device reads (its failed decrypt asks for the key) and the first answers on its sync, each page in turn, so a
+        // push lost between them does not stall this
+        let after = null
+        for (let round = 0; round < 12 && !(after && after.content); round++) {
+            if (round > 0) b.evaluate(() => window.moqui.crypto.sync().then(() => true))
+            after = fresh.evaluate(([roomId, item]) => window.moqui.crypto.decryptRoom(roomId, item).then((out) => JSON.parse(JSON.stringify(out))),
+                [room.id, item])
+            if (!(after && after.content)) sleep(500)
+        }
+        const received = fresh.evaluate(() => window.__received.slice())
+        const setupAfter = fresh.evaluate(() => window.moqui.crypto.setupStatus().then((status) => JSON.parse(JSON.stringify(status))))
+        return {older, firstReads, device, setupBefore, firstEmoji, newEmoji, after, received, setupAfter}
+    },
+    then({older, firstReads, device, setupBefore, firstEmoji, newEmoji, after, received, setupAfter}) {
+        older.eventSeq > 0
+        firstReads == "Before b's newest device"
+        device.userId == room.b
+        // chat.crypto.b has no key backup: nothing to restore from
+        setupBefore.backup == null && setupBefore.restored == false
+        firstEmoji.length == 7
+        firstEmoji.join(" ") == newEmoji.join(" ")
+        after.content.body == "Before b's newest device"
+        received.includes("m.forwarded_room_key")
+        setupAfter.backup == null && setupAfter.restored == false && setupAfter.verified == true
     }
 })
