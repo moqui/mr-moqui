@@ -154,7 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.StatusItem statusId="AgmForgotten" statusTypeId="AgentMemory" statusCode="forgotten" sequenceNum="2" description="Forgotten"/>
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgmActive" toStatusId="AgmForgotten" transitionName="Forget"/>
 
-    <!-- ========== The presenter (plans/Assist-Presenter.md) ========== -->
+    <!-- ========== The presenter (plans/archive/Assist-Presenter.md) ========== -->
     <moqui.basic.StatusType statusTypeId="AgentPresenterSession" description="Agent Presenter Session"/>
     <moqui.basic.StatusItem statusId="AgpnStarting" statusTypeId="AgentPresenterSession" statusCode="starting" sequenceNum="1" description="Starting"/>
     <moqui.basic.StatusItem statusId="AgpnLive" statusTypeId="AgentPresenterSession" statusCode="live" sequenceNum="2" description="Live"/>

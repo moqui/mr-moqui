@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Assist presenters not ended, on every node (plans/Assist-Presenter.md §2.11): the call, the profile, who started
+<!-- The Assist presenters not ended, on every node (plans/archive/Assist-Presenter.md §2.11): the call, the profile, who started
     it, its worker and node, its status and page, with End each and End all; and the browser workers the nodes hold. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Presenters" default-menu-index="16">

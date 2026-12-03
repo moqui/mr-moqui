@@ -59,7 +59,7 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   issue counts against it.
 - The same pipeline can report the other pinned engines and libraries later; the Rust advisories are `cargo deny`'s
   already.
-- **The server's Chromium** (added Dec 2 for [Assist-Presenter](Assist-Presenter.md) D27): the browser worker browses
+- **The server's Chromium** (added Dec 2 for [Assist-Presenter](archive/Assist-Presenter.md) D27): the browser worker browses
   the web with the server's Chromium (embedded, downloaded or the distribution's), which the CEF pin does not cover.
   The pipeline also compares the Chromium that `embed-chromium` and `./moq chromium-download` take with Stable's
   security releases (a snapshot at the branch position misses Stable's merges), and a server's readiness check (RC2)

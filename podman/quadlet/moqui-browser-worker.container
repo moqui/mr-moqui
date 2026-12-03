@@ -1,4 +1,4 @@
-# The Assist presenter's browser worker in a container (plans/Assist-Presenter.md §2.2): Chromium's sandbox under the
+# The Assist presenter's browser worker in a container (plans/archive/Assist-Presenter.md §2.2): Chromium's sandbox under the
 # recipe of scripts/test-source-archive.sh (all capabilities dropped but SYS_CHROOT, no new privileges, Chromium's
 # seccomp profile), and nothing of the server's. The image needs the moqui binary and a Chromium (podman/build.sh
 # --chromium). The node dials it at ws://<host>:9480 with the token of the secret moqui-browser-worker-token:

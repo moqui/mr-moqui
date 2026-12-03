@@ -322,8 +322,9 @@ fn a_tcp_command_told_later_takes_tcp_in_and_offers_the_candidate() {
     );
 }
 
-/// The Assist presenter's stage (kind `browser`, plans/Assist-Presenter.md §2.4): its leg's call tab sends follow
-/// frames for the content tab's screens, which member pages get and a guest's does not; a `screen` stage takes none.
+/// The Assist presenter's stage (kind `browser`, plans/archive/Assist-Presenter.md §2.4): its leg's call tab sends
+/// follow frames for the content tab's screens, which member pages get and a guest's does not; a `screen` stage takes
+/// none.
 #[test]
 fn a_browser_stage_takes_follow_frames_from_its_leg_and_a_screen_stage_none() {
     let ctx = ExecutionContextFactory::test_context();

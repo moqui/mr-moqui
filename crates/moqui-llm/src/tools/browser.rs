@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `browser` tool (plans/Assist-Presenter.md §2.7, D26): the presenter's content tab, which the people in the call
-//! watch. One tool with an `action`, classified as a read: the browser's account only reads (D22), and a write goes
-//! through the `screen` tool as the requester. An internal path is checked as the screen tool checks a `go`. Every
+//! The `browser` tool (plans/archive/Assist-Presenter.md §2.7, D26): the presenter's content tab, which the people in
+//! the call watch. One tool with an `action`, classified as a read: the browser's account only reads (D22), and a write
+//! goes through the `screen` tool as the requester. An internal path is checked as the screen tool checks a `go`. Every
 //! page's text comes back wrapped as untrusted, `from="record"` for the server's own pages and `from="web"` for others.
 
 use std::sync::Arc;

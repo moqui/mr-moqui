@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The session's filtering proxy (plans/Assist-Presenter.md §2.9): a forward proxy on a loopback port that the
+//! The session's filtering proxy (plans/archive/Assist-Presenter.md §2.9): a forward proxy on a loopback port that the
 //! content tab's Chromium sends every request to (`--proxy-server`, with `<-loopback>` so loopback is not bypassed).
 //! It takes `CONNECT host:port` (https and wss) and absolute-URI HTTP/1.1 requests (plain http, sent on in origin form
 //! with `Connection: close`). Each target is decided by [`decide`] and, for an external host, by its addresses

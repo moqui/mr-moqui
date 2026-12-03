@@ -241,9 +241,9 @@ pub fn find_chromium(runtime_dir: &Path, configured: &str) -> Result<PathBuf, St
     Err(reason)
 }
 
-/// The browser of the presenter's worker (plans/Assist-Presenter.md §2.2): `configured` (`--chromium`) when it names
-/// a file, else an installed Chromium, Google Chrome or Microsoft Edge (a worker has no runtime directory). Logged as
-/// the worker's.
+/// The browser of the presenter's worker (plans/archive/Assist-Presenter.md §2.2): `configured` (`--chromium`) when it
+/// names a file, else an installed Chromium, Google Chrome or Microsoft Edge (a worker has no runtime directory).
+/// Logged as the worker's.
 ///
 /// # Errors
 ///

@@ -17,8 +17,8 @@ use serde_json::json;
 use super::{key_of, request_rule, url_encode, RequestRule, StartSpec};
 use crate::browser_worker::overlay::secret_field;
 
-/// plans/Assist-Presenter.md §2.9: http and https go on to the proxy; other schemes are failed, data and blob only as
-/// a page's own subresources; the sign-in once.
+/// plans/archive/Assist-Presenter.md §2.9: http and https go on to the proxy; other schemes are failed, data and blob
+/// only as a page's own subresources; the sign-in once.
 #[test]
 fn requests_by_scheme_and_the_sign_in() {
     let sign_in = Some("https://moqui.example.com/presenter/signin");

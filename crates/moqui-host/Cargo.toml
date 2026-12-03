@@ -97,7 +97,7 @@ code = ["dep:moqui-code"]
 # on /notws (src/notws/rtc.rs). The media socket starts only when media-server@enabled is true. In Maximal, Enterprise
 # and Debug; not Lite. tungstenite is the voice agent's bridge to its speech worker (src/rtc/agent.rs).
 rtc = ["axum", "dep:moqui-rtc", "dep:turn-client-proto", "dep:if-addrs", "dep:tungstenite"]
-# The Assist presenter (plans/Assist-Presenter.md): `moqui browser-worker` (src/browser_worker/), which runs a
+# The Assist presenter (plans/archive/Assist-Presenter.md): `moqui browser-worker` (src/browser_worker/), which runs a
 # Chromium per presenter session behind its own filtering proxy, and the node's side (src/presenter/): the workers it
 # dials, the sessions, the browser tool's provider. In Maximal and Enterprise; not Lite.
 presenter = ["rtc", "llm", "pdf", "dep:url"]

@@ -97,7 +97,8 @@ pub enum Surface {
     Mcp,
     Job,
     Tui,
-    /// A call's presenter (plans/Assist-Presenter.md §2.6): a room request run as chat is, with the browser tool.
+    /// A call's presenter (plans/archive/Assist-Presenter.md §2.6): a room request run as chat is, with the browser
+    /// tool.
     Presenter,
 }
 

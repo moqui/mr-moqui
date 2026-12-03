@@ -13,7 +13,7 @@ function read(session) {
     return empty()
 }
 /**
- * The presenter's stage (kind browser, plans/Assist-Presenter.md §2.4) was taken or stopped: its session is told after
+ * The presenter's stage (kind browser, plans/archive/Assist-Presenter.md §2.4) was taken or stopped: its session is told after
  * the commit, so it pauses (its acts would not be seen).
  */
 function lostBrowser(session, before, after, reason) {
@@ -96,7 +96,7 @@ function personOf(legId) {
 function setMode(session, mode) {
     const stage = read(session)
     stage.requests = []
-    // the presenter's stage stays: a host put it there (plans/Assist-Presenter.md §2.4)
+    // the presenter's stage stays: a host put it there (plans/archive/Assist-Presenter.md §2.4)
     if (mode !== 'CsmAnyone' && stage.callLegId && stage.kind !== 'browser' && personOf(stage.callLegId)?.roleEnumId !== 'CprHost') return end(session)
     return store(session, stage)
 }

@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.agent.PresenterServices` (plans/Assist-Presenter.md §2.1, §2.6, §2.11): a presenter session's start
-//! and its controls, its requests in order, the admin list, and the content tab's sign-in; and the hooks of presenter
-//! runs, which end a request and start the next. A refusal adds an error and answers a `reasonCode`.
+//! `org.moqui.agent.PresenterServices` (plans/archive/Assist-Presenter.md §2.1, §2.6, §2.11): a presenter session's
+//! start and its controls, its requests in order, the admin list, and the content tab's sign-in; and the hooks of
+//! presenter runs, which end a request and start the next. A refusal adds an error and answers a `reasonCode`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

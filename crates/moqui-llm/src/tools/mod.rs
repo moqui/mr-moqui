@@ -141,7 +141,7 @@ pub mod caps {
     pub const UI_SCREEN_XML: &str = "ui.write:screen-xml";
     /// The `qvue-screen` canvas dialect (plans/archive/design-dev-aide.md 13.5), beside `screen-xml`.
     pub const UI_QVUE_SCREEN: &str = "ui.write:qvue-screen";
-    /// The presenter's browser (plans/Assist-Presenter.md §2.7): the host installed `BrowserSessions`
+    /// The presenter's browser (plans/archive/Assist-Presenter.md §2.7): the host installed `BrowserSessions`
     /// ([`crate::browser`]) and the run is a presenter request.
     pub const BROWSER: &str = "browser";
 }
@@ -165,8 +165,8 @@ impl ClientCaps {
                 caps::QUESTION_INLINE,
             ],
             Surface::Chat => &[caps::QUESTION_INLINE, caps::APPROVAL_LINK],
-            // a chat request with the presenter's browser (plans/Assist-Presenter.md §2.7); no questions, so a request
-            // answers in text rather than holding the call's queue on a form
+            // a chat request with the presenter's browser (plans/archive/Assist-Presenter.md §2.7); no questions, so a
+            // request answers in text rather than holding the call's queue on a form
             Surface::Presenter => &[caps::APPROVAL_LINK, caps::BROWSER],
             Surface::A2a => &[caps::QUESTION_DATA, caps::APPROVAL_LINK],
             Surface::Mcp => &[caps::APPROVAL_LINK],

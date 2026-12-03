@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Directing a presenter (plans/Assist-Presenter.md §2.6, AP3): the call's hosts and the directors they name send
-//! requests (a mention of the presenter in the call's room, or the panel's box); anyone else in the call asks, and a
-//! host approves the ask once, approves it and makes the asker a director, or declines it; a host drops a waiting
+//! Directing a presenter (plans/archive/Assist-Presenter.md §2.6, AP3): the call's hosts and the directors they name
+//! send requests (a mention of the presenter in the call's room, or the panel's box); anyone else in the call asks, and
+//! a host approves the ask once, approves it and makes the asker a director, or declines it; a host drops a waiting
 //! request or cancels the running one. The narration line before a run's first browser act, and the content tab's
 //! reload after a write the room approved.
 

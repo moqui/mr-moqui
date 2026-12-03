@@ -217,7 +217,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Phone number" enumId="CltPstn" enumCode="pstn" enumTypeId="CallLegType" sequenceNum="4"/>
             <moqui.basic.Enumeration description="Native screen share" enumId="CltScreen" enumCode="screen" enumTypeId="CallLegType" sequenceNum="5"/>
             <moqui.basic.Enumeration description="Voice agent" enumId="CltAgent" enumCode="agent" enumTypeId="CallLegType" sequenceNum="6"/>
-            <!-- the Assist presenter's call tab (plans/Assist-Presenter.md §2.4): publish-only, its participant an agent -->
+            <!-- the Assist presenter's call tab (plans/archive/Assist-Presenter.md §2.4): publish-only, its participant an agent -->
             <moqui.basic.Enumeration description="Assist presenter" enumId="CltBrowser" enumCode="browser" enumTypeId="CallLegType" sequenceNum="7"/>
 
             <moqui.basic.StatusType description="Call Leg" statusTypeId="CallLeg"/>

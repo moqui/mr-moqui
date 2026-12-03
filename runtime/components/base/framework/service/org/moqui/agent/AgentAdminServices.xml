@@ -215,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
             either is logged to moqui.monitor.audit. A new agent's id is a letter, then letters, digits, _ and -.
             lastUpdatedStamp is the one the editor read: a row changed since is not overwritten. Nothing is stored when
             any check fails. An agent is disabled, not deleted. A presenter profile (surfaces has presenter;
-            plans/Assist-Presenter.md §2.1) needs a chat user and a run-as user with no password whose own groups only
+            plans/archive/Assist-Presenter.md §2.1) needs a chat user and a run-as user with no password whose own groups only
             view (D22).</description>
         <in-parameters>
             <parameter name="agentId" required="true"/>

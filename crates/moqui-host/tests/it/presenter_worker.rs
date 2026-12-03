@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The presenter's browser worker on its own (plans/Assist-Presenter.md §2.2, §2.7 to §2.9): no database and no
+//! The presenter's browser worker on its own (plans/archive/Assist-Presenter.md §2.2, §2.7 to §2.9): no database and no
 //! server, a loopback page standing in for the server's origin. The worker's socket refuses a node without its token;
 //! a session signs in with its one-time key in a POST body, reads the page, types and clicks, refuses a password field,
-//! an upload and an external site, and ends. With no Chromium, or one that will not run with its sandbox, the test logs that and
-//! passes.
+//! an upload and an external site, and ends. With no Chromium, or one that will not run with its sandbox, the test logs
+//! that and passes.
 #![cfg(feature = "presenter")]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};

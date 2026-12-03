@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The worker socket (plans/Assist-Presenter.md §2.2, D13, D23): the fixed set of messages between a node and a
+//! The worker socket (plans/archive/Assist-Presenter.md §2.2, D13, D23): the fixed set of messages between a node and a
 //! browser worker. The node dials the worker (`ws://`, `Authorization: Bearer <token>`); every message is one JSON text
 //! frame with a `type`. No DevTools message crosses it.
 //!

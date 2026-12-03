@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The presenter in its call (plans/Assist-Presenter.md §2.4, §2.10, §2.11): the agent's membership of the call's
-//! room, its CltBrowser leg and the call tab the worker opens after the start commits, the `browser` stage, the notice
-//! every leg gets, a stage taken or a leg gone, and the automatic stops.
+//! The presenter in its call (plans/archive/Assist-Presenter.md §2.4, §2.10, §2.11): the agent's membership of the
+//! call's room, its CltBrowser leg and the call tab the worker opens after the start commits, the `browser` stage, the
+//! notice every leg gets, a stage taken or a leg gone, and the automatic stops.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

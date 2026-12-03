@@ -133,7 +133,7 @@
         // ({route, routes}: earpiece, speaker, wired, bluetooth), and the app in picture-in-picture
         hostAudio: null,
         hostPip: false,
-        // the Assist presenter of the current call (plans/Assist-Presenter.md §2.10): its last notice ({presenterSessionId,
+        // the Assist presenter of the current call (plans/archive/Assist-Presenter.md §2.10): its last notice ({presenterSessionId,
         // state, agentName, account, externalWeb, guestsView, size, pauseReason, directors, queue, acts}) or null; the
         // internal screen its browser shows, for Open in my view ({path, params}); the Add Assist presenter dialog
         presenter: null,
@@ -1100,7 +1100,7 @@
             }
             // the call on hold joined again (its lobby's Join): it is held no more
             if (state.held && state.held.callSessionId === callSessionId) state.held = null;
-            // the presenter's call tab (plans/Assist-Presenter.md §2.4): no camera or microphone, only its capture
+            // the presenter's call tab (plans/archive/Assist-Presenter.md §2.4): no camera or microphone, only its capture
             const publishOnly = !!options.publishOnly;
             if (publishOnly) call.presenterTab = true;
             const video = !publishOnly && options.video !== false && !state.settings.cameraOff;
@@ -1521,7 +1521,7 @@
         // ---- screen share: a track of its own, offered by the page; the SFU answers ----
         // The engine grants a leg the stage before it can publish. The browser's picker is
         // opened by a second user gesture after the grant, including an asynchronous host approval.
-        // ---- the Assist presenter (plans/Assist-Presenter.md §2.4, §2.6, §2.10) ----
+        // ---- the Assist presenter (plans/archive/Assist-Presenter.md §2.4, §2.6, §2.10) ----
         // A share's kinds: a person's screen, and the presenter's browser.
         shareKind(kind) { return kind === "screen" || kind === "browser"; },
         presenterFrame(frame) {
@@ -2934,7 +2934,7 @@
             sealable() { return call.nativeSealSupported(); },
             host() { return !!this.view?.participants?.some(p => p.userId && p.userId === call.me && p.role === "host"); },
             sharing() { return call.shareKind(this.call.stage.kind); },
-            // the Assist presenter's browser on the stage (plans/Assist-Presenter.md §2.4, §2.10)
+            // the Assist presenter's browser on the stage (plans/archive/Assist-Presenter.md §2.4, §2.10)
             browserStage() { return this.call.stage.kind === "browser"; },
             presenterNotice() { return this.browserStage ? this.call.presenter : null; },
             presenterBanner() {
@@ -3157,7 +3157,7 @@
         </section>`
     };
 
-    // The Assist presenter of a call (plans/Assist-Presenter.md §2.1, §2.6, §2.11): a host's dialog that starts one, and the
+    // The Assist presenter of a call (plans/archive/Assist-Presenter.md §2.1, §2.6, §2.11): a host's dialog that starts one, and the
     // panel of a live one for the call's hosts and its directors (its queue, asks, directors, acts, Pause, Resume, Stop
     // presentation and End), and Ask the presenter for the rest of the signed-in members. The services are
     // org.moqui.agent.PresenterServices through the transitions of BasicComms Calls.xml.
@@ -4243,7 +4243,7 @@
         computed: {
             phoneParticipants() { return (this.view.participants || []).filter((p) => p.identity === "phone" && p.inCall); },
             host() { return (this.view.participants || []).some((p) => p.userId && p.userId === moqui.call.me && p.role === "host"); },
-            // a host adds the Assist presenter (plans/Assist-Presenter.md §2.1): not in an encrypted call, one at a time
+            // a host adds the Assist presenter (plans/archive/Assist-Presenter.md §2.1): not in an encrypted call, one at a time
             canAddPresenter() { return this.host && !this.view.e2ee && !this.state.presenter; },
             hasPhone() { return this.phoneParticipants.length > 0; },
             held() { return this.phoneParticipants.some((p) => p.onHold); },

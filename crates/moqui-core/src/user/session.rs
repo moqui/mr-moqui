@@ -1293,8 +1293,8 @@ pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
     }
 }
 
-/// The session attribute that marks a presenter's web session (plans/Assist-Presenter.md §2.3): `content:<id>` for
-/// the content tab, whose every request runs in the read fence, `call:<id>` for the call tab. Only
+/// The session attribute that marks a presenter's web session (plans/archive/Assist-Presenter.md §2.3): `content:<id>`
+/// for the content tab, whose every request runs in the read fence, `call:<id>` for the call tab. Only
 /// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
 pub const PRESENTER_MARK: &str = "moqui.presenter";
 

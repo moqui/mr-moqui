@@ -1311,10 +1311,11 @@ fn basic_long(value: Option<&Value>) -> Option<i64> {
     }
 }
 
-/// Why `user_id` may not be a presenter's account (plans/Assist-Presenter.md §2.3, D22), or None: it has a password,
-/// or one of its own groups (with an open membership; `ALL_USERS`, which every account has, is left to the read fence
-/// over the presenter's web session) has an allow or always-allow record of another action than view, or holds a
-/// permission. Checked when a presenter profile is stored and again when a session starts, since a group can change.
+/// Why `user_id` may not be a presenter's account (plans/archive/Assist-Presenter.md §2.3, D22), or None: it has a
+/// password, or one of its own groups (with an open membership; `ALL_USERS`, which every account has, is left to the
+/// read fence over the presenter's web session) has an allow or always-allow record of another action than view, or
+/// holds a permission. Checked when a presenter profile is stored and again when a session starts, since a group can
+/// change.
 ///
 /// # Errors
 ///

@@ -842,7 +842,8 @@ impl Driver<'_> {
         }
         self.sfu
             .set_presentation(room, screen_leg(frame), frame["stage"]["kind"] == "follow");
-        // the Assist presenter's video reaches guests only when its host let them watch (plans/Assist-Presenter.md §2.10)
+        // the Assist presenter's video reaches guests only when its host let them watch
+        // (plans/archive/Assist-Presenter.md §2.10)
         let members_only = frame["stage"]["kind"] == "browser" && !self.presenter_guests.contains(room);
         self.sfu.set_members_screen_only(room, members_only);
         self.stages.insert(room.to_string(), frame.clone());

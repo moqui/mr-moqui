@@ -1075,8 +1075,8 @@ fn login_key_header_logs_in_and_an_expired_key_does_not() {
     assert_eq!(guard.session_id(), rotated);
 }
 
-/// A presenter's sign-in key (plans/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in takes it
-/// once and marks the session, and the attribute setters app code reaches leave the mark alone.
+/// A presenter's sign-in key (plans/archive/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in
+/// takes it once and marks the session, and the attribute setters app code reaches leave the mark alone.
 #[test]
 fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
     let (_lock, ctx, facade, _key) = setup();

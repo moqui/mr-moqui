@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui browser-worker` (plans/Assist-Presenter.md §2.2): the process that runs the presenter sessions' Chromium, one
-//! per session ([`session`]), and answers its nodes over the worker socket ([`protocol`]). It loads no conf and opens
-//! no database: a worker in production runs under a user of its own or in a container, with nothing of the node's.
+//! `moqui browser-worker` (plans/archive/Assist-Presenter.md §2.2): the process that runs the presenter sessions'
+//! Chromium, one per session ([`session`]), and answers its nodes over the worker socket ([`protocol`]). It loads no
+//! conf and opens no database: a worker in production runs under a user of its own or in a container, with nothing of
+//! the node's.
 //!
 //! A node dials it (`ws://`, `Authorization: Bearer <token>`, the token from `--token-file` or `--token-env`, compared
 //! in constant time). The sessions a connection starts are that connection's: they end when it closes or has been

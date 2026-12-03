@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The node's links to its browser workers (plans/Assist-Presenter.md §2.2, D23): each worker of
+//! The node's links to its browser workers (plans/archive/Assist-Presenter.md §2.2, D23): each worker of
 //! `calls/presenter@worker-urls` dialed over `ws://` with the bearer token of `@token` or `@token-file`, or, when none
 //! is named, a child worker this node starts on a loopback port with a token of its own. A link that drops is dialed
 //! again; while it is up the node keeps the worker's `BrowserWorker` row and pings it every
@@ -179,7 +179,7 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
     if moqui_core::context::conf_env::setting("instance@instance-purpose").trim() == "production" {
         tracing::warn!(
             "Assist presenter: the browser worker runs as a child of this node, as its user, with its files in reach; \
-             in production run it under a user of its own or in a container (plans/Assist-Presenter.md §2.2)"
+             in production run it under a user of its own or in a container (plans/archive/Assist-Presenter.md §2.2)"
         );
     }
     let token = match moqui_core::user::random_string(40) {

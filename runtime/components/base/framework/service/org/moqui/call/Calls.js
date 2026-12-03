@@ -80,7 +80,7 @@ const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent', 'CltBrowser'].includes(leg.legTypeEnumId)
 /** A voice agent's leg (join#AgentLeg): its media is the media node's own, not a socket's. */
 const isAgentLeg = (leg) => leg.legTypeEnumId === 'CltAgent'
-/** The Assist presenter's call tab (join#BrowserLeg, plans/Assist-Presenter.md §2.4): publish-only, never a person in the call. */
+/** The Assist presenter's call tab (join#BrowserLeg, plans/archive/Assist-Presenter.md §2.4): publish-only, never a person in the call. */
 const isBrowserLeg = (leg) => leg.legTypeEnumId === 'CltBrowser'
 /** A native screen share's leg (add#ScreenLeg): it publishes the screen of its page leg's participant and ends with that leg. */
 const isScreenLeg = (leg) => leg.legTypeEnumId === 'CltScreen'
@@ -809,7 +809,7 @@ function joinAgent(p) {
 }
 
 /**
- * Internal (join#BrowserLeg; plans/Assist-Presenter.md §2.4): the presenter's chat user, an agent member of the call's
+ * Internal (join#BrowserLeg; plans/archive/Assist-Presenter.md §2.4): the presenter's chat user, an agent member of the call's
  * room, gets an answered CltBrowser leg for its call tab, which binds it from the worker's browser as a publish-only leg.
  * Its own leg again when it has one. Never in an encrypted call (D11).
  */
@@ -858,7 +858,7 @@ function presentBrowser(p) {
 
 /**
  * Internal (notice#Presenter): the presenter's notice to every leg of the call, kept for legs that join later
- * (plans/Assist-Presenter.md §2.10); guestsView also tells the media node whether guests get the presenter's video.
+ * (plans/archive/Assist-Presenter.md §2.10); guestsView also tells the media node whether guests get the presenter's video.
  */
 function noticePresenter(p) {
   const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
@@ -1691,7 +1691,7 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
   }, true, null, null)
   conn.create()
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
-  // the presenter's call tab connected again: it presents again once this commits (plans/Assist-Presenter.md §2.4)
+  // the presenter's call tab connected again: it presents again once this commits (plans/archive/Assist-Presenter.md §2.4)
   if (replaced && isBrowserLeg(leg)) {
     ec.service.special().name('org.moqui.agent.PresenterServices.rebound#Presenter')
       .parameters({ callLegId: leg.callLegId }).registerOnCommit()
@@ -1705,7 +1705,7 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
   return {
     isHost: participant.roleEnumId === 'CprHost',
     screenLeg: isScreenLeg(leg), screenOfLegId: isScreenLeg(leg) ? leg.screenOfLegId || null : null,
-    // the presenter's call tab: offered no tracks, its video the screen from its first packet (plans/Assist-Presenter.md §2.4)
+    // the presenter's call tab: offered no tracks, its video the screen from its first packet (plans/archive/Assist-Presenter.md §2.4)
     publishOnly: isBrowserLeg(leg),
     // a member's page may follow and send follow frames; so does the presenter's call tab, for its content tab's screens
     memberScreen: !!forUserId && (leg.legTypeEnumId === 'CltWeb' || isBrowserLeg(leg)) && participant.identityKindEnumId === 'CikLocal',
@@ -3087,7 +3087,7 @@ function mergeInto(p) {
   const now = ec.user.nowTimestamp
   const moved = []
   // the source call's Assist presenter does not move: its call tab leaves, and its session ends after the commit
-  // (plans/Assist-Presenter.md §2.1: one session per call, ended with it)
+  // (plans/archive/Assist-Presenter.md §2.1: one session per call, ended with it)
   for (const leg of rows(LEG, { callSessionId: source.callSessionId, statusId: 'ClsAnswered' }).filter(isBrowserLeg)) {
     leaveLeg(source, leg, 'CerMerged', null)
   }

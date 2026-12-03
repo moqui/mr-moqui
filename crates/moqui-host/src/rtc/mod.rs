@@ -154,7 +154,7 @@ pub(crate) enum Command {
         room: String,
         frame: Json,
     },
-    /// Whether guests get the Assist presenter's video in a room (plans/Assist-Presenter.md §2.10).
+    /// Whether guests get the Assist presenter's video in a room (plans/archive/Assist-Presenter.md §2.10).
     PresenterGuests {
         room: String,
         guests: bool,
@@ -177,7 +177,7 @@ pub(crate) enum Command {
 }
 
 /// Whether `stage` takes follow frames from its presenter: a follow stage, or the Assist presenter's (kind `browser`),
-/// whose call tab sends its content tab's screens (plans/Assist-Presenter.md §2.4).
+/// whose call tab sends its content tab's screens (plans/archive/Assist-Presenter.md §2.4).
 pub(crate) fn follows_frames(stage: &Json) -> bool {
     stage["kind"] == "follow" || stage["kind"] == "browser"
 }
@@ -189,7 +189,7 @@ pub(crate) enum NoticeKind {
     Recording,
     /// The `captions` frame (`captions.rs`, W6).
     Captions,
-    /// The `presenter` frame of the Assist presenter (plans/Assist-Presenter.md §2.10).
+    /// The `presenter` frame of the Assist presenter (plans/archive/Assist-Presenter.md §2.10).
     Presenter,
 }
 

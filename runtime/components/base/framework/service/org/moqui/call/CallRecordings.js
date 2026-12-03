@@ -114,7 +114,7 @@ function canRead(recording, userId) {
 
 /**
  * The presenter's call tab is no one to tell or to wait for: the recording's notice to the people covers its picture
- * (plans/Assist-Presenter.md §2.10).
+ * (plans/archive/Assist-Presenter.md §2.10).
  */
 const isPersonLeg = (leg) => leg.legTypeEnumId !== 'CltBrowser'
 

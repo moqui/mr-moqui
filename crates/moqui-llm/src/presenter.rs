@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A presenter request's run (plans/Assist-Presenter.md §2.6, D25): the host's queue of a presenter session starts one
-//! request at a time, and each runs here as its requester, in the requester's own conversation with the profile in the
-//! call's room (as a chat mention does), on the `presenter` surface, which adds the browser tool. The session's state
-//! (the content tab's page and size, the last requests' outcomes) is the run's volatile context block, not the message.
+//! A presenter request's run (plans/archive/Assist-Presenter.md §2.6, D25): the host's queue of a presenter session
+//! starts one request at a time, and each runs here as its requester, in the requester's own conversation with the
+//! profile in the call's room (as a chat mention does), on the `presenter` surface, which adds the browser tool. The
+//! session's state (the content tab's page and size, the last requests' outcomes) is the run's volatile context block,
+//! not the message.
 
 use std::sync::Arc;
 
@@ -57,7 +58,7 @@ pub trait PresenterHooks: Send + Sync {
     fn observe(&self, factory: &Arc<ExecutionContextFactory>, batch: &RunEvents);
 
     /// A message mentioning `request.agent_user_id` in `request.room_id`: a presenter's request when that user is the
-    /// chat user of a live presenter in the room's call (plans/Assist-Presenter.md §2.6).
+    /// chat user of a live presenter in the room's call (plans/archive/Assist-Presenter.md §2.6).
     fn room_request(&self, factory: &Arc<ExecutionContextFactory>, request: &RoomRequest) -> Routed;
 
     /// A paused presenter run is about to go on here (an approval decided on this node): true when its session's

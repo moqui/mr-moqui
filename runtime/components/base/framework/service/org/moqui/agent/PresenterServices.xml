@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Assist as a presenter in a call (plans/Assist-Presenter.md): a host starts a presenter session with a presenter
+<!-- Assist as a presenter in a call (plans/archive/Assist-Presenter.md): a host starts a presenter session with a presenter
     profile (an agent whose surfaces have presenter); a browser worker runs its Chromium, signed in as the profile's
     run-as user under the read fence; requests run one at a time, each as its requester. Implemented in moqui-host
     (src/presenter/services.rs) under its presenter feature. A refusal adds an error and answers a reasonCode. -->
@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="PresenterReadiness" type="rust" location="moqui_host::presenter::services::check_presenter_readiness">
         <description>The readiness provider agent.presenterWorkers, answering the readiness contract's checks and
             changing nothing: warning CHILD_WORKER for a browser worker started as a child of a production server (as its
-            user, with its files in reach: plans/Assist-Presenter.md §2.2), NO_WORKER when no worker may take a session
+            user, with its files in reach: plans/archive/Assist-Presenter.md §2.2), NO_WORKER when no worker may take a session
             (none connected, or its sandbox refused); ready otherwise, or while the presenter is off. Refuses
             (PERMISSION_DENIED) a caller with neither ADMIN_OVERVIEW_VIEW nor AgentAdmin.</description>
         <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
@@ -191,7 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="stageLost" noun="Presenter" type="rust" location="moqui_host::presenter::call::stage_lost"
             authenticate="false" allow-remote="false">
         <description>From CallStage after the commit: the presenter's stage (kind browser) was stopped or taken; it pauses
-            and its running request is cancelled (plans/Assist-Presenter.md §2.4).</description>
+            and its running request is cancelled (plans/archive/Assist-Presenter.md §2.4).</description>
         <in-parameters>
             <parameter name="callLegId" required="true"/>
             <parameter name="reason"/>
@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="false" allow-remote="false">
         <description>From Calls.js after the commit: the presenter's call tab connected again (its socket was lost and came
             back), which ended its stage; a live presenter takes the stage again, or pauses (stageTaken) when another
-            presenter took it meanwhile (plans/Assist-Presenter.md §2.4).</description>
+            presenter took it meanwhile (plans/archive/Assist-Presenter.md §2.4).</description>
         <in-parameters><parameter name="callLegId" required="true"/></in-parameters>
     </service>
 
@@ -227,7 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="signIn" noun="Presenter" type="rust" location="moqui_host::presenter::services::sign_in_presenter"
             authenticate="anonymous-all" allow-remote="false">
         <description>The presenter browser's sign-in (/presenter/signin): takes its one-time key once and marks the web
-            session (plans/Assist-Presenter.md §2.3).</description>
+            session (plans/archive/Assist-Presenter.md §2.3).</description>
         <in-parameters><parameter name="key" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>

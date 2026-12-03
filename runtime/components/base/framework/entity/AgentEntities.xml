@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="a2aSkillsJson" type="text-long"/>
         <field name="isSystem" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
-        <!-- A presenter profile (surfaces has presenter; plans/Assist-Presenter.md §2.1): who may pick it besides AgentUse,
+        <!-- A presenter profile (surfaces has presenter; plans/archive/Assist-Presenter.md §2.1): who may pick it besides AgentUse,
             and the cap of one presenter session over all its requests, which a host may raise once up to the max -->
         <field name="usePermissionId" type="id"/>
         <field name="sessionMaxTokens" type="number-integer"/>
@@ -880,10 +880,10 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="classificationEnumId"/></relationship>
     </entity>
 
-    <!-- ========== The presenter (plans/Assist-Presenter.md) ========== -->
+    <!-- ========== The presenter (plans/archive/Assist-Presenter.md) ========== -->
 
     <entity entity-name="AgentPresenterSession" package="moqui.agent" use="transactional" cache="never">
-        <description>Assist as a presenter in a call (plans/Assist-Presenter.md §2.1): the call, the profile (an agent whose
+        <description>Assist as a presenter in a call (plans/archive/Assist-Presenter.md §2.1): the call, the profile (an agent whose
             surfaces have presenter), the host who started it, the worker and the node that holds its link, the status
             (AgpnStarting, AgpnLive, AgpnPaused, AgpnEnded), the content tab's size (WIDTHxHEIGHTxSCALE), whether
             external sites are allowed and guests may watch, the totals of its requests' runs against the profile's
@@ -926,7 +926,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="AgentPresenterDirector" package="moqui.agent" use="transactional" cache="never">
-        <description>A user a host named to direct a presenter session (plans/Assist-Presenter.md §2.6); the call's hosts
+        <description>A user a host named to direct a presenter session (plans/archive/Assist-Presenter.md §2.6); the call's hosts
             direct it without a row.</description>
         <field name="presenterSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -965,7 +965,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="BrowserWorker" package="moqui.agent" use="nontransactional" cache="never">
-        <description>A browser worker a node holds a link to (plans/Assist-Presenter.md §2.2, D23), kept as CallMediaNode
+        <description>A browser worker a node holds a link to (plans/archive/Assist-Presenter.md §2.2, D23), kept as CallMediaNode
             is: the node refreshes it while the link is up; one whose heartbeat is older than a minute is gone.</description>
         <field name="workerId" type="text-medium" is-pk="true"/>
         <field name="instanceId" type="text-medium"><description>The node holding the link</description></field>

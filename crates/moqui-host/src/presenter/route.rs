@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which node does a session's work (plans/Assist-Presenter.md §2.2): only the node that holds the link to the
+//! Which node does a session's work (plans/archive/Assist-Presenter.md §2.2): only the node that holds the link to the
 //! session's browser worker (its owner, `ownerInstanceId`) can reach its browser. A request, a host's resume, a run's
 //! end or an approval may come to any node of a cluster; there the work is asked of the owner over the cluster's
 //! `presenter` topic once the caller's transaction commits: the queue's next request (`next`), a paused run's resume

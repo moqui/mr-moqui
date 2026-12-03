@@ -1009,8 +1009,8 @@ fn following_a_screen_forwards_its_video_only_to_a_guest() {
     );
 }
 
-/// The Assist presenter's video while its host has not let guests watch (plans/Assist-Presenter.md §2.10): the members
-/// get the screen, a guest does not; once guests may watch, the guest gets it too.
+/// The Assist presenter's video while its host has not let guests watch (plans/archive/Assist-Presenter.md §2.10): the
+/// members get the screen, a guest does not; once guests may watch, the guest gets it too.
 #[test]
 fn a_members_only_screen_reaches_the_members_and_not_a_guest() {
     let mut net = Net::new();

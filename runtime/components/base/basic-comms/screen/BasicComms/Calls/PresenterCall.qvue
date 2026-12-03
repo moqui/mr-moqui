@@ -11,7 +11,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Assist presenter's call tab (plans/Assist-Presenter.md §2.4), which PresenterCall.xml serves in the qvue render
+<!-- The Assist presenter's call tab (plans/archive/Assist-Presenter.md §2.4), which PresenterCall.xml serves in the qvue render
     mode. It is driven by its browser worker over window.presenterCall:
       state    joining (the call store and the notification socket are not ready), joined (ready to capture), capturing,
                live (the capture is this leg's screen and the join is sent), failed (error says why)

@@ -376,7 +376,7 @@
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
             direct-path="true" forward-ring-seconds="30" forward-max-hops="5">
         <agent url="" token="" token-file="" services=""/>
-        <!-- The Assist presenter (plans/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
+        <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
             opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit. -->

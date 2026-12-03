@@ -1,4 +1,4 @@
-// The Assist presenter's services (org.moqui.agent.PresenterServices, plans/Assist-Presenter.md §2.1, §2.3): a
+// The Assist presenter's services (org.moqui.agent.PresenterServices, plans/archive/Assist-Presenter.md §2.1, §2.3): a
 // presenter profile's run-as user is a service user whose own groups only view (D22), and start#PresenterSession
 // refuses when the presenter is off, for a caller who is not a host of the call, in an end-to-end encrypted call, for a
 // profile the host may not use, a call with a presenter or no room, a profile whose account writes, external sites, and

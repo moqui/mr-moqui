@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The node's side of the Assist presenter (plans/Assist-Presenter.md): the browser workers this node dials
+//! The node's side of the Assist presenter (plans/archive/Assist-Presenter.md): the browser workers this node dials
 //! ([`link`], D23), the presenter sessions it owns, the `browser` tool's provider ([`moqui_llm::browser`]) and the
 //! hooks of presenter runs, and `org.moqui.agent.PresenterServices` ([`services`]). The settings are the conf's
 //! `calls/presenter` element, read when used, so a change applies to the next session.

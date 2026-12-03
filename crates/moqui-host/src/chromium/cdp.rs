@@ -15,7 +15,8 @@
 //! The DevTools Protocol over the browser's pipe (on Unix: its descriptors 3 and 4, each message JSON ending in a NUL;
 //! SEC-SCR-10), or over its WebSocket elsewhere: commands with an id and a reply, and events routed by the flat session
 //! they belong to, and the browser's own events (no session) to one listener. Shared by the PDF engine and the browser
-//! worker (plans/Assist-Presenter.md §2.2). Messages stay `serde_json::Value`, so the workspace's `arbitrary_precision` numbers parse.
+//! worker (plans/archive/Assist-Presenter.md §2.2). Messages stay `serde_json::Value`, so the workspace's
+//! `arbitrary_precision` numbers parse.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
