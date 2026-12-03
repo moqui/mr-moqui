@@ -30,6 +30,14 @@
     <!-- The phone's contacts (PhoneBook.kt, plans/archive/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
         picker's search, read on the phone only; asked at the first search, with the reason. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- The server's contact books in the phone's contacts, both ways (ContactsSync.kt, plans/Comms-Messaging2.md §4):
+        written by the sync adapter under the app's own account only; asked with READ_CONTACTS only when the user turns
+        the sync on, after the app's dialog that says why. The sync settings are the account's automatic and periodic
+        syncs, and its last sync's state. -->
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
+    <uses-permission android:name="android.permission.READ_SYNC_STATS" />
     <!-- Whether the app's calling account is turned on (DialAccount.kt): Telecom tells an app its own account with no
          permission before Android 12 and from Android 15 (getRegisteredPhoneAccounts), but on 12 to 14 only with this one.
          Declared for those versions alone, and asked only by the notification check's Calling accounts row, after a
@@ -196,6 +204,29 @@
         <receiver
             android:name=".ChatActionReceiver"
             android:exported="false" />
+        <!-- The contacts sync (plans/Comms-Messaging2.md §4): the app's account type, whose authenticator makes no account
+            and gives out no token (Add account opens the app), and the sync adapter, which AccountManager and the sync
+            manager bind. No android.provider.CONTACTS_STRUCTURE metadata: the account is Android's writable fallback type. -->
+        <service
+            android:name=".ContactsAuthenticatorService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accounts.AccountAuthenticator"
+                android:resource="@xml/authenticator" />
+        </service>
+        <service
+            android:name=".ContactsSyncService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.content.SyncAdapter" />
+            </intent-filter>
+            <meta-data
+                android:name="android.content.SyncAdapter"
+                android:resource="@xml/syncadapter" />
+        </service>
         <!-- UnifiedPush's events: an account's endpoint and its messages (UnifiedPushService.kt; the connector's own
             receiver, exported, hands them over to this, which is not) -->
         <service
