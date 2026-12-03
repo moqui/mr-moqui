@@ -883,6 +883,64 @@ fn a_mail_state_change_sends_what_was_seen_and_keeps_a_conflict() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MD5-5: a thread whose change failed on the server (a lock timeout: a fault, not a refusal) is not lost: the operation
+/// keeps only that thread and sends it again after the backoff, under a request ref of its own (the first one would answer
+/// what it answered); a thread refused is left as it was.
+#[test]
+fn a_mail_state_change_sends_a_thread_that_faulted_again() {
+    let (store, dir) = store("state-fault");
+    let targets = json!([{ "store": "email", "threadId": "T1" }, { "store": "email", "threadId": "T2" },
+        { "store": "email", "threadId": "T3" }]);
+    queue_md5(
+        &store,
+        outbox::MAIL_STATE,
+        json!({ "targets": targets, "action": "archive" }),
+        &[],
+        NOW,
+        false,
+    );
+    let op = store.lock().unwrap().outbox_list().remove(0);
+    let server = Server::default();
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 1, "failedList": [
+            { "key": "email:T2", "message": "lock wait timeout", "fault": true },
+            { "key": "email:T3", "message": "Email message T3 not found" }] })),
+    );
+    run_md5(&server, &store, NOW + 1);
+    let asked = server.take();
+    assert!(asked[0].1.contains(&format!("clientRef={}", op.id)));
+    let kept = store
+        .lock()
+        .unwrap()
+        .outbox_get(&op.id)
+        .expect("kept for the thread that faulted");
+    assert_eq!(kept.state, OutboxState::Retry);
+    assert!(kept.next_ms > NOW + 1, "after the backoff");
+    let narrowed = outbox::payload_of(&kept);
+    assert_eq!(narrowed["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(narrowed["targets"][0]["threadId"], "T2");
+    let again_ref = narrowed["requestRef"].as_str().unwrap().to_string();
+    assert_ne!(again_ref, op.id);
+    // sent again when due: that thread only, under its own ref, and done
+    forget(&server, &format!("{MAIL}/state"));
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 1, "failedList": [] })),
+    );
+    run_md5(&server, &store, kept.next_ms + 1);
+    let asked = server.take();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].1.contains(&format!("clientRef={again_ref}")), "{}", asked[0].1);
+    assert!(
+        asked[0].1.contains("T2") && !asked[0].1.contains("T3"),
+        "{}",
+        asked[0].1
+    );
+    assert!(store.lock().unwrap().outbox_list().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_server_of_md4_is_sent_no_seen() {
     let (store, dir) = store("seen-md4");

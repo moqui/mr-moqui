@@ -199,11 +199,14 @@ transaction ([Services](../logic/Services.md)). The lists are arrays, empty when
 |---|---|
 | `addMessage(message, type)` | A message for the user; the type is `info` (the default), `success`, `warning` or `danger` |
 | `addPublic(message, type)` | A message that a public site or portal may also show; it is in `messages` and `publicMessages` |
-| `addError(message)` | An error: a refusal, which a web answer gives the status 400 (a body that throws is a fault, 500: [Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
+| `addError(message, errorClass)` | An error: a refusal, which a web answer gives the status 400 (a body that throws is a fault, 500: [Services](../logic/Services.md#the-status-of-an-answer-with-errors)); with an `errorClass` (as `errorClass(err)` gives it) one of that class: `fault` (500), `authenticationRequired` (401), `unauthorized` (403) |
 | `addValidationError(form, field, serviceName, message)` | An error for one field of a form or service; its message is also in `errors` |
 | `addFault(message)` | An error that is a fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a 500 and a client tries the request again. Use it where a script catches a failure and records it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `hasError()` | Whether there is an error |
 | `hasFault()` | Whether an error now held is a fault (`addFault`, a service body that threw), so a web answer with it is a 500 |
+| `errorClass(error)` | The class of a caught error: `refusal`, `fault`, `authenticationRequired` or `unauthorized`, by its `moquiErrorKind` (a fault kind winning over the refusal mark), else `refusal` for `moquiRefusal: true`, else `fault`. With no argument, the class that decides the errors now held (a fault, then a sign-in, then an authorization refusal, then a refusal), null with none |
+| `errorMark(errorClass)` | The marks for an error a script throws of that class, or of the errors now held: `{moquiRefusal: true}` for refusals, `{moquiErrorKind}` for a sign-in or an authorization refusal, `{}` for a fault. A helper that clears the errors before it throws keeps their class with `throw Object.assign(new Error(errors), ec.message.errorMark())`, taken before the clear |
+| `errorStatus()` | The status a web answer with the errors now held gets: 500 with a fault, else 401, 403, then 400; 200 with none |
 | `isFault(error)` | Whether a caught error is a fault: true unless it carries a refusal's kind (`moquiErrorKind` of `NotFound`, `Conflict`, `Unprocessable`, `Validation`, `BadRequest`, `MethodNotAllowed`, or a sign-in or authorization refusal) or the refusal mark `moquiRefusal: true`. For `catch (err) { ec.message.isFault(err) ? ec.message.addFault(...) : ec.message.addError(...) }` |
 | `errors` | The error texts, a validation error's message among them |
 | `errorsString`, `getErrorsString()` | The errors as one text, each on a line |

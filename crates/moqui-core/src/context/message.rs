@@ -65,6 +65,60 @@ impl ErrorClass {
             _ => Self::Fault,
         }
     }
+
+    /// The kind an error of this class is thrown or answered with: a Conflict for a refusal, a general error for a
+    /// fault, a sign-in or an authorization refusal's own.
+    pub fn kind(self) -> super::ErrorKind {
+        match self {
+            Self::Refusal => super::ErrorKind::Conflict,
+            Self::Fault => super::ErrorKind::General,
+            Self::AuthenticationRequired => super::ErrorKind::AuthenticationRequired,
+            Self::Unauthorized => super::ErrorKind::Unauthorized,
+        }
+    }
+
+    /// The status of a web answer with errors of this class at worst ([`MessageFacade::class_since`]).
+    pub fn status(self) -> u16 {
+        match self {
+            Self::Refusal => 400,
+            Self::Fault => 500,
+            Self::AuthenticationRequired => 401,
+            Self::Unauthorized => 403,
+        }
+    }
+
+    /// Its name, as a script and the edge link give it: `refusal`, `fault`, `authenticationRequired`, `unauthorized`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Refusal => "refusal",
+            Self::Fault => "fault",
+            Self::AuthenticationRequired => "authenticationRequired",
+            Self::Unauthorized => "unauthorized",
+        }
+    }
+
+    /// The class of a [`Self::name`], `None` for another text.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            Self::Refusal,
+            Self::Fault,
+            Self::AuthenticationRequired,
+            Self::Unauthorized,
+        ]
+        .into_iter()
+        .find(|class| class.name() == name)
+    }
+
+    /// Which of two classes decides an answer: a fault, then a sign-in refusal, then an authorization refusal, then a
+    /// refusal.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Fault => 3,
+            Self::AuthenticationRequired => 2,
+            Self::Unauthorized => 1,
+            Self::Refusal => 0,
+        }
+    }
 }
 
 /// How many errors a [`MessageFacade`] had, so the ones added after can be taken back out.
@@ -240,16 +294,17 @@ impl MessageFacade {
     /// records it as they were: a general error (a fault) with a fault among them, else a sign-in or an authorization
     /// refusal's kind with one, else a Conflict (a refusal); `None` with none.
     pub fn kind_since(&self, mark: ErrorMark) -> Option<super::ErrorKind> {
-        let added = self.classes.get(mark.errors..).filter(|added| !added.is_empty())?;
-        Some(if added.contains(&ErrorClass::Fault) {
-            super::ErrorKind::General
-        } else if added.contains(&ErrorClass::AuthenticationRequired) {
-            super::ErrorKind::AuthenticationRequired
-        } else if added.contains(&ErrorClass::Unauthorized) {
-            super::ErrorKind::Unauthorized
-        } else {
-            super::ErrorKind::Conflict
-        })
+        self.class_since(mark).map(ErrorClass::kind)
+    }
+
+    /// The class that decides the errors added since `mark` (a fault, then a sign-in refusal, then an authorization
+    /// refusal, then a refusal), `None` with none; since `ErrorMark::default()`, of all the errors held.
+    pub fn class_since(&self, mark: ErrorMark) -> Option<ErrorClass> {
+        self.classes
+            .get(mark.errors..)?
+            .iter()
+            .copied()
+            .max_by_key(|class| class.rank())
     }
 
     /// For each of [`Self::errors`], its class, so a caller that puts errors back can keep it.

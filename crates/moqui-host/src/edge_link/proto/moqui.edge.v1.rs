@@ -401,6 +401,10 @@ pub struct DelegateReply {
     /// they were answered with then.
     #[prost(bool, repeated, tag = "3")]
     pub faults: ::prost::alloc::vec::Vec<bool>,
+    /// For each of errors, its class (MD5-5): refusal, fault, authenticationRequired or unauthorized, so a sign-in or an
+    /// authorization refusal stays one (a 401 or 403 a client holds). A node that sends none has faults read instead.
+    #[prost(string, repeated, tag = "4")]
+    pub classes: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// One record of a replicated set.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

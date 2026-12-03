@@ -584,8 +584,13 @@ impl LocalLink for LocalService {
             } else {
                 answer.result.to_string()
             },
+            faults: answer
+                .classes
+                .iter()
+                .map(|class| *class == moqui_core::context::ErrorClass::Fault)
+                .collect(),
+            classes: answer.classes.iter().map(|class| class.name().to_string()).collect(),
             errors: answer.errors,
-            faults: answer.faults,
         }))
     }
 }

@@ -2285,8 +2285,8 @@ impl EdgeServer {
         };
         Ok(DelegateAnswer {
             result,
+            classes: moqui_core::edge::delegate::reply_classes(&reply.errors, &reply.classes, &reply.faults),
             errors: reply.errors,
-            faults: reply.faults,
         })
     }
 

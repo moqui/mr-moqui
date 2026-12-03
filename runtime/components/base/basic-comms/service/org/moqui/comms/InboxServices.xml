@@ -776,7 +776,8 @@ along with this software (see the LICENSE.md file). If not, see
             through apply#Labels). Mail goes through org.moqui.mail.EmailClientServices (set#MessageFlags, archive#Messages,
             trash#Messages, report#Spam, snooze#Messages, move#Messages, apply#Labels); each checks the user's access, and
             a target the user does not reach is "not found". Each target is changed in a transaction of its own: one that is
-            refused or fails is named in failedList ({key, message}) with why, and the others are changed.
+            refused or fails is named in failedList ({key, message}) with why, and the others are changed; one that failed
+            rather than was refused (a lock timeout, a deadlock) has fault true, which an outbox sends again (MD5-5).
 
             seen, on a target a client queued offline, is the state the client saw for the fields its action changes
             ({isRead}, {isFlagged}, {archived}, {snoozedThruDate}, {emailFolderId}, {labelIds}, and latestMessageId, the newest
@@ -816,6 +817,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (action === 'move' && !emailFolderId) { ec.message.addError(ec.l10n.localize('Move to which folder?')); return }
             const asList = (value) => value == null ? [] : (typeof value === 'string' ? value.split(',') : Array.from(value)).map((id) => String(id).trim()).filter((id) => id)
             const MAIL = 'org.moqui.mail.EmailClientServices'
+            // a target this service refuses itself: not a fault, so an outbox does not send it again (MD5-5)
+            const refusal = (text) => Object.assign(new Error(text), {moquiRefusal: true})
             for (const target of targets) {
                 const store = target?.store
                 const key = `${store}:${target?.emailMessageId || target?.communicationEventId || target?.threadId}`
@@ -825,7 +828,7 @@ along with this software (see the LICENSE.md file). If not, see
                     let parameters = null
                     if (store === 'email') {
                         const one = target.emailMessageId ? {emailMessageId: target.emailMessageId} : {rootEmailMessageId: target.threadId}
-                        if (!one.emailMessageId && !one.rootEmailMessageId) throw new Error('no message')
+                        if (!one.emailMessageId && !one.rootEmailMessageId) throw refusal('no message')
                         // a flag goes on the newest message of a thread, as Gmail stars one message
                         let flagOne = one
                         if (action === 'flag' && !target.emailMessageId) {
@@ -844,7 +847,7 @@ along with this software (see the LICENSE.md file). If not, see
                             case 'unsnooze': name = 'snooze#Messages'; parameters = Object.assign({unsnooze: true}, one); break
                             case 'move': name = 'move#Messages'; parameters = Object.assign({emailFolderId: emailFolderId}, one); break
                             case 'labels': name = 'apply#Labels'; parameters = Object.assign({addLabelIdList: asList(addLabelIdList), removeLabelIdList: asList(removeLabelIdList)}, one); break
-                            default: throw new Error(ec.l10n.localize('Mail threads are not closed'))
+                            default: throw refusal(ec.l10n.localize('Mail threads are not closed'))
                         }
                         name = MAIL + '.' + name
                         // queued offline: only while the server is as the client saw it; else the server's state wins
@@ -860,14 +863,17 @@ along with this software (see the LICENSE.md file). If not, see
                                 continue
                             }
                         }
-                    } else throw new Error(`Unknown store ${store}`)
+                    } else throw refusal(`Unknown store ${store}`)
                     ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).call()
                     if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
                     updatedCount++
                     doneKeys.push(key)
                 } catch (err) {
                     const message = err && err.message ? err.message : String(err)
-                    failedList.push({key: key, message: message})
+                    // a target that failed (a lock timeout, a deadlock) rather than refused is marked a fault, so an outbox tries
+                    // it again (MD5-5): by the errors its call left, else by the throw
+                    const fault = ec.message.hasError() ? ec.message.hasFault() : ec.message.isFault(err)
+                    failedList.push(fault ? {key: key, message: message, fault: true} : {key: key, message: message})
                     ec.logger.warn(`Inbox ${action} of ${key} by user ${ec.user.userId} not done: ${message}`)
                 } finally {
                     ec.message.clearErrors()

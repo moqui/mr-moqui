@@ -215,6 +215,9 @@ enum Outcome {
     Conflict { current: Value, payload: Option<Value> },
     /// No longer in the outbox (discarded, its echo came, its account's data deleted): nothing to change.
     Gone,
+    /// Done in part: what failed on the server (a fault, not a refusal: a lock timeout, a deadlock) is sent again after
+    /// the backoff, as `payload`, a mail state change narrowed to those threads under a request ref of its own (MD5-5).
+    Partly { payload: Value, message: Option<String> },
 }
 
 /// Send what is due of one account, claim by claim, until nothing is due.
@@ -259,10 +262,14 @@ pub(crate) fn flush(job: &Job<'_>) -> Flushed {
                 other => (other, false),
             };
             // a refused one does not hold up its target (the store's order rule); one to retry or held does
-            if let Outcome::NotSent(status, _) = &outcome {
-                if classify(*status) != Next::Fail && !meshed {
-                    stopped.insert(order);
-                }
+            // and a part sent again (MD5-5) holds it up as a retry does
+            let holds = match &outcome {
+                Outcome::NotSent(status, _) => classify(*status) != Next::Fail && !meshed,
+                Outcome::Partly { .. } => true,
+                _ => false,
+            };
+            if holds {
+                stopped.insert(order);
             }
             settle(job, &op, outcome, &mut flushed);
         }
@@ -328,6 +335,20 @@ fn settle(job: &Job<'_>, op: &OutboxOp, outcome: Outcome, flushed: &mut Flushed)
             with(job.store, |store| store.outbox_remove(&op.id).map(|_| ()))
         }
         Outcome::Gone => return,
+        Outcome::Partly { payload, message } => {
+            tracing::info!("Outbox {} ({}): done in part, the rest tried again", op.id, op.kind);
+            with(job.store, |store| {
+                store.atomic(|store| {
+                    store.outbox_set_payload(&op.id, &payload.to_string())?;
+                    store
+                        .outbox_update(
+                            &op.id,
+                            &update(OutboxState::Retry, now + backoff_ms(op.attempts), message),
+                        )
+                        .map(|_| ())
+                })
+            })
+        }
         Outcome::Paused => {
             put_back(job, op);
             return;
@@ -915,17 +936,22 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
         .filter(|entry| entry["reason"].as_str() == Some("conflict"))
         .cloned()
         .collect();
-    if failed.len() > conflicts.len() {
+    // a target that failed on the server rather than was refused (a lock timeout, a deadlock) is not lost (MD5-5)
+    let faults: Vec<Value> = failed
+        .iter()
+        .filter(|entry| entry["fault"].as_bool() == Some(true))
+        .cloned()
+        .collect();
+    if failed.len() > conflicts.len() + faults.len() {
         tracing::warn!(
             "Outbox {}: some threads were not changed: {}",
             op.id,
             json["failedList"]
         );
     }
-    if conflicts.is_empty() {
+    if conflicts.is_empty() && faults.is_empty() {
         return Outcome::Done(None);
     }
-    // the operation keeps the threads that conflict, for the user to see, retry or discard
     let key_of = |target: &Value| {
         let id = target["emailMessageId"]
             .as_str()
@@ -934,24 +960,52 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             .unwrap_or("");
         format!("{}:{id}", target["store"].as_str().unwrap_or("email"))
     };
-    let mut narrowed = payload.clone();
-    let kept: Vec<Value> = payload["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|target| {
-            let key = key_of(target);
-            conflicts
-                .iter()
-                .any(|entry| entry["key"].as_str() == Some(key.as_str()))
-        })
-        .cloned()
-        .collect();
-    narrowed["targets"] = Value::Array(kept);
+    let narrowed_to = |entries: &[Value]| {
+        let mut narrowed = payload.clone();
+        let kept: Vec<Value> = payload["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| {
+                let key = key_of(target);
+                entries.iter().any(|entry| entry["key"].as_str() == Some(key.as_str()))
+            })
+            .cloned()
+            .collect();
+        narrowed["targets"] = Value::Array(kept);
+        narrowed
+    };
+    if !faults.is_empty() {
+        // the threads that failed, with those that conflict (they come back as a conflict once the rest went), sent again
+        // under a request ref of their own: the request's own ref answers what it answered the first time
+        let mut again: Vec<Value> = faults.clone();
+        again.extend(conflicts.iter().cloned());
+        let mut narrowed = narrowed_to(&again);
+        narrowed["requestRef"] = json!(retry_ref(&op.id, op.attempts));
+        let message = faults
+            .iter()
+            .filter_map(|entry| entry["message"].as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Outcome::Partly {
+            payload: narrowed,
+            message: (!message.is_empty()).then_some(message),
+        };
+    }
+    // the operation keeps the threads that conflict, for the user to see, retry or discard
+    let narrowed = narrowed_to(&conflicts);
     Outcome::Conflict {
         current: json!({ "conflicts": conflicts }),
         payload: Some(narrowed),
     }
+}
+
+/// The request ref of the `attempts`th send again of operation `id`'s failed part: plain, at most 64 characters, as the
+/// server takes a `clientRef`.
+fn retry_ref(id: &str, attempts: u32) -> String {
+    let suffix = format!(".r{attempts}");
+    let base: String = id.chars().take(64 - suffix.len()).collect();
+    format!("{base}{suffix}")
 }
 
 /// A message's edit, redaction, reaction or poll vote, once by its `clientRef`.
