@@ -275,12 +275,15 @@ module.exports = {
             const room = this.rooms.find((item) => item.chatRoomId === payload.chatRoomId);
             if (!room) { this.scheduleRooms(); return; }
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            if (event.type === 'message' && event.threadRootEventSeq == null) {
+            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
+            // only up to itself, as the server does (append#Event)
+            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.sentDate;
+                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
             } else if (event.type === 'redaction' || event.type === 'membership' || event.type === 'system') this.scheduleRooms();
         },
         measure() {
@@ -11633,18 +11636,21 @@ module.exports = {
             if (!room) { this.scheduleRooms(); return; }
             const me = this.me.userId;
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            if (event.type === 'message' && event.threadRootEventSeq == null) {
+            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
+            // only up to itself, as the server does (append#Event)
+            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.sentDate;
+                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
             } else if (event.type === 'edit' && room.lastMessage && Number(event.editsEventSeq) === Number(room.lastMessage.eventSeq)) {
                 room.lastMessage.snippet = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
             } else if (event.type === 'redaction' && room.lastMessage && Number(event.relatesToEventSeq) === Number(room.lastMessage.eventSeq)) {
                 this.scheduleRooms();
             }
-            if (event.type === 'message' && event.senderUserId !== me && room.chatRoomId !== this.roomId) {
+            if (event.type === 'message' && !event.backfill && event.senderUserId !== me && room.chatRoomId !== this.roomId) {
                 const mentioned = (event.mentions || []).includes(me);
                 const wants = mentioned || ((room.notificationLevelEnumId || 'CnlAll') === 'CnlAll' && !room.isMuted);
                 if (wants && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet())) chime();
