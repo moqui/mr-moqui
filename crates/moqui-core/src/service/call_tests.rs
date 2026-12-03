@@ -1702,6 +1702,8 @@ fn stamp_fixture(tag: &str) -> PathBuf {
             <relationship type="many" related="moqui.test.StampLine" short-alias="lines"><key-map field-name="plainId"/></relationship>
         </entity><entity entity-name="StampLine" package="moqui.test" optimistic-lock="true">
             <field name="plainId" type="id" is-pk="true"/><field name="lineId" type="id" is-pk="true"/>
+        </entity><entity entity-name="StampNote" package="moqui.test" optimistic-lock="true">
+            <field name="plainId" type="id" is-pk="true"/><field name="noteId" type="id" is-pk="true"/>
         </entity></entities>"#,
     )
     .unwrap();
@@ -1875,11 +1877,17 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         &[("plainId", Value::string("QUEUED")), ("lineId", Value::string("1"))],
     )
     .unwrap();
-    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new
-    let line = |id: &str| {
+    call(
+        "create#moqui.test.StampNote",
+        &[("plainId", Value::string("QUEUED")), ("noteId", Value::string("1"))],
+    )
+    .unwrap();
+    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new; and two notes
+    // nested by their entity's name, with no relationship, whose key takes the parent's primary key
+    let child = |field: &str, id: &str| {
         Value::Map(
             [
-                ("lineId".to_string(), Value::string(id)),
+                (field.to_string(), Value::string(id)),
                 ("lastUpdatedStamp".to_string(), old.clone()),
             ]
             .into_iter()
@@ -1889,7 +1897,11 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
     let given = [
         ("plainId", Value::string("QUEUED")),
         ("lastUpdatedStamp", old.clone()),
-        ("lines", Value::List(vec![line("1"), line("2")])),
+        ("lines", Value::List(vec![child("lineId", "1"), child("lineId", "2")])),
+        (
+            "moqui.test.StampNote",
+            Value::List(vec![child("noteId", "1"), child("noteId", "2")]),
+        ),
     ];
     assert!(queued(&given).contains_key("lastUpdatedStamp"));
     {
@@ -1913,14 +1925,17 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         // optimistic-lock version stays, as it would in a call run here
         let parameters = queued(&given);
         assert!(!parameters.contains_key("lastUpdatedStamp"), "{parameters:?}");
-        let Some(Value::List(lines)) = parameters.get("lines") else {
-            panic!("{parameters:?}")
+        let stamped = |key: &str| -> Vec<bool> {
+            let Some(Value::List(children)) = parameters.get(key) else {
+                panic!("{parameters:?}")
+            };
+            children
+                .iter()
+                .map(|child| matches!(child, Value::Map(map) if map.contains_key("lastUpdatedStamp")))
+                .collect()
         };
-        let stamped: Vec<bool> = lines
-            .iter()
-            .map(|line| matches!(line, Value::Map(map) if map.contains_key("lastUpdatedStamp")))
-            .collect();
-        assert_eq!(stamped, [true, false], "{parameters:?}");
+        assert_eq!(stamped("lines"), [true, false], "{parameters:?}");
+        assert_eq!(stamped("moqui.test.StampNote"), [true, false], "{parameters:?}");
         // a store of an optimistic-lock entity's row checks the stamp; a new row's is dropped
         let stale = call(
             "store#moqui.test.StampLocked",

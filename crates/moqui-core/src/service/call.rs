@@ -422,7 +422,7 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     // no request to tell it so
     if def.kind == ServiceKind::EntityAuto && from_request() {
         if let Some(facade) = &facade {
-            drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned);
+            drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
         }
     }
     let username = crate::user::current_username().ok().flatten();
@@ -1732,6 +1732,10 @@ pub(crate) fn posted_stamp_kept(
     noun: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> bool {
+    // nothing to keep, so no row to look for
+    if !parameters.contains_key("lastUpdatedStamp") {
+        return false;
+    }
     let optimistic = facade
         .with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))
         .unwrap_or(false);
@@ -1762,8 +1766,18 @@ fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, V
 
 /// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
 /// nested in them (each stored, as [`nest`] runs it), unless [`posted_stamp_kept`] keeps it: as the call would if it
-/// ran here. A nested record's key takes its parent's fields the relationship names, as [`fill_link`] gives them.
-fn drop_posted_stamps(facade: &EntityFacade, verb: &str, noun: &str, parameters: &mut BTreeMap<String, Value>) {
+/// ran here. A nested record's key takes what [`fill_link`] gives it from its parent's parameters. As [`run_entity`],
+/// no deeper than 8 levels: a call nested deeper is refused when it runs.
+fn drop_posted_stamps(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &mut BTreeMap<String, Value>,
+    depth: u32,
+) {
+    if depth > 8 {
+        return;
+    }
     if !posted_stamp_kept(facade, verb, noun, parameters) {
         parameters.remove("lastUpdatedStamp");
     }
@@ -1787,15 +1801,9 @@ fn drop_posted_stamps(facade: &EntityFacade, verb: &str, noun: &str, parameters:
                 continue;
             };
             let mut record = copy_map(entries.iter());
-            for (source, target) in &link.pairs {
-                if blank(record.get(target)) {
-                    if let Some(value) = parent.get(source).filter(|value| !is_empty(value)) {
-                        record.insert(target.clone(), value.clone());
-                    }
-                }
-            }
+            fill_link(&mut record, &parent, None, &link);
             let had_stamp = record.contains_key("lastUpdatedStamp");
-            drop_posted_stamps(facade, "store", &link.entity, &mut record);
+            drop_posted_stamps(facade, "store", &link.entity, &mut record, depth + 1);
             if had_stamp && !record.contains_key("lastUpdatedStamp") {
                 entries.shift_remove("lastUpdatedStamp");
             }
@@ -2147,7 +2155,7 @@ fn nest(
             continue;
         };
         for mut child in children {
-            fill_link(&mut child, parameters, record, &link);
+            fill_link(&mut child, parameters, Some(record), &link);
             run_entity(facade, child_verb, &link.entity, &child, depth + 1, call)?;
         }
     }
@@ -2330,12 +2338,23 @@ fn expand_key_map(relationship_type: &str, key_map: &[KeyMap], fields: &[FieldSn
         .collect()
 }
 
-fn fill_link(child: &mut BTreeMap<String, Value>, parent: &BTreeMap<String, Value>, record: &EntityValue, link: &Link) {
+/// Fill a nested record's link to its parent: the related fields from the parent's parameters, else its written
+/// `record`; the relationship's constant values; and the parent's primary key fields the child has, from the record, or
+/// from the parameters when there is no record yet (an async call checked before it is queued).
+fn fill_link(
+    child: &mut BTreeMap<String, Value>,
+    parent: &BTreeMap<String, Value>,
+    record: Option<&EntityValue>,
+    link: &Link,
+) {
     for (source, target) in &link.pairs {
         if !blank(child.get(target)) {
             continue;
         }
-        let value = parent.get(source).cloned().or_else(|| record.get(source).cloned());
+        let value = parent
+            .get(source)
+            .cloned()
+            .or_else(|| record.and_then(|record| record.get(source).cloned()));
         if let Some(value) = value {
             if !is_empty(&value) {
                 child.insert(target.clone(), value);
@@ -2351,7 +2370,11 @@ fn fill_link(child: &mut BTreeMap<String, Value>, parent: &BTreeMap<String, Valu
         if !link.child_fields.contains(pk) || !blank(child.get(pk)) {
             continue;
         }
-        if let Some(value) = record.get(pk).filter(|value| !is_empty(value)).cloned() {
+        let value = match record {
+            Some(record) => record.get(pk),
+            None => parent.get(pk),
+        };
+        if let Some(value) = value.filter(|value| !is_empty(value)).cloned() {
             child.insert(pk.clone(), value);
         }
     }
