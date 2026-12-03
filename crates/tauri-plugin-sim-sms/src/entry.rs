@@ -115,6 +115,18 @@ fn unavailable() -> Value {
     json!({ "unavailable": true })
 }
 
+/// A refusal as the page's answer (`{reasonCode, reason}`): every command answers an object, never an error.
+pub(crate) fn refused(answer: Result<Value, String>) -> Result<Value, String> {
+    Ok(answer.unwrap_or_else(|reason| {
+        let code = if reason.contains("threadId") {
+            "noThread"
+        } else {
+            "failed"
+        };
+        json!({ "reasonCode": code, "reason": reason })
+    }))
+}
+
 /// A process's start: sends cut off answered `uncertain`, the SIMs read, and with the sync on the check-in, the take
 /// (every 15 minutes too) and the queue fed.
 pub(crate) fn start(ctx: &Ctx<'_>) {
@@ -249,7 +261,7 @@ pub fn role_answered(answer: &str) {
 /// The native code failed.
 pub fn role_request(account: Option<&str>, args: &Value) -> Result<Value, String> {
     let _ = (account, args);
-    with_ctx(role_request_in).unwrap_or_else(|| Ok(unavailable()))
+    refused(with_ctx(role_request_in).unwrap_or_else(|| Ok(unavailable())))
 }
 
 fn role_request_in(ctx: &Ctx<'_>) -> Result<Value, String> {
@@ -351,18 +363,21 @@ pub(crate) fn sync_set_in(ctx: &Ctx<'_>, account: Option<&str>, args: &Value) ->
 /// The provider did not list the threads.
 pub fn import(account: Option<&str>, args: &Value) -> Result<Value, String> {
     let _ = (account, args);
-    with_ctx(|ctx| -> Result<Value, String> {
-        if ctx.store.read().sync_account.is_none() {
-            return Ok(json!({ "state": "off" }));
-        }
-        let threads = imports::start(ctx)?;
-        queue::pump(ctx);
-        Ok(json!({ "state": "started", "threads": threads }))
-    })
-    .unwrap_or_else(|| Ok(unavailable()))
+    refused(
+        with_ctx(|ctx| -> Result<Value, String> {
+            if ctx.store.read().sync_account.is_none() {
+                return Ok(json!({ "state": "off" }));
+            }
+            let threads = imports::start(ctx)?;
+            queue::pump(ctx);
+            Ok(json!({ "state": "started", "threads": threads }))
+        })
+        .unwrap_or_else(|| Ok(unavailable())),
+    )
 }
 
-/// `sim_lines`: the SIMs, `[{subId, slot, carrier, number, countryIso}]` (also the dialer's, when it is not built).
+/// `sim_lines`: the SIMs, `{simList: [{subId, slot, carrier, number, countryIso}]}` (also the dialer's, when it is not
+/// built).
 ///
 /// # Errors
 ///
@@ -370,16 +385,15 @@ pub fn import(account: Option<&str>, args: &Value) -> Result<Value, String> {
 pub fn lines(account: Option<&str>, args: &Value) -> Result<Value, String> {
     let _ = (account, args);
     Ok(with_ctx(|ctx| {
-        Value::Array(
-            read_lines(ctx)
-                .iter()
-                .map(|line| {
-                    json!({ "subId": line.sub_id, "slot": line.slot, "carrier": line.carrier,
-                        "number": line.e164.clone().unwrap_or_else(|| line.number.clone()),
-                        "countryIso": line.country_iso })
-                })
-                .collect(),
-        )
+        let lines: Vec<Value> = read_lines(ctx)
+            .iter()
+            .map(|line| {
+                json!({ "subId": line.sub_id, "slot": line.slot, "carrier": line.carrier,
+                    "number": line.e164.clone().unwrap_or_else(|| line.number.clone()),
+                    "countryIso": line.country_iso })
+            })
+            .collect();
+        json!({ "simList": lines })
     })
     .unwrap_or_else(unavailable))
 }
@@ -393,7 +407,7 @@ pub fn lines(account: Option<&str>, args: &Value) -> Result<Value, String> {
 /// The provider did not answer.
 pub fn threads(account: Option<&str>, args: &Value) -> Result<Value, String> {
     let _ = account;
-    with_ctx(|ctx| threads_in(ctx, args)).unwrap_or_else(|| Ok(unavailable()))
+    refused(with_ctx(|ctx| threads_in(ctx, args)).unwrap_or_else(|| Ok(unavailable())))
 }
 
 pub(crate) fn threads_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
@@ -437,7 +451,7 @@ const PICTURES_PAGE_MAX: usize = 6 * 1024 * 1024;
 /// No thread, or the provider did not answer.
 pub fn thread(account: Option<&str>, args: &Value) -> Result<Value, String> {
     let _ = account;
-    with_ctx(|ctx| thread_in(ctx, args)).unwrap_or_else(|| Ok(unavailable()))
+    refused(with_ctx(|ctx| thread_in(ctx, args)).unwrap_or_else(|| Ok(unavailable())))
 }
 
 pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
@@ -543,7 +557,7 @@ pub fn read(account: Option<&str>, args: &Value) -> Result<Value, String> {
         ctx.phone.mark_read(thread)?;
         Ok(json!({ "read": true }))
     })
-    .unwrap_or_else(|| Ok(unavailable()))
+    .map_or_else(|| Ok(unavailable()), refused)
 }
 
 /// `sim_delete`: a thread deleted from the phone, `{threadId}`: `{deleted: true}`.
@@ -559,7 +573,7 @@ pub fn delete(account: Option<&str>, args: &Value) -> Result<Value, String> {
         ctx.host.tell_page("simChanged", &json!({ "threadId": thread }));
         Ok(json!({ "deleted": true }))
     })
-    .unwrap_or_else(|| Ok(unavailable()))
+    .map_or_else(|| Ok(unavailable()), refused)
 }
 
 /// A push of a `sim` kind for `account` (`Native.pluginPush`, opened with the account's keys): `simSend` starts the
@@ -772,6 +786,15 @@ pub fn on_take() -> bool {
 /// A reply from a notification or `RESPOND_VIA_MESSAGE` (`{threadId, numbers, text, subId}`), as the page's send.
 pub fn on_reply(json: &Value) -> Value {
     with_ctx(|ctx| send_in(ctx, json)).unwrap_or_else(unavailable)
+}
+
+/// The Blocked list's copy fetched again from each account's server (`SimScreeningWorker`, every 6 hours, the job the
+/// phone app's plugin schedules under the same name). Makes requests, so never on the main thread.
+pub fn on_refresh_screening() {
+    match HOST.get() {
+        Some(host) => host.refresh_screening(),
+        None => log::info!("SIM texts: the Blocked list was not fetched before the host was installed"),
+    }
 }
 
 /// A compose Android handed the app (`SENDTO`, `SEND`; `{numbers, text}`): the nonce of its `/sim` link, or none.

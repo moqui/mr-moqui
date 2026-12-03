@@ -467,6 +467,19 @@ mod exports {
             .resolve::<LogErrorAndDefault>()
     }
 
+    /// `SimSmsNative.refreshScreening()`: the Blocked list's copy fetched again (`SimScreeningWorker`).
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_simsms_SimSmsNative_refreshScreening<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+    ) {
+        env.with_env(|_env| -> Result<(), jni::errors::Error> {
+            crate::on_refresh_screening();
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>();
+    }
+
     /// `SimSmsNative.reply(json)`: a reply from a notification or `RESPOND_VIA_MESSAGE`: `{id, threadId}` or
     /// `{reasonCode}`.
     #[no_mangle]

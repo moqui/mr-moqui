@@ -56,8 +56,8 @@ use tauri as _;
 
 pub use entry::{
     acknowledge, delete, host, import, init, lines, notify_resp, on_compose, on_delivered, on_mms_downloaded,
-    on_mms_push, on_mms_sent, on_outgoing, on_push, on_received, on_reply, on_sent, on_take, read, role_answered,
-    role_request, send, state, sync_set, thread, threads,
+    on_mms_push, on_mms_sent, on_outgoing, on_push, on_received, on_refresh_screening, on_reply, on_sent, on_take,
+    read, role_answered, role_request, send, state, sync_set, thread, threads,
 };
 pub(crate) use entry::{check_in, Ctx};
 

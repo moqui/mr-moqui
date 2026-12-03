@@ -1005,6 +1005,11 @@ fn the_pages_threads_messages_and_send_have_their_shapes() {
     assert_eq!(messages[1]["files"][0]["dataUrl"], "data:image/png;base64,AQID");
     assert_eq!(messages[1]["files"][1]["dataUrl"], Value::Null);
     assert!(entry::thread_in(&ctx, &json!({})).is_err());
+    // to the page a refusal is an answer
+    assert_eq!(
+        entry::refused(entry::thread_in(&ctx, &json!({}))).unwrap()["reasonCode"],
+        "noThread"
+    );
     let sent = entry::send_in(
         &ctx,
         &json!({ "threadId": null, "numbers": ["+15550001111"], "text": "yo" }),
