@@ -14,9 +14,9 @@ IronStone's screen is Commons, Settings, Sync.
 ## App passwords
 
 `moqui.security.UserAppPassword`: one per device or app, made by `org.moqui.impl.UserServices.create#UserAppPassword`
-(`name`, and `scope`: `dav` for CalDAV, CardDAV and WebDAV, `ssh` for SFTP, the one protocol that takes it; a row made
-before scopes is taken by each; the password is in the out parameters only, 20 letters and digits in groups of four, about
-99 bits) and ended by
+(`name`, and `scope`: `dav` for CalDAV, CardDAV and WebDAV, `carddav` for the user's address books alone, `ssh` for SFTP,
+the one protocol that takes it; a row made before scopes is taken by each; the password is in the out parameters only, 20
+letters and digits in groups of four, about 99 bits) and ended by
 `revoke#UserAppPassword`; `get#UserAppPasswords` lists them with the last use (written at most once a minute). Only the
 SHA-256 of the password without its dashes, in lower case, is stored, as for a login key. It logs in with the username
 (`moqui_core::user::login_app_password`); the account's own checks apply (disabled, password change, address).
@@ -30,6 +30,14 @@ SHA-256 of the password without its dashes, in lower case, is stored, as for a l
 
 A refused app password counts for web protection; it is not an account failure, so guessing cannot lock the account.
 
+**A device's password.** With `forThisDevice` true, `create#UserAppPassword` binds the password to the device key the
+request signed in with (`UserAppPassword.deviceLoginKey`, the key's stored hash; refused for a request with none). It lives
+only as long as that key: the login refuses it once the key's row is gone, past its `thruDate` or another user's, however
+the key ended (a sign-out, `revoke#UserDeviceKey`, `revoke#AllAccess`, an end of the credential, its expiry); a revoke and a
+sign-out with `revokeLoginKey` also set its `revokedDate`, and the key's renewal moves it to the new key. `get#UserAppPasswords`
+lists `deviceLoginKey`, which names the device as `get#UserDeviceKeys` does. The phone's contacts sync makes its password
+this way (below).
+
 ## The DAV server
 
 | Path | |
@@ -41,7 +49,9 @@ A refused app password counts for web protection; it is not an account failure, 
 | `/dav/calendars/<username>/<collection>/<name>.ics` | CalDAV |
 | `/dav/addressbooks/<username>/<collection>/<name>.vcf` | CardDAV |
 
-Every request logs in by HTTP Basic (devices send it each time). Credentials are taken over HTTPS, from the trusted proxy's
+Every request logs in by HTTP Basic (devices send it each time). The scope asked is `carddav` under
+`/dav/addressbooks/<username>/` and `dav` elsewhere: a `carddav` password opens the address books and nothing else, a `dav`
+one opens every path. Credentials are taken over HTTPS, from the trusted proxy's
 `X-Forwarded-Proto: https`, from loopback, or with `dav-server` `allow-http="true"`. A path under another user's name is
 not found. OPTIONS answers without a login, with `DAV: 1, 2, 3, calendar-access, addressbook`. What the head answers is
 answered before the body is read (the server off, no credentials, credentials over plain HTTP, and for a PUT
@@ -115,6 +125,40 @@ book is written (a new card a personal contact through `import#ContactRow`, a ch
 emails, phones, addresses and websites, a deleted card leaves the book and is deleted when it is in no other of the user's
 books), a shared book is read only; the card's UID and name are kept in `ContactBookParty.davUid` and `davName`. The entity
 tags hash the rows each text is made of; the ctag the tags.
+
+**PHOTO.** The vCard reader and writer are `moqui_lib::pim::vcard`, shared with the phone's client. A card's PHOTO reads
+into `photo` (the base64), `photo.type` (image/jpeg, image/png, image/gif or image/webp), `photo.id` (the `X-MOQUI-ID`
+parameter, the server's id of the photo) or `photo.uri` for a URI value: from 2.1 `PHOTO;JPEG;ENCODING=BASE64`, 3.0
+`ENCODING=b;TYPE=` and `VALUE=uri`, and 4.0 `data:` and other URIs; a PHOTO over 1 MB of text is left out and the rest of
+the card read. A contact map's `photo` (`{data, mediaType, id, uri}`, or the flat keys) is written as 3.0
+`PHOTO;ENCODING=b;TYPE=PNG;X-MOQUI-ID=<id>:<base64>` or 4.0 `PHOTO;X-MOQUI-ID=<id>:data:image/png;base64,<base64>`, folded,
+and a URI alone as `PHOTO;VALUE=uri:<uri>` or `PHOTO:<uri>`. Mantle's adapter keeps it as the party's face image
+(plans/Comms-Messaging2.md §4, PHOTO).
+
+## The phone's contacts sync
+
+The Android app syncs the user's address books into the phone's contacts, both ways, with the server's CardDAV and a
+password of its own (plans/Comms-Messaging2.md §4; the phone's side is [Mobile-Client](../ui/Mobile-Client.md)).
+
+- `/qapps/clientConfig` names the address-book home as `server.features.contacts = {addressBooksUrl}` when
+  `get#SyncAddresses` answers `enabled` and an `addressBooksUrl` (a server with `dav-server` `contact-services`, which
+  mr-mantle sets); without it the app offers no sync.
+- `/qapps/contactsAppPassword` (POST, `replaceAppPasswordId`), to a device key's request alone (403 otherwise): without a
+  sign-in in the last five minutes (`check#RecentAuth`; a device key keeps a re-authentication made in a request it signed)
+  it answers 200 `{reasonCode: 'reauthRequired'}` and makes nothing, and `{reasonCode: 'unavailable'}` without contact
+  books; else it revokes `replaceAppPasswordId` and makes a `carddav` password `forThisDevice`, named after the device ("Pixel
+  · Phone contacts"), with authorization on: `{appPasswordId, password, username, addressBooksUrl}`. A new device key has no
+  recent sign-in, so the app re-authenticates first (`moqui.reauth`). `/qapps/revokeContactsAppPassword` (POST,
+  `appPasswordId`) revokes it: `{revoked}`.
+- The password is listed with the user's others and revoked there on its own; the phone's next sync gets 401. It ends with
+  its device key (above).
+- A change: `org.moqui.ui.NotificationServices.send#WebPush` with `kind` contactsChanged, `userIdList` and `loginKeyList`
+  (the device keys that sync the book; required for this kind) pushes a data message of `kind` and `pushId` alone, sealed
+  to the device's push keys as a notification is (`enc`), by FCM and UnifiedPush only (no browser), normal priority, an
+  hour to live, collapse key `contactsChanged`. mr-mantle's contact feed sends it for the books' sync devices.
+- A ring's push carries a phone leg's caller as `callerNumber` (E.164), and a chat push an outside sender's E.164
+  number as `senderAddress`, each in the sealed or encrypted part only, so the app names and shows them from the phone's
+  contacts.
 
 ## SFTP to the drives
 

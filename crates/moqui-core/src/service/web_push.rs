@@ -69,6 +69,8 @@ const DEFAULT_MAX_SUBSCRIPTIONS: usize = 10;
 pub(crate) const MAX_FAILURES: i64 = 5;
 /// How long a push service keeps an undelivered message, at most (a call's ring asks for less).
 const TTL_SECONDS: u32 = 86_400;
+/// The time to live of a contacts change (`kind` contactsChanged): the phone's periodic sync brings it after that.
+const CONTACTS_TTL_SECONDS: u32 = 3_600;
 /// A Web Push or UnifiedPush POST's whole time: a push service answers in well under a second, and one endpoint a
 /// user names holds the one push worker no longer (SEC-COM-81).
 #[cfg(feature = "web-push")]
@@ -824,6 +826,7 @@ fn push_of(parameters: &BTreeMap<String, Value>) -> Push {
             call_session_id,
             reason: text(parameters, "reason").unwrap_or_default(),
         },
+        (Some("contactsChanged"), _) => super::fcm::Kind::ContactsChanged,
         (_, Some(call_session_id)) => super::fcm::Kind::Ring(super::fcm::Ring {
             call_session_id,
             chat_room_id: text(parameters, "chatRoomId").unwrap_or_default(),
@@ -832,9 +835,17 @@ fn push_of(parameters: &BTreeMap<String, Value>) -> Push {
             expires_at: text(parameters, "expiresAt")
                 .and_then(|at| at.parse::<i64>().ok())
                 .unwrap_or(0),
+            caller_number: text(parameters, "callerNumber")
+                .map(|number| number.trim().to_string())
+                .filter(|number| number.len() <= 32)
+                .unwrap_or_default(),
         }),
         _ => super::fcm::Kind::Notification,
     };
+    // a contacts change is worth an hour, the periodic sync bringing it after that, and is never urgent
+    let contacts = matches!(kind, super::fcm::Kind::ContactsChanged);
+    let ttl = if contacts { ttl.min(CONTACTS_TTL_SECONDS) } else { ttl };
+    let high = high && !contacts;
     Push {
         payload,
         delivery: Delivery {
@@ -873,25 +884,45 @@ fn send_web_push(
         return Ok(summary(&tally));
     }
     let push = push_of(parameters);
+    // only the registrations of these device keys (stored hashes), when given; a contacts change goes to none without
+    let login_keys = parameters
+        .get("loginKeyList")
+        .filter(|value| !matches!(value, Value::Null))
+        .map(|value| super::shell::user_ids(Some(value)));
+    let contacts = matches!(push.notice.kind, super::fcm::Kind::ContactsChanged);
+    if contacts && login_keys.as_ref().is_none_or(Vec::is_empty) {
+        tracing::debug!("send#WebPush contactsChanged with no loginKeyList: nothing sent");
+        return Ok(summary(&tally));
+    }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let rows = facade
+    let mut find = facade
         .find(SUBSCRIPTION)?
         .condition(moqui_db::sql::Condition::is_in(
             "userId",
             users.iter().map(Value::string).collect(),
         ))
-        .condition(moqui_db::sql::Condition::is_null("disabledDate"))
-        .list()?;
+        .condition(moqui_db::sql::Condition::is_null("disabledDate"));
+    if let Some(keys) = &login_keys {
+        find = find.condition(moqui_db::sql::Condition::is_in(
+            "loginKey",
+            keys.iter().map(Value::string).collect(),
+        ));
+    }
+    let rows = find.list()?;
     let (native, rest): (Vec<&EntityValue>, Vec<&EntityValue>) = rows
         .iter()
         .partition(|row| field(row, "pushProviderEnumId") == PROVIDER_FCM);
     let (unified, browsers): (Vec<&EntityValue>, Vec<&EntityValue>) = rest
         .into_iter()
         .partition(|row| field(row, "pushProviderEnumId") == PROVIDER_UNIFIED);
-    // a ring's end is for an app's ring screen; a browser's notification of the ring is replaced by the call's state
-    let ring_ended = matches!(push.notice.kind, super::fcm::Kind::RingEnded { .. });
+    // a ring's end is for an app's ring screen; a browser's notification of the ring is replaced by the call's state;
+    // a contacts change is for an app's sync adapter
+    let app_only = matches!(
+        push.notice.kind,
+        super::fcm::Kind::RingEnded { .. } | super::fcm::Kind::ContactsChanged
+    );
     let mut results = Results::default();
-    if push_crypto::BUILT && !ring_ended && !browsers.is_empty() {
+    if push_crypto::BUILT && !app_only && !browsers.is_empty() {
         send_browsers(&browsers, &push, &mut tally, &mut results);
     }
     if !native.is_empty() {

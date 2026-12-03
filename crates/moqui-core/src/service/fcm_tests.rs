@@ -196,6 +196,7 @@ fn a_ring_is_a_high_priority_data_message_with_the_call_and_its_ring_time() {
             caller: "Ann".to_string(),
             video: true,
             expires_at: 1_800_000_045_000,
+            caller_number: "+18015550142".to_string(),
         }),
         high: true,
         ttl: 45,
@@ -270,6 +271,7 @@ fn every_kind() -> Vec<Notice> {
         caller: "Ann".to_string(),
         video: false,
         expires_at: 1,
+        caller_number: "+18015550142".to_string(),
     };
     vec![
         base.clone(),
@@ -282,6 +284,10 @@ fn every_kind() -> Vec<Notice> {
                 call_session_id: "CS1".to_string(),
                 reason: "answered".to_string(),
             },
+            ..base.clone()
+        },
+        Notice {
+            kind: Kind::ContactsChanged,
             ..base
         },
     ]
