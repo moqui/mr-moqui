@@ -337,6 +337,7 @@ web tab on a page with a cross-site frame.
 | Linux, the global key | `tauri-plugin-global-shortcut` on X11, and on Wayland through the desktop portal's global shortcuts (GNOME, KDE): a press and a release reported, and what happens where the portal has none | §9 item 7, [open point 5](Autofill-Tools.md#7-open-points) |
 | Linux, on top | An always-on-top window (the quick viewer's, AT1) over another application on X11 and on Wayland | §3.7 |
 | macOS, the global key | A person presses the registered key with another application in front: a press and a release reach the app (the spike could not send a key to the OS) | §9 item 7 |
+| Quick access | On an installed app, each mode (in process, sidecar, client), with an account that has a second factor: the viewer from the tray and from its key with a browser in front, the node's sign-in once, unlock, device memory, a single-secret vault's password, search, copy (gone from the clipboard after 30 s), Show while held, codes, Open in Vault, the idle close, the lock on the computer's lock; its window black in a screen share | [§3.7](Autofill-Tools.md#37-one-time-codes-and-the-quick-viewer), AT1 |
 | AppImage without the sandbox | Web tabs off, with the reason, where Chromium runs with `--no-sandbox` | [§3.2](Autofill-Tools.md#32-isolation-of-a-web-tab) rule 5 |
 
 ## Related documents

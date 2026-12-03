@@ -22,7 +22,8 @@
 //! (src/client/): its capabilities grant the shell's origin both and an app window's origin the sockets only. The
 //! `outbox_`, `draft_` and `file_save` commands are the client's outbox and drafts, granted to both, each for the
 //! calling window's account. The `vault_` commands are the vault module the app runs natively for the app windows' pages
-//! (plans/archive/Vault-Instances.md V5), granted to the app windows only.
+//! (plans/archive/Vault-Instances.md V5), granted to the app windows only. The `viewer_` commands are the quick viewer's
+//! (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7), granted to its own webview alone.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -82,6 +83,18 @@ fn main() {
         "packages_delete",
         "packages_status",
         "packages_addresses",
+        "viewer_state",
+        "viewer_sign_in",
+        "viewer_unlock",
+        "viewer_unlock_vault",
+        "viewer_restore",
+        "viewer_list",
+        "viewer_copy",
+        "viewer_reveal",
+        "viewer_code",
+        "viewer_open_vault",
+        "viewer_lock",
+        "viewer_close",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build steps failed");

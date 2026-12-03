@@ -152,6 +152,25 @@ The defaults, in `MoquiDefaultConf.xml`:
 The attributes are in `mr-moqui-conf.xsd` and
 [Desktop-Client](../../docs/ui/Desktop-Client.md#device-modes-and-client-conf).
 
+## The app's tools
+
+`src/tools/` ([Autofill-Tools](../../plans/Autofill-Tools.md)): the app's own pages and commands beside the pages it
+shows, never a server's page.
+
+- **The host's vault session** (`tools/host.rs`, §3.5): `moqui_client::vault::host` run for the page label `host`, so it
+  locks as a page's session does. In the client mode it is the current account's; in the node modes the app is a
+  client of its own node (D9): the quick viewer signs in once (`/rest/login` with `createLoginKey`, a key named in the
+  user's device list) and the key is kept in the key store under `node-vault/` of the app's config directory; the
+  vault REST is reached in process (`InProcess::request`) or on the sidecar's loopback port. A key the node no longer
+  takes is forgotten. The node modes' sessions lock on the computer's lock and sleep as the client's do.
+- **The quick viewer** (`tools/viewer.rs`, `splash/viewer.html`, §3.7): the tray's "Quick access…" or the global key
+  (`CmdOrCtrl+Alt+Shift+V`, `tools/keys.rs`) shows a small window on top of the other applications: sign in (node
+  modes), unlock with the vault key's passphrase, device memory or a vault's own password, then search the open
+  personal vaults' items, copy a username, password or code (the host copies; the clipboard is cleared after 30
+  seconds if it still holds it), show a password while Show is held, and open an item in the vault screen. Its
+  window is kept out of screen captures, closes after a minute with no input, and only its page in its webview may call
+  its `viewer_*` commands.
+
 ## OS integration
 
 `src/os/`, with tray items for the settings:

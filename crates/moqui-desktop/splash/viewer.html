@@ -1,0 +1,288 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The quick viewer (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7): the app's own page in a window on top of the
+     other applications. It calls only its own viewer_ commands, which only this page in its window may call. It holds
+     no secret but the one value shown while Show is held; copies are the host's, taken off the clipboard after 30
+     seconds. A minute with no input closes it, and the window goes with what it showed. Text is set as text, never as
+     HTML. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick access</title>
+<style>
+    :root { color-scheme: light dark; --bg: #fafafa; --fg: #1d1d1d; --muted: #666; --line: #ddd; --accent: #1565c0;
+        --err: #b00020; --chip: #eceff1; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1e; --fg: #eee; --muted: #aaa; --line: #3a3a3a;
+        --accent: #64b5f6; --err: #ff6b6b; --chip: #2c2c2c; } }
+    html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 15px; margin: 0; flex: 1; }
+    header .who { color: var(--muted); font-size: 12px; }
+    main { padding: 12px; }
+    section { display: none; }
+    section.on { display: block; }
+    label { display: block; margin: 8px 0 4px; color: var(--muted); font-size: 12px; }
+    input { box-sizing: border-box; width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px;
+        background: transparent; color: var(--fg); font: inherit; }
+    button { font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--chip);
+        color: var(--fg); cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+    .error { color: var(--err); margin-top: 8px; white-space: pre-wrap; }
+    .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    ul { list-style: none; margin: 10px 0 0; padding: 0; }
+    li.item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+    li.item .name { font-weight: 600; }
+    li.item .site { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .field { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+    .field .value { flex: 1; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .field .what { color: var(--muted); font-size: 12px; width: 70px; }
+    .field button { padding: 2px 8px; font-size: 12px; }
+    .vault { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .vault span { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+    <h1>Quick access</h1>
+    <span class="who" id="who"></span>
+    <button id="lock" type="button" title="Lock the vault">Lock</button>
+    <button id="close" type="button" title="Close">✕</button>
+</header>
+<main>
+    <!-- a node mode before the app signed in to its own node -->
+    <section id="signin">
+        <p>Sign in to this computer's node once, for a key of the app's own: it is listed with your devices, and taken
+            back there.</p>
+        <label for="username">Username</label><input id="username" autocomplete="off">
+        <label for="password">Password</label><input id="password" type="password" autocomplete="off">
+        <div id="codeBox" style="display:none"><label for="code" id="codeLabel">Code</label><input id="code" autocomplete="off" inputmode="numeric"></div>
+        <div class="row"><button class="primary" id="signinGo" type="button">Sign in</button></div>
+        <div class="error" id="signinError"></div>
+    </section>
+    <!-- locked: the vault key's passphrase, device memory, or a vault's own password -->
+    <section id="unlock">
+        <label for="passphrase">Your vault key's passphrase</label><input id="passphrase" type="password" autocomplete="off">
+        <div class="row"><button class="primary" id="unlockGo" type="button">Unlock</button>
+            <button id="restoreGo" type="button" style="display:none">Open with this computer's memory</button></div>
+        <div id="vaults"></div>
+        <div class="error" id="unlockError"></div>
+    </section>
+    <section id="list">
+        <input id="search" placeholder="Search names, sites and usernames" autocomplete="off" aria-label="Search">
+        <div id="locked"></div>
+        <ul id="items"></ul>
+        <div class="note" id="listNote"></div>
+    </section>
+</main>
+<script>
+(function () {
+    "use strict";
+    const ipc = window.__TAURI_INTERNALS__;
+    const $ = (id) => document.getElementById(id);
+    const call = (cmd, args) => ipc.invoke(cmd, args || {});
+    const message = (err) => String(err && err.message ? err.message : err);
+    const sections = ["signin", "unlock", "list"];
+    const IDLE_MS = 60000;
+    let idleTimer = null;
+    let status = null;
+    let items = [];
+    let codeTimer = null;
+
+    function el(tag, text, cls) {
+        const node = document.createElement(tag);
+        if (text != null) node.textContent = text;
+        if (cls) node.className = cls;
+        return node;
+    }
+    function show(name) { for (const s of sections) $(s).classList.toggle("on", s === name); }
+    function busy(button, on) { button.disabled = on; }
+
+    // a minute with no input closes the viewer, and what it showed goes with its window
+    function touched() {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => call("viewer_close").catch(() => window.close()), IDLE_MS);
+    }
+    for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) document.addEventListener(kind, touched, { passive: true });
+
+    async function refresh() {
+        try {
+            status = await call("viewer_state");
+        } catch (err) {
+            show("unlock");
+            $("unlockError").textContent = message(err);
+            return;
+        }
+        $("who").textContent = status.who || "";
+        $("lock").style.display = status.open ? "" : "none";
+        if (status.node && !status.signedIn) { show("signin"); $("username").focus(); return; }
+        if (!status.open) {
+            show("unlock");
+            $("restoreGo").style.display = status.memory ? "" : "none";
+            drawVaults($("vaults"), status.vaults);
+            $("passphrase").focus();
+            return;
+        }
+        show("list");
+        drawVaults($("locked"), status.vaults.filter((vault) => !vault.open && vault.opensWith !== "personal"));
+        await load();
+        $("search").focus();
+    }
+
+    // single-secret vaults: each opens with its own password or generated key
+    function drawVaults(into, vaults) {
+        into.replaceChildren();
+        for (const vault of (vaults || []).filter((v) => !v.open && v.opensWith !== "personal")) {
+            const row = el("div", null, "vault");
+            row.append(el("span", (vault.name || vault.vaultId) + (vault.opensWith === "generated" ? " (generated key)" : "")));
+            const input = el("input");
+            input.type = "password";
+            input.autocomplete = "off";
+            input.placeholder = vault.opensWith === "generated" ? "Generated key" : "Vault password";
+            const go = el("button", "Open");
+            go.type = "button";
+            go.onclick = async () => {
+                busy(go, true);
+                try { await call("viewer_unlock_vault", { vaultId: vault.vaultId, secret: input.value }); input.value = ""; await refresh(); }
+                catch (err) { $("unlockError").textContent = message(err); }
+                finally { busy(go, false); }
+            };
+            row.append(input, go);
+            into.append(row);
+        }
+    }
+
+    async function load() {
+        const answer = await call("viewer_list", { query: $("search").value });
+        items = answer.items || [];
+        drawItems();
+    }
+
+    function drawItems() {
+        const list = $("items");
+        list.replaceChildren();
+        for (const item of items.slice(0, 50)) list.append(drawItem(item));
+        $("listNote").textContent = items.length ? (items.length > 50 ? "The first 50; search for the others." : "")
+            : (status && status.items ? "Nothing matches." : "Nothing in the open vaults.");
+        tickCodes();
+    }
+
+    function copyButton(item, field, label) {
+        const button = el("button", label || "Copy");
+        button.type = "button";
+        button.onclick = async () => {
+            try {
+                await call("viewer_copy", { vaultId: item.vaultId, itemId: item.itemId, field });
+                button.textContent = "Copied";
+                setTimeout(() => { button.textContent = label || "Copy"; }, 1500);
+            } catch (err) { $("listNote").textContent = message(err); }
+        };
+        return button;
+    }
+
+    function drawItem(item) {
+        const li = el("li", null, "item");
+        li.append(el("div", item.name || "(no name)", "name"));
+        const sites = (item.uris || []).map((u) => u.uri).join(", ");
+        if (sites) li.append(el("div", sites, "site"));
+        const shown = item.shown || {};
+        const user = shown.username || shown.account || shown.email;
+        if (user != null) {
+            const field = el("div", null, "field");
+            const name = shown.username != null ? "username" : (shown.account != null ? "account" : "email");
+            field.append(el("span", "User", "what"), el("span", user, "value"), copyButton(item, name));
+            li.append(field);
+        }
+        if (item.type === "login") {
+            const field = el("div", null, "field");
+            const value = el("span", "••••••••", "value");
+            const reveal = el("button", "Show");
+            reveal.type = "button";
+            reveal.title = "Shown while held";
+            const hide = () => { value.textContent = "••••••••"; };
+            reveal.onpointerdown = async () => {
+                try { value.textContent = (await call("viewer_reveal", { vaultId: item.vaultId, itemId: item.itemId, field: "password" })).value; }
+                catch (err) { value.textContent = message(err); }
+            };
+            reveal.onpointerup = hide;
+            reveal.onpointerleave = hide;
+            field.append(el("span", "Password", "what"), value, reveal, copyButton(item, "password"));
+            li.append(field);
+        }
+        if (item.hasCode) {
+            const field = el("div", null, "field");
+            const value = el("span", "······", "value");
+            value.dataset.code = item.vaultId + "\n" + item.itemId;
+            field.append(el("span", "Code", "what"), value, copyButton(item, "code"));
+            li.append(field);
+        }
+        const open = el("button", "Open in Vault");
+        open.type = "button";
+        open.onclick = () => call("viewer_open_vault", { vaultId: item.vaultId, itemId: item.itemId }).catch(() => {});
+        const row = el("div", null, "row");
+        row.append(open);
+        li.append(row);
+        return li;
+    }
+
+    // the codes on screen, each second, with the seconds left; passive, so they do not keep the vault from locking
+    function tickCodes() {
+        clearTimeout(codeTimer);
+        const fields = Array.from(document.querySelectorAll("[data-code]"));
+        if (!fields.length || !$("list").classList.contains("on")) return;
+        Promise.all(fields.map(async (value) => {
+            const [vaultId, itemId] = value.dataset.code.split("\n");
+            try {
+                const code = await call("viewer_code", { vaultId, itemId });
+                value.textContent = code.code + "  (" + Math.ceil(code.remaining_ms / 1000) + " s)";
+            } catch (err) { value.textContent = message(err); }
+        })).finally(() => { codeTimer = setTimeout(tickCodes, 1000); });
+    }
+
+    $("signinGo").onclick = async () => {
+        const go = $("signinGo");
+        busy(go, true);
+        $("signinError").textContent = "";
+        try {
+            const answer = await call("viewer_sign_in", { username: $("username").value, password: $("password").value,
+                code: $("code").value || null });
+            if (answer.signedIn) { $("password").value = ""; $("code").value = ""; await refresh(); }
+            else { $("codeBox").style.display = ""; $("codeLabel").textContent = answer.code || "Code"; $("code").focus(); }
+        } catch (err) { $("signinError").textContent = message(err); }
+        finally { busy(go, false); }
+    };
+    $("unlockGo").onclick = async () => {
+        const go = $("unlockGo");
+        busy(go, true);
+        $("unlockError").textContent = "";
+        try { await call("viewer_unlock", { passphrase: $("passphrase").value }); $("passphrase").value = ""; await refresh(); }
+        catch (err) { $("unlockError").textContent = message(err); }
+        finally { busy(go, false); }
+    };
+    $("restoreGo").onclick = async () => {
+        $("unlockError").textContent = "";
+        try {
+            const answer = await call("viewer_restore");
+            if (answer.restore && !answer.restore.opened) $("unlockError").textContent = answer.restore.message || "The key did not open from this computer";
+            await refresh();
+        } catch (err) { $("unlockError").textContent = message(err); }
+    };
+    $("passphrase").onkeydown = (event) => { if (event.key === "Enter") $("unlockGo").click(); };
+    $("password").onkeydown = (event) => { if (event.key === "Enter") $("signinGo").click(); };
+    $("code").onkeydown = (event) => { if (event.key === "Enter") $("signinGo").click(); };
+    let searchTimer = null;
+    $("search").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load().catch((err) => { $("listNote").textContent = message(err); }), 150); };
+    $("lock").onclick = async () => { await call("viewer_lock").catch(() => {}); items = []; await refresh(); };
+    $("close").onclick = () => call("viewer_close").catch(() => window.close());
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") $("close").click(); });
+    // shown again from the tray or the key: read the state again (the vault may have locked meanwhile)
+    window.viewerShown = () => { touched(); refresh(); };
+    touched();
+    refresh();
+})();
+</script>
+</body>
+</html>

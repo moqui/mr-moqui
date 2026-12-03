@@ -450,6 +450,17 @@ My devices (BasicComms `Settings/Devices`) is bundled in the shell and opened th
 (encryption)") and from a link to it (`SHELL_SCREENS` in `client/windows.rs`, Root's route): the shell's device backs up,
 verifies and is set up there.
 
+## Quick access
+
+The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small
+window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this
+computer's memory of it, or a vault's own password), search by name, site or username, and copy the username, the
+password or the one-time code. A copied value leaves the clipboard after 30 seconds; a password shows only while you
+hold Show; the window is left out of screen shares and closes after a minute with no input. With the app's own node,
+the first use asks you to sign in to the node once, which adds the app to your devices. Websites in Commons › Vault say
+how they match a site: its site with any subdomain (the default), this host only, this exact address and port, pages
+that start with it, or never.
+
 ## Calls
 
 The shell owns the account's calls, so each call has one owner of its media.

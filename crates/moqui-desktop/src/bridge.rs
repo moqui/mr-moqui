@@ -87,6 +87,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
         .manage(Bridge::default())
         .manage(crate::capture::Capture::default())
         .plugin(tauri_plugin_notification::init())
+        // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             notify,
             notify_clear,
@@ -140,7 +142,19 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::packages_cancel,
             moqui_client_tauri::packages_delete,
             moqui_client_tauri::packages_status,
-            moqui_client_tauri::packages_addresses
+            moqui_client_tauri::packages_addresses,
+            crate::tools::viewer::viewer_state,
+            crate::tools::viewer::viewer_sign_in,
+            crate::tools::viewer::viewer_unlock,
+            crate::tools::viewer::viewer_unlock_vault,
+            crate::tools::viewer::viewer_restore,
+            crate::tools::viewer::viewer_list,
+            crate::tools::viewer::viewer_copy,
+            crate::tools::viewer::viewer_reveal,
+            crate::tools::viewer::viewer_code,
+            crate::tools::viewer::viewer_open_vault,
+            crate::tools::viewer::viewer_lock,
+            crate::tools::viewer::viewer_close
         ])
 }
 
@@ -226,7 +240,7 @@ pub(crate) fn tell_focus(app: &AppHandle, focused: bool) {
 
 /// Follow `link` in the main window, through the shell's `moqui.openLink` so the page stays loaded. Only a link on the
 /// node's origin; a client's, on its server, in the shell when it bundles the screen, else in an app window.
-fn open_in_page(app: &AppHandle, link: &str) {
+pub(crate) fn open_in_page(app: &AppHandle, link: &str) {
     let Some(url) = node_link(link, app.state::<Bridge>().node.get()) else {
         return;
     };

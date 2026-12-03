@@ -583,6 +583,18 @@ process.
 The desktop app's node modes (the node in this process or as a sidecar) serve the vault screens from the app's own
 bundled runtime, so their pages use the browser module from the app's own files.
 
+### The app's own tools
+
+The desktop app's quick viewer ([Autofill-Tools](../../plans/Autofill-Tools.md#35-the-hosts-vault-session) §3.5,
+§3.7) uses a session no page can reach, the host's (`moqui_client::vault::host`, the page label `host`): it locks with
+the others (idle time, the OS's lock and sleep, sign-out, revocation, another account) and keeps the same rollback
+memory, and device memory opens it after the same dialog. It reads the item ciphertexts itself with the account's
+device key, keeps each item's summary (never a masked field or a seed) while it is open, and opens one item's field
+for a copy or a reveal. In the node modes the app signs in to its own node once for a device key of its own, which
+the vault's rules treat as any device's: the personal key is sent to it only when that sign-in was strong (a second
+factor, SSO). The matching of items to sites is `moqui_vault::fill` (§3.4): the registrable domain by default, by the
+Public Suffix List, or the host, the origin, a prefix, or never, per URI.
+
 ## Tests and vectors
 
 `cargo test -p moqui-vault` runs the crate's tests, one for each refusal above, and compares the known-answer

@@ -1,7 +1,8 @@
 # Autofill and browsing tools
 
 Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
-capabilities re-scoped to webview labels); AT1 to AT6 next. The facts of §1 were read from the code on 2026-11-30 and
+capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
+viewer); AT2 to AT6 next. The facts of §1 were read from the code on 2026-11-30 and
 checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
 [Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
 
@@ -172,7 +173,10 @@ page can reach:
   OS's lock and sleep, on sign-out, on revocation and when another account becomes current, rollback memory, and
   device memory with its server record. `item_otp` stays passive.
 - **In the node modes** the host has no account and no device key today. D9 (decided in AT0): the app is a client of
-  its own node for the vault, with a device key the signed-in page asks the node for through the bridge. The vault
+  its own node for the vault, with a device key of its own. AT1 makes it by the client's own sign-in, from the quick
+  viewer, once (`/rest/login` with `createLoginKey`, a key in the user's device list), not from the page: no page
+  ever holds it, and the node needs no new way to make keys. The personal key is sent to it, as to any device, only
+  after a strong sign-in (a second factor or SSO). The vault
   client reads the server through a transport trait: HTTP for the client mode and the sidecar's loopback,
   `moqui_host::in_process::InProcess::request` for the node in process, which has no port. Device memory and rollback
   memory then work as in the client. The node's vault screens may later use the native session too; they are not
@@ -312,7 +316,7 @@ review.
 | Phase | What | Done when |
 |---|---|---|
 | AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | Done 2026-12-03 on macOS: D3 and D9 decided, the patches listed and the plan corrected (§9); Linux in Testing-Needed |
-| AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | A sign-in is found by site name and copied from the viewer with any browser in front, in each node mode |
+| AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | Built 2026-12-03: the rules and the session by their tests; the viewer opened and signed in to the node in process on macOS. A sign-in copied from the viewer with another browser in front is a person's check (Testing-Needed) |
 | AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | A call is muted and talked into from another application |
 | AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page |
 | AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused |

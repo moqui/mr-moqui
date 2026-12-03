@@ -32,6 +32,7 @@ mod pdf;
 mod runtime_dir;
 mod scheme;
 mod splash;
+mod tools;
 mod updates;
 mod wake;
 
@@ -61,6 +62,11 @@ pub(crate) fn node_mode(app: &AppHandle) -> Option<node::Mode> {
     let state = app.try_state::<NodeState>()?;
     let started = moqui_lib::sync::lock(&state.started_with);
     started.as_ref().map(|start| start.mode)
+}
+
+/// The node's origin once it listens (the sidecar's loopback port, or the scheme of the node in process).
+pub(crate) fn node_origin(app: &AppHandle) -> Option<Url> {
+    app.try_state::<NodeState>()?.origin.get().cloned()
 }
 
 /// How the node was started: a restart starts it again the same way, on the same port.
@@ -93,6 +99,7 @@ pub fn run() {
         if mode == node::Mode::Client {
             install_logging();
             client::start(&handle)?;
+            tools::setup(&handle, false);
             bridge::client_started(&handle);
             tray(&handle, mode)?;
             os::setup(&handle);
@@ -107,6 +114,7 @@ pub fn run() {
         }
         let origin = Arc::clone(&handle.state::<NodeState>().origin);
         main_window(&handle, &origin)?;
+        tools::setup(&handle, true);
         tray(&handle, mode)?;
         os::setup(&handle);
         start_node(&handle)?;
@@ -306,6 +314,14 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// has no node items and no backups.
 fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show MR Moqui", true, None::<&str>)?;
+    // the quick viewer (plans/Autofill-Tools.md §3.7), also on its global key
+    let quick = MenuItem::with_id(
+        app,
+        "quick-access",
+        "Quick access…",
+        true,
+        Some(tools::keys::QUICK_ACCESS),
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let client_label = if mode == node::Mode::Client {
         "Use the node on this computer"
@@ -314,11 +330,11 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     };
     let client_mode = MenuItem::with_id(app, "client-mode", client_label, true, None::<&str>)?;
     let menu = if mode == node::Mode::Client {
-        Menu::with_items(app, &[&show, &client_mode, &quit])?
+        Menu::with_items(app, &[&show, &quick, &client_mode, &quit])?
     } else {
         let restart_node = MenuItem::with_id(app, "restart-node", "Restart node", true, None::<&str>)?;
         let node_mode = node_mode_item(app)?;
-        let menu = Menu::with_items(app, &[&show, &restart_node, &node_mode, &client_mode, &quit])?;
+        let menu = Menu::with_items(app, &[&show, &quick, &restart_node, &node_mode, &client_mode, &quit])?;
         if mode == node::Mode::InProcess {
             let open = node::ports_open(&app.path().app_config_dir()?);
             let ports = tauri::menu::CheckMenuItem::with_id(
@@ -329,7 +345,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
                 open,
                 None::<&str>,
             )?;
-            menu.insert(&ports, 3)?;
+            menu.insert(&ports, 4)?;
         }
         // the Dev AIDE and the rest of the dev tools: a build without them has no item
         if cfg!(feature = "devtools") {
@@ -342,7 +358,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
                 on,
                 None::<&str>,
             )?;
-            menu.insert(&dev_tools, 3)?;
+            menu.insert(&dev_tools, 4)?;
         }
         menu
     };
@@ -356,6 +372,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main(app),
+            "quick-access" => tools::viewer::show(app),
             "restart-node" => restart(app),
             "node-mode" => switch_node_mode(app),
             "node-ports" => switch_ports(app),
