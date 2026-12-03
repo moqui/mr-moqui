@@ -508,8 +508,11 @@ process.
   server sends (§3.12's limit), so the module decides what it trusts by itself, as in the browser.
 - **Only a vault screen calls it.** Every screen of every app shares the app origin, so the app lets a page call the
   vault only while its window's top-level document was loaded at a vault screen (a path under `/qapps/` or `/apps/`
-  naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`) and it has loaded no other screen or frame
-  since (WebrootVue's screen loads and frames are seen by the scheme), and its current URL is still a vault screen.
+  naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`, a component file by its name without
+  `.qvt`, `.qvue` or `.qjs`) and it has loaded no other app screen or frame since (WebrootVue's screen loads and frames
+  are seen by the scheme), and its current URL is still a vault screen. The page's own loads are not others: the
+  screens above its document on its path (the app's root first, as WebrootVue loads them) and the header's components,
+  which are no app's screens (`/ssstatic/lib/`).
   Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. The app's
   scripts run in the main frame only, and since a same-origin frame could reach its parent's adapter, any frame that
   is not a vault screen ends the page's right too. A script injected into the vault screen itself is still §3.12's
