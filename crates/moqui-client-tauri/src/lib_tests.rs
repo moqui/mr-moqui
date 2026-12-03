@@ -38,6 +38,12 @@ pub(crate) struct TestHost {
     pub(crate) storage_cleared: Mutex<usize>,
     /// Whether the host opens the build's start screen (the mobile app's) or ignores it (the desktop's).
     pub(crate) start_screen: Mutex<bool>,
+    /// What the person answers in the app's vault memory dialog (a panic when `vault_panics`, busy when `vault_busy`:
+    /// an earlier dialog still open), and what it asked them, for which account.
+    pub(crate) vault_answer: Mutex<bool>,
+    pub(crate) vault_panics: Mutex<bool>,
+    pub(crate) vault_busy: Mutex<bool>,
+    pub(crate) vault_asked: Mutex<Vec<(vault::MemoryAsk, String)>>,
 }
 
 impl ClientHost for TestHost {
@@ -104,6 +110,17 @@ impl ShellHost for TestHost {
     fn opens_start_path(&self) -> bool {
         *moqui_lib::sync::lock(&self.start_screen)
     }
+
+    fn confirm_vault_memory(&self, ask: vault::MemoryAsk, account: &str) -> vault::MemoryAnswer {
+        if *moqui_lib::sync::lock(&self.vault_busy) {
+            return vault::MemoryAnswer::Busy;
+        }
+        moqui_lib::sync::lock(&self.vault_asked).push((ask, account.to_string()));
+        let panics = *moqui_lib::sync::lock(&self.vault_panics);
+        assert!(!panics, "the dialog failed");
+        let yes = *moqui_lib::sync::lock(&self.vault_answer);
+        yes.into()
+    }
 }
 
 pub(crate) struct Fixture {
@@ -154,6 +171,10 @@ pub(crate) fn fixture_with(name: &str, signed_in: bool, conf: fn() -> ClientConf
         signed_out: Mutex::new(Vec::new()),
         storage_cleared: Mutex::new(0),
         start_screen: Mutex::new(false),
+        vault_answer: Mutex::new(false),
+        vault_panics: Mutex::new(false),
+        vault_busy: Mutex::new(false),
+        vault_asked: Mutex::new(Vec::new()),
     });
     let files = Assets::new(dir.join("shell"), dir.join("webroot"));
     let state = ClientState::new(client, host.clone(), host.clone(), Box::new(files));

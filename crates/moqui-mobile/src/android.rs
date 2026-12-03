@@ -500,6 +500,30 @@ pub(crate) fn location_allow(exact: bool) -> Result<bool, String> {
     })
 }
 
+/// The app's own question before the vault's device memory keeps the open key on the phone for `minutes` (`remember`)
+/// or opens it from there (`restore`) (`VaultConfirm.confirm`, plans/archive/Vault-Instances.md V5), naming `account`
+/// (`moqui_client_tauri::vault::account_text`, the app's record): whether the person confirmed. Waits for the answer,
+/// so never on the main thread.
+pub(crate) fn vault_confirm(action: &str, minutes: u32, account: &str) -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.VaultConfirm"))?;
+        let action = env.new_string(action)?;
+        let account = env.new_string(account)?;
+        env.call_static_method(
+            &class,
+            jni_str!("confirm"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;)Z"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&action),
+                JValue::Int(i32::try_from(minutes).unwrap_or(i32::MAX)),
+                JValue::Object(&account),
+            ],
+        )?
+        .z()
+    })
+}
+
 /// A share sent from this phone by the location service (`LocationShare.start`, the share's JSON with its account,
 /// the server's words): `started` once the person said Send in the app's own dialog, `declined` on Not now, or
 /// `unavailable` (the app not in front, the permission or notifications off). Waits for the person's answer.

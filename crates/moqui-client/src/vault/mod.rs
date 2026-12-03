@@ -110,6 +110,8 @@ pub enum Restore {
     NeedsUnlock,
     /// The server could not confirm the memory, or the page locked while it opened: it is kept, and not opened.
     Unconfirmed(String),
+    /// The person did not confirm the open in the app's own dialog: it is kept, and not opened.
+    Declined,
 }
 
 impl Restore {
@@ -121,6 +123,7 @@ impl Restore {
             Self::Ended(why) => json!({ "opened": false, "reason": "ended", "message": why }),
             Self::NeedsUnlock => json!({ "opened": false, "reason": "unlock" }),
             Self::Unconfirmed(why) => json!({ "opened": false, "reason": "unconfirmed", "message": why }),
+            Self::Declined => json!({ "opened": false, "reason": "declined" }),
         }
     }
 }
@@ -444,15 +447,21 @@ impl Vaults {
     }
 
     /// End what is due at `now`: each device memory past its time (its file and key forgotten, the record read again
-    /// under the account's memory lock, so a newer one stays), each session idle past its page's idle time, and each
-    /// session opened under a memory that has ended.
+    /// under the account's memory lock, so a newer one stays; an account whose lock is held now is left to the next
+    /// pass), each session idle past its page's idle time, and each session opened under a memory that has ended.
     pub fn sweep_at(&self, now: i64) {
         for account in memory::accounts(&self.dir) {
             if !memory::load(&self.dir, &account).is_some_and(|record| record.until <= now) {
                 continue;
             }
+            // an account whose memory is busy (a restore waiting on the person's answer, a remember's round trip) is
+            // left to the next pass, so the sweep's idle locks of every account never wait on it
             let held = self.memory_lock(&account);
-            let _held = moqui_lib::sync::lock(&held);
+            let _held = match held.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => continue,
+            };
             if memory::load(&self.dir, &account).is_some_and(|record| record.until <= now) {
                 tracing::info!("The vault device memory of {account} reached its time and is forgotten");
                 self.forget_held(&account);
@@ -591,7 +600,12 @@ impl Vaults {
 
     /// Open `account`'s personal key from device memory into its page `page`, with the server's half of the memory's
     /// key, which the server gives only while the memory is live. `signed_in`: whether the account still has its device
-    /// key here.
+    /// key here. `confirm`: the person's consent (the app's own dialog), asked under the account's memory lock once a
+    /// memory is kept and before the server is asked, so a memory a remember of another page records meanwhile is never
+    /// opened unasked; not asked when nothing is kept or the account is signed out. While it asks, the account's other
+    /// device memory changes wait (the sweep passes over the account), so `confirm` must end in bounded time. It answers
+    /// the time of the person's yes (the caller's clock), or none: a memory whose time ended by then, or by `now`, is
+    /// forgotten and never opened.
     pub fn restore_at(
         &self,
         account: &str,
@@ -599,6 +613,7 @@ impl Vaults {
         signed_in: bool,
         server: &dyn MemoryServer,
         now: i64,
+        confirm: &dyn Fn() -> Option<i64>,
     ) -> Restore {
         if !memory::plain_name(account) || page.is_empty() {
             return Restore::Nothing;
@@ -613,6 +628,24 @@ impl Vaults {
         if !signed_in {
             self.forget_held(account);
             return Restore::Ended("the account is signed out on this device".to_string());
+        }
+        let ended = |record: &Record, at: i64| {
+            (record.until <= at).then(|| {
+                tracing::info!("The vault device memory of {account} reached its time and is forgotten");
+                self.forget_held(account);
+                Restore::Ended("its time ended".to_string())
+            })
+        };
+        if let Some(ended) = ended(&record, now) {
+            return ended;
+        }
+        // the dialog may have been open a while: the memory's time is read again at the person's answer
+        let Some(answered) = confirm() else {
+            return Restore::Declined;
+        };
+        let now = now.max(answered);
+        if let Some(ended) = ended(&record, now) {
+            return ended;
         }
         let secret = match server.check(&record.memory_id) {
             Ok(Some(secret)) => secret,

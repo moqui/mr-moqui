@@ -33,6 +33,7 @@
 //! - [`windows`]: the shell and the app windows, and what the shell's commands do with them (`windows::DesktopShell`).
 //! - [`keystore`]: the OS key store, else a file only the user can read.
 //! - [`conf`]: the client's settings (`<client-conf>`), read from the runtime's conf.
+//! - [`vault_confirm`]: the app's own dialog before the vault's device memory keeps or opens the key.
 //!
 //! The shell's origin may call the shell commands, the sockets, the outbox and the drafts; an app window's origin only
 //! the sockets, the outbox and the drafts of its own account, which reach nothing its requests do not already reach
@@ -44,6 +45,7 @@ pub(crate) mod keystore;
 mod scheme;
 mod screen_lock;
 pub(crate) mod sockets;
+mod vault_confirm;
 pub(crate) mod windows;
 
 use std::path::{Path, PathBuf};
