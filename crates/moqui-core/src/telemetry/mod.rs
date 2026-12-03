@@ -1749,8 +1749,17 @@ fn admit_ready(
 /// A span the export buffers is important as one in a thread's tail is (sdk.rs `PendingSpan::close`): it failed, or
 /// it was a slow artifact hit.
 impl tail::Waiting for Document {
+    type Id = String;
     fn important(&self) -> bool {
         has_exception(self) || (true_field(self, "moqui.artifact.slow") && number(self, "duration_nano") > 1e9)
+    }
+    fn span_id(&self) -> String {
+        string_field(self, "span_id").to_string()
+    }
+    fn parent_id(&self) -> Option<String> {
+        Some(string_field(self, "parent_span_id"))
+            .filter(|parent| !parent.is_empty())
+            .map(str::to_string)
     }
 }
 
@@ -1959,11 +1968,12 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                 let room = buffer.len() < capacity.tail_trace_spans
                                     && tail_count < capacity.queue_records
                                     && tail_bytes.saturating_add(bytes) <= capacity.queue_bytes;
-                                // full, a failed or slow span takes the place of the latest ordinary one, as in a
-                                // thread's tail, when the bytes still fit (tail.rs, MON-UI-003)
+                                // full, a parent of held spans or a failed or slow span takes the place of held
+                                // leaves, as in a thread's tail, as many as its bytes need (tail.rs, MON-UI-003)
+                                let mut freed = 0usize;
                                 let fits = |held: &Document| {
-                                    tail_bytes.saturating_sub(document_bytes(held)).saturating_add(bytes)
-                                        <= capacity.queue_bytes
+                                    freed += document_bytes(held);
+                                    tail_bytes.saturating_sub(freed).saturating_add(bytes) <= capacity.queue_bytes
                                 };
                                 match buffer.add(document, room, fits) {
                                     tail::Added::Held => {
@@ -1973,10 +1983,11 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                     tail::Added::Dropped => {
                                         shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
                                     }
-                                    tail::Added::Replaced(held) => {
-                                        tail_bytes =
-                                            tail_bytes.saturating_sub(document_bytes(&held)).saturating_add(bytes);
-                                        shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
+                                    tail::Added::Replaced(gone) => {
+                                        let freed = gone.iter().map(document_bytes).sum::<usize>();
+                                        tail_bytes = tail_bytes.saturating_sub(freed).saturating_add(bytes);
+                                        tail_count = (tail_count + 1).saturating_sub(gone.len());
+                                        shared.counters.dropped.fetch_add(gone.len() as u64, Ordering::Relaxed);
                                     }
                                 }
                             } else {

@@ -145,9 +145,12 @@ with an `artifact` override and the receiver limits written out:
   telemetry mapping is refused, so history is never dropped.
 - **Capacity:** `queue-records` (8192), `queue-bytes` (33554432), `tail-traces` (1024) and `tail-trace-spans` (512)
   on `<telemetry>`. A sixteenth of the queue is kept for request and job roots. `tail-trace-spans` is the spans one
-  trace holds while its root decides, on the thread under an open root and in the export's buffer; past it a span is
-  dropped and counted, and in both a failed or slow span takes the place of the latest ordinary one, so a long trace
-  that ends in a failure keeps it. A kept root records the spans of its trace dropped there, and the children the
+  trace holds while its root decides, on the thread under an open root and in the export's buffer. Spans end children
+  first, so a full buffer holds leaves when a long run's parents (its service frame, its transactions) end. Full, a
+  span that is the parent of a held span, or one that failed or was slow, takes the place of a held leaf (a span no
+  held span names as its parent), ordinary leaves before failed or slow ones, oldest first; any other span is dropped
+  and counted. So a long trace keeps its frames' parents, with no orphan spans, and one that ends in a failure keeps
+  it. A kept root records the spans of its trace dropped there, and the children the
   full export queue refused with it, as `moqui.trace.dropped_spans`, and Trace Detail then shows "At least N spans of
   this trace were dropped when it was recorded". The count is a lower bound: a span of a new trace past
   `tail-traces`, a buffer expired after 120 seconds, a span that ended after its root was decided and a span the queue

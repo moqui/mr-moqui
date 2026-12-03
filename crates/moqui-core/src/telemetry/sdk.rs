@@ -747,8 +747,15 @@ impl Drop for PendingSpan {
 }
 
 impl super::tail::Waiting for DoneSpan {
+    type Id = SpanId;
     fn important(&self) -> bool {
         self.important
+    }
+    fn span_id(&self) -> SpanId {
+        self.span_id
+    }
+    fn parent_id(&self) -> Option<SpanId> {
+        (self.parent != SpanId::INVALID).then_some(self.parent)
     }
 }
 
@@ -824,7 +831,7 @@ fn close_tail(trace: &[u8; 16]) -> Tail {
 }
 
 /// Add an ended pending span to its trace's tail; the span back when its root is not open on this thread. A full tail
-/// drops the span, or for an important one the latest ordinary span it holds.
+/// drops the span, or for a parent of a held span or an important one a held leaf (tail.rs).
 fn add_to_tail(done: DoneSpan) -> Option<DoneSpan> {
     let trace = done.trace.to_bytes();
     TAILS.with_borrow_mut(|tails| match tails.iter_mut().rev().find(|tail| tail.trace == trace) {
