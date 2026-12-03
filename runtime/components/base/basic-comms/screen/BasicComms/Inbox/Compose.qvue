@@ -266,7 +266,7 @@ module.exports = {
             queued: [], clientRef: null, offlineDraft: false, localEmailKey: null, offlineNote: null, refreshingIdentities: false, identityError: null,
             // MD5: the server's draftStamp of the draft as this composer last saw it (a queued send's baseStamp), whether the
             // app's outbox takes an internal message's send (its kinds().internalSend), and the conflict this copy was kept from
-            draftStamp: null, internalSend: false, copyOf: null,
+            draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null,
             picker: { open: false, drives: [], driveId: null, path: '', crumbs: [], rows: [], loading: false, text: '', searching: false, chosen: {}, saving: false }
         };
     },
@@ -346,7 +346,8 @@ module.exports = {
         title(value) { if (this.mComposeHost && this.dockKey) this.mComposeHost.retitle(this.dockKey, value); },
         'draft.fromValue'(value, old) { if (this.state === 'ready' && !this.refreshingIdentities && old && value !== old) this.swapSignature(old, value); },
         // the page: a new query is a new message
-        'mScreen.parameters': { handler() { if (this.layout === 'page' && this.loadedOnce && this.queryChanged()) this.start(); }, deep: true }
+        // another query (a link, Back): the draft on the server kept for offline first, as Close keeps it
+        'mScreen.parameters': { handler() { if (this.layout === 'page' && this.loadedOnce && this.queryChanged()) { this.keepForOffline(); this.start(); } }, deep: true }
     },
     methods: {
         t,
@@ -409,7 +410,9 @@ module.exports = {
             const params = {};
             ['emailMessageId', 'replyToEmailMessageId', 'forwardEmailMessageId', 'replyAll', 'replyToCommEventId', 'replyToSender', 'contactListId', 'to', 'cc',
                 'bcc', 'subject', 'body', 'recordEntity', 'recordId'].forEach((name) => { if (q[name] != null && q[name] !== '') params[name] = q[name]; });
-            moqui.request(this.url('composeData'), { params }).then((result) => {
+            // the screen's own composeData, kept for keepForOffline: once the page is left the screen's path is the next one's
+            this.composeUrl = this.url('composeData');
+            moqui.request(this.composeUrl, { params }).then((result) => {
                 const json = result.json || {};
                 if (!json.compose) { this.state = 'failed'; return; }
                 // the desktop client's answer from its store (offline.rs compose_json): the message answered is not kept there,
@@ -1138,10 +1141,14 @@ module.exports = {
         },
         // The desktop client, an email draft on the server: read once as Drafts opens it, so the app keeps that answer and
         // the draft opens offline (MD4 check 4); the app's mirror reads the Drafts folder only at its next run.
+        // Once for each save it follows (keptFor): Close, Back and another screen all leave by it.
         keepForOffline() {
             const id = this.mode === 'email' ? this.draft.emailMessageId : null;
-            if (!id || !moqui.hostOutbox() || this.offlineDraft || this.noConnection) return;
-            moqui.request(this.url('composeData'), { params: { emailMessageId: id } }).catch(() => {});
+            if (!id || this.sent || !moqui.hostOutbox() || this.offlineDraft || this.noConnection) return;
+            const kept = id + ':' + (this.savedAt || 0);
+            if (this.keptFor === kept) return;
+            this.keptFor = kept;
+            moqui.request(this.composeUrl || this.url('composeData'), { params: { emailMessageId: id } }).catch(() => {});
         },
         close() {
             // closing keeps the draft (it is saved first); Discard deletes it
@@ -1192,8 +1199,12 @@ module.exports = {
     },
     mounted() { this.start(); this.checkDrive(); },
     beforeUnmount() {
-        // a dock closed or a page left: what was written is kept
-        if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; if (!this.sent && this.state === 'ready') this.save(); }
+        // a dock closed or a page left (Back, another screen, not Close): what was written is kept, and an email draft on
+        // the server is kept for offline as Close keeps it, once its last save is done
+        const live = !this.sent && this.state === 'ready';
+        let saved = this.saving ? this.savePromise : null;
+        if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; if (live) saved = this.save(); }
+        if (live) Promise.resolve(saved).then((ok) => { if (ok !== false) this.keepForOffline(); }, () => {});
     }
 };
 </script>

@@ -781,21 +781,38 @@ test("Compose: offline, an internal message waits in the outbox where the server
     server.compose = null;
 });
 
-test("Compose: an email draft saved online is read once as it closes, so the app keeps it and Drafts reopens it offline (MD4 check 4 on the phone)", async () => {
+test("Compose: an email draft saved online is read once as it is left, by Close or by another screen (Back), so the app keeps it and Drafts reopens it offline (MD4 check 4 on the phone)", async () => {
     server.online = true;
     server.compose = null;
-    server.draftId = "E41";
-    const draftRead = () => asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.emailMessageId === "E41");
-    let compose = await open("/qapps/BasicComms/Inbox/Compose?subject=Kept", "compose");
-    compose = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
-    compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
-    compose.draft.subject = "Kept offline";
-    // the change seen (its watcher), then Close, which saves it first
-    await Vue.nextTick();
-    await compose.close();
-    await until(() => draftRead().length, "the saved draft read as Compose closes");
-    assert.deepEqual(draftRead()[0].params, { emailMessageId: "E41" });
-    server.draftId = null;
+    const draftRead = (id) => asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.emailMessageId === id);
+    const write = async (subject) => {
+        const compose = await open("/qapps/BasicComms/Inbox/Compose?subject=" + encodeURIComponent(subject), "compose");
+        const ready = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+        ready.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        ready.draft.subject = subject + " offline";
+        // the change seen (its watcher, which saves a moment later)
+        await Vue.nextTick();
+        return ready || compose;
+    };
+    try {
+        // Close, which saves it first
+        server.draftId = "E41";
+        const closed = await write("Kept");
+        await closed.close();
+        await until(() => draftRead("E41").length, "the saved draft read as Compose closes");
+        assert.deepEqual(draftRead("E41")[0].params, { emailMessageId: "E41" });
+        // saved, then left for another screen (Back in the shell, a link), not by Close: read as it goes
+        server.draftId = "E42";
+        const left = await write("Left");
+        assert.equal(await left.save(true), true, "saved");
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E42").length, "the saved draft read as Compose is left");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(draftRead("E42").length, 1, "read once");
+        assert.equal(draftRead("E41").length, 1, "the closed one read once too");
+    } finally {
+        server.draftId = null;
+    }
 });
 
 test("Compose keeps unsaved changes open without an identity or after storage failures, and recovery preserves the message", async () => {
