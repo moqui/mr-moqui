@@ -934,9 +934,9 @@ calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, 
 ask every time offers the SIMs, `phoneAccountSelected`); `SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
-the emergency call (the role not held, so no `CALL_PHONE`), the phone's own emergency dialer opens with the number
-(`createLaunchEmergencyDialerIntent` from Android 10, else `ACTION_DIAL` to a dialer that is not the app) and the page
-says so (`sim_dial` answers `dialer`). For 30 minutes after an emergency call every incoming call rings (no Blocked prefix
+the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`
+to the default dialer when another app holds the role, else the system's dialer, never the app; Telecom's
+`createLaunchEmergencyDialerIntent` is a system API) and the page says so (`sim_dial` answers `dialer`). For 30 minutes after an emergency call every incoming call rings (no Blocked prefix
 or Silence unknown callers holds it) and a ring is answer-only, as in emergency callback mode; overlay taps are not
 dropped on an emergency call's screen (the overlay defence is below Android 12 only). `SimScreeningService` reads the
 Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
@@ -972,6 +972,9 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
   `screening.rs`) and the plugin crates.
+- `./gradlew :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` in `gen/android`,
+  after a `--phone` build has put the plugins in its settings: the plugins' Kotlin compiled against the public SDK (no
+  other check compiles it; a system API once broke the phone APK's build) and `SimCallRulesTest`.
 - `scripts/check-android.sh`: clippy for both Android targets.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,

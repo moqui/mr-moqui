@@ -2423,7 +2423,18 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
         "each way place fails for an emergency number opens the emergency dialer"
     );
     let opens = body_of(&calls, "fun openEmergencyDialer(").expect("openEmergencyDialer");
-    assert!(opens.contains("createLaunchEmergencyDialerIntent(") && opens.contains("Intent.ACTION_DIAL"));
+    // ACTION_DIAL to a dialer that is not this app; Telecom's createLaunchEmergencyDialerIntent is a system API, which
+    // does not compile against the public SDK (the phone APK's build broke on it)
+    assert!(opens.contains("Intent.ACTION_DIAL") && opens.contains("otherDialer("));
+    assert!(
+        !calls.code.contains("createLaunchEmergencyDialerIntent"),
+        "createLaunchEmergencyDialerIntent is a system API: no app can call it"
+    );
+    let other = body_of(&calls, "fun otherDialer(").expect("otherDialer");
+    assert!(
+        other.contains("defaultDialerPackage") && other.contains("systemDialerPackage") && other.contains("!= own"),
+        "the emergency dialer is the default or the system dialer, never this app"
+    );
 
     // the emergency centre's callback always rings: the screening's first statement lets it through
     let screening = lex(&read(&dir.join("SimScreeningService.kt")));

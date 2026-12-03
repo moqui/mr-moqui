@@ -107,25 +107,18 @@ object SimCalls {
     }
 
     /**
-     * The phone's own emergency dialer with [number], which needs no permission: Telecom's from Android 10
-     * (`createLaunchEmergencyDialerIntent`), else `ACTION_DIAL` to a dialer that is not this app (the system's), so it
-     * never comes back here. Whether one opened.
+     * The phone's own dialer with [number], which needs no permission: `ACTION_DIAL` to a dialer that is not this app
+     * ([otherDialer]), so it never comes back here, and the person places the emergency call there. Whether one opened.
+     * (Telecom's `createLaunchEmergencyDialerIntent` is a system API: no app outside the system image can call it.)
      */
     fun openEmergencyDialer(context: Context, number: String): Boolean {
-        val plain = number.trim()
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                context.getSystemService(TelecomManager::class.java)?.createLaunchEmergencyDialerIntent(plain)
-            } catch (err: Exception) {
-                null
-            } ?: Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, plain, null))
-        } else {
-            val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, plain, null))
-            context.packageManager.queryIntentActivities(dial, 0)
-                .firstOrNull { it.activityInfo.packageName != context.packageName }
-                ?.let { dial.setClassName(it.activityInfo.packageName, it.activityInfo.name) }
-            dial
+        val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, number.trim(), null))
+        val dialer = otherDialer(context, intent)
+        if (dialer == null) {
+            Log.e(TAG, "No emergency dialer opened: no dialer but this app")
+            return false
         }
+        intent.setPackage(dialer)
         return try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             Log.i(TAG, "The phone's own emergency dialer opened")
@@ -134,6 +127,23 @@ object SimCalls {
             Log.e(TAG, "No emergency dialer opened: ${err.message}")
             false
         }
+    }
+
+    /**
+     * A dialer that is not this app, for [dial]: the default dialer when another app holds the role, else the system's
+     * dialer (Android 10+), else the first other app that takes `ACTION_DIAL`; none when only this app does.
+     */
+    private fun otherDialer(context: Context, dial: Intent): String? {
+        val own = context.packageName
+        val telecom = context.getSystemService(TelecomManager::class.java)
+        val named = listOfNotNull(
+            telecom?.defaultDialerPackage,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) telecom?.systemDialerPackage else null,
+        )
+        named.firstOrNull { it != own }?.let { return it }
+        return context.packageManager.queryIntentActivities(dial, 0)
+            .map { it.activityInfo.packageName }
+            .firstOrNull { it != own }
     }
 
     private const val PREFS = "org.moqui.simdialer"
