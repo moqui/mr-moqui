@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The mesh helper protocol (plans/Chat-Mesh.md §4.9, docs/interfaces/Mesh-Helper.md): JSON lines between mr-moqui
-//! and a helper process that drives a radio, the first a radio running Meshtastic through mr-gpl-helper. mr-moqui
-//! writes [`Request`]s (a command and its id); the helper writes [`FromHelper`] lines, the answers to those ids and
-//! the events of the mesh. It mirrors the `MeshNetwork` trait: identity, contacts, direct and channel sends, the
-//! radio's state, and what the mesh says.
+//! The mesh helper protocol (plans/archive/Chat-Mesh.md §4.9, docs/interfaces/Mesh-Helper.md): JSON lines between
+//! mr-moqui and a helper process that drives a radio, the first a radio running Meshtastic through mr-gpl-helper.
+//! mr-moqui writes [`Request`]s (a command and its id); the helper writes [`FromHelper`] lines, the answers to those
+//! ids and the events of the mesh. It mirrors the `MeshNetwork` trait: identity, contacts, direct and channel sends,
+//! the radio's state, and what the mesh says.
 //!
 //! Only serde and serde_json, so a helper links this module alone (`moqui-mesh` with default features off and
 //! `helper-proto` on). A line is one JSON object with a `type`, at most [`MAX_LINE`] bytes; fields a reader does not

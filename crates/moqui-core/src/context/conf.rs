@@ -436,7 +436,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         "client-sync",
         // the hosts the server's pages may reach through a client app (docs/ui/Mobile-Client.md)
         "client-pages",
-        // the apps' LAN path: its switch, DNS-SD and the addresses announced (plans/Chat-Mesh.md §4.8)
+        // the apps' LAN path: its switch, DNS-SD and the addresses announced (plans/archive/Chat-Mesh.md §4.8)
         "client-lan",
         // load runs from Tools (plans/archive/LoadRunner.md §10)
         "load-runner",

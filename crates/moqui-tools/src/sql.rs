@@ -860,7 +860,8 @@ pub fn run(
     actor: &Actor,
     production: bool,
 ) -> Result<RunOutcome, Refusal> {
-    // a command over a mesh reads with SQL and never changes the database, its DDL included (plans/Chat-Mesh.md §4.6)
+    // a command over a mesh reads with SQL and never changes the database, its DDL included (plans/archive/Chat-Mesh.md
+    // §4.6)
     if request.allow_changes && moqui_core::service::mesh_admin::mesh_origin().is_some() {
         return Err(Refusal::new(
             "SQL that changes the database is not run by a command over a mesh",

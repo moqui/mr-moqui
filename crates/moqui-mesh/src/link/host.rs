@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A link whose device I/O is the host app's (plans/Chat-Mesh.md §4.7, CM10): the Android app's USB host and Bluetooth
-//! LE are Kotlin's, the codec and the session Rust's. The host opens, writes and closes the device for a
+//! A link whose device I/O is the host app's (plans/archive/Chat-Mesh.md §4.7, CM10): the Android app's USB host and
+//! Bluetooth LE are Kotlin's, the codec and the session Rust's. The host opens, writes and closes the device for a
 //! [`HostPort`]; what it reads it hands to the open link's [`HostFeed`], from any thread. On a stream (USB serial) the
 //! feed takes bytes in any pieces; on Bluetooth ([`Framing::Datagram`]) each notification is one whole frame, and each
 //! write the link makes is one frame, written as one GATT write.

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What comes in on a radio (plans/Chat-Mesh.md §4.3).
+//! What comes in on a radio (plans/archive/Chat-Mesh.md §4.3).
 //!
 //! - **A direct message** names its sender as its network does (MeshCore: a 6-byte prefix of its key), resolved
 //!   through the radio's contacts as they are now: a name two contacts share is refused (logged, never posted), as is
@@ -20,7 +20,8 @@
 //!   - a **registered address**: the line ([`super::line`]) as its user. Posting goes through `post#Line`, which posts
 //!     as the user with a `CeoInbound` mapping, so a chat command (`!status`, tag 0) reaches the command dispatch as a
 //!     verified bridged sender (the adapter declares `sender_verified`); an mr-moqui app's line (`<room>~<ref> text`,
-//!     plans/Chat-Mesh.md §4.7) is posted with the `clientRef` `mesh.<ref>` and answered `~<ref> <eventSeq> <tag>`;
+//!     plans/archive/Chat-Mesh.md §4.7) is posted with the `clientRef` `mesh.<ref>` and answered `~<ref> <eventSeq>
+//!     <tag>`;
 //!   - a key linked to no one: a link code (`link <code>`, or the 8 digits alone) links it; one whose external actor
 //!     was added to rooms has the line too, without `to` and `!`, and posts as that external actor through
 //!     `ingest#Event`; anyone else is a **stranger**: silence, unless the radio's `strangersEnabled`, then one line of
@@ -30,12 +31,12 @@
 //!   it, a radio running Meshtastic's `Ann (!a1b2c3d4)`), an external actor with no key behind it (`name:<name>`):
 //!   nothing verifies it.
 //!
-//! - **Admin over a mesh** (plans/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered address,
-//!   every command line (`!<command>`, and a confirmation number when one waits for the address) passes the replay
-//!   checks first (`MeshAdminServices.accept#Line`: the sender timestamp, the line's hash, an app's command MAC, the
-//!   wait after failures) and is posted under the event id it was accepted with, by which the node finds it; `unlock`
-//!   and `where` pass them too and are answered here, never posted to a room (a code stays out of the room); `lock` and
-//!   `lock all` are taken whatever the address's state, since they only take access away.
+//! - **Admin over a mesh** (plans/archive/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered
+//!   address, every command line (`!<command>`, and a confirmation number when one waits for the address) passes the
+//!   replay checks first (`MeshAdminServices.accept#Line`: the sender timestamp, the line's hash, an app's command MAC,
+//!   the wait after failures) and is posted under the event id it was accepted with, by which the node finds it;
+//!   `unlock` and `where` pass them too and are answered here, never posted to a room (a code stays out of the room);
+//!   `lock` and `lock all` are taken whatever the address's state, since they only take access away.
 //!
 //! The answers go back as direct messages, fitted ([`super::fit`]), with no wait for their acknowledgements.
 
@@ -395,8 +396,8 @@ impl Incoming<'_> {
         with_mark(self.bridge(), || self.call("post#Line", values))
     }
 
-    /// An app's line (plans/Chat-Mesh.md §4.7): to the follow tagged so, or to the room of that id (followed first);
-    /// posted with the `clientRef` `mesh.<ref>`, so the app's later send over IP is a duplicate; answered
+    /// An app's line (plans/archive/Chat-Mesh.md §4.7): to the follow tagged so, or to the room of that id (followed
+    /// first); posted with the `clientRef` `mesh.<ref>`, so the app's later send over IP is a duplicate; answered
     /// `~<ref> <eventSeq> <tag>`, or `~<ref> no <reasonCode>`. To the node's room (tag 0) it is a command, and passes the
     /// replay checks first, as `!<command>` does.
     fn app_post(&self, room: AppRoom, reference: &str, text: &str) {
@@ -537,7 +538,7 @@ fn matches(out: &Json) -> String {
 /// Who sent a direct message: the key the network authenticated with it (`sender_key`, a helper network's PKC
 /// message), else the network's own resolution of `from` where its radios authenticate senders (MeshCore: a prefix
 /// among the radio's contacts); a network that does neither resolves no one, so a node's name never posts as a
-/// registered user (plans/Chat-Mesh.md §4.9).
+/// registered user (plans/archive/Chat-Mesh.md §4.9).
 ///
 /// # Errors
 ///
@@ -572,7 +573,7 @@ pub fn direct(
     let (key, name) = match sender_of(&*session.radio.core, from, sender_key) {
         Ok(SenderMatch::One { key, name }) => (key, name),
         Ok(SenderMatch::Ambiguous) => {
-            // the radio cannot tell which contact sent it: refused, never posted (plans/Chat-Mesh.md §4.3)
+            // the radio cannot tell which contact sent it: refused, never posted (plans/archive/Chat-Mesh.md §4.3)
             tracing::warn!(
                 "Mesh radio of bridge {bridge}: a direct message from {from} was refused: two contacts share that prefix"
             );
@@ -722,7 +723,7 @@ pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, 
     let bridge = &session.row.chat_bridge_id;
     let event = format!("ch:{channel}:{sent_at}:{}", short_hash(text));
     let item = json!({"itemId": "1", "type": "message", "externalRoomId": room, "externalEventId": event,
-        // a name with no key behind it: nothing verifies it (plans/Chat-Mesh.md §4.3)
+        // a name with no key behind it: nothing verifies it (plans/archive/Chat-Mesh.md §4.3)
         "externalUserId": format!("name:{name}"), "displayName": name, "text": said,
         "originDate": i64::from(sent_at) * 1000});
     let values = params(

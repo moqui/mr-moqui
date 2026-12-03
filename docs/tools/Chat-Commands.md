@@ -3,7 +3,7 @@
 A user's direct room with the node takes each line as a command and answers in the room. It is a feature of Chat and
 knows nothing of meshes: a line can come from the web, the apps, an XMPP client, or any bridged network whose adapter
 proves who sent it. One command, one answer: nothing is interactive. The plan is
-[Chat-Mesh §4.5](../../plans/Chat-Mesh.md#45-chat-commands); admin commands over a mesh (§4.6) build on it.
+[Chat-Mesh §4.5](../../plans/archive/Chat-Mesh.md#45-chat-commands); admin commands over a mesh (§4.6) build on it.
 
 Contents: [the node's room](#the-nodes-room) · [registered commands](#registered-commands) ·
 [the command line](#the-command-lines-commands) · [assist](#assist) · [sender verification](#sender-verification) ·
@@ -141,9 +141,10 @@ A refusal, whatever the reason, is one vague line: "That is not available here."
 
 ## Admin over a mesh
 
-For emergency administration with no network but the mesh (plans/Chat-Mesh.md §4.6, CM6): the command line's commands
-and `assist` from a person's own radio, a registered address ([Chat-Mesh](../interfaces/Chat-Mesh.md#a-persons-radio)).
-Off by default everywhere. **Not checked with a radio yet:** built against fake radios.
+For emergency administration with no network but the mesh (plans/archive/Chat-Mesh.md §4.6, CM6): the command line's
+commands and `assist` from a person's own radio, a registered address
+([Chat-Mesh](../interfaces/Chat-Mesh.md#a-persons-radio)). Off by default everywhere. **Not checked with a radio yet:**
+built against fake radios.
 
 **The seven checks,** each the same vague refusal and each audited, all in `mesh_admin::gate`:
 
@@ -272,7 +273,7 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
   `MESH_ADMIN_TRUST` for anyone in System › Mesh Admin), ends every session of the user and turns admin off for all their
   addresses until turned on again over IP. `lock` and `lock all` are taken whatever the address's wait or MAC, since they
   only take access away, but not through an untrusted link, nor when seen before or older than the last line.
-- **`where`** (plans/Chat-Mesh.md §4.8) from any registered address of an open account (its line accepted, as a
+- **`where`** (plans/archive/Chat-Mesh.md §4.8) from any registered address of an open account (its line accepted, as a
   command's), answers with the server's local addresses and port as the apps' LAN path publishes them
   (`client_lan`: `Here: 192.168.1.20:443`), or that none is published. Decided in CM6: a linked address alone, since the
   app checks the server's pin at the address and the radio's holder linked it over IP; no admin switch.

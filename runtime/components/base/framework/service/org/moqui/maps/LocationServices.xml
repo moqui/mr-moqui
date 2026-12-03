@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
                 location, sent to the share's XMPP contacts only (plans/archive/Location-Sharing.md §3.6)</description></parameter>
             <parameter name="takeMeshLocation" type="Boolean" default="false"><description>Also use the position the owner's
                 own mesh radio advertises (report#MeshPosition), to the whole audience, marked as from the mesh
-                (plans/Chat-Mesh.md §4.11)</description></parameter>
+                (plans/archive/Chat-Mesh.md §4.11)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="shareId"/>
@@ -223,7 +223,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="report" noun="MeshPosition" no-remember-parameters="true" allow-remote="false">
-        <description>The position the current user's own mesh radio advertised (plans/Chat-Mesh.md §4.11): a MeshCore
+        <description>The position the current user's own mesh radio advertised (plans/archive/Chat-Mesh.md §4.11): a MeshCore
             advert from a registered address of theirs that a server radio heard, which the mesh adapter
             (crates/moqui-channels/src/mesh/positions.rs) passes on as the address's user. Taken by each of the user's
             active shares whose owner turned on takeMeshLocation (create#Share, update#Share), under that share's rules as

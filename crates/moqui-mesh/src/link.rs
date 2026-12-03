@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Links to a radio (plans/Chat-Mesh.md §4.1 "Connections", §4.7): a [`Connector`] opens a [`Link`], a reader and a
-//! writer with blocking I/O, again after each loss. Serial (feature `serial`, the `serialport` crate) and TCP
+//! Links to a radio (plans/archive/Chat-Mesh.md §4.1 "Connections", §4.7): a [`Connector`] opens a [`Link`], a reader
+//! and a writer with blocking I/O, again after each loss. Serial (feature `serial`, the `serialport` crate) and TCP
 //! (feature `tcp`) are here, and [`host`]: a link whose device I/O is the host app's (the Android app's USB host and
 //! Bluetooth LE, in Kotlin), bytes on a stream or whole frames on Bluetooth.
 

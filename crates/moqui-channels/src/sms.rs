@@ -1005,7 +1005,7 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
             group_max: u32::try_from(self.provider.group_max()).unwrap_or(u32::MAX),
             // the MMS limit of the bridge's text, which the composer fits a photo under (phase 21)
             media_max_bytes: self.settings(bridge).max_media_bytes,
-            // a text's sender is a phone number, which can be forged: no chat commands from it (plans/Chat-Mesh.md §4.5)
+            // a text's sender is a phone number, which can be forged: no chat commands from it (plans/archive/Chat-Mesh.md §4.5)
             sender_verified: false,
             text_max: 0,
             // a text to a person or a group of people, never a room another server relays: no marks (§4.13)

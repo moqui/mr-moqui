@@ -1120,8 +1120,8 @@ fn a_member_behind_on_the_keyring_reads_it_again_at_its_heartbeat() {
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
 }
 
-/// A value sealed under `mesh-radio-key` (a radio's kept private key, plans/Chat-Mesh.md §4.12) opens only as it was
-/// sealed: with its associated data, its label and its key id, unchanged; and with a radio's key kept, a lost
+/// A value sealed under `mesh-radio-key` (a radio's kept private key, plans/archive/Chat-Mesh.md §4.12) opens only as
+/// it was sealed: with its associated data, its label and its key id, unchanged; and with a radio's key kept, a lost
 /// `mesh-radio-key` row is refused rather than made again, as the field key's is.
 #[test]
 fn a_sealed_value_opens_only_as_sealed_and_a_lost_mesh_radio_key_is_refused_while_one_is_kept() {

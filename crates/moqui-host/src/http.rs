@@ -457,7 +457,7 @@ pub(crate) async fn listen(
         shutdown: shutdown_rx.clone(),
     };
     let started = crate::edge_link::start(&link_factory, certs, shutdown_rx.clone(), down);
-    // the apps' LAN path (plans/Chat-Mesh.md §4.8): the link key's certificate for moqui-lan/1, the pin and addresses of
+    // the apps' LAN path (plans/archive/Chat-Mesh.md §4.8): the link key's certificate for moqui-lan/1, the pin and addresses of
     // the client config, and the DNS-SD responder
     #[cfg(feature = "lan")]
     crate::lan::start(

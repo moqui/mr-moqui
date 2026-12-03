@@ -2608,7 +2608,7 @@ along with this software (see the LICENSE.md file). If not, see
             a client matches its pending copy; a send with a clientRef the sender already used in the room is answered with
             that message and duplicate true, and sends nothing (a retry after a lost answer). A local sender's message an
             app's mesh radio posted first carries the clientRef mesh.(the first 10 hex digits of SHA-256 of the app's
-            clientRef) (MeshServices.post#Line, plans/Chat-Mesh.md §4.7): a send with the full clientRef is its duplicate
+            clientRef) (MeshServices.post#Line, plans/archive/Chat-Mesh.md §4.7): a send with the full clientRef is its duplicate
             too, and that message takes the full clientRef; and a mesh.(ref) send is the duplicate of the sender's message
             sent over IP first whose clientRef has that short form (found among their 200 latest here). An @room mention (data-mention-id
             "@room") mentions every current member, from a moderator or owner, or from anyone in a room of 20 members or
@@ -2662,7 +2662,7 @@ along with this software (see the LICENSE.md file). If not, see
                 snippet in the room list or a device push (a fixed text instead, content.privateText), no search document, no
                 link preview and no links list</description></parameter>
             <parameter name="meshOrigin" type="Map"><description>Authorization disabled only: a message two apps carried by
-                mesh with no server, filed later (MeshServices.file#DirectMessages, plans/Chat-Mesh.md §4.7), kept as
+                mesh with no server, filed later (MeshServices.file#DirectMessages, plans/archive/Chat-Mesh.md §4.7), kept as
                 content.mesh {senderKey, sentDate (its original time, ms), verified, reportedFrom, reportedFromName} and given by
                 get#Timeline as mesh</description></parameter>
             <parameter name="sentDate" type="Long"><description>Authorization disabled, with sourceChatBridgeId only (an
@@ -2773,7 +2773,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .condition('clientRef', ref).condition('eventTypeEnumId', 'CetMessage').limit(1).list()
                 let sent = sentOf(clientRef)
                 if (!sent.length && !clientRef.startsWith('mesh.')) {
-                    // the same message posted by an app's radio (plans/Chat-Mesh.md §4.7): it carried mesh.<the first 10 hex
+                    // the same message posted by an app's radio (plans/archive/Chat-Mesh.md §4.7): it carried mesh.<the first 10 hex
                     // digits of SHA-256 of this clientRef>; that event takes the full one, so the app's pending copy matches
                     sent = sentOf('mesh.' + String(ec.resource.digestText(clientRef, 'sha256')).slice(0, 10))
                     if (sent.length) {
@@ -5325,7 +5325,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (!agentRef) { ec.logger.info(`Chat agent ${agentUserId} of room ${chatRoomId} has no agentRef; no agent runs in the framework`); return }
             // the service a member row names runs only when the conf names it too: a row written another way (a script,
-            // a command over a mesh) never picks the service a message runs (plans/Chat-Mesh.md §4.6)
+            // a command over a mesh) never picks the service a message runs (plans/archive/Chat-Mesh.md §4.6)
             const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
                     .split(',').map((name) => name.trim()).filter((name) => name)
             if (!AGENT_REFS.includes(String(agentRef))) {

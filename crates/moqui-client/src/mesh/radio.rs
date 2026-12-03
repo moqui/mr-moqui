@@ -14,7 +14,7 @@
 
 //! An account's radio while the app runs: the connection (moqui-mesh, with reconnect, opened by its network's driver,
 //! [`super::driver`], and used through the network trait), and a thread that reads what the radio hears
-//! (plans/Chat-Mesh.md §4.7). The radio does not fetch its waiting messages by itself: the thread does
+//! (plans/archive/Chat-Mesh.md §4.7). The radio does not fetch its waiting messages by itself: the thread does
 //! when the radio says some wait, and on a timer when the account's setting polls (on by default). What it hears:
 //!
 //! - from the server's radio: an answer to a line of the outbox (`~<ref> …`, the operation's `mesh` noted), a
@@ -326,8 +326,8 @@ pub(crate) fn fingerprint(key: &str) -> String {
 fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
     let mut last_fetch: Option<Instant> = None;
     let poll = Duration::from_secs(u64::from(link.setting.poll_seconds.max(1)));
-    // a phone polls only with its foreground service, the radio kept in the background (plans/Chat-Mesh.md §4.7,
-    // decided 2026-12-01); otherwise its radio is read when it says messages wait
+    // a phone polls only with its foreground service, the radio kept in the background (plans/archive/Chat-Mesh.md
+    // §4.7, decided 2026-12-01); otherwise its radio is read when it says messages wait
     let polls = link.setting.poll && (client.mesh.host_radios().is_none() || link.setting.background);
     while !link.stopped() && !client.is_stopped() {
         let mut fetch = false;

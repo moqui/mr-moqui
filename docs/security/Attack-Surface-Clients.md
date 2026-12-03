@@ -136,7 +136,7 @@ The server address the user types decides where the password and the device key 
 | Device key, desktop | The OS key store (Keychain, Credential Manager, Secret Service), one entry per account under `org.moqui.desktop`. When the OS store does not answer, with `MOQUI_DESKTOP_KEY_STORE=file`, and in a development run: `<dir>/<account>.key` | The file is mode `0600`; its directory is made `0700` when the client creates it, and a directory that exists keeps its mode (`crates/moqui-client/src/keys.rs`, `crates/moqui-client/src/files.rs`, `crates/moqui-desktop/src/client/keystore.rs`) |
 | Device key, Android | `client/keys/<account>.sealed` in the app's private files, sealed with an AES-GCM key of the Android Keystore; when the Keystore refuses, the plain file store in the same directory | `crates/moqui-mobile/src/keystore.rs`; the Keystore key is AES-256-GCM under the alias `org.moqui.mobile.device-keys`, with no user-authentication requirement (`KeyVault.kt`) |
 | Chat store passphrase | The key store, by account and crypto device | as the device key |
-| Mesh command key (plans/Chat-Mesh.md §4.6, §4.7) | The key store, `<account>.mesh-command`: 32 random bytes the server gave once over IP (`/qapps/meshCommandKey`, a device key's request with a strong sign-in), with its counter in the account's store | as the device key; forgotten at sign-out and when the account is removed |
+| Mesh command key (plans/archive/Chat-Mesh.md §4.6, §4.7) | The key store, `<account>.mesh-command`: 32 random bytes the server gave once over IP (`/qapps/meshCommandKey`, a device key's request with a strong sign-in), with its counter in the account's store | as the device key; forgotten at sign-out and when the account is removed |
 | Mesh radio key, when the user keeps it (§4.12) | The key store, `<account>.mesh-radio`: the radio's exported private key, hex | as the device key; read from and given to a radio only over USB or a loopback TCP address (`mesh::key_link`), to a radio the user confirmed by name; forgotten when the account is removed |
 | Account list | `accounts.json` | mode `0600` |
 | Offline store | `data/<account>.db` (SQLite: kept answers, chat rooms and events, mail folders, threads and messages, the outbox, drafts, sync cursors, uploads) and `data/<account>.files` | The directory is made `0700` and the database `0600`. The data is not encrypted by the app (`crates/moqui-client/src/store/mod.rs`). A store rebuilt for a new schema whose copy failed leaves the whole old store in `data/<account>.db.old`, which removing the account does not delete (`forget` removes the database and its `-wal`, `-shm` and `-journal` files) |
@@ -148,15 +148,16 @@ The store keeps `GET` answers with a JSON content type and status 200 for the sh
 
 ## The account's mesh radio
 
-The desktop client may open a MeshCore radio per account (plans/Chat-Mesh.md §4.7, `crates/moqui-client/src/mesh/`,
-feature `mesh`): on USB (a serial path the user chose) or on the local network (TCP). A Wi-Fi companion has no password
-and no encryption, so its host must be a loopback or private address, or a name on the local network (`.local`, `.lan`,
-`.home.arpa`, `.internal`, or one with no dot), checked when it is saved (`mesh::local_host`) and at each connect, where
-only the loopback and private addresses the name resolves to are tried (`radio::LocalTcp`); the dialog says that anyone
-on that network can use the radio. What the radio hears is read only from the server's radios and the direct rooms'
-people the server named (`server.features.mesh`), each resolved by its key's prefix to one key, and stored as text the
-pages show as text; a line that names a room the radio does not follow is dropped. A link is the code the server made
-over IP, sent from the radio, so a key alone links nothing. The radio closes when the account signs out.
+The desktop client may open a MeshCore radio per account (plans/archive/Chat-Mesh.md §4.7,
+`crates/moqui-client/src/mesh/`, feature `mesh`): on USB (a serial path the user chose) or on the local network (TCP). A
+Wi-Fi companion has no password and no encryption, so its host must be a loopback or private address, or a name on the
+local network (`.local`, `.lan`, `.home.arpa`, `.internal`, or one with no dot), checked when it is saved
+(`mesh::local_host`) and at each connect, where only the loopback and private addresses the name resolves to are tried
+(`radio::LocalTcp`); the dialog says that anyone on that network can use the radio. What the radio hears is read only
+from the server's radios and the direct rooms' people the server named (`server.features.mesh`), each resolved by its
+key's prefix to one key, and stored as text the pages show as text; a line that names a room the radio does not follow
+is dropped. A link is the code the server made over IP, sent from the radio, so a key alone links nothing. The radio
+closes when the account signs out.
 
 The Android app's radio (CM10, `crates/moqui-mobile/src/radio.rs`, `MeshRadio.kt`) is the same moqui-client code on two
 more links whose device I/O is Kotlin's: USB through Android's USB host API (usb-serial-for-android), only to a device

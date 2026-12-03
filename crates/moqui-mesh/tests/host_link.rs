@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The connection over a host's link (plans/Chat-Mesh.md §4.7, CM10), as the Android app runs it: a fake transport in
-//! place of Kotlin's USB host and Bluetooth LE, in front of a fake radio. Over "Bluetooth" every write the connection
-//! makes must be one whole frame, and every frame the radio sends is fed as one notification; over "USB" the bytes
-//! pass through in small pieces. Both carry a direct message each way with its acknowledgement, and a lost device
+//! The connection over a host's link (plans/archive/Chat-Mesh.md §4.7, CM10), as the Android app runs it: a fake
+//! transport in place of Kotlin's USB host and Bluetooth LE, in front of a fake radio. Over "Bluetooth" every write the
+//! connection makes must be one whole frame, and every frame the radio sends is fed as one notification; over "USB" the
+//! bytes pass through in small pieces. Both carry a direct message each way with its acknowledgement, and a lost device
 //! is opened again.
 
 use std::io::{self, Read, Write};

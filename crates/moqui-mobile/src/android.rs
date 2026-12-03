@@ -23,7 +23,7 @@
 //! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`], [`contact_photos`]), the contacts sync's
 //! permissions and Android account (`ContactsSync`, [`contacts_sync_ask`] and the rest, plans/Comms-Messaging2.md §4)
 //! and the calling account of the phone's dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
-//! plans/Chat-Mesh.md §4.7, CM10; `src/radio.rs`), and multicast held open for the LAN path's DNS-SD browse
+//! plans/archive/Chat-Mesh.md §4.7, CM10; `src/radio.rs`), and multicast held open for the LAN path's DNS-SD browse
 //! (`LanMulticast`, [`lan_multicast_hold`], §4.8).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1205,9 +1205,9 @@ pub(crate) fn mesh_prepare(kind: &str, address: &str) -> Result<(), String> {
     })?)
 }
 
-/// Multicast held open for the LAN path's DNS-SD browse (`LanMulticast.hold`, plans/Chat-Mesh.md §4.8): Android drops
-/// multicast to an app that holds no `WifiManager.MulticastLock`. The hold gives the lock back when dropped; none when
-/// it was not taken (logged), and the browse then likely finds nothing, as before.
+/// Multicast held open for the LAN path's DNS-SD browse (`LanMulticast.hold`, plans/archive/Chat-Mesh.md §4.8): Android
+/// drops multicast to an app that holds no `WifiManager.MulticastLock`. The hold gives the lock back when dropped; none
+/// when it was not taken (logged), and the browse then likely finds nothing, as before.
 pub(crate) fn lan_multicast_hold() -> Option<Box<dyn Send>> {
     /// The lock taken for one browse.
     struct Held;

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rules of admin commands over a mesh (plans/Chat-Mesh.md §4.6) as functions; the radio's path end to end is
-//! moqui-channels' `mesh::tests` against fake radios.
+//! The rules of admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6) as functions; the radio's path end to end
+//! is moqui-channels' `mesh::tests` against fake radios.
 
 use super::*;
 

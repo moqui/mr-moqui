@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): a user's direct room with the node's user
+<!-- Chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): a user's direct room with the node's user
     (_NODE_, "Node") takes each line as a command and answers in the room, from any network whose sender is verified.
     ChatCommand.secas.xml queues each message of such a room (queue#NodeLine) and handle#NodeLine
     (crates/moqui-core/src/service/chat_command.rs) runs it once the message commits: more, assist, a registered command

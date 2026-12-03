@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! MeshCore's companion protocol (plans/Chat-Mesh.md §4.1): our own codec, written against the protocol document
-//! (docs.meshcore.io/companion_protocol) and, where it is silent or differs, the companion firmware's sources
+//! MeshCore's companion protocol (plans/archive/Chat-Mesh.md §4.1): our own codec, written against the protocol
+//! document (docs.meshcore.io/companion_protocol) and, where it is silent or differs, the companion firmware's sources
 //! (`examples/companion_radio/MyMesh.cpp`, v1.18.0, MIT), read as references and not linked.
 //!
 //! - [`frame`]: stream framing for serial and TCP; Bluetooth passes whole frames.

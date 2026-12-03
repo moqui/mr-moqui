@@ -6,7 +6,7 @@
 // a typed address cannot probe what the hook knows; one user's changes are theirs alone; an automatic person's key stays
 // when a message comes; the ways come best first (Moqui chat, then the network they wrote on, then SMS, then mail) and a
 // blocked number is never best; the mail line of an outside person comes from the contact's address (find#DirectChatMail)
-// with the hook asked once for both; with the hook's hour used, rename and merge wait. Across networks (plans/Chat-Mesh.md
+// with the hook asked once for both; with the hook's hour used, rename and merge wait. Across networks (plans/archive/Chat-Mesh.md
 // §4.13, CM14): the mesh is a user's last way and never their best, whatever their presence; a radio's name and
 // fingerprint show only with allowPeer and a shared direct room, a key never; a radio is told of only where it follows the
 // room or allows radio to radio, and its way is usable only where it follows; a JID is a person of its own until the
@@ -380,7 +380,7 @@ feature("with the hook's asks used, an automatic person's rename waits too", {
     }
 })
 
-// ---- People across networks (plans/Chat-Mesh.md §4.13, CM14): radios and JIDs ----
+// ---- People across networks (plans/archive/Chat-Mesh.md §4.13, CM14): radios and JIDs ----
 // M's radio follows M's direct room with A (M's own choice) and allows nothing else; P's allows radio to radio (allowPeer)
 // and follows nothing; Q's allows it too, but A shares no direct room with Q; R (who blocked A) allows it; A's own radio
 // allows nothing and follows nothing. The server's radio is a MeshRadio row written connected (no radio is opened:

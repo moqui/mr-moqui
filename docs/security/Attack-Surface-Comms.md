@@ -871,7 +871,7 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
 ## Chat commands
 
 A user's direct room with the node's user `_NODE_` takes each line as a command ([Chat-Commands](../tools/Chat-Commands.md),
-plans/Chat-Mesh.md §4.5). `ChatCommand.secas.xml` queues each message of a room the node is a member of, and
+plans/archive/Chat-Mesh.md §4.5). `ChatCommand.secas.xml` queues each message of a room the node is a member of, and
 `ChatCommandServices.handle#NodeLine` (`type="rust"`, `allow-remote="false"`, granted to nobody) runs it after the commit,
 reading the message, its sender, the room's members and its `ChatEventExternal` origin from the database. It takes a line
 only from a local user's message in a direct room of exactly the user and the node, sent from a local session or through
@@ -894,7 +894,7 @@ and refusal is a `TerminalSession` row of kind `chat`, with the prompt's audit t
 ### Admin commands over a mesh
 
 From a bridged sender (a registered mesh address; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh),
-plans/Chat-Mesh.md §4.6) every command waits on `chat/mesh@admin-commands` (`off` by default: none; `registered`; `admin`,
+plans/archive/Chat-Mesh.md §4.6) every command waits on `chat/mesh@admin-commands` (`off` by default: none; `registered`; `admin`,
 logged at start), and the command line's commands and `assist` on the gate of `crates/moqui-core/src/service/mesh_admin.rs`,
 which holds the seven checks in one function: the instance at `admin`; `MESH_ADMIN` (sealed, `ADMIN_ADV`), and
 `SSH_SHELL` for the command line; admin turned on for that address by its user (`enable#AddressAdmin`: their own address,

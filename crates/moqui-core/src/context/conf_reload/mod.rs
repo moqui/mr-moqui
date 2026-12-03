@@ -447,7 +447,7 @@ fn set_with(
 }
 
 /// No conf setting, the mesh admin switches among them, is changed or reloaded by a command over a mesh
-/// (plans/Chat-Mesh.md §4.6).
+/// (plans/archive/Chat-Mesh.md §4.6).
 fn refuse_over_mesh() -> Result<(), Error> {
     if crate::service::mesh_admin::mesh_origin().is_some() {
         return Err(Error::new("the conf is not changed by a command over a mesh"));

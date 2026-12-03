@@ -35,7 +35,7 @@
 //! - [`jmp`]: a JMP personal number, `sms-jmp`, its texts as XMPP messages through the host's federation
 //!   (plans/archive/JMP-Chat.md, docs/interfaces/SMS.md); `jmp_client` (feature `jmp-client`), `sms-jmp-client`, the same
 //!   number with its JID kept on another server, signed in to as an XMPP app.
-//! - `mesh` (feature `mesh`): a mesh radio attached to the server, `meshcore` (plans/Chat-Mesh.md §4.3,
+//! - `mesh` (feature `mesh`): a mesh radio attached to the server, `meshcore` (plans/archive/Chat-Mesh.md §4.3,
 //!   docs/interfaces/Chat-Mesh.md), on moqui-mesh. [`lease`] holds one node's claim on each of these connections.
 //! - Business RCS (plans/archive/Comms-Messaging.md §16, docs/interfaces/RCS.md) is the same adapter on an RCS provider
 //!   ([`sms::Channel::Rcs`]): `rcs-twilio` ([`providers::twilio::Twilio::rcs`]) and `rcs-sinch`

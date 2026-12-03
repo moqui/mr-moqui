@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The current account's local addresses (plans/Chat-Mesh.md §4.8, `moqui_client::lan`): the shell's `client_lan`
-//! (`moquiDesktop.shell.lan(action, addresses)`), for a server reached over a routed network with no multicast, where
-//! DNS-SD does not find it. The addresses are used only with the pin the account learned over the server's name.
+//! The current account's local addresses (plans/archive/Chat-Mesh.md §4.8, `moqui_client::lan`): the shell's
+//! `client_lan` (`moquiDesktop.shell.lan(action, addresses)`), for a server reached over a routed network with no
+//! multicast, where DNS-SD does not find it. The addresses are used only with the pin the account learned over the
+//! server's name.
 
 use serde_json::Value;
 use tauri::{AppHandle, Webview};

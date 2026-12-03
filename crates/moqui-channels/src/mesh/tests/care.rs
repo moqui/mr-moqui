@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio's custody, health and positions against the fake radios (plans/Chat-Mesh.md §4.11, §4.12, CM8): the key
-//! kept, sealed, across a replaced radio, which keeps its registered addresses; a radio that stops answering failing
-//! its readiness check and passing it again once back; an address's advert position filed for a share that takes it
-//! and not for one that does not; the Mesh radios map layer for a bridge administrator only. Not a radio: a real
-//! unplug and a real replacement stay open (docs/interfaces/Chat-Mesh.md).
+//! A radio's custody, health and positions against the fake radios (plans/archive/Chat-Mesh.md §4.11, §4.12, CM8): the
+//! key kept, sealed, across a replaced radio, which keeps its registered addresses; a radio that stops answering
+//! failing its readiness check and passing it again once back; an address's advert position filed for a share that
+//! takes it and not for one that does not; the Mesh radios map layer for a bridge administrator only. Not a radio: a
+//! real unplug and a real replacement stay open (docs/interfaces/Chat-Mesh.md).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

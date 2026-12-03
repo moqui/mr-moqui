@@ -144,22 +144,23 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   not exist (no name or addresses from the contacts, no new chat). While the contacts cannot be asked (an hour's 60
   asks used, or the app's hook failing), Rename and Add say to try again shortly
   (`org.moqui.chat.ChatPeopleServices`, the `people` transition).
-  **Across networks** (plans/Chat-Mesh.md §4.13, CM14). A JID is an address of yours only through your own conversation
-  with it, and a person of its own until you put it with another (Add): never joined to a user or another JID by its
-  name or its server. A user of this server with a registered radio ([Chat-Mesh](../interfaces/Chat-Mesh.md#a-persons-radio))
-  whom you share a plain direct chat with has a **Mesh** way, last in the list, only where that radio follows your chat
-  (their own `to <name>` or `follow` from it) or they turned on radio to radio (Settings, Chat, Mesh); otherwise you are
-  not told they have a radio, nor if they blocked you or you them. The way is your direct chat, whose messages go to the
-  radio as `tag sender: text`, and it is usable only where the radio follows it, its server radio is connected and it is
-  not in its quiet time ("Not followed on their radio", "Not connected", "Quiet on their radio"). It is listed last and
-  never marked Best: MR Moqui chat is always a way to a user of this server, and the order never follows anyone's
-  presence or devices, which would tell you who is invisible, away or without a phone. (The mesh is the best only where
-  no other way is up by what you can already see, a bridge's or XMPP federation's status, which does not arise for a
-  user of this server.) Choosing it checks again (`open#MeshWay`, the `meshWay` transition) and opens the chat, or
-  says why not; for a radio that does not follow it, how they can. Nothing follows it for them, not even with radio to
-  radio on, which would send your chat to their radio and spend its airtime without their consent. Their radio's name
-  and fingerprint show only when they turned on radio to radio; otherwise only "Their radio". A key is never shown in
-  People; your own radios are yours in Settings, Chat, Mesh.
+  **Across networks** (plans/archive/Chat-Mesh.md §4.13, CM14). A JID is an address of yours only through your own
+  conversation with it, and a person of its own until you put it with another (Add): never joined to a user or another
+  JID by its name or its server. A user of this server with a registered radio
+  ([Chat-Mesh](../interfaces/Chat-Mesh.md#a-persons-radio)) whom you share a plain direct chat with has a **Mesh** way,
+  last in the list, only where that radio follows your chat (their own `to <name>` or `follow` from it) or they turned
+  on radio to radio (Settings, Chat, Mesh); otherwise you are not told they have a radio, nor if they blocked you or you
+  them. The way is your direct chat, whose messages go to the radio as `tag sender: text`, and it is usable only where
+  the radio follows it, its server radio is connected and it is not in its quiet time ("Not followed on their radio",
+  "Not connected", "Quiet on their radio"). It is listed last and never marked Best: MR Moqui chat is always a way to a
+  user of this server, and the order never follows anyone's presence or devices, which would tell you who is invisible,
+  away or without a phone. (The mesh is the best only where no other way is up by what you can already see, a bridge's
+  or XMPP federation's status, which does not arise for a user of this server.) Choosing it checks again
+  (`open#MeshWay`, the `meshWay` transition) and opens the chat, or says why not; for a radio that does not follow it,
+  how they can. Nothing follows it for them, not even with radio to radio on, which would send your chat to their radio
+  and spend its airtime without their consent. Their radio's name and fingerprint show only when they turned on radio to
+  radio; otherwise only "Their radio". A key is never shown in People; your own radios are yours in Settings, Chat,
+  Mesh.
 - <a id="encrypted-rooms"></a>**Encrypted rooms** (C7). A new direct chat or private room is encrypted when everyone in it
   has a crypto device (Chat makes your browser's when it opens); otherwise it is plain, with the plain note. A direct chat
   you already have keeps opening; when it is plain and the other person has a device, its menu and its start offer Start

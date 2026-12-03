@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The current account's mesh radio (plans/Chat-Mesh.md §4.7, `moqui_client::mesh`): the shell's `client_mesh`
+//! The current account's mesh radio (plans/archive/Chat-Mesh.md §4.7, `moqui_client::mesh`): the shell's `client_mesh`
 //! (`moquiDesktop.shell.mesh(action, setting)`: its status, its setting, "Link this radio", keeping its key here and
 //! giving it back, the serial ports), and the pages' `outbox_mesh` (`moquiDesktop.outbox.mesh()`: what came by the
 //! radio for the calling page's account, with what a composer needs to show the mesh's limit). A build without the

@@ -50,7 +50,7 @@ fn bed(name: &str) -> Bed {
     let authz = if name == "decider" {
         r#"<artifact-execution-facade><artifact-execution type="AT_ENTITY" authz-enabled="true"/></artifact-execution-facade>"#
     } else if name == "mesh" {
-        // admin commands over a mesh (plans/Chat-Mesh.md §4.6), which a mesh decider needs
+        // admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6), which a mesh decider needs
         r#"<chat><mesh admin-commands="admin"/></chat>"#
     } else {
         ""

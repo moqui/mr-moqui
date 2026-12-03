@@ -15,8 +15,8 @@
 //! A TLS certificate verifier that trusts a pinned fingerprint instead of a certificate authority, for either end of a
 //! connection: the cluster listener and its peers (one shared certificate, `cluster_edge`), and the edge link
 //! (plans/archive/Edge-Node.md §5.1: a key per local node, pinned both ways), in the host; and the apps' LAN path to
-//! their server (plans/Chat-Mesh.md §4.8, [`crate::lan`]), which pins the server's link key. The handshake's signature
-//! is still checked against the presented certificate, so a pin proves possession of the key.
+//! their server (plans/archive/Chat-Mesh.md §4.8, [`crate::lan`]), which pins the server's link key. The handshake's
+//! signature is still checked against the presented certificate, so a pin proves possession of the key.
 
 use std::sync::Arc;
 

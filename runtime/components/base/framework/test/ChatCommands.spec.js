@@ -1,13 +1,13 @@
-// Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md; ChatCommandServices, chat_command.rs): a user's
-// room with the node, opened by open#NodeRoom; registered commands (help, status) from any local session, with the node's
-// answers kept out of the room's snippet; the command line's service and js closed to a line sent with no HTTP request
-// (as from XMPP, an API key or a scheduled send), and run, audited once each, when queue#NodeLine found the place rule met
-// (the hook's commandLinePlace, which a spec has no browser request to earn: it calls handle#NodeLine as the commit hook
-// does); an entity with an encrypted field withheld from any origin; the command line refused to a user without SSH_SHELL
-// and a registered command without its permission; a forwarded message never run; a line that came in through a bridge
-// whose adapter does not verify its sender refused. The place rule itself is the host's access::check (access_tests.rs);
-// the sender rule, the cut and the parsing are crates/moqui-core/src/service/chat_command_tests.rs.
-// Run: ./moq test framework --spec ChatCommands
+// Chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md; ChatCommandServices, chat_command.rs): a
+// user's room with the node, opened by open#NodeRoom; registered commands (help, status) from any local session, with
+// the node's answers kept out of the room's snippet; the command line's service and js closed to a line sent with no
+// HTTP request (as from XMPP, an API key or a scheduled send), and run, audited once each, when queue#NodeLine found
+// the place rule met (the hook's commandLinePlace, which a spec has no browser request to earn: it calls
+// handle#NodeLine as the commit hook does); an entity with an encrypted field withheld from any origin; the command
+// line refused to a user without SSH_SHELL and a registered command without its permission; a forwarded message never
+// run; a line that came in through a bridge whose adapter does not verify its sender refused. The place rule itself is
+// the host's access::check (access_tests.rs); the sender rule, the cut and the parsing are
+// crates/moqui-core/src/service/chat_command_tests.rs. Run: ./moq test framework --spec ChatCommands
 const CMD = "org.moqui.chat.ChatCommandServices."
 const CHAT = "org.moqui.chat.ChatServices."
 const NODE = "_NODE_"

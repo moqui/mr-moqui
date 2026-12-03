@@ -289,7 +289,8 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
         let early = Arc::clone(&host);
         std::thread::spawn(move || open_compose(&early, &compose));
     }
-    // the LAN path's DNS-SD browse (plans/Chat-Mesh.md §4.8): Android delivers multicast only under a multicast lock
+    // the LAN path's DNS-SD browse (plans/archive/Chat-Mesh.md §4.8): Android delivers multicast only under a multicast
+    // lock
     #[cfg(target_os = "android")]
     if !moqui_client::lan::set_multicast_hold(Box::new(android::lan_multicast_hold)) {
         log::debug!("LAN: the multicast hold was set already");
@@ -297,8 +298,9 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
     core.warm();
     shell_webview(app, &host)?;
     moqui_client::vault::start(&core);
-    // each account's mesh radio (plans/Chat-Mesh.md §4.7, CM10): USB and Bluetooth through the shell's own links, Wi-Fi
-    // on the client's; a path to the server when IP cannot reach it, so started with or without the network
+    // each account's mesh radio (plans/archive/Chat-Mesh.md §4.7, CM10): USB and Bluetooth through the shell's own
+    // links, Wi-Fi on the client's; a path to the server when IP cannot reach it, so started with or without the
+    // network
     moqui_client::mesh::set_host_radios(&core, Arc::new(radio::PhoneRadios));
     moqui_client::mesh::start(&core, &client_host);
     if network {

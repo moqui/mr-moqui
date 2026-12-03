@@ -1290,7 +1290,7 @@ pub struct AgentOrigin {
     /// scope"): [`ExecutionContext::set_agent_origin`] sets its floor on the context, so no narrowing set later there
     /// widens past it.
     pub floor_scope: Option<String>,
-    /// The mesh admin session a command over a mesh runs under (plans/Chat-Mesh.md §4.6,
+    /// The mesh admin session a command over a mesh runs under (plans/archive/Chat-Mesh.md §4.6,
     /// [`ExecutionContext::mesh_origin`]): carried with the context's async work as the rest of the origin is, and
     /// never cleared by a script. An origin with only this (no `agent_id`) is no agent's.
     pub mesh_session: Option<String>,
@@ -1396,10 +1396,10 @@ impl ExecutionContext {
         self.state.agent_origin.borrow().clone()
     }
 
-    /// The mesh admin session a command over a mesh runs under (plans/Chat-Mesh.md §4.6): set by the node's handler
-    /// around a bridged command ([`Self::set_mesh_origin`]), carried with async work, never cleared by a script. Under
-    /// it the entity layer refuses the writes that would widen the session's own access (`mesh_admin::guarded_write`),
-    /// a conf setting is not changed, and no mesh admin switch, mark or key is set.
+    /// The mesh admin session a command over a mesh runs under (plans/archive/Chat-Mesh.md §4.6): set by the node's
+    /// handler around a bridged command ([`Self::set_mesh_origin`]), carried with async work, never cleared by a
+    /// script. Under it the entity layer refuses the writes that would widen the session's own access
+    /// (`mesh_admin::guarded_write`), a conf setting is not changed, and no mesh admin switch, mark or key is set.
     pub fn mesh_origin(&self) -> Option<String> {
         self.state
             .agent_origin

@@ -1299,11 +1299,11 @@ module.exports = {
             simCall: null, simCallNow: Date.now(),
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
-            // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
+            // the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
             meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
                 device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
-            // the account's local addresses (plans/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
+            // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
             lanStatus: null,
             lanBox: { open: false, entered: '', busy: false, result: '' }
         };
@@ -1337,7 +1337,7 @@ module.exports = {
             if (this.meshDownText) parts.push(this.meshDownText);
             return parts.join(' · ');
         },
-        // which path is down while offline (plans/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
+        // which path is down while offline (plans/archive/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
         // the network when the server radio was heard in the last 10 minutes, else the server
         meshDownText() {
             const down = this.isOffline && this.meshStatus && this.meshStatus.down;
@@ -2091,7 +2091,7 @@ module.exports = {
         askNextVerify() { if (!this.verifyAsk.flowId && this.shellVerifyFlows.length) this.askVerify(this.shellVerifyFlows[0]); },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
-        // the account's mesh radio (moquiDesktop.mesh, plans/Chat-Mesh.md §4.7): its status now and then
+        // the account's mesh radio (moquiDesktop.mesh, plans/archive/Chat-Mesh.md §4.7): its status now and then
         readMesh() {
             const desktop = host();
             if (!desktop || typeof desktop.mesh !== 'function') return Promise.resolve();
@@ -5562,7 +5562,7 @@ const messageTemplate = `
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
             <span v-if="item.edited && !room.isEditing(item)" class="text-caption m-muted">{{room.t('(edited)')}}<q-tooltip>{{item.editedText}}</q-tooltip></span>
-            <!-- filed after two apps' radios carried it with no server (plans/Chat-Mesh.md §4.7): its time, and whether its sender confirmed it -->
+            <!-- filed after two apps' radios carried it with no server (plans/archive/Chat-Mesh.md §4.7): its time, and whether its sender confirmed it -->
             <div v-if="item.event.mesh" class="row items-center no-wrap text-caption m-muted m-chat-mesh-mark" :data-verified="item.event.mesh.verified ? 'yes' : 'no'" :data-reported="item.event.mesh.reportedFrom ? 'yes' : null">
                 <q-icon name="sym_o_cell_tower" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.meshMark(item.event.mesh, item.event)}}</span></div>
             <div v-if="item.forwardOf" class="row no-wrap q-mt-xs m-chat-forward" style="max-width:520px">
@@ -5760,7 +5760,7 @@ const pendingTemplate = `
 </div>`;
 const chatPending = { name: 'ChatPending', props: { item: Object, room: Object }, template: pendingTemplate };
 
-// ---- a message that came by the app's mesh radio (plans/Chat-Mesh.md §4.7), until its event comes at the next sync ----
+// ---- a message that came by the app's mesh radio (plans/archive/Chat-Mesh.md §4.7), until its event comes at the next sync ----
 const meshInTemplate = `
 <div class="row no-wrap q-pl-xs q-pr-sm q-mt-sm m-chat-mesh-in" :data-source="item.source">
     <div class="row justify-center" style="width:46px;min-width:46px"><q-icon name="sym_o_cell_tower" size="18px" class="m-muted q-mt-xs"></q-icon></div>
@@ -6521,7 +6521,7 @@ const composerTemplate = `
     <div class="row items-center no-wrap q-mt-xs m-chat-composer-actions">
         <!-- a person's room: the network a message goes on, and their other ways (Comms-Messaging §11.1) -->
         <m-chat-networks v-if="!threadRoot && room.person" :person="room.person" :room-id="room.roomId" :direct-encrypted="room.personEncrypted" @choose="chooseWay"></m-chat-networks>
-        <!-- the mesh's limit while it is the path (plans/Chat-Mesh.md §4.7): the bytes of this message's text -->
+        <!-- the mesh's limit while it is the path (plans/archive/Chat-Mesh.md §4.7): the bytes of this message's text -->
         <span v-if="meshLimit != null" class="text-caption q-mr-xs m-chat-mesh-count" :class="meshUsed > meshLimit ? 'text-negative' : 'm-muted'">{{meshUsed}}/{{meshLimit}}</span>
         <q-btn flat round dense size="sm" icon="sym_o_attach_file" class="m-chat-attach" :aria-label="room.t('Attach files')" :disable="room.offline" @click="attachClick">
             <q-tooltip>{{room.offline ? room.t('Files go up when you are back online') : room.t('Attach files')}}</q-tooltip>
@@ -7311,7 +7311,7 @@ const roomTemplate = `
                     <div v-if="textCostLine && access.canPost" class="text-caption m-muted q-px-xs m-chat-text-cost"><q-icon name="sym_o_sms" size="14px" class="q-mr-xs"></q-icon>{{textCostLine}}</div>
                     <q-banner v-if="offline && access.canPost" dense rounded class="text-caption m-tonal q-mb-xs m-chat-offline"><template v-slot:avatar><q-icon name="sym_o_cloud_off" color="warning"></q-icon></template>
                         {{t('You are offline. Messages wait here and go when you are back; files wait for the connection.')}}</q-banner>
-                    <!-- the app's mesh radio as the path (plans/Chat-Mesh.md §4.7): its limit, or that this room is not carried -->
+                    <!-- the app's mesh radio as the path (plans/archive/Chat-Mesh.md §4.7): its limit, or that this room is not carried -->
                     <div v-if="meshPath && access.canPost" class="text-caption q-px-xs m-muted m-chat-mesh-limit" :data-mesh="meshPath.state">
                         <q-icon name="sym_o_cell_tower" size="14px" class="q-mr-xs"></q-icon>{{meshPath.text}}</div>
                     <q-banner v-if="access.isArchived" dense rounded class="text-caption m-muted"><template v-slot:avatar><q-icon name="sym_o_archive"></q-icon></template>
@@ -8279,7 +8279,7 @@ const chatRoom = {
         cryptoElsewhere() { return this.sealed && !!(moqui.crypto && moqui.crypto.elsewhere && moqui.crypto.elsewhere()); },
         // this page's crypto device is open: an encrypted room's trust can be asked of it
         cryptoReady() { return !!(moqui.crypto && moqui.crypto.state && moqui.crypto.state.status === 'ready'); },
-        // what came by the app's mesh radio for this room (plans/Chat-Mesh.md §4.7), until the sync brings its events
+        // what came by the app's mesh radio for this room (plans/archive/Chat-Mesh.md §4.7), until the sync brings its events
         meshMain() { void (moqui.chat && moqui.chat.state.meshIn); return moqui.chat && moqui.chat.meshIn ? moqui.chat.meshIn(this.roomId) : []; },
         // The mesh as the path while the app is offline with its radio linked: the limit of a message's text here, or that
         // the room is not carried (end-to-end encrypted); null when the mesh is not the path.
@@ -8624,7 +8624,7 @@ const chatRoom = {
             else moqui.notifyMessages([{ type: 'warning', message: (err && (err.errors || err.message)) || t('This message could not be encrypted') }]);
         },
         undecryptableText(item) { return moqui.chat.undecryptableText(item.withheld, item.senderName, this.setupNeeded); },
-        // a mesh channel (get#RoomBridges meshChannel, plans/Chat-Mesh.md CM16) is read by whoever has its secret
+        // a mesh channel (get#RoomBridges meshChannel, plans/archive/Chat-Mesh.md CM16) is read by whoever has its secret
         bridgeEncryptionText(encryption, meshChannel) {
             if (meshChannel === 'public') return t("Shared with everyone on the mesh: the public channel's secret is known to all");
             if (meshChannel === 'hashtag') return t("Shared with everyone who has the channel's secret: a hashtag channel's secret is its name");
@@ -9242,7 +9242,7 @@ const chatRoom = {
         },
         pendingText(item) {
             if (item.status === 'sending') return t('Sending…');
-            // gone by the app's mesh radio (plans/Chat-Mesh.md §4.7): it is sent again, and taken once, when the server is reached
+            // gone by the app's mesh radio (plans/archive/Chat-Mesh.md §4.7): it is sent again, and taken once, when the server is reached
             const mesh = item.mesh && item.mesh.state;
             if (mesh === 'sent' || mesh === 'acked') return t('Sent by mesh');
             if (mesh === 'peer') return fill(t('Sent by mesh to {name}, not filed yet'), { name: item.mesh.peerName || t('the other person') });
@@ -9254,7 +9254,7 @@ const chatRoom = {
             if (item.status === 'held') return t('Waiting: sign in again to send it');
             return this.offline ? t('Waiting for the connection') : t('Waiting to send');
         },
-        // A message filed after it went radio to radio (content.mesh, plans/Chat-Mesh.md §4.7): its sender's own, with the
+        // A message filed after it went radio to radio (content.mesh, plans/archive/Chat-Mesh.md §4.7): its sender's own, with the
         // time the sender's radio stamped; or another member's report of it (reportedFrom), posted as the one who reports
         // it, which its sender has not confirmed (the server cannot tell it from a forgery)
         meshMark(mesh, event) {

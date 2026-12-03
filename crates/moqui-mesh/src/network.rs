@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! One trait for a mesh network (plans/Chat-Mesh.md §4.1, CM13): what the server's adapter and the apps need of a
-//! radio, whatever the network. MeshCore implements it ([`crate::meshcore::MeshCore`]), and a radio driven by a helper
-//! process (§4.9, CM11b: `crate::helper::network`, feature `helper`), so nothing here is MeshCore's alone. What differs between networks
-//! (text limits, acknowledgements, how a channel names its sender, what a radio offers beyond messages) is in its
-//! [`NetworkTraits`], which the adapter reads instead of a network's constants.
+//! One trait for a mesh network (plans/archive/Chat-Mesh.md §4.1, CM13): what the server's adapter and the apps need of
+//! a radio, whatever the network. MeshCore implements it ([`crate::meshcore::MeshCore`]), and a radio driven by a
+//! helper process (§4.9, CM11b: `crate::helper::network`, feature `helper`), so nothing here is MeshCore's alone. What
+//! differs between networks (text limits, acknowledgements, how a channel names its sender, what a radio offers beyond
+//! messages) is in its [`NetworkTraits`], which the adapter reads instead of a network's constants.
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -178,7 +178,7 @@ pub enum AckModel {
     PerMessage { window: usize },
 }
 
-/// Where a radio's time on air comes from, for the airtime budget (plans/Chat-Mesh.md §4.4).
+/// Where a radio's time on air comes from, for the airtime budget (plans/archive/Chat-Mesh.md §4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AirtimeSource {
     /// Not known.

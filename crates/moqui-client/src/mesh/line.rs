@@ -19,7 +19,7 @@
 //!   `clientRef` ([`short_ref`]). The server posts it as the user with the `clientRef` `mesh.<ref>`, and a later send
 //!   over IP with the whole `clientRef` is answered as that message (`send#Message`).
 //! - **A command to the node's room** (tag 0) is the same line with the command MAC after it when the app holds a
-//!   command key: ` ~<counter>.<mac>` (plans/Chat-Mesh.md §4.6, [`command_mac`]).
+//!   command key: ` ~<counter>.<mac>` (plans/archive/Chat-Mesh.md §4.6, [`command_mac`]).
 //! - **The server's answers**: `~<ref> <eventSeq> <tag>` (posted, or posted before), `~<ref> no <reasonCode>`
 //!   (refused); a followed room's message `<tag> <sender>: <text>`, the node's `0 <answer>`, a digest `<tag> 3 new in
 //!   Ops`; the server's local addresses, `Here: <host:port>, ...` (the `where` answer, also sent unasked when they
@@ -69,9 +69,9 @@ pub fn text_room(room: &str, max: usize, with_mac: bool) -> usize {
     max.saturating_sub(room.len() + 1 + REF_LEN + 1 + mac)
 }
 
-/// The command MAC of `text` at `counter` under `key` (plans/Chat-Mesh.md §4.6, decided 2026-12-01): the first 8 bytes
-/// of HMAC-SHA256 over `moqui-mesh-cmd`, a zero byte, the counter as 4 bytes big-endian and the text, in unpadded
-/// base64url (11 characters).
+/// The command MAC of `text` at `counter` under `key` (plans/archive/Chat-Mesh.md §4.6, decided 2026-12-01): the first
+/// 8 bytes of HMAC-SHA256 over `moqui-mesh-cmd`, a zero byte, the counter as 4 bytes big-endian and the text, in
+/// unpadded base64url (11 characters).
 pub fn command_mac(key: &[u8], counter: u32, text: &str) -> String {
     use hmac::{KeyInit as _, Mac as _};
     let Ok(mut mac) = hmac::Hmac::<Sha256>::new_from_slice(key) else {
@@ -103,7 +103,7 @@ pub enum ServerLine {
     Refused { reference: String, reason: String },
     /// `<tag> <sender>: <text>`, or the node's `0 <answer>` and a digest (no sender).
     Room { tag: i64, sender: String, text: String },
-    /// `Here: <host:port>, ...`: the server's local addresses (plans/Chat-Mesh.md §4.8), asked or sent unasked.
+    /// `Here: <host:port>, ...`: the server's local addresses (plans/archive/Chat-Mesh.md §4.8), asked or sent unasked.
     Where(Vec<String>),
     /// Anything else: the radio's own answer.
     Other(String),

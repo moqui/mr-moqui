@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
             direct room with the signed-in user and has a radio that follows it or allows radio to radio; it is usable
             only where the radio follows it. It is listed last and is the best only where no other way is up by what the
             user can already see (a bridged room's or text's bridge or federation status); presence and push devices never
-            decide it, and Moqui chat is always up, so for a user of this server it is never the best (plans/Chat-Mesh.md
+            decide it, and Moqui chat is always up, so for a user of this server it is never the best (plans/archive/Chat-Mesh.md
             §4.13, CM14). A person who is a user of this server shows only the numbers and addresses of the user's own
             rooms and rows, never the contacts' or the account's. roomPersonMap: chatRoomId to personKey.</description>
         <out-parameters>
@@ -105,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="open" noun="MeshWay">
-        <description>The mesh way of a person (plans/Chat-Mesh.md §4.13, CM14): the signed-in user's plain direct room of two
+        <description>The mesh way of a person (plans/archive/Chat-Mesh.md §4.13, CM14): the signed-in user's plain direct room of two
             (chatRoomId) with a user who has a registered radio, checked when the way is chosen by the rule find#ChatPeople
             lists it by: reached only where a radio of theirs follows the room by their own choice (`to name` or `follow`
             from it), its server radio is connected and it is not in its quiet time: answered with the room. No follow is

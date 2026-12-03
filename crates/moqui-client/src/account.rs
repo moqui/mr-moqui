@@ -14,9 +14,9 @@
 
 //! The accounts of this device: a server and a user on it, each with its own device key (kept apart, in
 //! [`crate::keys`]). The list and the current account are `accounts.json` in a directory the host gives, so they
-//! survive a restart; the keys never go in it. Each account also keeps what its LAN path needs (plans/Chat-Mesh.md
-//! §4.8, [`crate::lan`]): the pin of its server's key and the local addresses to try when the server's name cannot be
-//! reached; and its own mesh radio, when it has one (§4.7, [`crate::mesh`]).
+//! survive a restart; the keys never go in it. Each account also keeps what its LAN path needs
+//! (plans/archive/Chat-Mesh.md §4.8, [`crate::lan`]): the pin of its server's key and the local addresses to try when
+//! the server's name cannot be reached; and its own mesh radio, when it has one (§4.7, [`crate::mesh`]).
 
 use std::path::{Path, PathBuf};
 
@@ -66,7 +66,7 @@ pub struct Account {
     /// The local addresses that answered with the pinned key, the last first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remembered_local: Vec<String>,
-    /// The account's own mesh radio, its path to the server when IP cannot reach it (plans/Chat-Mesh.md §4.7,
+    /// The account's own mesh radio, its path to the server when IP cannot reach it (plans/archive/Chat-Mesh.md §4.7,
     /// [`crate::mesh`]); none when the user set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio: Option<RadioSetting>,
@@ -78,7 +78,7 @@ pub struct Account {
 pub struct RadioSetting {
     /// `serial` (a USB companion, by its device path) or `tcp` (a Wi-Fi companion on the local network); on a phone
     /// also `usb` (a USB companion through Android's USB host API) and `ble` (a Bluetooth companion), the host app's
-    /// own links (plans/Chat-Mesh.md §4.7, CM10).
+    /// own links (plans/archive/Chat-Mesh.md §4.7, CM10).
     pub kind: String,
     /// The serial device (`/dev/ttyACM0`, `COM5`); for `usb` the device's vendor and product ids (`6790:29987`), for
     /// `ble` the radio's Bluetooth address.
@@ -92,7 +92,7 @@ pub struct RadioSetting {
     pub host: String,
     #[serde(default = "default_radio_port")]
     pub port: u16,
-    /// Ask the radio for its waiting messages on a timer while the app runs (plans/Chat-Mesh.md §4.7, decided
+    /// Ask the radio for its waiting messages on a timer while the app runs (plans/archive/Chat-Mesh.md §4.7, decided
     /// 2026-12-01); off, they are read when the radio says some wait.
     #[serde(default = "default_true")]
     pub poll: bool,
@@ -100,13 +100,13 @@ pub struct RadioSetting {
     #[serde(default = "default_poll_seconds")]
     pub poll_seconds: u32,
     /// On a phone: the radio is kept, and polled, while the app is in the background, by a foreground service with
-    /// its notification (off by default, plans/Chat-Mesh.md §4.7); off, it is read only while the app is in front,
-    /// and not polled.
+    /// its notification (off by default, plans/archive/Chat-Mesh.md §4.7); off, it is read only while the app is in
+    /// front, and not polled.
     #[serde(default)]
     pub background: bool,
-    /// Send this device's position as the radio's own advert position (plans/Chat-Mesh.md §4.11, CM16): public to
-    /// everyone on the mesh who hears it, so off by default. On a phone the position is its location share's while it
-    /// sends one; on the desktop the one entered below ([`crate::mesh`] `own_position`).
+    /// Send this device's position as the radio's own advert position (plans/archive/Chat-Mesh.md §4.11, CM16): public
+    /// to everyone on the mesh who hears it, so off by default. On a phone the position is its location share's while
+    /// it sends one; on the desktop the one entered below ([`crate::mesh`] `own_position`).
     #[serde(default)]
     pub position_out: bool,
     /// The position entered by hand, millionths of a degree (MeshCore's unit).

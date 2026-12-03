@@ -334,7 +334,7 @@ pub(crate) fn unreachable_fallback(
 /// How long a run keeps to the fallback of an endpoint it found down.
 const DOWN_KEEP: Duration = Duration::from_secs(3600);
 
-/// The endpoints runs found down (plans/Chat-Mesh.md §4.5), by run: for the rest of the run a step whose model is on one
+/// The endpoints runs found down (plans/archive/Chat-Mesh.md §4.5), by run: for the rest of the run a step whose model is on one
 /// of them goes to its fallback at once (following a fallback found down too), so it waits out no connect timeout again,
 /// and its window is the fallback model's. Each endpoint a run found down is kept, so a later failure of the fallback
 /// does not send the run back to the first. Kept in memory for [`DOWN_KEEP`]; a run taken up on another node tries the
@@ -971,7 +971,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     // full authority (plans: assist agent security granularity, phase 2)
     let withheld = narrow::for_run(&run)?;
     // a run a line over a mesh started runs marked, so its tools are refused what the command line is
-    // (plans/Chat-Mesh.md §4.6)
+    // (plans/archive/Chat-Mesh.md §4.6)
     let mesh_session = quietly(|| moqui_core::service::mesh_admin::run_mark(&facade, run_id));
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
@@ -1771,7 +1771,7 @@ impl Turn {
         let mut reply = provider::call(target, &first_request, &mut options);
         drop(options);
         // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
-        // endpoint (plans/Chat-Mesh.md §4.5), with no compaction of its own
+        // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
         let fallback = unreachable_fallback(&llm.registry(&facade), target, &reply, self.agent.local_only);
         if let Some(fallback) = &fallback {
             tracing::warn!(

@@ -111,8 +111,9 @@ speech-local = []
 sip = ["rtc", "dep:moqui-sip", "dep:str0m", "dep:moqui-xmpp"]
 # Business messaging channels (crates/moqui-channels, plans/archive/Comms-Framework.md §4.3, docs/interfaces/SMS.md): the SMS chat
 # bridge adapters, one for each provider (Telnyx's is sms), GroupMe, and mesh radios (moqui-channels' mesh feature,
-# plans/Chat-Mesh.md §4.3). The /channels/ routes (src/channels.rs) are in every build with axum and answer only when
-# channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not Lite.
+# plans/archive/Chat-Mesh.md §4.3). The /channels/ routes (src/channels.rs) are in every build with axum and answer only
+# when channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not
+# Lite.
 channels = ["dep:moqui-channels", "moqui-channels/mesh", "moqui-channels/jmp-client"]
 # The iMessage adapter (moqui-channels' imessage feature, src/bluebubbles; plans/Comms-Messaging2.md §5,
 # docs/interfaces/iMessage.md): BlueBubbles Server on the user's Mac. In Maximal only (not Enterprise or Lite) until it
@@ -139,8 +140,8 @@ grpc = [
     "hyper/client",
     "hyper-util/service",
 ]
-# The LAN path (plans/Chat-Mesh.md §4.8, src/lan/): the link key's certificate for the apps' ALPN moqui-lan/1 on the
-# HTTPS listener, the pin and local addresses of /qapps/clientConfig, and the `_moqui._tcp` DNS-SD responder
+# The LAN path (plans/archive/Chat-Mesh.md §4.8, src/lan/): the link key's certificate for the apps' ALPN moqui-lan/1 on
+# the HTTPS listener, the pin and local addresses of /qapps/clientConfig, and the `_moqui._tcp` DNS-SD responder
 # (client-lan@discovery, dev by default). In Lite, Maximal and Enterprise.
 lan = ["axum", "dep:if-addrs", "dep:mdns-sd"]
 # The edge link (plans/archive/Edge-Node.md §5.1, src/edge_link/): the local node's dialer when edge/node@url is set, and on an

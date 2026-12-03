@@ -7,9 +7,9 @@ import android.net.wifi.WifiManager
 
 /**
  * Multicast held open while the client's DNS-SD browse looks for the account's server on the local network (Rust asks by
- * name, src/android.rs lan_multicast; plans/Chat-Mesh.md §4.8): Android drops multicast packets to an app that holds no
- * WifiManager.MulticastLock, so without it the browse finds nothing. One lock, reference counted, so browses for two
- * servers at once each hold it; it is held only for a browse of a second or two, as it costs battery.
+ * name, src/android.rs lan_multicast; plans/archive/Chat-Mesh.md §4.8): Android drops multicast packets to an app that
+ * holds no WifiManager.MulticastLock, so without it the browse finds nothing. One lock, reference counted, so browses
+ * for two servers at once each hold it; it is held only for a browse of a second or two, as it costs battery.
  */
 object LanMulticast {
     private var lock: WifiManager.MulticastLock? = null

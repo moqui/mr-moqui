@@ -226,21 +226,22 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   uncertain one may then arrive twice).
 - **Rate limits.** A node sends at most the bridge's `sendsPerMinute` (else the adapter's) to it a minute; the rest wait
   for a later round.
-- <a id="a-mappings-policy"></a>**A mapping's policy** (plans/Chat-Mesh.md §4.4, CM4). Three fields of `ChatRoomBridge`,
-  generic to every bridge, though only the mesh adapter acts on them now ([Chat-Mesh, Airtime](Chat-Mesh.md#airtime)):
-  `filterEnumId` (`ChatBridgeFilter`: `CrfAll`, the default; `CrfMentions`, a mention of someone the network reaches;
-  `CrfTagged`, a message that starts with `@mesh`; `CrfNone`, a digest only), `digestMinutes` (how often what was held
-  back goes as one line, `3 new in Ops`; a `none` filter's is hourly unless set) and `priorityEnumId`
-  (`ChatBridgePriority`: `CrpDirect` or `CrpTagged` raise the mapping's messages to that priority; `CrpCommand`, a
-  command's answer, and `CrpRest` are what a delivery is by itself). The adapter keeps the digest's count on the
-  mapping (`digestCount`, `digestSinceDate`) through `add#DigestCount` and `take#DigestCount`, which lock the row, and
-  a delivery's priority on its row when first tried (`ChatBridgeDelivery.priorityEnumId`, with an index on the bridge
-  and the status), so the queue's priorities are counted in one query. A held-back message's delivery is accepted with a remote id
-  `digest:<id>` or `filtered:<id>`, so the room shows it delivered, as a follow's quiet period does; one dropped for a
-  full queue fails with `airtimeQueueFull`. `store#RoomBridgePolicy` sets them: a bridge administrator any mapping's,
-  and the user whose own mapping it is (`memberChatActorId`: a radio's follow of a room) its filter and digest, never
-  its priority (`priorityAdmin`), which takes the network's airtime from everyone else; `store#RoomBridge` passes them
-  on. `get#RoomBridges` gives them with each mapping, and for a mesh bridge `meshLimited` and `waitingCount`.
+- <a id="a-mappings-policy"></a>**A mapping's policy** (plans/archive/Chat-Mesh.md §4.4, CM4). Three fields of
+  `ChatRoomBridge`, generic to every bridge, though only the mesh adapter acts on them now ([Chat-Mesh,
+  Airtime](Chat-Mesh.md#airtime)): `filterEnumId` (`ChatBridgeFilter`: `CrfAll`, the default; `CrfMentions`, a mention
+  of someone the network reaches; `CrfTagged`, a message that starts with `@mesh`; `CrfNone`, a digest only),
+  `digestMinutes` (how often what was held back goes as one line, `3 new in Ops`; a `none` filter's is hourly unless
+  set) and `priorityEnumId` (`ChatBridgePriority`: `CrpDirect` or `CrpTagged` raise the mapping's messages to that
+  priority; `CrpCommand`, a command's answer, and `CrpRest` are what a delivery is by itself). The adapter keeps the
+  digest's count on the mapping (`digestCount`, `digestSinceDate`) through `add#DigestCount` and `take#DigestCount`,
+  which lock the row, and a delivery's priority on its row when first tried (`ChatBridgeDelivery.priorityEnumId`, with
+  an index on the bridge and the status), so the queue's priorities are counted in one query. A held-back message's
+  delivery is accepted with a remote id `digest:<id>` or `filtered:<id>`, so the room shows it delivered, as a follow's
+  quiet period does; one dropped for a full queue fails with `airtimeQueueFull`. `store#RoomBridgePolicy` sets them: a
+  bridge administrator any mapping's, and the user whose own mapping it is (`memberChatActorId`: a radio's follow of a
+  room) its filter and digest, never its priority (`priorityAdmin`), which takes the network's airtime from everyone
+  else; `store#RoomBridge` passes them on. `get#RoomBridges` gives them with each mapping, and for a mesh bridge
+  `meshLimited` and `waitingCount`.
 - **State.** `get#EventDeliveries` gives a message's state (pending, accepted, failed or uncertain, the worst of its
   destinations) for `get#Timeline`, and `push#DeliveryState` pushes each change to the room (`kind: 'update'`,
   `fields.delivery`). A row keeps no message text, and stays after the event's content is purged, as a dedupe tombstone.
@@ -250,7 +251,7 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
 
 ## Relays
 
-A room mapped to several bridges relays between them (plans/Chat-Mesh.md §4.13, CM7;
+A room mapped to several bridges relays between them (plans/archive/Chat-Mesh.md §4.13, CM7;
 `crates/moqui-core/src/service/chat_bridge_relay.rs`): a message one brings in goes out on each of the room's other
 mappings that carry out (`CrbBoth`, `CrbOut`), once each and never back to the bridge it came from; a `CrbIn` mapping
 gets nothing, and a `CrbOut` one takes nothing in (`notInbound`).

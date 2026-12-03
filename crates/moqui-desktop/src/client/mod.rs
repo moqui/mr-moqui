@@ -213,7 +213,7 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let locking = Arc::clone(&core);
     screen_lock::watch(Box::new(move || locking.vault().lock_all()));
     moqui_client::sync::flush::start(&core, &host);
-    // each account's mesh radio, a path to its server when IP cannot reach it (plans/Chat-Mesh.md §4.7)
+    // each account's mesh radio, a path to its server when IP cannot reach it (plans/archive/Chat-Mesh.md §4.7)
     moqui_client::mesh::start(&core, &host);
     Ok(())
 }

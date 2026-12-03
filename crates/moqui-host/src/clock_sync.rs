@@ -13,7 +13,7 @@
  */
 
 //! What the system's time service says of the clock, for moqui-core's [`moqui_core::service::clock_sync`]
-//! (plans/Chat-Mesh.md §4.2, CM15). On Linux: systemd-timesyncd's mark of a synchronized clock,
+//! (plans/archive/Chat-Mesh.md §4.2, CM15). On Linux: systemd-timesyncd's mark of a synchronized clock,
 //! `/run/systemd/timesync/synchronized`; else `timedatectl show -p NTPSynchronized --value` (`/usr/bin`, `/bin`, then
 //! the `PATH` as a last resort), run with no shell and given [`ASK_LIMIT`], which answers for chrony and ntpd too. Read at most once in [`KEEP`]. Elsewhere there is no
 //! reading and the state is unknown.

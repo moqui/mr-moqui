@@ -13,7 +13,10 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** The mesh radio's rules (plans/Chat-Mesh.md §4.7, CM10): frames over Bluetooth, bytes over USB, the permissions. */
+/**
+ * The mesh radio's rules (plans/archive/Chat-Mesh.md §4.7, CM10): frames over Bluetooth, bytes over USB, the
+ * permissions.
+ */
 class MeshRulesTest {
     @Test
     fun aNotificationIsOneWholeFrameUpToTheLargest() {

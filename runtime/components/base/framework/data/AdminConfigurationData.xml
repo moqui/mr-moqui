@@ -622,13 +622,13 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.ReadinessProvider providerKey="admin.protocols" version="1" ownerApp="System" title="Protocols"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_CONNECTION_VIEW" fixRoute="adminProtocols" sequenceNum="35"/>
-    <!-- The mesh radios (plans/Chat-Mesh.md §4.12, CM8), org.moqui.chat.MeshRadioServices.check#RadioReadiness (MeshRadio.js;
+    <!-- The mesh radios (plans/archive/Chat-Mesh.md §4.12, CM8), org.moqui.chat.MeshRadioServices.check#RadioReadiness (MeshRadio.js;
         its grant is data/ChatBridgeSetupData.xml MeshRadioChecks): a check for each radio of a bridge not disabled -->
     <moqui.server.ReadinessProvider providerKey="chat.meshRadios" version="1" ownerApp="System" title="Mesh radios"
             description="Each mesh radio answers: connected, a frame within 3 minutes, its battery, its queue and its airtime"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.chat.MeshRadioServices.check#RadioReadiness"
             requiredPermission="ADMIN_CONNECTION_VIEW" sequenceNum="37"/>
-    <!-- The server's clock for its mesh radios (plans/Chat-Mesh.md §4.2, CM15), org.moqui.chat.MeshClockServices.check#ClockReadiness
+    <!-- The server's clock for its mesh radios (plans/archive/Chat-Mesh.md §4.2, CM15), org.moqui.chat.MeshClockServices.check#ClockReadiness
         (crates/moqui-core/src/service/clock_sync.rs; its grant is data/ChatBridgeSetupData.xml MeshClockChecks) -->
     <moqui.server.ReadinessProvider providerKey="chat.meshClock" version="1" ownerApp="System" title="Server clock"
             description="While mesh radios are attached, this server's clock is synchronized: a radio's clock is set from it and never goes back"

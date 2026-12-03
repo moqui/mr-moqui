@@ -372,7 +372,7 @@
         // too), and when its socket opens or brings a message. Never offline on the web, which has no host outbox.
         // Reactive (the screens show it: the offline chip, "needs a connection"); onConnection(fn) hears each change, fn(offline).
         // lan: the last answer came over the LAN, the server's name out of reach (the host's X-Moqui-Path: lan;
-        // plans/Chat-Mesh.md §4.8).
+        // plans/archive/Chat-Mesh.md §4.8).
         connection: root.Vue && root.Vue.reactive ? root.Vue.reactive({ offline: false, lan: false })
             : { offline: false, lan: false },
         connectionListeners: [],

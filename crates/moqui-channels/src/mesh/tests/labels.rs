@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A room's bridges marking a mesh channel (plans/Chat-Mesh.md CM16): `get#RoomBridges` says which kind of channel a
-//! mapping is, so the room's label says it is shared with everyone who has the channel's secret.
+//! A room's bridges marking a mesh channel (plans/archive/Chat-Mesh.md CM16): `get#RoomBridges` says which kind of
+//! channel a mapping is, so the room's label says it is shared with everyone who has the channel's secret.
 
 use moqui_lib::object::Value;
 

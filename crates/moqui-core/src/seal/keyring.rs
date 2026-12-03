@@ -78,7 +78,7 @@ pub const CHANNELS_MEDIA: &str = "channels-media";
 /// The purpose of the XMPP download tokens of chat files (`xmpp-server/upload@secret` before the keyring).
 pub const XMPP_UPLOAD: &str = "xmpp-upload";
 /// The purpose of the private keys of the server's mesh radios, kept sealed so a replacement radio is given its key
-/// back (plans/Chat-Mesh.md §4.12; moqui-channels `mesh::custody`).
+/// back (plans/archive/Chat-Mesh.md §4.12; moqui-channels `mesh::custody`).
 pub const MESH_RADIO_KEY: &str = "mesh-radio-key";
 
 /// How a purpose's previous versions retire (plans/Sealed-Secrets.md §3.11).

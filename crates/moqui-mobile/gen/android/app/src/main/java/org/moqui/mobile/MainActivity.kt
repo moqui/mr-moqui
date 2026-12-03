@@ -236,7 +236,8 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     super.onStop()
-    // a mesh radio not kept in the background closes (plans/Chat-Mesh.md §4.7: read only while the app is in front)
+    // a mesh radio not kept in the background closes (plans/archive/Chat-Mesh.md §4.7: read only while the app is in
+    // front)
     MeshRadio.inFront = false
     Native.meshForegroundSafe(false)
     // the vault locks with the app's screen; a key the phone remembers opens again with the lock or biometrics

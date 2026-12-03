@@ -220,9 +220,9 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "deployedcomponent",
     "deployedcomponentattestation",
     "deployedcomponenthistory",
-    // admin commands over a mesh (plans/Chat-Mesh.md §4.6): a registered address's switches, command key and replay
-    // state, the trusted mark, the sessions, accepted lines and confirmations are written only by MeshServices and
-    // MeshAdminServices, which check who may set each, over IP
+    // admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6): a registered address's switches, command key and
+    // replay state, the trusted mark, the sessions, accepted lines and confirmations are written only by MeshServices
+    // and MeshAdminServices, which check who may set each, over IP
     "chataddress",
     "chataddresslinkcode",
     "meshadmintrust",

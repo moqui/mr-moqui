@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio's health (plans/Chat-Mesh.md §4.12, CM8; docs/interfaces/Chat-Mesh.md#health, docs/tools/Monitoring.md).
+//! A radio's health (plans/archive/Chat-Mesh.md §4.12, CM8; docs/interfaces/Chat-Mesh.md#health,
+//! docs/tools/Monitoring.md).
 //!
 //! - **On its row**, written by the node holding it at each refresh (every minute) beside what CM3 and CM4 write (status,
 //!   last frame, battery, airtime, queue depth): the direct sends waiting for their acknowledgement (`unackedCount`)

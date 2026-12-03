@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A companion radio on a link of its own threads (plans/Chat-Mesh.md §4.1, §4.12): a driver thread owns the
+//! A companion radio on a link of its own threads (plans/archive/Chat-Mesh.md §4.1, §4.12): a driver thread owns the
 //! [`Session`] and the link, a reader thread per link feeds it bytes (or, on Bluetooth, whole frames), and callers
 //! on any thread send commands and read events, so a server thread, moqui-client's threads and the apps use it
 //! alike. A lost link is opened again with backoff; at each connect the driver asks the device query and app start, sets the radio's clock if

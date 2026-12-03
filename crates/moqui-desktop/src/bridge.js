@@ -245,9 +245,9 @@
         kinds: () => ask("outbox_kinds"),
         retry: (id) => ask("outbox_retry", { id: String(id || "") }),
         discard: (id) => ask("outbox_discard", { id: String(id || "") }),
-        // what came by the account's mesh radio, and the mesh's limit while it is the path (plans/Chat-Mesh.md §4.7):
-        // {messages: [{id, chatRoomId, source, senderName, text, sentAt, heardMs}], mesh: {connected, linked, directMax,
-        // follows, peerRooms}}
+        // what came by the account's mesh radio, and the mesh's limit while it is the path (plans/archive/Chat-Mesh.md
+        // §4.7): {messages: [{id, chatRoomId, source, senderName, text, sentAt, heardMs}], mesh: {connected, linked,
+        // directMax, follows, peerRooms}}
         mesh: () => ask("outbox_mesh"),
         on: (fn) => {
             if (typeof fn !== "function") return () => {};
@@ -338,12 +338,12 @@
             password: String(given.password || ""), factor: String(given.factor || "") }),
         signOut: (forget) => shellAsk("client_sign_out", { forget: forget === true }),
         switchAccount: (id) => shellAsk("client_switch_account", { id: String(id) }),
-        // the current account's mesh radio (plans/Chat-Mesh.md §4.7): action status, set (setting {kind: serial or tcp,
-        // path, host, port, poll}, or null for none), link, keepKey, restoreKey, ports or devices ({kind}); answers
-        // {status, linked, ports, devices}
+        // the current account's mesh radio (plans/archive/Chat-Mesh.md §4.7): action status, set (setting {kind: serial
+        // or tcp, path, host, port, poll}, or null for none), link, keepKey, restoreKey, ports or devices ({kind});
+        // answers {status, linked, ports, devices}
         mesh: (action, setting) => shellAsk("client_mesh", { action: String(action || "status"), setting: setting === undefined ? null : setting }),
-        // the current account's local addresses for a routed network (plans/Chat-Mesh.md §4.8): action status, or set
-        // with addresses (host:port or host); answers {entered, announced, remembered, pinned}
+        // the current account's local addresses for a routed network (plans/archive/Chat-Mesh.md §4.8): action status,
+        // or set with addresses (host:port or host); answers {entered, announced, remembered, pinned}
         lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),

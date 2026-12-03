@@ -126,7 +126,7 @@ costs battery (`CHANGE_WIFI_MULTICAST_STATE`, granted at install). Not yet tried
 
 ## The mesh radio
 
-The phone's own mesh radio (plans/Chat-Mesh.md §4.7, CM10) is the desktop's
+The phone's own mesh radio (plans/archive/Chat-Mesh.md §4.7, CM10) is the desktop's
 ([Desktop-Client, The mesh radio](Desktop-Client.md#the-mesh-radio)): moqui-client's `mesh` feature, with the account's
 `radio` setting, linking by a code sent from the radio, the outbox's mesh path (the app's line with the `clientRef`'s
 short form, the peer path of a direct room and its filing, the command MAC and its counter), the store's
@@ -168,14 +168,14 @@ Bluetooth and Wi-Fi.
   the first Look for radios, after the app's dialog that says why (`BLUETOOTH_SCAN` with `neverForLocation` and
   `BLUETOOTH_CONNECT` on Android 12 and later; before it the precise location, which a scan needs there). Refused, the
   dialog says so and nothing is saved.
-- **Its position** (plans/Chat-Mesh.md §4.11, CM16). With Send my position as this radio's advert on (off by default),
-  the radio advertises the phone's position from the location share's fixes while one is sent: each fix the share's
-  service hands Rust (`Native.reportLocation`) also goes to `moqui_client::mesh::device_position`, with or without a
-  network, and the radio's thread sets it with a flood advert the first time and after a move of about 110 m and five
-  minutes. Off, or with no share running, nothing is sent; while it is off, only a position this app set is cleared: the
-  app keeps the position it last set (in the account's store, across a restart), and while the radio's advert still
-  carries it the position is cleared and a flood advert says so, tried again each minute; a position another app set is
-  left alone, and clearing cannot erase the copies other radios already keep of an earlier advert.
+- **Its position** (plans/archive/Chat-Mesh.md §4.11, CM16). With Send my position as this radio's advert on (off by
+  default), the radio advertises the phone's position from the location share's fixes while one is sent: each fix the
+  share's service hands Rust (`Native.reportLocation`) also goes to `moqui_client::mesh::device_position`, with or
+  without a network, and the radio's thread sets it with a flood advert the first time and after a move of about 110 m
+  and five minutes. Off, or with no share running, nothing is sent; while it is off, only a position this app set is
+  cleared: the app keeps the position it last set (in the account's store, across a restart), and while the radio's
+  advert still carries it the position is cleared and a flood advert says so, tried again each minute; a position
+  another app set is left alone, and clearing cannot erase the copies other radios already keep of an earlier advert.
 - **In front and in the background.** Without more, the radio is open only while the app is in front: it closes when
   the activity stops (`Native.meshForeground`, `moqui_client::mesh::foreground`) and opens again when it starts, and it
   is not polled; a message whose "waiting" push came while it was closed is fetched at the next push. "Keep the radio

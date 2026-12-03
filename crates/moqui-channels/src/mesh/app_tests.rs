@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An mr-moqui app's own radio (plans/Chat-Mesh.md §4.7, CM9) from the server's side: Ann's fake radio as an app's,
-//! alice's registered address. The app's line (`<room>~<ref> text`) posts as alice with the `clientRef` `mesh.<ref>`
-//! and is answered `~<ref> <eventSeq> <tag>`, so the app's later send over IP (`send#Message` with the full
-//! `clientRef`) is a duplicate, as is a line for a message the app sent over IP first; and
+//! An mr-moqui app's own radio (plans/archive/Chat-Mesh.md §4.7, CM9) from the server's side: Ann's fake radio as an
+//! app's, alice's registered address. The app's line (`<room>~<ref> text`) posts as alice with the `clientRef`
+//! `mesh.<ref>` and is answered `~<ref> <eventSeq> <tag>`, so the app's later send over IP (`send#Message` with the
+//! full `clientRef`) is a duplicate, as is a line for a message the app sent over IP first; and
 //! `MeshServices.file#DirectMessages`, the messages two apps carried radio to radio with no server, filed once: the
 //! sender's own filing their message, verified, the other member's a report posted as the reporter.
 

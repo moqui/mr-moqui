@@ -12,12 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6) from Ann's fake radio, alice's registered address, through
-//! the adapter, the node's handler and moqui-core's `mesh_admin`: the unlock (a single-use code, or the trusted mark),
-//! a read-only command run at once and a changing one only once confirmed, the replay checks, the app's command MAC,
-//! `lock all`, the doubling wait and the notice at ten failures, and `where`. The command line's commands run through a
-//! stand-in for the host's hook (moqui-host's own, with its gates, is `command::chat`); the gate's seven checks one at a
-//! time are moqui-core's `mesh_admin` tests. Not a radio: the plan's CM6 exit check with a handheld stays open.
+//! Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6) from Ann's fake radio, alice's registered address,
+//! through the adapter, the node's handler and moqui-core's `mesh_admin`: the unlock (a single-use code, or the trusted
+//! mark), a read-only command run at once and a changing one only once confirmed, the replay checks, the app's command
+//! MAC, `lock all`, the doubling wait and the notice at ten failures, and `where`. The command line's commands run
+//! through a stand-in for the host's hook (moqui-host's own, with its gates, is `command::chat`); the gate's seven
+//! checks one at a time are moqui-core's `mesh_admin` tests. Not a radio: the plan's CM6 exit check with a handheld
+//! stays open.
 
 use base64::Engine as _;
 use moqui_core::service::chat_command::{CommandLineAnswer, CommandLineCall};
@@ -52,8 +53,8 @@ fn command_line(_factory: &ExecutionContextFactory, call: &CommandLineCall<'_>) 
 
 /// What a script in an unlocked session could try, as `js` lets it (authorization disabled first): give its user the
 /// trusted mark, reset its address's count of failures, join a group, and change the conf. Each is refused
-/// under the mesh mark (plans/Chat-Mesh.md §4.6 "Not offered"); a write of an ordinary entity still goes. The answer
-/// counts them.
+/// under the mesh mark (plans/archive/Chat-Mesh.md §4.6 "Not offered"); a write of an ordinary entity still goes. The
+/// answer counts them.
 fn escalate() -> String {
     let marked = mesh_admin::mesh_origin().is_some();
     let facade = ExecutionContext::with_current(|ec| ec.factory().entity())

@@ -56,7 +56,7 @@ pub struct Extension {
     /// The crate's policies for the browser terminal's `thread` kind (plans/archive/Terminal-Fancy2.md §4.7,
     /// [`crate::terminal`]): Agent Code's, who may open a thread terminal and how.
     pub terminal_policies: fn() -> Vec<std::sync::Arc<dyn crate::terminal::ThreadTerminalPolicy>>,
-    /// The host's runner of the `moqui>` command line's commands for chat commands (plans/Chat-Mesh.md §4.5,
+    /// The host's runner of the `moqui>` command line's commands for chat commands (plans/archive/Chat-Mesh.md §4.5,
     /// [`crate::service::chat_command`]): moqui-host's, with the prompt's gates and audit. None in every other crate; a
     /// build without it refuses those commands in chat.
     pub chat_command_line: Option<crate::service::chat_command::CommandLineFn>,

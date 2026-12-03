@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Rooms across several networks (plans/Chat-Mesh.md §4.13, CM7) on the bed's in-memory adapters and simulated clock:
-//! what one bridge brings in goes to each of the room's other outbound mappings once, named with its sender and
+//! Rooms across several networks (plans/archive/Chat-Mesh.md §4.13, CM7) on the bed's in-memory adapters and simulated
+//! clock: what one bridge brings in goes to each of the room's other outbound mappings once, named with its sender and
 //! network, never back; the origin mark kept out of the text, carried on, and its echoes, copies and hop limit; and two
 //! servers relaying the same networks, in one process, with the networks between them simulated, crossing once each
 //! without a loop.

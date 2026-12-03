@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reaching an account's server on the LAN when its public name cannot be reached (plans/Chat-Mesh.md §4.8): the
-//! provider down and the local network up, or a site's routed network with no internet at all.
+//! Reaching an account's server on the LAN when its public name cannot be reached (plans/archive/Chat-Mesh.md §4.8):
+//! the provider down and the local network up, or a site's routed network with no internet at all.
 //!
 //! An account learns the pins of its server's keys and the server's local addresses from the client config, over the
 //! public name, which WebPKI checks ([`Routes::learn`]); one with no pin never leaves the public name. It keeps up to
@@ -612,10 +612,10 @@ impl Routes {
     }
 
     /// The server `base`'s local addresses as its radio said them over the mesh (`Here: ...`, the `where` answer, sent
-    /// unasked when they change: plans/Chat-Mesh.md §4.8, CM15): kept as its announced addresses on its accounts that
-    /// have a pin, so the next scan tries them at once (a scan that found nothing is not waited out). The pin is checked
-    /// on use as always, so a radio that lied leads nowhere; an account with no pin never leaves the public name and
-    /// takes nothing. True when an account took them.
+    /// unasked when they change: plans/archive/Chat-Mesh.md §4.8, CM15): kept as its announced addresses on its
+    /// accounts that have a pin, so the next scan tries them at once (a scan that found nothing is not waited out). The
+    /// pin is checked on use as always, so a radio that lied leads nowhere; an account with no pin never leaves the
+    /// public name and takes nothing. True when an account took them.
     pub fn heard_by_mesh(&self, base: &str, addresses: &[String]) -> bool {
         let Some(accounts) = self.accounts.as_ref() else {
             return false;
@@ -856,10 +856,10 @@ pub(crate) fn host_of(base: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The local addresses of `account` as the shell shows them (plans/Chat-Mesh.md §4.8): `entered` by the user (for a
-/// routed network with no multicast), `announced` by its server (over its name, or over the mesh), `remembered` (those
-/// that answered with the pinned key, the last first) and `pinned`, false until the account learned a pin over the
-/// public name: with none it never uses a local address.
+/// The local addresses of `account` as the shell shows them (plans/archive/Chat-Mesh.md §4.8): `entered` by the user
+/// (for a routed network with no multicast), `announced` by its server (over its name, or over the mesh), `remembered`
+/// (those that answered with the pinned key, the last first) and `pinned`, false until the account learned a pin over
+/// the public name: with none it never uses a local address.
 #[must_use]
 pub fn addresses_of(account: &Account) -> serde_json::Value {
     serde_json::json!({
@@ -877,8 +877,8 @@ pub type MulticastHold = Box<dyn Fn() -> Option<Box<dyn Send>> + Send + Sync>;
 static MULTICAST_HOLD: OnceLock<MulticastHold> = OnceLock::new();
 
 /// Set what holds multicast open for [`discover`], once for the process: Android delivers multicast to an app only
-/// while it holds a `WifiManager.MulticastLock` (plans/Chat-Mesh.md §4.8). False when one was set already. With none
-/// (the desktop) a browse takes nothing.
+/// while it holds a `WifiManager.MulticastLock` (plans/archive/Chat-Mesh.md §4.8). False when one was set already. With
+/// none (the desktop) a browse takes nothing.
 pub fn set_multicast_hold(hold: MulticastHold) -> bool {
     MULTICAST_HOLD.set(hold).is_ok()
 }

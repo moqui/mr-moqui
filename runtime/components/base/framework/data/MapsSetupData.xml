@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
             centerLongitude="0" centerLatitude="20" zoom="2" externalAccess="N" allowedOverrides="basemap,layers,extent,units"
             disabled="Y"/>
 
-    <!-- The mesh radios a server's radios hear, with the positions their adverts carry (plans/Chat-Mesh.md §4.11, CM8): a
+    <!-- The mesh radios a server's radios hear, with the positions their adverts carry (plans/archive/Chat-Mesh.md §4.11, CM8): a
         record layer of the meshRadios adapter (data/ChatBridgeSetupData.xml, MeshRadioServices.find#RadioFeatures), offered
         to and answered for bridge administrators only. In no profile: a map shows it when it asks for it by ID, or when an
         administrator adds it to a profile. -->

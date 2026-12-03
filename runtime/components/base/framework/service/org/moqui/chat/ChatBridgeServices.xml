@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     (process#InboundItem), in order: a malformed item is rejected by its itemId and the rest go on. An item maps to a local
     event once (ChatEventExternal, unique on the bridge, the external room and the external event id): one seen before is a
     duplicate, and one this server sent there (origin outbound) is an echo; both change nothing. A message another server
-    relayed carries an origin mark between adapters that declare it (read#RelayMark; plans/Chat-Mesh.md §4.13): it is
+    relayed carries an origin mark between adapters that declare it (read#RelayMark; plans/archive/Chat-Mesh.md §4.13): it is
     taken out of the text and kept in the mapping's metadata; one that holds this server's mark is an echo, and one that
     began in an external room this room takes in directly (on a bridge that is not disabled) is a duplicate, both kept so
     a repeat and their edits change nothing. An edit, reaction or delete whose target has no mapping yet waits
@@ -436,7 +436,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .condition('externalEventId', externalEventId).one()
             if (known) { outcome = known.originEnumId === 'CeoOutbound' ? 'echo' : 'duplicate'; eventSeq = known.eventSeq ?? null; return }
 
-            // a relayed message's origin mark (plans/Chat-Mesh.md §4.13): out of the text, into the mapping's metadata
+            // a relayed message's origin mark (plans/archive/Chat-Mesh.md §4.13): out of the text, into the mapping's metadata
             let relay = null
             if (type === 'message' || type === 'edit') {
                 relay = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.read#RelayMark').parameters({chatRoomId: mapping.chatRoomId,
@@ -656,7 +656,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="read" noun="RelayMark" type="rust" location="moqui_core::service::chat_bridge::relay::read_relay_mark"
             allow-remote="false" transaction="ignore">
-        <description>Internal (process#InboundItem; plans/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md#relays): the
+        <description>Internal (process#InboundItem; plans/archive/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md#relays): the
             origin mark of an item that came in on chatBridgeId for room chatRoomId, from the network's metadata (relayMark)
             or the text form at the end of text (" §origin.hop..."), read only when the bridge's adapter declares
             relay_marks (else text comes back whole and the verdict is relay). Out: text without the text form, relayMark
@@ -1512,7 +1512,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
-    <!-- ========== A mapping's policy (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy) ========== -->
+    <!-- ========== A mapping's policy (plans/archive/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy) ========== -->
 
     <service verb="store" noun="RoomBridgePolicy">
         <description>Set what goes out on a mapping (only the mesh acts on it now): filterEnumId (CrfAll, CrfMentions,

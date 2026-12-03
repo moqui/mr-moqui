@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the server and the apps share of the LAN path (plans/Chat-Mesh.md §4.8): an app that cannot reach its server
-//! by the public name connects to one of the server's local addresses, offering the ALPN [`ALPN`] beside `http/1.1`;
-//! the server presents its link key's certificate for that ALPN on the same listener, and the app checks the key
-//! against the pin it learned over the public name ([`client_config`]). The server answers DNS-SD for
+//! What the server and the apps share of the LAN path (plans/archive/Chat-Mesh.md §4.8): an app that cannot reach its
+//! server by the public name connects to one of the server's local addresses, offering the ALPN [`ALPN`] beside
+//! `http/1.1`; the server presents its link key's certificate for that ALPN on the same listener, and the app checks
+//! the key against the pin it learned over the public name ([`client_config`]). The server answers DNS-SD for
 //! [`SERVICE_TYPE`] with its name and that key's fingerprint in TXT ([`txt`], [`fingerprint_in`]).
 
 use std::sync::Arc;

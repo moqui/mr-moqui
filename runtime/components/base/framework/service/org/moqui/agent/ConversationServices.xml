@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             const [field, nativeService] = operations[operation], service = row.get(field) || nativeService;
             if (service.startsWith('org.moqui.agent.ConversationServices.')) throw new Error('Name an implementation service for ' + field);
             // the list of implementations: the native service, or a service that declares it implements it; a row written
-            // another way (a script, a command over a mesh) never names another service to run (plans/Chat-Mesh.md §4.6)
+            // another way (a script, a command over a mesh) never names another service to run (plans/archive/Chat-Mesh.md §4.6)
             if (service !== nativeService) {
                 const definition = ec.service.getServiceDefinition(service);
                 const implemented = definition && definition.serviceNode

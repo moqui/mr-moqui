@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The networks an app's radio may be on, a driver each (plans/Chat-Mesh.md §4.7, CM13). The radio's thread, the
-//! sender, linking and the key's custody work through moqui-mesh's [`MeshNetwork`] and its traits; a driver opens a
+//! The networks an app's radio may be on, a driver each (plans/archive/Chat-Mesh.md §4.7, CM13). The radio's thread,
+//! the sender, linking and the key's custody work through moqui-mesh's [`MeshNetwork`] and its traits; a driver opens a
 //! radio of its network on a link the app chose (serial, TCP, or the phone's own USB and Bluetooth). MeshCore is the
 //! one built in; another network's driver joins [`all`].
 

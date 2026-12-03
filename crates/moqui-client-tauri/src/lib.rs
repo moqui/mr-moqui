@@ -27,8 +27,8 @@
 //!   own, with the node's in process).
 //! - [`packages`]: the offline map packages' commands (plans/archive/Maps-Offline.md §2.4); their files are the schemes'.
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).
-//! - [`mesh`]: the account's mesh radio (plans/Chat-Mesh.md §4.7): the shell's setting, link and status, and what came
-//!   by it for the pages; [`lan`]: the account's local addresses entered for a routed network (§4.8).
+//! - [`mesh`]: the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): the shell's setting, link and status, and
+//!   what came by it for the pages; [`lan`]: the account's local addresses entered for a routed network (§4.8).
 //!
 //! The commands are `pub` at the crate root, where `tauri::command` puts the macros `generate_handler!` looks for, so an
 //! app lists them as `moqui_client_tauri::client_state`.

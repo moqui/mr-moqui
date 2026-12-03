@@ -88,7 +88,7 @@ pub struct Client {
     pub(crate) sockets: Sockets,
     /// The accounts' vault sessions and what the app keeps of their vaults (`vault/`).
     vault: Vaults,
-    /// The accounts' own mesh radios (plans/Chat-Mesh.md §4.7), with the `mesh` feature.
+    /// The accounts' own mesh radios (plans/archive/Chat-Mesh.md §4.7), with the `mesh` feature.
     pub(crate) mesh: crate::mesh::Radios,
     /// Set by [`Self::shutdown`], which the threads wait on.
     stopped: Mutex<bool>,
@@ -318,7 +318,8 @@ impl Client {
             .map(|account| account.server.clone());
         let config: Option<Value> = serde_json::from_slice(body).ok();
         if let Some(config) = &config {
-            // the server's radios, the user's addresses and follows, the direct rooms' people (plans/Chat-Mesh.md §4.7)
+            // the server's radios, the user's addresses and follows, the direct rooms' people
+            // (plans/archive/Chat-Mesh.md §4.7)
             crate::mesh::config_seen(self, id, &config["server"]["features"]["mesh"]);
         }
         if let (Some(server), Some(config)) = (server, config) {

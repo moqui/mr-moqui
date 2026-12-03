@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A radio driven by a helper process (plans/Chat-Mesh.md §4.9): a program of its own, installed by the operator,
-//! that speaks a radio's client API and JSON lines to mr-moqui. [`proto`] is the protocol, which the helper links too
-//! (docs/interfaces/Mesh-Helper.md); `network` (feature `helper`) is mr-moqui's side, the radio's [`crate::MeshNetwork`]
-//! over the helper's process.
+//! A radio driven by a helper process (plans/archive/Chat-Mesh.md §4.9): a program of its own, installed by the
+//! operator, that speaks a radio's client API and JSON lines to mr-moqui. [`proto`] is the protocol, which the helper
+//! links too (docs/interfaces/Mesh-Helper.md); `network` (feature `helper`) is mr-moqui's side, the radio's
+//! [`crate::MeshNetwork`] over the helper's process.
 
 #[cfg(feature = "helper")]
 pub mod network;

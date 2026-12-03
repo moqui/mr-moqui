@@ -94,8 +94,8 @@ mod vault_cmd;
 // LAN path presents too).
 #[cfg(any(feature = "edge", feature = "manage", feature = "lan"))]
 mod link;
-// The apps' LAN path (plans/Chat-Mesh.md §4.8): the link key's certificate for moqui-lan/1, the pin and local addresses
-// of the client config, and the DNS-SD responder.
+// The apps' LAN path (plans/archive/Chat-Mesh.md §4.8): the link key's certificate for moqui-lan/1, the pin and local
+// addresses of the client config, and the DNS-SD responder.
 #[cfg(feature = "lan")]
 mod lan;
 // The manager link (plans/archive/Vault-Instances.md §4.4): a managed instance's dialer, and a manager's moqui-manage/1.
@@ -185,7 +185,7 @@ mod worker;
 
 mod cluster_edge;
 mod cluster_notify;
-// whether the kernel's clock is synchronized (plans/Chat-Mesh.md §4.2), read where a server boots
+// whether the kernel's clock is synchronized (plans/archive/Chat-Mesh.md §4.2), read where a server boots
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod clock_sync;
 // The `moqui>` command line: SSH's admin shell, and the browser terminal's on a dev instance (devtools).

@@ -1,4 +1,4 @@
-// Mesh's screens in a browser (plans/Chat-Mesh.md §5, Acceptance; docs/interfaces/Chat-Mesh.md), as john.doe, an
+// Mesh's screens in a browser (plans/archive/Chat-Mesh.md §5, Acceptance; docs/interfaces/Chat-Mesh.md), as john.doe, an
 // administrator with MESH_ADMIN and MESH_ADMIN_TRUST, on the radio, address and follow of test/acceptance/MeshWalkFixtures.
 // Settings, Chat, Mesh: Get a code shows a code in force, the linked radio is listed, and the room it follows with tag 1,
 // whose Send is set to Mentions of me and shows so after a reload. Admin commands from your radios: Turn on for a radio
@@ -15,7 +15,10 @@ let page = null
 // a notification's text, once one with `words` shows
 function notified(page, words) {
     return page.waitFor(
-        words => Array.from(document.querySelectorAll(".q-notification")).map(el => el.textContent).find(text => text.includes(words)) || null,
+        words =>
+            Array.from(document.querySelectorAll(".q-notification"))
+                .map(el => el.textContent)
+                .find(text => text.includes(words)) || null,
         {arg: words}
     )
 }

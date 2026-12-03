@@ -1,6 +1,6 @@
 # moqui-mesh
 
-Mesh radios for Chat ([Chat-Mesh](../../plans/Chat-Mesh.md) §4.1): MeshCore's companion protocol, the links to a
+Mesh radios for Chat ([Chat-Mesh](../../plans/archive/Chat-Mesh.md) §4.1): MeshCore's companion protocol, the links to a
 radio and a fake radio for tests. No framework dependency, so the server's adapter, the desktop app and the Android
 app (through moqui-client) all link it.
 

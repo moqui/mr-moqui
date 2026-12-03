@@ -541,7 +541,7 @@
                 chat.emit("outbox", {});
             }, (err) => console.info("chat outbox not read from the app", err)).then(() => chat.refreshMesh(host));
         },
-        // What came by the account's mesh radio (plans/Chat-Mesh.md §4.7: the host's outbox.mesh()), shown with the rooms'
+        // What came by the account's mesh radio (plans/archive/Chat-Mesh.md §4.7: the host's outbox.mesh()), shown with the rooms'
         // messages until their events come, and the mesh's state for the composer's limit; none on the web or a host
         // without a radio.
         refreshMesh(host) {
@@ -1778,7 +1778,7 @@
             if (it.network === "groupme") return chat.e2eeLabel({ bridges: [{ network: "groupme", networkName: "GroupMe", encryption: "NoneByNetwork" }] });
             if (it.network === "imessage") return chat.e2eeLabel({ bridges: [{ network: "imessage", networkName: "iMessage", encryption: "BridgeDecrypted" }] });
             if (it.network === "sim") return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "sim", networkName: chat.networkName("sim"), encryption: "NoneByNetwork", outbound: true }] });
-            // XMPP federation and the mesh (plans/Chat-Mesh.md §4.13): the server reads what it passes on
+            // XMPP federation and the mesh (plans/archive/Chat-Mesh.md §4.13): the server reads what it passes on
             if (it.network === "xmpp" || it.network === "mesh") return chat.e2eeLabel({ bridges: [{ network: it.network, networkName: chat.networkName(it.network), outbound: true }] });
             return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal" });
         },
@@ -1816,7 +1816,7 @@
             const made = (json) => (json && json.chatRoomId ? { chatRoomId: json.chatRoomId, encrypted: json.encrypted === true } : Promise.reject({ refused: "notMade" }));
             if (it.kind === "direct" && it.userId) return post("createDirect", { userIds: it.userId }).then(made);
             if (it.kind === "text" && it.number) return post("textRoom", { textTo: it.number, textFrom: it.fromNumber || "" }).then((json) => made(Object.assign({}, json, { encrypted: false })));
-            // the mesh (plans/Chat-Mesh.md §4.13): the direct room, checked again when chosen (meshWay: their radio follows it,
+            // the mesh (plans/archive/Chat-Mesh.md §4.13): the direct room, checked again when chosen (meshWay: their radio follows it,
             // its server radio is connected, not quiet); never a follow made for them. A refusal says why.
             if (it.kind === "mesh" && it.chatRoomId) {
                 return post("meshWay", { chatRoomId: it.chatRoomId }).then((json) => {

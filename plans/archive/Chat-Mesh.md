@@ -1,8 +1,21 @@
 # Chat Mesh
 
+> Archived 2026-12-03: CM0 to CM11 and CM13 to CM16 built without radios (Dec 1 to 2), against MeshCore's companion
+> protocol and firmware v1.18.0 with a fake radio, and a radio running Meshtastic through mr-gpl-helper against a fake
+> helper; the CM12 spike run, and Reticulum not pursued (§4.10). Finished before archiving (Dec 3): the local addresses
+> entered for a routed network, from the apps' account menu (§4.8); the Android app's multicast lock for its DNS-SD
+> browse (§4.8); a gauge of the radios each radio heard (§4.12); and the acceptance walk of the Mesh screens,
+> `MeshWalk` in basic-comms (§5), which found the Settings › Chat sections that read a form-list's list blank in the
+> browser (fixed in the server-static actions package, `screen/statics.rs`). §4.5's fallback to a local model when the
+> usual one cannot be reached, which the text below calls not built, was built in CM5 (moqui-llm's
+> `Registry::unreachable_fallback`). What it left is in [Future-Plans](../Future-Plans.md#comms) (Mesh) and the checks
+> on radios in [Testing-Needed](../Testing-Needed.md#chat-mesh-on-radios). Guides
+> [Chat-Mesh](../../docs/interfaces/Chat-Mesh.md), [Chat-Commands](../../docs/tools/Chat-Commands.md),
+> [Mesh-Helper](../../docs/interfaces/Mesh-Helper.md).
+
 Status 2026-12-02: CM0 to CM10 built without radios (Dec 1 to 2), against the companion protocol's document and
 MeshCore's firmware v1.18.0 (MIT) with a fake radio, each phase reviewed; every check that needs a radio is open, in
-[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). The second pass (CM11 Meshtastic
+[Testing-Needed, Chat Mesh on radios](../Testing-Needed.md#chat-mesh-on-radios). The second pass (CM11 Meshtastic
 through mr-gpl-helper, CM13 to CM16) is built too, the same way, reviewed, its radio checks open; Reticulum and
 LXMF are not pursued (§4.10, decided Dec 2). Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
 are checked on a radio (CM0, results on paper in §6).
@@ -23,9 +36,9 @@ Settings › Chat, a room's "Mesh" mapping), not "MeshChat": Reticulum MeshChat 
 "Meshtastic" may not be part of a product or feature name (§4.9).
 
 **Federation is separate.** XMPP federation (C3b) and the Matrix client API, federation and appservice (C6a, C6b, C6c)
-are planned in [Future-Plans, Comms](Future-Plans.md#comms), designed in
-[Comms-Framework §4.3](archive/Comms-Framework.md#43-proposals) and, for their edge node split, in
-[Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node) ([Edge-Node2](Edge-Node2.md) lists them as later
+are planned in [Future-Plans, Comms](../Future-Plans.md#comms), designed in
+[Comms-Framework §4.3](Comms-Framework.md#43-proposals) and, for their edge node split, in
+[Edge-Node §5.4](Edge-Node.md#54-comms-on-the-edge-node) ([Edge-Node2](../Edge-Node2.md) lists them as later
 items). They are built from those plans, not from this one. This plan meets them in one place: a room that relays
 between several networks (§4.13).
 
@@ -71,17 +84,17 @@ never above 1% of the time (CM4 review).
 
 | Piece | Where | What Mesh uses |
 |---|---|---|
-| The bridge contract | `ChatBridgeAdapter` in `crates/moqui-core/src/service/chat_bridge.rs` ([Chat-Bridges](../docs/interfaces/Chat-Bridges.md)) | A mesh network is an adapter: the durable delivery queue, idempotency keys, deduped inbound, "not connected, keep the messages" |
+| The bridge contract | `ChatBridgeAdapter` in `crates/moqui-core/src/service/chat_bridge.rs` ([Chat-Bridges](../../docs/interfaces/Chat-Bridges.md)) | A mesh network is an adapter: the durable delivery queue, idempotency keys, deduped inbound, "not connected, keep the messages" |
 | Room mappings | `ChatBridge`, `ChatRoomBridge` (with `directionEnumId`), `ChatExternalUser`, `ChatEventExternal` in `ChatEntities.xml` | A channel or a contact mapped to a room; a radio's key as an external user |
 | Capabilities | `Capabilities` (`sends_per_minute`, `encryption`, `media_max_bytes`) | The airtime budget's first limit; the room's encryption label |
-| People across networks | [Comms](../docs/tools/Comms.md), `BasicCommsPeople` | A person's mesh address beside their other addresses |
-| The command line | The `moqui>` prompt's `service`, `entity`, `js`, `cache clear`, `status` ([Terminal](../docs/ui/Terminal.md)), `SSH_SHELL`, `terminal@command-line` | The commands of §4.5, and the model for their gate and audit |
+| People across networks | [Comms](../../docs/tools/Comms.md), `BasicCommsPeople` | A person's mesh address beside their other addresses |
+| The command line | The `moqui>` prompt's `service`, `entity`, `js`, `cache clear`, `status` ([Terminal](../../docs/ui/Terminal.md)), `SSH_SHELL`, `terminal@command-line` | The commands of §4.5, and the model for their gate and audit |
 | Second factors | `moqui.security.UserAuthcFactor` (`UafTotp`, `UafHotp`, `UafSingleUse`) | The unlock of §4.6 |
-| The client's store and outbox | `crates/moqui-client` ([Desktop-Client](../docs/ui/Desktop-Client.md#the-outbox-and-drafts), [Mobile-Client](../docs/ui/Mobile-Client.md)) | A second path for `chat-send`, deduped by `clientRef` |
-| Node pairing | The edge link's pinned key fingerprints ([Run-Deploy](../docs/Run-Deploy.md)) | Finding and trusting the paired server on a LAN (§4.8) |
-| Live location | `LocationLatest`, `LocationShare` in `MapLocationEntities.xml` ([Maps](../docs/tools/Maps.md)), offline map packages | Positions from the mesh (§4.11) |
-| Sealed keys | [Sealed-Secrets](Sealed-Secrets.md) | Custody of a radio's private key (§4.12) |
-| Monitoring | [Monitoring](../docs/tools/Monitoring.md) | A radio's health (§4.12) |
+| The client's store and outbox | `crates/moqui-client` ([Desktop-Client](../../docs/ui/Desktop-Client.md#the-outbox-and-drafts), [Mobile-Client](../../docs/ui/Mobile-Client.md)) | A second path for `chat-send`, deduped by `clientRef` |
+| Node pairing | The edge link's pinned key fingerprints ([Run-Deploy](../../docs/Run-Deploy.md)) | Finding and trusting the paired server on a LAN (§4.8) |
+| Live location | `LocationLatest`, `LocationShare` in `MapLocationEntities.xml` ([Maps](../../docs/tools/Maps.md)), offline map packages | Positions from the mesh (§4.11) |
+| Sealed keys | [Sealed-Secrets](../Sealed-Secrets.md) | Custody of a radio's private key (§4.12) |
+| Monitoring | [Monitoring](../../docs/tools/Monitoring.md) | A radio's health (§4.12) |
 
 Nothing in the workspace reads a serial port, a USB device or a Bluetooth radio today, and nothing finds a server on a
 LAN. Both are new here.
@@ -124,7 +137,7 @@ LAN. Both are new here.
   (§4.10) implement it later.
 - **Connections.** `serial` (a device path, `/dev/ttyACM0`, `COM5`) and `tcp` (host and port), both with reconnect
   and the same framing. The serial crate is MPL-2.0 *(check)*: a named exception in `deny.toml` with its row in
-  [License-Review](archive/License-Review.md), as `minidom` and `jid` have (§8).
+  [License-Review](License-Review.md), as `minidom` and `jid` have (§8).
 - **Bluetooth** is the client apps' (§4.7): on Android through the platform's API in the shell, passing frames to the
   codec. The server and the desktop app do not get Bluetooth in the first version (§7).
 
@@ -227,10 +240,10 @@ A feature of Chat, built without a radio and usable from any chat client.
   large result says its size and offers a count or a filter instead. An answer never carries a sealed value (a key, a
   password, a token): a command that would show one is refused on a mesh.
 - **`assist`.** A run of the agent named for this (the user's choice among those they may use, else the instance's),
-  started as chat's triggered agents are ([LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md)), with the user's own authz and no
+  started as chat's triggered agents are ([LLM-A2A-Assist2](LLM-A2A-Assist2.md)), with the user's own authz and no
   more. Its answer is a message like any other and is cut the same way; a run that takes long says it is working and
   answers when it ends. Over a mesh it is an admin command (§4.6).
-  - **Approvals.** An approval is decided today only from a browser session ([Assist](../docs/ai/Assist.md)), on
+  - **Approvals.** An approval is decided today only from a browser session ([Assist](../../docs/ai/Assist.md)), on
     purpose. From the web the card shows in the drawer as now. Over a mesh, a write the agent asks for becomes §4.6's
     confirmation (`confirm 4821: update Order 1234 status`): a second, deliberate way to decide, open only inside an
     unlocked admin session of a registered address. Decided 2026-12-01: a mesh decider (a `Channel` of its own) is made
@@ -238,7 +251,7 @@ A feature of Chat, built without a radio and usable from any chat client.
     line is `confirm <n>: <the approval's summary>`, cut to fit the network; `<n>` within the confirmation window
     approves, `no <n>` denies, and silence leaves the approval pending for the web.
   - **The model.** The server must reach a model. With the internet down that is a local one (an endpoint the
-    [Gateway](../docs/ai/Gateway.md) already speaks to: llama.cpp, Ollama, LM Studio); routing to a local model when
+    [Gateway](../../docs/ai/Gateway.md) already speaks to: llama.cpp, Ollama, LM Studio); routing to a local model when
     the usual one cannot be reached is not built and is part of this. With none, `assist` says so in one line.
   - **Untrusted data stays untrusted.** The instruction is the verified sender's; what the agent then reads (a
     record, a page, another room's messages) reaches the model as data, as it does everywhere.
@@ -423,12 +436,12 @@ those protobufs. No GPL code enters this repository or a binary built from it.
     - The server looks for `mr-gpl-helper` beside its own executable first, then on the `PATH`; a configured
       `chat/mesh@helper-command` is used as it is.
   - **The protocol is ours.** It is mr-moqui's (CC0): `moqui-mesh`'s `helper::proto` and
-    [Mesh-Helper](../docs/interfaces/Mesh-Helper.md). The helper depends on that module, so the types have one
+    [Mesh-Helper](../../docs/interfaces/Mesh-Helper.md). The helper depends on that module, so the types have one
     source. mr-moqui's tests use its own fake helper; the helper repository has its own fake device.
   - **Trust:** a Meshtastic direct message is a verified sender (§4.5) only when it came PKC-encrypted (firmware
     2.5+) from a registered key over a trusted link; a node number is never an identity.
 - **Built 2026-12-02 (CM11b), not yet run against the real helper or a radio** ([Chat-Mesh,
-  a radio running Meshtastic](../docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic)): moqui-mesh's
+  a radio running Meshtastic](../../docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic)): moqui-mesh's
   `helper::network` starts and watches the helper; the driver `drivers/meshtastic.rs` (bridge type `CbtMeshtastic`,
   network `MnMeshtastic`), tested against a fake helper of mr-moqui's own. Decided as it was built:
   - **A registered address is the node's public key**, and a direct message has a sender only by PKC; one without
@@ -541,7 +554,7 @@ Two mr-moqui servers, each with a radio, that map a room to the same channel alr
 Later (§7): a link between two data-holding nodes that carries sealed, signed items addressed to a node's key over
 whatever exists (the gRPC link when IP is up, a mesh's data datagrams or direct messages when it is not), built on
 the edge link's queue. The planned sealing of queued items and QUIC for the link
-([Future-Plans](Future-Plans.md#edge-node)) point the same way.
+([Future-Plans](../Future-Plans.md#edge-node)) point the same way.
 
 ## 5. Tests
 
@@ -555,7 +568,7 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
   replay refused; `lock all`.
 - **Acceptance**: the walk of the Mesh settings and the Mesh section; a relay room across two bridges; the app's
   outbox over a fake radio and its dedupe on reconnect.
-- **By hand**, in [Testing-Needed](Testing-Needed.md) when built: each real radio and firmware build, range and
+- **By hand**, in [Testing-Needed](../Testing-Needed.md) when built: each real radio and firmware build, range and
   repeaters, a phone over USB and Bluetooth, the stock MeshCore app and a handheld against the node, a week offline.
 
 ## 6. Phases

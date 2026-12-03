@@ -375,8 +375,8 @@ fn a_switch_is_on_only_for_true_or_dev_on_a_dev_instance() {
     }
 }
 
-/// A chat command's line (plans/Chat-Mesh.md §4.5) meets the prompt's own gates: the switch and `SSH_SHELL`, with no
-/// place to check.
+/// A chat command's line (plans/archive/Chat-Mesh.md §4.5) meets the prompt's own gates: the switch and `SSH_SHELL`,
+/// with no place to check.
 #[test]
 #[cfg(feature = "devtools")]
 fn a_chat_line_needs_the_command_line_switch_and_ssh_shell() {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Gradle's dependency verification for the Android app (crates/moqui-mobile/README.md), scoped to the dependency from
-    JitPack: usb-serial-for-android (the mesh radio over USB, MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10), which JitPack
+    JitPack: usb-serial-for-android (the mesh radio over USB, MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10), which JitPack
     builds from its GitHub release, so its files are checked by their SHA-256 here. Every other group is trusted as
     before (Google's Maven and Maven Central, and the rustls-platform-verifier archive pinned to a commit): the regex
     trusts each group but com.github.mik3y. A new version of the library needs its three hashes here (the sha256sum of

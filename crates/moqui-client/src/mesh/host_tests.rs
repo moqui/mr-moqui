@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A phone's radio on the app's own links (plans/Chat-Mesh.md §4.7, CM10), with a fake host in place of the Android
-//! shell: its Bluetooth link a fake transport that hands a fake radio's frames over whole; the kinds the dialog
+//! A phone's radio on the app's own links (plans/archive/Chat-Mesh.md §4.7, CM10), with a fake host in place of the
+//! Android shell: its Bluetooth link a fake transport that hands a fake radio's frames over whole; the kinds the dialog
 //! offers, the platform's question when a radio is added, and the radio kept, or closed, with the app in the
 //! background.
 

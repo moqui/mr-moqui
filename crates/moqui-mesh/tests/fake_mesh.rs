@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The MeshCore connection end to end over TCP against fake radios (plans/Chat-Mesh.md §5): direct messages with
-//! their acknowledgements and a lost one, channel messages and datagrams, waiting messages drained with sync-next,
+//! The MeshCore connection end to end over TCP against fake radios (plans/archive/Chat-Mesh.md §5): direct messages
+//! with their acknowledgements and a lost one, channel messages and datagrams, waiting messages drained with sync-next,
 //! adverts with positions, key export and import, battery and airtime, reconnect, and refused commands.
 
 use std::time::{Duration, Instant};

@@ -8,7 +8,7 @@
 // GroupMe) and xmpp:bare JID (a person on another XMPP server). The people of a user are made, each time, from:
 // 1. the user's rooms: a direct room of two (user:), a pair room of one outside number (tel:), a synced SIM thread of one
 //    number (tel:, plans/Comms-Messaging2.md §2; a sender that is no number, x:, and a group, g:, are no one's), a GroupMe
-//    direct conversation (ext:), a conversation with a JID through XMPP federation (xmpp:, plans/Chat-Mesh.md §4.13, CM14);
+//    direct conversation (ext:), a conversation with a JID through XMPP federation (xmpp:, plans/archive/Chat-Mesh.md §4.13, CM14);
 // 2. the user's own rows (ChatPerson, ChatPersonAddress), which win: an address with a row is in that row's person;
 // 3. the contacts hook (find#ContactPeople, the app's contacts the user can see), asked only about the addresses of the
 //    user's rooms that have no row, which joins those it knows into one person and brings their other addresses. Its
@@ -30,11 +30,12 @@
 //   (ChatAddress) and those radios' follows of that room (MeshFollow); nothing here reaches the person;
 // - a JID is an address only through the viewer's own conversation with it, and joins another address only by the
 //   viewer's own merge: never by its name, its local part or its server (no automatic merge of different people);
-// - a user's radios (ChatAddress, plans/Chat-Mesh.md §4.13, CM14) show only to a viewer they share a direct room with,
-//   and only a radio that follows that room (their own choice) or whose user lets the people of their direct rooms write
-//   to it radio to radio (allowPeer): a radio that does neither is not told of at all. Its name and fingerprint only with
-//   allowPeer, as the client config gives those people the keys. A key is never shown here; a user's own radios are
-//   theirs in Settings, Chat, Mesh. A user the viewer blocked, or who blocked the viewer or is refused them, has none.
+// - a user's radios (ChatAddress, plans/archive/Chat-Mesh.md §4.13, CM14) show only to a viewer they share a direct
+//   room with, and only a radio that follows that room (their own choice) or whose user lets the people of their direct
+//   rooms write to it radio to radio (allowPeer): a radio that does neither is not told of at all. Its name and
+//   fingerprint only with allowPeer, as the client config gives those people the keys. A key is never shown here; a
+//   user's own radios are theirs in Settings, Chat, Mesh. A user the viewer blocked, or who blocked the viewer or is
+//   refused them, has none.
 //
 // Failure tolerance: the hook failing or skipped (the hour's asks used) leaves the people of the rooms and rows; a change
 // that needs the hook's grouping (merge, rename) is then refused, so no partial rows are written. A room whose mapping
@@ -385,7 +386,7 @@ function addressOf(person, key, externalOf) {
 
 /**
  * The person's ways, in order, the best first and marked (plans/archive/Comms-Messaging.md §18.3 phase 22; the mesh,
- * plans/Chat-Mesh.md §4.13, CM14).
+ * plans/archive/Chat-Mesh.md §4.13, CM14).
  */
 function waysOf(person, context) {
   if (person.userId && context.blockedUsers.has(person.userId)) return { ways: [], best: null, blocked: true }
@@ -472,13 +473,13 @@ const FOLLOW_RANK = { notFollowed: 3, notConnected: 2, quiet: 1 }
 const listedRadio = (address, follow) => !!follow || address.allowPeer === 'Y'
 
 /**
- * The person's mesh way, or null (plans/Chat-Mesh.md §4.13, CM14): a user of this server with a registered radio and a
- * plain direct room of ours, reached through that room's follow on the mesh (MeshFollow: what is written there goes to
- * their radio as "tag sender: text"). Listed only for a radio that follows the room or allows radio to radio (allowPeer);
- * else there is no way, and nothing says they have a radio. Usable only where it follows the room, by their own choice
- * (`to <name>` or `follow` from it): else notFollowed, and nothing here makes the follow, which would spend their airtime
- * without their consent; a follow whose server radio is not connected is notConnected, one in its holder's quiet time
- * quiet. The radio's name and fingerprint only with allowPeer; never its key.
+ * The person's mesh way, or null (plans/archive/Chat-Mesh.md §4.13, CM14): a user of this server with a registered
+ * radio and a plain direct room of ours, reached through that room's follow on the mesh (MeshFollow: what is written
+ * there goes to their radio as "tag sender: text"). Listed only for a radio that follows the room or allows radio to
+ * radio (allowPeer); else there is no way, and nothing says they have a radio. Usable only where it follows the room,
+ * by their own choice (`to <name>` or `follow` from it): else notFollowed, and nothing here makes the follow, which
+ * would spend their airtime without their consent; a follow whose server radio is not connected is notConnected, one in
+ * its holder's quiet time quiet. The radio's name and fingerprint only with allowPeer; never its key.
  */
 function meshWayOf(person, mesh) {
   const info = person.userId ? mesh.byUser[person.userId] : null
@@ -866,7 +867,7 @@ const MESH_REFUSALS = {
 }
 
 /**
- * open#MeshWay (plans/Chat-Mesh.md §4.13, CM14), at the moment a mesh way is chosen, by the rule find#ChatPeople lists it
+ * open#MeshWay (plans/archive/Chat-Mesh.md §4.13, CM14), at the moment a mesh way is chosen, by the rule find#ChatPeople lists it
  * by: the signed-in user's plain direct room with one other user, reached on that user's radio only where a radio of
  * theirs follows it (their own `to <name>` or `follow`), its server radio is connected and it is not in its quiet time.
  * No follow is made for them: that would send this room to their radio and spend its airtime without their consent.

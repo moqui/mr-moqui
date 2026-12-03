@@ -1,11 +1,12 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Mesh's services (org.moqui.chat.MeshServices; plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md). The
-// adapter is crates/moqui-channels/src/mesh: it holds the radio's connection, reads each direct message's line and calls
-// the internal operations here with authorization off. A radio is a ChatBridge of a mesh network's type (NETWORKS:
-// CbtMeshCore, adapter meshcore; CbtMeshtastic, adapter meshtastic, a radio running Meshtastic through the helper the
-// operator installed, CM11b) and its MeshRadio row, which names its network. A registered address is of its radio's
-// network (ChatAddress.networkEnumId): a key heard by one network's radio is never another network's address.
+// Mesh's services (org.moqui.chat.MeshServices; plans/archive/Chat-Mesh.md §4.2, §4.3, CM3;
+// docs/interfaces/Chat-Mesh.md). The adapter is crates/moqui-channels/src/mesh: it holds the radio's connection, reads
+// each direct message's line and calls the internal operations here with authorization off. A radio is a ChatBridge of
+// a mesh network's type (NETWORKS: CbtMeshCore, adapter meshcore; CbtMeshtastic, adapter meshtastic, a radio running
+// Meshtastic through the helper the operator installed, CM11b) and its MeshRadio row, which names its network. A
+// registered address is of its radio's network (ChatAddress.networkEnumId): a key heard by one network's radio is never
+// another network's address.
 //
 // - The user's own (Settings › Chat › Mesh): getMine (their addresses, follows and the current link code), createCode
 //   (a new one-time code), unlinkMine (an address, at once, with its follows), endMyFollow.
@@ -14,8 +15,8 @@
 //   (a line to a followed room: as the user with its CeoInbound mapping, or through ingest#Event as the external actor),
 //   openFollowedRoom (run as the user: their room with the node, or a direct room with a person, followed),
 //   findAddresses (the keys a radio keeps as contacts).
-// - An mr-moqui app's radio (plans/Chat-Mesh.md §4.7, CM9): clientMesh (what the client config gives an app: the
-//   server's radios, the user's addresses, their follows' tags and the keys of the people of their direct rooms),
+// - An mr-moqui app's radio (plans/archive/Chat-Mesh.md §4.7, CM9): clientMesh (what the client config gives an app:
+//   the server's radios, the user's addresses, their follows' tags and the keys of the people of their direct rooms),
 //   fileDirect (messages two apps carried radio to radio with no server, filed once IP returns).
 // - Administration (ChatBridgeAdmin): findRadios, storeRadio (a TCP host is local unless chat/mesh@tcp-public-hosts),
 //   sendTest, addExternalMember (a heard radio's key into a room).
@@ -569,12 +570,13 @@ function postLine(p) {
     const externalEventId = String(p.externalEventId || "")
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(externalEventId)) return {outcome: "rejected", reasonCode: "malformed"}
     const out = {chatRoomId: follow.chatRoomId, roomName, tagNum: Number(follow.tagNum)}
-    // an app's line (plans/Chat-Mesh.md §4.7) carries mesh.<ref>, so its later send over IP is a duplicate
+    // an app's line (plans/archive/Chat-Mesh.md §4.7) carries mesh.<ref>, so its later send over IP is a duplicate
     const clientRef = blank(p.clientRef) ? null : String(p.clientRef)
     if (clientRef && !/^[A-Za-z0-9_.:-]{1,64}$/.test(clientRef)) return {outcome: "rejected", reasonCode: "malformed"}
     if (sender.address) {
-        // a registered address posts as its user (plans/Chat-Mesh.md §4.3), its CeoInbound mapping written first in the
-        // message's transaction, so the bridge is the message's origin wherever it is read (a chat command's sender rule)
+        // a registered address posts as its user (plans/archive/Chat-Mesh.md §4.3), its CeoInbound mapping written
+        // first in the message's transaction, so the bridge is the message's origin wherever it is read (a chat
+        // command's sender rule)
         const account = one(ACCOUNT, {userId: sender.userId})
         if (!account || !ec.user.accountOpen(account.username))
             return Object.assign(out, {outcome: "rejected", reasonCode: "accountClosed"})
@@ -1017,7 +1019,7 @@ function storeRadio(p) {
     if (effectiveKind === "tcp") {
         if (!tcpHost || !/^[A-Za-z0-9_.:[\]-]{1,200}$/.test(tcpHost)) return refuse("badHost", "Give the radio's host")
         if (!(tcpPort >= 1 && tcpPort <= 65535)) return refuse("badPort", "A port is from 1 to 65535")
-        // a TCP companion has no authentication: anyone on its network can use it (plans/Chat-Mesh.md §4.2)
+        // a TCP companion has no authentication: anyone on its network can use it (plans/archive/Chat-Mesh.md §4.2)
         if (!localHost(tcpHost) && !publicHostsAllowed())
             return refuse(
                 "publicHost",
@@ -1229,7 +1231,7 @@ function addExternalMember(p) {
     return storeFollow({chatBridgeId: bridge.chatBridgeId, externalKey: key, chatRoomId: room.chatRoomId})
 }
 
-// ---------- an app's radio (plans/Chat-Mesh.md §4.7, CM9) ----------
+// ---------- an app's radio (plans/archive/Chat-Mesh.md §4.7, CM9) ----------
 
 /** The most direct rooms whose peers' keys the client config gives. */
 const PEER_ROOMS = 200
@@ -1466,11 +1468,11 @@ const oneLine = text =>
 
 /** fileOne's checks and its filing, in its transaction; `found` is given how to find the message filed before.
  *
- *  Forgery (plans/Chat-Mesh.md §4.7): the radios authenticate a message to the radio that received it, never to the
- *  server, so a receiver's word that the other member sent something proves nothing. The sender's own filing is their
- *  message, posted as them and verified. A receiver's filing is a report, posted as the receiver (never as the other
- *  member), its text saying whose message it reports, with content.mesh.reportedFrom; when the sender files the same
- *  message their message is posted and the report redacted. */
+ *  Forgery (plans/archive/Chat-Mesh.md §4.7): the radios authenticate a message to the radio that received it, never to
+ *  the server, so a receiver's word that the other member sent something proves nothing. The sender's own filing is
+ *  their message, posted as them and verified. A receiver's filing is a report, posted as the receiver (never as the
+ *  other member), its text saying whose message it reports, with content.mesh.reportedFrom; when the sender files the
+ *  same message their message is posted and the report redacted. */
 function fileChecked(item, userId, nowSeconds, found) {
     const where = fileRoomOf(item.chatRoomId, userId)
     if (where.reasonCode) return {outcome: "rejected", reasonCode: where.reasonCode}

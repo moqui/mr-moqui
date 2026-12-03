@@ -595,7 +595,7 @@ function create(p) {
             // (plans/archive/Location-Sharing.md §3.6)
             takeXmppLocation: yes(p.takeXmppLocation) ? "Y" : "N",
             // the owner's own mesh radio's advert feeds it too, to its whole audience, only by the owner's choice here
-            // (plans/Chat-Mesh.md §4.11)
+            // (plans/archive/Chat-Mesh.md §4.11)
             takeMeshLocation: yes(p.takeMeshLocation) ? "Y" : "N",
             // raised by every change of the audience that can reach someone new (plans/archive/Location-Sharing.md §3.4)
             audienceVersion: 1
@@ -999,13 +999,13 @@ function keepPosition(share, taken, now, source) {
 }
 
 /**
- * report#MeshPosition (plans/Chat-Mesh.md §4.11): the position the caller's own mesh radio advertised (a registered
- * address of theirs, whose advert a server radio heard; the adapter calls this as the address's user), taken by each of
- * the caller's active shares whose owner turned on takeMeshLocation, under the share's own rules (the rate, the values,
- * staleness, approximate rounding) as a position from the device is, to its whole audience, marked as from the mesh
- * (LocationLatest.positionSource). The advert's time is the radio's (observedMillis): one more than a minute ahead is
- * taken as now, as XMPP's is. None: 403 NO_MESH_SHARE, so a radio never starts a share or feeds one the owner did not
- * choose. Else the best outcome of the shares, as report#XmppPosition's.
+ * report#MeshPosition (plans/archive/Chat-Mesh.md §4.11): the position the caller's own mesh radio advertised (a
+ * registered address of theirs, whose advert a server radio heard; the adapter calls this as the address's user), taken
+ * by each of the caller's active shares whose owner turned on takeMeshLocation, under the share's own rules (the rate,
+ * the values, staleness, approximate rounding) as a position from the device is, to its whole audience, marked as from
+ * the mesh (LocationLatest.positionSource). The advert's time is the radio's (observedMillis): one more than a minute
+ * ahead is taken as now, as XMPP's is. None: 403 NO_MESH_SHARE, so a radio never starts a share or feeds one the owner
+ * did not choose. Else the best outcome of the shares, as report#XmppPosition's.
  */
 function meshReport(p) {
     const me = ec.user.userId
@@ -1247,7 +1247,7 @@ function positionOf(row, now) {
         speed: row.speed,
         observedDate: observed,
         ageSeconds: observed == null ? null : Math.max(0, Math.round((now - observed) / 1000)),
-        // "mesh": its owner's mesh radio's advert, as old as its age says (plans/Chat-Mesh.md §4.11)
+        // "mesh": its owner's mesh radio's advert, as old as its age says (plans/archive/Chat-Mesh.md §4.11)
         source: row.positionSource || null
     }
 }

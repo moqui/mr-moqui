@@ -509,9 +509,9 @@ gave no location and the share goes stale.
 
 ## Reaching the server on the LAN
 
-The commonest outage is the provider down with the local network up (plans/Chat-Mesh.md §4.8). The app then reaches
-its server on a local address, with everything working as online; the browser and the PWA have no part, as a page
-cannot pin a key.
+The commonest outage is the provider down with the local network up (plans/archive/Chat-Mesh.md §4.8). The app then
+reaches its server on a local address, with everything working as online; the browser and the PWA have no part, as a
+page cannot pin a key.
 
 - **What the account learns.** The client config (`/qapps/clientConfig`, `server.features.lan`, given only to a
   request signed in by a device key) gives the pin of the key the server presents on a local address (SHA-256 of the
@@ -559,7 +559,7 @@ cannot pin a key.
 ## The mesh radio
 
 An account may have a mesh radio of its own, a path to its server when neither the internet nor the local network
-reaches it (plans/Chat-Mesh.md §4.7, CM9; the server's side is
+reaches it (plans/archive/Chat-Mesh.md §4.7, CM9; the server's side is
 [Chat-Mesh, An app's radio](../interfaces/Chat-Mesh.md#an-apps-radio)). The code is `moqui_client::mesh` (feature `mesh`
 of moqui-client, in the desktop's default build; without it `mesh_off.rs` answers that there is no radio) and the
 shell's account menu, Mesh radio.

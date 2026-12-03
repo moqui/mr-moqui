@@ -700,7 +700,7 @@ impl Store {
             "UPDATE chat_room SET last_seq = MAX(last_seq, ?1) WHERE chat_room_id = ?2",
             params![event.event_seq, event.chat_room_id],
         )?;
-        // a line the server's radio sent of it is replaced by the event itself (plans/Chat-Mesh.md §4.7)
+        // a line the server's radio sent of it is replaced by the event itself (plans/archive/Chat-Mesh.md §4.7)
         self.mesh_replaced_by(&event.chat_room_id, &event.event)?;
         Ok(size)
     }

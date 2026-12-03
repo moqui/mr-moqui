@@ -106,7 +106,7 @@ pub(crate) struct Material {
     /// passthrough tunnel uses `config` the same way.
     pub certs: Arc<CertStore>,
     /// The link key's certificate `config` presents for the apps' ALPN `moqui-lan/1` once the LAN path loaded it
-    /// (`crate::lan`, plans/Chat-Mesh.md §4.8).
+    /// (`crate::lan`, plans/archive/Chat-Mesh.md §4.8).
     #[cfg(feature = "lan")]
     pub lan: Arc<crate::lan::LanCert>,
 }

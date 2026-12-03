@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     (the same idempotency key; an uncertain one may then arrive twice). Disable stops a bridge's deliveries and input; Enable
     lets the worker start it again. org.moqui.chat.ChatBridgeServices find#Bridges, store#Bridge and retry#Delivery, which need
     the ChatBridgeAdmin permission. A bridge is made and its rooms mapped by store#Bridge and store#RoomBridge; the networks'
-    own setup comes with their adapters (C4 on). Mesh (plans/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md;
+    own setup comes with their adapters (C4 on). Mesh (plans/archive/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md;
     org.moqui.chat.MeshServices find#Radios, store#Radio, send#RadioTest, add#ExternalMember): each radio attached to the
     server with its status, last error, battery, key, region preset, what it hears (the latest contacts and messages)
     and a test send; whether it answers strangers; for a TCP radio on another host, whether its network is trusted (its

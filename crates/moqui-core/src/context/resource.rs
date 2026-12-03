@@ -1272,7 +1272,7 @@ pub(crate) fn refuse_cut_write(location: &str) -> Result<(), Error> {
     }
     // every write, delete, move and directory of the facade comes here: a command over a mesh changes no file that
     // decides what the server runs or allows, and nothing on the server's disk but the runtime's tmp
-    // (plans/Chat-Mesh.md §4.6)
+    // (plans/archive/Chat-Mesh.md §4.6)
     if crate::service::mesh_admin::mesh_origin().is_some() && guarded_over_mesh(location) {
         tracing::warn!("a write of {location} was refused: not offered over a mesh");
         return Err(Error::new(format!(
