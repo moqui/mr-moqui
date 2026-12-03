@@ -1,15 +1,16 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The fill walk (plans/Autofill-Tools.md §3.4, §3.6, AT4): the app, run as `./moq desktop dev` with the node in
+// The tools walk (plans/Autofill-Tools.md §3.4, §3.6, §3.10; AT4 and AT5): the app, run as `./moq desktop dev` with the node in
 // process and its DevTools port, fills a sign-in into a web tab only where the rules allow. It serves its own site
-// (fill-site/) on two origins, 127.0.0.1:8621 and localhost:8622 (another site), makes a single-secret vault with one
+// (site/) on two origins, 127.0.0.1:8621 and localhost:8622 (another site), makes a single-secret vault with one
 // sign-in for the first from the node's page (the page's own vault client), unlocks it in the quick viewer, and checks:
 // the sign-in fills the form; the frame of the other site gets nothing; the lookalike site gets no match until the
 // user adds it to the item; a page that moves between the pick and the fill is not filled; the code fills a
-// one-time-code field. An acceptance walk, run alone:
+// one-time-code field; then the page kept in today's note (its article as markdown, never its HTML), and handed to
+// quick create as a task. An acceptance walk, run alone:
 //
 //   MOQUI_DESKTOP_DEVTOOLS_PORT=9333 MOQUI_DESKTOP_NODE=in-process ./moq desktop dev
-//   node crates/moqui-desktop/acceptance/fill-walk.mjs
+//   node crates/moqui-desktop/acceptance/tools-walk.mjs
 //
 // It signs in as the demo user (the dev Login page's Test Login, and the viewer with its seed password), and leaves its
 // vault behind (named "Fill walk <time>"): run it on a dev database.
@@ -20,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PORT = Number(process.env.MOQUI_DESKTOP_DEVTOOLS_PORT || 9333);
-const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fill-site");
+const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), "site");
 const A = "http://127.0.0.1:8621";
 const B = "http://localhost:8622";
 const DEMO_USER = "john.doe";
@@ -202,6 +203,32 @@ async function main() {
     check(/^\d{6}$/.test(code), "the field holds a six-digit code", code);
     t.close();
 
+    // §3.10: the article kept in today's note, as markdown; the page handed to quick create as a task
+    check((await c.invoke("browser_open", { address: A + "/article.html", private: false })).ok, "a tab on an article");
+    await sleep(1500);
+    const kept = await c.invoke("browser_keep", { what: "article", to: "" });
+    const today = new Date().toISOString().slice(0, 10);
+    check(kept.ok && kept.ok.pagePath && kept.ok.wikiSpaceId && kept.ok.wikiSpaceId.startsWith("NOTES_"), "the article kept in today's note", kept);
+    if (kept.ok && kept.ok.wikiPageId) {
+        // the version the capture made, read as the walk's user (get#PublishedWikiPageText with its versionName)
+        const p = await node();
+        const at = "/rest/s1/moqui/wiki/pages/" + encodeURIComponent(kept.ok.wikiSpaceId) + "/"
+            + String(kept.ok.pagePath).split("/").map(encodeURIComponent).join("/") + "?versionName=" + encodeURIComponent(kept.ok.versionName || "");
+        const text = await p.ev(`fetch(${JSON.stringify(at)}, { headers: { Accept: "application/json" } })
+            .then(r => r.json()).then(j => j.pageText || JSON.stringify(j))`);
+        p.close();
+        check(typeof text === "string" && text.includes("# The walk's article") && text.includes("**strong** point")
+            && !text.includes("<script") && !text.includes("Site navigation"), "its text is the article's markdown, not the page's HTML", text);
+        check(String(kept.ok.pagePath).includes(today.slice(0, 4)), "a page named by the date", kept.ok.pagePath);
+    }
+    const asked = await c.invoke("browser_quick_create", { kind: "task" });
+    check(!asked.err, "the page handed to quick create", asked);
+    await sleep(2500);
+    const shell = await node();
+    const dialog = await shell.ev(`JSON.stringify({ show: moqui.webrootVue.quickCreateShow, url: moqui.webrootVue.quickCreateUrl })`);
+    shell.close();
+    check(/"show":true/.test(dialog) && dialog.includes("pageTitle=") && dialog.includes("article.html"), "quick create opened with the page", dialog);
+
     c.close();
 }
 
@@ -213,5 +240,5 @@ try {
 } finally {
     for (const server of servers) server.close();
 }
-console.log(failures ? `${failures} failed` : "the fill walk passed");
+console.log(failures ? `${failures} failed` : "the tools walk passed");
 process.exit(failures ? 1 : 0);

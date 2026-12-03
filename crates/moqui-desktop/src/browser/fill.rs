@@ -167,7 +167,7 @@ pub(crate) struct Fills {
 }
 
 /// A tab's DevTools: requests sent and their answers waited for, off the main thread.
-struct Devtools {
+pub(crate) struct Devtools {
     webview: Webview,
     waiting: Waiting,
 }
@@ -224,7 +224,7 @@ impl Devtools {
     }
 
     /// A new isolated world in `frame`: its execution context id.
-    fn world(&self, frame: &str) -> Result<i64, String> {
+    pub(crate) fn world(&self, frame: &str) -> Result<i64, String> {
         let made = self.call(
             "Page.createIsolatedWorld",
             json!({ "frameId": frame, "worldName": WORLD, "grantUniveralAccess": false }),
@@ -234,7 +234,7 @@ impl Devtools {
             .ok_or_else(|| "no isolated world".to_string())
     }
 
-    fn evaluate(&self, context: i64, expression: &str) -> Result<Value, String> {
+    pub(crate) fn evaluate(&self, context: i64, expression: &str) -> Result<Value, String> {
         let answer = self.call(
             "Runtime.evaluate",
             json!({ "expression": expression, "contextId": context, "returnByValue": true }),
@@ -245,12 +245,12 @@ impl Devtools {
         Ok(answer["result"]["value"].clone())
     }
 
-    fn frames(&self) -> Result<Vec<Frame>, String> {
+    pub(crate) fn frames(&self) -> Result<Vec<Frame>, String> {
         Ok(frames(&self.call("Page.getFrameTree", json!({}))?))
     }
 }
 
-fn tab_devtools(app: &AppHandle, tab: u32) -> Result<Devtools, String> {
+pub(crate) fn tab_devtools(app: &AppHandle, tab: u32) -> Result<Devtools, String> {
     let webview = super::webview_of(app, tab).ok_or("No such tab")?;
     Devtools::of(app, webview)
 }

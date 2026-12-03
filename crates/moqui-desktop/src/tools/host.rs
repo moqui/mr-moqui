@@ -188,8 +188,9 @@ impl InProcessRest {
     }
 }
 
-impl VaultRest for InProcessRest {
-    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+impl InProcessRest {
+    /// A JSON request to `path` (from `/rest/`) of the node in process, with the app's key.
+    fn json(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
         let mut headers = vec![
             ("Accept".to_string(), "application/json".to_string()),
             ("login_key".to_string(), self.key.to_string()),
@@ -201,8 +202,18 @@ impl VaultRest for InProcessRest {
             }
             None => Vec::new(),
         };
-        let (status, text) = self.request(method, &format!("/rest/s1/vault{path}"), headers, bytes)?;
+        let (status, text) = self.request(method, path, headers, bytes)?;
         answer(status, &text)
+    }
+}
+
+impl VaultRest for InProcessRest {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        self.json(method, &format!("/rest/s1/vault{path}"), body)
+    }
+
+    fn send_rest(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        self.json(method, &format!("/rest/s1/{}", path.trim_start_matches('/')), body)
     }
 }
 

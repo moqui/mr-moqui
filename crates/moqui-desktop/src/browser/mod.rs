@@ -28,6 +28,7 @@
 //! panel, D3): the same page, so the same session, call and crypto device. The shell hears it is a column
 //! (`moqui-browse`) and opens its tray.
 
+pub(crate) mod capture;
 pub(crate) mod chrome;
 pub(crate) mod fill;
 pub(crate) mod guard;

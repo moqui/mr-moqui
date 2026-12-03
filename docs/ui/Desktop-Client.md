@@ -477,6 +477,15 @@ offers your sign-ins to add the site to: a change you see in the vault, then it 
 item does not name. A locked vault opens in Quick access. After a sign-in with a code, 🔢 Code fills the one-time code.
 In a vault you share, a fill or a copy is in the vault's events; in one only you hold, it is not sent.
 
+### Keeping a page
+
+⋯, Keep this page, keeps the selection, the page's article or its link in today's note (a page named by the date in
+your notes space) or a page you name as `SPACE/path`: as markdown the app makes from the page (`moqui_lib::html_md`, no
+HTML of the page, links absolute, the article without the site's navigation), under a heading with the page's title,
+its address and the time (`capture#WikiPage`). A page open in the editor gets it in its next save. Make from this page
+opens quick create in the app with the page: a task or event named by its title, its address and the text you selected
+in its notes. In the app's own node, the first keep asks you to sign in once in Quick access.
+
 ## Quick access
 
 The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small

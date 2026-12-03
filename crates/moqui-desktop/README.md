@@ -196,8 +196,13 @@ The fill (`browser/fill.rs`, §3.6) is the host's, over the tab's DevTools: the 
 `Page.getFrameTree`, the fields found and focused in an isolated world (`FIND_SCRIPT`) of each frame of the page's site,
 the values typed by `Input.insertText` after the frame and its document are read again; the picker is the chrome's,
 the matches the host session's (`host_matches`), a site added by `host_add_uri`, a shared vault's use recorded by
-`host_record_use`. The acceptance walk `acceptance/fill-walk.mjs` drives a running `./moq desktop dev` (node in process,
-`MOQUI_DESKTOP_DEVTOOLS_PORT=9333`) against its own site (`acceptance/fill-site/`, two origins); run it alone.
+`host_record_use`. Keeping a page (`browser/capture.rs`, §3.10): the selection's or the page's HTML read in an isolated world of the top
+document, made markdown in the host (`moqui_lib::html_md`, the article picked), sent with the account's key to
+`/rest/s1/moqui/wiki/capture` (`capture#WikiPage`, the host transport's `send_rest`); the page as quick create's context
+by `moqui-page-context` to the app's page.
+
+The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop dev` (node in process,
+`MOQUI_DESKTOP_DEVTOOLS_PORT=9333`) against its own site (`acceptance/site/`, two origins); run it alone.
 `.taurignore` keeps `acceptance/` out of the dev watch, so a walk's edit does not restart the app under it.
 
 ## OS integration

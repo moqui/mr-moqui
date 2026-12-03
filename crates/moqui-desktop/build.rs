@@ -121,6 +121,8 @@ fn main() {
         "browser_fill_code",
         "browser_fill_add_site",
         "browser_fill_unlock",
+        "browser_keep",
+        "browser_quick_create",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build steps failed");

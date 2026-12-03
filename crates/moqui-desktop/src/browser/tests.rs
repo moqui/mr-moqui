@@ -359,3 +359,47 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp }"));
     assert!(!fill::FIND_SCRIPT.contains("value ="), "it reads no value of the page");
 }
+
+/// §3.10: a link keeps the page's title (its marks escaped) and address; a page named is `SPACE/path`, else today's
+/// note; the page handed to quick create is data in the script, never code.
+#[test]
+fn a_capture_names_its_page_and_hands_the_page_as_data() {
+    assert_eq!(
+        capture::link_markdown("A *bold* [title]", "https://example.com/a b"),
+        "[A \\*bold\\* \\[title\\]](https://example.com/a%20b)\n"
+    );
+    assert_eq!(
+        capture::link_markdown("", "https://example.com/"),
+        "[https://example.com/](https://example.com/)\n"
+    );
+    assert_eq!(
+        capture::link_markdown("<img src=x onerror=alert(1)>", "https://e.example/"),
+        "[\\<img src=x onerror=alert(1)\\>](https://e.example/)\n"
+    );
+    for (text, want) in [
+        ("", None),
+        ("  ", None),
+        ("NOTES", None),
+        ("TEAM/Reading", Some(("TEAM", "Reading"))),
+        ("/TEAM/Projects/Launch/", Some(("TEAM", "Projects/Launch"))),
+        ("TEAM/", None),
+    ] {
+        assert_eq!(
+            capture::destination(text),
+            want.map(|(space, path)| (space.to_string(), path.to_string())),
+            "{text}"
+        );
+    }
+    for (name, what) in [
+        ("selection", Some(capture::What::Selection)),
+        ("article", Some(capture::What::Article)),
+        ("link", Some(capture::What::Link)),
+        ("page", None),
+    ] {
+        assert_eq!(capture::What::parse(name), what, "{name}");
+    }
+    let script = capture::context_script("https://e.example/", "\"); alert(1); (\"", &"x".repeat(9000), "task");
+    assert!(script.contains(r#""title":"\"); alert(1); (\"""#), "{script}");
+    assert!(script.matches('x').count() <= 4000 + 10);
+    assert!(script.starts_with("window.dispatchEvent(new CustomEvent(\"moqui-page-context\""));
+}

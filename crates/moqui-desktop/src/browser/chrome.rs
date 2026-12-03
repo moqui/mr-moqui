@@ -30,7 +30,7 @@ use super::{guard, store};
 pub(crate) const CHROME: &str = "chrome";
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 19] = [
+pub(crate) const PERMISSIONS: [&str; 21] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -50,6 +50,8 @@ pub(crate) const PERMISSIONS: [&str; 19] = [
     "allow-browser-fill-code",
     "allow-browser-fill-add-site",
     "allow-browser-fill-unlock",
+    "allow-browser-keep",
+    "allow-browser-quick-create",
 ];
 
 /// What a page's actions in the chrome do to the tab in front.
@@ -424,4 +426,23 @@ pub(crate) fn fill_key(app: &AppHandle) {
             let _ = chrome.eval("window.browserFill && window.browserFill()");
         }
     });
+}
+
+/// Keep the tab in front (§3.10): `what` is `selection`, `article` or `link`; `to` a page (`SPACE/path`), or empty for
+/// today's note.
+#[tauri::command]
+pub(crate) async fn browser_keep(app: AppHandle, webview: Webview, what: String, to: String) -> Result<Value, String> {
+    caller(&webview)?;
+    let what = super::capture::What::parse(&what).ok_or("Keep a selection, an article or a link")?;
+    waiting(move || super::capture::keep(&app, what, &to)).await
+}
+
+/// The tab in front as the context of a new task, event or note in the app's quick create.
+#[tauri::command]
+pub(crate) async fn browser_quick_create(app: AppHandle, webview: Webview, kind: String) -> Result<(), String> {
+    caller(&webview)?;
+    if !["task", "event", "note"].contains(&kind.as_str()) {
+        return Err(format!("not a quick create: {kind}"));
+    }
+    waiting(move || super::capture::to_quick_create(&app, &kind)).await
 }

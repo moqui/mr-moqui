@@ -183,7 +183,9 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_fill,
             crate::browser::chrome::browser_fill_code,
             crate::browser::chrome::browser_fill_add_site,
-            crate::browser::chrome::browser_fill_unlock
+            crate::browser::chrome::browser_fill_unlock,
+            crate::browser::chrome::browser_keep,
+            crate::browser::chrome::browser_quick_create
         ])
 }
 

@@ -114,6 +114,23 @@
         <button type="button" data-go="zoom-reset">100%</button>
         <button type="button" data-go="zoom-in" title="Larger">+</button>
     </div>
+    <!-- keep the page (src/browser/capture.rs): markdown made by the app from the page, never its HTML -->
+    <div id="keepBox">
+        <h2>Keep this page</h2>
+        <div class="row"><input id="keepTo" type="text" placeholder="In today's note, or a page: SPACE/path/to/page"></div>
+        <div class="row">
+            <button type="button" data-keep="selection">Keep the selection</button>
+            <button type="button" data-keep="article">Keep the article</button>
+            <button type="button" data-keep="link">Keep the link</button>
+        </div>
+        <div class="row">
+            <span style="color:var(--muted)">Make from this page:</span>
+            <button type="button" data-make="task">A task</button>
+            <button type="button" data-make="event">An event</button>
+            <button type="button" data-make="note">A note</button>
+        </div>
+        <p class="about" id="keepNote"></p>
+    </div>
     <h2>Bookmarks</h2>
     <ul id="bookmarks"></ul>
     <h2>History</h2>
@@ -246,6 +263,7 @@
         $("linksInTabs").checked = state.settings.linksInTabs !== false;
         $("tabsOff").checked = state.settings.tabsOff === true;
         $("pageActions").style.display = front() ? "" : "none";
+        $("keepBox").style.display = front() ? "" : "none";
         $("about").textContent = "Web tabs are a companion browser on Chromium " + (state.chromium || "") +
             ", the version this app was built with: update the app to update it. A site that does not work here opens in " +
             "the system browser from ⋯, This page. What you browse stays on this computer.";
@@ -366,6 +384,24 @@
     $("new").addEventListener("click", () => { expand(true); setTimeout(() => $("newAddress").focus(), 50); });
     $("more").addEventListener("click", () => { picking = null; expand(!state.expanded); renderPicker(); });
     $("menuClose").addEventListener("click", () => { picking = null; expand(false); });
+    for (const button of document.querySelectorAll("[data-keep]")) {
+        button.addEventListener("click", () => {
+            $("keepNote").textContent = "Keeping…";
+            ask("browser_keep", { what: button.dataset.keep, to: $("keepTo").value }).then((kept) => {
+                const where = kept && kept.pagePath ? kept.wikiSpaceId + "/" + kept.pagePath : "your note";
+                $("keepNote").textContent = "Kept in " + where + (kept && kept.coEdited ? " (open in the editor: in its next save)" : "") + ".";
+            }, (err) => {
+                const text = message(err);
+                $("keepNote").textContent = /sign in/i.test(text) ? text + ": sign in once in Quick access (🔑, then Unlock)." : text;
+            });
+        });
+    }
+    for (const button of document.querySelectorAll("[data-make]")) {
+        button.addEventListener("click", () => {
+            ask("browser_quick_create", { kind: button.dataset.make }).then(() => expand(false),
+                (err) => { $("keepNote").textContent = message(err); });
+        });
+    }
     for (const button of document.querySelectorAll("[data-go]")) {
         button.addEventListener("click", () => { go(button.dataset.go); if (button.dataset.go !== "zoom-in" && button.dataset.go !== "zoom-out") expand(false); });
     }
