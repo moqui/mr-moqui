@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The call's mini window (src/tools/call.rs, plans/Autofill-Tools.md §3.9): the app's own page in a small window on
+     top of the other applications while a call is live and the main window is not in front. It shows what the call's
+     page told the host (the name, the time, who speaks, the microphone) and asks the host for the call's actions,
+     which the page does. It calls only its own call_mini_ commands, which only this page in its window may call. Text
+     is set as text, never as HTML. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call</title>
+<style>
+    :root { color-scheme: light dark; --bg: #fafafa; --fg: #1d1d1d; --muted: #666; --line: #ddd; --chip: #eceff1;
+        --on: #2e7d32; --off: #b00020; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1e; --fg: #eee; --muted: #aaa; --line: #3a3a3a; --chip: #2c2c2c;
+        --on: #66bb6a; --off: #ff6b6b; } }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; user-select: none;
+        font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; height: 100%; box-sizing: border-box; }
+    .top { display: flex; align-items: baseline; gap: 8px; }
+    .name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    .time { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .speaker { color: var(--muted); font-size: 12px; min-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row { display: flex; gap: 8px; }
+    button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--chip);
+        color: var(--fg); cursor: pointer; }
+    button.mic { flex: 1; }
+    button.mic.muted { color: var(--off); }
+    button.mic.talking { color: var(--on); border-color: var(--on); }
+    button.leave { background: var(--off); border-color: var(--off); color: #fff; }
+    .none { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+    <div class="top">
+        <span class="name" id="name" title="Show the call"></span>
+        <span class="time" id="time"></span>
+    </div>
+    <div class="speaker" id="speaker"></div>
+    <div class="row">
+        <button class="mic" id="mic" type="button"></button>
+        <button class="leave" id="leave" type="button">Leave</button>
+    </div>
+</main>
+<script>
+(function () {
+    "use strict";
+    const ipc = window.__TAURI_INTERNALS__;
+    const $ = (id) => document.getElementById(id);
+    const ask = (cmd, args) => ipc.invoke(cmd, args || {}).catch((err) => console.info("The call was not asked", err));
+    const act = (action) => ask("call_mini_act", { action });
+    let live = null;
+    let held = false;
+
+    function clock(ms) {
+        const seconds = Math.max(0, Math.floor(ms / 1000));
+        const two = (n) => String(n).padStart(2, "0");
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
+        return (h ? h + ":" + two(m) : String(m)) + ":" + two(seconds % 60);
+    }
+    function tick() {
+        $("time").textContent = live && live.since ? clock(Date.now() - live.since) : "";
+    }
+    function render() {
+        const mic = $("mic");
+        if (!live) {
+            $("name").textContent = "No call";
+            $("speaker").textContent = "";
+            mic.disabled = true;
+            $("leave").disabled = true;
+            tick();
+            return;
+        }
+        $("name").textContent = live.name || "Call";
+        $("speaker").textContent = live.held ? "On hold" : live.speaker ? live.speaker + " is speaking" : "";
+        mic.disabled = live.held;
+        $("leave").disabled = false;
+        mic.classList.toggle("muted", !!live.muted || (live.pushToTalk && !live.talking));
+        mic.classList.toggle("talking", !!live.pushToTalk && !!live.talking);
+        mic.textContent = live.pushToTalk ? (live.talking ? "Talking" : "Hold to talk") : live.muted ? "Unmute" : "Mute";
+        mic.title = live.pushToTalk ? "Hold to talk" : live.muted ? "Turn the microphone on" : "Turn the microphone off";
+        tick();
+    }
+
+    // the host tells each change of the call (src/tools/call.rs changed)
+    window.callChanged = (state) => { live = state || null; render(); };
+    window.callShown = () => ask("call_mini_state").then((state) => window.callChanged(state));
+
+    const mic = $("mic");
+    // push-to-talk: talk while the button is held; else a click mutes or unmutes
+    mic.addEventListener("pointerdown", (event) => {
+        if (!live || !live.pushToTalk) return;
+        held = true;
+        mic.setPointerCapture(event.pointerId);
+        act("talk-down");
+    });
+    const release = () => { if (held) { held = false; act("talk-up"); } };
+    mic.addEventListener("pointerup", release);
+    mic.addEventListener("pointercancel", release);
+    window.addEventListener("blur", release);
+    mic.addEventListener("click", () => { if (live && !live.pushToTalk) act("toggle"); });
+    $("leave").addEventListener("click", () => act("leave"));
+    $("name").addEventListener("click", () => act("show"));
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") act("close"); });
+
+    setInterval(tick, 1000);
+    window.callShown();
+})();
+</script>
+</body>
+</html>

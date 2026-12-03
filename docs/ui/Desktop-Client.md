@@ -482,6 +482,16 @@ The shell owns the account's calls, so each call has one owner of its media.
   call from the phone or a browser into the shell, and back from there (plans/archive/Comms-Messaging.md §8.3 items 2, 4 and 6;
   [WebRTC, The call's flow](../interfaces/WebRTC.md#the-calls-flow)).
 
+### Call controls
+
+While you are in a call and the app's window is not in front, a small window stays on top of the other applications
+with the call's name, its time, who is speaking, the microphone (Mute or Unmute, or Hold to talk with push-to-talk)
+and Leave; clicking the name brings the call's window back. It goes when the app's window is in front again; closed,
+it stays away until you have been back in the app. `Ctrl+Alt+Shift+M` (`⌘⌥⇧M` on a Mac), with any application in
+front, mutes and unmutes the call, or with push-to-talk talks while you hold it. The call reports its state to the
+app (`call_state`, `call_status`); the window and the key only ask the call's page to do what its own buttons do
+(`src/tools/call.rs`, [Autofill-Tools §3.9](../../plans/Autofill-Tools.md#39-calls-the-mini-controls-and-push-to-talk)).
+
 ### Screen share
 
 A call's Share the screen works in the node's window, the shell and an app window (`src/capture.rs`); the page is

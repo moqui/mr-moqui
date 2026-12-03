@@ -23,7 +23,9 @@
 //! `outbox_`, `draft_` and `file_save` commands are the client's outbox and drafts, granted to both, each for the
 //! calling window's account. The `vault_` commands are the vault module the app runs natively for the app windows' pages
 //! (plans/archive/Vault-Instances.md V5), granted to the app windows only. The `viewer_` commands are the quick viewer's
-//! (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7), granted to its own webview alone.
+//! (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
+//! `call_status` are the main window's page's report of its call (src/tools/call.rs), granted with the bridge's; the
+//! `call_mini_` commands are the call's mini window's, granted to its own webview alone.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -95,6 +97,10 @@ fn main() {
         "viewer_open_vault",
         "viewer_lock",
         "viewer_close",
+        "call_state",
+        "call_status",
+        "call_mini_state",
+        "call_mini_act",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build steps failed");

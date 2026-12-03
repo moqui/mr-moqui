@@ -170,6 +170,12 @@ shows, never a server's page.
   seconds if it still holds it), show a password while Show is held, and open an item in the vault screen. Its
   window is kept out of screen captures, closes after a minute with no input, and only its page in its webview may call
   its `viewer_*` commands.
+- **The call controls** (`tools/call.rs`, `splash/call.html`, §3.9): the main window's page tells the host its call
+  (`call_state`) and microphone (`call_status`), from WebrootCall.js through `moquiDesktop.callState`/`callStatus`.
+  While a call is live and the main window is not focused, a mini window on top shows the call, the microphone and
+  Leave; the global call key (`CmdOrCtrl+Alt+Shift+M`) mutes, or with push-to-talk talks while held. The host asks the
+  page by `moqui.call.hostAction`, so the page owns the call and its media; only the mini window's page may call its
+  `call_mini_*` commands.
 
 ## OS integration
 

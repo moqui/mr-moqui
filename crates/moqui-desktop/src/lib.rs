@@ -140,6 +140,7 @@ pub fn run() {
                 let _ = window.hide();
             }
             bridge::tell_focus(app, false);
+            tools::call::main_focus(app, false);
         }
         RunEvent::WindowEvent {
             label,
@@ -151,7 +152,11 @@ pub fn run() {
             label,
             event: WindowEvent::Focused(focused),
             ..
-        } if label == "main" => bridge::tell_focus(app, focused),
+        } if label == "main" => {
+            bridge::tell_focus(app, focused);
+            // the call's mini window while the main window is not in front (plans/Autofill-Tools.md §3.9)
+            tools::call::main_focus(app, focused);
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::Opened { urls } => os::opened(app, urls),

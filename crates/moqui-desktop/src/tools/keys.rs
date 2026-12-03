@@ -23,6 +23,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 /// The quick viewer's key.
 pub(crate) const QUICK_ACCESS: &str = "CmdOrCtrl+Alt+Shift+V";
 
+/// The call key: mutes and unmutes the main window's call, or with push-to-talk talks while it is held.
+pub(crate) const CALL: &str = "CmdOrCtrl+Alt+Shift+M";
+
 /// Register the app's global keys.
 pub(crate) fn register(app: &AppHandle) {
     if let Err(err) = app.plugin(tauri_plugin_global_shortcut::Builder::new().build()) {
@@ -36,5 +39,11 @@ pub(crate) fn register(app: &AppHandle) {
     });
     if let Err(err) = registered {
         tracing::warn!("The quick viewer's key {QUICK_ACCESS} is not the app's here: {err}");
+    }
+    let registered = app.global_shortcut().on_shortcut(CALL, |app, _key, event| {
+        super::call::key(app, event.state() == ShortcutState::Pressed);
+    });
+    if let Err(err) = registered {
+        tracing::warn!("The call key {CALL} is not the app's here: {err}");
     }
 }

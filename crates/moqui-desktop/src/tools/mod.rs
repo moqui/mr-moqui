@@ -13,9 +13,12 @@
  */
 
 //! The app's own tools beside the pages (plans/Autofill-Tools.md): the host's vault session ([`host`]) and the quick
-//! viewer ([`viewer`]), opened from the tray and a global key ([`keys`]). They are the app's bundled pages with
-//! commands of their own, never a server's page, so what they show of the vault does not depend on code a server sent.
+//! viewer ([`viewer`]), opened from the tray and a global key ([`keys`]), and the call controls ([`call`]): the
+//! main window's call in a mini window over the other applications, and the global call key. They are the app's
+//! bundled pages with commands of their own, never a server's page, so what they show of the vault does not depend on
+//! code a server sent.
 
+pub(crate) mod call;
 pub(crate) mod host;
 pub(crate) mod keys;
 pub(crate) mod viewer;
@@ -24,11 +27,14 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
 
-/// Set the tools up for this run: the viewer's capability, the node modes' vault sessions (locked with the
-/// computer's lock and sleep, as the client's are), and the global key.
+/// Set the tools up for this run: the viewer's and the call mini window's capabilities, the node modes' vault
+/// sessions (locked with the computer's lock and sleep, as the client's are), and the global keys.
 pub(crate) fn setup(app: &AppHandle, node: bool) {
     if let Err(err) = app.add_capability(viewer::capability()) {
         tracing::error!("The quick viewer has no commands: {err}");
+    }
+    if let Err(err) = app.add_capability(call::capability()) {
+        tracing::error!("The call's mini window has no commands: {err}");
     }
     if node {
         match app.path().app_config_dir() {

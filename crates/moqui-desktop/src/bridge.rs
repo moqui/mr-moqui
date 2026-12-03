@@ -39,7 +39,7 @@ pub(crate) const SCRIPT: &str = include_str!("bridge.js");
 
 /// The permissions of the node's origin: the app commands of `build.rs` (`allow-` and the command with `-` for `_`),
 /// and the notification plugin's permission check, which its `window.Notification` stand-in asks on every page.
-const PERMISSIONS: [&str; 13] = [
+const PERMISSIONS: [&str; 15] = [
     "allow-notify",
     "allow-notify-clear",
     "allow-set-counts",
@@ -52,6 +52,8 @@ const PERMISSIONS: [&str; 13] = [
     "allow-capture-overlay",
     "allow-capture-ink",
     "allow-capture-overlay-close",
+    "allow-call-state",
+    "allow-call-status",
     "notification:allow-is-permission-granted",
 ];
 
@@ -86,6 +88,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
     builder
         .manage(Bridge::default())
         .manage(crate::capture::Capture::default())
+        .manage(crate::tools::call::Calls::default())
         .plugin(tauri_plugin_notification::init())
         // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -154,7 +157,11 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::tools::viewer::viewer_code,
             crate::tools::viewer::viewer_open_vault,
             crate::tools::viewer::viewer_lock,
-            crate::tools::viewer::viewer_close
+            crate::tools::viewer::viewer_close,
+            crate::tools::call::call_state,
+            crate::tools::call::call_status,
+            crate::tools::call::call_mini_state,
+            crate::tools::call::call_mini_act
         ])
 }
 
