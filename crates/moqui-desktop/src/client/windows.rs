@@ -41,7 +41,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), and the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 48] = [
+const SHELL_PERMISSIONS: [&str; 49] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
