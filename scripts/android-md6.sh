@@ -60,6 +60,7 @@ emulator-*) ;;
 esac
 [ -f "$apk" ] || { echo "no APK at $apk: ./moq android build --target x86_64 --apk" >&2; exit 1; }
 [ -d runtime/components/addon/mr-boss ] || { echo "no mr-boss in runtime/components/addon (./moq component-get mr-boss)" >&2; exit 1; }
+[ -d runtime/components/addon/mr-mantle ] || { echo "no mr-mantle in runtime/components/addon (./moq component-get mr-mantle)" >&2; exit 1; }
 chromium=${MOQUI_CHROMIUM:-}
 if [ -z "$chromium" ]; then
     if [ -x runtime/chromium/chrome ]; then
@@ -165,7 +166,7 @@ upgrade=()
 status=0
 "${python[@]}" scripts/android-md6.py --serial "$serial" --adb "$adb_bin" --devtools "$devtools" --server "$port" --relay "$relay" \
     --relay-mode "$out/relay.mode" --server2 "$port2" --browser-devtools "$browser_devtools" --evidence "$evidence" \
-    --server-log "$out/one/server.log" --steps "$steps" --keep-going "${upgrade[@]}" 3>&- 4>&- || status=$?
+    --server-log "$out/one/server.log" --steps "$steps" --keep-going ${upgrade[@]+"${upgrade[@]}"} 3>&- 4>&- || status=$?
 cp "$out/one/server.log" "$evidence/server-one.log" 2>/dev/null || true
 cp "$out/two/server.log" "$evidence/server-two.log" 2>/dev/null || true
 if [ "$status" -ne 0 ]; then

@@ -56,6 +56,10 @@ args.add_argument("--server-log", default="", help="the first server's log, for 
 args.add_argument("--keep-going", action="store_true")
 args.add_argument("--codes-used", default="0,0", help="the single-use codes each server's md6.droid has used already")
 opts = args.parse_args()
+# as android-md6.sh: the walk clears the app's data, turns the network off and on, sets a screen lock and forces Doze
+if not opts.serial.startswith("emulator-") and os.environ.get("MOQUI_MD6_ANY_DEVICE") != "1":
+    sys.exit(f"{opts.serial} is not an emulator: the walk turns the network off and on, sets and clears a screen lock "
+             "and forces Doze; MOQUI_MD6_ANY_DEVICE=1 runs it there all the same")
 
 started = time.time()
 APP = "org.moqui.mobile"
