@@ -1,0 +1,37 @@
+# The phone APK's default phone app (plans/Comms-Messaging2.md §3): carrier calls on the app's own screen, the line per
+# call, one call log and the screening, in a Tauri plugin crate whose Android library (android/) is merged into the APK
+# only with moqui-mobile's `sim-dialer` feature, so the default APK asks for no call or phone permission. A member of
+# moqui-mobile's workspace (its committed Cargo.lock), not the repository's: cargo test -p tauri-plugin-sim-dialer in
+# crates/moqui-mobile.
+
+[package]
+name = "tauri-plugin-sim-dialer"
+version = "0.1.0"
+description = "The mobile app as Android's default phone app"
+edition = "2021"
+license = "CC0-1.0"
+publish = false
+workspace = "../moqui-mobile"
+# tauri_plugin::Builder refuses a crate without it (its name)
+links = "tauri-plugin-sim-dialer"
+
+[lib]
+name = "tauri_plugin_sim_dialer"
+path = "src/lib.rs"
+
+[dependencies]
+# No Tauri API is used: the dependency gives the build script DEP_TAURI_ANDROID_LIBRARY_PATH, Tauri's Android library,
+# which the Android library here builds against. The mobile app's Tauri.
+tauri = { version = "=3.0.0-alpha.6", default-features = false }
+serde_json = "1"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Rust to Kotlin, as the app's own (src/android.rs): the JVM and the application context (the app's Native.init, else
+# tao's ndk-context), at the app's versions.
+jni = "0.22"
+ndk-context = "0.1"
+
+[build-dependencies]
+# the Android library's path for the app's Gradle project (build.rs), at the version tauri-plugin-notification takes
+tauri-plugin = { version = "=3.0.0-alpha.4", features = ["build"] }

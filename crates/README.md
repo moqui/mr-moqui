@@ -4,9 +4,11 @@ The framework's Rust crates. Which crate holds what, and the rule for where new 
 [Practices-Rust §1](../docs/dev/Practices-Rust.md#1-crates-and-where-code-goes); read that guide before working on
 Rust code here.
 
-- **The workspace** is every crate here except three: `moqui-desktop`, `moqui-mobile` and `moqui-client-tauri` are
+- **The workspace** is every crate here except these: `moqui-desktop`, `moqui-mobile` and `moqui-client-tauri` are
   workspaces of their own (the Tauri apps), built and tested by the commands in their READMEs, and `cargo lint` and
-  `cargo test` at the root do not reach them.
+  `cargo test` at the root do not reach them. `tauri-plugin-sim-sms` and `tauri-plugin-sim-dialer`, the phone APK's
+  plugins, are members of `moqui-mobile`'s workspace (their `package.workspace`), tested there
+  ([their READMEs](tauri-plugin-sim-sms/README.md), `./moq test-clients mobile`).
 - **The binary** is `moqui` (crates/moqui), or the generated `target/moqui-app` when a component under
   `runtime/components/addon` has crates of its own; `./moq build` makes either ([Build-Test](../docs/Build-Test.md#build)).
 
