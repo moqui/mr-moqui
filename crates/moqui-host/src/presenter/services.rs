@@ -423,16 +423,19 @@ pub(crate) fn end_row(facade: &EntityFacade, session_id: &str, reason: &str) -> 
     if !matches!(reason, "legLeft" | "removed" | "merged") {
         super::call::leave(&text(&row, "callLegId"), reason);
     }
-    if let Some(visit) = Some(text(&row, "contentVisitId")).filter(|visit| !visit.is_empty()) {
-        // the content tab's web session ends with it (§2.3)
-        let profile = one(facade, "moqui.agent.AgentDefinition", "agentId", &text(&row, "agentId"))?;
-        if let Some(user) = profile
-            .map(|profile| text(&profile, "runAsUserId"))
-            .filter(|user| !user.is_empty())
-        {
-            if let Err(err) = moqui_core::user::end_user_sessions(&user, Some(&[visit])) {
-                tracing::error!("Assist presenter {session_id}: its web session was not ended: {err}");
-            }
+    // the content tab's and the call tab's web sessions end with it (§2.3), each its own user's
+    let profile = one(facade, "moqui.agent.AgentDefinition", "agentId", &text(&row, "agentId"))?;
+    for (visit_field, user_field) in [("contentVisitId", "runAsUserId"), ("callVisitId", "chatUserId")] {
+        let visit = text(&row, visit_field);
+        let user = profile
+            .as_ref()
+            .map(|profile| text(profile, user_field))
+            .unwrap_or_default();
+        if visit.is_empty() || user.is_empty() {
+            continue;
+        }
+        if let Err(err) = moqui_core::user::end_user_sessions(&user, Some(&[visit])) {
+            tracing::error!("Assist presenter {session_id}: its {visit_field} web session was not ended: {err}");
         }
     }
     Ok(true)
@@ -825,7 +828,7 @@ fn raise_presenter_cap(parameters: &Parameters, facade: &EntityFacade) -> Out {
 /// maximum for it.
 pub(crate) fn raised_part<T>(given: &str, max: &str, name: &str) -> Result<Option<T>, String>
 where
-    T: std::str::FromStr + PartialOrd + Copy,
+    T: std::str::FromStr + PartialOrd + Copy + Default,
 {
     if max.is_empty() {
         return Ok(None);
@@ -840,6 +843,10 @@ where
     };
     if value > max_value {
         return Err(format!("{name} is over the profile's maximum, {max}"));
+    }
+    // a cap of nothing is no cap (over_cap)
+    if value <= T::default() {
+        return Err(format!("{name} is more than nothing"));
     }
     Ok(Some(value))
 }
@@ -1057,11 +1064,33 @@ fn get_presenter_sessions(_parameters: &Parameters, facade: &EntityFacade) -> Ou
 /// The readiness provider of the presenter's browser workers.
 const READINESS: &str = "agent.presenterWorkers";
 
+/// Whether one of `worker_urls` (comma separated) is a worker on another machine: its `ws://` link carries the bearer
+/// token and the one-time sign-in keys in the clear.
+pub(crate) fn plain_remote_link(worker_urls: &str) -> bool {
+    worker_urls
+        .split(',')
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .any(|url| {
+            let host = url
+                .trim_start_matches("ws://")
+                .split(['/', '?'])
+                .next()
+                .unwrap_or("")
+                .rsplit_once(':')
+                .map_or_else(|| url.trim_start_matches("ws://"), |(host, _)| host)
+                .trim_matches(['[', ']']);
+            !(host == "localhost" || host == "::1" || host.starts_with("127."))
+        })
+}
+
 /// The readiness of the presenter's browsers: its state (`ready` or `warning`), reason code and message. `child` is a
-/// child worker of this server (no `worker-urls`), `blocked` why no worker may take a session when none may.
+/// child worker of this server (no `worker-urls`), `plain_remote` a worker on another machine over `ws://`, `blocked`
+/// why no worker may take a session when none may.
 pub(crate) fn readiness_of(
     enabled: bool,
     child: bool,
+    plain_remote: bool,
     production: bool,
     blocked: Option<&str>,
 ) -> (&'static str, Option<&'static str>, String) {
@@ -1074,6 +1103,16 @@ pub(crate) fn readiness_of(
             Some("CHILD_WORKER"),
             "The presenter's browser worker runs as a child of this server, as its user, with its files, conf and \
              database credentials in reach: run it under a user of its own or in a container (calls/presenter@worker-urls)"
+                .to_string(),
+        );
+    }
+    if plain_remote && production {
+        return (
+            "warning",
+            Some("PLAIN_LINK"),
+            "A browser worker on another machine is dialed over ws://, which carries its token and the presenter's \
+             one-time sign-in keys in the clear: keep the link on a private network only this server and the worker \
+             reach (wss:// is after the first release)"
                 .to_string(),
         );
     }
@@ -1108,9 +1147,11 @@ fn check_presenter_readiness(parameters: &Parameters, _facade: &EntityFacade) ->
         Some(_) => None,
         None => Some(presenter.links.why_none()),
     });
+    let urls = super::setting("worker-urls");
     let (state, reason, message) = readiness_of(
         super::enabled(),
-        super::setting("worker-urls").is_empty(),
+        urls.is_empty(),
+        plain_remote_link(&urls),
         moqui_core::context::conf_env::setting("instance@instance-purpose").trim() == "production",
         blocked.as_deref(),
     );
@@ -1133,10 +1174,16 @@ fn sign_in_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
         Ok(mark) => mark,
         Err(_) => return refuse("refused", "This sign-in is not valid"),
     };
-    if let Some(session_id) = mark.strip_prefix("content:") {
+    // each tab's web session is ended with the presenter (end_row)
+    let (field, session_id) = match (mark.strip_prefix("content:"), mark.strip_prefix("call:")) {
+        (Some(id), _) => ("contentVisitId", Some(id)),
+        (_, Some(id)) => ("callVisitId", Some(id)),
+        _ => ("", None),
+    };
+    if let Some(session_id) = session_id {
         let visit = moqui_core::user::visit_id().ok().flatten().unwrap_or_default();
         if let Some(mut row) = one(facade, SESSION, "presenterSessionId", session_id)? {
-            row.set("contentVisitId", Value::string(visit));
+            row.set(field, Value::string(visit));
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
             row.update(facade)?;
         }

@@ -1309,6 +1309,35 @@ pub fn presenter_mark() -> Option<String> {
     session_attribute(PRESENTER_MARK).filter(|mark| !mark.is_empty())
 }
 
+/// The presenter mark of the web session `session_id`, live on this node or else in its row: the sockets and streams
+/// that check a session cookie outside the screen requests refuse a presenter's content tab, which only reads
+/// (plans/archive/Assist-Presenter.md §2.3; a screen request of it runs in the read fence instead).
+#[must_use]
+pub fn presenter_mark_of(factory: &ExecutionContextFactory, session_id: &str) -> Option<String> {
+    {
+        let table = lock_sessions(factory);
+        if let Some(live) = table.sessions.get(session_id) {
+            return attribute_text(live.attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty());
+        }
+    }
+    let facade = factory.entity()?;
+    let _authz = without_authz();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .ok()?
+        .eq("sessionId", Value::string(session_id))
+        .list()
+        .ok()?;
+    let text = rows
+        .iter()
+        .next()?
+        .get("attributes")
+        .and_then(Value::as_str)?
+        .to_string();
+    let attributes = parse_attributes(&text).ok()?;
+    attribute_text(attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty())
+}
+
 /// One session attribute as text. Maps and lists are returned as JSON.
 pub fn session_attribute(name: &str) -> Option<String> {
     with_session(|session| attribute_text(session.attributes.get(name)))

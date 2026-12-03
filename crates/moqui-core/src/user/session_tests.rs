@@ -1116,6 +1116,25 @@ fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
     assert!(login::sign_in_presenter_key(&late).is_err(), "past its minute");
 }
 
+/// The sockets that check a session cookie outside the screen requests find a presenter's mark by the session's id once
+/// its request ended (live on this node), and refuse a content tab (notws `user_of`).
+#[test]
+fn a_presenter_sessions_mark_is_found_by_its_id() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "presenter.socket", "Secret1!");
+    let key = login::make_presenter_key("presenter.socket", "content:P3").unwrap();
+    let id = {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::sign_in_presenter_key(&key).unwrap();
+        guard.session_id()
+    };
+    assert_eq!(presenter_mark_of(&factory, &id).as_deref(), Some("content:P3"));
+    assert_eq!(presenter_mark_of(&factory, "no-such-session"), None);
+}
+
 #[test]
 fn a_key_login_names_its_kind_for_the_request_and_a_cookie_session_has_none() {
     let (_lock, ctx, facade, _key) = setup();

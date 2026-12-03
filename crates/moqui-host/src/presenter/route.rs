@@ -141,6 +141,13 @@ fn act(factory: &Arc<ExecutionContextFactory>, body: &Json) {
             "size" => super::services::apply_size(facade, &session),
             "resume" => {
                 let run = field("run");
+                // only a run of this session's requests
+                let of_session = one(facade, super::REQUEST, "agentRunId", &run)?
+                    .is_some_and(|request| text(&request, "presenterSessionId") == session_id);
+                if !of_session {
+                    tracing::warn!("Assist presenter {session_id}: run {run} is not one of its requests; not resumed");
+                    return Ok(());
+                }
                 if let Err(err) = moqui_llm::presenter::resume(factory, &run) {
                     tracing::error!("Assist presenter {session_id}: run {run} was not resumed: {err}");
                 }

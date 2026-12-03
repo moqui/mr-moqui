@@ -903,6 +903,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="agentMayResize" type="text-indicator"/>
         <field name="callLegId" type="id"><description>The CltBrowser leg of the call tab (AP2)</description></field>
         <field name="contentVisitId" type="id"><description>The visit of the content tab's web session, ended with it</description></field>
+        <field name="callVisitId" type="id"><description>The visit of the call tab's web session, ended with it</description></field>
         <field name="currentUrl" type="text-long"/>
         <field name="currentTitle" type="text-medium"/>
         <field name="usedTokens" type="number-integer"/>

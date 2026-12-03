@@ -522,6 +522,12 @@ pub(crate) fn key_login(key: &str, client: &str) -> Result<(Option<String>, bool
 }
 
 pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
+    // a presenter's content tab only reads (plans/archive/Assist-Presenter.md §2.3): its screen requests run in the
+    // read fence, and the sockets and streams that check the cookie here (notifications, terminals, agents, run
+    // events, uploads) are refused it, as no user
+    if moqui_core::user::presenter_mark_of(factory, session_id).is_some_and(|mark| mark.starts_with("content:")) {
+        return Ok(None);
+    }
     // a login the eventual flush has not written yet is in the live session of this node
     if let Some(user_id) = moqui_core::user::live_session_user_id(factory, session_id) {
         return Ok(user_id);

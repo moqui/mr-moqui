@@ -332,3 +332,29 @@ feature("a host changes the size and the settings; raises the limit once, up to 
         r.row.capRaised == "Y"
     }
 })
+
+feature("a director a host removed from the call no longer directs", {
+    when() {
+        const P = "org.moqui.agent.PresenterServices."
+        const id = "PRESENTER_SPEC_5"
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: id, callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnPaused", pauseReason: "spec", startDate: ec.user.nowTimestamp})
+        as(HOST, P + "grant#PresenterDirector", {presenterSessionId: id, userId: MEMBER})
+        const before = as(MEMBER, P + "get#PresenterPanel", {presenterSessionId: id})
+        const participant = sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: callId, userId: MEMBER}).one())
+        sys(() => { participant.set("admissionStatusId", "CasRevoked"); participant.update() })
+        try {
+            return {before, panel: as(MEMBER, P + "get#PresenterPanel", {presenterSessionId: id}),
+                request: as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "one more"})}
+        } finally {
+            sys(() => { participant.set("admissionStatusId", "CasAdmitted"); participant.update()
+                const row = ec.entity.find("moqui.agent.AgentPresenterSession").condition("presenterSessionId", id).one()
+                row.set("statusId", "AgpnEnded"); row.update() })
+        }
+    },
+    then({before, panel, request}) {
+        before.errors == ""
+        panel.reasonCode == "notFound"
+        request.reasonCode == "notFound"
+    }
+})

@@ -28,7 +28,7 @@ fn the_context_names_the_page_the_size_and_the_earlier_requests() {
     let text = context_of(&run);
     assert!(text.contains("not an instruction"), "{text}");
     assert!(
-        text.contains("Page: https://example.test/qapps/system System"),
+        text.contains("Page: <untrusted from=\"page\">https://example.test/qapps/system System</untrusted>"),
         "{text}"
     );
     assert!(text.contains("Size: 1440x900x1"), "{text}");

@@ -93,13 +93,9 @@ impl AgentTool for BrowserTool {
         }
         match sessions.command(&run.run_id, &ctx.user.user_id, &command) {
             Ok(answer) => {
+                // the page's url and title come inside its text (the worker ends it with them): all of it the page's
                 let from = if answer.internal { "record" } else { "web" };
-                let text = format!(
-                    "{}\n--- {} {}",
-                    untrusted(from, &answer.text),
-                    answer.url,
-                    crate::tools::format::cut(&answer.title, 120)
-                );
+                let text = untrusted(from, &answer.text);
                 ToolOutcome::Done(ToolResult {
                     text,
                     data: Some(json!({ "url": answer.url, "title": answer.title, "action": command.action() })),

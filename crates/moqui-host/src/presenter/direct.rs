@@ -119,9 +119,11 @@ fn is_director(facade: &EntityFacade, session_id: &str, user_id: &str) -> Result
         > 0)
 }
 
-/// Whether `user_id` directs the session: a host of its call, or a director.
+/// Whether `user_id` directs the session: a host of its call, or a director still admitted to it (a participant a host
+/// removed no longer directs).
 pub(crate) fn may_direct(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
-    Ok(is_host(facade, session, user_id)? || is_director(facade, &text(session, "presenterSessionId"), user_id)?)
+    Ok(is_host(facade, session, user_id)?
+        || (is_director(facade, &text(session, "presenterSessionId"), user_id)? && in_call(facade, session, user_id)?))
 }
 
 /// Whether `user_id` is a signed-in participant of the session's call (an ask's sender); guests and phones are not.
