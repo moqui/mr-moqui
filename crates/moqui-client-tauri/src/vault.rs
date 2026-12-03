@@ -41,6 +41,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_client::app::Client;
 use moqui_client::vault::server::{MemoryServer, RestMemoryServer};
@@ -198,53 +199,73 @@ pub fn duration_text(minutes: u32) -> String {
 
 /// How long after the person declines the app asks nothing more about the account's device memory, so a page cannot
 /// put the dialog up again and again until a tired person says yes.
-pub const DECLINE_PAUSE_MS: i64 = 30_000;
+pub const DECLINE_PAUSE: Duration = Duration::from_secs(30);
 
 /// The app's dialog of the vault's device memory, kept on the client's state: whether one is showing (one at a time,
-/// so a page cannot pile them up), and when the person last declined, by account ([`DECLINE_PAUSE_MS`]).
+/// so a page cannot pile them up), and when the person last declined, by account ([`DECLINE_PAUSE`], on the monotonic
+/// clock, which a change of the wall clock does not move).
 #[derive(Default)]
 pub struct MemoryAsking {
     pub showing: AtomicBool,
-    pub declined: Mutex<HashMap<String, i64>>,
+    pub declined: Mutex<HashMap<String, Instant>>,
 }
 
-/// The longest account name the dialog shows, in characters; more is cut with an ellipsis.
-const WHO_MAX: usize = 120;
+/// The longest username the dialog shows, in characters; more is cut with an ellipsis.
+const USERNAME_MAX: usize = 40;
 
-/// The account as the app's dialog names it, from the app's own record (never the page): "john.doe on moqui.example",
-/// on one line (control characters and runs of spaces as one space), with no format characters (bidi overrides,
-/// zero-width ones) that could reorder or hide what the dialog shows, at most [`WHO_MAX`] characters.
+/// The account as the app's dialog names it, from the app's own record (never the page): `"john.doe" on
+/// moqui.example`. The username is the server's choice, so it is shown quoted and cut at [`USERNAME_MAX`] characters,
+/// with only visible characters ([`shown_char`]; others as `?`, line breaks and runs of spaces as one space); the host
+/// is the one of the address the person entered, as the URL parser gives it (an international name in its `xn--`
+/// form), always shown in full, so no username can hide it or read as more of the dialog's sentence.
 pub fn account_text(username: &str, server: &str) -> String {
-    let host = tauri::Url::parse(server)
+    let host = tauri::Url::parse(server.trim())
         .ok()
         .and_then(|url| url.host_str().map(str::to_string))
-        .unwrap_or_else(|| server.to_string());
-    let plain = |text: &str| -> String {
-        text.chars()
-            .filter(|c| !is_format_char(*c))
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let text = match (plain(username), plain(&host)) {
-        (user, host) if user.is_empty() => host,
-        (user, host) if host.is_empty() => user,
-        (user, host) => format!("{user} on {host}"),
-    };
-    if text.chars().count() > WHO_MAX {
-        format!("{}…", text.chars().take(WHO_MAX - 1).collect::<String>())
+        .unwrap_or_else(|| shown_text(server));
+    let user = shown_text(username).replace('"', "'");
+    let user = if user.chars().count() > USERNAME_MAX {
+        format!("{}…", user.chars().take(USERNAME_MAX - 1).collect::<String>())
     } else {
-        text
+        user
+    };
+    match (user.is_empty(), host.is_empty()) {
+        (true, _) => host,
+        (false, true) => format!("\"{user}\""),
+        (false, false) => format!("\"{user}\" on {host}"),
     }
 }
 
-/// A Unicode format character (category Cf) of those that change how text shows: the soft hyphen, the Arabic letter
-/// mark, zero-width spaces and joiners, the directional marks, embeddings, overrides and isolates, and the BOM.
-fn is_format_char(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{feff}')
+/// `text` on one line of visible characters: whitespace and control characters as single spaces, each other character
+/// that is not [`shown_char`] as `?`.
+fn shown_text(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_whitespace() || c.is_control() {
+                ' '
+            } else if shown_char(c) {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether the dialog shows `c` as it is: an ASCII graphic character, or a letter or digit that is not one of those
+/// that draw nothing (the Hangul and halfwidth fillers, the Khmer inherent vowels). Every format character (category
+/// Cf: bidi controls, zero-width ones, tags, interlinear annotations, shorthand and musical format controls), mark,
+/// symbol and blank such as U+2800 is not.
+fn shown_char(c: char) -> bool {
+    c.is_ascii_graphic()
+        || (c.is_alphanumeric()
+            && !matches!(
+                c,
+                '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{3164}' | '\u{ffa0}'
+            ))
 }
 
 /// One page's device memory call, run off the async runtime: the vault, the host that asks the person, and whether
@@ -260,13 +281,12 @@ pub(crate) struct MemoryCall<'a> {
 
 impl MemoryCall<'_> {
     /// The person's answer to `ask` in the app's own dialog, which names the account: refused within
-    /// [`DECLINE_PAUSE_MS`] of the person's last decline for the account, when another of these dialogs is showing,
+    /// [`DECLINE_PAUSE`] of the person's last decline for the account, when another of these dialogs is showing,
     /// when they decline (or the dialog fails), or when the page may no longer call the vault.
     fn confirm(&self, ask: MemoryAsk) -> Result<(), String> {
-        let now = now_ms();
         let paused = moqui_lib::sync::lock(&self.asking.declined)
             .get(self.account)
-            .is_some_and(|at| now.saturating_sub(*at) < DECLINE_PAUSE_MS && now >= *at);
+            .is_some_and(|at| at.elapsed() < DECLINE_PAUSE);
         if paused {
             return Err("This was declined a moment ago: try again in half a minute".to_string());
         }
@@ -284,7 +304,7 @@ impl MemoryCall<'_> {
         .unwrap_or(false);
         self.asking.showing.store(false, Ordering::SeqCst);
         if !yes {
-            moqui_lib::sync::lock(&self.asking.declined).insert(self.account.to_string(), now_ms());
+            moqui_lib::sync::lock(&self.asking.declined).insert(self.account.to_string(), Instant::now());
             return Err(match ask {
                 MemoryAsk::Remember { .. } => "The key was not remembered: it was not confirmed in the app's dialog",
                 MemoryAsk::Restore => {

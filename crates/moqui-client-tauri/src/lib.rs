@@ -137,7 +137,8 @@ pub trait ShellHost: Send + Sync {
     /// on this device for a time, or open it from there (plans/archive/Vault-Instances.md V5). Its words are the app's
     /// own, never the page's, and it is the control: a server page's script can call `vault_memory` itself, so nothing
     /// the page sends counts as the person's consent. Waits for the answer, on a thread that may block (never the main
-    /// thread). `account`: the account it is for, as the dialog names it ([`vault::account_text`], from the app's own
+    /// thread), and at most about a minute, no answer being a no: a restore asks while it holds the account's memory
+    /// lock, which the account's sign-out waits for. `account`: the account it is for, as the dialog names it ([`vault::account_text`], from the app's own
     /// record; empty when the app has none). Whether they said yes; a host that cannot ask answers no, and device
     /// memory is refused there.
     fn confirm_vault_memory(&self, ask: vault::MemoryAsk, account: &str) -> bool {

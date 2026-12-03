@@ -23,7 +23,7 @@ object VaultConfirm {
 
     /**
      * Whether the person confirmed `action`: `remember` (keep the key for `minutes`) or `restore`, asked for by the
-     * vault page of `account` (the app's own record of it, "john.doe on moqui.example", made plain by the host; empty
+     * vault page of `account` (the app's own record of it, `"john.doe" on moqui.example`, made plain by the host; empty
      * when it has none). No without the app's activity, with the app no longer in front when they answered, or with no
      * answer in a minute. Waits for the answer, so never on the main thread.
      */

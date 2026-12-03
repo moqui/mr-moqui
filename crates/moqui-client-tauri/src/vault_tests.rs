@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Barrier, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_client::keys::FileKeyStore;
 use moqui_client::vault::memory::{Key32, StoreMemoryKeys, KIND_OS};
@@ -23,7 +24,7 @@ use serde_json::{json, Value};
 use tauri::http::{HeaderMap, HeaderValue};
 
 use super::{
-    account_text, duration_text, is_vault_screen, note_request, MemoryAsk, MemoryAsking, MemoryCall, DECLINE_PAUSE_MS,
+    account_text, duration_text, is_vault_screen, note_request, MemoryAsk, MemoryAsking, MemoryCall, DECLINE_PAUSE,
 };
 use crate::tests::{fixture, Fixture};
 
@@ -172,7 +173,7 @@ fn remembering_and_opening_the_key_from_the_device_need_the_persons_answer_in_th
         std::mem::take(&mut *moqui_lib::sync::lock(&host.vault_asked))
             .into_iter()
             .map(|(ask, who)| {
-                assert_eq!(who, "john.doe on moqui.example");
+                assert_eq!(who, "\"john.doe\" on moqui.example");
                 ask
             })
             .collect()
@@ -355,7 +356,9 @@ fn after_a_decline_the_app_asks_again_only_after_a_pause() {
     assert!(moqui_lib::sync::lock(&server.live).is_empty());
 
     // half a minute later it asks again
-    let earlier = moqui_client::vault::now_ms() - DECLINE_PAUSE_MS - 1;
+    let earlier = Instant::now()
+        .checked_sub(DECLINE_PAUSE + Duration::from_millis(1))
+        .unwrap();
     moqui_lib::sync::lock(&state.vault_asking.declined).insert(account.clone(), earlier);
     assert!(call.remember(10, "a test", &server).is_ok());
     assert_eq!(asks(), 1);
@@ -436,21 +439,46 @@ fn a_host_with_no_dialog_refuses_device_memory() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The dialog names the account from the app's record, on one line, with nothing that could reorder or hide its text.
+/// The dialog names the account from the app's record: the server's username quoted, on one line of visible
+/// characters and cut short, and the host of the address the person entered always in full, so no username can hide
+/// it, reorder it or read as more of the dialog's sentence.
 #[test]
 fn the_dialog_names_the_account_plainly() {
-    assert_eq!(
-        account_text("john.doe", "https://moqui.example"),
-        "john.doe on moqui.example"
-    );
+    let host = "https://moqui.example";
+    assert_eq!(account_text("john.doe", host), "\"john.doe\" on moqui.example");
     assert_eq!(account_text("", "https://moqui.example:8443/x"), "moqui.example");
+    assert_eq!(account_text("José Núñez", host), "\"José Núñez\" on moqui.example");
+    // format characters (bidi overrides, zero-width ones, tags, annotations) and blank letters show as `?`
     assert_eq!(
-        account_text("evil\u{202e}eod.nhoj\n\u{200b}x", "https://moqui.example"),
-        "evileod.nhoj x on moqui.example"
+        account_text("evil\u{202e}eod.nhoj\n\u{200b}x", host),
+        "\"evil?eod.nhoj ?x\" on moqui.example"
     );
-    let long = account_text(&"a".repeat(300), "https://moqui.example");
-    assert_eq!(long.chars().count(), 120);
-    assert!(long.ends_with('…'));
+    for blank in [
+        '\u{3164}',
+        '\u{2800}',
+        '\u{ffa0}',
+        '\u{115f}',
+        '\u{e0041}',
+        '\u{fff9}',
+        '\u{1bca0}',
+        '\u{1d173}',
+    ] {
+        let shown = account_text(&format!("a{blank}b"), host);
+        assert_eq!(shown, "\"a?b\" on moqui.example", "{:x}", blank as u32);
+    }
+    // a username dressed as another account and padded with blanks cannot push the host out
+    let spoof = format!("alice on bank.example{}", "\u{3164}".repeat(100));
+    let shown = account_text(&spoof, host);
+    assert!(shown.ends_with("…\" on moqui.example"), "{shown}");
+    assert!(shown.starts_with("\"alice on bank.example?"), "{shown}");
+    // a long username is cut, a quote in it cannot close the quoting, and the host stays whole
+    let long = account_text(&"a".repeat(300), host);
+    assert_eq!(long, format!("\"{}…\" on moqui.example", "a".repeat(39)));
+    assert_eq!(account_text("a\"b", host), "\"a'b\" on moqui.example");
+    let label = "h".repeat(50);
+    let long_host = format!("{label}.{label}.{label}.{label}.example");
+    let shown = account_text(&"u".repeat(300), &format!("https://{long_host}/"));
+    assert!(shown.ends_with(&format!("\" on {long_host}")), "{shown}");
 }
 
 #[test]

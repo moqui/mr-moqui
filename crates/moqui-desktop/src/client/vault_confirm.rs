@@ -19,6 +19,9 @@
 //! prompt (the OS key store opens with the computer's sign-in). On Linux the dialog is zenity's; with no zenity the
 //! answer is Cancel and device memory is refused.
 
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
 use moqui_client_tauri::vault::{duration_text, MemoryAsk};
 use tauri::{AppHandle, Manager};
 
@@ -61,7 +64,25 @@ pub(crate) fn accepted(answer: &rfd::MessageDialogResult, accept: &str) -> bool 
     }
 }
 
-/// Ask the person, shown on the main thread and waited for on this one (never the main thread): whether they confirmed.
+/// The longest the app waits for the person's answer: a restore asks while it holds the account's memory lock, which
+/// a sign-out of the account waits for. No answer by then is a no; the OS's dialog cannot be closed from here, so it
+/// stays until the person answers it, and that late answer does nothing.
+const ANSWER_WAIT: Duration = Duration::from_secs(60);
+
+/// The person's answer from `receiver`, waiting at most `wait`: no answer, or a dialog that went without one, is a no.
+pub(crate) fn answer_within(receiver: &Receiver<bool>, wait: Duration) -> bool {
+    match receiver.recv_timeout(wait) {
+        Ok(yes) => yes,
+        Err(RecvTimeoutError::Timeout) => {
+            tracing::info!("The vault's device memory dialog had no answer in time: taken as a no");
+            false
+        }
+        Err(RecvTimeoutError::Disconnected) => false,
+    }
+}
+
+/// Ask the person, shown on the main thread and waited for on this one (never the main thread), at most
+/// [`ANSWER_WAIT`]: whether they confirmed.
 pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk, account: &str) -> bool {
     let (title, text, accept) = words(ask, account);
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -83,13 +104,26 @@ pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk, account: &str) -> bool {
         tracing::error!("The vault's device memory dialog did not show: {err}");
         return false;
     }
-    receiver.recv().unwrap_or(false)
+    answer_within(&receiver, ANSWER_WAIT)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{accepted, words};
+    use std::time::Duration;
+
+    use super::{accepted, answer_within, words};
     use moqui_client_tauri::vault::MemoryAsk;
+
+    /// The app waits a bounded time for the answer: none in time, or a dialog gone without one, is a no.
+    #[test]
+    fn no_answer_in_time_is_a_no() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        assert!(!answer_within(&receiver, Duration::from_millis(20)));
+        sender.send(true).unwrap();
+        assert!(answer_within(&receiver, Duration::from_millis(20)));
+        drop(sender);
+        assert!(!answer_within(&receiver, Duration::from_secs(5)));
+    }
 
     /// The dialog's words are the app's: the time it names is the one the vault keeps the key for, it names the account
     /// that asks, and only its own confirming button (or Ok) is a yes.

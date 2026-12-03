@@ -326,6 +326,31 @@ fn device_memory_needs_a_key_store_an_open_key_and_a_time_in_range() {
     assert_eq!(kept_files(&client, &keys), (false, false));
 }
 
+/// The sweep never waits on an account whose memory is busy (a restore asking the person holds its lock): it leaves
+/// that memory to the next pass, and still ends the sessions that are due.
+#[test]
+fn the_sweep_passes_over_a_memory_that_is_busy() {
+    let (client, keys) = dirs("busy");
+    let server = FakeServer::default();
+    let vaults = vaults(&client, &keys, KIND_OS);
+    make_key(&vaults);
+    vaults
+        .remember_at(ACCOUNT, PAGE, 10, "Alice's laptop", &server, T0)
+        .unwrap();
+    let held = vaults.memory_lock(ACCOUNT);
+    let busy = moqui_lib::sync::lock(&held);
+    // on this thread, which holds the lock: a sweep that waited for it would never return
+    vaults.sweep_at(T0 + 10 * MINUTE);
+    assert!(
+        !vaults.is_open(ACCOUNT, PAGE),
+        "the session opened under the memory ends"
+    );
+    assert_eq!(kept_files(&client, &keys), (true, true), "left to the next pass");
+    drop(busy);
+    vaults.sweep_at(T0 + 10 * MINUTE);
+    assert_eq!(kept_files(&client, &keys), (false, false));
+}
+
 /// A lock while the server answers leaves nothing: a remember keeps no memory and ends the server's record, and an
 /// open from memory leaves no session behind.
 #[test]
