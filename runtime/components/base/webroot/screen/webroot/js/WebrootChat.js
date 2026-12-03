@@ -1398,7 +1398,11 @@
             if (z.dayKey(at).slice(0, 4) === z.dayKey(now).slice(0, 4)) return z.formatZoned(at, { month: "short", day: "numeric" });
             return z.formatZoned(at, { year: "numeric", month: "short", day: "numeric" });
         },
-        roomIcon(room) { return (room && room.record && room.record.icon) || (room && chat.ROOM_ICONS[room.roomTypeEnumId]) || "sym_o_chat"; },
+        roomIcon(room) {
+            // a SIM thread, on the phone or synced (plans/Comms-Messaging2.md §2): the SIM card
+            if (room && chat.sim.isSimRoom(room)) return chat.NETWORK_ICONS.sim;
+            return (room && room.record && room.record.icon) || (room && chat.ROOM_ICONS[room.roomTypeEnumId]) || "sym_o_chat";
+        },
         // The direct room of exactly these people with me (the rooms of find#Rooms, otherUserIdList), the encrypted one first
         // when there are both (Comms-Messaging §6.5), or null: Chat's dm link opens it, else an unsaved message whose first
         // send makes the room (§3), so a link followed by mistake makes nothing the other person sees. plain: the plain one
@@ -1557,6 +1561,161 @@
         numberOptions(list) {
             return (list || []).map((number) => ({ value: number.phoneNumber, label: number.phoneNumber + (number.description ? " · " + number.description : "") }));
         },
+        // ---- the phone's SIM texts (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md) ----
+        // With the phone APK as the default texting app, Chat on the phone lists the SIM's threads among the rooms, each a
+        // room sim:<threadId> whose messages come from the app (window.moquiDesktop.sim, the sim_* commands: state, threads,
+        // thread, send, read, remove; each answers {unavailable: true} in a build without SIM texts, which shows nothing). They
+        // never leave the phone. With "Texts on the server" on, the synced rooms are the threads: a thread whose key a synced room
+        // has is left out, so one the import has not reached shows from the phone until it has. A synced room's line and its
+        // waiting messages say what its phone does (get#RoomBridges' phone).
+        sim: {
+            PREFIX: "sim:",
+            WAITING: "Waiting for your phone",
+            SIGNED_OUT: "Your phone is signed out of this account",
+            host() {
+                const host = root.moquiDesktop && root.moquiDesktop.sim;
+                return host && typeof host.threads === "function" ? host : null;
+            },
+            // a host call, or null when the build has none, answers unavailable, or fails
+            ask(name, args) {
+                const host = chat.sim.host();
+                if (!host || typeof host[name] !== "function") return Promise.resolve(null);
+                return Promise.resolve().then(() => host[name](args || {})).then((out) => (out && out.unavailable ? null : out), (err) => {
+                    console.info("The phone's sim." + name + " did not answer", err);
+                    return null;
+                });
+            },
+            // the phone's texts changed (a text came or went; the app tells the page moqui.sim.told("simChanged", ...)): the
+            // screens that list them read them again (the chat store's simChanged), as they also do back in front
+            changed(payload) { chat.emit("simChanged", payload || {}); },
+            isRoomId(id) { return String(id || "").indexOf(chat.sim.PREFIX) === 0; },
+            // a thread on the phone, or a synced room (its bridges all of network sim)
+            isSimRoom(room) {
+                if (!room) return false;
+                if (room.simThreadId || room.simNew) return true;
+                const bridges = Array.isArray(room.bridges) ? room.bridges : Array.isArray(room.bridgeNetworks) ? room.bridgeNetworks : [];
+                return bridges.length > 0 && bridges.every((bridge) => bridge && bridge.network === "sim");
+            },
+            // the app's state ({sms: {built, held, syncAccount, lost}, dialer: {built, held}}) when the phone shows its SIM texts: the build
+            // has them and the app is the default texting app; else null
+            state() {
+                return chat.sim.ask("state").then((state) => (state && state.sms && state.sms.built && state.sms.held ? state : null));
+            },
+            // a thread as the host gives it: {threadId, key (the other number in E.164, x:<sender> or g:<hash>), numbers (its
+            // other members' keys), snippet, date (epoch ms), unreadCount, subId, outgoing (its last message is mine)}
+            thread(raw) {
+                const it = raw || {};
+                const threadId = it.threadId != null ? String(it.threadId) : "";
+                if (!threadId) return null;
+                const numbers = (Array.isArray(it.numbers) ? it.numbers : []).map(String).filter((key) => key);
+                const key = it.key ? String(it.key) : numbers.length === 1 ? numbers[0] : "";
+                return { threadId, key, numbers: numbers.length ? numbers : key && key.indexOf("g:") !== 0 ? [key] : [],
+                    snippet: it.snippet != null ? String(it.snippet) : "", date: Number(it.date) || 0, unreadCount: Math.max(0, Number(it.unreadCount) || 0),
+                    subId: it.subId != null && it.subId !== "" ? Number(it.subId) : null, outgoing: it.outgoing === true };
+            },
+            // the name a synced room of this thread has (Sim.js ensureRoom's roomName): the number, the sender without x:,
+            // or a group's members sorted, without x:, joined by ", "
+            roomNameOf(thread) {
+                const strip = (key) => String(key).replace(/^x:/, "");
+                if (thread.key && thread.key.indexOf("g:") !== 0) return strip(thread.key);
+                return Array.from(new Set(thread.numbers)).sort().map(strip).join(", ");
+            },
+            // the names of the synced SIM rooms of a room list: a thread whose room is there is not listed from the phone
+            syncedNames(rooms) {
+                return new Set((rooms || []).filter((room) => room && !room.simThreadId && room.roomTypeEnumId === "CrtExternal" && chat.sim.isSimRoom(room))
+                    .map((room) => String(room.roomName || "")).filter((name) => name));
+            },
+            // a thread as a row of the rail, as find#Rooms gives a room (a CrtExternal room named by its numbers, so the phone's
+            // contacts name it); meUserId marks my last message
+            roomOf(thread, meUserId) {
+                const network = { network: "sim", networkName: chat.networkName("sim"), encryption: "NoneByNetwork", outbound: true };
+                const name = chat.sim.roomNameOf(thread);
+                return { chatRoomId: chat.sim.PREFIX + thread.threadId, simThreadId: thread.threadId, simKey: thread.key, simNumbers: thread.numbers, simSubId: thread.subId,
+                    roomTypeEnumId: "CrtExternal", roomName: name, displayName: name, topic: tr("Texts on this phone"), visibilityEnumId: "CrvMembers",
+                    isMember: true, isPinned: false, isMuted: false, unreadCount: thread.unreadCount, mentionCount: 0, lastEventSeq: 0, lastEventDate: thread.date,
+                    archivedEventSeq: null, encrypted: false, filtered: null,
+                    lastMessage: thread.snippet || thread.date ? { eventSeq: 0, senderUserId: thread.outgoing ? meUserId || null : null, senderName: "", sentDate: thread.date,
+                        snippet: thread.snippet, redacted: false, encrypted: false } : null,
+                    bridged: true, notConnected: false, bridgeNetworkNames: [network.networkName], bridgeNetworks: [network], bridges: [network] };
+            },
+            // the phone's threads as rows, by their last message, without those a synced room of the list has
+            threadRooms(threads, rooms, meUserId) {
+                const synced = chat.sim.syncedNames(rooms);
+                return (Array.isArray(threads) ? threads : []).map(chat.sim.thread).filter((thread) => thread && !synced.has(chat.sim.roomNameOf(thread)))
+                    .sort((a, b) => b.date - a.date).map((thread) => chat.sim.roomOf(thread, meUserId));
+            },
+            // A compose from the phone (Chat?simTo=&simText=): the row of those numbers in a room list (a thread on the phone or a
+            // synced room), else null; and the room of a new thread to them, which its first send makes on the phone
+            roomFor(rooms, numbers) {
+                const list = (numbers || []).map((number) => String(number).trim()).filter((number) => number);
+                if (!list.length) return null;
+                const name = chat.sim.roomNameOf({ key: list.length === 1 ? list[0] : "", numbers: list });
+                return (rooms || []).find((room) => room && room.roomTypeEnumId === "CrtExternal" && chat.sim.isSimRoom(room) && String(room.roomName || "") === name) || null;
+            },
+            newRoom(numbers) {
+                const list = (numbers || []).map((number) => String(number).trim()).filter((number) => number);
+                const room = chat.sim.roomOf({ threadId: "new", key: list.length === 1 ? list[0] : "", numbers: list, snippet: "", date: 0, unreadCount: 0, subId: null }, null);
+                return Object.assign(room, { simThreadId: null, simNew: true, lastMessage: null });
+            },
+            // the rows to list with these rooms: none unless the phone shows its SIM texts (state)
+            loadRooms(rooms, meUserId) {
+                return chat.sim.state().then((state) => (state ? chat.sim.ask("threads", { limit: 200 }) : null))
+                    .then((out) => (out ? chat.sim.threadRooms(Array.isArray(out) ? out : out.threads, rooms, meUserId) : []));
+            },
+            // a message as the host gives it: {id, date, text, outgoing, status (received, sending, sent, delivered, failed),
+            // sender (a group's member key), files [{contentType, name, dataUrl}]}; a picture only as data, never an address
+            message(raw) {
+                const it = raw || {};
+                const files = (Array.isArray(it.files) ? it.files : []).map((file) => ({ contentType: String((file && file.contentType) || ""), name: String((file && file.name) || ""),
+                    dataUrl: file && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(String(file.dataUrl || "")) ? String(file.dataUrl) : null }));
+                return { id: String(it.id != null ? it.id : ""), date: Number(it.date) || 0, text: it.text != null ? String(it.text) : "", outgoing: it.outgoing === true,
+                    status: String(it.status || (it.outgoing === true ? "sent" : "received")), sender: it.sender ? String(it.sender) : null, files };
+            },
+            // a page of a thread's messages, oldest first: {messages, more}; before (epoch ms) for the page before it
+            messages(threadId, before) {
+                return chat.sim.ask("thread", { threadId: String(threadId), before: before || null, limit: 50 }).then((out) => {
+                    if (!out) return { messages: [], more: false, unavailable: true };
+                    const list = (Array.isArray(out) ? out : out.messages || []).map(chat.sim.message).filter((one) => one.id);
+                    return { messages: list.sort((a, b) => a.date - b.date), more: out.more === true };
+                });
+            },
+            // a text on the thread's SIM (a new thread's: no threadId, its numbers): {sent: true, id, threadId} or {reasonCode}
+            send(room, text) {
+                const body = String(text || "").trim();
+                if (!body) return Promise.resolve({ reasonCode: "empty" });
+                return chat.sim.ask("send", { threadId: room.simThreadId, numbers: room.simNumbers || [], text: body, subId: room.simSubId ?? null })
+                    .then((out) => (!out ? { reasonCode: "unavailable" } : out.reasonCode ? { reasonCode: String(out.reasonCode) } : { sent: true, id: out.id != null ? String(out.id) : null,
+                        threadId: out.threadId != null ? String(out.threadId) : null }));
+            },
+            read(threadId) { return chat.sim.ask("read", { threadId: String(threadId) }); },
+            remove(threadId) { return chat.sim.ask("remove", { threadId: String(threadId) }).then((out) => !!out && out.deleted !== false); },
+            statusText(message) {
+                return { sending: tr("Sending"), failed: tr("Not sent"), delivered: tr("Delivered") }[message && message.status] || "";
+            },
+            // a synced room's line (its bridges as get#Room gives them): its phone waiting, with when it was last seen, or
+            // signed out of this account; null while it is connected
+            line(bridges) {
+                const bridge = (Array.isArray(bridges) ? bridges : []).find((one) => one && one.network === "sim" && one.connected === false && one.statusId !== "CbsDisabled");
+                if (!bridge) return null;
+                const phone = bridge.phone || {};
+                const text = phone.signedOut ? tr(chat.sim.SIGNED_OUT) : tr(chat.sim.WAITING);
+                const at = Number(phone.lastSeenDate) || 0;
+                const when = !at ? "" : chat.shortWhen(at) === chat.timeText(at) ? chat.timeText(at) : chat.shortWhen(at) + " " + chat.timeText(at);
+                const seen = when ? fillIn(tr("last seen {when}"), { when }) : "";
+                return { text, seen, signedOut: !!phone.signedOut, full: seen ? text + " · " + seen : text };
+            },
+            // what a message's delivery to a SIM bridge says (a destination of get#EventDeliveries, adapter sim): waiting for
+            // the phone or its phone signed out (signedOut, the room's line), the phone that did not send it in time, could not
+            // or may not have; null for another destination or a delivered one
+            deliveryText(destination, signedOut) {
+                if (!destination || destination.adapterName !== "sim") return null;
+                if (destination.state === "pending") return signedOut ? tr(chat.sim.SIGNED_OUT) : tr(chat.sim.WAITING);
+                if (destination.state === "failed" && destination.reasonCode === "phoneUnreachable") return tr("Your phone did not send it");
+                if (destination.state === "failed") return tr("Your phone could not send it");
+                if (destination.state === "uncertain") return tr("Your phone may not have sent it");
+                return null;
+            }
+        },
         // ---- one person across networks (plans/archive/Comms-Messaging.md §11.1, phase 22) ----
         // The people of my rooms (Chat's people transition, ChatPeopleServices.find#ChatPeople: {personList, roomPersonMap}),
         // asked once for the page and shared by Chat and the panel, as mailLines: a request within maxAge (five minutes)
@@ -1602,9 +1761,9 @@
                     || (person.nameFrom === "contact" && room.roomTypeEnumId !== "CrtDirect" && !phoneKnows)) room.displayName = person.name;
             });
         },
-        NETWORK_ICONS: { moqui: "sym_o_chat", sms: "sym_o_sms", rcs: "sym_o_verified", groupme: "sym_o_groups", imessage: "sym_o_chat_bubble", xmpp: "sym_o_forum", mesh: "sym_o_cell_tower", mail: "sym_o_mail" },
+        NETWORK_ICONS: { moqui: "sym_o_chat", sms: "sym_o_sms", rcs: "sym_o_verified", groupme: "sym_o_groups", imessage: "sym_o_chat_bubble", xmpp: "sym_o_forum", mesh: "sym_o_cell_tower", mail: "sym_o_mail", sim: "sym_o_sim_card" },
         networkName(network) {
-            return { moqui: tr("MR Moqui chat"), sms: tr("SMS"), rcs: tr("RCS"), groupme: "GroupMe", imessage: "iMessage", xmpp: "XMPP", mesh: tr("Mesh"), mail: tr("Email") }[network] || network || "";
+            return { moqui: tr("MR Moqui chat"), sms: tr("SMS"), rcs: tr("RCS"), groupme: "GroupMe", imessage: "iMessage", xmpp: "XMPP", mesh: tr("Mesh"), mail: tr("Email"), sim: tr("SIM") }[network] || network || "";
         },
         // A way's E2EE label (§6.2), as the room it opens shows it: a new direct chat's from directEncrypted (the server's
         // encryptionDefault for the person), unknown until asked.
@@ -1618,6 +1777,7 @@
             if (it.network === "rcs") return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "rcs", outbound: true }] });
             if (it.network === "groupme") return chat.e2eeLabel({ bridges: [{ network: "groupme", networkName: "GroupMe", encryption: "NoneByNetwork" }] });
             if (it.network === "imessage") return chat.e2eeLabel({ bridges: [{ network: "imessage", networkName: "iMessage", encryption: "BridgeDecrypted" }] });
+            if (it.network === "sim") return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "sim", networkName: chat.networkName("sim"), encryption: "NoneByNetwork", outbound: true }] });
             // XMPP federation and the mesh (plans/Chat-Mesh.md §4.13): the server reads what it passes on
             if (it.network === "xmpp" || it.network === "mesh") return chat.e2eeLabel({ bridges: [{ network: it.network, networkName: chat.networkName(it.network), outbound: true }] });
             return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal" });
@@ -1851,7 +2011,7 @@
         // (rule 7). subject: a room as get#Room or find#Rooms gives it ({encrypted, roomTypeEnumId, visibilityEnumId, bridges
         // or bridgeNetworks, bridged, bridgeNetworkNames}), a call ({call: {e2ee, phone}}) or mail ({mail: true}); trust: the
         // room's devices when known (chat.trustOf). Answers {state, lock, verified, icon, badge, banner, hint, verify, text}: state
-        // verified, encrypted, plain, public, rcs, sms, bridged, call-encrypted, call-phone, call or mail; badge an icon beside
+        // verified, encrypted, plain, public, rcs, sms, sim, bridged, call-encrypted, call-phone, call or mail; badge an icon beside
         // the open lock (rcs: the brand's agent is verified, §16.5); lock true only for end
         // to end; icon a Material symbol (none for mail); banner the text at the top of the room ('' for none); hint the
         // composer's ('' for its own); verify whether the banner offers Verify; text the label as one line.
@@ -1885,6 +2045,13 @@
                 const detail = chat.rcsDetail(null, rcsBridge.adapterName);
                 return label("rcs", false, elsewhere ? detail + " " + tr("The bridge reads messages to pass them on.") : detail,
                     { text: tr("RCS Business - not end-to-end encrypted"), badge: "sym_o_verified", hint: tr("RCS message") });
+            }
+            // the phone's own SIM (plans/Comms-Messaging2.md §2): SMS and MMS through the carrier, never end to end; a thread on
+            // the phone (simThreadId) stays there, a synced one is also kept on this server
+            if (it.simThreadId || it.simNew || (bridges.length && bridges.every((bridge) => bridge.network === "sim"))) {
+                const banner = it.simThreadId || it.simNew ? tr("Not end-to-end encrypted. Texts (SMS and MMS) go through this phone's SIM and the carrier, and stay on this phone.")
+                    : tr("Not end-to-end encrypted. Texts (SMS and MMS) go through your phone's SIM and the carrier, and this server keeps a copy.");
+                return label("sim", false, banner, { text: tr("SIM texts - not end-to-end encrypted"), hint: tr("Text from your phone's SIM") });
             }
             const hints = [];
             if (it.roomTypeEnumId === "CrtExternal" || outbound.some((bridge) => bridge.network === "sms")) hints.push(tr("Text message"));
@@ -2066,6 +2233,26 @@
         leftOutOf(roomId) { void chat.leftOutTick; return Object.assign({}, chat.readLeftOut().rooms[roomId] || {}); }
     });
     moqui.chat = chat;
+    // The phone APK's words to the page (moqui-mobile sim.rs tell_script: moqui.sim.told(what, json), what letters only):
+    // threads, thread or simChanged (the SIM's threads or one of them changed) read the SIM threads again (chat.sim.changed);
+    // a word nothing here knows (a carrier call's simCall) goes only to its listeners (moqui.sim.on(what, fn), which answers
+    // the way to stop), and one with none is left.
+    const simHeard = {};
+    moqui.sim = Object.assign(moqui.sim || {}, {
+        on(what, fn) {
+            (simHeard[what] = simHeard[what] || []).push(fn);
+            return () => { const list = simHeard[what] || []; const at = list.indexOf(fn); if (at >= 0) list.splice(at, 1); };
+        },
+        told(what, json) {
+            const word = String(what || "");
+            if (word === "threads" || word === "thread" || word === "simChanged") chat.sim.changed(json);
+            (simHeard[word] || []).slice().forEach((fn) => { try { fn(json); } catch (err) { console.error("A listener of the phone's " + word + " failed", err); } });
+            // the shell's call bar (Root.qvue) hears every word as a window event, simCall among them
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+                window.dispatchEvent(new CustomEvent("moqui-sim-told", { detail: { what: word, json } }));
+            }
+        }
+    });
 
     // ---- scheduled sends and reminders (plans/archive/Comms-Messaging.md phase 15; org.moqui.chat.ChatScheduleServices) ----
     const MINUTE = 60 * 1000;

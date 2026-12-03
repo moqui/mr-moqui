@@ -25,8 +25,9 @@
 //!    card new or with another etag is fetched (multiget, at most [`MULTIGET`] hrefs a request), and a raw contact
 //!    whose href the server no longer lists is deleted on the phone.
 //!
-//! The phone applies a plan in this order: `clean` (each only where `VERSION` is still the one read, so an edit made
-//! during the sync goes next time), the groups, `deletes`, then `cards`, photos last.
+//! The phone applies a plan in this order: `clean` (its href, etag and book always, so an upload is never made again
+//! as a new card nor sent with an old etag; `DIRTY` 0 only where `VERSION` is still the one read, so an edit made
+//! during the sync goes next time, with the new etag), the groups, `deletes`, then `cards`, photos last.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -182,7 +183,8 @@ pub struct LocalContact {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Plan {
-    /// Uploaded cards to mark clean: `DIRTY` 0 with these columns, only where `VERSION` is still `version`.
+    /// Uploaded cards: these columns written always (the card's href and new etag, so an edit made during the sync is
+    /// sent next time over this card), and `DIRTY` 0 only where `VERSION` is still `version`.
     pub clean: Vec<Clean>,
     pub groups_add: Vec<GroupAdd>,
     /// A group whose title, ctag or read-only flag changed; a changed `readOnly` goes to its raw contacts'
@@ -252,6 +254,12 @@ pub struct CardWrite {
     pub rows: Vec<Row>,
     /// The display photo: none removes the raw contact's photo (and clears `SYNC3` and `SYNC4`).
     pub photo: Option<PhotoWrite>,
+    /// A card fetched back after this sync uploaded it (its photo's bytes went up, so the server's photo id comes with
+    /// it): the raw contact's `VERSION` as read. The phone writes the rows only where `VERSION` is still this one, and
+    /// else keeps the raw contact as it is and dirty (an edit made during the sync goes next time); the photo's id
+    /// (`photo.id`, `keep`) goes to `SYNC3` either way, and the hash of the thumbnail it has to `SYNC4` only with the
+    /// rows. None for any other card.
+    pub version: Option<i64>,
 }
 
 /// A card's photo: `keep` leaves the raw contact's photo as it is; else `data` (base64) is written as its display
@@ -346,6 +354,12 @@ pub fn parent_of(href: &str) -> String {
         Some(at) => href[..=at].to_string(),
         None => String::new(),
     }
+}
+
+/// The UID a card made on the phone was given: its name (`<book><uid>.vcf`).
+pub fn uid_of(href: &str) -> String {
+    let name = href.rsplit('/').next().unwrap_or_default();
+    name.strip_suffix(".vcf").unwrap_or(name).to_string()
 }
 
 /// A random UUID (version 4), the name and UID of a card made on the phone.
@@ -513,6 +527,8 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
     // 2. uploads
     let mut uploaded_books: HashSet<String> = HashSet::new();
     let mut etag_now: HashMap<i64, String> = HashMap::new();
+    // the raw contact (`_ID`, `VERSION`) of each card this sync uploaded, by href: a card made on the phone had none
+    let mut uploaded_from: HashMap<String, (i64, i64)> = HashMap::new();
     for contact in local.contacts.iter().filter(|contact| contact.dirty || contact.deleted) {
         if work.deleted.contains(&contact.id) {
             continue;
@@ -548,6 +564,7 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
                     out.stats.uploaded += 1;
                     let etag = answer.etag.unwrap_or_default();
                     etag_now.insert(contact.id, etag.clone());
+                    uploaded_from.insert(href.clone(), (contact.id, contact.version));
                     out.clean.push(Clean {
                         id: contact.id,
                         version: contact.version,
@@ -592,7 +609,13 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
             }
             continue;
         }
-        let (text, sent_bytes) = match card_text(contact, None) {
+        // a card made on the phone has no UID row (the plan's clean writes columns only): its UID is its name
+        let has_uid = contact
+            .rows
+            .iter()
+            .any(|row| rows::column(row, "mimetype") == rows::CARD_MIMETYPE && !rows::column(row, "data1").is_empty());
+        let named_uid = (!has_uid).then(|| uid_of(&href)).filter(|uid| !uid.is_empty());
+        let (text, sent_bytes) = match card_text(contact, named_uid.as_deref()) {
             Ok(written) => written,
             Err(err) => {
                 fail(&mut out, format!("raw contact {}: {err}", contact.id));
@@ -605,6 +628,7 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
                 out.stats.uploaded += 1;
                 let etag = answer.etag.unwrap_or_default();
                 etag_now.insert(contact.id, etag.clone());
+                uploaded_from.insert(href.clone(), (contact.id, contact.version));
                 out.clean.push(Clean {
                     id: contact.id,
                     version: contact.version,
@@ -716,9 +740,37 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
                     fail(&mut out, format!("{} is not a vCard", card.href));
                     continue;
                 };
+                out.stats.fetched += 1;
+                // fetched back after its upload (for its photo's id): over the raw contact it came from, a card made
+                // on the phone too, guarded by its VERSION; the phone's photo stays, which is the one that went up
+                let refetched = uploaded_from
+                    .get(&card.href)
+                    .copied()
+                    .filter(|(id, _)| !work.deleted.contains(id) && clear_of.get(&card.href) == Some(&false));
+                if let Some((id, version)) = refetched {
+                    let photo_id = parsed
+                        .get("photo.id")
+                        .map(to_plain_string)
+                        .filter(|text| !text.trim().is_empty());
+                    out.cards.push(CardWrite {
+                        id: Some(id),
+                        source_id: card.href.clone(),
+                        etag: card.etag.clone(),
+                        book: book.href.clone(),
+                        read_only: book.read_only,
+                        clear_dirty: false,
+                        rows: rows::rows_of(&parsed, &book.href),
+                        photo: Some(PhotoWrite {
+                            keep: true,
+                            data: None,
+                            id: photo_id,
+                        }),
+                        version: Some(version),
+                    });
+                    continue;
+                }
                 let overwrite = local.filter(|local| !work.deleted.contains(&local.id));
                 let changed = local.is_some_and(|local| local.dirty || local.deleted);
-                out.stats.fetched += 1;
                 out.cards.push(CardWrite {
                     id: overwrite.map(|local| local.id),
                     source_id: card.href.clone(),
@@ -728,6 +780,7 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
                     clear_dirty: clear_of.get(&card.href).copied().unwrap_or(true),
                     rows: rows::rows_of(&parsed, &book.href),
                     photo: photo_write(&parsed, overwrite, changed),
+                    version: None,
                 });
             }
         }

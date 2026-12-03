@@ -2319,21 +2319,31 @@ function history(p) {
   const pageSize = Math.min(Math.max(Number(p.pageSize) || 20, 1), 100)
   const pageIndex = Math.max(Number(p.pageIndex) || 0, 0)
   const outcome = OUTCOMES[p.outcome] || null
-  let find_ = find(USER_LOG).condition('userId', me)
-  if (outcome) find_ = find_.condition('outcomeEnumId', outcome)
-  const callListCount = find_.count()
-  let logs = find(USER_LOG).condition('userId', me)
-  if (outcome) logs = logs.condition('outcomeEnumId', outcome)
-  const rowsOf = Array.from(logs.orderBy('-logDate').offset(pageIndex * pageSize).limit(pageSize).list())
+  // the phone's Recents page by time (plans/Comms-Messaging2.md §3, One call log): only the rows before beforeDate
+  const before = ms(p.beforeDate)
+  const filtered = (query) => {
+    let out = query.condition('userId', me)
+    if (outcome) out = out.condition('outcomeEnumId', outcome)
+    if (before != null && !Number.isNaN(before)) out = out.condition('logDate', '<', new Date(before))
+    return out
+  }
+  const callListCount = filtered(find(USER_LOG)).count()
+  const rowsOf = Array.from(filtered(find(USER_LOG)).orderBy('-logDate').offset(pageIndex * pageSize).limit(pageSize).list())
   if (!rowsOf.length) return { callList: [], callListCount }
   const ids = rowsOf.map((r) => r.callSessionId)
   const sessions = new Map(Array.from(find(SESSION).condition('callSessionId', 'in', ids).list()).map((s) => [s.callSessionId, s]))
-  const people = Array.from(find(PARTICIPANT).condition('callSessionId', 'in', ids).selectField('callSessionId')
-    .selectField('userId').selectField('displayName').list())
+  const people = Array.from(find(PARTICIPANT).condition('callSessionId', 'in', ids).selectField('callParticipantId').selectField('callSessionId')
+    .selectField('userId').selectField('displayName').selectField('roleEnumId').selectField('identityKindEnumId').list())
   const names = userNames(people.map((x) => x.userId))
+  // the phone legs' numbers (a forward the call went on to left out), so the phone meets a provider call's number in its own log
+  const forwards = new Set(people.filter((x) => x.identityKindEnumId === 'CikLocal' || x.roleEnumId === 'CprForward').map((x) => x.callParticipantId))
+  const phoneLegs = Array.from(find(LEG).condition('callSessionId', 'in', ids).condition('legTypeEnumId', 'CltPstn')
+    .selectField('callSessionId').selectField('callParticipantId').selectField('phoneNumber').selectField('offeredDate').orderBy('offeredDate').list())
+    .filter((leg) => leg.phoneNumber && !forwards.has(leg.callParticipantId))
   const callList = rowsOf.map((log) => {
     const session = sessions.get(log.callSessionId) || {}
     const others = people.filter((x) => x.callSessionId === log.callSessionId && x.userId !== me)
+    const otherNumberList = [...new Set(phoneLegs.filter((leg) => leg.callSessionId === log.callSessionId).map((leg) => leg.phoneNumber))]
     return {
       callSessionId: log.callSessionId,
       outcome: OUTCOME_CODES[log.outcomeEnumId] || (session.statusId === 'CssEnded' ? 'missed' : 'ringing'),
@@ -2349,6 +2359,7 @@ function history(p) {
       unseen: log.outcomeEnumId === 'CuoMissed' && !log.seenDate,
       otherUserIdList: others.map((x) => x.userId).filter((id) => id),
       otherNames: others.map((x) => x.displayName || names[x.userId] || x.userId),
+      otherNumberList,
       url: callLink(log.callSessionId),
     }
   })

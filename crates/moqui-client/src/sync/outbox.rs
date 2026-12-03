@@ -50,9 +50,11 @@
 //!
 //! - `sim-in`: texts of one SIM thread to the server, `{installId, items, importDone, files}`, posted to
 //!   `/qapps/simIn` (multipart: `items` the JSON text of the items, the files as `file0` to `file19`); an item is
-//!   `{type message, externalRoomId, externalEventId, externalUserId, text, originDate, subId, ownerEcho, files}`, its
-//!   `files` indexes into the operation's. At most 48 KiB of JSON, 20 files and 50 items an operation, ten files an
-//!   item; its order is kept per room.
+//!   `{type message, externalRoomId, externalEventId, externalUserId, text, originDate, subId, ownerEcho, files,
+//!   members}`, its `files` indexes into the operation's (each file one item's), `members` a group's keys (its first
+//!   text). The keys and ids are checked by the server's own rules (docs/interfaces/SIM.md, `Sim.js`), so the server
+//!   takes every item an operation queued here. At most 48 KiB of JSON, 20 files and 50 items an operation, ten files
+//!   an item; its order is kept per room.
 //! - `sim-sent`: the phone's answer for a delivery of the server's, `{installId, chatBridgeDeliveryId, status,
 //!   externalEventId, errorCode}` (sent, failed, uncertain or delivered), posted to `/qapps/simSent`; its order is kept
 //!   per delivery.
@@ -165,7 +167,7 @@ const SIM_BYTES: usize = 48 * 1024;
 const SIM_ITEMS_MAX: usize = 50;
 const SIM_ITEM_FILES_MAX: usize = 10;
 /// The fields a `sim-in` item may have; the server refuses any other.
-const SIM_ITEM_FIELDS: [&str; 9] = [
+const SIM_ITEM_FIELDS: [&str; 10] = [
     "type",
     "externalRoomId",
     "externalEventId",
@@ -175,7 +177,11 @@ const SIM_ITEM_FIELDS: [&str; 9] = [
     "subId",
     "ownerEcho",
     "files",
+    "members",
 ];
+/// The most members of a group a `sim-in` item names, and its longest text (the server's `Sim.js` limits).
+const SIM_MEMBERS_MAX: usize = 20;
+const SIM_TEXT_CHARS: usize = 65_536;
 /// What a `sim-sent` says of a delivery.
 const SIM_STATUSES: [&str; 4] = ["sent", "failed", "uncertain", "delivered"];
 
@@ -598,20 +604,48 @@ pub fn check_host(
     Ok(op)
 }
 
-/// A room key of the phone's SIM threads: the other number in E.164 (`+15551234567`), a sender that is no number
-/// (`x:amazon`, lower case), or a group (`g:` and 32 hex digits).
+/// A room key of the phone's SIM threads, by the server's rules (`Sim.js`, docs/interfaces/SIM.md): the other number in
+/// E.164 (`+` and 5 to 15 digits, the first not 0), a sender that is no number (`x:` and 1 to 50 of `a-z`, `0-9`,
+/// space, `.`, `_`, `&`, `'`, `+` and `-`, starting with a letter or digit), or a group (`g:` and 32 lower-case hex
+/// digits).
 pub(crate) fn sim_key(text: &str) -> bool {
+    sim_person(text)
+        || text.strip_prefix("g:").is_some_and(|hash| {
+            hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+}
+
+/// A person's key of the SIM: a number or a sender, as [`sim_key`] (never a group).
+pub(crate) fn sim_person(text: &str) -> bool {
     if let Some(digits) = text.strip_prefix('+') {
-        return (2..=15).contains(&digits.len())
+        return (5..=15).contains(&digits.len())
             && !digits.starts_with('0')
             && digits.bytes().all(|c| c.is_ascii_digit());
     }
     if let Some(sender) = text.strip_prefix("x:") {
-        return (1..=64).contains(&sender.chars().count())
-            && !sender.chars().any(|c| c.is_control() || c.is_uppercase());
+        let bytes = sender.as_bytes();
+        return (1..=50).contains(&bytes.len())
+            && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+            && bytes
+                .iter()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b" ._&'+-".contains(c));
     }
-    text.strip_prefix("g:")
-        .is_some_and(|hash| hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+    false
+}
+
+/// A provider row's id of a SIM text, by the server's rule: `s:` or `m:`, its `_id` (1 to 19 digits), `:`, its date (1 to
+/// 15 digits), and for the rest of a long MMS `:` and 1 or 2 digits.
+pub(crate) fn sim_event_id(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("s:").or_else(|| text.strip_prefix("m:")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    let digits = |part: &str, max: usize| (1..=max).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_digit());
+    match parts.as_slice() {
+        [row, date] => digits(row, 19) && digits(date, 15),
+        [row, date, part] => digits(row, 19) && digits(date, 15) && digits(part, 2),
+        _ => false,
+    }
 }
 
 /// A `sim-in`: its id (the given `clientRef`, else a new one), target (its one room) and fields kept.
@@ -629,6 +663,7 @@ fn sim_in(given: &Map<String, Value>, files: &[String]) -> Result<(String, Strin
         return Err(format!("A SIM operation has 1 to {SIM_ITEMS_MAX} items"));
     }
     let mut room: Option<String> = None;
+    let mut used = std::collections::HashSet::new();
     for item in &items {
         let Some(fields) = item.as_object() else {
             return Err("A SIM item is a JSON object".to_string());
@@ -649,27 +684,43 @@ fn sim_in(given: &Map<String, Value>, files: &[String]) -> Result<(String, Strin
             None => room = Some(key.to_string()),
         }
         let event = fields.get("externalEventId").and_then(Value::as_str).unwrap_or("");
-        if !(event.starts_with("s:") || event.starts_with("m:"))
-            || event.len() > 255
-            || event.chars().any(char::is_control)
-        {
+        if !sim_event_id(event) {
             return Err("A SIM item needs its provider row's id".to_string());
         }
+        if !matches!(fields.get("ownerEcho"), None | Some(Value::Null | Value::Bool(_))) {
+            return Err("A SIM item's ownerEcho is true or false".to_string());
+        }
+        // the sender: the owner's own text may name none; another's is a person, in a thread of one its room's
+        let echo = fields.get("ownerEcho").and_then(Value::as_bool) == Some(true);
         let sender = fields.get("externalUserId").and_then(Value::as_str).unwrap_or("");
-        if !sim_key(sender) || sender.starts_with("g:") {
+        let named = !sender.is_empty();
+        if (named || !echo) && (!sim_person(sender) || (!echo && !key.starts_with("g:") && sender != key)) {
             return Err(format!("Not a sender of the SIM: {sender}"));
         }
-        if !matches!(fields.get("text"), None | Some(Value::Null | Value::String(_))) {
-            return Err("A SIM item's text is text".to_string());
+        let text = match fields.get("text") {
+            None | Some(Value::Null) => "",
+            Some(Value::String(text)) if text.chars().count() <= SIM_TEXT_CHARS => text.as_str(),
+            Some(_) => return Err("A SIM item's text is text".to_string()),
+        };
+        match fields.get("members") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(members))
+                if key.starts_with("g:")
+                    && (2..=SIM_MEMBERS_MAX).contains(&members.len())
+                    && members.iter().all(|member| member.as_str().is_some_and(sim_person)) => {}
+            Some(_) => {
+                return Err(format!(
+                    "A SIM item's members are a group's 2 to {SIM_MEMBERS_MAX} numbers"
+                ))
+            }
         }
         if !fields.get("originDate").and_then(number).is_some_and(|date| date > 0) {
             return Err("A SIM item needs its date".to_string());
         }
-        if !matches!(fields.get("subId"), None | Some(Value::Null | Value::Number(_))) {
+        if !matches!(fields.get("subId"), None | Some(Value::Null))
+            && fields.get("subId").and_then(Value::as_i64).is_none()
+        {
             return Err("A SIM item's subId is a number".to_string());
-        }
-        if !matches!(fields.get("ownerEcho"), None | Some(Value::Null | Value::Bool(_))) {
-            return Err("A SIM item's ownerEcho is true or false".to_string());
         }
         let indexes = match fields.get("files") {
             None | Some(Value::Null) => Vec::new(),
@@ -686,6 +737,15 @@ fn sim_in(given: &Map<String, Value>, files: &[String]) -> Result<(String, Strin
             return Err(format!(
                 "A SIM item's files are at most {SIM_ITEM_FILES_MAX} of the operation's"
             ));
+        }
+        // a file is one item's (the server reads its copy once)
+        for index in &indexes {
+            if !used.insert(index.as_u64().unwrap_or(u64::MAX)) {
+                return Err("A SIM operation's file is one item's".to_string());
+            }
+        }
+        if text.trim().is_empty() && indexes.is_empty() {
+            return Err("A SIM item has a text or a file".to_string());
         }
     }
     // the files' names and types as the host gives them, each one of the operation's files, in their order

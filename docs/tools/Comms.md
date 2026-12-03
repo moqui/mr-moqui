@@ -220,7 +220,15 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - <a id="sim"></a>**SIM texts** (the phone APK; not yet tried on a phone). The phone app can sync its SIM threads to the
   server as rooms (Texts on the server, off by default for each user; `chat@sim-sync` lets a server offer it): they show
   on the desktop and the web, and a text written there waits for the phone and goes out on its SIM ("Waiting for your
-  phone"). See [SIM](../interfaces/SIM.md).
+  phone"). On the phone APK as the default texting app, Chat lists the SIM's threads among the rooms (they stay on the
+  phone); with Texts on the server on, the synced rooms replace them. A synced SIM room says "Waiting for your phone ·
+  last seen …" or "Your phone is signed out of this account", and its waiting texts so. A compose from Android (`sms:`
+  links, Share) opens the thread in Chat. See [SIM](../interfaces/SIM.md).
+- <a id="phone-app"></a>**Default phone app** (the phone APK; not yet tried on a phone). Make MR Moqui the phone app from the
+  phone check: SIM calls in and out on the app's own call screen (it works locked, offline and with no account), the
+  Dialer's line per call (a SIM, your numbers, or an MR Moqui call to a person you picked), one Recents of the SIM's and
+  the server's calls, and your Blocked list refusing calls on the SIM too. Emergency numbers always go straight to the
+  carrier. Settings, Call handling: "On the phone app: calls from numbers not in your contacts ring silently".
 - <a id="mesh"></a>**Mesh** (not yet checked with a radio). When the server has a mesh radio, Settings, Chat, Mesh
   links your own radio: Get a code (shown once), and send its 8 digits from the radio to the server's radio as a
   direct message.

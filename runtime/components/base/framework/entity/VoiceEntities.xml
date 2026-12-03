@@ -569,6 +569,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hideCallerId" type="text-indicator"/>
         <field name="spamFilter" type="text-indicator"><description>N: the spam filter never puts the user's phone rooms in
             Spam (SmsSpamServices); on when empty</description></field>
+        <field name="silenceUnknown" type="text-indicator"><description>Y: on the phone app (the phone APK's call
+            screening, plans/Comms-Messaging2.md §3), carrier calls from numbers in no contact and not in the phone's log
+            of 90 days ring silently; off when empty. The phone reads it with the Blocked list (get#PhoneScreening).</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" title="Mobile" related="moqui.call.CommsSchedule" short-alias="mobileSchedule">
             <key-map field-name="mobileScheduleId" related="commsScheduleId"/></relationship>

@@ -84,6 +84,14 @@ Built 2026-12-02 (Android parts read and checked statically only; their phone ch
   phone's push), `simSend`, the phone's clear, backfill and `sentDate`. Added to the design: the item field `members` (a
   group's first text) and `ChatRoomBridge.metadataJson`; the server marks an item backfill when its `originDate` is more
   than 10 minutes old; Delete rooms removes the texts by retention within a day.
+- **MG7b, MG7c** (§4, mr-mantle and the phone): PHOTO in Mantle's cards (`store#CardPhoto`, the served `card.png`), the
+  real-time feed MantleContactDav and its `contactsChanged` pushes; the Android account, sync adapter and caller names;
+  an edit during a sync kept. A framework fix found on the way: a DataFeed's ids of a timestamp-keyed record match its
+  document's `_id`.
+- **S0, M3, D** (§2, §3): the phone APK's scaffolding (`--phone`, the plugin crates, `SimHost`, the `sim_*` commands,
+  the outbox kinds), the SIM threads in Chat, and the default phone app (`sim-dialer`). MG11's review fixes: simIn
+  answers per item under one set of rules (SIM.md, In), an import dates its rooms only up to itself and adds nothing
+  unread, `store#RoomBridge` refuses personal bridges, "not connected" after about 2 minutes.
 - Row 6 moved to [Future-Plans](Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
   `CryptoFlow`.
 

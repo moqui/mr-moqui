@@ -781,18 +781,28 @@ function getSettings() {
     settings: {
       callWaiting: setting.callWaiting === 'Y', mobileNumber: setting.mobileNumber || null, ringMobile: setting.ringMobile === 'Y',
       mobileScheduleId: setting.mobileScheduleId || null, hideCallerId: setting.hideCallerId === 'Y', dnd: dnd(me),
-      spamFilter: setting.spamFilter !== 'N',
+      spamFilter: setting.spamFilter !== 'N', silenceUnknown: setting.silenceUnknown === 'Y',
       forwardEnabled: voiceSetting.forwardEnabled === 'Y' && voiceSetting.outboundEnabled === 'Y',
     },
     kindList: enumsOf('CallHandlingKind'), targetList: enumsOf('CallHandlingTarget'),
   }
 }
 
+/**
+ * The phone APK's screening copy (plans/Comms-Messaging2.md §3, qapps.xml phoneScreening): the signed-in user's Blocked list
+ * entries (E.164 numbers and prefixes ending in *) and whether unknown callers ring silently on the phone.
+ */
+function phoneScreening() {
+  const me = ec.user.userId
+  if (!me) return refuse('notSignedIn', 'Sign in first')
+  return { blockedList: blockedEntries(me).map((entry) => ({ phoneNumber: entry.phoneNumber })), silenceUnknown: settingOf(me).silenceUnknown === 'Y' }
+}
+
 function updateSettings(p) {
   const me = ec.user.userId
   if (!me) return refuse('notSignedIn', 'Sign in first')
   const fields = {}
-  for (const key of ['callWaiting', 'ringMobile', 'hideCallerId', 'spamFilter']) if (p[key] != null && p[key] !== '') fields[key] = yes(p[key]) ? 'Y' : 'N'
+  for (const key of ['callWaiting', 'ringMobile', 'hideCallerId', 'spamFilter', 'silenceUnknown']) if (p[key] != null && p[key] !== '') fields[key] = yes(p[key]) ? 'Y' : 'N'
   const spamOff = fields.spamFilter === 'N' && settingOf(me).spamFilter !== 'N'
   if (p.mobileNumber != null) {
     if (blank(p.mobileNumber)) fields.mobileNumber = null
@@ -1330,7 +1340,7 @@ function normalize(p) {
 }
 
 const operations = {
-  inbound, advance, evaluate, getSettings, updateSettings, storeRule, deleteRule, storeList, deleteList, addEntry, removeEntry,
+  inbound, advance, evaluate, getSettings, updateSettings, phoneScreening, storeRule, deleteRule, storeList, deleteList, addEntry, removeEntry,
   findGroups, storeGroup, deleteGroup, storeMember, deleteMember, findSchedules, storeSchedule, deleteSchedule,
   storeScheduleRule, deleteScheduleRule, checkSchedule, searchDialable, dialerData, normalize, blockNumber, unblockNumber,
   // for Calls.js, ChatBlocks.js and SmsSpam.js

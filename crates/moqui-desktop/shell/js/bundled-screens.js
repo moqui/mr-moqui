@@ -275,12 +275,15 @@ module.exports = {
             const room = this.rooms.find((item) => item.chatRoomId === payload.chatRoomId);
             if (!room) { this.scheduleRooms(); return; }
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            if (event.type === 'message' && event.threadRootEventSeq == null) {
+            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
+            // only up to itself, as the server does (append#Event)
+            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.sentDate;
+                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
             } else if (event.type === 'redaction' || event.type === 'membership' || event.type === 'system') this.scheduleRooms();
         },
         measure() {
@@ -1292,6 +1295,8 @@ module.exports = {
             recentScreens: readRecent(), recentReadAt: 0,
             // another person's request to verify, asked here (askVerify): the flow asked now and those answered
             verifyAsk: { flowId: null, answered: {} },
+            // the phone APK's carrier call, as the host tells it (simCall), and the clock of its call bar
+            simCall: null, simCallNow: Date.now(),
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
@@ -1301,6 +1306,19 @@ module.exports = {
         };
     },
     computed: {
+        // the carrier call's bar: "On a call · 2:31" and who
+        simCallText() {
+            const call = this.simCall;
+            if (!call) return '';
+            const words = { ringing: t('Incoming call'), dialing: t('Calling…'), holding: t('On hold') };
+            let text = words[call.state];
+            if (!text) {
+                const seconds = call.startedMs ? Math.max(0, Math.floor((this.simCallNow - call.startedMs) / 1000)) : 0;
+                text = t('On a call') + (call.startedMs ? ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : '');
+            }
+            const who = call.name || call.number;
+            return who ? text + ' · ' + who : text;
+        },
         accounts() { return (this.state && this.state.accounts) || []; },
         // the host has mesh radios (a build with them)
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
@@ -1435,6 +1453,36 @@ module.exports = {
                 rows.push({ key: 'contactsSync', ok: on && !sync.error, label: t('Contacts on this phone'), caption,
                     fix: 'contactsSync', fixLabel: again ? t('Turn on') : t('Turn off'),
                     run: () => (again ? this.turnContactsOn() : this.turnContactsOff()) });
+            }
+            // the phone APK's (plans/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
+            // default texting app, the SIM's texts on the server, and the default phone app. A role is offered only while
+            // an account is signed in; the app's own dialog says what it means before Android's
+            const sim = state.sim;
+            if (moqui.isPlainObject(sim) && sim.unavailable !== true) {
+                const sms = moqui.isPlainObject(sim.sms) ? sim.sms : {};
+                const dialer = moqui.isPlainObject(sim.dialer) ? sim.dialer : {};
+                const signedIn = !!this.currentId;
+                if (sms.built === true) {
+                    const held = sms.held === true;
+                    rows.push({ key: 'simSms', ok: held, label: t('Default texting app'),
+                        caption: held ? t("MR Moqui gets and sends this phone's SIM texts")
+                            : sms.lost === true ? t("Another app is the texting app now: this phone's SIM texts do not reach MR Moqui")
+                                : t("Make MR Moqui the texting app for this phone's SIM"),
+                        fix: held || !signedIn ? null : 'simSms', fixLabel: t('Make default'), run: () => this.simRole('sms') });
+                    if (held || sms.syncAccount) {
+                        const on = !!sms.syncAccount;
+                        rows.push({ key: 'simSync', ok: true, label: t('Texts on the server'),
+                            caption: on ? t('Your SIM texts show on your other devices too') : t('Your SIM texts stay on this phone'),
+                            fix: signedIn ? 'simSync' : null, fixLabel: on ? t('Turn off') : t('Turn on'),
+                            run: () => (on ? this.simSyncOff() : this.simSyncOn()) });
+                    }
+                }
+                if (dialer.built === true) {
+                    const held = dialer.held === true;
+                    rows.push({ key: 'simDialer', ok: held, label: t('Default phone app'),
+                        caption: held ? t("MR Moqui answers and places this phone's calls") : t('Make MR Moqui the phone app for every call on this phone'),
+                        fix: held || !signedIn ? null : 'simDialer', fixLabel: t('Make default'), run: () => this.simRole('dialer') });
+                }
             }
             // live location from this phone (plans/archive/Location-Sharing.md §3.4): the location permission, which Maps' Share asks
             // for with the app's reason, and the shares the app sends now, each under its notification with Stop
@@ -1626,6 +1674,20 @@ module.exports = {
         }
     },
     methods: {
+        // what the phone APK's host tells the page (moqui.sim.told, as a moqui-sim-told event): a carrier call's state
+        onSimTold(event) {
+            const told = event && event.detail;
+            if (!told || told.what !== 'simCall') return;
+            const call = told.json || {};
+            this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
+            if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
+            if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
+        },
+        // the call bar's tap: the call's own screen
+        openSimCall() {
+            const desktop = host();
+            if (desktop && desktop.sim) Promise.resolve(desktop.sim.dial({ open: 'callScreen' })).catch(() => null);
+        },
         t,
         // what a host command that failed says, in a toast
         failed(err) { this.$q.notify({ type: 'negative', message: String((err && err.message) || err) }); },
@@ -1932,6 +1994,45 @@ module.exports = {
                 ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
                 .onOk(() => Promise.resolve(desktop.contactsSyncOff()).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
         },
+        // The phone APK's roles (plans/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
+        // the role means (texts: RCS falls back to SMS and MMS; calls: emergency calls stay with the carrier), then Android
+        // asks; the row is read again after
+        simRole(role) {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return Promise.resolve();
+            return Promise.resolve(desktop.sim.roleRequest(role)).then((answer) => {
+                if (answer && answer.state === 'refused') this.$q.notify({ type: 'warning', message: t('Android did not make MR Moqui the default') });
+                if (this.pushBox.open) this.readPushCheck();
+            }, (err) => this.failed(err));
+        },
+        // the SIM threads stored on the current account's server, so they show on the desktop and the web: said first
+        simSyncOn() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            const current = this.accounts.find((account) => account.id === this.currentId);
+            const where = current ? (current.display || current.username) + ' · ' + (current.serverName || current.server) : '';
+            this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-on',
+                message: t("Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other devices.")
+                    + (where ? ' ' + fill(t('Account: {account}'), { account: where }) : ''),
+                ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk(() => Promise.resolve(desktop.sim.syncSet({ on: true })).then((answer) => {
+                    const state = answer && answer.state;
+                    if (state && state !== 'on') this.$q.notify({ type: 'warning', message: answer.reason || t('The texts were not put on the server') });
+                    if (this.pushBox.open) this.readPushCheck();
+                }, (err) => this.failed(err)));
+        },
+        // off: the user keeps the synced rooms on the server or deletes them; the texts stay on the phone either way
+        simSyncOff() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-off',
+                message: t('Stop putting your SIM texts on the server? They stay on this phone.'),
+                options: { type: 'radio', model: 'keep', items: [{ label: t('Keep the texts already on the server'), value: 'keep' },
+                    { label: t('Delete them from the server'), value: 'delete' }] },
+                ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk((choice) => Promise.resolve(desktop.sim.syncSet({ on: false, deleteRooms: choice === 'delete' }))
+                    .then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
+        },
         // the one-time offer after a sign-in to a server with contact books: the host answers offer true once for the
         // account, until it signs out; the phone check's row turns it on later too
         offerContactsSync() {
@@ -2129,6 +2230,12 @@ module.exports = {
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
         if (this.callsOn) moqui.call.start(this);
         this.tellDialAccount();
+        // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
+        // event); before that is there, this one dispatches it
+        if (!moqui.sim) moqui.sim = {};
+        if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
+        this.onSimToldEvent = (event) => this.onSimTold(event);
+        window.addEventListener('moqui-sim-told', this.onSimToldEvent);
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
         // my presence on the tray, as m-qapps-root hands it
@@ -2148,6 +2255,8 @@ module.exports = {
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
+        if (this.simCallTimer) clearInterval(this.simCallTimer);
         clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);
         clearInterval(this.meshTimer);
@@ -2162,7 +2271,7 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, withKeys: _withKeys, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
                 return function render(_ctx, _cache) {
                   const _component_q_btn = _resolveComponent("q-btn")
@@ -3688,6 +3797,23 @@ module.exports = {
                       _createVNode(_component_m_shell_palette),
                       (_ctx.callsOn)
                         ? (_openBlock(), _createBlock(_component_m_call_dock, { key: 0 }))
+                        : _createCommentVNode("", true),
+                      (_ctx.simCall)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
+                            class: "m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer",
+                            style: {"z-index":"3000"},
+                            role: "button",
+                            tabindex: "0",
+                            onClick: _ctx.openSimCall,
+                            onKeyup: _withKeys(_ctx.openSimCall, ["enter"])
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_call",
+                              class: "q-mr-xs"
+                            }),
+                            _createTextVNode(_toDisplayString(_ctx.simCallText), 1)
+                          ], 40, ["onClick", "onKeyup"]))
                         : _createCommentVNode("", true),
                       _createVNode(_component_q_page_container, null, {
                         default: _withCtx(() => [
@@ -6765,11 +6891,12 @@ const roomTemplate = `
                         <q-tooltip>{{bridgeTooltip}}</q-tooltip></q-chip>
                     <q-chip v-if="timerSeconds" dense square clickable icon="sym_o_timer" class="m-tonal q-ml-xs m-chat-timer" :aria-label="t('Disappearing messages')" @click="openTimer">{{timerShort}}
                         <q-tooltip>{{t('Disappearing messages')}}: {{timerLabel}}</q-tooltip></q-chip>
-                    <q-chip v-if="room.notConnected" dense square icon="sym_o_link_off" class="m-tonal text-warning q-ml-xs m-chat-not-connected">{{t('Not connected')}}
+                    <q-chip v-if="room.notConnected && !simLine" dense square icon="sym_o_link_off" class="m-tonal text-warning q-ml-xs m-chat-not-connected">{{t('Not connected')}}
                         <q-tooltip>{{t('Messages stay here and go out once it is back')}}</q-tooltip></q-chip>
                 </div>
                 <div class="text-caption m-muted ellipsis">
                     <template v-if="isDirect && room.otherUserId"><span class="m-status-dot q-mr-xs" style="width:8px;height:8px" :class="'m-presence-' + (presenceOf(room.otherUserId) || 'offline')"></span>{{presenceText(room.otherUserId)}}</template>
+                    <span v-else-if="simLine" class="text-warning m-chat-sim-line" :data-signed-out="simLine.signedOut ? 'yes' : 'no'"><q-icon name="sym_o_phonelink_off" size="14px" class="q-mr-xs"></q-icon>{{simLine.full}}</span>
                     <template v-else-if="room.record"><a v-if="room.record.url" href="#" class="text-primary" @click.prevent="go(room.record.url)">{{recordLabel}}</a><span v-else>{{recordLabel}}</span><span v-if="room.topic && room.topic !== recordLabel"> · {{room.topic}}</span></template>
                     <template v-else>{{room.topic || roomKindText}}</template>
                 </div>
@@ -7877,6 +8004,8 @@ const chatRoom = {
         // the room's E2EE label (Comms-Messaging §6.2): its state, icon, banner and composer hint, from the room, its bridges
         // and, in an encrypted room, its devices' trust
         label() { return moqui.chat.e2eeLabel(this.room, this.trust); },
+        // a synced SIM room's phone waiting or signed out, with when it was last seen (plans/Comms-Messaging2.md §2), or null
+        simLine() { return this.room && moqui.chat.sim ? moqui.chat.sim.line(this.room.bridges) : null; },
         // a person's text or bridge room when they are a user of this server: the Moqui chat way offered above the composer
         nudge() {
             this.nudgeTick;
@@ -9365,6 +9494,10 @@ const chatRoom = {
         deliveryText(item) {
             const delivery = item.event.delivery;
             if (!delivery) return '';
+            // a SIM room's text waits for the phone, which sends it (plans/Comms-Messaging2.md §2)
+            const phone = delivery.state !== 'accepted' && moqui.chat.sim ? (delivery.destinations || []).filter((destination) => destination.state === delivery.state)
+                .map((destination) => moqui.chat.sim.deliveryText(destination, !!(this.simLine && this.simLine.signedOut))).find((text) => text) : null;
+            if (phone) return phone;
             if (delivery.state === 'failed') {
                 const failed = delivery.destinations.find((destination) => destination.state === 'failed') || {};
                 // an RCS only message that did not reach the phone says why, also to a reader who does not see the error
@@ -10750,11 +10883,188 @@ const chatRoom = {
     template: roomTemplate
 };
 
+// ---- a SIM thread on the phone (plans/Comms-Messaging2.md §2): the room sim:<threadId> with the sync off, its messages read
+// from the phone's own store through the app (moqui.chat.sim over moquiDesktop.sim: thread, send, read, remove) and never
+// sent to the server; a compose's new thread (sim:new) is made by its first send. Text only from here (pictures that came show; the phone's own texting app sends them); a group names each sender
+// from the phone's contacts. Read when opened, when the phone says its texts changed and when the page is back in front. ----
+const simThreadTemplate = `
+<div class="column no-wrap m-chat-phone m-chat-sim-thread" style="height:100%;min-height:0" :data-sim-thread="roomId">
+    <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
+        <q-btn v-if="canGoBack" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" class="q-mr-xs m-chat-back" @click="$emit('back')"><q-tooltip>{{t('Back to chats')}}</q-tooltip></q-btn>
+        <q-avatar size="34px" rounded class="m-tonal text-primary" icon="sym_o_sim_card"></q-avatar>
+        <div class="col q-ml-sm" style="min-width:0">
+            <div class="row items-center no-wrap">
+                <span class="text-subtitle1 text-weight-medium ellipsis" :title="title">{{title}}</span>
+                <q-icon name="sym_o_lock_open" size="16px" class="q-ml-xs m-muted m-chat-not-e2ee" :data-e2ee="label.state" :aria-label="label.text"><q-tooltip>{{label.text}}</q-tooltip></q-icon>
+            </div>
+            <div class="text-caption m-muted ellipsis">{{t('Texts on this phone')}}</div>
+        </div>
+        <q-btn v-if="room && !room.simNew" flat round dense icon="sym_o_more_vert" :aria-label="t('Conversation menu')">
+            <q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:200px">
+                <q-item clickable v-close-popup class="m-chat-sim-delete" @click="remove"><q-item-section avatar><q-icon name="sym_o_delete" color="negative"></q-icon></q-item-section>
+                    <q-item-section>{{t('Delete the conversation')}}</q-item-section></q-item>
+            </q-list></q-menu>
+        </q-btn>
+    </div>
+    <q-separator></q-separator>
+    <div v-if="room" class="row no-wrap items-center q-px-sm q-py-xs text-caption m-tonal m-chat-e2ee-banner" :data-e2ee="label.state">
+        <q-icon :name="label.icon" size="16px" class="m-muted"></q-icon>
+        <span class="col q-ml-xs m-chat-e2ee-banner-text">{{label.banner}}</span>
+    </div>
+    <div ref="scroller" class="col scroll q-py-sm" style="min-height:0">
+        <div v-if="!ready || (loading && !messages.length)" class="row justify-center q-pa-md"><q-spinner size="24px" color="grey-6"></q-spinner></div>
+        <div v-else-if="!room || unavailable" class="column items-center q-pa-lg text-center m-muted m-chat-sim-gone">
+            <q-icon name="sym_o_sim_card" size="40px"></q-icon>
+            <div class="text-caption q-mt-sm">{{t('This conversation is not on this phone')}}</div>
+        </div>
+        <template v-else>
+            <div v-if="more" class="row justify-center q-pb-sm"><q-btn flat dense no-caps color="primary" :label="t('Older messages')" :loading="loading" @click="loadOlder"></q-btn></div>
+            <div v-if="!messages.length" class="text-caption m-muted text-center q-pa-md">{{t('No messages yet')}}</div>
+            <template v-for="(message, index) in messages" :key="message.id">
+                <div v-if="dayOf(index)" class="row items-center no-wrap q-my-sm m-chat-day"><span class="text-caption m-muted">{{dayOf(index)}}</span></div>
+                <div class="row no-wrap q-pl-xs q-pr-sm q-mt-sm m-chat-msg m-chat-bubble m-chat-in-direct m-chat-sim-message" :class="message.outgoing ? 'm-chat-mine' : ''"
+                        :data-status="message.status" role="article">
+                    <div style="width:40px;min-width:40px" class="q-pr-sm m-chat-avatar"></div>
+                    <div class="col m-chat-body" style="min-width:0">
+                        <div v-if="!message.outgoing && group && message.sender" class="text-weight-medium m-chat-sim-sender" style="font-size:12px">{{senderName(message)}}</div>
+                        <template v-for="(file, at) in message.files" :key="at">
+                            <img v-if="file.dataUrl" :src="file.dataUrl" :alt="file.name || t('Picture')" style="max-width:100%;border-radius:8px;display:block" class="q-mb-xs">
+                            <div v-else class="text-caption"><q-icon name="sym_o_attachment" size="14px" class="q-mr-xs"></q-icon>{{file.name || (isPicture(file) ? t('Picture') : t('File'))}}</div>
+                        </template>
+                        <div v-if="message.text" class="text-body2" style="white-space:pre-wrap;overflow-wrap:anywhere">{{message.text}}</div>
+                        <span class="m-chat-stamp">{{timeText(message.date)}}<template v-if="statusText(message)"> · <span :class="message.status === 'failed' ? 'text-negative' : ''">{{statusText(message)}}</span></template></span>
+                    </div>
+                </div>
+            </template>
+        </template>
+    </div>
+    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer">
+        <div class="col"><m-text-area v-model="text" name="simText" autogrow rows="1" :label="noReply ? t('This sender takes no replies') : label.hint" :disable="noReply"
+                @keydown.enter.exact.prevent="send" @focus="toBottom"></m-text-area></div>
+        <q-btn unelevated round color="primary" icon="sym_o_send" class="m-chat-sim-send" :aria-label="t('Send')" :loading="sending" :disable="noReply || !String(text || '').trim()" @click="send"></q-btn>
+    </div>
+</div>`;
+
+const chatSimThread = {
+    name: 'ChatSimThread',
+    props: { roomId: String, room: Object, ready: Boolean, canGoBack: Boolean, draft: String },
+    emits: ['back', 'changed', 'read', 'deleted', 'created'],
+    data() { return { messages: [], more: false, loading: false, unavailable: false, text: this.draft || '', sending: false }; },
+    computed: {
+        threadId() { return moqui.chat.sim.isRoomId(this.roomId) ? String(this.roomId).slice(moqui.chat.sim.PREFIX.length) : ''; },
+        title() { return this.room ? this.room.displayName || this.room.roomName || '' : t('Texts on this phone'); },
+        label() { return moqui.chat.e2eeLabel(this.room || { simThreadId: this.threadId }); },
+        group() { return !!this.room && (this.room.simNumbers || []).length > 1; },
+        // a sender named by text (x:amazon) takes no reply; a short code (x:72345) does, as the sim adapter's textable
+        noReply() { return !!this.room && String(this.room.simKey || '').indexOf('x:') === 0 && !/^x:[0-9]+$/.test(String(this.room.simKey)); }
+    },
+    watch: {
+        // the thread shows once the phone's threads are read (a link opened first)
+        ready(on) { if (on && !this.messages.length) this.load(); },
+        room(value, old) { if (value && !old && !this.messages.length) this.load(); }
+    },
+    methods: {
+        t,
+        timeText,
+        statusText(message) { return moqui.chat.sim.statusText(message); },
+        isPicture(file) { return /^image\//i.test(file.contentType || ''); },
+        // the day above a message that starts one
+        dayOf(index) {
+            const message = this.messages[index];
+            const before = this.messages[index - 1];
+            if (!message || !message.date) return '';
+            return !before || dayLabel(before.date) !== dayLabel(message.date) ? dayLabel(message.date) : '';
+        },
+        // a group member by the phone's contacts, else the number
+        senderName(message) { const key = String(message.sender || '').replace(/^x:/, ''); return (moqui.chat.phoneNames || {})[key] || key; },
+        toBottom() { this.$nextTick(() => { const el = this.$refs.scroller; if (el) el.scrollTop = el.scrollHeight; }); },
+        // the newest page; the thread then read on the phone
+        load() {
+            // a new thread (a compose's) has none until its first send
+            if (this.room && this.room.simNew) { this.loading = false; return Promise.resolve(); }
+            if (!this.ready || !this.room || !this.threadId) return Promise.resolve();
+            this.loading = true;
+            return moqui.chat.sim.messages(this.threadId, null).then((page) => {
+                this.loading = false;
+                this.unavailable = !!page.unavailable;
+                // a text being sent stays until the phone lists it
+                const sending = this.messages.filter((one) => one.status === 'sending' && one.id.indexOf('local:') === 0);
+                this.messages = page.messages.concat(sending);
+                this.more = page.more;
+                this.toBottom();
+                if (!page.unavailable && this.room.unreadCount) {
+                    moqui.chat.sim.read(this.threadId).then(() => { this.$emit('read', this.roomId); this.$emit('changed'); });
+                } else if (!page.unavailable) this.$emit('read', this.roomId);
+            });
+        },
+        loadOlder() {
+            if (this.loading || !this.messages.length) return;
+            const el = this.$refs.scroller;
+            const height = el ? el.scrollHeight : 0;
+            this.loading = true;
+            moqui.chat.sim.messages(this.threadId, this.messages[0].date).then((page) => {
+                this.loading = false;
+                const known = new Set(this.messages.map((one) => one.id));
+                this.messages = page.messages.filter((one) => !known.has(one.id)).concat(this.messages);
+                this.more = page.more;
+                this.$nextTick(() => { if (el) el.scrollTop = el.scrollHeight - height; });
+            });
+        },
+        send() {
+            const body = String(this.text || '').trim();
+            if (!body || this.sending || this.noReply || !this.room) return;
+            this.sending = true;
+            const local = { id: 'local:' + Date.now(), date: Date.now(), text: body, outgoing: true, status: 'sending', sender: null, files: [] };
+            this.messages.push(local);
+            this.text = '';
+            this.toBottom();
+            moqui.chat.sim.send(this.room, body).then((out) => {
+                this.sending = false;
+                if (!out.sent) {
+                    local.status = 'failed';
+                    if (out.reasonCode !== 'unavailable') this.text = this.text || body;
+                    return;
+                }
+                local.status = 'sent';
+                if (this.room.simNew) { this.$emit('created', out); return; }
+                this.$emit('changed');
+                setTimeout(() => this.load(), 1500);
+            });
+        },
+        // the whole conversation, from the phone's store, once confirmed
+        remove() {
+            this.$q.dialog({ title: t('Delete the conversation'), message: t('Its texts are deleted from this phone. This cannot be undone.'), cancel: true,
+                ok: { label: t('Delete'), color: 'negative', unelevated: true } }).onOk(() => {
+                moqui.chat.sim.remove(this.threadId).then((done) => {
+                    if (!done) { moqui.notifyMessages([{ type: 'warning', message: t('The conversation was not deleted') }]); return; }
+                    this.$emit('deleted', this.roomId);
+                    this.$emit('changed');
+                });
+            });
+        }
+    },
+    mounted() {
+        this.load();
+        this.offChanged = moqui.chat.on('simChanged', () => { clearTimeout(this.reloadTimer); this.reloadTimer = setTimeout(() => this.load(), 300); });
+        this.onVisible = () => { if (document.visibilityState === 'visible') this.load(); };
+        document.addEventListener('visibilitychange', this.onVisible);
+    },
+    beforeUnmount() {
+        if (this.offChanged) this.offChanged();
+        clearTimeout(this.reloadTimer);
+        document.removeEventListener('visibilitychange', this.onVisible);
+    },
+    template: simThreadTemplate
+};
+
 module.exports = {
     name: 'Chat',
-    components: { 'chat-room': chatRoom },
+    components: { 'chat-room': chatRoom, 'chat-sim-thread': chatSimThread },
     data() {
         return {
+            // the phone's SIM threads, read once the rooms are (simLoaded), merged into rooms as sim:<threadId> rows; a compose
+            // from the phone (simTo, simText): a new thread to its numbers (sim:new) and the text it starts with
+            simLoaded: false, simNew: null, simDraft: null,
             loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
@@ -10775,6 +11085,13 @@ module.exports = {
     },
     computed: {
         params() { return this.$root.currentParameters || {}; },
+        // the room open is a SIM thread on the phone
+        simOpen() { return !!(moqui.chat && moqui.chat.sim && moqui.chat.sim.isRoomId(this.roomId)); },
+        // the SIM thread open: its row, or the new thread of a compose
+        simRoom() {
+            if (this.roomId === 'sim:new') return this.simNew;
+            return this.rooms.find((room) => room.chatRoomId === this.roomId) || null;
+        },
         // the single-room mode (single=true in the URL, for example a client's start-path): one room full screen, with no
         // rail and no app chrome (the body's m-chat-single class hides the page's header, drawer and footer); the room is
         // chatRoomId, else the first of the user's rooms
@@ -11142,10 +11459,47 @@ module.exports = {
             if (!p.dm) this.pendingDirect = null;
             if (p.dm) { this.openDirectLink(String(p.dm).split(','), p.dmName ? String(p.dmName) : ''); return; }
             if (p.recordEntity && p.recordId) { this.openRecordRoom(p.recordEntity, p.recordId); return; }
+            if (p.simTo) { this.openSimCompose(String(p.simTo).split(','), p.simText ? String(p.simText) : ''); return; }
             this.roomId = p.chatRoomId || null;
             this.seq = p.eventSeq ? Number(p.eventSeq) : null;
             this.thread = p.thread ? Number(p.thread) : null;
             if (this.single && !this.roomId) this.openFirstRoom();
+        },
+        // A compose from the phone (Android's sms: links and Share, Chat?simTo=<numbers>&simText=<text>, moqui-mobile sim.rs):
+        // the SIM thread of those numbers with the text in its composer, a synced room's with it as the room's draft, else a
+        // new thread that its first send makes on the phone; in place of the link in the history
+        openSimCompose(numbers, text) {
+            const list = numbers.map((number) => String(number).trim()).filter((number) => number).slice(0, 20);
+            if (!list.length || !moqui.chat || !moqui.chat.sim) { this.replaceRoom(null); return; }
+            (this.roomsReady || Promise.resolve()).then(() => this.simReady || Promise.resolve()).then(() => {
+                if (String(this.params.simTo || '') !== numbers.join(',')) return;
+                const found = moqui.chat.sim.roomFor(this.rooms, list);
+                if (found && !found.simThreadId) {
+                    // a synced room: the text as its draft, never sent by itself
+                    if (text) {
+                        const key = draftPrefix() + found.chatRoomId;
+                        const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+                        this.readDrafts();
+                    }
+                    this.replaceRoom(found.chatRoomId);
+                    return;
+                }
+                const id = found ? found.chatRoomId : 'sim:new';
+                if (!found) this.simNew = moqui.chat.sim.newRoom(list);
+                this.simDraft = text ? { roomId: id, text } : null;
+                this.replaceRoom(id);
+            });
+        },
+        // a new SIM thread's first text went: its thread, once the phone lists it, in place of the new one
+        onSimCreated(out) {
+            const numbers = this.simNew ? this.simNew.simNumbers : [];
+            this.loadSimRooms().then(() => {
+                const made = (out && out.threadId && this.rooms.find((room) => room.simThreadId === out.threadId)) || moqui.chat.sim.roomFor(this.rooms, numbers);
+                if (this.roomId !== 'sim:new') return;
+                this.simNew = null;
+                if (made) this.replaceRoom(made.chatRoomId); else this.closeRoom();
+            });
         },
         // the single-room mode with no chatRoomId: the first room of the user's (their order: pinned, then the latest)
         openFirstRoom() {
@@ -11184,7 +11538,8 @@ module.exports = {
                 this.prefs = json.prefs || {};
                 // the whole app's screen security, as the account has it now (phase 21)
                 if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(this.prefs.screenSecurity || 'off');
-                this.rooms = json.roomList || [];
+                // the phone's SIM threads stay until they are read again (loadSimRooms, below)
+                this.rooms = (json.roomList || []).concat(this.rooms.filter((room) => room.simThreadId));
                 this.filteredCount = Number(json.filteredCount || 0);
                 if (this.filter === 'spam') this.loadSpam();
                 // a phone room's numbers by their names: the phone's contacts, the apps' call-context (plans/archive/Comms-Messaging.md §9)
@@ -11197,6 +11552,8 @@ module.exports = {
                 });
                 if (!this.loaded) this.readFolded();
                 this.loaded = true;
+                // the phone's SIM threads among them (on the phone APK only)
+                this.loadSimRooms();
                 // the people's mail lines: one request for the page, shared with the panel (moqui.chat.mailLines)
                 if (this.rooms.some((room) => room.roomTypeEnumId === 'CrtDirect' || room.roomTypeEnumId === 'CrtExternal' || room.bridged)) this.loadMail();
             }, () => { this.loaded = true; });
@@ -11239,6 +11596,23 @@ module.exports = {
             }, () => { pending.busy = false; });
         },
         scheduleRooms() { clearTimeout(this.roomsTimer); this.roomsTimer = setTimeout(() => this.loadRooms(), 400); },
+        // The phone's SIM threads (moqui.chat.sim, plans/Comms-Messaging2.md §2): with the phone APK as the default texting
+        // app, its threads are rows among the rooms, by their last message, but for those a synced room already shows; none
+        // on the desktop, the web or a build without SIM texts. Read with the rooms, when the phone says its texts changed
+        // (simChanged) and when the page comes back to the front.
+        loadSimRooms() {
+            if (!moqui.chat || !moqui.chat.sim || !moqui.chat.sim.host()) { this.simLoaded = true; return Promise.resolve(); }
+            const seq = this.simSeq = (this.simSeq || 0) + 1;
+            return this.simReady = moqui.chat.sim.loadRooms(this.rooms.filter((room) => !room.simThreadId), this.me.userId).then((list) => {
+                if (seq !== this.simSeq) return;
+                const server = this.rooms.filter((room) => !room.simThreadId);
+                list.forEach((room) => { if (room.chatRoomId !== this.roomId) moqui.chat.state.unread[room.chatRoomId] = { unread: room.unreadCount || 0, mentions: 0 }; });
+                this.rooms = server.concat(list);
+                this.sortRooms();
+                if (list.length && moqui.chat.nameRooms) moqui.chat.nameRooms(this.rooms);
+                this.simLoaded = true;
+            }, () => { this.simLoaded = true; });
+        },
         // the rooms in Spam & blocked (find#Rooms filter spam), named as the rail's are
         loadSpam() {
             return this.get('rooms', { filter: 'spam' }).then((json) => {
@@ -11262,18 +11636,21 @@ module.exports = {
             if (!room) { this.scheduleRooms(); return; }
             const me = this.me.userId;
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            if (event.type === 'message' && event.threadRootEventSeq == null) {
+            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
+            // only up to itself, as the server does (append#Event)
+            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.sentDate;
+                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
             } else if (event.type === 'edit' && room.lastMessage && Number(event.editsEventSeq) === Number(room.lastMessage.eventSeq)) {
                 room.lastMessage.snippet = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
             } else if (event.type === 'redaction' && room.lastMessage && Number(event.relatesToEventSeq) === Number(room.lastMessage.eventSeq)) {
                 this.scheduleRooms();
             }
-            if (event.type === 'message' && event.senderUserId !== me && room.chatRoomId !== this.roomId) {
+            if (event.type === 'message' && !event.backfill && event.senderUserId !== me && room.chatRoomId !== this.roomId) {
                 const mentioned = (event.mentions || []).includes(me);
                 const wants = mentioned || ((room.notificationLevelEnumId || 'CnlAll') === 'CnlAll' && !room.isMuted);
                 if (wants && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet())) chime();
@@ -11490,7 +11867,12 @@ module.exports = {
             this.unsubscribe.push(moqui.chat.on('read', (payload) => this.onReadSignal(payload)));
             // a room's last message disappeared (phase 16): the list reads its rooms again
             this.unsubscribe.push(moqui.chat.on('expired', (payload) => { if (payload && this.rooms.some((room) => room.chatRoomId === payload.chatRoomId)) this.scheduleRooms(); }));
+            // the phone's SIM texts changed: its threads read again
+            this.unsubscribe.push(moqui.chat.on('simChanged', () => { clearTimeout(this.simTimer); this.simTimer = setTimeout(() => this.loadSimRooms(), 300); }));
         }
+        // back to the front: the phone's SIM threads read again (a text may have come while away)
+        this.onSimVisible = () => { if (document.visibilityState === 'visible' && this.simLoaded) this.loadSimRooms(); };
+        document.addEventListener('visibilitychange', this.onSimVisible);
         // this app shows another person's requests to verify (otherRequests): the shell's own dialog leaves them to it
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, true);
         this.registerKeys();
@@ -11516,7 +11898,9 @@ module.exports = {
         if (this.unregisterKeys) this.unregisterKeys();
         clearTimeout(this.roomsTimer);
         clearTimeout(this.feedTimer);
+        clearTimeout(this.simTimer);
         clearInterval(this.heldTimer);
+        document.removeEventListener('visibilitychange', this.onSimVisible);
     }
 };
         })(module.exports);
@@ -11545,6 +11929,7 @@ module.exports = {
                   const _component_q_skeleton = _resolveComponent("q-skeleton")
                   const _component_q_badge = _resolveComponent("q-badge")
                   const _component_chat_room = _resolveComponent("chat-room")
+                  const _component_chat_sim_thread = _resolveComponent("chat-sim-thread")
                   const _component_m_text_area = _resolveComponent("m-text-area")
                   const _component_m_drop_down = _resolveComponent("m-drop-down")
                   const _component_m_dialog = _resolveComponent("m-dialog")
@@ -12511,7 +12896,7 @@ module.exports = {
                         class: "col column no-wrap",
                         style: {"min-width":"0"}
                       }, [
-                        (_ctx.roomId && _ctx.loaded)
+                        (_ctx.roomId && _ctx.loaded && !_ctx.simOpen)
                           ? (_openBlock(), _createBlock(_component_chat_room, {
                               key: _ctx.roomId,
                               ref: "room",
@@ -12534,117 +12919,131 @@ module.exports = {
                               onRead: _ctx.onRoomRead,
                               onFirstSent: $event => (_ctx.firstMessage = null)
                             }, null, 8, ["bubbles", "single", "base", "room-id", "me", "prefs", "seq", "thread", "can-go-back", "link-base", "rooms", "first-message", "onBack", "onThread", "onChanged", "onLeft", "onRead", "onFirstSent"]))
-                          : (_ctx.pendingDirect)
-                            ? (_openBlock(), _createElementBlock("div", {
-                                key: 1,
-                                class: "col column no-wrap m-chat-pending-direct"
-                              }, [
-                                _createElementVNode("div", { class: "row items-center no-wrap q-pa-sm" }, [
-                                  (_ctx.stacked)
-                                    ? (_openBlock(), _createBlock(_component_q_btn, {
-                                        key: 0,
-                                        flat: "",
-                                        round: "",
-                                        dense: "",
-                                        icon: "sym_o_arrow_back",
-                                        "aria-label": _ctx.t('Back to chats'),
-                                        onClick: _ctx.closeRoom
-                                      }, null, 8, ["aria-label", "onClick"]))
-                                    : _createCommentVNode("", true),
-                                  _createVNode(_component_q_icon, {
-                                    name: "sym_o_person_add",
-                                    size: "22px",
-                                    class: "q-mx-sm m-muted"
-                                  }),
-                                  _createElementVNode("div", { class: "col text-subtitle1 ellipsis" }, _toDisplayString(_ctx.pendingDirect.name || _ctx.t('New direct message')), 1)
-                                ]),
-                                _createVNode(_component_q_separator),
-                                (_ctx.pendingLabel)
-                                  ? (_openBlock(), _createElementBlock("div", {
-                                      key: 0,
-                                      class: "row no-wrap items-center q-px-sm q-py-xs text-caption m-tonal m-chat-pending-e2ee",
-                                      "data-e2ee": _ctx.pendingLabel.state
-                                    }, [
-                                      _createVNode(_component_q_icon, {
-                                        name: _ctx.pendingLabel.icon,
-                                        size: "16px",
-                                        class: _normalizeClass(_ctx.pendingLabel.lock ? 'text-positive' : 'm-muted')
-                                      }, null, 8, ["name", "class"]),
-                                      _createElementVNode("span", { class: "col q-ml-xs" }, _toDisplayString(_ctx.pendingLabel.banner), 1)
-                                    ], 8, ["data-e2ee"]))
-                                  : _createCommentVNode("", true),
-                                _createElementVNode("div", { class: "col column items-center justify-center q-pa-lg text-center m-muted" }, [
-                                  _createVNode(_component_q_icon, {
-                                    name: "sym_o_chat",
-                                    size: "48px"
-                                  }),
-                                  _createElementVNode("div", { class: "text-caption q-mt-sm" }, _toDisplayString(_ctx.t('No conversation yet: it starts when you send your first message.')), 1)
-                                ]),
-                                _createElementVNode("div", { class: "row items-end no-wrap q-pa-sm q-gutter-x-sm" }, [
-                                  _createElementVNode("div", { class: "col" }, [
-                                    _createVNode(_component_m_text_area, {
-                                      modelValue: _ctx.pendingDirect.text,
-                                      "onUpdate:modelValue": $event => ((_ctx.pendingDirect.text) = $event),
-                                      name: "pendingDirectText",
-                                      autogrow: "",
-                                      rows: "1",
-                                      label: _ctx.t('Message'),
-                                      onKeydown: _withKeys(_withModifiers(_ctx.sendPendingDirect, ["exact","prevent"]), ["enter"])
-                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeydown"])
-                                  ]),
-                                  _createVNode(_component_q_btn, {
-                                    unelevated: "",
-                                    round: "",
-                                    color: "primary",
-                                    icon: "sym_o_send",
-                                    class: "m-chat-pending-send",
-                                    "aria-label": _ctx.t('Send'),
-                                    loading: _ctx.pendingDirect.busy,
-                                    disable: !String(_ctx.pendingDirect.text || '').trim(),
-                                    onClick: _ctx.sendPendingDirect
-                                  }, null, 8, ["aria-label", "loading", "disable", "onClick"])
-                                ])
-                              ]))
-                            : (_ctx.single)
+                          : (_ctx.roomId && _ctx.loaded && _ctx.simOpen)
+                            ? (_openBlock(), _createBlock(_component_chat_sim_thread, {
+                                key: 'thread:' + _ctx.roomId,
+                                "room-id": _ctx.roomId,
+                                room: _ctx.simRoom,
+                                draft: _ctx.simDraft && _ctx.simDraft.roomId === _ctx.roomId ? _ctx.simDraft.text : '',
+                                ready: _ctx.simLoaded,
+                                "can-go-back": _ctx.stacked && !_ctx.single,
+                                onBack: _ctx.closeRoom,
+                                onChanged: _ctx.loadSimRooms,
+                                onRead: _ctx.onRoomRead,
+                                onDeleted: _ctx.onLeft,
+                                onCreated: _ctx.onSimCreated
+                              }, null, 8, ["room-id", "room", "draft", "ready", "can-go-back", "onBack", "onChanged", "onRead", "onDeleted", "onCreated"]))
+                            : (_ctx.pendingDirect)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 2,
-                                  class: "col column items-center justify-center q-pa-lg text-center m-muted m-chat-single-empty"
+                                  class: "col column no-wrap m-chat-pending-direct"
                                 }, [
-                                  _createVNode(_component_q_icon, {
-                                    name: "sym_o_chat",
-                                    size: "56px"
-                                  }),
-                                  _createElementVNode("div", { class: "text-subtitle1 q-mt-sm" }, _toDisplayString(_ctx.loaded ? _ctx.t('No conversation yet') : ''), 1)
-                                ]))
-                              : (_openBlock(), _createElementBlock("div", {
-                                  key: 3,
-                                  class: "col column items-center justify-center q-pa-lg text-center m-muted"
-                                }, [
-                                  _createVNode(_component_q_icon, {
-                                    name: "sym_o_chat",
-                                    size: "56px"
-                                  }),
-                                  _createElementVNode("div", { class: "text-subtitle1 q-mt-sm" }, _toDisplayString(_ctx.t('Pick a conversation')), 1),
-                                  _createElementVNode("div", { class: "text-caption q-mb-md" }, _toDisplayString(_ctx.t('Or start a new one: a direct message or a room.')), 1),
-                                  _createElementVNode("div", { class: "row q-gutter-sm justify-center" }, [
+                                  _createElementVNode("div", { class: "row items-center no-wrap q-pa-sm" }, [
+                                    (_ctx.stacked)
+                                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 0,
+                                          flat: "",
+                                          round: "",
+                                          dense: "",
+                                          icon: "sym_o_arrow_back",
+                                          "aria-label": _ctx.t('Back to chats'),
+                                          onClick: _ctx.closeRoom
+                                        }, null, 8, ["aria-label", "onClick"]))
+                                      : _createCommentVNode("", true),
+                                    _createVNode(_component_q_icon, {
+                                      name: "sym_o_person_add",
+                                      size: "22px",
+                                      class: "q-mx-sm m-muted"
+                                    }),
+                                    _createElementVNode("div", { class: "col text-subtitle1 ellipsis" }, _toDisplayString(_ctx.pendingDirect.name || _ctx.t('New direct message')), 1)
+                                  ]),
+                                  _createVNode(_component_q_separator),
+                                  (_ctx.pendingLabel)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "row no-wrap items-center q-px-sm q-py-xs text-caption m-tonal m-chat-pending-e2ee",
+                                        "data-e2ee": _ctx.pendingLabel.state
+                                      }, [
+                                        _createVNode(_component_q_icon, {
+                                          name: _ctx.pendingLabel.icon,
+                                          size: "16px",
+                                          class: _normalizeClass(_ctx.pendingLabel.lock ? 'text-positive' : 'm-muted')
+                                        }, null, 8, ["name", "class"]),
+                                        _createElementVNode("span", { class: "col q-ml-xs" }, _toDisplayString(_ctx.pendingLabel.banner), 1)
+                                      ], 8, ["data-e2ee"]))
+                                    : _createCommentVNode("", true),
+                                  _createElementVNode("div", { class: "col column items-center justify-center q-pa-lg text-center m-muted" }, [
+                                    _createVNode(_component_q_icon, {
+                                      name: "sym_o_chat",
+                                      size: "48px"
+                                    }),
+                                    _createElementVNode("div", { class: "text-caption q-mt-sm" }, _toDisplayString(_ctx.t('No conversation yet: it starts when you send your first message.')), 1)
+                                  ]),
+                                  _createElementVNode("div", { class: "row items-end no-wrap q-pa-sm q-gutter-x-sm" }, [
+                                    _createElementVNode("div", { class: "col" }, [
+                                      _createVNode(_component_m_text_area, {
+                                        modelValue: _ctx.pendingDirect.text,
+                                        "onUpdate:modelValue": $event => ((_ctx.pendingDirect.text) = $event),
+                                        name: "pendingDirectText",
+                                        autogrow: "",
+                                        rows: "1",
+                                        label: _ctx.t('Message'),
+                                        onKeydown: _withKeys(_withModifiers(_ctx.sendPendingDirect, ["exact","prevent"]), ["enter"])
+                                      }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeydown"])
+                                    ]),
                                     _createVNode(_component_q_btn, {
                                       unelevated: "",
-                                      "no-caps": "",
+                                      round: "",
                                       color: "primary",
-                                      icon: "sym_o_person_add",
-                                      label: _ctx.t('New direct message'),
-                                      onClick: $event => (_ctx.openNewDirect())
-                                    }, null, 8, ["label", "onClick"]),
-                                    _createVNode(_component_q_btn, {
-                                      unelevated: "",
-                                      "no-caps": "",
-                                      class: "m-btn-tonal",
-                                      icon: "sym_o_group_add",
-                                      label: _ctx.t('New room'),
-                                      onClick: $event => (_ctx.openNewRoom())
-                                    }, null, 8, ["label", "onClick"])
+                                      icon: "sym_o_send",
+                                      class: "m-chat-pending-send",
+                                      "aria-label": _ctx.t('Send'),
+                                      loading: _ctx.pendingDirect.busy,
+                                      disable: !String(_ctx.pendingDirect.text || '').trim(),
+                                      onClick: _ctx.sendPendingDirect
+                                    }, null, 8, ["aria-label", "loading", "disable", "onClick"])
                                   ])
                                 ]))
+                              : (_ctx.single)
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 3,
+                                    class: "col column items-center justify-center q-pa-lg text-center m-muted m-chat-single-empty"
+                                  }, [
+                                    _createVNode(_component_q_icon, {
+                                      name: "sym_o_chat",
+                                      size: "56px"
+                                    }),
+                                    _createElementVNode("div", { class: "text-subtitle1 q-mt-sm" }, _toDisplayString(_ctx.loaded ? _ctx.t('No conversation yet') : ''), 1)
+                                  ]))
+                                : (_openBlock(), _createElementBlock("div", {
+                                    key: 4,
+                                    class: "col column items-center justify-center q-pa-lg text-center m-muted"
+                                  }, [
+                                    _createVNode(_component_q_icon, {
+                                      name: "sym_o_chat",
+                                      size: "56px"
+                                    }),
+                                    _createElementVNode("div", { class: "text-subtitle1 q-mt-sm" }, _toDisplayString(_ctx.t('Pick a conversation')), 1),
+                                    _createElementVNode("div", { class: "text-caption q-mb-md" }, _toDisplayString(_ctx.t('Or start a new one: a direct message or a room.')), 1),
+                                    _createElementVNode("div", { class: "row q-gutter-sm justify-center" }, [
+                                      _createVNode(_component_q_btn, {
+                                        unelevated: "",
+                                        "no-caps": "",
+                                        color: "primary",
+                                        icon: "sym_o_person_add",
+                                        label: _ctx.t('New direct message'),
+                                        onClick: $event => (_ctx.openNewDirect())
+                                      }, null, 8, ["label", "onClick"]),
+                                      _createVNode(_component_q_btn, {
+                                        unelevated: "",
+                                        "no-caps": "",
+                                        class: "m-btn-tonal",
+                                        icon: "sym_o_group_add",
+                                        label: _ctx.t('New room'),
+                                        onClick: $event => (_ctx.openNewRoom())
+                                      }, null, 8, ["label", "onClick"])
+                                    ])
+                                  ]))
                       ], 512), [
                         [_vShow, _ctx.single || !_ctx.stacked || _ctx.roomId || _ctx.pendingDirect]
                       ])
@@ -13319,7 +13718,7 @@ module.exports = {
                                       _: 1
                                     }, 8, ["aria-label", "onClick"]))
                                   : _createCommentVNode("", true),
-                                (_ctx.room.notConnected)
+                                (_ctx.room.notConnected && !_ctx.simLine)
                                   ? (_openBlock(), _createBlock(_component_q_chip, {
                                       key: 8,
                                       dense: "",
@@ -13349,23 +13748,36 @@ module.exports = {
                                       }, null, 2),
                                       _createTextVNode(_toDisplayString(_ctx.presenceText(_ctx.room.otherUserId)), 1)
                                     ], 64))
-                                  : (_ctx.room.record)
-                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
-                                        (_ctx.room.record.url)
-                                          ? (_openBlock(), _createElementBlock("a", {
-                                              key: 0,
-                                              href: "#",
-                                              class: "text-primary",
-                                              onClick: _withModifiers($event => (_ctx.go(_ctx.room.record.url)), ["prevent"])
-                                            }, _toDisplayString(_ctx.recordLabel), 9, ["onClick"]))
-                                          : (_openBlock(), _createElementBlock("span", { key: 1 }, _toDisplayString(_ctx.recordLabel), 1)),
-                                        (_ctx.room.topic && _ctx.room.topic !== _ctx.recordLabel)
-                                          ? (_openBlock(), _createElementBlock("span", { key: 2 }, " · " + _toDisplayString(_ctx.room.topic), 1))
-                                          : _createCommentVNode("", true)
-                                      ], 64))
-                                    : (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
-                                        _createTextVNode(_toDisplayString(_ctx.room.topic || _ctx.roomKindText), 1)
-                                      ], 64))
+                                  : (_ctx.simLine)
+                                    ? (_openBlock(), _createElementBlock("span", {
+                                        key: 1,
+                                        class: "text-warning m-chat-sim-line",
+                                        "data-signed-out": _ctx.simLine.signedOut ? 'yes' : 'no'
+                                      }, [
+                                        _createVNode(_component_q_icon, {
+                                          name: "sym_o_phonelink_off",
+                                          size: "14px",
+                                          class: "q-mr-xs"
+                                        }),
+                                        _createTextVNode(_toDisplayString(_ctx.simLine.full), 1)
+                                      ], 8, ["data-signed-out"]))
+                                    : (_ctx.room.record)
+                                      ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                                          (_ctx.room.record.url)
+                                            ? (_openBlock(), _createElementBlock("a", {
+                                                key: 0,
+                                                href: "#",
+                                                class: "text-primary",
+                                                onClick: _withModifiers($event => (_ctx.go(_ctx.room.record.url)), ["prevent"])
+                                              }, _toDisplayString(_ctx.recordLabel), 9, ["onClick"]))
+                                            : (_openBlock(), _createElementBlock("span", { key: 1 }, _toDisplayString(_ctx.recordLabel), 1)),
+                                          (_ctx.room.topic && _ctx.room.topic !== _ctx.recordLabel)
+                                            ? (_openBlock(), _createElementBlock("span", { key: 2 }, " · " + _toDisplayString(_ctx.room.topic), 1))
+                                            : _createCommentVNode("", true)
+                                        ], 64))
+                                      : (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
+                                          _createTextVNode(_toDisplayString(_ctx.room.topic || _ctx.roomKindText), 1)
+                                        ], 64))
                               ])
                             ]),
                             (!_ctx.isDirect && !_ctx.narrow)
@@ -22162,6 +22574,327 @@ module.exports = {
                     ]),
                     _: 1
                   }, 8, ["model-value", "title", "onUpdate:modelValue"]))
+                }
+            })();
+            delete target.template;
+        }
+        {
+            const target = component.components["chat-sim-thread"];
+            target.render = (function () {
+                const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
+
+                return function render(_ctx, _cache) {
+                  const _component_q_tooltip = _resolveComponent("q-tooltip")
+                  const _component_q_btn = _resolveComponent("q-btn")
+                  const _component_q_avatar = _resolveComponent("q-avatar")
+                  const _component_q_icon = _resolveComponent("q-icon")
+                  const _component_q_item_section = _resolveComponent("q-item-section")
+                  const _component_q_item = _resolveComponent("q-item")
+                  const _component_q_list = _resolveComponent("q-list")
+                  const _component_q_menu = _resolveComponent("q-menu")
+                  const _component_q_separator = _resolveComponent("q-separator")
+                  const _component_q_spinner = _resolveComponent("q-spinner")
+                  const _component_m_text_area = _resolveComponent("m-text-area")
+                  const _directive_close_popup = _resolveDirective("close-popup")
+
+                  return (_openBlock(), _createElementBlock("div", {
+                    class: "column no-wrap m-chat-phone m-chat-sim-thread",
+                    style: {"height":"100%","min-height":"0"},
+                    "data-sim-thread": _ctx.roomId
+                  }, [
+                    _createElementVNode("div", {
+                      class: "row items-center no-wrap q-px-sm q-py-xs",
+                      style: {"min-height":"52px"}
+                    }, [
+                      (_ctx.canGoBack)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 0,
+                            flat: "",
+                            round: "",
+                            dense: "",
+                            icon: "sym_o_arrow_back",
+                            "aria-label": _ctx.t('Back to chats'),
+                            class: "q-mr-xs m-chat-back",
+                            onClick: $event => (_ctx.$emit('back'))
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Back to chats')), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["aria-label", "onClick"]))
+                        : _createCommentVNode("", true),
+                      _createVNode(_component_q_avatar, {
+                        size: "34px",
+                        rounded: "",
+                        class: "m-tonal text-primary",
+                        icon: "sym_o_sim_card"
+                      }),
+                      _createElementVNode("div", {
+                        class: "col q-ml-sm",
+                        style: {"min-width":"0"}
+                      }, [
+                        _createElementVNode("div", { class: "row items-center no-wrap" }, [
+                          _createElementVNode("span", {
+                            class: "text-subtitle1 text-weight-medium ellipsis",
+                            title: _ctx.title
+                          }, _toDisplayString(_ctx.title), 9, ["title"]),
+                          _createVNode(_component_q_icon, {
+                            name: "sym_o_lock_open",
+                            size: "16px",
+                            class: "q-ml-xs m-muted m-chat-not-e2ee",
+                            "data-e2ee": _ctx.label.state,
+                            "aria-label": _ctx.label.text
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.label.text), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["data-e2ee", "aria-label"])
+                        ]),
+                        _createElementVNode("div", { class: "text-caption m-muted ellipsis" }, _toDisplayString(_ctx.t('Texts on this phone')), 1)
+                      ]),
+                      (_ctx.room && !_ctx.room.simNew)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
+                            flat: "",
+                            round: "",
+                            dense: "",
+                            icon: "sym_o_more_vert",
+                            "aria-label": _ctx.t('Conversation menu')
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_menu, {
+                                anchor: "bottom right",
+                                self: "top right"
+                              }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_list, {
+                                    dense: "",
+                                    style: {"min-width":"200px"}
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                        clickable: "",
+                                        class: "m-chat-sim-delete",
+                                        onClick: _ctx.remove
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_delete",
+                                                color: "negative"
+                                              })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('Delete the conversation')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"])), [
+                                        [_directive_close_popup]
+                                      ])
+                                    ]),
+                                    _: 1
+                                  })
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["aria-label"]))
+                        : _createCommentVNode("", true)
+                    ]),
+                    _createVNode(_component_q_separator),
+                    (_ctx.room)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 0,
+                          class: "row no-wrap items-center q-px-sm q-py-xs text-caption m-tonal m-chat-e2ee-banner",
+                          "data-e2ee": _ctx.label.state
+                        }, [
+                          _createVNode(_component_q_icon, {
+                            name: _ctx.label.icon,
+                            size: "16px",
+                            class: "m-muted"
+                          }, null, 8, ["name"]),
+                          _createElementVNode("span", { class: "col q-ml-xs m-chat-e2ee-banner-text" }, _toDisplayString(_ctx.label.banner), 1)
+                        ], 8, ["data-e2ee"]))
+                      : _createCommentVNode("", true),
+                    _createElementVNode("div", {
+                      ref: "scroller",
+                      class: "col scroll q-py-sm",
+                      style: {"min-height":"0"}
+                    }, [
+                      (!_ctx.ready || (_ctx.loading && !_ctx.messages.length))
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 0,
+                            class: "row justify-center q-pa-md"
+                          }, [
+                            _createVNode(_component_q_spinner, {
+                              size: "24px",
+                              color: "grey-6"
+                            })
+                          ]))
+                        : (!_ctx.room || _ctx.unavailable)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 1,
+                              class: "column items-center q-pa-lg text-center m-muted m-chat-sim-gone"
+                            }, [
+                              _createVNode(_component_q_icon, {
+                                name: "sym_o_sim_card",
+                                size: "40px"
+                              }),
+                              _createElementVNode("div", { class: "text-caption q-mt-sm" }, _toDisplayString(_ctx.t('This conversation is not on this phone')), 1)
+                            ]))
+                          : (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                              (_ctx.more)
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 0,
+                                    class: "row justify-center q-pb-sm"
+                                  }, [
+                                    _createVNode(_component_q_btn, {
+                                      flat: "",
+                                      dense: "",
+                                      "no-caps": "",
+                                      color: "primary",
+                                      label: _ctx.t('Older messages'),
+                                      loading: _ctx.loading,
+                                      onClick: _ctx.loadOlder
+                                    }, null, 8, ["label", "loading", "onClick"])
+                                  ]))
+                                : _createCommentVNode("", true),
+                              (!_ctx.messages.length)
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 1,
+                                    class: "text-caption m-muted text-center q-pa-md"
+                                  }, _toDisplayString(_ctx.t('No messages yet')), 1))
+                                : _createCommentVNode("", true),
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.messages, (message, index) => {
+                                return (_openBlock(), _createElementBlock(_Fragment, {
+                                  key: message.id
+                                }, [
+                                  (_ctx.dayOf(index))
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "row items-center no-wrap q-my-sm m-chat-day"
+                                      }, [
+                                        _createElementVNode("span", { class: "text-caption m-muted" }, _toDisplayString(_ctx.dayOf(index)), 1)
+                                      ]))
+                                    : _createCommentVNode("", true),
+                                  _createElementVNode("div", {
+                                    class: _normalizeClass(["row no-wrap q-pl-xs q-pr-sm q-mt-sm m-chat-msg m-chat-bubble m-chat-in-direct m-chat-sim-message", message.outgoing ? 'm-chat-mine' : '']),
+                                    "data-status": message.status,
+                                    role: "article"
+                                  }, [
+                                    _createElementVNode("div", {
+                                      style: {"width":"40px","min-width":"40px"},
+                                      class: "q-pr-sm m-chat-avatar"
+                                    }),
+                                    _createElementVNode("div", {
+                                      class: "col m-chat-body",
+                                      style: {"min-width":"0"}
+                                    }, [
+                                      (!message.outgoing && _ctx.group && message.sender)
+                                        ? (_openBlock(), _createElementBlock("div", {
+                                            key: 0,
+                                            class: "text-weight-medium m-chat-sim-sender",
+                                            style: {"font-size":"12px"}
+                                          }, _toDisplayString(_ctx.senderName(message)), 1))
+                                        : _createCommentVNode("", true),
+                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(message.files, (file, at) => {
+                                        return (_openBlock(), _createElementBlock(_Fragment, { key: at }, [
+                                          (file.dataUrl)
+                                            ? (_openBlock(), _createElementBlock("img", {
+                                                key: 0,
+                                                src: file.dataUrl,
+                                                alt: file.name || _ctx.t('Picture'),
+                                                style: {"max-width":"100%","border-radius":"8px","display":"block"},
+                                                class: "q-mb-xs"
+                                              }, null, 8, ["src", "alt"]))
+                                            : (_openBlock(), _createElementBlock("div", {
+                                                key: 1,
+                                                class: "text-caption"
+                                              }, [
+                                                _createVNode(_component_q_icon, {
+                                                  name: "sym_o_attachment",
+                                                  size: "14px",
+                                                  class: "q-mr-xs"
+                                                }),
+                                                _createTextVNode(_toDisplayString(file.name || (_ctx.isPicture(file) ? _ctx.t('Picture') : _ctx.t('File'))), 1)
+                                              ]))
+                                        ], 64))
+                                      }), 128)),
+                                      (message.text)
+                                        ? (_openBlock(), _createElementBlock("div", {
+                                            key: 1,
+                                            class: "text-body2",
+                                            style: {"white-space":"pre-wrap","overflow-wrap":"anywhere"}
+                                          }, _toDisplayString(message.text), 1))
+                                        : _createCommentVNode("", true),
+                                      _createElementVNode("span", { class: "m-chat-stamp" }, [
+                                        _createTextVNode(_toDisplayString(_ctx.timeText(message.date)), 1),
+                                        (_ctx.statusText(message))
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                              _createTextVNode(" · "),
+                                              _createElementVNode("span", {
+                                                class: _normalizeClass(message.status === 'failed' ? 'text-negative' : '')
+                                              }, _toDisplayString(_ctx.statusText(message)), 3)
+                                            ], 64))
+                                          : _createCommentVNode("", true)
+                                      ])
+                                    ])
+                                  ], 10, ["data-status"])
+                                ], 64))
+                              }), 128))
+                            ], 64))
+                    ], 512),
+                    (_ctx.room && !_ctx.unavailable)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 1,
+                          class: "row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer"
+                        }, [
+                          _createElementVNode("div", { class: "col" }, [
+                            _createVNode(_component_m_text_area, {
+                              modelValue: _ctx.text,
+                              "onUpdate:modelValue": $event => ((_ctx.text) = $event),
+                              name: "simText",
+                              autogrow: "",
+                              rows: "1",
+                              label: _ctx.noReply ? _ctx.t('This sender takes no replies') : _ctx.label.hint,
+                              disable: _ctx.noReply,
+                              onKeydown: _withKeys(_withModifiers(_ctx.send, ["exact","prevent"]), ["enter"]),
+                              onFocus: _ctx.toBottom
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "disable", "onKeydown", "onFocus"])
+                          ]),
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            round: "",
+                            color: "primary",
+                            icon: "sym_o_send",
+                            class: "m-chat-sim-send",
+                            "aria-label": _ctx.t('Send'),
+                            loading: _ctx.sending,
+                            disable: _ctx.noReply || !String(_ctx.text || '').trim(),
+                            onClick: _ctx.send
+                          }, null, 8, ["aria-label", "loading", "disable", "onClick"])
+                        ]))
+                      : _createCommentVNode("", true)
+                  ], 8, ["data-sim-thread"]))
                 }
             })();
             delete target.template;
@@ -31805,6 +32538,8 @@ module.exports = {
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+// a line's key for the line select: sim:<subId>, number:<number>, moqui
+const lineKeyOf = (line) => (line.kind === 'sim' ? 'sim:' + line.subId : line.kind === 'number' ? 'number:' + (line.number || '') : 'moqui');
 const KEYS = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'],
     ['*', ''], ['0', '+'], ['#', '']].map(([key, letters]) => ({ key, letters }));
 module.exports = {
@@ -31812,7 +32547,10 @@ module.exports = {
     inject: { mScreen: { default: null } },
     data() {
         return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
-            fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0 };
+            fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
+            // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
+            phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
+            recents: [], recentsBefore: null, recentsBusy: false, recentsLoaded: false, serverFirst: [], contactNames: {} };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
@@ -31826,7 +32564,9 @@ module.exports = {
         params() { return (this.mScreen && this.mScreen.parameters) || this.$root.currentParameters || {}; },
         callerIdOptions() {
             return this.data.callerIdList.map((n) => ({ value: n.phoneNumber, label: n.phoneNumber + (n.description ? ' · ' + n.description : '') }));
-        }
+        },
+        lineOptions() { return this.lineList.map((line) => ({ value: lineKeyOf(line), label: this.lineLabel(line) })); },
+        selectedLine() { return this.lineList.find((line) => lineKeyOf(line) === this.lineKey) || null; }
     },
     watch: {
         // another tel: or sip: link while the Dialer is shown (the desktop client's shell keeps the screen): its number
@@ -31839,6 +32579,7 @@ module.exports = {
         this.load();
         this.fill(this.numberParam);
         if (this.chooseParam) this.askAccount();
+        this.detectPhone();
     },
     beforeUnmount() { if (this.timer) clearTimeout(this.timer); },
     methods: {
@@ -31876,15 +32617,18 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadLines();
             }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
         press(key) {
             // 00 at the start is read as + by the server's rules; a live call's keys are m-call's keypad
             this.text = (this.text || '') + key;
-            this.search();
+            this.typed();
         },
-        back() { this.text = (this.text || '').slice(0, -1); this.search(); },
-        pick(number) { this.text = number; this.results = []; this.search(); },
+        back() { this.text = (this.text || '').slice(0, -1); this.typed(); },
+        // typed: no person picked, so never a Moqui call (chat never links a number to a user)
+        typed() { this.pickedUserId = null; this.search(); },
+        pick(number, userId) { this.text = number; this.pickedUserId = userId || null; this.results = []; this.search(); },
         search() {
             if (this.timer) clearTimeout(this.timer);
             const text = (this.text || '').trim();
@@ -31896,10 +32640,137 @@ module.exports = {
                     const json = result.json || {};
                     this.number = json.number || null;
                     this.results = /^[+0-9*#()\-. ]+$/.test(text) && json.number ? [] : (json.resultList || []);
-                }, () => null);
+                    this.loadLines();
+                }, () => this.loadLines());
             }, 250);
         },
+        // ---- the phone APK (plans/Comms-Messaging2.md §3) ----
+        simHost() { const desktop = window.moquiDesktop; return desktop && desktop.sim ? desktop.sim : null; },
+        detectPhone() {
+            const sim = this.simHost();
+            if (!sim) return;
+            Promise.resolve(sim.state()).then((state) => {
+                if (!state || !state.dialer || state.dialer.built !== true) return;
+                this.phone = true;
+                this.loadRecents(true);
+            }, () => null);
+        },
+        // the lines for this call and the default among them, from the merged log (the host's line.rs)
+        loadLines() {
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim) return;
+            const seq = ++this.lineSeq;
+            Promise.resolve(sim.lines({ for: 'dial', numbers: this.data.callerIdList.map((n) => n.phoneNumber),
+                person: { number: this.number || this.text || '', userId: this.pickedUserId || '' }, serverCalls: this.serverFirst }))
+                .then((answer) => {
+                    if (seq !== this.lineSeq || !answer || Array.isArray(answer)) return;
+                    this.sims = answer.simList || [];
+                    this.lineList = answer.lineList || [];
+                    const chosen = answer.defaultLine || this.lineList[0] || null;
+                    this.lineKey = chosen ? lineKeyOf(chosen) : null;
+                }, () => null);
+        },
+        lineLabel(line) {
+            if (!line) return '';
+            if (line.kind === 'sim') {
+                const sim = this.sims.find((one) => one.subId === line.subId);
+                return t('SIM {slot}').replace('{slot}', sim ? sim.slot : '') + (sim && sim.carrier ? ' · ' + sim.carrier : '');
+            }
+            if (line.kind === 'number') return line.number || t('Your number');
+            return t('MR Moqui call');
+        },
+        // Recents: the server's calls before the page's time (dialRecents; none offline) merged by the host with the
+        // phone's call log; the first page marks missed calls seen on both
+        loadRecents(first) {
+            const sim = this.simHost();
+            if (!sim || this.recentsBusy) return;
+            this.recentsBusy = true;
+            const before = first ? null : this.recentsBefore;
+            moqui.request(this.url('dialRecents'), { params: { pageSize: 30, beforeDate: before || '' } })
+                .then((result) => (result.json && result.json.callList) || [], () => [])
+                .then((serverCalls) => Promise.resolve(sim.callLog({ serverCalls, before, limit: 30, markSeen: !!first })).then((answer) => {
+                    const calls = (answer && answer.calls) || [];
+                    this.recents = first ? calls : this.recents.concat(calls);
+                    this.recentsBefore = (answer && answer.before) || null;
+                    this.recentsLoaded = true;
+                    this.recentsBusy = false;
+                    this.nameRecents(calls);
+                    if (first) {
+                        this.serverFirst = serverCalls;
+                        this.loadLines();
+                        moqui.request(this.url('dialMissedSeen'), { method: 'POST', params: {} }).catch(() => null);
+                    }
+                }))
+                .catch(() => { this.recentsBusy = false; this.recentsLoaded = true; });
+        },
+        // names from the phone's contacts (the shell's contactNames), else the server's
+        nameRecents(calls) {
+            const desktop = window.moquiDesktop;
+            const numbers = calls.filter((r) => r.number && /^tel:/.test(r.key)).map((r) => r.number).slice(0, 50);
+            if (!desktop || typeof desktop.contactNames !== 'function' || !numbers.length) return;
+            Promise.resolve(desktop.contactNames(numbers)).then((names) => {
+                if (names && typeof names === 'object') this.contactNames = Object.assign({}, this.contactNames, names);
+            }, () => null);
+        },
+        recentName(r) { return this.contactNames[r.number] || r.name || r.number || t('Unknown number'); },
+        recentIcon(r) {
+            if (r.outcome === 'missed') return 'sym_o_call_missed';
+            if (r.outcome === 'blocked') return 'sym_o_block';
+            if (r.outcome === 'declined') return 'sym_o_call_end';
+            return r.direction === 'out' ? 'sym_o_call_made' : 'sym_o_call_received';
+        },
+        when(time) {
+            const date = new Date(Number(time) || 0);
+            return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+        pickRecent(r) {
+            this.pickedUserId = r.userId || null;
+            this.text = r.number || this.recentName(r);
+            this.number = r.number || null;
+            this.results = [];
+            if (r.number) this.search(); else this.loadLines();
+        },
+        // Call: in the phone APK the host first (a SIM call, or an emergency number whatever the line); a Moqui call to the
+        // user picked; else the provider's number as before
         call() {
+            if (!this.text || this.busy) return;
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim) { this.callServer(); return; }
+            const line = this.selectedLine;
+            if (line && line.kind === 'moqui' && this.pickedUserId && !this.number) { this.callMoqui(); return; }
+            this.busy = true;
+            // as typed, so a SIM call keeps the carrier's own codes
+            Promise.resolve(sim.dial({ number: this.text, line })).then((answer) => {
+                this.busy = false;
+                const state = answer && answer.state;
+                if (state === 'placed') {
+                    this.text = '';
+                    this.number = null;
+                    this.pickedUserId = null;
+                    setTimeout(() => this.loadRecents(true), 3000);
+                } else if (state === 'goOn') {
+                    if (line && line.kind === 'moqui' && this.pickedUserId) this.callMoqui();
+                    else {
+                        if (line && line.kind === 'number' && line.number) this.fromNumber = line.number;
+                        this.callServer();
+                    }
+                } else if (answer && answer.reason === 'noNumber' && !(line && line.kind === 'sim')) {
+                    // not a number the phone calls (a name): the server's search and call
+                    this.callServer();
+                } else {
+                    const reason = answer && answer.reason;
+                    moqui.notifyMessages([], reason === 'permission' ? t('Allow MR Moqui to make phone calls: the notification check has the fix.')
+                        : reason === 'noSim' ? t('No SIM can place this call.') : t('The call was not placed.'));
+                }
+            }, (err) => { this.busy = false; moqui.notifyMessages([], String((err && err.message) || err)); });
+        },
+        callMoqui() {
+            if (!moqui.call || !this.pickedUserId) return;
+            moqui.call.startCall({ calleeUserIdList: [this.pickedUserId], video: false });
+            this.text = '';
+            this.pickedUserId = null;
+        },
+        callServer() {
             if (!this.text || this.busy || this.noConnection) return;
             // a Hide my number code typed on the keypad
             const coded = this.hideCode(this.text);
@@ -31970,7 +32841,7 @@ module.exports = {
                           ]),
                           _: 1
                         }))
-                      : (_ctx.loaded && !_ctx.data.phoneActive)
+                      : (_ctx.loaded && !_ctx.phone && !_ctx.data.phoneActive)
                         ? (_openBlock(), _createBlock(_component_q_banner, {
                             key: 2,
                             dense: "",
@@ -31982,7 +32853,7 @@ module.exports = {
                             ]),
                             _: 1
                           }))
-                        : (_ctx.loaded && !_ctx.data.callerIdList.length)
+                        : (_ctx.loaded && !_ctx.phone && !_ctx.data.callerIdList.length)
                           ? (_openBlock(), _createBlock(_component_q_banner, {
                               key: 3,
                               dense: "",
@@ -31998,7 +32869,7 @@ module.exports = {
                     _createVNode(_component_q_input, {
                       outlined: "",
                       modelValue: _ctx.text,
-                      "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.search],
+                      "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.typed],
                       label: _ctx.t('Name or number'),
                       autofocus: "",
                       clearable: "",
@@ -32048,7 +32919,7 @@ module.exports = {
                                   return (_openBlock(), _createBlock(_component_q_item, {
                                     key: ph.number,
                                     clickable: "",
-                                    onClick: $event => (_ctx.pick(ph.number))
+                                    onClick: $event => (_ctx.pick(ph.number, r.userId))
                                   }, {
                                     default: _withCtx(() => [
                                       _createVNode(_component_q_item_section, { avatar: "" }, {
@@ -32117,24 +32988,37 @@ module.exports = {
                         }, 1032, ["onClick", "aria-label"]))
                       }), 128))
                     ], 8, ["aria-label"]),
-                    (_ctx.data.callerIdList.length > 1)
+                    (_ctx.phone && _ctx.lineOptions.length)
                       ? (_openBlock(), _createBlock(_component_q_select, {
                           key: 6,
                           dense: "",
                           outlined: "",
                           "emit-value": "",
                           "map-options": "",
-                          modelValue: _ctx.fromNumber,
-                          "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
-                          options: _ctx.callerIdOptions,
-                          label: _ctx.t('Call from')
+                          modelValue: _ctx.lineKey,
+                          "onUpdate:modelValue": $event => ((_ctx.lineKey) = $event),
+                          options: _ctx.lineOptions,
+                          label: _ctx.t('Call on'),
+                          class: "m-dialer-line"
                         }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                      : (_ctx.data.callerIdList.length === 1)
-                        ? (_openBlock(), _createElementBlock("div", {
+                      : (!_ctx.phone && _ctx.data.callerIdList.length > 1)
+                        ? (_openBlock(), _createBlock(_component_q_select, {
                             key: 7,
-                            class: "text-caption m-muted"
-                          }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
-                        : _createCommentVNode("", true),
+                            dense: "",
+                            outlined: "",
+                            "emit-value": "",
+                            "map-options": "",
+                            modelValue: _ctx.fromNumber,
+                            "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
+                            options: _ctx.callerIdOptions,
+                            label: _ctx.t('Call from')
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                        : (!_ctx.phone && _ctx.data.callerIdList.length === 1)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 8,
+                              class: "text-caption m-muted"
+                            }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
+                          : _createCommentVNode("", true),
                     _createVNode(_component_q_toggle, {
                       modelValue: _ctx.hideCallerId,
                       "onUpdate:modelValue": $event => ((_ctx.hideCallerId) = $event),
@@ -32148,11 +33032,86 @@ module.exports = {
                       icon: "sym_o_call",
                       label: _ctx.t('Call'),
                       loading: _ctx.busy,
-                      disable: !_ctx.text || !_ctx.data.phoneActive || _ctx.noConnection,
+                      disable: !_ctx.text || (!_ctx.phone && (!_ctx.data.phoneActive || _ctx.noConnection)),
                       onClick: _ctx.call
                     }, null, 8, ["label", "loading", "disable", "onClick"]),
-                    (_ctx.data.recentList.length)
-                      ? (_openBlock(), _createElementBlock("div", { key: 8 }, [
+                    (_ctx.phone)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 9,
+                          class: "m-dialer-recents"
+                        }, [
+                          _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recents')), 1),
+                          _createVNode(_component_q_list, {
+                            dense: "",
+                            separator: ""
+                          }, {
+                            default: _withCtx(() => [
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.recents, (r) => {
+                                return (_openBlock(), _createBlock(_component_q_item, {
+                                  key: r.key + ':' + r.time,
+                                  clickable: "",
+                                  onClick: $event => (_ctx.pickRecent(r))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_item_section, { avatar: "" }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_icon, {
+                                          name: _ctx.recentIcon(r),
+                                          color: r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null
+                                        }, null, 8, ["name", "color"])
+                                      ]),
+                                      _: 2
+                                    }, 1024),
+                                    _createVNode(_component_q_item_section, null, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_label, {
+                                          class: _normalizeClass(r.unseen ? 'text-weight-bold' : '')
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.recentName(r)), 1),
+                                            (r.count > 1)
+                                              ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (" + _toDisplayString(r.count) + ")", 1))
+                                              : _createCommentVNode("", true)
+                                          ]),
+                                          _: 2
+                                        }, 1032, ["class"]),
+                                        _createVNode(_component_q_item_label, { caption: "" }, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.lineLabel(r.line)) + " · " + _toDisplayString(_ctx.when(r.time)), 1)
+                                          ]),
+                                          _: 2
+                                        }, 1024)
+                                      ]),
+                                      _: 2
+                                    }, 1024)
+                                  ]),
+                                  _: 2
+                                }, 1032, ["onClick"]))
+                              }), 128))
+                            ]),
+                            _: 1
+                          }),
+                          (_ctx.recentsLoaded && !_ctx.recents.length)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 0,
+                                class: "text-caption m-muted"
+                              }, _toDisplayString(_ctx.t('No calls yet')), 1))
+                            : _createCommentVNode("", true),
+                          (_ctx.recentsBefore)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 1,
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                label: _ctx.t('More'),
+                                loading: _ctx.recentsBusy,
+                                onClick: $event => (_ctx.loadRecents(false))
+                              }, null, 8, ["label", "loading", "onClick"]))
+                            : _createCommentVNode("", true)
+                        ]))
+                      : _createCommentVNode("", true),
+                    (!_ctx.phone && _ctx.data.recentList.length)
+                      ? (_openBlock(), _createElementBlock("div", { key: 10 }, [
                           _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recent')), 1),
                           _createElementVNode("div", { class: "row q-gutter-xs" }, [
                             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.data.recentList, (r) => {

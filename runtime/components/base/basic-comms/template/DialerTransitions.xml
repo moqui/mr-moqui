@@ -16,8 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
     included by name: dialerData (the user's caller IDs, their own numbers and their ring groups', whether their number is
     hidden, their recent numbers; CallHandlingServices get#DialerData), dialSearch (people and numbers for a text through the
     recipient-source providers, or the framework's users that a number rings; search#Dialable) and dialNumber
-    (VoiceServices place#PhoneCall: the full fraud policy, the caller-ID grant, the emergency path). Each runs in its own
-    transaction as the call transitions do, so a refusal is an answer with reasonCode and errors. -->
+    (VoiceServices place#PhoneCall: the full fraud policy, the caller-ID grant, the emergency path); and for the phone APK's
+    Recents (plans/Comms-Messaging2.md §3, One call log), dialRecents (the user's calls before beforeDate, pageSize of them:
+    CallServices find#Calls, which the phone merges with its own call log) and dialMissedSeen (mark#MissedSeen, as Recents
+    opens). Each runs in its own transaction as the call transitions do, so a refusal is an answer with reasonCode and
+    errors. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <transition name="dialerData" method="get" read-only="true">
         <actions><script><![CDATA[
@@ -35,6 +38,24 @@ along with this software (see the LICENSE.md file). If not, see
                 .requireNewTransaction(true).disableAuthz().call() || {}
             ec.message.clearErrors()
             ec.web.sendJsonResponse({resultList: out.resultList || [], number: out.number || null, failedCount: Array.from(out.failedParts || []).length})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="dialRecents" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const p = ec.web.parameters
+            const out = ec.service.sync().name('org.moqui.call.CallServices.find#Calls').parameters({beforeDate: p.beforeDate || null,
+                pageSize: Math.min(Math.max(Number(p.pageSize) || 30, 1), 100)}).requireNewTransaction(true).disableAuthz().call() || {}
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({callList: Array.from(out.callList || [])})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="dialMissedSeen" method="post">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallServices.mark#MissedSeen').requireNewTransaction(true).disableAuthz().call() || {}
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({markedCount: Number(out.markedCount || 0)})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

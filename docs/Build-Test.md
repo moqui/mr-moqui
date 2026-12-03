@@ -654,6 +654,7 @@ sdkmanager 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.
 ./moq android emulator                       # create (once) and start the moqui-36 AVD, on KVM; adb emu kill
 ./moq android dev                            # build, install and run on it, or on a phone over adb
 ./moq android build --target x86_64 --apk    # debug APK; --release for a release one; aarch64 for phones
+./moq android build --phone                  # the phone APK (SIM texts, default phone app): org.moqui.phone
 scripts/check-android.sh                     # clippy for both Android targets: moqui-client, moqui-client-tauri, the app
 scripts/android-smoke.sh                     # when asked, not in test-all: ready line, frame check, relaunch
 scripts/android-maps-offline.sh              # acceptance MapsOfflinePackage, when asked: offline map packages
@@ -667,7 +668,7 @@ adb reverse tcp:8080 tcp:8080                # app server URL: http://localhost:
 
 `./moq android` (but `init`) first stages the client's shell into `target/mobile-shell`, the same step and layout as
 the desktop bundle's (`stage_client_shell`), which the app embeds as its Tauri assets. The app's host logic is tested on
-the desktop: `./moq test-clients mobile` (a placeholder page stands in for an unstaged shell), and the Tauri glue it
+the desktop: `./moq test-clients mobile` (a placeholder page stands in for an unstaged shell), which also runs the phone APK's tests (`--workspace --features moqui-mobile/phone`, the plugin crates too), and the Tauri glue it
 shares with the desktop app with `./moq test-clients tauri`. How the
 app works on Android is [Mobile-Client](ui/Mobile-Client.md).
 
@@ -686,7 +687,7 @@ emulator's serial, so a phone connected too is no trouble.
 
 #### Release builds and Google Play
 
-`./moq android build --release` makes an AAB and APKs for each target (`--target aarch64` for phones, `--apk` or
+A release makes both APKs: `build --release`, then `build --release --phone` (a direct download, not for Google Play; `google-services.json` needs a client for `org.moqui.phone`). `./moq android build --release` makes an AAB and APKs for each target (`--target aarch64` for phones, `--apk` or
 `--aab` for one), minified by R8 (`gen/android/app/proguard-rules.pro` and wry's rules keep what Rust calls through
 JNI). The version name is the crate's version (`crates/moqui-mobile/Cargo.toml`, passed as the Tauri config's
 `version`) and the version code major·1000000 + minor·1000 + patch, so each release raises the crate's version. As
