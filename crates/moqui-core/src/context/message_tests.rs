@@ -1,0 +1,82 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use super::MessageFacade;
+
+#[test]
+fn nested_error_scopes_restore_validation_errors_without_losing_messages() {
+    let mut facade = MessageFacade::new();
+    facade.add_validation_error("form", "field", "svc", "caller");
+    facade.add_message("before");
+    facade.push_errors();
+    assert!(facade.errors().is_empty());
+    facade.add_error("outer");
+    facade.push_errors();
+    facade.add_validation_error("", "tool", "", "inner");
+    facade.clear_errors();
+    facade.add_message("during");
+    facade.pop_errors();
+    assert_eq!(facade.errors(), ["outer"]);
+    assert!(facade.validation_errors().is_empty());
+    facade.pop_errors();
+    assert_eq!(facade.errors(), ["outer", "caller"]);
+    assert_eq!(facade.validation_errors()[0].field, "field");
+    assert_eq!(facade.messages(), ["before", "during"]);
+    facade.pop_errors();
+    assert_eq!(facade.errors(), ["outer", "caller"]);
+}
+
+/// Java's `getErrorsString`: the errors, then each validation error by `toStringPretty`, once.
+#[test]
+fn the_errors_string_writes_validation_errors_as_java_does() {
+    let mut facade = MessageFacade::new();
+    facade.add_error("plain");
+    facade.add_validation_error(
+        "",
+        "emailAddress",
+        "org.moqui.impl.UserServices.update#UserAccount",
+        "Bad",
+    );
+    facade.add_validation_error("EditThing", "title", "", "Needs a letter");
+    facade.add_validation_error("", "", "", "No field");
+    assert_eq!(
+        facade.errors_text(),
+        [
+            "plain",
+            &format!(
+                "Bad(for field Email Address of service {}",
+                moqui_lib::string::camel_case_to_pretty("org.moqui.impl.UserServices.update#UserAccount")
+            ),
+            "Needs a letter(for field Title on form Edit Thing",
+            "No field(",
+        ]
+    );
+    assert_eq!(facade.errors(), ["plain", "Bad", "Needs a letter", "No field"]);
+    assert_eq!(facade.errors_string(), facade.errors_text().join("\n"));
+}
+
+#[test]
+fn take_errors_since_leaves_the_earlier_errors_and_the_messages() {
+    let mut facade = MessageFacade::new();
+    facade.add_error("before");
+    let mark = facade.error_mark();
+    facade.add_message("info");
+    facade.add_validation_error("", "field", "", "after");
+    assert_eq!(facade.take_errors_since(mark), ["after"]);
+    assert_eq!(facade.errors(), ["before"]);
+    assert!(facade.validation_errors().is_empty());
+    assert_eq!(facade.messages(), ["info"]);
+    facade.clear_errors();
+    assert!(facade.take_errors_since(mark).is_empty());
+}
