@@ -83,6 +83,8 @@ struct State {
     next: u64,
     /// The guids the next sends answer, before made-up ones.
     next_guids: VecDeque<String>,
+    /// The request being answered is done, and its answer lost.
+    dropping: bool,
 }
 
 struct Fake {
@@ -125,6 +127,7 @@ impl Fake {
             webhooks: Vec::new(),
             next: 0,
             next_guids: VecDeque::new(),
+            dropping: false,
         }));
         let served = Arc::clone(&state);
         std::thread::spawn(move || {
@@ -299,11 +302,15 @@ fn answer(state: &Mutex<State>, seen: &Seen, content_type: &str) -> Option<(u16,
         .position(|(prefix, _, _)| key.starts_with(prefix.as_str()))
     {
         let (_, status, body) = state.script.remove(at).unwrap();
-        if status == 0 {
+        if status == 0 && body == "keep" {
+            // done as usual, then no answer: the answer lost
+            state.dropping = true;
+        } else if status == 0 {
             // no answer at all
             return None;
+        } else {
+            return Some((status, "application/json".to_string(), body.into_bytes()));
         }
-        return Some((status, "application/json".to_string(), body.into_bytes()));
     }
     let param = |name: &str| {
         moqui_core::web::form_pairs(&seen.query)
@@ -501,7 +508,12 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
         query: query.to_string(),
         body: buffer[head_end..].to_vec(),
     };
-    match answer(state, &seen, &header("content-type")) {
+    let answered = answer(state, &seen, &header("content-type"));
+    if std::mem::take(&mut state.lock().unwrap().dropping) {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        return;
+    }
+    match answered {
         Some((status, content_type, body)) => {
             let head = format!(
                 "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
@@ -1703,13 +1715,23 @@ fn a_user_connects_their_own_mac_and_an_administrator_adds_one_on_the_network() 
     );
     assert_eq!(out_text(&refused, "reasonCode"), "notHttps");
     errors();
-    let refused = call(
-        "org.moqui.chat.IMessageServices.connect#MyIMessage",
-        &[
-            ("serverUrl", text("https://mac.example.test")),
-            ("password", text(&password())),
-        ],
-    );
+    // a password that reads every message: only from one who signed in just now (an internal login is not)
+    let connect = || {
+        call(
+            "org.moqui.chat.IMessageServices.connect#MyIMessage",
+            &[
+                ("serverUrl", text("https://mac.example.test")),
+                ("password", text(&password())),
+            ],
+        )
+    };
+    assert_eq!(out_text(&connect(), "reasonCode"), "reauthRequired");
+    errors();
+    // a caller that disabled authorization answers for it: then the Mac is asked, and it is not there
+    let refused = {
+        let _authz = bed.ctx.disable_authz();
+        connect()
+    };
     assert_eq!(out_text(&refused, "reasonCode"), "serverRefused");
     errors();
     moqui_lib::env::set_property("moqui_conf__chat__imessage_self_service", "false");
@@ -1724,8 +1746,20 @@ fn a_user_connects_their_own_mac_and_an_administrator_adds_one_on_the_network() 
     assert_eq!(out_text(&off, "reasonCode"), "selfServiceOff");
     errors();
 
-    // alice's own bridge, as Settings shows it
+    // alice's own bridge: her kept password never goes to a new address, which needs it typed again
     login("alice");
+    let moved = {
+        let _authz = bed.ctx.disable_authz();
+        call(
+            "org.moqui.chat.IMessageServices.connect#MyIMessage",
+            &[("serverUrl", text("https://attacker.example.test"))],
+        )
+    };
+    assert_eq!(out_text(&moved, "reasonCode"), "passwordRequired");
+    errors();
+    let kept: Json = serde_json::from_str(&bed.bridge_field("configJson")).unwrap();
+    assert_eq!(kept["serverUrl"], bed.fake.base.as_str(), "nothing changed");
+    // as Settings shows it
     bed.round();
     let mine = ok("org.moqui.chat.IMessageServices.get#MyIMessage", &[]);
     assert_eq!(out_text(&mine, "hasBridge"), "true");
@@ -1849,5 +1883,137 @@ fn typing_reads_and_a_groups_new_name() {
     assert_eq!(
         bed.one("moqui.chat.ChatRoom", &[("chatRoomId", text(&room))]).unwrap()["roomName"],
         "Family trip"
+    );
+}
+
+/// A proxy named in the environment takes a plain-http request unless NO_PROXY names the host: the LAN Mac is refused
+/// then, as the proxy would see its password.
+#[test]
+fn a_proxy_in_the_way_of_a_lan_mac_is_named() {
+    use super::http_proxy_for;
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    }
+    assert!(!http_proxy_for("192.168.1.20", env(&[])));
+    assert!(http_proxy_for(
+        "192.168.1.20",
+        env(&[("HTTP_PROXY", "http://proxy:3128")])
+    ));
+    assert!(http_proxy_for("192.168.1.20", env(&[("all_proxy", "socks5://proxy")])));
+    assert!(!http_proxy_for(
+        "192.168.1.20",
+        env(&[
+            ("HTTP_PROXY", "http://proxy:3128"),
+            ("NO_PROXY", "localhost, 192.168.1.20")
+        ])
+    ));
+    assert!(!http_proxy_for(
+        "mac.lan",
+        env(&[("http_proxy", "http://p"), ("no_proxy", ".lan")])
+    ));
+    assert!(!http_proxy_for(
+        "10.0.0.2",
+        env(&[("http_proxy", "http://p"), ("no_proxy", "*")])
+    ));
+    // a range is not read: the proxy is taken to apply
+    assert!(http_proxy_for(
+        "10.0.0.2",
+        env(&[("http_proxy", "http://p"), ("no_proxy", "10.0.0.0/8")])
+    ));
+}
+
+/// One message that keeps failing holds the mark only for a few rounds: then it is logged and left, and the catch-up goes
+/// on past it.
+#[test]
+fn a_message_that_keeps_failing_is_left_after_three_rounds() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let t = now() - 10 * MINUTE;
+    bed.fake.put(bed.fake.incoming("IN-1", DM_GUID, BOB, "hello", t));
+    // its room cannot be made: the bridge's owner is gone
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatBridge")
+            .unwrap()
+            .eq("chatBridgeId", text(BRIDGE))
+            .update_all(vec![("ownerUserId".to_string(), text("nobody"))])
+            .unwrap();
+    }
+    let first = bed.round();
+    assert!(!first.complete);
+    let start = bed.bridge_field("syncCursor");
+    let second = bed.round();
+    assert!(!second.complete);
+    assert_eq!(bed.bridge_field("syncCursor"), start, "held at the failing message");
+    let third = bed.round();
+    assert!(third.complete, "left after three rounds");
+    assert_eq!(bed.bridge_field("syncCursor"), t.to_string());
+}
+
+/// A send whose answer was lost is uncertain; the Mac's copy of it, found by its words, room and time, is that message's
+/// echo, not the owner's own message a second time.
+#[test]
+fn the_echo_of_an_uncertain_send_is_not_a_second_message() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.dm_from_bob("IN-1", "hi");
+    bed.fake.script("POST /api/v1/message/text", 0, "keep");
+    let seq = bed.send("alice", &room, "<p>Lost on the way</p>", &[]);
+    bed.deliver();
+    assert_eq!(bed.delivery(&room, seq).0, "CdsUncertain");
+    bed.round_at(5 * MINUTE);
+    let messages = bed.messages(&room);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(
+        bed.count(
+            "moqui.chat.ChatEventExternal",
+            &[("chatBridgeId", text(BRIDGE)), ("eventSeq", Value::I64(seq))]
+        ),
+        1,
+        "its guid kept as the message's"
+    );
+}
+
+/// react#Message's ownerEcho holds only for a caller that disabled authorization: with it on, a reaction goes to every
+/// bridge as any local reaction does.
+#[test]
+fn owner_echo_is_ignored_with_authorization_on() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.dm_from_bob("IN-1", "hi");
+    let seq = bed.seq_of(DM, "IN-1");
+    login("alice");
+    ok(
+        "org.moqui.chat.ChatServices.react#Message",
+        &[
+            ("chatRoomId", text(&room)),
+            ("eventSeq", Value::I64(seq)),
+            ("key", text("❤️")),
+            ("mode", text("add")),
+            ("ownerEcho", Value::Bool(true)),
+            ("sourceChatBridgeId", text(BRIDGE)),
+        ],
+    );
+    let reaction: i64 = bed
+        .one(
+            "moqui.chat.ChatEvent",
+            &[("chatRoomId", text(&room)), ("eventTypeEnumId", text("CetReaction"))],
+        )
+        .unwrap()["eventSeq"]
+        .parse()
+        .unwrap();
+    assert_eq!(
+        bed.count(
+            "moqui.chat.ChatBridgeDelivery",
+            &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(reaction))]
+        ),
+        1,
+        "it goes to the bridge: ownerEcho was not honoured"
     );
 }

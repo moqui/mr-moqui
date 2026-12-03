@@ -73,6 +73,39 @@ function hostOf(url) {
   return found ? found[1].replace(/^\[|\]$/g, '').toLowerCase() : null
 }
 
+/**
+ * The origin of an http or https address, as a password kept for it may be sent to again: its scheme, host (lower case)
+ * and port (the scheme's default when none is written); null for another.
+ */
+function originOf(url) {
+  const found = /^(https?):\/\/(?:[^@\/?#]*@)?(\[[^\]]+\]|[^\/:?#]+)(?::(\d+))?/i.exec(String(url || '').trim())
+  if (!found) return null
+  const scheme = found[1].toLowerCase()
+  return scheme + '://' + found[2].toLowerCase() + ':' + (found[3] ? String(Number(found[3])) : (scheme === 'https' ? '443' : '80'))
+}
+
+/** A secret kept for a bridge, reused only for the same Mac (the same origin); never sent to another address. */
+function keptFor(kept, serverUrl, key) {
+  const same = !blank(kept.serverUrl) && originOf(kept.serverUrl) !== null && originOf(kept.serverUrl) === originOf(serverUrl)
+  return same && !blank(kept[key]) ? String(kept[key]) : null
+}
+
+/**
+ * Whether the caller signed in or confirmed who they are in the last five minutes (require#RecentAuth, with authorization
+ * on: refused, it adds its error and the X-Moqui-Reauth header, so the page asks the user to confirm and sends again). A
+ * caller that disabled authorization itself (a job, an internal call) answers for the action and passes.
+ */
+let callerAuthzOff = false
+function recentAuth() {
+  if (callerAuthzOff) return true
+  ec.artifactExecution.enableAuthz()
+  try {
+    return (ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call() || {}).recent === true
+  } finally {
+    ec.artifactExecution.disableAuthz()
+  }
+}
+
 /** Whether host is a private or loopback address written out (never link-local or a cloud's metadata). */
 function privateLiteral(host) {
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host || '')
@@ -327,9 +360,10 @@ function checkServer(serverUrl, password, lanHttp) {
 /**
  * Connect the current user's own iMessage (Settings, Chat, iMessage): their Mac's BlueBubbles Server at serverUrl (https,
  * public) with its password, checked first. Makes their iMessage bridge, or replaces its address and password; an empty
- * password keeps the one kept. Refused without the adapter (notAvailable), when chat@imessage-self-service is false
- * (selfServiceOff), for a private or plain-http address (an administrator adds a Mac on this server's network), and with
- * the Mac's answer when it refuses.
+ * password keeps the one kept only for the same Mac (scheme, host and port), so a kept password never goes to a new
+ * address. Needs a sign-in in the last five minutes (reauthRequired). Refused without the adapter (notAvailable), when
+ * chat@imessage-self-service is false (selfServiceOff), for a private or plain-http address (an administrator adds a Mac
+ * on this server's network), and with the Mac's answer when it refuses.
  */
 function connectMine(p) {
   const me = ec.user.userId
@@ -345,8 +379,11 @@ function connectMine(p) {
   find('moqui.security.UserAccount').condition('userId', me).selectField('userId').forUpdate(true).one()
   let bridge = bridgesOf(me)[0]
   const kept = bridge ? configOf(bridge) : {}
-  const password = String(p.password || '').trim() || (kept.password ? String(kept.password) : '')
+  // the kept password goes only to the Mac it was given for: a new address needs it typed again
+  const password = String(p.password || '').trim() || keptFor(kept, serverUrl, 'password') || ''
   if (!password) return refuse('passwordRequired', 'Enter your BlueBubbles Server\'s password')
+  // a password that reads every message of the Apple ID: set only by one who signed in just now
+  if (!recentAuth()) return { reasonCode: 'reauthRequired' }
   const check = checkServer(serverUrl, password, false)
   if (check.ok !== true) {
     const reason = String(check.reason || '')
@@ -355,7 +392,9 @@ function connectMine(p) {
     return { reasonCode: 'serverRefused' }
   }
   const now = ec.user.nowTimestamp
-  const config = Object.assign({}, kept, { serverUrl, password, ownerUserId: me, webhookSecret: kept.webhookSecret || ec.user.randomString(43) })
+  // a new Mac gets a new webhook secret: the old one is not given to another address
+  const config = Object.assign({}, kept, { serverUrl, password, ownerUserId: me,
+    webhookSecret: keptFor(kept, serverUrl, 'webhookSecret') || ec.user.randomString(43) })
   // a user's own Mac is never on the server's network
   delete config.lanHttp
   delete config.allowInternalAddresses
@@ -434,7 +473,8 @@ function checkBridge(p) {
       return { reasonCode: 'serverRefused', message: L('The Mac did not answer as BlueBubbles Server') + (reason ? ': ' + reason : '') }
     }
   }
-  config.webhookSecret = blank(config.webhookSecret) ? (kept.webhookSecret || ec.user.randomString(43)) : String(config.webhookSecret)
+  // the kept secret only for the same Mac: a new address gets a new one
+  config.webhookSecret = blank(config.webhookSecret) ? (keptFor(kept, serverUrl, 'webhookSecret') || ec.user.randomString(43)) : String(config.webhookSecret)
   return { reasonCode: null, message: null, ownerUserId: config.ownerUserId, adapterName: ADAPTER, configJson: JSON.stringify(config) }
 }
 
@@ -445,6 +485,7 @@ function execute(op, parameters) {
   // each operation checks who may do it itself (the current user's own bridge, or an internal caller); its rows are
   // written with authorization off, and it is back on after, however the operation ends
   const authzWasDisabled = ec.artifactExecution.disableAuthz()
+  callerAuthzOff = authzWasDisabled
   try {
     return operations[op](parameters) || {}
   } finally {

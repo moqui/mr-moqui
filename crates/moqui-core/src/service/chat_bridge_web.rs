@@ -118,6 +118,23 @@ impl WebhookRequest {
             .map(|(_, value)| value.as_str())
     }
 
+    /// Whether the secret a network posted in the URL's query as `parameter` is `secret` (in constant time); for a
+    /// request an edge node queued, whose URL keeps no secret, whether its [`QUERY_DIGEST_HEADER`] is the secret's
+    /// SHA-256. That header is honoured only on a queued request: [`webhook`] drops it from a request that came here.
+    pub fn secret_matches(&self, parameter: &str, secret: &str) -> bool {
+        if secret.is_empty() {
+            return false;
+        }
+        if let Some(given) = self.query(parameter) {
+            return moqui_lib::codec::constant_time_eq(given.as_bytes(), secret.as_bytes());
+        }
+        let Some(digest) = self.header(QUERY_DIGEST_HEADER) else {
+            return false;
+        };
+        let expected = moqui_lib::codec::hex_encode(&<sha2::Sha256 as sha2::Digest>::digest(secret.as_bytes()));
+        moqui_lib::codec::constant_time_eq(digest.trim().as_bytes(), expected.as_bytes())
+    }
+
     /// A query parameter's first value of the URL it came to, decoded ([`crate::web::form_pairs`]).
     pub fn query(&self, name: &str) -> Option<String> {
         let (_, query) = self.url.split_once('?')?;
@@ -128,6 +145,11 @@ impl WebhookRequest {
             .map(|(_, value)| value)
     }
 }
+
+/// The header an edge node's queued webhook carries in place of a secret its network posted in the URL's query
+/// ([`super::WebhookVerification::CoreQuery`]): the secret's SHA-256 in hex, so the queue and the refused webhooks never
+/// keep the secret itself ([`WebhookRequest::secret_matches`]).
+pub const QUERY_DIGEST_HEADER: &str = "x-moqui-query-secret-sha256";
 
 /// What the route answers. `auth_failure` counts the request for the host's web protection, as a refused login does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,6 +280,22 @@ pub struct FetchedMedia {
 /// A request to `/channels/{chatBridgeId}/webhook`, in the current context (the host's request worker): the bridge's
 /// adapter answers it. See the module notes.
 pub fn webhook(factory: &ExecutionContextFactory, bridge_id: &str, request: &WebhookRequest) -> WebhookResponse {
+    // a queued request's digest of its query's secret is the edge queue's alone: never taken from the network's request
+    let stripped;
+    let request = if request.header(QUERY_DIGEST_HEADER).is_some() {
+        stripped = WebhookRequest {
+            headers: request
+                .headers
+                .iter()
+                .filter(|(name, _)| name != QUERY_DIGEST_HEADER)
+                .cloned()
+                .collect(),
+            ..request.clone()
+        };
+        &stripped
+    } else {
+        request
+    };
     let Some(facade) = factory.entity() else {
         return WebhookResponse::text(503, "the server is starting");
     };

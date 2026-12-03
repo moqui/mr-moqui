@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
             sets), a password, an ownerUserId who is a user, the owner unchanged while the bridge has rooms (ownerFixed), no
             other iMessage bridge of that owner (oneBridge), and, with checkServer, the Mac answering check#Server
             (serverRefused, or notAvailable in a build without the adapter). Out also ownerUserId, adapterName and configJson
-            with its webhookSecret (32 random bytes, kept when it has one).</description>
+            with its webhookSecret (32 random bytes; the bridge's own kept only while its Mac's address is the same).</description>
         <in-parameters>
             <parameter name="chatBridgeId"/>
             <parameter name="adapterName"/>
@@ -136,7 +136,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Connect the current user's own iMessage: their Mac's BlueBubbles Server at serverUrl (https, at an address
             this server reaches over the internet) with its password, checked with check#Server first. Makes their iMessage
             bridge (one per user, owned by them), or replaces its address and password and connects it again; an empty
-            password keeps the one kept. Refused (reasonCode) without the adapter in this build (notAvailable), when
+            password keeps the one kept, only for the same address (scheme, host and port: a kept password never goes to a
+            new one, passwordRequired), and a new address gets a new webhook secret. Needs a sign-in in the last five minutes
+            (reauthRequired, which the page asks for). Refused (reasonCode) without the adapter in this build (notAvailable), when
             chat@imessage-self-service is false (selfServiceOff), for an address that is not https or is private
             (notHttps, privateAddress: an administrator adds a Mac on this server's network), with no password
             (passwordRequired), and with the Mac's answer when it refuses (serverRefused).</description>

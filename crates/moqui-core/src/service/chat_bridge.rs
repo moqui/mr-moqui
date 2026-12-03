@@ -2164,7 +2164,8 @@ fn push_state(room_id: &str, seq: i64) {
 mod web;
 pub use web::{
     delivery_file, media, media_at, media_token_valid, media_url, replay_finish, replay_take, replay_window_ms,
-    webhook, webhook_public_url, FetchedMedia, MediaFile, Replay, WebhookRequest, WebhookResponse, WEBHOOK_MARK,
+    webhook, webhook_public_url, FetchedMedia, MediaFile, Replay, WebhookRequest, WebhookResponse, QUERY_DIGEST_HEADER,
+    WEBHOOK_MARK,
 };
 
 #[path = "chat_bridge_edge.rs"]
