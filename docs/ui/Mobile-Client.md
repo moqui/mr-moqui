@@ -883,6 +883,18 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - `openExternal` opens any app's own scheme a server page names, with no gesture or confirmation, as a link to that
   scheme would in a browser that asks no question.
 
+## The phone APK
+
+A second build, a direct download: `./moq android build --phone` (cargo feature `phone` = `sim-sms` + `sim-dialer`,
+crates `tauri-plugin-sim-sms` and `tauri-plugin-sim-dialer`, members of moqui-mobile's workspace), as `org.moqui.phone`
+"MR Moqui Phone", beside the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`) its `<queries>` names. Only this
+build merges the plugins' Android libraries, so the default APK has no SMS, call log, call or phone-state permission
+(`android_settings`). The shell's `sim_*` commands are in every build and answer `{unavailable: true}` without their
+part; the plugins reach the app through `SimHost` (`src/sim.rs`, installed by `Native.init(context, dataDir)`), their
+pushes (`sim*` kinds, `simSend`) through `Native.pluginPush`, and a compose from Android through
+`org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`). The phone check shows "Default texting app", "Texts on the
+server" and "Default phone app". Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
+
 ## Tests
 
 - `cd crates/moqui-mobile && cargo test`: the page check, where a navigation goes, the
@@ -890,6 +902,8 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
   and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
+- `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
+  `screening.rs`) and the plugin crates.
 - `scripts/check-android.sh`: clippy for both Android targets.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
