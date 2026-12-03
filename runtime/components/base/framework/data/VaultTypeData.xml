@@ -86,6 +86,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="VeHeaderChanged" enumTypeId="VaultEventType" description="Vault renamed" sequenceNum="32"/>
     <!-- a rotation's new revision of an item, deposited by the manager (plans/archive/Vault-Instances.md §4.7) -->
     <moqui.basic.Enumeration enumId="VeItemRotated" enumTypeId="VaultEventType" description="Item rotated at its source" sequenceNum="33"/>
+    <!-- a member's client filled or copied an item of a vault others share (plans/Autofill-Tools.md §3.4) -->
+    <moqui.basic.Enumeration enumId="VeItemFill" enumTypeId="VaultEventType" description="Item filled into a site" sequenceNum="34"/>
+    <moqui.basic.Enumeration enumId="VeItemCopy" enumTypeId="VaultEventType" description="Item value copied" sequenceNum="35"/>
 
     <moqui.basic.StatusType statusTypeId="VaultRecoverySession" description="Vault recovery"/>
     <moqui.basic.StatusItem statusId="VrsOpen" statusTypeId="VaultRecoverySession" description="Open" sequenceNum="1"/>
