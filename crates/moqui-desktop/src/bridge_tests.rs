@@ -371,7 +371,8 @@ fn a_tag_is_one_notification_id_per_account() {
     assert_eq!(tag_id(None, None), None);
     // a node's pages (configurations 1 and 2) may clear their notifications too
     assert!(PERMISSIONS.contains(&"allow-notify-clear"));
-    assert!(SCRIPT.contains("notifyClear: (tag) => invoke(\"notify_clear\""));
+    // with the message a room was read up to (the phone keeps a newer message's; the desktop takes it too)
+    assert!(SCRIPT.contains("notifyClear: (tag, upTo) => invoke(\"notify_clear\", { tag: String(tag || \"\"), upTo:"));
 }
 
 /// SEC-CLI-117: a window's screen protection is held while any reason holds it, and let go when the last one goes.
