@@ -5122,6 +5122,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac 0.13.0",
+ "html5ever",
  "indexmap",
  "jiff",
  "junction",
@@ -5142,6 +5143,7 @@ dependencies = [
  "tar",
  "tokio",
  "tracing",
+ "url",
  "zeroize",
  "zip",
 ]
