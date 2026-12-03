@@ -339,6 +339,48 @@ feature("a one-to-one call goes direct unless either person always relays or a t
     }
 })
 
+// A move on the direct path (plans/Comms-Messaging2.md §1): the new leg binds direct beside the one it moves from, the
+// call stays direct, and once its media connects the old leg leaves and the call is still direct; a second page of the same
+// person that is no move keeps the call off the direct path.
+feature("a move to another device stays on the direct path; a second page of one person that is no move does not", {
+    when() {
+        endAll()
+        const started = as(A, "start#Call", {calleeUserIdList: [B]})
+        const id = started.callSessionId
+        const answered = as(B, "answer#Call", {callSessionId: id})
+        as(A, "bind#Connection", {callSessionId: id, callLegId: started.callLegId, direct: true})
+        as(B, "bind#Connection", {callSessionId: id, callLegId: answered.callLegId, direct: true})
+        const moving = as(B, "move#Call", {callSessionId: id})
+        const during = as(A, "get#Call", {callSessionId: id}).call.direct
+        const bound = as(B, "bind#Connection", {callSessionId: id, callLegId: moving.callLegId, direct: true})
+        // the new leg's connected peer frame, as the media node notes it
+        sys(() => call("org.moqui.call.CallServices.note#MediaEvent", {callLegId: moving.callLegId, generation: bound.generation, event: "connected"}))
+        const after = as(A, "get#Call", {callSessionId: id}).call
+        const old = legs(id).find(l => l.callLegId == answered.callLegId)
+        // a second page of A's that is no move (a leg row as a stale page would leave it): not direct
+        const own = legs(id).find(l => l.callLegId == started.callLegId)
+        sys(() => {
+            const extra = ec.entity.makeValue(LEG)
+            extra.setFields({callLegId: "CALLS_SPEC_EXTRA_LEG", callSessionId: id, callParticipantId: own.callParticipantId, legTypeEnumId: own.legTypeEnumId,
+                statusId: "ClsAnswered", offeredDate: new Date(), answeredDate: new Date()}, true, null, null)
+            extra.create()
+        })
+        const twoPages = as(A, "get#Call", {callSessionId: id}).call.direct
+        const relayedDate = session(id).relayedDate
+        sys(() => ec.entity.find(LEG).condition("callLegId", "CALLS_SPEC_EXTRA_LEG").deleteAll())
+        endAll()
+        return {moving, during, bound, after, old, twoPages, relayedDate}
+    },
+    then({moving, during, bound, after, old, twoPages, relayedDate}) {
+        moving.callLegId != null && during == true
+        bound.direct == true && bound.generation == 1
+        old.statusId == "ClsLeft" && old.endReasonEnumId == "CerMoved"
+        after.direct == true && after.status == "active"
+        relayedDate == null
+        twoPages == false
+    }
+})
+
 feature("a leg whose socket did not come back in a minute leaves, and the call ends", {
     when() {
         const started = as(A, "start#Call", {calleeUserIdList: [B]})

@@ -3,7 +3,8 @@
 // with no direct chat of their own are search#PalettePeople, each opening Chat with dm), the Threads view
 // (find#ChatThreads: the threads the user started or replied in, across rooms, by cursor), and the mail line on a person's
 // direct chat (find#DirectChatMail: their latest thread by their user account's address only, in mail the user may read,
-// Spam, Trash and drafts left out, no line for a person with no direct chat, nothing for a stranger).
+// Spam, Trash and drafts left out, no line for a person with no direct chat, nothing for a stranger, and one person's many
+// messages hide no one else's line).
 // Run: ./moq test basic-comms --spec BasicCommsDesktop
 const CHAT = "org.moqui.chat.ChatServices."
 const SCREEN = "org.moqui.comms.ChatScreenServices."
@@ -113,7 +114,7 @@ feature("the palette's Chat rooms: a room by name, a phone room by its digits, n
     }
 })
 
-feature("find#ChatThreads: the threads I started or replied in across rooms, mine last or alone too, the latest first by cursor; no other thread, nothing for a stranger", {
+feature("find#ChatThreads: the threads I started or replied in across rooms, mine last or alone too, the latest first by cursor; no other thread, no message without a reply, nothing for a stranger", {
     when() {
         const room = as(A, "create#Room", {roomTypeEnumId: "private", roomName: "Desktop spec threads", memberUserIdList: [B, C]}).chatRoomId
         const other = as(C, "create#Room", {roomTypeEnumId: "private", roomName: "Desktop spec threads elsewhere", memberUserIdList: [B, A]}).chatRoomId
@@ -123,6 +124,8 @@ feature("find#ChatThreads: the threads I started or replied in across rooms, min
         seq(C, room, "C replies", bThread)
         seq(A, room, "A replies", bThread)
         seq(B, room, "B replies last", bThread)
+        // a message of A's no one replied to is no thread (nothing marks a root before its first reply)
+        seq(A, room, "A says something alone")
         // A's own thread, which only A replied in, a minute later
         clock = Date.now() + 60000
         const aThread = seq(A, other, "A starts")
@@ -194,5 +197,33 @@ feature("the mail line: a person's latest thread by their account's address in m
         stranger.mailList.length == 0
         // B reads none of A's mail
         partner.length == 0
+    }
+})
+
+feature("the mail line of each person comes from their own mail: 300 newer messages of B's hide no line of C's", {
+    when() {
+        const withC = as(A, "create#Room", {roomTypeEnumId: "direct", memberUserIdList: [C]}).chatRoomId
+        mail("DESKTOP_SPEC_M_C", "DESKTOP_SPEC_MINE", "IN", {fromAddress: address(C), subject: "From C, before B's many"}, 30)
+        // 300 newer messages from B, in one statement (as rows one by one they cost half a second)
+        const definition = ec.entity.getEntityDefinition("moqui.basic.email.EmailMessage")
+        const column = field => field.replace(/[A-Z]/g, letter => "_" + letter).toUpperCase()
+        const at = new Date(Date.now() - 20 * 3600000).toISOString().replace("T", " ").replace(/\.\d+Z$/, "")
+        const fields = ["emailMessageId", "rootEmailMessageId", "emailAccountId", "emailFolderId", "statusId", "messageDate", "isRead", "subject", "fromAddress"]
+        const busy = sys(() =>
+            ec.entity.runSqlStatement(
+                definition.groupName || "transactional",
+                `INSERT INTO ${definition.tableName} (${fields.map(column).join(", ")}) WITH RECURSIVE N(I) AS (SELECT 0 UNION ALL SELECT I + 1 FROM N WHERE I < 299) ` +
+                    `SELECT 'DESKTOP_SPEC_M_BUSY_' || I, 'DESKTOP_SPEC_M_BUSY_' || I, 'DESKTOP_SPEC_MINE', 'DESKTOP_SPEC_MINE_IN', 'ES_RECEIVED', ` +
+                    `TIMESTAMP '${at}', 'N', 'Busy ' || I, '${address(B)}' FROM N`,
+                1
+            )
+        )
+        return {withC, busy, mine: as(A, SCREEN + "find#DirectChatMail").mailList || []}
+    },
+    then({withC, busy, mine}) {
+        busy.rowsAffected == 300
+        mine.some(line => line.chatRoomId == withC && line.subject == "From C, before B's many")
+        // B's line is still B's latest thread, the reply in the shared account
+        mine.some(line => line.userId == B && line.subject == "Re: To B, in the shared account")
     }
 })

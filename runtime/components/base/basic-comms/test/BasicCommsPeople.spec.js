@@ -10,7 +10,8 @@
 // §4.13, CM14): the mesh is a user's last way and never their best, whatever their presence; a radio's name and
 // fingerprint show only with allowPeer and a shared direct room, a key never; a radio is told of only where it follows the
 // room or allows radio to radio, and its way is usable only where it follows; a JID is a person of its own until the
-// viewer merges it. Nothing is sent, and no follow is made for anyone.
+// viewer merges it. A GroupMe direct conversation is its GroupMe user's person (ext:), the room its best way. Nothing is
+// sent, and no follow is made for anyone.
 // Run: ./moq test basic-comms --spec BasicCommsPeople
 const A = "CHAT_PEOPLE_SPEC_A"
 const B = "CHAT_PEOPLE_SPEC_B"
@@ -148,6 +149,7 @@ spec({
         try { sys(() => ec.resource.script("component://framework/service/org/moqui/call/CallHandling.js").execute("unblockNumber", {phoneNumber: "+15553334009"})) } catch (err) { ec.logger.warn("unblock: " + err) }
         ec.message.clearErrors()
         clearMesh()
+        clearGroupMe()
     }
 })
 
@@ -632,3 +634,64 @@ feature("a JID is a person of its own, from my own conversation with it: never j
         keys(personOf(after, rooms.jidOne)).includes("xmpp:" + JID_ONE)
     }
 })
+
+// ---- A GroupMe direct conversation (phase 22, ChatPeople.js roomsOf): the room its adapter makes, mapped dm:<their GroupMe
+// id>, is the person of that bridge's ChatExternalUser, keyed ext:<chatExternalUserId>, named by GroupMe's name ----
+const GROUPME = "CHAT_PEOPLE_SPEC_GROUPME"
+const GROUPME_USER = "CHAT_PEOPLE_SPEC_GM_LEE"
+function clearGroupMe() {
+    sys(() => {
+        const mapped = Array.from(ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", GROUPME).list()).map(
+            row => row.chatRoomId
+        )
+        if (mapped.length)
+            ec.entity.find("moqui.chat.ChatRoomMember").condition("chatRoomId", "in", mapped).updateAll({leftDate: new Date()})
+        ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", GROUPME).deleteAll()
+        ec.entity.find("moqui.chat.ChatExternalUser").condition("chatBridgeId", GROUPME).deleteAll()
+        ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", GROUPME).deleteAll()
+    })
+}
+
+feature(
+    "a GroupMe direct conversation is the person of its bridge's GroupMe user: one person, an ext: address with GroupMe's name, the room its best way",
+    {
+        when() {
+            clearGroupMe()
+            store("moqui.chat.ChatBridge", {
+                chatBridgeId: GROUPME,
+                typeEnumId: "CbtGroupMe",
+                adapterName: "groupme",
+                name: "People spec GroupMe",
+                statusId: "CbsConnected",
+                ownerUserId: A,
+                configJson: JSON.stringify({ownerUserId: A})
+            })
+            const made =
+                sys(() =>
+                    ec.service
+                        .sync()
+                        .name("org.moqui.chat.GroupMeServices.ensure#Room")
+                        .parameters({chatBridgeId: GROUPME, externalRoomId: "dm:7700123", kind: "direct", name: "Lee"})
+                        .call()
+                ) || {}
+            store("moqui.chat.ChatExternalUser", {
+                chatExternalUserId: GROUPME_USER,
+                chatBridgeId: GROUPME,
+                externalUserId: "7700123",
+                displayName: "Lee on GroupMe"
+            })
+            return {made, out: people(A)}
+        },
+        then({made, out}) {
+            made.created
+            const lee = personOf(out, made.chatRoomId)
+            lee != null
+            keys(lee) == "ext:" + GROUPME_USER
+            lee.addresses[0].label == "Lee on GroupMe" && lee.addresses[0].network == "groupme"
+            lee.userId == null
+            lee.best.chatRoomId == made.chatRoomId && lee.best.network == "groupme"
+            // one person for it: no other person holds the room or the key
+            out.personList.filter(person => keys(person).includes("ext:" + GROUPME_USER)).length == 1
+        }
+    }
+)
