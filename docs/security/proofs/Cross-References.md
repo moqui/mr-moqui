@@ -126,7 +126,7 @@ listed under both.
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | none | The weakest area of the matrix: stored field encryption is AES-128-CBC with a constant IV and no MAC, its key comes from 10 PBKDF2 iterations, and DES and MD5 still decrypt (the `known_gap_` tests in `crypto_tests.rs`). The QZ Tray signature is SHA-1. Key management is not written down, and secrets sit in `runtime/.env` with no vault (13.3.1). Transport is proved; plain http is the default until the deployer sets TLS. |
+| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | none | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), but a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is still read until the rewrap marks its entity v2 only (`known_gap_des_ciphertext_still_decrypts_through_the_alternates` in `crypto_tests.rs`). The QZ Tray signature is SHA-1. Key management has no written policy; the keys are under a sealed root key (13.3.1). Transport is proved. |
 |  | [v5.0.0-11.1.2](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.2.1](V11-Cryptography.md) | Framework | `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (`tls_tests.rs`) |  |
 |  | [v5.0.0-11.2.2](V11-Cryptography.md) | Gap | none |  |
@@ -137,7 +137,7 @@ listed under both.
 |  | [v5.0.0-11.4.1](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-11.4.3](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.4.4](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.4.4](V11-Cryptography.md) | Framework | `a_production_instance_refuses_a_passphrase_seal_under_the_server_cost` (`seal/tests.rs`) |  |
 |  | [v5.0.0-11.5.1](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.6.1](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-12.1.1](V12-Secure-Communication.md) | Framework | `the_https_listener_speaks_tls_13_and_12_only_preferring_13` (`tls_tests.rs`) |  |
@@ -150,7 +150,7 @@ listed under both.
 |  | [v5.0.0-12.3.3](V12-Secure-Communication.md) | Configuration | `the_cluster_port_speaks_only_tls_and_no_sender_falls_back_to_clear_text` (`cluster_edge/tests.rs`) |  |
 |  | [v5.0.0-12.3.4](V12-Secure-Communication.md) | Gap | none |  |
 |  | [v5.0.0-4.4.1](V4-API-and-Web-Service.md) | Configuration | `V4ApiWebService` (deployment) |  |
-|  | [v5.0.0-13.3.1](V13-Configuration.md) | Gap | none |  |
+|  | [v5.0.0-13.3.1](V13-Configuration.md) | Framework | `secrets_out_of_the_runtime` (`tests/it/sealed_start.rs`) |  |
 | A05:2025 Injection | [v5.0.0-1.1.1](V1-Encoding-and-Sanitization.md) | Framework | `the_envelope_gives_each_levels_menu_title` (`screen/tests/tui.rs`) | Escaping is on by default, but raw `<text>`, `.fancy` and `encode="false"` output is the builder's (1.2.1). URL building (1.2.2), JSON in scripts (1.2.3), Markdown and CSS (1.3.5) and templates from stored text (1.3.7) are Gaps, and terminal output keeps control characters (1.1.2). Formula injection (1.2.10) is level 3. |
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-1.2.1](V1-Encoding-and-Sanitization.md) | Application | none |  |
@@ -493,8 +493,8 @@ Across the five standards, where a reader will find mr-moqui thinnest:
 - **One proof among Gaps.** Items whose rows are mostly Gaps or Application, with one row carrying the only
   proof: A03 (3.7.1 of four rows); the authorization items API1, API3, API5, CWE-862, CWE-863 and CWE-284 (8.3.1 or
   15.3.3 beside the Gaps 8.2.1 to 8.2.3); the resource items API4, API6 and CWE-770 (2.4.1, opt-in, against a
-  deployment). A04 is proved for password hashing and transport, not for stored fields (V11.3) or the other hashes
-  (11.4.1, 11.4.3, 11.4.4).
+  deployment). A04 is proved for password hashing, passphrase key stretching and transport, not for stored fields (V11.3) or
+  the other hashes (11.4.1, 11.4.3).
 - **Where SP 800-63B-4 asks more than the ASVS row.** 15 characters for a password used alone (ASVS asks 8), an
   emailed recovery code good for 24 hours at most, and a phishing-resistant option at AAL2 (ASVS: level 3).
 

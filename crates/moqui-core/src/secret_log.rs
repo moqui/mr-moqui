@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10), kept in `moqui.security.SecretAccessLog`
+//! The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10), kept in `moqui.security.SecretAccessLog`
 //! as long as the audit log is kept.
 //!
 //! - Each read of an encrypted field writes one line ([`moqui_entity::entity::decrypt_log`]): who (user, visit, job),
@@ -84,6 +84,15 @@ impl Caller {
             visit_id,
             job_name: crate::service::current_job_name(),
             artifact,
+        }
+    }
+
+    /// Who read, for the decrypt counter: the user, else the job, else `(none)`.
+    fn reader(&self) -> String {
+        match (&self.user_id, &self.job_name) {
+            (Some(user_id), _) => user_id.clone(),
+            (None, Some(job_name)) => format!("job:{job_name}"),
+            (None, None) => "(none)".to_string(),
         }
     }
 }
@@ -386,10 +395,12 @@ impl DecryptLog for SecretLog {
             self.count("decrypt-count", read.entity, read.field);
             return Ok(());
         }
+        let caller = Caller::current();
+        crate::security_events::note_decrypt(&caller.reader());
         let line = Line {
             at: now_millis(),
             kind: "decrypt",
-            caller: Caller::current(),
+            caller,
             entity: read.entity.to_string(),
             field: read.field.to_string(),
             pk: read.pk.join(", "),

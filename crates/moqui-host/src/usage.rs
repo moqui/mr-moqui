@@ -823,7 +823,7 @@ moqui conf env [--names] [text]
 
 const OPERATOR: &str = "\
 moqui operator <command> [--socket PATH]
-    The client of a server's operator socket (plans/Sealed-Secrets.md §3.3, docs/Run-Deploy.md, Sealed
+    The client of a server's operator socket (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md, Sealed
     start). A server starts sealed: no listener opens until it is unsealed, and while sealed it answers only
     here. The socket is /run/moqui-operator/moqui.sock (systemd/moqui-operator.socket, or moqui operator bind
     in a container), else for a user other than root runtime/db/operator.sock, or --socket; no conf names it.
@@ -876,7 +876,7 @@ moqui operator <command> [--socket PATH]
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
-    surface                  The role report (plans/Sealed-Secrets.md 3.9): the build's package, features and
+    surface                  The role report (plans/archive/Sealed-Secrets.md 3.9): the build's package, features and
                              what it leaves out, the listeners, the integrations, the key files on disk, the
                              secrets runtime/.env still sets (names only) and the accounts in privileged groups
     listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key]

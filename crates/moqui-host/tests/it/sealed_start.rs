@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The sealed start (plans/Sealed-Secrets.md §3.3, §4 S3): a seeded server in the test's own process with the operator
+//! The sealed start (plans/archive/Sealed-Secrets.md §3.3, §4 S3): a seeded server in the test's own process with the operator
 //! gate on, as the `moqui` binary's server has it, driven over its operator socket as `moqui operator` drives it. While
 //! sealed no port answers and systemd hears `READY=1` with `STATUS=sealed`; the server's own user runs only `status`;
 //! the `dev` seal is refused on a production instance; a dev instance makes its seal by itself; `seal` drops the key
@@ -311,7 +311,7 @@ fn the_operator_socket_lists_the_listeners_and_turns_http_off_and_on() {
     drop(server);
 }
 
-/// S4 (plans/Sealed-Secrets.md §4): a new runtime's `.env` and runtime directory hold no secret, the cluster's password
+/// S4 (plans/archive/Sealed-Secrets.md §4): a new runtime's `.env` and runtime directory hold no secret, the cluster's password
 /// is in `seal.json` (the template's `pgpass` moved there), and `moqui operator secret put|list|rm` keeps a secret it
 /// never prints.
 fn secrets_out_of_the_runtime(seeded: &Seeded, socket: &Path) {

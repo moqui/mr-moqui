@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operator socket's commands (plans/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
+//! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
 //! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and `keyring-reset` (S1, S2),
 //! and `listeners` and
 //! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
@@ -469,7 +469,7 @@ fn conf_given_refusal(selector: &str) -> Error {
     ))
 }
 
-/// `moqui operator ssh-host-key status|next|switch` (plans/Sealed-Secrets.md §3.11): an SSH server offers one key of an
+/// `moqui operator ssh-host-key status|next|switch` (plans/archive/Sealed-Secrets.md §3.11): an SSH server offers one key of an
 /// algorithm, so a new host key is published first and switched to later. `next` makes the coming key (or keeps the
 /// one made before) and gives its fingerprint, for clients' `known_hosts` and the cluster's peers; `switch` makes it the
 /// host key, taken at the SSH listener's next bind (`listener ssh off` and `on`, or a restart); `status` shows both,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `tpm` method (plans/Sealed-Secrets.md §3.3, the default for BOSS): the root key encrypted by `systemd-creds`
+//! The `tpm` method (plans/archive/Sealed-Secrets.md §3.3, the default for BOSS): the root key encrypted by `systemd-creds`
 //! with the host's TPM2, bound to its PCRs, so the server unseals itself at an unattended reboot of the same host and
 //! nowhere else. The program is never taken from `seal.json`, which a restored bundle supplies: it is
 //! `seal@systemd-creds-command`, an absolute path read only from the conf files ([`SealConf::from_gate`]), else the

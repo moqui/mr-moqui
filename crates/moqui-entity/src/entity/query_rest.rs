@@ -410,10 +410,10 @@ pub enum RecordGuard {
     File,
     /// A replica for a sync partner: a restricted related entity and the password fields are left out; the encrypted
     /// fields stay, as the partner's copy of the records needs them (plans/archive/Security-Review-Low.md SEC-DAT-08),
-    /// carried as their stored ciphertext, which only the same keyring opens (plans/Sealed-Secrets.md §3.10).
+    /// carried as their stored ciphertext, which only the same keyring opens (plans/archive/Sealed-Secrets.md §3.10).
     Replica,
     /// A full backup (a holder of `ADMIN_BACKUP_DOWNLOAD`): every record and field, as [`Self::Full`], but each
-    /// encrypted field as its stored ciphertext, never its plaintext (plans/Sealed-Secrets.md §3.10).
+    /// encrypted field as its stored ciphertext, never its plaintext (plans/archive/Sealed-Secrets.md §3.10).
     Backup,
 }
 
@@ -426,7 +426,7 @@ impl RecordGuard {
 }
 
 /// `value`'s fields as a bulk path carries them (an export, a snapshot, a backup, a sync partner's replica;
-/// plans/Sealed-Secrets.md §3.10): each encrypted field as the `v2` text it is stored as, which only this keyring opens
+/// plans/archive/Sealed-Secrets.md §3.10): each encrypted field as the `v2` text it is stored as, which only this keyring opens
 /// and only for this row, or left out when the value holds it opened (a value in a format of Moqui Java, which a
 /// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it.
 #[must_use]
@@ -664,7 +664,7 @@ fn find_rest(facade: &EntityFacade, target: &Resolved, parameters: &BTreeMap<Str
                 ),
             )
         })?;
-        // an answer says whether an encrypted field is set: none is decrypted for it (plans/Sealed-Secrets.md §3.10)
+        // an answer says whether an encrypted field is set: none is decrypted for it (plans/archive/Sealed-Secrets.md §3.10)
         let node = render_record(
             facade,
             found.entity_name(),

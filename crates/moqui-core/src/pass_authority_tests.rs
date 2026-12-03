@@ -154,7 +154,7 @@ fn a_download_cache_control_is_an_exact_value() {
     }
 }
 
-/// A PASS handle is signed under the keyring's `pass-handle` key (plans/Sealed-Secrets.md S2): one signed before a
+/// A PASS handle is signed under the keyring's `pass-handle` key (plans/archive/Sealed-Secrets.md S2): one signed before a
 /// rotation still verifies for the purpose's lifetime, and after an emergency rotation it does not.
 #[test]
 fn a_handle_signed_before_a_rotation_verifies_until_an_emergency() {
@@ -183,7 +183,7 @@ fn a_handle_signed_before_a_rotation_verifies_until_an_emergency() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A PASS client is a machine peer of the sign-in core (plans/Sealed-Secrets.md §3.6): a credential that is not a
+/// A PASS client is a machine peer of the sign-in core (plans/archive/Sealed-Secrets.md §3.6): a credential that is not a
 /// registered client's is refused and counted for the client's address, never toward an account.
 #[test]
 fn a_client_that_is_not_registered_is_refused_and_counted_for_its_address() {

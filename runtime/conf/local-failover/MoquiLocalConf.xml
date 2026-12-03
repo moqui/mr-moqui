@@ -36,7 +36,7 @@
         Takeovers: by then it should be wiped and made the new standby, or a member of the same cluster. -->
 
     <!-- SSH on this machine only (the default conf binds every address, plans/archive/Runtime-Config.md §3.9): the edge node's
-        SSH tunnel is served in process, so this node opens no inbound port (plans/Sealed-Secrets.md §3.9). Set
+        SSH tunnel is served in process, so this node opens no inbound port (plans/archive/Sealed-Secrets.md §3.9). Set
         ssh-server@host in .env to reach it straight from your network. -->
     <ssh-server host="127.0.0.1"/>
 

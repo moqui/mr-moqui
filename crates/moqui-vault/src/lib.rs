@@ -17,7 +17,7 @@
 //! takes it from the page and the known-answer vectors from a fixed generator.
 //!
 //! - [`rng`], [`keys`], [`aead`], [`kdf`] and [`shamir`] are the primitives the sealed start of
-//!   plans/Sealed-Secrets.md §3.3 shares with the vaults.
+//!   plans/archive/Sealed-Secrets.md §3.3 shares with the vaults.
 //! - [`names`] is what every associated data and HPKE `info` names; [`hpke`] the public-key wraps; [`sign`] the
 //!   Ed25519 statements.
 //! - [`personal`] (§3.5), [`vault`] (§3.2, §3.9), [`keyversion`] (§3.9), [`lease`] (§3.7), [`machine`] (§3.8),

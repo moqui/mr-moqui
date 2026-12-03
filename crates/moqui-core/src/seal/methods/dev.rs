@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `dev` seal (plans/Sealed-Secrets.md §3.3): the root key in `seal.json` itself, so a development or test
+//! The `dev` seal (plans/archive/Sealed-Secrets.md §3.3): the root key in `seal.json` itself, so a development or test
 //! instance starts with no operator, as it does today with its keys in `.env`. It protects nothing, and a production
 //! instance refuses it (§3.8): the keeper checks the purpose before this method runs.
 

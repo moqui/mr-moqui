@@ -23,7 +23,7 @@ reboot) and the hand checks on installed apps, in [Testing-Needed](../Testing-Ne
 Before: 2026-11-14, plan; reviewed 2026-11-15 in the security review (§2's facts corrected; §3.2, §3.3, §3.5, §3.7 to
 §3.10, §3.12, §4.2, §4.4 to §4.6 and §4.9 changed), with the choices in
 [Open points](#open-points-from-the-security-review). It expands the user's notes and answers of Nov 14, 2026
-([§9](#9-decisions)). [Sealed-Secrets](../Sealed-Secrets.md) keeps the server's own keys. This plan keeps the keys people
+([§9](#9-decisions)). [Sealed-Secrets](Sealed-Secrets.md) keeps the server's own keys. This plan keeps the keys people
 hold, and the keys of the instances a server manages, and it covers the deployment side of a sealed start: how a
 managed instance gets its secrets, unseals, keeps its recovery shares and rotates its credentials.
 
@@ -53,7 +53,7 @@ Sections: [1 three tiers](#1-three-tiers-of-secrets) · [2 what is there now](#2
 
 | | Platform secrets | Operational vaults | Personal vaults |
 |---|---|---|---|
-| Plan | [Sealed-Secrets](../Sealed-Secrets.md) | this plan, §3 and §4 | this plan, §3 |
+| Plan | [Sealed-Secrets](Sealed-Secrets.md) | this plan, §3 and §4 | this plan, §3 |
 | Who decrypts | The server, with nobody present | The server, during a lease a member approves, or under an environment's machine access | A client only |
 | Opened by | The seal: TPM, KMS, transit, passphrase or shares | A member's personal key, in the member's client | The vault's password or key (single-secret), or a member's personal key (shared-key) |
 | Holds | Bootstrap secrets, generated keys, and credentials the server uses all the time: SMTP, OAuth client secrets, FCM, model API keys | A managed instance's database, search and link credentials, host TLS keys, registry and database admin logins, deploy tokens, recovery bundles | Logins, notes, private contacts, cards, SSH keys, TOTP seeds, recovery codes and shares |
@@ -143,7 +143,7 @@ item body: the item's JSON, encrypted whole
   second. The parameters are stored with each wrap, and the crate has three numbers for them:
   - the **floor**, m=64 MiB, t=3 and p=1: no client writes less, so a wrap under it is refused;
   - the **target**, which starts at the floor and is raised over time: a client that finds a wrap under it wraps again
-    with the target on that open, which is the lesson of the LastPass breach ([Sealed-Secrets §8](../Sealed-Secrets.md#8-inspiration));
+    with the target on that open, which is the lesson of the LastPass breach ([Sealed-Secrets §8](Sealed-Secrets.md#8-inspiration));
   - the **ceiling**: a wrap over it is refused, since the server stores the parameters and a huge value stalls a phone.
 - **The deposit key** (operational only) is a key pair. Its public half is stored in the clear on the vault, signed by
   the member with the manage role who made it, and its private half is wrapped by the vault key. The server makes a
@@ -247,7 +247,7 @@ In normal use a member never sees an operational value. The server decrypts it f
    written to the lease row, which is safe: only the lease's private key, in one member's memory, opens them.
 3. The server opens the sealed item keys and decrypts the items when the operation uses them. Each use is an event.
 4. The lease ends when the operation ends, at its time limit, on Revoke, or on a seal. The lease's keys and the item keys
-   are zeroized (the key types of [Sealed-Secrets §3.5](../Sealed-Secrets.md#35-memory)), and nothing stored can open them
+   are zeroized (the key types of [Sealed-Secrets §3.5](Sealed-Secrets.md#35-memory)), and nothing stored can open them
    again.
 
 - **What it gains.** The member's passphrase, their personal key and the vault key never reach the server. A server
@@ -255,7 +255,7 @@ In normal use a member never sees an operational value. The server decrypts it f
 - Before approving, the member sees what the lease names: each item's name and binding, the operation and the time limit.
   The dialog shows them from the signed lease, never from a column, and the unwrap of step 2 proves each one.
 - **The lease key** is an Ed25519 key of the server: the `vault-lease` purpose key of the keyring
-  ([Sealed-Secrets §3.1](../Sealed-Secrets.md#31-key-hierarchy)), and until Sealed-Secrets S4 a generated secret, kept as
+  ([Sealed-Secrets §3.1](Sealed-Secrets.md#31-key-hierarchy)), and until Sealed-Secrets S4 a generated secret, kept as
   today's generated secrets are. A member checks its fingerprint once, as they check a member's key, and the check is
   a `VaultKeyCheck` row. A client refuses a lease that is not signed, or signed by a key its user has not checked, and
   shows a changed lease key as a changed member key is shown. A writer of the database cannot put its own public key
@@ -286,11 +286,11 @@ TLS key the engine uses for queued jobs. An environment may hold **machine acces
   machine key, with the vault crate's AEAD (AES-256-GCM) and the environment, vault and item ids as associated data,
   so a row copied to another environment or item does not open.
 - **The machine key** is the `vault-machine` purpose key of the keyring
-  ([Sealed-Secrets §3.1](../Sealed-Secrets.md#31-key-hierarchy), S1). Until S1 it is derived by HKDF from today's field
+  ([Sealed-Secrets §3.1](Sealed-Secrets.md#31-key-hierarchy), S1). Until S1 it is derived by HKDF from today's field
   pass (`entity-facade@crypt-pass`) with the label `vault-machine`, and the screen says that this pass is on the server's
   disk.
 - The sealed item keys are not an entity `encrypt="true"` field. Today's field format has no MAC and no associated
-  data ([Sealed-Secrets §2](../Sealed-Secrets.md#2-what-is-there-now)), and the entity facade decrypts such a field on
+  data ([Sealed-Secrets §2](Sealed-Secrets.md#2-what-is-there-now)), and the entity facade decrypts such a field on
   every find. The facade never decrypts this column, so no find, cache, export or sync holds an item key in the clear.
   Only the lease code of the vault services opens it.
 - It covers named items only, for the environment's own operations. The environment and the vault both show it, with
@@ -423,7 +423,7 @@ A `VaultEvent` row is written for each of these:
 - a reveal;
 - a delivery sent or filed.
 
-A lease does not open when its event cannot be written (fail closed, as [Sealed-Secrets §3.10](../Sealed-Secrets.md#310-who-has-access-to-what)
+A lease does not open when its event cannot be written (fail closed, as [Sealed-Secrets §3.10](Sealed-Secrets.md#310-who-has-access-to-what)
 has it for `audit="required"`). Sealed-Secrets' access report (S13) reads these rows: who can approve leases on an
 environment's vault, who did and for which run, and where machine access is held.
 
@@ -508,7 +508,7 @@ The user's answer: a link like the edge link, with SSH as a fallback, or as the 
 - **A manager behind a firewall** is reached through its own edge node, by a passthrough host name, the way a local
   node's web access is. The manager still opens no inbound port. (Built 2026-11-25: a passthrough tunnel whose
   ClientHello offers `moqui-manage/1` goes to the manager link, [Run-Deploy](../../docs/Run-Deploy.md#the-manager-link).)
-- **While the instance is sealed**, dialing out opens no listener ([Sealed-Secrets §3.3](../Sealed-Secrets.md#33-sealed-start)).
+- **While the instance is sealed**, dialing out opens no listener ([Sealed-Secrets §3.3](Sealed-Secrets.md#33-sealed-start)).
   Only three calls are allowed then: Hello and status, the bootstrap bundle on a first start, and unseal. Every other
   call needs the instance unsealed.
 - **Manager to instance:**
@@ -554,7 +554,7 @@ Sealed-Secrets S3 and S11 make the seal; this section is its deployment side.
     never typed into the manager: a holder enters a share on the instance's operator socket, or runs `moqui vault` on
     their own machine, which seals the share to a key the sealed instance makes for that unseal and signs with its
     link key. The manager relays the sealed share over the link and cannot open it
-    ([Sealed-Secrets §6](../Sealed-Secrets.md#6-decisions): never HTTP).
+    ([Sealed-Secrets §6](Sealed-Secrets.md#6-decisions): never HTTP).
 - **Transit by the manager.** The manager keeps one transit key for each instance, in its own keyring. It is a platform
   secret, because an unattended unseal needs it. Unsealing works like this:
   1. The instance sends its wrapped root key over the link, with an ephemeral public key.
@@ -650,7 +650,7 @@ own procedure, and comes later.
   - at the policy age;
   - on removing a member (offered, [§3.9](#39-members-removal-and-rotation));
   - after an incident: the manager lists each item of an environment and rotates all that have a rotate service
-    ([Sealed-Secrets §3.12](../Sealed-Secrets.md#312-incident-response)).
+    ([Sealed-Secrets §3.12](Sealed-Secrets.md#312-incident-response)).
 - A credential the manager cannot change (an outside provider's) shows as due, with what to do by hand.
 
 ### 4.8 Monitor
@@ -686,7 +686,7 @@ own procedure, and comes later.
 - For a fleet in production, run it as an ops instance of its own, in the inner zone and without the business apps.
   It holds every managed instance's transit key and the deposit keys of their vaults, so it should hold as little else
   as it can.
-- It seals with `tpm`, `kms`, `passphrase` or `shamir` ([Sealed-Secrets §3.3](../Sealed-Secrets.md#33-sealed-start)), and
+- It seals with `tpm`, `kms`, `passphrase` or `shamir` ([Sealed-Secrets §3.3](Sealed-Secrets.md#33-sealed-start)), and
   never by transit to an instance it manages.
 - **What a compromised manager gets.** More than its leases. It sees each managed instance's root key at that
   instance's next unseal, and it can unwrap the root key in any recovery bundle it reads, since it holds the transit
@@ -700,7 +700,7 @@ own procedure, and comes later.
   choice, and then gets its recovery shares. The holders' confirmations ([§4.5](#45-sealed-start-of-a-managed-instance))
   show a holder who received nothing. A manager compromised later cannot change the pinned approvers.
 - **Zones.** The manager is in the inner zone, and it may manage outer instances (PASS, edge nodes). Their transit keys
-  open only their own root keys, so an outer instance gets no inner key ([Sealed-Secrets §1](../Sealed-Secrets.md#1-deployment-zones)).
+  open only their own root keys, so an outer instance gets no inner key ([Sealed-Secrets §1](Sealed-Secrets.md#1-deployment-zones)).
 
 ## 5. Screens
 
@@ -775,7 +775,7 @@ The order:
 
 ## 8. Other plans and docs
 
-- **[Sealed-Secrets](../Sealed-Secrets.md)** is changed with this plan. It names this plan for:
+- **[Sealed-Secrets](Sealed-Secrets.md)** is changed with this plan. It names this plan for:
   - people's secrets;
   - transit by a manager, recovery shares in holders' vaults and the recovery bundle (§3.3);
   - a manager's place in the zones (§1);

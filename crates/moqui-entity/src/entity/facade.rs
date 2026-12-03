@@ -564,13 +564,13 @@ impl EntityFacade {
         self.clear_field_keys();
     }
 
-    /// Take the field data keys from `source` (a keyring under the seal, plans/Sealed-Secrets.md §3.1) from now on.
+    /// Take the field data keys from `source` (a keyring under the seal, plans/archive/Sealed-Secrets.md §3.1) from now on.
     pub fn set_field_key_source(&self, source: Arc<dyn FieldKeySource>) {
         *write(&self.inner.field_key_source) = Some(source);
         self.clear_field_keys();
     }
 
-    /// Log each read of an encrypted field to `log` from now on (plans/Sealed-Secrets.md §3.10, A decrypt log).
+    /// Log each read of an encrypted field to `log` from now on (plans/archive/Sealed-Secrets.md §3.10, A decrypt log).
     pub fn set_decrypt_log(&self, log: Arc<dyn super::decrypt_log::DecryptLog>) {
         *write(&self.inner.decrypt_log) = Some(log);
     }
@@ -579,7 +579,7 @@ impl EntityFacade {
         read(&self.inner.decrypt_log).clone()
     }
 
-    /// Keep each entity's "v2 only" mark in `store` from now on (plans/Sealed-Secrets.md §3.2, No fallback).
+    /// Keep each entity's "v2 only" mark in `store` from now on (plans/archive/Sealed-Secrets.md §3.2, No fallback).
     pub fn set_v2_only_store(&self, store: Arc<dyn super::rewrap::V2OnlyStore>) {
         *write(&self.inner.v2_only) = Some(store);
     }
@@ -669,7 +669,7 @@ impl EntityFacade {
     /// (plans/archive/Conf-Paths.md §6.6); one whose pass is empty is left out.
     ///
     /// Attributes expand through [`moqui_lib::env`]. An empty `crypt-pass` is refused while an entity has an
-    /// `encrypt="true"` field, since those fields would be stored as plaintext (plans/Sealed-Secrets.md S9); with no
+    /// `encrypt="true"` field, since those fields would be stored as plaintext (plans/archive/Sealed-Secrets.md S9); with no
     /// such field it leaves encryption off.
     ///
     /// # Errors
@@ -708,7 +708,7 @@ impl EntityFacade {
                 continue;
             }
             // An alternate still at the public sentinel decrypts nothing a real install wrote, and would read as valid a
-            // value a writer of the database sealed under that public pass (plans/Sealed-Secrets.md S1); one that is the
+            // value a writer of the database sealed under that public pass (plans/archive/Sealed-Secrets.md S1); one that is the
             // crypt pass itself (a development install's) is kept.
             if alt_pass.ends_with("CHANGEME") && alt_pass != pass {
                 tracing::debug!("decrypt-alt left out: its pass is the public CHANGEME sentinel");
@@ -1186,7 +1186,7 @@ fn load_entity_files(
     files
 }
 
-/// Where an entity facade takes its field data keys from when a keyring holds them (plans/Sealed-Secrets.md §3.1): the
+/// Where an entity facade takes its field data keys from when a keyring holds them (plans/archive/Sealed-Secrets.md §3.1): the
 /// framework's seal sets one ([`EntityFacade::set_field_key_source`]).
 pub trait FieldKeySource: Send + Sync {
     /// The field data keys, given the keys of the crypt pass and its alternates (`pass_keys`, the crypt pass first) to

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The recovery bundle (plans/Sealed-Secrets.md §3.3, Backup of the seal): `seal.json`, which holds only wrapped
-//! values, with the database's identity and the keyring id (a placeholder until S1 builds the keyring). A database
+//! The recovery bundle (plans/archive/Sealed-Secrets.md §3.3, Backup of the seal): `seal.json`, which holds only wrapped
+//! values, with the database's identity and the id of the keyring its keys wrap. A database
 //! backup is useless without it, so it goes with the offline backups, made again after each `rekey`, `rotate-root` and
 //! bootstrap-secret change. A restore on a clean host (`moqui operator init --from`) puts the bundle's seal in place;
 //! the recovery shares then unseal it, without the old host's TPM, and `rekey` wraps it under the new host's method.
@@ -59,7 +59,7 @@ impl Keeper {
             "created": jiff::Timestamp::now().to_string(),
             "seal": seal,
             "database": self.conf().database_identity,
-            // names the keyring whose rows the database holds (plans/Sealed-Secrets.md §3.1)
+            // names the keyring whose rows the database holds (plans/archive/Sealed-Secrets.md §3.1)
             "keyring_id": keyring_id,
         });
         serde_json::to_string_pretty(&bundle).map_err(|err| Error::new(format!("the bundle does not serialize: {err}")))
@@ -86,7 +86,7 @@ impl Keeper {
         if kind == MethodKind::Dev && self.conf().production() {
             return Err(super::dev_refused());
         }
-        // each zone has its own root and keyring (plans/Sealed-Secrets.md §1, S6): an outer node never takes another
+        // each zone has its own root and keyring (plans/archive/Sealed-Secrets.md §1, S6): an outer node never takes another
         // zone's seal, which would give it the keys of every inner row, and an inner node takes no outer one
         let (here, theirs) = (self.conf().zone, seal.zone());
         if (here == super::Zone::Outer) != (theirs == super::Zone::Outer) {

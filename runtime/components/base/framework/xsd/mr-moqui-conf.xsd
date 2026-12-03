@@ -2052,7 +2052,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="host" type="xs:string" default="0.0.0.0"><xs:annotation><xs:documentation>The address to bind: every address by default; 127.0.0.1 keeps it on this machine, as the dev conf does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-key" type="xs:string"><xs:annotation><xs:documentation>The base64 of a 32-byte Ed25519 seed, or an OpenSSH private key.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-key-next" type="xs:string" default=""><xs:annotation><xs:documentation>A secret: the
-                SSH host key being rolled in (plans/Sealed-Secrets.md §3.11), made into the seal's store by `moqui operator
+                SSH host key being rolled in (plans/archive/Sealed-Secrets.md §3.11), made into the seal's store by `moqui operator
                 ssh-host-key next` and made the host key by `ssh-host-key switch`; empty when none waits. A roll needs
                 host-key and this left to the store: one given by the conf files or the environment is refused there.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-host" type="xs:string"><xs:annotation><xs:documentation>The SSH host git clone URLs show; the webapp host when empty.</xs:documentation></xs:annotation></xs:attribute>
@@ -2146,7 +2146,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="http-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve git over HTTP and Git LFS at /git/; when false they answer as a path the server does not know (404) and a transfer in progress is cut. Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8). Git over SSH is the SSH server's git-enabled; the CI runner REST under /ci/runner/ is git-ci's runner-enabled.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-url" type="xs:string"><xs:annotation><xs:documentation>The base URL clone URLs show; from the webapp host and port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-storage" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>runtime/git (and every localPath) is on storage every cluster member mounts. A local or remote repository is one directory, so on a cluster member without this a new one is refused (GitNeedsSharedStorage) and the ones there are named in a warning at start; with it the writers of one take its lease (moqui.resource.GitLease) as well as this process's lock, and the pass of mirror fetches runs on one member at a time. db repositories need nothing (docs/interfaces/Git-Hosting.md, Shared storage in a cluster).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="repository-roots" type="xs:string" default=""><xs:annotation><xs:documentation>The absolute directories, comma separated, a GitRepository.localPath may be under besides runtime/git (plans/Sealed-Secrets.md §3.7). A row's localPath is a name under runtime/git or an absolute path under one of these; anything else is refused, so no row names a place the server writes. None by default.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="repository-roots" type="xs:string" default=""><xs:annotation><xs:documentation>The absolute directories, comma separated, a GitRepository.localPath may be under besides runtime/git (plans/archive/Sealed-Secrets.md §3.7). A row's localPath is a name under runtime/git or an absolute path under one of these; anything else is refused, so no row names a place the server writes. None by default.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-lock-wait-seconds" type="non-neg-int-expandable" default="120"><xs:annotation><xs:documentation>With shared-storage, how long a push or write waits for another member's write to the same repository before it is refused (GitLeaseBusy).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-token-key" type="xs:string"><xs:annotation><xs:documentation>The key Git LFS action tokens are signed with.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-token-key-previous" type="xs:string"><xs:annotation><xs:documentation>A key that still reads while lfs-token-key is changed.</xs:documentation></xs:annotation></xs:attribute>
@@ -2315,7 +2315,7 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:complexType>
     </xs:element>
     <xs:element name="seal">
-        <xs:annotation><xs:documentation>The sealed start (plans/Sealed-Secrets.md §3.3): the server opens its listeners
+        <xs:annotation><xs:documentation>The sealed start (plans/archive/Sealed-Secrets.md §3.3): the server opens its listeners
             only once unsealed, and while sealed answers only on the operator socket.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="method" type="xs:string"><xs:annotation><xs:documentation>The unseal method init uses when
@@ -2339,10 +2339,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="drain-seconds" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>After
                 a seal, how long the requests, jobs and background work that were running have to end once the listeners
                 and jobs stop; work still running then holds what it decrypted, so the process ends with a failure status
-                (75) and its unit's Restart=on-failure starts it again, sealed (plans/Sealed-Secrets.md §3.5). Read from
+                (75) and its unit's Restart=on-failure starts it again, sealed (plans/archive/Sealed-Secrets.md §3.5). Read from
                 the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="zone" default="all-in-one"><xs:annotation><xs:documentation>The node's zone
-                (plans/Sealed-Secrets.md §1): inner (BOSS, the system of record), outer (PASS or an edge node, facing the
+                (plans/archive/Sealed-Secrets.md §1): inner (BOSS, the system of record), outer (PASS or an edge node, facing the
                 internet) or all-in-one (both in one process). Recorded in seal.json at init and fixed there: a conf that
                 names another later is ignored and logged. An outer node refuses the recovery bundle of a seal of another
                 zone, so it never holds an inner root key or keyring. Read from the conf files only.</xs:documentation>
@@ -2351,10 +2351,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:enumeration value="outer"/><xs:enumeration value="all-in-one"/></xs:restriction></xs:simpleType>
             </xs:attribute>
             <xs:attribute name="key-rotation-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>The
-                rotation policy of the keyring's keys (plans/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
+                rotation policy of the keyring's keys (plans/archive/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
                 key whose active version is older; 0 warns of none. Read at each view of the screen.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
-                long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/Sealed-Secrets.md
+                long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/archive/Sealed-Secrets.md
                 §3.10) keep a row: the daily job purge_SecretAccessLog_daily deletes older ones; 0 keeps them. Read at each
                 run of the job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="kms-provider" type="xs:string"><xs:annotation><xs:documentation>The kms method's cloud:
@@ -2978,7 +2978,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:attribute name="key" type="xs:string"><xs:annotation><xs:documentation>A secret: the private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env the first time a server needs it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="key-next" type="xs:string" default=""><xs:annotation><xs:documentation>A secret: the key
-                being rolled in (plans/Sealed-Secrets.md §3.11), made by org.moqui.mail.EmailServices.roll#DkimKey under a
+                being rolled in (plans/archive/Sealed-Secrets.md §3.11), made by org.moqui.mail.EmailServices.roll#DkimKey under a
                 selector of its own, published in DNS before roll#DkimKey's switch makes it the key; a key that carries
                 its selector (a first line selector=NAME) is signed under that selector, else under this element's
                 selector.</xs:documentation></xs:annotation></xs:attribute>
@@ -3610,7 +3610,7 @@ along with this software (see the LICENSE.md file). If not, see
                 attested deploy. Set it in runtime/.env (moqui_conf__component_deploy__attestation_secret).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="attestation-secret-previous" type="xs:string"><xs:annotation><xs:documentation>The
                 secret before attestation-secret, still taken while the source server changes to the new one
-                (plans/Sealed-Secrets.md §3.11): set the new one here, give it to the source, then empty this. Empty
+                (plans/archive/Sealed-Secrets.md §3.11): set the new one here, give it to the source, then empty this. Empty
                 takes only attestation-secret.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-age-seconds" type="xs:string" default="300"><xs:annotation><xs:documentation>The
                 oldest attestation taken, by the time the source signed it.</xs:documentation></xs:annotation></xs:attribute>

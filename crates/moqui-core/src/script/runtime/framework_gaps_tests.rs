@@ -257,7 +257,7 @@ fn an_after_entity_eca_rule_gets_the_original_value_of_an_update() {
 
 /// A field found by value (`index="blind"`, as PartyIdentification.idValue) is found by its plain value; a condition
 /// that compares any other encrypted field with a value is refused, as its v2 value has a random nonce
-/// (plans/Sealed-Secrets.md §3.2).
+/// (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_find_condition_on_an_encrypted_field_finds_a_blind_index_field_and_refuses_another() {
     clear_context_stack();

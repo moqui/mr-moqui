@@ -43,7 +43,7 @@
 //! ([`CertStore::without_self_signed`], [`Material::grpc_config`]) or in the certificates' expiry readings
 //! ([`certificate_expiries`]).
 //!
-//! A key need not be a file (plans/Sealed-Secrets.md §3.1, S4): a certificate whose key file is not there is served
+//! A key need not be a file (plans/archive/Sealed-Secrets.md §3.1, S4): a certificate whose key file is not there is served
 //! with a key held in memory, an ACME certificate's from its encrypted row ([`hold_key`]) or one an operator put with
 //! `moqui operator secret put tls-key/<name>`; the development certificate's key is put there too. A key file that is
 //! there still serves, and is named once in a warning: it is a usable key on disk.
@@ -816,7 +816,7 @@ fn held_slot(dir: &Path, name: &str) -> (PathBuf, String) {
     (dir, name.to_ascii_lowercase())
 }
 
-/// Drop every key held in memory: the seal drops the keys (plans/Sealed-Secrets.md §3.5); the next unsealed start's
+/// Drop every key held in memory: the seal drops the keys (plans/archive/Sealed-Secrets.md §3.5); the next unsealed start's
 /// ACME sync holds them again from their rows. The operator gate is the only caller, and it is Unix.
 #[cfg(all(unix, feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub(crate) fn drop_held_keys() {
@@ -1053,7 +1053,7 @@ fn warn_key_file(key: &Path, name: &str) {
     if sync::lock(&WARNED).insert(key.to_path_buf()) {
         tracing::warn!(
             "TLS key file {} is a usable key on disk: put it with `moqui operator secret put {}{name} --file {}` and \
-             remove the file (plans/Sealed-Secrets.md S4)",
+             remove the file (plans/archive/Sealed-Secrets.md S4)",
             key.display(),
             moqui_core::seal::secrets::TLS_KEY_PREFIX,
             key.display()

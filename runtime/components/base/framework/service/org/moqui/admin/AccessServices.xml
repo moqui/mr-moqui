@@ -373,7 +373,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessCapabilities.js').execute('getGrantReview', context))</script></actions>
     </service>
     <service verb="get" noun="SecretAccessMap" allow-remote="false">
-        <description>The secret access map (plans/Sealed-Secrets.md §3.10, S13): for each secret (an encrypted entity field,
+        <description>The secret access map (plans/archive/Sealed-Secrets.md §3.10, S13): for each secret (an encrypted entity field,
             or a key of the keyring), who could read it as of a date and time (now when empty). Each row names the secret,
             how it is reached (viaKind: an entity rule, with its artifact group and app gate; a service's own code; the
             server; a rotation right), the group and the user or machine identity (identityKind user, agent, job, edge,

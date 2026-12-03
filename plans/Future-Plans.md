@@ -232,7 +232,7 @@ day partitions, gRPC, business operations, regressions and incidents, recovery) 
 
 ## Stored secrets
 
-From [Sealed-Secrets](Sealed-Secrets.md), built 2026-11-30 but for these, each larger than its phase was sized; the
+From [Sealed-Secrets](archive/Sealed-Secrets.md), built 2026-11-30 and archived 2026-12-03 but for these, each larger than its phase was sized; the
 design of each is in the plan's section named.
 - **Data directory apart from code** (S8b, §3.7): the server writes only under `/var/lib/moqui`; the binary, components
   and conf read-only; the unit's `ReadWritePaths=/var/lib/moqui`, `CapabilityBoundingSet=`, `SystemCallFilter=` and the
@@ -262,6 +262,9 @@ design of each is in the plan's section named.
   life), a dynamic view's rows opened at field read, the keyring's data keys `mlock`ed beside the root key.
 - **The audit HMAC key as a keyring purpose** (S13, §3.10): it is derived from the field key's active version today, so
   a field-key rotation changes the HMAC of a value.
+- **Drop the Moqui Java field formats?** (S1, §3.2): decide after the first release whether to stop reading the
+  `:`, `<iv>:`, hex and DES forms, which are decrypt-only today and moved to `v2` by `rewrap#EncryptedFields`; until a
+  rewrap marks an entity v2 only they are read with no MAC (the `known_gap_des_…` test and V11.3 in the proofs).
 
 ## Vaults and managed instances
 

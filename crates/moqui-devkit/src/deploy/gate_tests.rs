@@ -89,7 +89,7 @@ fn the_gate_conf_is_read_once_and_a_conf_reload_does_not_turn_the_gate_off() {
 }
 
 /// The attestation secret is read by its handle: where the conf leaves it to the store, the one `moqui operator secret
-/// put` kept in the seal's store answers (plans/Sealed-Secrets.md S4); with neither, no attested deploy is taken.
+/// put` kept in the seal's store answers (plans/archive/Sealed-Secrets.md S4); with neither, no attested deploy is taken.
 #[test]
 fn the_attestation_secret_comes_from_the_seal_store_when_the_conf_leaves_it() {
     use moqui_core::seal::{file, secrets, Keeper, Mode, SealConf};

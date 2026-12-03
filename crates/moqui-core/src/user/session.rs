@@ -54,7 +54,7 @@ pub(crate) struct AuthzCache {
     /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
     /// the logged-in user, so a login or logout drops it with the rest of this cache.
     pub(crate) withheld: Option<Arc<Withheld>>,
-    /// What a narrow credential's sign-in withholds (plans/Sealed-Secrets.md §3.6 "Credential scope"): the sealed
+    /// What a narrow credential's sign-in withholds (plans/archive/Sealed-Secrets.md §3.6 "Credential scope"): the sealed
     /// permissions its scope does not hold. Every narrowing set later keeps it ([`super::withhold`]), so the async,
     /// queued and agent work the request starts carries it; a login or logout drops it with the rest of this cache.
     pub(crate) floor: Option<Arc<Withheld>>,
@@ -322,7 +322,7 @@ pub(crate) struct Memory {
     /// with, for this request only, as `login_key_kind`: the one key such a request may end.
     scoped_key: Option<String>,
     /// This context's user signed in by an app password, for this request only, as `login_key_kind`: a credential the
-    /// sealed permissions refuse ([`narrow_credential`], plans/Sealed-Secrets.md §3.6).
+    /// sealed permissions refuse ([`narrow_credential`], plans/archive/Sealed-Secrets.md §3.6).
     app_password: bool,
     /// The scope of the narrow credential this context's user signed in with, for this request only: the route an app
     /// password was taken for (`ai`, `ssh`, ...), or the one service a key was made for (`gateway`, `terminal`, `git`
@@ -525,7 +525,7 @@ pub(crate) fn start_deferred_visit() -> Result<(), Error> {
 
 /// `moqui.session={id}.{generation}.{mac}; HttpOnly; SameSite=Lax; Path=/`, or over `https` `__Host-moqui.session=...`
 /// with `; Secure` ([`session_cookie_name`]); never a `Domain`. The generation names the keyring's `session` version
-/// that signed it (plans/Sealed-Secrets.md S2); with no keyring (no seal) the cookie is `{id}.{mac}` under the conf's
+/// that signed it (plans/archive/Sealed-Secrets.md S2); with no keyring (no seal) the cookie is `{id}.{mac}` under the conf's
 /// cookie key, as before the keyring.
 pub fn format_session_cookie(session_id: &str, https: bool) -> Result<String, Error> {
     let (generation, mac) = sign_session(session_id)?;
@@ -912,7 +912,7 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
 }
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
-/// plans/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
+/// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
 /// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
 /// the accounts and the sessions ended.
 ///
@@ -1827,7 +1827,7 @@ pub fn narrow_scope() -> Option<String> {
     with_session(|session| session.narrow_scope.clone())
 }
 
-/// Whether this context's user signed in, in this request, by a credential with a narrow scope (plans/Sealed-Secrets.md
+/// Whether this context's user signed in, in this request, by a credential with a narrow scope (plans/archive/Sealed-Secrets.md
 /// §3.6 "Credential scope"): an app password, an access token or a key made for one service. Such a sign-in is refused
 /// the sealed permissions ([`super::signin_core::sealed_permission_allowed`]); a device's key and a login key of a
 /// signed-in session are not narrow ([`super::signin_core::SCOPE_EXCEPTIONS`]).
@@ -3616,7 +3616,7 @@ pub fn derived_cookie_key(label: &str) -> Result<Vec<u8>, Error> {
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-/// The keys of a signing purpose of the keyring (plans/Sealed-Secrets.md S2: `pass-handle`, `email-view`,
+/// The keys of a signing purpose of the keyring (plans/archive/Sealed-Secrets.md S2: `pass-handle`, `email-view`,
 /// `server-grant`, `bounce-tag`, `mcp-state`) for `label`: signed under the active version, checked under each version
 /// that still verifies. With no keyring (no seal) the one key [`derived_cookie_key`] gives for `label`, which also
 /// verifies a value signed before the keyring while the purpose's first version does.
@@ -3634,7 +3634,7 @@ pub fn purpose_keys(purpose: &str, label: &str) -> Result<crate::seal::keyring::
 /// (plans/archive/Conf-Paths.md §6.3).
 pub const COOKIE_KEY: &str = "webapp-list/webapp[webroot]/session-config@cookie-key";
 
-/// The key by its handle (plans/Sealed-Secrets.md §3.1), decoded into a buffer that is cleared when dropped.
+/// The key by its handle (plans/archive/Sealed-Secrets.md §3.1), decoded into a buffer that is cleared when dropped.
 fn cookie_key() -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
     let raw = crate::context::conf_env::secret(COOKIE_KEY)
         .filter(|raw| !raw.trim().is_empty() && !raw.trim().ends_with("CHANGEME"))

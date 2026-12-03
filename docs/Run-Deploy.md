@@ -1549,7 +1549,7 @@ with the binary in it.
 
 ### Sealed start
 
-A server keeps its keys the way HashiCorp Vault does ([Sealed-Secrets](../plans/Sealed-Secrets.md) §3.3): it starts
+A server keeps its keys the way HashiCorp Vault does ([Sealed-Secrets](../plans/archive/Sealed-Secrets.md) §3.3): it starts
 **sealed**, opens no HTTP, SSH, cluster or other listener and starts no job until it is **unsealed**, and its root key
 is then in memory only. While sealed it answers only on its operator socket. `runtime/db/seal.json` holds the root key
 wrapped by the unseal method and by the recovery key, the bootstrap secrets and the `SecretValue` data key, each
@@ -1645,7 +1645,7 @@ settings are read from the conf files only: an environment name or `runtime/.env
 error logged. The `tpm` program is never taken
 from `seal.json`, so a restored bundle cannot name a program to run.
 
-**Zones** (`seal@zone`, plans/Sealed-Secrets.md §1, S6): `inner` for BOSS (the system of record), `outer` for PASS or
+**Zones** (`seal@zone`, plans/archive/Sealed-Secrets.md §1, S6): `inner` for BOSS (the system of record), `outer` for PASS or
 an edge node, `all-in-one` (the default) for both in one process. The zone is recorded in `seal.json` at init and fixed
 there, as the method is: a conf that names another later is ignored and logged, and a node moves to another zone only
 with a seal of its own. Each node's seal makes its own keyring, so a value of one node's database does not open on
@@ -1677,7 +1677,7 @@ cluster's root: run `rotate-root` on one member with the others stopped (or `rot
 its root alone), export its recovery bundle, and on each other member restore that bundle on a clean runtime
 (`init --from`), `unseal --recovery` and `rekey` to that member's own method. A coordinated rotation across live
 members, each rewrapping the new root under its own method and acknowledging before every member switches, is not
-built (plans/Sealed-Secrets.md §3.3).
+built (plans/archive/Sealed-Secrets.md §3.3).
 
 **Unseal attempts.** One runs at a time. After a wrong passphrase or share the next attempt waits one second, then
 twice as long after each one more, up to `seal@unseal-max-delay-seconds` (300), and an alert is logged. A wrong share
@@ -1700,7 +1700,7 @@ server logs an error when it runs as root, since every child of it would be root
 
 #### Where secrets live
 
-No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../plans/Sealed-Secrets.md) §3.1, S4):
+No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../plans/archive/Sealed-Secrets.md) §3.1, S4):
 
 | What | Where | Kept by |
 |---|---|---|
@@ -2554,7 +2554,8 @@ edge node as the PASS server, the local node's Edge Node wizard writes the clien
 2. Build it with any server package. PASS calls the authority for images and sign-in, so Lite, the smallest, is
    enough: `./moq archive --lite --no-data --conf conf/pass/MoquiPassConf.xml`.
 3. Set the authority's origin, the client id and the public site's host and mounts in the conf; they must match the
-   ones bound at the authority. Put `pass@client-secret` in `.env`.
+   ones bound at the authority. Put the secret with `moqui operator secret put pass@client-secret` (a value in `.env`
+   is still read, with a warning, since the server's own user can write that file).
 4. Embedded Postgres is enough. The PASS server stores framework tables and sessions, and the sessions hold each
    visitor's delegation from the authority.
 5. Put the certificate for the public host in `cert/`. Behind a proxy, set `webapp-list/webapp[webroot]@trusted-proxies` and

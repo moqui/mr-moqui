@@ -136,7 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="UsernameCollisions" type="rust" location="moqui_core::service::user_keys::find_username_collisions"
             allow-remote="false">
         <description>The accounts whose usernames give one canonical form (Unicode NFKC, trimmed, case folded;
-            plans/Sealed-Secrets.md §3.6), by form: data loaded before the form was kept. Every sign-in finds an account by
+            plans/archive/Sealed-Secrets.md §3.6), by form: data loaded before the form was kept. Every sign-in finds an account by
             its canonical form; an account of such a group keeps none and signs in by its exact username until an
             administrator renames all but one of the group. Needs ADMIN_IDENTITY_VIEW.</description>
         <out-parameters>
@@ -156,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="revoke" noun="AllAccess" allow-remote="false" transaction="ignore">
-        <description>Containment in an incident (plans/Sealed-Secrets.md §3.12, docs/security/Incident-Response.md): every
+        <description>Containment in an incident (plans/archive/Sealed-Secrets.md §3.12, docs/security/Incident-Response.md): every
             credential of every account ended at once, and the jobs and agent triggers paused. Kinds (kindList narrows
             them): sessions (every server, each account's hasLoggedOut set; the caller's own other visits too, the one
             asking kept), loginKeys, appPasswords, sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared

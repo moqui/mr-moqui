@@ -1135,7 +1135,7 @@ function buildPackage(p) {
         const account = one("moqui.security.UserAccount", {userId: row.ownerUserId})
         // locked for a few minutes after failed logins: the build waits its turn again, as the scheduler passes it by.
         // Asked before the sign-in, since a lock window stops only a password or a code, not this run's internal login
-        // (plans/Sealed-Secrets.md §3.6)
+        // (plans/archive/Sealed-Secrets.md §3.6)
         if (account && !accountClosed(account) && account.requirePasswordChange !== "Y" && accountLocked(account))
             return waitBuild(packageId, buildKey)
         let signedIn = false

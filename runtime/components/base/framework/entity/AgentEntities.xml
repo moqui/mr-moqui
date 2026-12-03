@@ -236,7 +236,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="narrowScope" type="text-short"><description>The scope of the narrow credential (an app password
             taken for one route, an access token, a key made for one service) the session the run was started from
             signed in with: the run's steps withhold every sealed permission but the scope's own, as that request did
-            (plans/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
+            (plans/archive/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
         <field name="surfaceEnumId" type="id"/>
         <field name="externalHarnessId" type="text-medium"><description>External executor owns this run; native claiming and lease recovery must not execute it.</description></field>
         <field name="triggerId" type="id"/>

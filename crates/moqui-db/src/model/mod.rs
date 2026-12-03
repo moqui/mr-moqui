@@ -40,7 +40,7 @@ pub struct DictionaryType {
     pub default_sql_type: String,
 }
 
-/// How a decrypt of an encrypted field is logged (`audit` on the field, plans/Sealed-Secrets.md §3.10).
+/// How a decrypt of an encrypted field is logged (`audit` on the field, plans/archive/Sealed-Secrets.md §3.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FieldAudit {
     /// One line for each read (the default).
@@ -75,9 +75,9 @@ pub struct FieldDefinition {
     pub java_type: String,
     pub is_pk: bool,
     pub encrypt: bool,
-    /// `index="blind"` on an encrypted field: it is found by value (plans/Sealed-Secrets.md §3.2, Blind index).
+    /// `index="blind"` on an encrypted field: it is found by value (plans/archive/Sealed-Secrets.md §3.2, Blind index).
     pub blind_index: bool,
-    /// `audit` on an encrypted field: how a decrypt of it is logged (plans/Sealed-Secrets.md §3.10, A decrypt log).
+    /// `audit` on an encrypted field: how a decrypt of it is logged (plans/archive/Sealed-Secrets.md §3.10, A decrypt log).
     pub audit: FieldAudit,
     /// `audit-hmac="true"` on an encrypted field of high entropy (a token, a key): its decrypt log line carries an HMAC
     /// of the value under the audit key, so a known value can be matched. Off by default: a guessable value (a PIN, a
@@ -1003,7 +1003,7 @@ fn parse_entity(
     })
 }
 
-/// The name of the column that holds the blind index of the field `field` (plans/Sealed-Secrets.md §3.2, Blind index):
+/// The name of the column that holds the blind index of the field `field` (plans/archive/Sealed-Secrets.md §3.2, Blind index):
 /// `<field>Bidx`.
 #[must_use]
 pub fn blind_index_name(field: &str) -> String {
@@ -1017,7 +1017,7 @@ pub const BLIND_INDEX_SUFFIX: &str = "Bidx";
 const BLIND_INDEX_TYPE: &str = "text-medium";
 
 /// For each encrypted field marked `index="blind"`, a column of its own, `<field>Bidx`, that holds the blind index a
-/// find by value compares (plans/Sealed-Secrets.md §3.2). The entity facade fills it on each write and leaves it out of
+/// find by value compares (plans/archive/Sealed-Secrets.md §3.2). The entity facade fills it on each write and leaves it out of
 /// every value it reads. `index="blind"` on a field that is not encrypted is an error, as nothing would be found by it.
 fn add_blind_index_columns(
     fields: &mut Vec<FieldDefinition>,

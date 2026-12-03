@@ -413,7 +413,7 @@ pub static CATALOG: &[Unit] = &[
         "instance",
         Class::Restart("the purpose, role and time zone are read at boot"),
     ),
-    // the seal's gate runs before the factory is built (plans/Sealed-Secrets.md §3.3); the method seal.json records wins
+    // the seal's gate runs before the factory is built (plans/archive/Sealed-Secrets.md §3.3); the method seal.json records wins
     single(
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),

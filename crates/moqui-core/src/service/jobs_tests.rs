@@ -362,7 +362,7 @@ fn a_run_started_inside_a_transaction_waits_for_its_commit() {
 }
 
 /// A queued or scheduled call's parameters are stored in the database in clear, so a parameter under a secret's name
-/// with a value is refused (plans/Sealed-Secrets.md §3.10); an empty one, and names that only contain such a word, are
+/// with a value is refused (plans/archive/Sealed-Secrets.md §3.10); an empty one, and names that only contain such a word, are
 /// not.
 #[test]
 fn a_stored_call_refuses_a_parameter_that_holds_a_secret() {

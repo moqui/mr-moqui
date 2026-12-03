@@ -81,7 +81,7 @@ impl Config {
 /// JSON itself when the value starts with `{`, else the path of its file. `push/fcm@project-id` defaults to the account's
 /// `project_id`.
 pub(crate) fn config() -> Result<Option<Config>, String> {
-    // the handle (plans/Sealed-Secrets.md §3.1): the conf's own, or the one the seal's store keeps
+    // the handle (plans/archive/Sealed-Secrets.md §3.1): the conf's own, or the one the seal's store keeps
     let Some(given) = crate::context::conf_env::secret(ACCOUNT_PROPERTY) else {
         return Ok(None);
     };

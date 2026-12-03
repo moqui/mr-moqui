@@ -765,7 +765,7 @@ fn a_step_does_not_fold_in_input_whose_run_was_narrowed_after_it_loaded() {
 
 /// A run started under a narrow credential (an `ai` app password on A2A or MCP) keeps the credential's scope in its
 /// steps: its tool calls are refused a sealed permission the user holds, and keep the scope's own
-/// (plans/Sealed-Secrets.md §3.6 "Credential scope"); a run started by a full sign-in is not narrowed by it.
+/// (plans/archive/Sealed-Secrets.md §3.6 "Credential scope"); a run started by a full sign-in is not narrowed by it.
 #[test]
 fn a_run_started_under_a_narrow_credential_keeps_its_scope() {
     let bed = bed("scope", "", "");

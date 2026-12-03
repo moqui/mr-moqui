@@ -317,7 +317,7 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
 /// The loader's `runtime/.env`, kept beside a snapshot's dump: the settings the load ran with.
 const RUNTIME_ENV: &str = "runtime.env";
 /// The loader's `db/seal.json`, kept beside a snapshot's dump: the crypt pass the encrypted fields of the dump were
-/// written with, the cluster's password and the SecretValue data key (plans/Sealed-Secrets.md S4).
+/// written with, the cluster's password and the SecretValue data key (plans/archive/Sealed-Secrets.md S4).
 const RUNTIME_SEAL: &str = "seal.json";
 
 /// Keep the scratch runtime's `.env` and `seal.json` with the snapshot at `dir`, so a run that restores it (each worker

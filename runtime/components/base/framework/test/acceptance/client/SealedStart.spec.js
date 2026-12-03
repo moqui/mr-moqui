@@ -1,4 +1,4 @@
-// The sealed start with the tpm method across a real reboot (plans/Sealed-Secrets.md §3.3, §4 S3; docs/Run-Deploy.md,
+// The sealed start with the tpm method across a real reboot (plans/archive/Sealed-Secrets.md §3.3, §4 S3; docs/Run-Deploy.md,
 // Sealed start): an acceptance test, since it needs a Linux host with a TPM2 and systemd-creds, MR Moqui installed
 // under systemd/moqui.service, and a reboot. The regression suite covers the same rules on one machine with a stub
 // systemd-creds (crates/moqui-host/tests/it/sealed_start.rs).

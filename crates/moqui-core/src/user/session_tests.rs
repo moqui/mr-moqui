@@ -273,7 +273,7 @@ fn test_ring(label: &str) -> (Arc<crate::seal::Keeper>, EntityFacade, std::path:
     (Arc::new(keeper), crate::testing::open(), dir)
 }
 
-/// A rotation of the session key (plans/Sealed-Secrets.md S2) keeps every session: a cookie names the generation of
+/// A rotation of the session key (plans/archive/Sealed-Secrets.md S2) keeps every session: a cookie names the generation of
 /// the key that signed it, one signed by the previous version is accepted until that version's lifetime ends, also
 /// after two rotations in a row, and an emergency rotation refuses it at once. Before S2 a new cookie key ended every
 /// session (the gap this test pinned).

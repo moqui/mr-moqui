@@ -471,7 +471,7 @@ impl GitProvider {
     pub(crate) fn delete_repository(&self, repository_id: &str) -> Result<Directory, Error> {
         let _rows = rows_guard();
         let entity = self.entity()?;
-        // a row whose localPath is refused (plans/Sealed-Secrets.md §3.7) is still deleted: its directory is no
+        // a row whose localPath is refused (plans/archive/Sealed-Secrets.md §3.7) is still deleted: its directory is no
         // place of the server's, so it stays where it is
         let (definition, refused_path) = match self.definition(repository_id) {
             Ok(definition) => (Some(definition), None),

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The unseal methods (plans/Sealed-Secrets.md §3.3). An automatic method (`dev`, `tpm`, `kms` and `transit`) wraps
+//! The unseal methods (plans/archive/Sealed-Secrets.md §3.3). An automatic method (`dev`, `tpm`, `kms` and `transit`) wraps
 //! and unwraps the root key with no operator and is a [`Method`]; the built-in ones are here, and a managed instance's
 //! manager link (Vault-Instances M6) installs its own transit with [`register`], from the host: core never calls the
 //! host. The operator methods, `passphrase` and `shamir`, take what an operator enters on the socket and have functions

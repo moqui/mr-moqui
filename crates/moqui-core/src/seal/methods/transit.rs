@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `transit` unseal method (plans/Sealed-Secrets.md §3.3, S11): an OpenBao or HashiCorp Vault Transit key wraps
+//! The `transit` unseal method (plans/archive/Sealed-Secrets.md §3.3, S11): an OpenBao or HashiCorp Vault Transit key wraps
 //! the root key (`POST /v1/<mount>/encrypt/<key>`) and unwraps it at each start (`/decrypt/<key>`), with the token in
 //! `X-Vault-Token`. The Vault's address, mount, key and namespace come from the conf files only, the token from a file
 //! or a systemd credential `seal@transit-token` names ([`super::CloudConf`]); `seal.json` keeps only the ciphertext and

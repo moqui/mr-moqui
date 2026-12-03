@@ -90,7 +90,7 @@ checks, done once, as E4's two-runtime check was over REST and direct gRPC.
 | Filtering in moqui (E11) | Content and reputation scoring for mail, internal mail, public forms and outside chat, in place of the external Rspamd | E11, after the first release |
 | A PASS read cache on the edge node | Public pages read while the local node is away; writes fail closed | Later |
 | Monitoring over the link (§5.9) | The edge node's OTLP export to the local node's Monitor, the alerts (link down, an old queued item, a quota nearly reached), the wizard's Monitoring area | Later; with several pairings each gets its own part |
-| Sealing queued items | Each queued item sealed to the local node's public key once the edge node has made its checks | Later, with [Sealed-Secrets](Sealed-Secrets.md) |
+| Sealing queued items | Each queued item sealed to the local node's public key once the edge node has made its checks | Later, with [Sealed-Secrets](archive/Sealed-Secrets.md) |
 | Matrix federation (C6b) on the edge node | Designed in [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node); XMPP federation (C3b) is built ([XMPP, Federation behind an edge node](../docs/interfaces/XMPP.md#federation-behind-an-edge-node)) | [Future-Plans, Comms](Future-Plans.md#comms) |
 | A local media node cascading to the edge node; an edge node with regional media nodes | W7's relay links need a shared database; the link carries none | Later |
 | The voicemail fallback | It follows no call-handling rules or schedules | Later |
@@ -1060,7 +1060,7 @@ failure shows on the System home with the expiry. A name nobody set up is never 
 - The certificate is written in certbot's layout under `runtime/cert`, which the listener already reads.
 - In a cluster one member orders, by a lock row. The challenge and the certificate are rows, the key encrypted, so
   any member answers the challenge and every member writes its own files.
-- The account key is a secret in `.env`, and a keyring's once [Sealed-Secrets](Sealed-Secrets.md) is built.
+- The account key is a secret in `.env`, and a keyring's once [Sealed-Secrets](archive/Sealed-Secrets.md) is built.
 - A library to check against the license gate in `deny.toml`: `instant-acme`.
 
 **As built (E15, Nov 13, 2026).** `crates/moqui-host/src/acme/`, `org.moqui.admin.CertificateServices`,

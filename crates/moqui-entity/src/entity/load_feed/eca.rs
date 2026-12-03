@@ -90,7 +90,7 @@ pub fn is_security_check(actions: &str) -> bool {
 
 /// Whether a rule runs under a load's switch that turns entity ECA rules off ([`crate::entity::WriteSwitches`]): a
 /// security check ([`is_security_check`]), or a record of the authorization history (`AccessHistory.eecas.xml`,
-/// plans/Sealed-Secrets.md §3.10), whose gap an import would otherwise leave unseen: the access review would show a
+/// plans/archive/Sealed-Secrets.md §3.10), whose gap an import would otherwise leave unseen: the access review would show a
 /// grant it made as there since before the history began.
 #[must_use]
 pub fn is_kept_under_load(actions: &str) -> bool {

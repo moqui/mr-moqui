@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's secrets out of `.env` (plans/Sealed-Secrets.md §3.1, S4). A secret has a name: a conf selector
+//! The server's secrets out of `.env` (plans/archive/Sealed-Secrets.md §3.1, S4). A secret has a name: a conf selector
 //! (`webapp-list/webapp[webroot]/session-config@cookie-key`) or one of its own (`edge-member-key`, `tls-key/<name>`).
 //! The secrets needed before the database opens, the **bootstrap secrets** ([`is_bootstrap`]: the crypt passes, the
 //! datasource passwords, the embedded Postgres password, which is the transactional datasource's, and the edge member
@@ -57,7 +57,8 @@ use crate::transaction::TransactionAttribute;
 
 /// The entity of the stored secrets.
 pub const ENTITY: &str = "moqui.security.SecretValue";
-/// The field key's pass, a bootstrap secret until S1's keyring.
+/// The field key's pass from before the keyring, a bootstrap secret: without a seal the field key is derived from it,
+/// and with one it still decrypts what was written under it.
 pub const CRYPT_PASS: &str = "entity-facade@crypt-pass";
 /// The decrypt-only alternate pass.
 pub const CRYPT_PASS_OLD: &str = "entity-facade@crypt-pass-old";
@@ -197,7 +198,7 @@ fn no_seal(what: &str) -> Error {
     Error::new(format!(
         "{what}: this boot has no seal (a production instance before `moqui operator init`) and holds its root key in \
          memory only, so it keeps no secret; start the server and run `moqui operator init`, or give the value in the \
-         environment (plans/Sealed-Secrets.md S4)"
+         environment (plans/archive/Sealed-Secrets.md S4)"
     ))
 }
 
@@ -272,7 +273,7 @@ fn load_all(key: &Key32, facade: &EntityFacade) -> Result<HashMap<String, Zeroiz
         let message = format!(
             "none of the {} {ENTITY} rows opens under this server's seal: its seal is not the one this database's \
              secrets were kept under (a cluster member that made a seal of its own). Start it from the first member's \
-             recovery bundle (moqui operator init --from) and rekey (plans/Sealed-Secrets.md S4)",
+             recovery bundle (moqui operator init --from) and rekey (plans/archive/Sealed-Secrets.md S4)",
             rows.len()
         );
         tracing::error!("Alert: {message}");
@@ -615,7 +616,7 @@ fn generate(keeper: &Keeper, facade: &EntityFacade, name: &str, how: Made) -> Re
     match created {
         Ok(true) => {
             for (made_name, _) in &made {
-                tracing::info!("Generated secret {made_name}, kept in {ENTITY} (plans/Sealed-Secrets.md S4)");
+                tracing::info!("Generated secret {made_name}, kept in {ENTITY} (plans/archive/Sealed-Secrets.md S4)");
             }
         }
         Ok(false) => {}
@@ -696,7 +697,7 @@ fn keeper_of(factory: &ExecutionContextFactory) -> Option<Arc<Keeper>> {
     factory.seal_keeper()
 }
 
-/// The handle of the secret `name` (plans/Sealed-Secrets.md §3.1, Secret handles): a bootstrap secret from `seal.json`,
+/// The handle of the secret `name` (plans/archive/Sealed-Secrets.md §3.1, Secret handles): a bootstrap secret from `seal.json`,
 /// else a SecretValue row, made now when the conf schema marks it generated and the conf leaves it at `CHANGEME`. `None`
 /// when the store has none, `factory` has no seal (a test's factory), or the database is not open yet. This reads the
 /// store only; [`ExecutionContextFactory::secret`] applies the conf rule first.
@@ -862,7 +863,7 @@ pub fn prepare_boot(
             tracing::error!(
                 "Conf secret {selector} is set in runtime/.env ({}), which the server's own user can write: it is \
                  ignored, and the seal's store answers it; put it with `moqui operator secret put {selector}`, or in \
-                 the environment, and remove it from runtime/.env (plans/Sealed-Secrets.md S4)",
+                 the environment, and remove it from runtime/.env (plans/archive/Sealed-Secrets.md S4)",
                 item.name
             );
             if let Ok(parsed) = AttrPath::parse(selector) {

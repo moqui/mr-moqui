@@ -1,0 +1,65 @@
+{
+  "id": "security-decrypt-rate",
+  "type": "alert",
+  "title": "Reads of encrypted fields above normal",
+  "body": {
+    "folder": "Security",
+    "description": "Fires when one reader (a user, or a job with no user) reads encrypted fields more than 500 times in 5 minutes (moqui.security.decrypts, by moqui.security.reader; each read the decrypt log writes a line for, not hot-path reads it counts; docs/security/Incident-Response.md). Save a copy, set the threshold above this server's normal (System › Access › Secret access shows the reads), and give it an email or webhook contact point outside this server.",
+    "query": {
+      "datasetId": "otel_metrics",
+      "from": "now-5m",
+      "thru": "now",
+      "queryString": "name:\"moqui.security.decrypts\"",
+      "aggregations": [
+        {
+          "id": "reader",
+          "type": "terms",
+          "role": "split-rows",
+          "params": {
+            "field": "moqui.security.reader",
+            "size": 200
+          }
+        },
+        {
+          "id": "value",
+          "type": "sum",
+          "role": "metric",
+          "params": {
+            "field": "sum"
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "type": "organize",
+          "hide": [
+            "count"
+          ]
+        }
+      ]
+    },
+    "field": "value",
+    "reduce": "last",
+    "condition": {
+      "type": "above",
+      "threshold": 500
+    },
+    "intervalSeconds": 60,
+    "pendingSeconds": 0,
+    "keepFiringSeconds": 0,
+    "labels": {
+      "team": "security",
+      "severity": "minor"
+    },
+    "contactPoints": [
+      {
+        "id": "administrators",
+        "type": "notification",
+        "topic": "ReportAlert",
+        "userGroupId": "ADMIN",
+        "groupWaitSeconds": 0,
+        "repeatSeconds": 3600
+      }
+    ]
+  }
+}

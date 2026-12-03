@@ -278,7 +278,7 @@ fn boot_registers_components_and_named_resource_errors() {
     assert_eq!(repo_env_stamp(&root), before);
 }
 
-/// S4: a boot writes no secret into `runtime/.env` (the seal's store keeps them, plans/Sealed-Secrets.md S4) and leaves
+/// S4: a boot writes no secret into `runtime/.env` (the seal's store keeps them, plans/archive/Sealed-Secrets.md S4) and leaves
 /// the host settings there as they were written, the last line with no newline too; a `.env` that is a directory still
 /// fails the boot, naming it.
 #[test]

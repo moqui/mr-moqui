@@ -150,7 +150,7 @@ pub fn serial() -> std::sync::RwLockWriteGuard<'static, ()> {
 }
 
 /// The tests' runtimes run on a production purpose with no seal, where the crypt pass is unset unless the environment
-/// gives it (plans/Sealed-Secrets.md S4): one fixed pass, as a process property, for every load and server of this test
+/// gives it (plans/archive/Sealed-Secrets.md S4): one fixed pass, as a process property, for every load and server of this test
 /// process. A test that sets its own keeps it.
 pub fn test_crypt_pass() {
     const CRYPT_PASS: &str = "moqui_conf__entity_facade__crypt_pass";
@@ -708,7 +708,7 @@ fn build_template() -> Template {
         let runtime = building.join("runtime");
         std::fs::create_dir_all(&runtime).unwrap();
         // the template is the gates' production runtime whichever test builds it: a test that set another purpose (a
-        // dev instance's) would make a seal whose cluster password goes away with this runtime (plans/Sealed-Secrets.md
+        // dev instance's) would make a seal whose cluster password goes away with this runtime (plans/archive/Sealed-Secrets.md
         // S4), where a production boot with no seal leaves the cluster its own pgpass, which every gate's copy reads
         const PURPOSE: &str = "moqui_conf__instance__purpose";
         let purpose = moqui_lib::env::get_property(PURPOSE);
@@ -872,7 +872,7 @@ fn drop_telemetry(_cluster_dir: &Path) {}
 
 /// The superuser password of the embedded cluster that [`load_data`] or a server of `runtime` made, for a test that
 /// opens the cluster again. A fresh runtime boots as a dev instance (the built-in `conf/MoquiDevConf.xml`), which keeps
-/// the password in the runtime's dev seal, not a `pgpass` beside the data (plans/Sealed-Secrets.md S4). `None` for a
+/// the password in the runtime's dev seal, not a `pgpass` beside the data (plans/archive/Sealed-Secrets.md S4). `None` for a
 /// runtime with no seal (a production one, as the template's): the start then reads the cluster's `pgpass`.
 #[cfg(feature = "embedded-postgres")]
 #[allow(dead_code)]
@@ -983,7 +983,7 @@ pub const MEMBER_SHARED_SECRETS: [&str; 4] = [
 ];
 
 /// Give `command`, the process of a second member of `first`'s cluster, each of `selectors` as `first` has it, by its
-/// environment name. A booted server keeps a generated secret in its seal (plans/Sealed-Secrets.md S4), not a process
+/// environment name. A booted server keeps a generated secret in its seal (plans/archive/Sealed-Secrets.md S4), not a process
 /// property, so it is read by selector from the first's own factory (this process may run another server, an edge
 /// node, booted after it).
 #[allow(dead_code)]

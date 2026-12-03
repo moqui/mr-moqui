@@ -82,7 +82,7 @@ fn encrypt_audit_and_localized_reads() {
     host.set("accessToken", Value::string("TestEntityFieldValue"));
     host.create(&facade).unwrap();
     assert_eq!(password_of(&facade).as_deref(), Some("TestEntityFieldValue"));
-    // written in the v2 format, bound to its row (plans/Sealed-Secrets.md §3.2); Java's format still reads
+    // written in the v2 format, bound to its row (plans/archive/Sealed-Secrets.md §3.2); Java's format still reads
     let stored = stored_password(&facade);
     assert!(stored.starts_with("v2:"), "{stored}");
     assert!(!stored.contains("TestEntityFieldValue"), "{stored}");

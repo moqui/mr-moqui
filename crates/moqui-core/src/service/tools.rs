@@ -827,11 +827,11 @@ fn send_document_notifications(
     Ok(BTreeMap::new())
 }
 
-/// The sealed permission the rewrap of encrypted fields needs (plans/Sealed-Secrets.md S1.5).
+/// The sealed permission the rewrap of encrypted fields needs (plans/archive/Sealed-Secrets.md S1.5).
 pub const REWRAP_PERMISSION: &str = "ENCRYPTION_REWRAP";
 
 /// `rewrap#EncryptedFields`: move every value of an encrypted field, and each audit copy of one, to `v2` under the
-/// active field key version (plans/Sealed-Secrets.md §3.2, §3.11), entity by entity; an entity left with no value in a
+/// active field key version (plans/archive/Sealed-Secrets.md §3.2, §3.11), entity by entity; an entity left with no value in a
 /// format of Moqui Java is marked "v2 only". Needs a signed-in user with the sealed `ENCRYPTION_REWRAP` permission.
 fn rewrap_encrypted_fields(
     parameters: &BTreeMap<String, Value>,
@@ -889,7 +889,7 @@ fn rewrap_out(reports: &[moqui_entity::entity::rewrap::RewrapReport]) -> BTreeMa
 }
 
 /// `get#EncryptedFieldStatus`: for each entity with an encrypted field, the values still in a format of Moqui Java and
-/// whether it is marked "v2 only" (plans/Sealed-Secrets.md §3.2), for System. An entity whose count cannot be read is
+/// whether it is marked "v2 only" (plans/archive/Sealed-Secrets.md §3.2), for System. An entity whose count cannot be read is
 /// logged and shown with none.
 fn get_encrypted_field_status(
     _parameters: &BTreeMap<String, Value>,

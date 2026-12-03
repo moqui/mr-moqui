@@ -136,13 +136,13 @@ along with this software (see the LICENSE.md file). If not, see
         only, with its sign-in in the last five minutes checked by the service; a member row of its own -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.revoke#OwnAccess"/>
-    <!-- Usernames held by more than one account in another case or form (plans/Sealed-Secrets.md S7b), listed with
+    <!-- Usernames held by more than one account in another case or form (plans/archive/Sealed-Secrets.md S7b), listed with
         ADMIN_IDENTITY_VIEW and filled with ADMIN_IDENTITY_MANAGE, checked by the service -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.find#UsernameCollisions"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.fill#CanonicalUsernames"/>
-    <!-- Containment in an incident (plans/Sealed-Secrets.md S15): every credential of every account ended, with
+    <!-- Containment in an incident (plans/archive/Sealed-Secrets.md S15): every credential of every account ended, with
         ADMIN_IDENTITY_MANAGE, the sealed ADMIN_IDENTITY_GLOBAL and a recent sign-in, checked by the service -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.revoke#AllAccess"/>
@@ -215,9 +215,9 @@ along with this software (see the LICENSE.md file). If not, see
         every way in. -->
     <moqui.security.UserPermission userPermissionId="LISTENER_CONTROL" description="System: turn listeners on and off"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="LISTENER_CONTROL" fromDate="0"/>
-    <moqui.security.UserPermission userPermissionId="ENCRYPTION_REWRAP" description="System: rewrap the encrypted fields to the current key (plans/Sealed-Secrets.md S1.5)"/>
+    <moqui.security.UserPermission userPermissionId="ENCRYPTION_REWRAP" description="System: rewrap the encrypted fields to the current key (plans/archive/Sealed-Secrets.md S1.5)"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="ENCRYPTION_REWRAP" fromDate="0"/>
-    <moqui.security.UserPermission userPermissionId="KEY_ROTATE" description="System: rotate a key of the keyring, from System › Security › Keys (plans/Sealed-Secrets.md S14)"/>
+    <moqui.security.UserPermission userPermissionId="KEY_ROTATE" description="System: rotate a key of the keyring, from System › Security › Keys (plans/archive/Sealed-Secrets.md S14)"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="KEY_ROTATE" fromDate="0"/>
     <!-- The built-in SSH server (ssh-server@enabled, on ssh-server@port): SFTP over ssh-server sftp-root, and the admin command shell, which runs JavaScript. -->
     <moqui.security.UserPermission userPermissionId="SSH_SFTP" description="SSH: SFTP file access"/>

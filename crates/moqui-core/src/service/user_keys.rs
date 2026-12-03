@@ -526,7 +526,7 @@ fn get_scram_credentials(
         return Ok(BTreeMap::new());
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    // by the username's canonical form, as every sign-in (plans/Sealed-Secrets.md §3.6)
+    // by the username's canonical form, as every sign-in (plans/archive/Sealed-Secrets.md §3.6)
     let Some(account) = crate::user::canonical::find_account(facade, &username, false).map_err(LibError::from)? else {
         return Ok(BTreeMap::new());
     };
@@ -833,7 +833,7 @@ fn revoke_held_key(
 }
 
 /// `org.moqui.admin.IdentityServices.find#UsernameCollisions`: the accounts whose usernames give one canonical form
-/// (plans/Sealed-Secrets.md §3.6, S7b), by form. Each such account signs in by its exact username until an
+/// (plans/archive/Sealed-Secrets.md §3.6, S7b), by form. Each such account signs in by its exact username until an
 /// administrator renames all but one of them; with none, every sign-in finds its account by the canonical form. Needs
 /// ADMIN_IDENTITY_VIEW.
 fn find_username_collisions(

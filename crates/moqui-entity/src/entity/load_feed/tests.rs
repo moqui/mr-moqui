@@ -1265,7 +1265,7 @@ fn every_user_security_checks_assert_is_a_security_check() {
 }
 
 /// A load that turns entity ECA rules off keeps the security checks and the authorization history's records
-/// (plans/Sealed-Secrets.md §3.10): an import's grants are dated, not shown as there before the history began.
+/// (plans/archive/Sealed-Secrets.md §3.10): an import's grants are dated, not shown as there before the history began.
 #[test]
 fn a_load_switch_keeps_the_security_checks_and_the_authorization_history() {
     assert!(super::is_kept_under_load(

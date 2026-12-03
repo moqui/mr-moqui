@@ -434,7 +434,7 @@ hkdf = "0.13"
 hpke = { version = "0.15", default-features = false, features = ["x25519", "aes", "alloc"] }
 # Ed25519 signatures on vault wraps, key versions and leases (plans/archive/Vault-Instances.md §3.2).
 ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize"] }
-# Key material cleared on drop, and comparisons in constant time (plans/Sealed-Secrets.md §3.5, §3.6).
+# Key material cleared on drop, and comparisons in constant time (plans/archive/Sealed-Secrets.md §3.5, §3.6).
 zeroize = { version = "1.9", features = ["derive"] }
 subtle = { version = "2.6", default-features = false }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }

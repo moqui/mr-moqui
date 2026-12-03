@@ -1,4 +1,4 @@
-// The secret access map, org.moqui.admin.AccessServices.get#SecretAccessMap (plans/Sealed-Secrets.md §3.10, §4 S13): who
+// The secret access map, org.moqui.admin.AccessServices.get#SecretAccessMap (plans/archive/Sealed-Secrets.md §3.10, §4 S13): who
 // could read a secret as of a date. An artifact rule (an app gate on an entity's artifact group) made with no change of
 // membership shows from its date, through the authorization history (moqui.security.AuthzHistory); a user who gains the
 // group's membership is named from then and one who loses it no longer; a user without ADMIN_ACCESS_VIEW is refused.

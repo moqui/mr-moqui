@@ -1165,7 +1165,7 @@ pub fn media_urls(bridge_id: &str, request: &DeliveryRequest, now: i64) -> Media
 
 /// The queue item's idempotency key of a send's file, which its token is made from: the send, the file, the window and
 /// the media key version. A send tried again after a rotation in the same window then names a new item, which carries
-/// the new token's hash, so the address the network gets is one the edge node holds (plans/Sealed-Secrets.md §3.11).
+/// the new token's hash, so the address the network gets is one the edge node holds (plans/archive/Sealed-Secrets.md §3.11).
 fn media_item_key(bridge_id: &str, send: &str, file: &str, window: i64, generation: Option<u64>) -> String {
     let version = generation.map_or_else(|| "c".to_string(), |generation| generation.to_string());
     format!("chatMedia:{bridge_id}:{send}:{file}:{window}:{version}")

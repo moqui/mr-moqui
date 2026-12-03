@@ -240,7 +240,7 @@ every other one is dropped. A run against another server has none: the target's 
   demo `ALL_SCREENS` tarpit is on `ALL_USERS`, which every user is in, so a row for the load user cannot exempt it.
   Run the server on `conf/MoquiLoadTestConf.xml` (in both MR Moqui's and Java's runtime), which turns off the screen,
   transition and service tarpits and the login history. A production instance refuses to start with those tarpits
-  off (plans/Sealed-Secrets.md §3.8), so run it with `moqui_conf__instance__purpose=test`; a `moqui test --serve`
+  off (plans/archive/Sealed-Secrets.md §3.8), so run it with `moqui_conf__instance__purpose=test`; a `moqui test --serve`
   server is a test run and takes it as it is. A run from Tools turns the tarpit off only for its own
   in-process service calls; its HTTP requests meet the target's tarpits like any other. A wall of 429s in a name's
   outcomes is the usual sign.

@@ -666,7 +666,7 @@ fn crypt(pass: &str) -> crate::entity::crypto::CryptConfig {
     }
 }
 
-/// The rewrap (plans/Sealed-Secrets.md S1.5), pages of three over seven records with a two field key: each record is
+/// The rewrap (plans/archive/Sealed-Secrets.md S1.5), pages of three over seven records with a two field key: each record is
 /// moved once to the new key, a record that does not open is skipped, and every record reads back under the new key
 /// alone.
 #[test]
@@ -764,7 +764,7 @@ fn plain_text_in_an_encrypted_field_is_read_only_for_a_migration() {
     assert_eq!(read(), "attacker-chosen", "sealed by the migration");
 }
 
-/// The rewrap service needs the sealed `ENCRYPTION_REWRAP` permission (plans/Sealed-Secrets.md S1.5).
+/// The rewrap service needs the sealed `ENCRYPTION_REWRAP` permission (plans/archive/Sealed-Secrets.md S1.5).
 #[test]
 fn the_rewrap_service_needs_its_sealed_permission() {
     let (facade, context) = setup();

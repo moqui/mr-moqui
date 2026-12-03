@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `seal.json` (plans/Sealed-Secrets.md §3.1, §6 "What the root key wraps before S1"): versioned JSON in the data
+//! `seal.json` (plans/archive/Sealed-Secrets.md §3.1, §6 "What the root key wraps before S1"): versioned JSON in the data
 //! directory holding only wrapped values. The unseal method and its public metadata with the root key wrapped by it;
 //! the root key wrapped by a recovery key whose shares are issued, with a salted hash of each share so a wrong one is
 //! refused on entry; the bootstrap secrets, sealed under a key derived from the root key; and one data key for
@@ -68,13 +68,13 @@ pub struct SealFile {
     /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub v2_only: std::collections::BTreeSet<String>,
-    /// The node's zone (S6, plans/Sealed-Secrets.md §1), fixed at init: `inner`, `outer` or `all-in-one`. None in a
+    /// The node's zone (S6, plans/archive/Sealed-Secrets.md §1), fixed at init: `inner`, `outer` or `all-in-one`. None in a
     /// seal written before zones, which is all-in-one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
 }
 
-/// The keyring's part of the seal (plans/Sealed-Secrets.md §3.1): the data keys themselves are
+/// The keyring's part of the seal (plans/archive/Sealed-Secrets.md §3.1): the data keys themselves are
 /// `moqui.security.SecretKeyring` rows in the database, each wrapped under `key` with its purpose, state and generation
 /// as associated data; `generations` is the newest generation of each purpose, so a row dropped from the database, or
 /// put back to an earlier one, is seen.
@@ -89,7 +89,7 @@ pub struct KeyringSeal {
     pub generations: BTreeMap<String, u64>,
     /// The floor of each signing purpose: the lowest generation that may still verify, raised at a rotation (to the
     /// oldest version still verifying then), an emergency rotation and a reset (to the new version), and never lowered,
-    /// so a version below it that a writer of the database puts back verifies nothing (plans/Sealed-Secrets.md §3.11).
+    /// so a version below it that a writer of the database puts back verifies nothing (plans/archive/Sealed-Secrets.md §3.11).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub floors: BTreeMap<String, u64>,
 }
@@ -112,7 +112,7 @@ impl std::fmt::Debug for SealFile {
     }
 }
 
-/// The recovery key's part of the seal: `threshold` of `shares` recover it (plans/Sealed-Secrets.md §3.3).
+/// The recovery key's part of the seal: `threshold` of `shares` recover it (plans/archive/Sealed-Secrets.md §3.3).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Recovery {
     pub threshold: u8,
@@ -188,7 +188,7 @@ impl SealFile {
     }
 }
 
-/// Where `seal.json` is: in the data directory, `<runtime>/db` (plans/Sealed-Secrets.md §6 "Where seal.json and the
+/// Where `seal.json` is: in the data directory, `<runtime>/db` (plans/archive/Sealed-Secrets.md §6 "Where seal.json and the
 /// socket are").
 #[must_use]
 pub fn path_in(runtime_dir: &Path) -> PathBuf {

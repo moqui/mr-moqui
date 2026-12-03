@@ -143,7 +143,7 @@ fn mantle_search_callers_on_the_search_facade() {
     };
     load_data(&runtime, &framework, &cluster_dir, &flags).unwrap();
 
-    // the cluster's superuser password is in the seal.json the load made, not a pgpass file (plans/Sealed-Secrets.md S4)
+    // the cluster's superuser password is in the seal.json the load made, not a pgpass file (plans/archive/Sealed-Secrets.md S4)
     let mut options = StartOptions::new(30);
     options.password = moqui_core::seal::keeper_of(&runtime)
         .and_then(|keeper| {

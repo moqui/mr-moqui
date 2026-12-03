@@ -1053,7 +1053,7 @@ fn cluster_tls_pair_is_stable_and_a_cert_without_a_key_fails() {
     crate::context::layout::link_base_set(&root.join("runtime/components/base"), temp.path()).unwrap();
     let framework = root.join("runtime/components/base/framework");
     // a dev instance makes its dev seal, and the pair is a SecretValue every member reads from the shared database
-    // (plans/Sealed-Secrets.md §3.4, S4), never a line of .env
+    // (plans/archive/Sealed-Secrets.md §3.4, S4), never a line of .env
     let _purpose = PurposeGuard::dev();
     let database = crate::testing::open();
     let factory = ExecutionContextFactory::boot_with_framework(temp.path(), &framework).unwrap();

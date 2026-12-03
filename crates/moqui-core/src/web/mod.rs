@@ -1459,7 +1459,7 @@ fn email_view_mac(key: &[u8], id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Erro
     Ok(mac)
 }
 
-/// The view keys: the keyring's `email-view` versions (plans/Sealed-Secrets.md S2), else the key derived from the
+/// The view keys: the keyring's `email-view` versions (plans/archive/Sealed-Secrets.md S2), else the key derived from the
 /// session cookie key.
 fn email_view_keys() -> Result<crate::seal::keyring::SigningKeys, Error> {
     crate::user::purpose_keys(crate::seal::keyring::EMAIL_VIEW, EMAIL_VIEW_LABEL)

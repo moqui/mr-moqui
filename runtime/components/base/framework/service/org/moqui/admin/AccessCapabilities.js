@@ -586,7 +586,7 @@ function getGrantReview(p) {
 }
 
 // ===== the secret access map =====
-// get#SecretAccessMap (plans/Sealed-Secrets.md §3.10): for each secret, who could read it as of a date. A secret is an
+// get#SecretAccessMap (plans/archive/Sealed-Secrets.md §3.10): for each secret, who could read it as of a date. A secret is an
 // encrypted field (each entity field with encrypt="true") or a key of the keyring (§3.11). What the map reconstructs is
 // the entity rules: the artifact groups an encrypted field's entity is a member of (as AT_ENTITY), the app gates that
 // allow them, the groups those name and the members of each group then, from the authorization history and the dated

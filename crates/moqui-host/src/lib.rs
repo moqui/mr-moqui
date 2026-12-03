@@ -109,7 +109,7 @@ pub mod manage_link;
 #[path = "manage_link_off.rs"]
 mod manage_link;
 // The sealed start's host side: the gate of a server boot, the operator socket and `moqui operator`
-// (plans/Sealed-Secrets.md §3.3).
+// (plans/archive/Sealed-Secrets.md §3.3).
 #[cfg(unix)]
 pub mod operator;
 // gRPC clients on HTTP/2 connections of our own: the cluster's, the PASS authority's and the edge link's.
@@ -280,9 +280,9 @@ fn run_server(detached: bool) -> Result<(), moqui_lib::error::Error> {
         } else {
             logging::install();
         }
-        // no core dump, and on Linux not readable by another process of the user (plans/Sealed-Secrets.md §3.5)
+        // no core dump, and on Linux not readable by another process of the user (plans/archive/Sealed-Secrets.md §3.5)
         moqui_core::seal::memory::harden_process();
-        // the binary's server starts sealed (plans/Sealed-Secrets.md §3.3): its boot opens the operator socket first;
+        // the binary's server starts sealed (plans/archive/Sealed-Secrets.md §3.3): its boot opens the operator socket first;
         // with no Unix socket, a production server starts only with its seal
         #[cfg(unix)]
         operator::require_gate();
@@ -1167,7 +1167,7 @@ where
         }
         [command, rest @ ..] if command == "test" => {
             moqui_lib::env::set_property("MOQUI_SHARED_RUNTIME", "off");
-            // its scratch runtimes and the server it serves take the dev seal (plans/Sealed-Secrets.md S4)
+            // its scratch runtimes and the server it serves take the dev seal (plans/archive/Sealed-Secrets.md S4)
             moqui_core::seal::set_test_run();
             test_cmd::dispatch_test(rest)?;
             Ok(None)
@@ -1616,7 +1616,7 @@ pub fn load_data(
 }
 
 /// Set by the `moqui load` command: a load on a production runtime with no seal yet, and no crypt pass the conf or the
-/// environment gives, is refused (plans/Sealed-Secrets.md S4): its encrypted fields would have no key to be written
+/// environment gives, is refused (plans/archive/Sealed-Secrets.md S4): its encrypted fields would have no key to be written
 /// under. A program that loads through [`load_data`] (a test) gets the refusal at its first encrypted field instead.
 static REFUSE_UNSEALED_LOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1649,7 +1649,7 @@ fn load_embedded(
         return Err(moqui_lib::error::Error::new(
             "moqui load refuses a production runtime with no seal yet: start the server and run `moqui operator init` \
              first (the load's encrypted fields need the crypt pass the seal keeps), or give entity-facade@crypt-pass \
-             in the environment (plans/Sealed-Secrets.md S4)",
+             in the environment (plans/archive/Sealed-Secrets.md S4)",
         ));
     }
     log_files_attached(&factory);
@@ -1977,7 +1977,7 @@ fn serve_thread(
             std::sync::Arc::new(move || tls::certificate_expiries(&cert_dir)),
         );
     }
-    // `moqui operator seal` stops the listener as a stop does (plans/Sealed-Secrets.md §3.5); sealed already, while the
+    // `moqui operator seal` stops the listener as a stop does (plans/archive/Sealed-Secrets.md §3.5); sealed already, while the
     // database opened and the data loaded, the listener does not open at all
     #[cfg(unix)]
     let (stop, _seal_watch) = operator::stop_on_seal(runtime, factory.runtime_dir(), stop);
@@ -2108,7 +2108,7 @@ enum Listeners {
     None,
 }
 
-/// Set by the binary's server on a host with no Unix socket (plans/Sealed-Secrets.md §3.3): its boots open the seal with
+/// Set by the binary's server on a host with no Unix socket (plans/archive/Sealed-Secrets.md §3.3): its boots open the seal with
 /// no operator, and a production server with no seal does not start.
 #[cfg(all(not(unix), feature = "axum", any(feature = "postgres", feature = "mysql")))]
 static NO_SOCKET_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2147,7 +2147,7 @@ fn boot_server_factory(
         },
         test_confs: TEST_CONFS.load(std::sync::atomic::Ordering::Relaxed),
         // the operator gate of the moqui binary's server, before the database and every listener
-        // (plans/Sealed-Secrets.md §3.3); none boots unattended
+        // (plans/archive/Sealed-Secrets.md §3.3); none boots unattended
         #[cfg(unix)]
         unseal: operator::hook(),
         #[cfg(not(unix))]

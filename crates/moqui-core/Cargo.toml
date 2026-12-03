@@ -29,7 +29,7 @@ opentelemetry_sdk = { workspace = true, optional = true, features = ["experiment
 opentelemetry-proto = { workspace = true, optional = true }
 prost = { workspace = true, optional = true }
 getrandom = { workspace = true }
-# The root key of the sealed start (src/seal/, plans/Sealed-Secrets.md §3.3, §3.5): cleared on drop, and shares and
+# The root key of the sealed start (src/seal/, plans/archive/Sealed-Secrets.md §3.3, §3.5): cleared on drop, and shares and
 # hashes compared in constant time.
 zeroize = { workspace = true }
 subtle = { workspace = true }
@@ -80,7 +80,7 @@ aes-gcm = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# mm: mlock of the root key's page (seal/memory.rs, plans/Sealed-Secrets.md §3.5). No crate is added.
+# mm: mlock of the root key's page (seal/memory.rs, plans/archive/Sealed-Secrets.md §3.5). No crate is added.
 rustix = { workspace = true, features = ["mm"] }
 
 # Default on. The browser build (crates/moqui-browser, plans/archive/Wasm.md) turns them all off so no

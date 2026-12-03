@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A full backup restored into a clean database under the same seal (plans/Sealed-Secrets.md §3.10): the backup
+//! A full backup restored into a clean database under the same seal (plans/archive/Sealed-Secrets.md §3.10): the backup
 //! carries the keyring's rows first, so the restore holds the keys before the values written under them, and reads
 //! every encrypted field back.
 

@@ -16,7 +16,7 @@
 //! `moqui_conf__webapp_list__webapp__WEBROOT__http_port` in the process properties (`-D`), the OS environment or
 //! `runtime/.env` sets, or adds, the attribute it names in the merged conf, over every conf file. A secret attribute
 //! the conf leaves at `CHANGEME` is generated into the seal's store (`seal.json` or a `SecretValue` row), never into
-//! `runtime/.env` (plans/Sealed-Secrets.md S4, `crate::seal::secrets`).
+//! `runtime/.env` (plans/archive/Sealed-Secrets.md S4, `crate::seal::secrets`).
 
 use std::path::Path;
 
@@ -122,7 +122,7 @@ pub fn candidates(env_file: Option<&Path>) -> Vec<(String, String, Source)> {
     };
     // once the runtime has its seal (not the dev seal), a secret is not taken from .env, which the server's own user
     // can write
-    // (plans/Sealed-Secrets.md S4; the boot's first merge, before the gate, is put right by seal::secrets::prepare_boot)
+    // (plans/archive/Sealed-Secrets.md S4; the boot's first merge, before the gate, is put right by seal::secrets::prepare_boot)
     let sealed = env_file
         .and_then(Path::parent)
         .and_then(crate::seal::keeper_of)
@@ -308,7 +308,7 @@ pub fn instance_purpose() -> String {
 /// this process booted last; else the loaded `runtime/.env`'s value of the name (a command before any boot). Empty
 /// when not set. A secret is answered too, as a shim for the readers that still take a `String`: new code reads a secret
 /// by its handle ([`secret`], [`secret_set`]), which a development build says once per selector, and the test
-/// `a_secret_is_read_by_its_handle_or_the_site_is_listed` keeps to the listed sites (plans/Sealed-Secrets.md §3.1). This
+/// `a_secret_is_read_by_its_handle_or_the_site_is_listed` keeps to the listed sites (plans/archive/Sealed-Secrets.md §3.1). This
 /// is for the server's own code, never a script's (`ec.factory.getConfValue`).
 #[must_use]
 pub fn setting(selector: &str) -> String {
@@ -339,7 +339,7 @@ pub fn setting(selector: &str) -> String {
 
 /// Keep settings at run time, as pairing does: each named by a conf selector, or by a property name. A secret selector
 /// ([`attribute_secret`]) goes to the seal's store of the runtime `env_path` is in (`seal.json` or a `SecretValue` row,
-/// plans/Sealed-Secrets.md S4), never to `.env` or a process property; any other setting is kept in `env_path`
+/// plans/archive/Sealed-Secrets.md S4), never to `.env` or a process property; any other setting is kept in `env_path`
 /// (`runtime/.env`) under its environment name, and a selector's value is also set as the process property of that
 /// name, which [`setting`] and the scripts' `getConfValue` read first, so it holds at once, before any conf reload; a
 /// removed one is cleared.
@@ -368,7 +368,7 @@ pub fn keep_in_env(env_path: &Path, set: &[(String, String)], remove: &[&str]) -
             .filter(|factory| factory.seal_keeper().is_some())
             .ok_or_else(|| {
                 Error::new(format!(
-                    "no running server of {} to keep its secrets in (plans/Sealed-Secrets.md S4)",
+                    "no running server of {} to keep its secrets in (plans/archive/Sealed-Secrets.md S4)",
                     env_path.display()
                 ))
             })?;
@@ -442,7 +442,7 @@ fn shim_read(selector: &str) {
     if seen.get_or_insert_with(Default::default).insert(selector.to_string()) {
         tracing::warn!(
             "The secret {selector} was read as a String (conf_env::setting): read it by its handle, conf_env::secret \
-             (plans/Sealed-Secrets.md §3.1, Secret handles)"
+             (plans/archive/Sealed-Secrets.md §3.1, Secret handles)"
         );
     }
 }
@@ -457,7 +457,7 @@ pub fn secret_set(selector: &str) -> Option<zeroize::Zeroizing<String>> {
     })
 }
 
-/// The handle of the secret conf attribute `selector` (plans/Sealed-Secrets.md §3.1, Secret handles), for code with no
+/// The handle of the secret conf attribute `selector` (plans/archive/Sealed-Secrets.md §3.1, Secret handles), for code with no
 /// factory at hand: a process property or OS environment variable of its environment name (an operator's, or a
 /// test's), else the current execution context's factory's [`super::ExecutionContextFactory::secret`], else that of
 /// the server factory this process booted last. `None` when none has it; an error of the store is logged.
@@ -467,7 +467,7 @@ pub fn secret(selector: &str) -> Option<zeroize::Zeroizing<String>> {
     if !name.is_empty() {
         let given = env::get_property(&name).or_else(|| std::env::var(&name).ok().filter(|value| !value.is_empty()));
         if let Some(value) = given {
-            // the use log of secret handles (plans/Sealed-Secrets.md §3.10); the factory's reader counts its own
+            // the use log of secret handles (plans/archive/Sealed-Secrets.md §3.10); the factory's reader counts its own
             crate::secret_log::note_use(selector);
             return Some(zeroize::Zeroizing::new(value.trim().to_string()));
         }

@@ -524,7 +524,7 @@ impl GitProvider {
             .ok_or_else(|| Error::new("git resources need the entity facade, which is not installed"))
     }
 
-    /// Where a repository's directory is (plans/Sealed-Secrets.md §3.7): `runtime/git/<repositoryId>` with no
+    /// Where a repository's directory is (plans/archive/Sealed-Secrets.md §3.7): `runtime/git/<repositoryId>` with no
     /// `localPath`; a relative `localPath` is a name under `runtime/git` (given as `git/<name>` or `<name>`); an absolute
     /// one only under `runtime/git` or a root `git-server@repository-roots` lists, which comes from the conf. A row
     /// names no other place the server writes: a path that leaves its root, or an absolute one under no listed root,
@@ -560,7 +560,7 @@ impl GitProvider {
     }
 
     /// Where a repository whose `localPath` is a relative name not given as `git/<name>` was before that name meant a
-    /// place under `runtime/git` (plans/Sealed-Secrets.md S8a): `runtime/<localPath>`, when a directory is there and
+    /// place under `runtime/git` (plans/archive/Sealed-Secrets.md S8a): `runtime/<localPath>`, when a directory is there and
     /// nothing is at its place now. Opening it there would start an empty repository beside the one kept, so it is
     /// refused until an administrator moves the directory or changes the row; nothing is moved on its own, since the
     /// old place may be any directory under the runtime.
@@ -2300,7 +2300,7 @@ fn log_once(repository_id: &str, log: impl FnOnce()) {
     }
 }
 
-/// The roots an absolute `GitRepository.localPath` may be under (plans/Sealed-Secrets.md §3.7): `runtime/git`, and each
+/// The roots an absolute `GitRepository.localPath` may be under (plans/archive/Sealed-Secrets.md §3.7): `runtime/git`, and each
 /// absolute directory `git-server@repository-roots` lists, comma separated, from the conf.
 fn repository_roots(git: &Path) -> Vec<PathBuf> {
     let mut roots = vec![git.to_path_buf()];

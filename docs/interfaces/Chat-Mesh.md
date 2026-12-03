@@ -283,7 +283,7 @@ otherwise means a new address to all of them.
   read what is sent to it and post as it). The node holding the radio reads it (MeshCore's key export, in the default
   firmware builds; another build answers "disabled", and the section says the firmware does not give its key), seals it
   under the keyring's `mesh-radio-key` purpose (an encryption purpose of its own, bound to the radio's id: a copy into
-  another radio's row does not open; [Sealed-Secrets](../../plans/Sealed-Secrets.md) §3.1, §3.11) and keeps it on the
+  another radio's row does not open; [Sealed-Secrets](../../plans/archive/Sealed-Secrets.md) §3.1, §3.11) and keeps it on the
   radio's row (`MeshRadio.keySealed`, with the public key it belongs to). A server with no keyring (not sealed) keeps
   none, and says so.
 - **Only over a link no other machine can read.** The key crosses the link to the radio in the clear, so it is read

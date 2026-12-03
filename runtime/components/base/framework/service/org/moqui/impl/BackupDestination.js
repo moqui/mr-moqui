@@ -35,7 +35,7 @@ const changes = (operation, value, original) =>
 // ServiceJobParameter: a backup job's directory or mirror parameter, created, changed or removed
 function parameter(operation, jobName, parameterName, parameterValue, original) {
     // a directory a job parameter names is a name under db/backup, never a path of its own: an absolute directory comes
-    // from the conf's database-backup@dir only (plans/Sealed-Secrets.md §3.7)
+    // from the conf's database-backup@dir only (plans/archive/Sealed-Secrets.md §3.7)
     if (text(parameterName) === "backupDir" && operation !== "delete" && !isName(text(parameterValue))) {
         const refused = new Error("A backup job's backupDir is a name under db/backup, not a path: " + text(parameterValue))
         refused.moquiErrorKind = "BadParameter"

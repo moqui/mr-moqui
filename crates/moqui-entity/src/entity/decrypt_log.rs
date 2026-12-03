@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The decrypt log's side in the entity facade (plans/Sealed-Secrets.md §3.10, A decrypt log): each read that opens an
+//! The decrypt log's side in the entity facade (plans/archive/Sealed-Secrets.md §3.10, A decrypt log): each read that opens an
 //! encrypted field is told to the [`DecryptLog`] the framework sets, with the record and the key version and never the
 //! value; a field marked `audit="required"` is not read when its line cannot be written.
 

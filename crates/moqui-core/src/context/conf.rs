@@ -428,7 +428,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     for name in [
         // the instance's purpose, id, node role, locale and time zone (plans/archive/Conf-Paths.md §6.1)
         "instance",
-        // the sealed start (plans/Sealed-Secrets.md §3.3)
+        // the sealed start (plans/archive/Sealed-Secrets.md §3.3)
         "seal",
         // certificates by ACME (plans/Edge-Node2.md §4.8)
         "acme",

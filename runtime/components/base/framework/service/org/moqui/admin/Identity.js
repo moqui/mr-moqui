@@ -629,7 +629,7 @@ function revokeOwnAccess(p) {
     return {revokedCounts: counts, failedKinds: failed}
 }
 
-// ===== revoke#AllAccess (plans/Sealed-Secrets.md §3.12, S15) =====
+// ===== revoke#AllAccess (plans/archive/Sealed-Secrets.md §3.12, S15) =====
 // Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
 // The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
 // that asks kept so its operator can go on), loginKeys (access tokens, device and sign-in keys), appPasswords (XMPP's

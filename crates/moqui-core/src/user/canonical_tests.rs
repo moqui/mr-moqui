@@ -1,4 +1,4 @@
-//! Canonical usernames (plans/Sealed-Secrets.md §3.6, §4 S7): the form, the lookup by it, the refusal of a name
+//! Canonical usernames (plans/archive/Sealed-Secrets.md §3.6, §4 S7): the form, the lookup by it, the refusal of a name
 //! another account has, and accounts loaded before the form was kept.
 
 use moqui_lib::object::{to_plain_string, Value};

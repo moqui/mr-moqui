@@ -619,7 +619,7 @@ fn apply_invalidation(facade: &EntityFacade, body: &serde_json::Value) -> Result
 ///
 /// When the entity caches cannot be cleared.
 pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &EntityFacade) -> Result<(), Error> {
-    // a keyring notice lost in the gap: the keys held here are read again (plans/Sealed-Secrets.md §3.4)
+    // a keyring notice lost in the gap: the keys held here are read again (plans/archive/Sealed-Secrets.md §3.4)
     crate::seal::keyring::reload_notice();
     let cleared = crate::entity::cache::clear_all_list_caches(facade).map_err(Error::from);
     if let Some(factory) = factory {
@@ -715,7 +715,7 @@ pub fn is_live_cluster_member(
 }
 
 /// The instance ids of the other live members of `facade`'s cluster (live by their rows and of this member's material),
-/// which a keyring rotation waits for (plans/Sealed-Secrets.md §3.4). None with no cluster; when the rows cannot be
+/// which a keyring rotation waits for (plans/archive/Sealed-Secrets.md §3.4). None with no cluster; when the rows cannot be
 /// read, none, logged.
 pub fn live_peer_ids(facade: &EntityFacade) -> Vec<String> {
     live_peers(facade).unwrap_or_else(|err| {
@@ -725,7 +725,7 @@ pub fn live_peer_ids(facade: &EntityFacade) -> Vec<String> {
 }
 
 /// [`live_peer_ids`], with an error when this member is linked to a cluster and its members cannot be read: for a check
-/// that must fail closed (`rotate-root`, plans/Sealed-Secrets.md §3.3). Empty with no cluster.
+/// that must fail closed (`rotate-root`, plans/archive/Sealed-Secrets.md §3.3). Empty with no cluster.
 ///
 /// # Errors
 ///
@@ -1369,7 +1369,7 @@ pub fn heartbeat(factory: &ExecutionContextFactory) {
     refresh_peers(&state, factory);
     warn_loopback_peers(&state, factory);
     request_resync(&state);
-    // the keyring across members (plans/Sealed-Secrets.md §3.4): this member's loads of pending versions, and those
+    // the keyring across members (plans/archive/Sealed-Secrets.md §3.4): this member's loads of pending versions, and those
     // every live member loaded made active
     if let Some(keeper) = factory.seal_keeper() {
         match live_cluster_members(factory, &facade) {

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The unsafe settings a production start refuses (plans/Sealed-Secrets.md §3.8, S9): checked on the merged conf
+//! The unsafe settings a production start refuses (plans/archive/Sealed-Secrets.md §3.8, S9): checked on the merged conf
 //! before the factory is built, each refusal naming its setting and what to do. The `dev` seal is refused by the seal
 //! itself, and an empty `entity-facade@crypt-pass` by the entity facade when it opens, on every instance.
 

@@ -200,13 +200,13 @@ along with this software (see the LICENSE.md file). If not, see
                     written with a random nonce; beside it the entity has a column named for it with Bidx added
                     (tokenBidx for token), which holds a keyed HMAC of the value that a find compares, and an index
                     on the field is on that column. Only equals and in find it; a find that compares any other
-                    encrypted field with a value is refused (plans/Sealed-Secrets.md §3.2).
+                    encrypted field with a value is refused (plans/archive/Sealed-Secrets.md §3.2).
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="blind"/></xs:restriction></xs:simpleType>
             </xs:attribute>
             <xs:attribute name="audit" default="log">
                 <xs:annotation><xs:documentation>
-                    How a decrypt of an encrypted field is logged in moqui.security.SecretAccessLog (plans/Sealed-Secrets.md
+                    How a decrypt of an encrypted field is logged in moqui.security.SecretAccessLog (plans/archive/Sealed-Secrets.md
                     §3.10): log writes one line for each read (who, the service or job, the record, the key version;
                     never the value); required also fails the read when its line cannot be written; count, for a field
                     read on a hot path (a second factor at sign-in, a SIP verifier), counts reads per minute and
