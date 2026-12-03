@@ -531,6 +531,8 @@ Checked by a reviewer and reported as holding (none read a second time unless a 
    decision; no new id was filed. Every finding of the register now has one of those statuses or `fixed`, but for SEC-CLI-128 and
    SEC-CLI-129, filed the same day by the [App-Startup](../App-Startup.md#decisions) plan with the status `proposed`:
    the security cost of its decisions D1 and D3, decided with that plan before S3 and S4 are built.
+   SEC-CLI-130 (fixed) and SEC-CLI-131 (moved to its AT3) were filed on 2026-12-03 by the
+   [Autofill-Tools](../Autofill-Tools.md#9-at0-findings) spike.
 
    The Medium ones: SEC-TLS-118 is fixed (moqui-collab decodes each update before it applies it and holds a page's
    shared types to 256 levels, a cluster peer's update and a stored state included; a reviewer's forged-id bypass was
@@ -1436,6 +1438,8 @@ Map file: [Attack-Surface-Clients.md](../../docs/security/Attack-Surface-Clients
 | SEC-CLI-127 | `crates/moqui-mobile/gen/android/app/proguard-rules.pro`; `crates/moqui-mobile/src/android.rs:209-245` | The phone's release build kept no R8 rule for `ScreenSecurity` and `CalendarIntent`, which Rust calls by name, so screen security could fail there | Low | fixed |
 | SEC-CLI-128 | `plans/App-Startup.md` D1, S3, S7 (not built) | A page would keep the user's last data on the device in `localStorage`, which every app on the origin and any XSS reads, after the session too; it relaxes SEC-CLI-02's rule | Low | proposed |
 | SEC-CLI-129 | `plans/App-Startup.md` D3, S4 (not built) | A device key per installed app, held where the page's script reads it, would turn one XSS into a persistent account takeover | Medium | proposed |
+| SEC-CLI-130 | `crates/moqui-desktop/src/bridge.rs` `capability`; `src/client/windows.rs` `capabilities`; `capabilities/splash.json` | The desktop's capabilities named windows (`main`, `remote-*`), and Tauri grants a command when the window's or the webview's label matches, so any child webview put in those windows (the web tabs of [Autofill-Tools](../Autofill-Tools.md), not built yet) would have had their commands but for the origin check; they now name the webviews, tested against the built ACL | Low | fixed |
+| SEC-CLI-131 | `crates/moqui-desktop/patches/tauri-runtime-cef` `cef_impl/ipc.rs`, `cef_impl/request_context.rs` | The CEF runtime gives every V8 context of every webview `window.ipc` and Tauri's scripts with the invoke key, and registers the app's scheme handlers on every request context, so a web tab would reach the IPC (refused by the ACL) and the app's schemes; Autofill-Tools AT3 patches both before web tabs exist ([§9](../Autofill-Tools.md#9-at0-findings) items 2 and 3) | Medium | moved |
 
 ### Script engine, templates and parsers
 
