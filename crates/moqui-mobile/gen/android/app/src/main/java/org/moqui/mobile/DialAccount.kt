@@ -2,13 +2,16 @@
 
 package org.moqui.mobile
 
+import android.Manifest
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.telecom.Connection
@@ -25,8 +28,10 @@ import androidx.core.app.NotificationCompat
  * (CAPABILITY_CALL_PROVIDER, android.telecom: androidx.core.telecom has no managed account), so the phone's dialer and
  * Contacts can call a number through the app. It is registered while an account signed in here has a number to call from
  * (the shell says so, `call_dial_account` in src/commands.rs), and Android lists it under Calling accounts, where the
- * user turns it on (the app cannot, nor read whether it is without READ_PHONE_NUMBERS, which it does not ask: a number
- * that came through it says so): the notification check says so and opens that screen ([fix]).
+ * user turns it on (the app cannot): the notification check says whether it is on ([state]) and opens that screen
+ * ([fix]). Telecom tells the app whether it is on with no permission before Android 12 and from Android 15, but on 12
+ * to 14 only with READ_PHONE_NUMBERS, which only the check's fix asks, after a dialog that says why; until then a number
+ * that came through it says it is on.
  *
  * A number dialed with it is handed to the app, never called by Telecom: Telecom's call is cancelled at once, and the app
  * opens at its Dialer with the number filled in; the user presses Call, which places it through the server
@@ -42,6 +47,8 @@ object DialAccount {
     private const val HANDOFF_ID = 4_101
     private const val HANDOFF_WAIT_MS = 3_000L
     private const val PREFS = "moqui-dial"
+    /** The request code of READ_PHONE_NUMBERS, asked by the check's fix on Android 12 to 14 ([fix]). */
+    const val ASK_NUMBERS = 6
 
     /** How the app is opened with a number's link (a test stands in for it). */
     @Volatile var opener: (Context, Intent) -> Unit = { context, intent -> context.startActivity(intent) }
@@ -72,8 +79,8 @@ object DialAccount {
             } else {
                 telecom.unregisterPhoneAccount(handle)
             }
-            // whether it is turned on is not the app's to read (Telecom asks READ_PHONE_NUMBERS of that): a number that came
-            // through it says it is; a new registration is off until then
+            // where Telecom does not tell the app whether it is turned on (Android 12 to 14 without READ_PHONE_NUMBERS), a
+            // number that came through it says it is; a new registration is not known to be on until then
             val kept = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val prefs = kept.edit().putBoolean("registered", on)
             if (!on || !kept.getBoolean("registered", false)) prefs.putBoolean("used", false)
@@ -87,16 +94,82 @@ object DialAccount {
     }
 
     /**
-     * The check's state of the account: `off` (not registered), `registered` (the user may not have turned it on yet) or
-     * `on` (a number came through it).
+     * The check's state of the account ([CallRules.dialAccountState]): `off` (not registered), `on` (turned on), `disabled`
+     * (Telecom says it is not turned on) or `registered` (whether it is on is not known: Android 12 to 14 without
+     * READ_PHONE_NUMBERS, and no number came through it yet).
      */
     fun state(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return CallRules.dialAccountState(prefs.getBoolean("registered", false), prefs.getBoolean("used", false))
+        val registered = prefs.getBoolean("registered", false)
+        return CallRules.dialAccountState(registered, prefs.getBoolean("used", false), if (registered) enabled(context) else null)
     }
 
-    /** The check's fix: Android's Calling accounts screen, where the user turns the app's account on. */
+    private fun numbersGranted(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Whether Telecom has the app's account turned on, as each Android version lets the app read it
+     * ([CallRules.dialAccountRead]); null where it may not (Telecom would refuse, and log the refusal), or the account is
+     * not Telecom's (any more).
+     */
+    private fun enabled(context: Context): Boolean? {
+        val telecom = context.getSystemService(TelecomManager::class.java) ?: return null
+        val handle = handle(context)
+        return try {
+            val defaultDialer = telecom.defaultDialerPackage == context.packageName
+            when (CallRules.dialAccountRead(Build.VERSION.SDK_INT, numbersGranted(context), defaultDialer)) {
+                "registered" -> if (Build.VERSION.SDK_INT >= 35) {
+                    telecom.registeredPhoneAccounts.firstOrNull { it.accountHandle == handle }?.isEnabled
+                } else {
+                    null
+                }
+                "account" -> telecom.getPhoneAccount(handle)?.isEnabled
+                else -> null
+            }
+        } catch (err: Exception) {
+            // a SecurityException where a maker's Telecom asks more, or Telecom not there
+            Log.w(TAG, "Whether the calling account is on was not read: ${err.message}")
+            null
+        }
+    }
+
+    /**
+     * The check's fix: on Android 12 to 14, while Android still asks and it is not granted, a dialog that says why the
+     * app wants READ_PHONE_NUMBERS (to read whether its account is on), whose Continue asks it and whose other button
+     * opens Calling accounts ([CallRules.askPhoneNumbers]); else Android's Calling accounts screen, where the user turns
+     * the app's account on.
+     */
     fun fix(context: Context) {
+        val activity = CallManager.appActivity()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (activity != null && CallRules.askPhoneNumbers(
+                Build.VERSION.SDK_INT,
+                numbersGranted(context),
+                prefs.getBoolean("numbersAsked", false),
+                activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_PHONE_NUMBERS),
+            )
+        ) {
+            prefs.edit().putBoolean("numbersAsked", true).apply()
+            val app = context.applicationContext
+            Handler(Looper.getMainLooper()).post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                ObscuredTouches.show(
+                    android.app.AlertDialog.Builder(activity)
+                        .setTitle(R.string.ask_phone_numbers_title)
+                        .setMessage(R.string.ask_phone_numbers_reason)
+                        .setPositiveButton(R.string.ask_continue) { _, _ ->
+                            activity.requestPermissions(arrayOf(Manifest.permission.READ_PHONE_NUMBERS), ASK_NUMBERS)
+                        }
+                        .setNegativeButton(R.string.ask_calling_accounts) { _, _ -> callingAccounts(app) }
+                )
+            }
+            return
+        }
+        callingAccounts(context)
+    }
+
+    /** Android's Calling accounts screen (else its settings), where the user turns the app's account on. */
+    private fun callingAccounts(context: Context) {
         val intents = listOf(
             Intent(TelecomManager.ACTION_CHANGE_PHONE_ACCOUNTS),
             Intent(android.provider.Settings.ACTION_SETTINGS),

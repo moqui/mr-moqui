@@ -90,6 +90,9 @@
     <string name="dial_not_called">This number cannot be called through MR Moqui</string>
     <string name="dial_handoff_title">Call through MR Moqui</string>
     <string name="dial_handoff_text">Tap to open %1$s in the Dialer</string>
+    <string name="ask_phone_numbers_title">Your calling account</string>
+    <string name="ask_phone_numbers_reason">On this version of Android the app can tell whether its calling account is turned on only with the phone numbers permission. The app uses it for that alone: it reads no phone number and sends nothing to the server.</string>
+    <string name="ask_calling_accounts">Calling accounts</string>
     <!-- the vault's device memory (KeyVault.authenticated, plans/archive/Vault-Instances.md V5) -->
     <string name="vault_unlock_title">Open your vault key</string>
     <string name="vault_unlock_reason">Confirm it is you to use the vault key this phone remembers</string>

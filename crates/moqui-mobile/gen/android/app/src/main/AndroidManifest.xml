@@ -30,6 +30,11 @@
     <!-- The phone's contacts (PhoneBook.kt, plans/archive/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
         picker's search, read on the phone only; asked at the first search, with the reason. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Whether the app's calling account is turned on (DialAccount.kt): Telecom tells an app its own account with no
+         permission before Android 12 and from Android 15 (getRegisteredPhoneAccounts), but on 12 to 14 only with this one.
+         Declared for those versions alone, and asked only by the notification check's Calling accounts row, after a
+         dialog that says why; the app reads no phone number with it. -->
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" android:maxSdkVersion="34" />
     <!-- The location: a chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20), asked at first
          use by the WebView's geolocation prompt (RustWebChromeClient), and a live location share (plans/archive/Location-Sharing.md
          §3.4), asked with the app's reason before the first share. Read in the background only by LocationShareService, a

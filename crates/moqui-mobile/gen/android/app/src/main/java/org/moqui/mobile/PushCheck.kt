@@ -113,7 +113,8 @@ object PushCheck {
             .put("lastAckId", prefs.getString("lastAckId", null) ?: JSONObject.NULL)
             .put("recentAcks", recent)
             .put("forceStoppedDate", if (stopped > 0) stopped else JSONObject.NULL)
-            // the phone's dialer through the app (off: no number to call from here), and the contacts' names
+            // the phone's dialer through the app: off (no number to call from here), on, disabled (Telecom says it is not
+            // turned on) or registered (not known: Android 12 to 14 without READ_PHONE_NUMBERS); and the contacts' names
             .put("dialAccount", DialAccount.state(context))
             .put("contacts", PhoneBook.granted(context))
             // live location from this phone (plans/archive/Location-Sharing.md §3.4): the permission and the shares sent now
@@ -126,7 +127,8 @@ object PushCheck {
      * `battery` (the request to leave the app out of battery optimization: one tap), `fullScreen` (Android 14+), and
      * `distributor` (pick a UnifiedPush distributor, where the phone has one), `firebase` (back from UnifiedPush to
      * Firebase, where the build has it), `callingAccounts` (Android's Calling accounts, where the user turns the app's
-     * on) and `contacts` (the contacts permission asked again, or the app's settings).
+     * on; on Android 12 to 14 first the phone numbers permission, behind a dialog that says why, so the check can read
+     * it) and `contacts` (the contacts permission asked again, or the app's settings).
      */
     @JvmStatic
     @SuppressLint("BatteryLife")

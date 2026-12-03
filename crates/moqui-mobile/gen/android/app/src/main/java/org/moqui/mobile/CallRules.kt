@@ -132,14 +132,43 @@ object CallRules {
     const val DIAL_LINK_MS = 120_000L
 
     /**
-     * The check's state of the calling account: `off` (not registered), `registered` (the user may not have turned it on
-     * yet: the app cannot read it) or `on` (a number came through it, so the user did).
+     * The check's state of the calling account: `off` (not registered), `on` (Telecom says the user turned it on, or,
+     * where the app may not read that, a number came through it), `disabled` (Telecom says it is not turned on) or
+     * `registered` (registered, and whether it is on is not known: Android 12 to 14 without `READ_PHONE_NUMBERS`, and no
+     * number came through it yet). [enabled] is Telecom's answer, null where the app may not read it.
      */
-    fun dialAccountState(registered: Boolean, used: Boolean): String = when {
+    fun dialAccountState(registered: Boolean, used: Boolean, enabled: Boolean? = null): String = when {
         !registered -> "off"
+        enabled == true -> "on"
+        enabled == false -> "disabled"
         used -> "on"
         else -> "registered"
     }
+
+    /** The first and last Android versions on which Telecom tells an app its own account only with `READ_PHONE_NUMBERS`. */
+    const val DIAL_READ_NEEDS_NUMBERS_FROM = 31
+    const val DIAL_READ_NEEDS_NUMBERS_TO = 34
+
+    /**
+     * How the app reads whether its calling account is on, on Android [sdk] (AOSP Telecom, `TelecomServiceImpl`):
+     * `registered` (`getRegisteredPhoneAccounts`, Android 15+: an app's own accounts, the disabled too, with no
+     * permission), `account` (`getPhoneAccount`: with no permission before Android 12; on 12 to 14, for an app that targets
+     * 12+, only with `READ_PHONE_NUMBERS` or as the default dialer) or null (not readable: Telecom would refuse).
+     */
+    fun dialAccountRead(sdk: Int, numbersGranted: Boolean, defaultDialer: Boolean): String? = when {
+        sdk > DIAL_READ_NEEDS_NUMBERS_TO -> "registered"
+        sdk < DIAL_READ_NEEDS_NUMBERS_FROM -> "account"
+        numbersGranted || defaultDialer -> "account"
+        else -> null
+    }
+
+    /**
+     * Whether the check's fix asks for `READ_PHONE_NUMBERS` (behind a dialog that says why) before it opens Calling
+     * accounts: only where Telecom needs it to tell the app its own account (Android 12 to 14), not when granted, and
+     * only while Android still asks (never asked, or asked once and refused: the rationale).
+     */
+    fun askPhoneNumbers(sdk: Int, granted: Boolean, askedBefore: Boolean, rationale: Boolean): Boolean =
+        sdk in DIAL_READ_NEEDS_NUMBERS_FROM..DIAL_READ_NEEDS_NUMBERS_TO && !granted && (!askedBefore || rationale)
 
     /** A dialed number as a notification shows it: its digits, `+`, `*` and `#` only, at most 32. */
     fun dialShown(number: String): String = number.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }.take(32)

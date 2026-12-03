@@ -51,14 +51,25 @@ class DialAccountTest {
 
     @Test
     fun theCallingAccountIsRegisteredOnOnceUsedAndTakenAway() {
+        // Telecom tells the app its own account before Android 12 and from 15; on 12 to 14 (no READ_PHONE_NUMBERS here) a
+        // number that came through it says it is on
+        val readable = CallRules.dialAccountRead(android.os.Build.VERSION.SDK_INT, false, false) != null
         assertTrue("Telecom took the account", DialAccount.set(context, true))
-        assertEquals("registered, maybe not turned on yet", "registered", DialAccount.state(context))
-        DialAccount.dialed(context, request("8015550100"))
-        assertEquals("a number came through it: on", "on", DialAccount.state(context))
+        assertEquals("registered, not turned on yet", if (readable) "disabled" else "registered", DialAccount.state(context))
+        if (readable) {
+            val component = "${context.packageName}/${CallConnectionService::class.java.name}"
+            run("telecom set-phone-account-enabled $component ${DialAccount.ACCOUNT_ID} 0")
+            assertEquals("turned on, as Telecom says", "on", DialAccount.state(context))
+            run("telecom set-phone-account-disabled $component ${DialAccount.ACCOUNT_ID} 0")
+            assertEquals("turned off again", "disabled", DialAccount.state(context))
+        } else {
+            DialAccount.dialed(context, request("8015550100"))
+            assertEquals("a number came through it: on", "on", DialAccount.state(context))
+        }
         assertTrue(DialAccount.set(context, false))
         assertEquals("taken away", "off", DialAccount.state(context))
         assertTrue(DialAccount.set(context, true))
-        assertEquals("registered again: not known to be on", "registered", DialAccount.state(context))
+        assertEquals("registered again: not on", if (readable) "disabled" else "registered", DialAccount.state(context))
     }
 
     @Test
