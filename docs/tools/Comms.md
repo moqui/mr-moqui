@@ -228,11 +228,18 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   read it; a message the phone read says "Read on RCS"; the person sees the agent typing while you type. Settings,
   Chat, Read receipts to RCS (off by default) lets the person see that you read their message (once you have read their latest one), where the provider
   allows it (Sinch; not Twilio). An RCS bridge can have several numbers: each person's messages come to the room on the
-  number they last texted with, and a STOP to any of them stops them all.
+  number they last texted with, and a STOP to any of them stops them all. A room with an RCS bridge can be RCS only (its menu's
+  RCS only, also in Room settings: any member of a number's room, a moderator or owner of another): a phone without
+  RCS then gets nothing, and the message says it was not delivered because it was RCS only, never sent as SMS. "As the
+  RCS bridge is set" follows the bridge. One message can choose for itself from Send's menu (right click or long press
+  on Send, or its arrow): "Send as RCS only", or "Send, SMS allowed" in an RCS only room. The terminal shows the room's
+  setting with links to change it and has "On RCS" on its send forms.
 - <a id="cards"></a>**Cards and buttons.** The composer's Card (beside Poll, not in an encrypted room) sends a card: a
   title, words, a picture and up to 4 buttons, each a reply, a link or a call; with no title and no picture it is a
   message with buttons under it. The dialog shows the text a phone without RCS gets. Apps send cards and carousels too
-  (`ChatRichServices.send#Rich`). A card goes as RCS cards on an RCS bridge and as that text (and its picture) on SMS
+  (`ChatRichServices.send#Rich`). The terminal sends words with reply buttons, or a card with up to 4, from its Card
+  or buttons form (no picture). Apps can send a text with buttons or a card without a picture straight to a number too
+  (`SmsServices.send#SmsMessage` `rich`, a campaign's texts). A card goes as RCS cards on an RCS bridge and as that text (and its picture) on SMS
   and every other bridge. Tap a reply on someone else's card to answer with its words (in a bridged room the buttons
   are the other person's to tap, on their phone); a link opens, a call dials. On a phone the buttons of a message are
   one row that scrolls sideways; on a desktop they wrap. A card is not edited.

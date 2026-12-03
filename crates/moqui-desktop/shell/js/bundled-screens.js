@@ -5102,6 +5102,9 @@ const systemText = (event, nameOf) => {
         if (content.action === 'unarchived') return [fill(t('{by} took the room out of the archive'), { by }), 'sym_o_unarchive'];
         if (content.action === 'timer') return [content.seconds ? fill(t('{by} set disappearing messages to {time}'), { by, time: moqui.chat.expiry.label(content.seconds, t) })
             : fill(t('{by} turned off disappearing messages'), { by }), 'sym_o_timer'];
+        if (content.action === 'rcsOnly') return [content.rcsOnly === true ? fill(t('{by} made the room RCS only'), { by })
+            : content.rcsOnly === false ? fill(t('{by} let the room\'s messages go as SMS when RCS cannot'), { by })
+            : fill(t('{by} left RCS only to the bridge'), { by }), 'sym_o_verified'];
         return [fill(t('{by} changed the room'), { by }), 'sym_o_info'];
     }
     if (event.type === 'pin') return [fill(content.pinned ? t('{by} pinned a message') : t('{by} unpinned a message'), { by }), 'sym_o_keep'];
@@ -6207,13 +6210,21 @@ const composerTemplate = `
             <!-- Send later (Comms-Messaging phase 15): a long press on a phone, a right click on a desktop -->
             <q-menu context-menu class="m-chat-send-menu" @show="room.buzz()"><q-list style="min-width:220px"><q-item clickable v-close-popup :disable="!!laterOff" class="m-chat-send-later" @click="sendLater">
                 <q-item-section avatar><q-icon name="sym_o_schedule_send"></q-icon></q-item-section>
-                <q-item-section><q-item-label>{{room.t('Send later…')}}</q-item-label><q-item-label v-if="laterOff" caption>{{laterOff}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>
+                <q-item-section><q-item-label>{{room.t('Send later…')}}</q-item-label><q-item-label v-if="laterOff" caption>{{laterOff}}</q-item-label></q-item-section></q-item>
+                <!-- this message's own way on the room's RCS bridge (plans/Comms-Messaging2.md §1), over the room's setting -->
+                <q-item v-if="rcsChoice" clickable v-close-popup :disable="!canSend" class="m-chat-send-rcs" :data-rcs-only="rcsChoice.rcsOnly" @click="sendRcs">
+                    <q-item-section avatar><q-icon name="sym_o_verified"></q-icon></q-item-section>
+                    <q-item-section><q-item-label>{{rcsChoice.label}}</q-item-label><q-item-label caption>{{rcsChoice.caption}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>
         <q-btn v-if="!room.useBubbles" dense unelevated color="primary" icon="sym_o_expand_more" class="m-chat-send-more" :aria-label="room.t('More ways to send')"
                 style="min-width:22px;padding:0 1px;margin-left:1px" :disable="sending">
             <q-tooltip>{{room.t('More ways to send')}}</q-tooltip>
             <q-menu anchor="top right" self="bottom right"><q-list style="min-width:220px"><q-item clickable v-close-popup :disable="!!laterOff" class="m-chat-send-later" @click="sendLater">
                 <q-item-section avatar><q-icon name="sym_o_schedule_send"></q-icon></q-item-section>
-                <q-item-section><q-item-label>{{room.t('Send later…')}}</q-item-label><q-item-label v-if="laterOff" caption>{{laterOff}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>
+                <q-item-section><q-item-label>{{room.t('Send later…')}}</q-item-label><q-item-label v-if="laterOff" caption>{{laterOff}}</q-item-label></q-item-section></q-item>
+                <!-- this message's own way on the room's RCS bridge (plans/Comms-Messaging2.md §1), over the room's setting -->
+                <q-item v-if="rcsChoice" clickable v-close-popup :disable="!canSend" class="m-chat-send-rcs" :data-rcs-only="rcsChoice.rcsOnly" @click="sendRcs">
+                    <q-item-section avatar><q-icon name="sym_o_verified"></q-icon></q-item-section>
+                    <q-item-section><q-item-label>{{rcsChoice.label}}</q-item-label><q-item-label caption>{{rcsChoice.caption}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>
         </template>
     </div>
     <div class="hidden"><m-file ref="picker" v-model="picked" :name="'chatFile' + uid" multiple @update:model-value="onPicked"></m-file>
@@ -6231,7 +6242,8 @@ const chatComposer = {
     props: { room: Object, threadRoot: [Number, String], placeholder: String },
     data() {
         composerCount += 1;
-        return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false };
+        return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false,
+            nextRcsOnly: null };
     },
     computed: {
         draftKey() { return draftPrefix() + this.room.roomId + (this.threadRoot ? ':' + this.threadRoot : ''); },
@@ -6257,6 +6269,13 @@ const chatComposer = {
         },
         hint() {
             return this.room.prefs.enterSends === false ? t('Ctrl+Enter to send') : t('Enter to send, Shift+Enter for a new line');
+        },
+        // Send's RCS item in a room with an RCS bridge: this message RCS only, or with SMS allowed where the room is RCS only
+        rcsChoice() {
+            if (!this.room.rcsBridged) return null;
+            return this.room.room && this.room.room.rcsOnly === true
+                ? { rcsOnly: false, label: t('Send, SMS allowed'), caption: t('A phone without RCS gets it as SMS or MMS') }
+                : { rcsOnly: true, label: t('Send as RCS only'), caption: t('A phone without RCS gets nothing') };
         },
         // why Send later cannot be used now (it shows disabled with this), or null
         laterOff() {
@@ -6338,12 +6357,15 @@ const chatComposer = {
             const ids = this.files.filter((file) => file.chatAttachmentId).map((file) => file.chatAttachmentId);
             const files = this.files;
             const viewOnce = this.viewOnce && this.canViewOnce;
+            // Send's RCS item: this message only
+            const rcsOnly = this.nextRcsOnly;
+            this.nextRcsOnly = null;
             this.sending = true;
             if (!this.threadRoot) this.room.composerSuggests = [];
             this.clear();
             this.viewOnce = false;
             this.room.sendMessage({ body: isEmptyHtml(body) ? '' : body, attachmentIds: ids, files: files.filter((file) => file.chatAttachmentId),
-                threadRoot: this.threadRoot || null, viewOnce }).then(() => {
+                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }).then(() => {
                 this.sending = false;
                 this.$nextTick(() => this.focus());
             }, () => {
@@ -6352,6 +6374,13 @@ const chatComposer = {
                 this.body = body;
                 this.files = files;
             });
+        },
+        // Send's RCS item: this one message RCS only, or with SMS allowed (plans/Comms-Messaging2.md §1)
+        sendRcs() {
+            if (!this.rcsChoice || !this.canSend) return;
+            this.nextRcsOnly = this.rcsChoice.rcsOnly;
+            this.send();
+            this.nextRcsOnly = null;
         },
         // Send later (Comms-Messaging phase 15): the room asks when and schedules it; the composer is cleared once it is
         sendLater() {
@@ -6746,6 +6775,10 @@ const roomTemplate = `
                     <q-item v-if="isMember" clickable v-close-popup class="m-chat-timer-item" @click="openTimer">
                         <q-item-section avatar><q-icon name="sym_o_timer"></q-icon></q-item-section><q-item-section>{{t('Disappearing messages')}}</q-item-section>
                         <q-item-section side class="text-caption">{{timerLabel}}</q-item-section></q-item>
+                    <!-- RCS only (plans/Comms-Messaging2.md §1): a room with an RCS bridge -->
+                    <q-item v-if="isMember && rcsBridged" clickable v-close-popup class="m-chat-rcs-only-item" @click="openRcsOnly">
+                        <q-item-section avatar><q-icon name="sym_o_verified"></q-icon></q-item-section><q-item-section>{{t('RCS only')}}</q-item-section>
+                        <q-item-section side class="text-caption">{{rcsOnlyLabel}}</q-item-section></q-item>
                     <q-item v-if="inviteOffered" clickable v-close-popup class="m-chat-invites-item" @click="openInvites">
                         <q-item-section avatar><q-icon name="sym_o_qr_code_2"></q-icon></q-item-section><q-item-section>{{t('Invite links')}}</q-item-section></q-item>
                     <q-item v-if="canModerate && joinUi.count > 0" clickable v-close-popup @click="joinUi.requests = true">
@@ -7206,6 +7239,9 @@ const roomTemplate = `
         <div class="row items-center no-wrap q-mt-sm m-chat-settings-timer"><q-icon name="sym_o_timer" size="18px" class="q-mr-sm m-muted"></q-icon>
             <span class="col">{{t('Disappearing messages')}}: {{timerLabel}}</span>
             <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openTimer"></q-btn></div>
+        <div v-if="rcsBridged" class="row items-center no-wrap q-mt-xs m-chat-settings-rcs-only"><q-icon name="sym_o_verified" size="18px" class="q-mr-sm m-muted"></q-icon>
+            <span class="col">{{t('RCS only')}}: {{rcsOnlyLabel}}</span>
+            <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openRcsOnly"></q-btn></div>
         <template v-if="isOwner">
             <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
@@ -7290,6 +7326,19 @@ const roomTemplate = `
             <div v-if="!sealed && !timerBlocked" class="text-caption m-muted q-mt-xs">{{t('This room is not end-to-end encrypted: until a message goes, the server can read it, and a backup made meanwhile keeps it until the backup is removed.')}}</div>
             <div class="row q-gutter-sm q-mt-md">
                 <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="timerBox.busy" :disable="!canSetTimer" @click="saveTimer"></q-btn>
+                <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
+            </div>
+        </div>
+    </m-dialog>
+
+    <!-- RCS only (plans/Comms-Messaging2.md §1): whether a phone without RCS gets the room's messages as SMS -->
+    <m-dialog v-model="rcsBox.open" :title="t('RCS only')" width="420">
+        <div class="m-chat-rcs-only-dialog">
+            <q-option-group v-model="rcsBox.value" :options="rcsOnlyOptions" type="radio" dense :disable="!canSetRcsOnly" class="m-chat-rcs-only-options"></q-option-group>
+            <div class="text-caption m-muted q-mt-sm">{{t('RCS only: a phone without RCS gets nothing, and the message shows it was not delivered. A message sent with its own choice, from the Send menu, keeps it.')}}</div>
+            <div v-if="!canSetRcsOnly" class="text-caption m-muted q-mt-xs">{{t('A moderator or owner changes it.')}}</div>
+            <div class="row q-gutter-sm q-mt-md">
+                <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="rcsBox.busy" :disable="!canSetRcsOnly" @click="saveRcsOnly"></q-btn>
                 <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
             </div>
         </div>
@@ -7615,7 +7664,7 @@ const chatRoom = {
             copyWantedSeq: null, screenHeld: null,
             searchPane: { text: '', results: [], loading: false, searched: false }, addPeople: { userIds: [], busy: false },
             settings: { open: false, roomName: '', topic: '', visibility: '', busy: false },
-            timerBox: { open: false, value: 0, busy: false }, onceView: { open: false, url: null, kind: null, item: null, until: 0, secured: null },
+            timerBox: { open: false, value: 0, busy: false }, rcsBox: { open: false, value: '', busy: false }, onceView: { open: false, url: null, kind: null, item: null, until: 0, secured: null },
             bridgeForm: { open: false, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
                 mesh: false, filterEnumId: 'CrfAll', digestMinutes: 0, priorityEnumId: 'CrpRest', busy: false },
             markingImage:false, markupBusy:false, bridgeChoices: [], viewer: { open: false, list: [], index: 0 },
@@ -7674,6 +7723,16 @@ const chatRoom = {
             if (this.room.bridged || this.room.roomTypeEnumId === 'CrtExternal') return 'bridged';
             return this.room.roomTypeEnumId === 'CrtRecord' ? 'recordRoom' : null;
         },
+        // an RCS bridge sends the room's messages (plans/Comms-Messaging2.md §1): RCS only is the room's setting, or a message's
+        rcsBridged() { return this.roomBridges.some((bridge) => bridge.network === 'rcs' && bridge.directionEnumId !== 'CrbIn'); },
+        rcsOnlyValue() { const only = this.room && this.room.rcsOnly; return only === true ? 'Y' : only === false ? 'N' : ''; },
+        rcsOnlyOptions() {
+            return [{ value: '', label: t('As the RCS bridge is set') }, { value: 'Y', label: t('RCS only: never as SMS') },
+                { value: 'N', label: t('RCS, else SMS or MMS') }];
+        },
+        rcsOnlyLabel() { return { Y: t('On'), N: t('Off: SMS when needed') }[this.rcsOnlyValue] || t('As the bridge is set'); },
+        // a number's room is its users' one conversation: any of them; another room's moderators and owners
+        canSetRcsOnly() { return this.isMember && !(this.room && this.room.archivedDate) && (this.canModerate || (this.room && this.room.roomTypeEnumId === 'CrtExternal')); },
         canSetTimer() { return this.isMember && !(this.room && this.room.archivedDate) && !this.timerBlocked && (this.isDirect || this.canModerate); },
         timerOptions() { return moqui.chat.expiry.options(t); },
         timerBridgedText() { return fill(t('This room is bridged to {networks}: a message that went there cannot be deleted there, so it has no timer.'), { networks: this.bridgeNames || t('another network') }); },
@@ -8713,6 +8772,8 @@ const chatRoom = {
             const params = { body: message.body || '', replyToEventSeq: replyTo ? replyTo.eventSeq : '', threadRootEventSeq: threadRoot || '',
                 chatAttachmentIds: (message.attachmentIds || []).join(',') };
             if (message.viewOnce) params.viewOnce = 'true';
+            // its own way on the room's RCS bridge (plans/Comms-Messaging2.md §1)
+            if (message.rcsOnly === true || message.rcsOnly === false) params.rcsOnly = String(message.rcsOnly);
             if (!threadRoot) {
                 if (!message.replyTo) this.replyTo = null;
                 if (!this.hasMoreAfter) this.$nextTick(() => this.scrollToBottom());
@@ -8871,6 +8932,16 @@ const chatRoom = {
         leftText(item) { return fill(t('Disappears in {time}'), { time: moqui.chat.expiry.left(item.expireDate, moqui.chat.expiry.now(), t) }); },
         openTimer() {
             this.timerBox = { open: true, value: this.timerSeconds, busy: false };
+        },
+        openRcsOnly() { this.rcsBox = { open: true, value: this.rcsOnlyValue, busy: false }; },
+        saveRcsOnly() {
+            this.rcsBox.busy = true;
+            this.post('setRoomRcsOnly', { chatRoomId: this.roomId, rcsOnly: this.rcsBox.value || '' }).then((json) => {
+                this.rcsBox.busy = false;
+                if (json.errors) { moqui.notifyMessages([{ type: 'warning', message: json.errors }]); return; }
+                if (this.room) this.room.rcsOnly = json.rcsOnly === 'Y' ? true : json.rcsOnly === 'N' ? false : null;
+                this.rcsBox.open = false;
+            }, () => { this.rcsBox.busy = false; });
         },
         saveTimer() {
             this.timerBox.busy = true;
@@ -9227,7 +9298,9 @@ const chatRoom = {
             if (!delivery) return '';
             if (delivery.state === 'failed') {
                 const failed = delivery.destinations.find((destination) => destination.state === 'failed') || {};
-                return fill(t('Not delivered to {names}'), { names: this.deliveryNames(item, 'failed') }) + (failed.error ? ': ' + failed.error : '');
+                // an RCS only message that did not reach the phone says why, also to a reader who does not see the error
+                const why = failed.error || (failed.reasonCode === 'rcsOnlyFailed' ? t('RCS did not reach the phone, and the message was RCS only, so it did not go as SMS') : '');
+                return fill(t('Not delivered to {names}'), { names: this.deliveryNames(item, 'failed') }) + (why ? ': ' + why : '');
             }
             if (delivery.state === 'uncertain') return fill(t('May not have reached {names}'), { names: this.deliveryNames(item, 'uncertain') });
             if (delivery.state === 'pending') return fill(t('Sending to {names}'), { names: this.deliveryNames(item, 'pending') });
@@ -13965,9 +14038,44 @@ module.exports = {
                                               [_directive_close_popup]
                                             ])
                                           : _createCommentVNode("", true),
-                                        (_ctx.inviteOffered)
+                                        (_ctx.isMember && _ctx.rcsBridged)
                                           ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                               key: 11,
+                                              clickable: "",
+                                              class: "m-chat-rcs-only-item",
+                                              onClick: _ctx.openRcsOnly
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_icon, { name: "sym_o_verified" })
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.t('RCS only')), 1)
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, {
+                                                  side: "",
+                                                  class: "text-caption"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.rcsOnlyLabel), 1)
+                                                  ]),
+                                                  _: 1
+                                                })
+                                              ]),
+                                              _: 1
+                                            }, 8, ["onClick"])), [
+                                              [_directive_close_popup]
+                                            ])
+                                          : _createCommentVNode("", true),
+                                        (_ctx.inviteOffered)
+                                          ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                              key: 12,
                                               clickable: "",
                                               class: "m-chat-invites-item",
                                               onClick: _ctx.openInvites
@@ -13993,7 +14101,7 @@ module.exports = {
                                           : _createCommentVNode("", true),
                                         (_ctx.canModerate && _ctx.joinUi.count > 0)
                                           ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                              key: 12,
+                                              key: 13,
                                               clickable: "",
                                               onClick: $event => (_ctx.joinUi.requests = true)
                                             }, {
@@ -14018,7 +14126,7 @@ module.exports = {
                                           : _createCommentVNode("", true),
                                         (_ctx.encryptOffered)
                                           ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                              key: 13,
+                                              key: 14,
                                               clickable: "",
                                               class: "m-chat-start-encrypted-item",
                                               onClick: _ctx.startEncrypted
@@ -14043,7 +14151,7 @@ module.exports = {
                                             ])
                                           : _createCommentVNode("", true),
                                         (_ctx.menuLinks.length)
-                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 14 }, [
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 15 }, [
                                               _createVNode(_component_q_separator),
                                               (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.menuLinks, (link) => {
                                                 return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
@@ -14075,7 +14183,7 @@ module.exports = {
                                             ], 64))
                                           : _createCommentVNode("", true),
                                         (_ctx.isMember && !_ctx.single)
-                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 15 }, [
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 16 }, [
                                               _createVNode(_component_q_separator),
                                               _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 clickable: "",
@@ -14105,7 +14213,7 @@ module.exports = {
                                             ], 64))
                                           : _createCommentVNode("", true),
                                         (_ctx.single)
-                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 16 }, [
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 17 }, [
                                               _createVNode(_component_q_separator),
                                               _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 clickable: "",
@@ -16468,9 +16576,30 @@ module.exports = {
                             onClick: _ctx.openTimer
                           }, null, 8, ["label", "onClick"])
                         ]),
+                        (_ctx.rcsBridged)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 0,
+                              class: "row items-center no-wrap q-mt-xs m-chat-settings-rcs-only"
+                            }, [
+                              _createVNode(_component_q_icon, {
+                                name: "sym_o_verified",
+                                size: "18px",
+                                class: "q-mr-sm m-muted"
+                              }),
+                              _createElementVNode("span", { class: "col" }, _toDisplayString(_ctx.t('RCS only')) + ": " + _toDisplayString(_ctx.rcsOnlyLabel), 1),
+                              _createVNode(_component_q_btn, {
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                color: "primary",
+                                label: _ctx.t('Change'),
+                                onClick: _ctx.openRcsOnly
+                              }, null, 8, ["label", "onClick"])
+                            ]))
+                          : _createCommentVNode("", true),
                         (_ctx.isOwner)
                           ? (_openBlock(), _createBlock(_component_m_drop_down, {
-                              key: 0,
+                              key: 1,
                               modelValue: _ctx.settings.visibility,
                               "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
                               name: 'settingsVisibility' + _ctx.uid,
@@ -16480,7 +16609,7 @@ module.exports = {
                             }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner && _ctx.me && _ctx.me.xmppFederation && !_ctx.sealed && !_ctx.isDirect && _ctx.room && _ctx.room.roomTypeEnumId !== 'CrtExternal')
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
                               _createVNode(_component_q_toggle, {
                                 modelValue: _ctx.settings.federated,
                                 "onUpdate:modelValue": $event => ((_ctx.settings.federated) = $event),
@@ -16492,7 +16621,7 @@ module.exports = {
                           : _createCommentVNode("", true),
                         (_ctx.sealed)
                           ? (_openBlock(), _createElementBlock("div", {
-                              key: 2,
+                              key: 3,
                               class: "q-mt-sm q-pa-sm rounded-borders m-tonal text-body2 m-chat-encrypted-note"
                             }, [
                               _createVNode(_component_q_icon, {
@@ -16503,7 +16632,7 @@ module.exports = {
                             ]))
                           : _createCommentVNode("", true),
                         (_ctx.sealed)
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 4 }, [
                               _createVNode(_component_q_toggle, {
                                 modelValue: _ctx.settings.verifiedOnly,
                                 "onUpdate:modelValue": $event => ((_ctx.settings.verifiedOnly) = $event),
@@ -16514,7 +16643,7 @@ module.exports = {
                             ], 64))
                           : _createCommentVNode("", true),
                         (!_ctx.sealed && !_ctx.isDirect && (_ctx.roomBridges.length || (_ctx.me && _ctx.me.bridgeAdmin)))
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 4 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 5 }, [
                               _createElementVNode("div", { class: "text-subtitle2 q-mt-md" }, _toDisplayString(_ctx.t('Bridges')), 1),
                               _createVNode(_component_q_list, {
                                 dense: "",
@@ -16808,11 +16937,11 @@ module.exports = {
                         }, null, 8, ["model-value", "disable", "label", "onUpdate:modelValue"]),
                         (_ctx.sealed)
                           ? (_openBlock(), _createElementBlock("div", {
-                              key: 5,
+                              key: 6,
                               class: "text-caption m-muted"
                             }, _toDisplayString(_ctx.t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')), 1))
                           : (_openBlock(), _createElementBlock("div", {
-                              key: 6,
+                              key: 7,
                               class: "text-caption m-muted"
                             }, _toDisplayString(_ctx.t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')), 1)),
                         _createElementVNode("div", { class: "row q-gutter-sm q-mt-md items-center" }, [
@@ -16910,6 +17039,52 @@ module.exports = {
                             ])
                           ])
                         ], 8, ["data-blocked"])
+                      ]),
+                      _: 1
+                    }, 8, ["modelValue", "onUpdate:modelValue", "title"]),
+                    _createVNode(_component_m_dialog, {
+                      modelValue: _ctx.rcsBox.open,
+                      "onUpdate:modelValue": $event => ((_ctx.rcsBox.open) = $event),
+                      title: _ctx.t('RCS only'),
+                      width: "420"
+                    }, {
+                      default: _withCtx(() => [
+                        _createElementVNode("div", { class: "m-chat-rcs-only-dialog" }, [
+                          _createVNode(_component_q_option_group, {
+                            modelValue: _ctx.rcsBox.value,
+                            "onUpdate:modelValue": $event => ((_ctx.rcsBox.value) = $event),
+                            options: _ctx.rcsOnlyOptions,
+                            type: "radio",
+                            dense: "",
+                            disable: !_ctx.canSetRcsOnly,
+                            class: "m-chat-rcs-only-options"
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "disable"]),
+                          _createElementVNode("div", { class: "text-caption m-muted q-mt-sm" }, _toDisplayString(_ctx.t('RCS only: a phone without RCS gets nothing, and the message shows it was not delivered. A message sent with its own choice, from the Send menu, keeps it.')), 1),
+                          (!_ctx.canSetRcsOnly)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 0,
+                                class: "text-caption m-muted q-mt-xs"
+                              }, _toDisplayString(_ctx.t('A moderator or owner changes it.')), 1))
+                            : _createCommentVNode("", true),
+                          _createElementVNode("div", { class: "row q-gutter-sm q-mt-md" }, [
+                            _createVNode(_component_q_btn, {
+                              unelevated: "",
+                              "no-caps": "",
+                              color: "primary",
+                              label: _ctx.t('Save'),
+                              loading: _ctx.rcsBox.busy,
+                              disable: !_ctx.canSetRcsOnly,
+                              onClick: _ctx.saveRcsOnly
+                            }, null, 8, ["label", "loading", "disable", "onClick"]),
+                            _withDirectives(_createVNode(_component_q_btn, {
+                              flat: "",
+                              "no-caps": "",
+                              label: _ctx.t('Cancel')
+                            }, null, 8, ["label"]), [
+                              [_directive_close_popup]
+                            ])
+                          ])
+                        ])
                       ]),
                       _: 1
                     }, 8, ["modelValue", "onUpdate:modelValue", "title"]),
@@ -18839,7 +19014,46 @@ module.exports = {
                                             _: 1
                                           }, 8, ["disable", "onClick"])), [
                                             [_directive_close_popup]
-                                          ])
+                                          ]),
+                                          (_ctx.rcsChoice)
+                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                key: 0,
+                                                clickable: "",
+                                                disable: !_ctx.canSend,
+                                                class: "m-chat-send-rcs",
+                                                "data-rcs-only": _ctx.rcsChoice.rcsOnly,
+                                                onClick: _ctx.sendRcs
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_icon, { name: "sym_o_verified" })
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_section, null, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_item_label, null, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.rcsChoice.label), 1)
+                                                        ]),
+                                                        _: 1
+                                                      }),
+                                                      _createVNode(_component_q_item_label, { caption: "" }, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.rcsChoice.caption), 1)
+                                                        ]),
+                                                        _: 1
+                                                      })
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              }, 8, ["disable", "data-rcs-only", "onClick"])), [
+                                                [_directive_close_popup]
+                                              ])
+                                            : _createCommentVNode("", true)
                                         ]),
                                         _: 1
                                       })
@@ -18914,7 +19128,46 @@ module.exports = {
                                                 _: 1
                                               }, 8, ["disable", "onClick"])), [
                                                 [_directive_close_popup]
-                                              ])
+                                              ]),
+                                              (_ctx.rcsChoice)
+                                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                    key: 0,
+                                                    clickable: "",
+                                                    disable: !_ctx.canSend,
+                                                    class: "m-chat-send-rcs",
+                                                    "data-rcs-only": _ctx.rcsChoice.rcsOnly,
+                                                    onClick: _ctx.sendRcs
+                                                  }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                        default: _withCtx(() => [
+                                                          _createVNode(_component_q_icon, { name: "sym_o_verified" })
+                                                        ]),
+                                                        _: 1
+                                                      }),
+                                                      _createVNode(_component_q_item_section, null, {
+                                                        default: _withCtx(() => [
+                                                          _createVNode(_component_q_item_label, null, {
+                                                            default: _withCtx(() => [
+                                                              _createTextVNode(_toDisplayString(_ctx.rcsChoice.label), 1)
+                                                            ]),
+                                                            _: 1
+                                                          }),
+                                                          _createVNode(_component_q_item_label, { caption: "" }, {
+                                                            default: _withCtx(() => [
+                                                              _createTextVNode(_toDisplayString(_ctx.rcsChoice.caption), 1)
+                                                            ]),
+                                                            _: 1
+                                                          })
+                                                        ]),
+                                                        _: 1
+                                                      })
+                                                    ]),
+                                                    _: 1
+                                                  }, 8, ["disable", "data-rcs-only", "onClick"])), [
+                                                    [_directive_close_popup]
+                                                  ])
+                                                : _createCommentVNode("", true)
                                             ]),
                                             _: 1
                                           })

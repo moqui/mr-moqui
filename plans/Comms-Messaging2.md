@@ -68,6 +68,12 @@ Built 2026-12-02 (Android parts read and checked statically only; their phone ch
   message with no reply stays no thread, since Reply in thread stores nothing until the first reply. Row 11: another
   person's request to verify shows in Chat in any room and in the shell where no screen shows it. T2 built, with the fix
   it found (a GroupMe person's best way).
+- **MG4**, row 2: RCS only per room (`ChatRoom.rcsOnly`, `set#RoomRcsOnly`) and per message (`content.rcsOnly`,
+  Send's menu), over the bridge's `smsFallback`; a failed RCS only send is `rcsOnlyFailed`. Row 4: `rich` on
+  `send#BridgeDirect` and `send#SmsMessage` (no pictures: the media endpoint serves only a delivery's files), and the
+  terminal's Card or buttons form.
+- **MG6**: T1 in acceptance (`EncryptedChatFlow`); the walks `ChatInvites`, `ChatPhoneNumbers`, `ChatSpam` and
+  `ChatSendLater`.
 - Row 6 moved to [Future-Plans](Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
   `CryptoFlow`.
 
