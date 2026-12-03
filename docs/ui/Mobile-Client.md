@@ -620,9 +620,13 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   another), a MessagingStyle with the sender and the room, its count when more came, grouped under a summary per
   account, with a conversation shortcut (Android's conversation section). An encrypted room's push has no text ("open
   the app to read it"), and previews off on the server leave it out too. The room the app shows in front (the page
-  tells: `chat_room_shown`) shows none. Pushes can come out of order (two of a room sent at once, or the push service's
-  own order): one of an earlier message than the room's notification shows (its event seq, kept in the notification's
-  extras) changes nothing.
+  tells: `chat_room_shown`) shows none. A room's notification is posted 400 ms after its push, the room's newest
+  message only (`ChatRules.POST_DELAY_MS`): Android drops a package's posts over about five a second ("Package enqueue
+  rate … Shedding"), which ate a burst's last messages. Pushes can come out of order (two of a room sent at once, or the
+  push service's own order): one of an earlier message than the room's newest changes nothing, the newest kept in
+  memory (Android's list of shown notifications lags a post) and, in a process started for a push, read from the
+  notification's extras; only for a minute (`ORDER_WINDOW_MS`), so a seq kept from before a server's data was loaded
+  again hides nothing for long. A read (the server's `clear`) forgets the room's newest.
 - **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
   `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
   the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct
@@ -971,7 +975,7 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   shows an opened push and checks its channel and
   actions, another account's room as another notification, a mention's channel, an encrypted room's lack of text, Reply
   and Mark read through a stand-in outbox (ids from the intent's data, not its extras), a
-  reply that could not be queued, `clear`, Mute, the room in view, a room's older push leaving the newer message, a push or ring that does not open, and an account's
+  reply that could not be queued, `clear`, Mute, the room in view, a room's older push leaving the newer message, a burst (shuffled in one room, in order over two) ending on each room's newest, a clear forgetting the newest, a push or ring that does not open, and an account's
   sign-out taking its notifications and shortcuts off and leaving another's. Build the
   test APK without the Rust tasks (the app's `.so` from
   `./moq android build --target x86_64 --apk` stays), install both, run it:

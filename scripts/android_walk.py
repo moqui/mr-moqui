@@ -45,7 +45,8 @@ def setup(adb_path, serial, evidence, ui_dump=None):
     if not serial.startswith("emulator-") and os.environ.get("MOQUI_WALK_ANY_DEVICE") != "1" \
             and os.environ.get("MOQUI_MD6_ANY_DEVICE") != "1":
         raise SystemExit(f"{serial} is not an emulator: the walk turns the network off and on, sets and clears a screen "
-                         "lock and forces Doze; MOQUI_WALK_ANY_DEVICE=1 runs it there all the same")
+                         "lock and forces Doze; MOQUI_WALK_ANY_DEVICE=1 (or the older MOQUI_MD6_ANY_DEVICE=1) runs it "
+                         "there all the same")
     config.adb, config.serial, config.evidence = adb_path, serial, evidence
     if ui_dump:
         config.ui_dump = ui_dump
@@ -477,15 +478,16 @@ def call_stats(page):
 
 
 def flow(pages, seconds=3):
-    """Each page's bytes in and out over `seconds` ({name: Page})."""
+    """Each page's bytes in and out over `seconds` ({name: Page}). Fails naming the page whose call stats did not read
+    (no call there, or its page gone)."""
     a = {name: call_stats(page) for name, page in pages.items()}
     time.sleep(seconds)
     b = {name: call_stats(page) for name, page in pages.items()}
     out = {}
     for side in a:
-        if not isinstance(b[side], dict) or not isinstance(a[side], dict) or "__error" in b[side] or "__error" in a[side]:
-            out[side] = {"error": b[side]}
-            continue
+        for got in (a[side], b[side]):
+            if not isinstance(got, dict) or "__error" in got:
+                fail(f"the call's stats on the {side}'s page did not read: {json.dumps(got)[:300]}")
         out[side] = {"phase": b[side]["phase"], "e2ee": b[side]["e2ee"], "mode": b[side]["mode"], "noDecrypt": b[side]["noDecrypt"],
                      "in": {k: v - a[side]["in"].get(k, 0) for k, v in b[side]["in"].items()},
                      "out": {k: v - a[side]["out"].get(k, 0) for k, v in b[side]["out"].items()}}

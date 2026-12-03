@@ -668,12 +668,49 @@ def notify_order():
     stamp = int(time.time()) % 100000
     seen = {}
     for seq, text in ((30, f"Order thirty {stamp}"), (28, f"Order twenty-eight {stamp}"), (31, f"Order thirty-one {stamp}")):
-        debug_chat("A3 Third", text, seq)
+        debug_chat("A3 Third", text, 200_000 + stamp * 100 + seq)  # above any seq an earlier step used
         time.sleep(2)
         n = room_notification("A3 Third")
         seen[seq] = (n or {}).get("text")
     ok = seen[30] and "thirty" in seen[30] and seen[28] == seen[30] and "thirty-one" in (seen[31] or "")
     (passed if ok else differs)("notify-order", json.dumps(seen))
+
+
+@step("notify-burst-debug")
+def notify_burst_debug():
+    """30 pushes of one room shown back to back (DebugRingReceiver's debugChats, one broadcast) in a shuffled order, the
+    newest in the middle: the room's notification ends on the newest; Android's "Shedding" lines (a package's posts over
+    about five a second dropped) counted."""
+    import random
+    context()
+    if "account" not in state:
+        state["account"] = (w.shell_state() or {}).get("current")
+    awake_unlocked()
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    adb("logcat", "-c", check=False)
+    stamp = int(time.time()) % 100000
+    base = 50_000 + stamp
+    seqs = list(range(1, 31))
+    random.Random(stamp).shuffle(seqs)
+    seqs.remove(30)
+    seqs.insert(len(seqs) // 2, 30)
+    payloads = [{"kind": "message", "account": state["account"], "chatRoomId": str(state["rooms"]["A3 Third"]), "eventSeq": base + seq,
+                 "roomName": "A3 Third", "senderName": "Debug Sender", "snippet": f"Burst {seq} {stamp}"} for seq in seqs]
+    # then 30 in order, each newer than the last, alternating two rooms (each post with the account's summary), as a
+    # burst from the server comes: every one is posted, over Android's rate
+    for seq in range(31, 61):
+        room = "A3 Second" if seq % 2 else "A3 Plain"
+        payloads.append({"kind": "message", "account": state["account"], "chatRoomId": str(state["rooms"][room]), "eventSeq": base + seq,
+                         "roomName": room, "senderName": "Debug Sender", "snippet": f"Burst {seq} {stamp}"})
+    adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChats", "--es", "payloads",
+        "'" + json.dumps(payloads) + "'")
+    time.sleep(5)
+    finals = {room: (room_notification(room) or {}).get("text") for room in ("A3 Third", "A3 Second", "A3 Plain")}
+    log = adb("logcat", "-d", check=False)
+    shed = [line for line in log.splitlines() if "Shedding" in line and APP in line]
+    seen = {"order": seqs, "final": finals, "shedding": len(shed), "shed_lines": shed[:3]}
+    ok = finals == {"A3 Third": f"Burst 30 {stamp}", "A3 Second": f"Burst 59 {stamp}", "A3 Plain": f"Burst 60 {stamp}"}
+    (passed if ok else differs)("notify-burst-debug", json.dumps(seen))
 
 
 @step("notify-read")

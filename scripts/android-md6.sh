@@ -20,8 +20,8 @@
 #   scripts/android-md6.sh
 # It wipes the app's data (pm clear), turns airplane mode, Wi-Fi and data off and on, sets and clears a screen lock (PIN
 # 1111) and forces Doze: so it runs on an emulator (a serial emulator-*) only, and on another device only with
-# MOQUI_MD6_ANY_DEVICE=1. The ring checks need the UnifiedPush distributor ntfy installed and opened once (it registers
-# the app's endpoint at ntfy.sh, so the emulator needs the internet). The check of md6-2 (the first open offline) is a
+# MOQUI_WALK_ANY_DEVICE=1 (or the older MOQUI_MD6_ANY_DEVICE=1). The ring checks need the UnifiedPush distributor ntfy
+# installed and opened once (it registers the app's endpoint at ntfy.sh, so the emulator needs the internet). The check of md6-2 (the first open offline) is a
 # fresh install, done by hand (Exit-Checks MD6 check 2); md6-12 runs with MOQUI_MD6_UPGRADE_APK, a build of the same app
 # with a higher version code (gen/android/app/tauri.properties' versionCode, git-ignored, then Gradle's
 # assembleUniversalDebug without the Rust tasks).
@@ -51,9 +51,9 @@ serial=${ANDROID_SERIAL:-$("$adb_bin" devices | sed -n 's/^\([^[:space:]]*\)[[:s
 case "$serial" in
 emulator-*) ;;
 *)
-    [ "${MOQUI_MD6_ANY_DEVICE:-}" = 1 ] || {
+    [ "${MOQUI_WALK_ANY_DEVICE:-${MOQUI_MD6_ANY_DEVICE:-}}" = 1 ] || {
         echo "$serial is not an emulator: the walk wipes the app's data, turns the network off and on, sets a screen lock" \
-            "and forces Doze; MOQUI_MD6_ANY_DEVICE=1 runs it there all the same" >&2
+            "and forces Doze; MOQUI_WALK_ANY_DEVICE=1 runs it there all the same" >&2
         exit 1
     }
     ;;
