@@ -1161,7 +1161,7 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
       from, video: session.video === 'Y', callKind: KIND_CODES[session.kindEnumId], chatRoomId: session.chatRoomId,
       expiresAt: ms(session.ringExpireDate), call: view(session, userId) })
   }
-  // a native app gets the call too (callSessionId, chatRoomId, fromName, video, expiresAt), to show it as an incoming call:
+  // a native app gets the call too (callSessionId, chatRoomId, fromName, callerNumber, video, expiresAt), to show it as an incoming call:
   // after the commit, so a call that rolls back rings no phone (COM-UI-032), and on do not disturb only from a person on
   // the user's allowed list or as the same person's (or number's) second call within 3 minutes (plans/archive/Comms-Messaging.md
   // §7.2 rule 4); the desk and soft phones below too. In a transaction of its own: one that fails rings everyone, logged.
@@ -1184,6 +1184,8 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
     topic: 'IncomingCall', tag: 'call-' + session.callSessionId, ttlSeconds: ringSeconds(), urgency: 'high',
     callSessionId: session.callSessionId, chatRoomId: session.chatRoomId || null, fromName: from.name,
     video: session.video === 'Y', expiresAt: ms(session.ringExpireDate),
+    // a phone leg's caller, sealed to the app, which names them from the phone's contacts (plans/Comms-Messaging2.md §4)
+    callerNumber: fromNumber || null,
   }).registerOnCommit()
   // and their desk and soft phones (V4, SipDeviceServices); a failure leaves the tabs ringing. A phone cannot take an end-to-end
   // encrypted call (W8): it is not rung.

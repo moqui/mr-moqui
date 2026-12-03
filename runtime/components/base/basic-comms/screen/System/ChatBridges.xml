@@ -29,6 +29,9 @@ along with this software (see the LICENSE.md file). If not, see
     running Meshtastic is driven through mr-gpl-helper, which the operator installs (GPL-3.0, not bundled), and shows
     whether the helper was found and its version, the radio's region and preset and its channel and transmit
     utilisation; its key is not kept (the radio keeps it).
+    An iMessage bridge (plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md) shows its Mac's health from the bridge's
+    healthJson: BlueBubbles' version, macOS, the Private API, the Apple ID, the webhook and when it was checked, in the
+    warning colour when the Private API is off, there is no webhook, or the check is three rounds old.
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
@@ -119,7 +122,26 @@ along with this software (see the LICENSE.md file). If not, see
         allowed = !ec.message.hasError()
         ec.message.clearErrors()
         const when = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : '')
-        bridgeList = Array.from(out.bridgeList || []).map((b) => Object.assign({}, b, {
+        // the health line of a bridge with healthJson: BlueBubbles 1.9.12 on macOS 15.5 · Private API on · iMessage as ... ·
+        // the webhook · checked 10:42; a warning when the Private API is off, there is no webhook, or the check is old
+        const healthOf = (b) => {
+            let health = null
+            try { health = b.healthJson ? JSON.parse(String(b.healthJson)) : null } catch (err) { health = null }
+            if (!health || !health.serverVersion) return {healthLine: '', healthColor: 'grey'}
+            const privateOn = !!(health.privateApi && health.helperConnected)
+            const webhookOn = !!(health.webhook && health.webhook.on)
+            // a round every syncMinutes (5): three rounds missed
+            const old = health.checkedDate && Number(ec.user.nowTimestamp) - Number(health.checkedDate) > 3 * 5 * 60000
+            const parts = [ec.resource.expand(L('BlueBubbles ${version} on macOS ${os}'), '', {version: health.serverVersion, os: health.osVersion || '?'}),
+                privateOn ? L('Private API on') : L('Private API off: tapbacks, edits, unsend and typing need it')]
+            if (health.imessageAddress) parts.push(ec.resource.expand(L('iMessage as ${address}'), '', {address: health.imessageAddress}))
+            parts.push(webhookOn ? L('webhook on') : L('No webhook') + (health.webhook && health.webhook.reason ? ' (' + health.webhook.reason + ')' : '') + ': '
+                + L('new messages come with each catch-up'))
+            if (health.checkedDate) parts.push(L('checked') + ' ' + when(health.checkedDate))
+            return {healthLine: parts.join(' · '), healthColor: !privateOn || !webhookOn || old ? 'warning' : 'positive'}
+        }
+        // a bridge's own server, as its adapter last read it (an iMessage bridge's Mac): healthOf
+        bridgeList = Array.from(out.bridgeList || []).map((b) => Object.assign({}, b, healthOf(b), {
             networkText: (b.networkName || b.typeEnumId || '') + (b.adapter ? '' : ' · ' + L('no adapter in this build')),
             statusLine: (b.statusText || L('Not started yet')) + (b.lastStatusDate ? ' · ' + when(b.lastStatusDate) : ''),
             statusColor: b.statusId === 'CbsConnected' ? 'positive' : b.statusId === 'CbsDisabled' ? 'grey' : 'warning',
@@ -256,6 +278,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="networkText"><default-field title="Network"><display/></default-field></field>
                     <field name="statusLine"><default-field title="Status"><display style="text-${statusColor}"/></default-field></field>
                     <field name="errorText"><default-field title="Last error"><display style="text-caption text-negative"/></default-field></field>
+                    <field name="healthLine"><default-field title="Health"><display style="text-caption text-${healthColor}"/></default-field></field>
                     <field name="roomCount" align="right"><default-field title="Rooms"><display/></default-field></field>
                     <field name="countText"><default-field title="Deliveries"><display/></default-field></field>
                     <field name="tools" align="right"><default-field title="">
@@ -264,7 +287,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </default-field></field>
                     <columns type="mobile">
                         <column><field-ref name="name"/><field-ref name="networkText"/><field-ref name="errorText"/></column>
-                        <column><field-ref name="statusLine"/><field-ref name="countText"/><field-ref name="tools"/></column>
+                        <column><field-ref name="statusLine"/><field-ref name="healthLine"/><field-ref name="countText"/><field-ref name="tools"/></column>
                     </columns>
                 </form-list>
             </box-body-nopad></container-box></widgets></section>

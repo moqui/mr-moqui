@@ -174,6 +174,8 @@ class MainActivity : TauriActivity() {
     CallAudio.changed(null)
     // the contacts allowed in Android's settings while the app was away: the page names its phone rooms again
     PhoneBook.check(this)
+    // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/Comms-Messaging2.md §4)
+    ContactsSync.onFront(this)
     askForCallsOnce()
     tellForceStopOnce()
   }
@@ -191,6 +193,7 @@ class MainActivity : TauriActivity() {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     if (requestCode == ASK_CALLS) askForFullScreenOnce()
     if (requestCode == PhoneBook.ASK_CONTACTS) PhoneBook.answered(this)
+    if (requestCode == ContactsSync.ASK_CONTACTS_SYNC) ContactsSync.answered(this)
     if (requestCode == LocationShare.ASK_LOCATION) LocationShare.answered()
     if (requestCode == MeshRadio.ASK_BLUETOOTH) MeshRadio.answered()
   }

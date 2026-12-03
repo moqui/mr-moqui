@@ -28,7 +28,7 @@ import org.json.JSONObject
  * whose keys open it is its (`Native.openPush`, src/push.rs); this shows it: one notification per room of an account
  * ([ChatRules.tag]), in the channel of its kind ([ChatRules.channel]), a `MessagingStyle` with the sender, grouped under a
  * summary per account, with a conversation shortcut, the sender's face on both ([Avatars]: initials, or an outside
- * sender's avatar); Reply (inline), Mark read and Mute 1 hour ([ChatActionReceiver]); a tap opens the room at the message
+ * sender's avatar; an outside number's name and photo from the phone's contacts first, [PhoneBook.lookup]); Reply (inline), Mark read and Mute 1 hour ([ChatActionReceiver]); a tap opens the room at the message
  * (a room link this app signed, `Native.roomLink`, src/lib.rs), as a reminder's does ([showNotification]). An encrypted room's
  * push has the room and the sender only, and its Reply opens the app (the page encrypts). A `clear` (the room read on
  * another device) or a read in the app ([clearRoom]) removes the room's notification, and a room the app shows in front
@@ -216,8 +216,11 @@ object ChatNotifications {
         val mention = payload.optBoolean("mention", false)
         val channel = ChatRules.channel("message", mention, call, payload.optBoolean("external", false))
         val roomName = payload.optString("roomName", "").takeIf { it.isNotEmpty() && it != "null" }
+        // an outside sender's number (`senderAddress`, sealed: a text's sender on an SMS or RCS bridge): their name and
+        // photo from the phone's contacts, the synced ones too (plans/Comms-Messaging2.md §4), before the server's
+        val contact = PhoneBook.lookup(context, ChatRules.text(payload.optString("senderAddress", "")))
         // no sender (a push of an encrypted room may name none): the room, else the app
-        val sender = payload.optString("senderName", "").takeIf { it.isNotEmpty() && it != "null" }
+        val sender = contact?.name ?: payload.optString("senderName", "").takeIf { it.isNotEmpty() && it != "null" }
             ?: roomName ?: context.applicationInfo.loadLabel(context.packageManager).toString()
         val direct = payload.optBoolean("direct", false)
         val count = payload.optInt("count", 1)
@@ -230,9 +233,10 @@ object ChatNotifications {
         val shown = if (count > 1) "$text (${context.getString(R.string.chat_new_messages, count)})" else text
         val me = Person.Builder().setName(context.getString(R.string.chat_you)).setKey("me").build()
         // the sender's face: an outside sender's avatar kept here, else their initials; a push that names no sender has none
-        val named = ChatRules.text(payload.optString("senderName", "")) != null
-        val avatarUrl = if (named) ChatRules.avatarUrl(payload.optString("senderAvatarUrl", "")) else null
-        val face = if (named) Avatars.icon(context, account, sender, avatarUrl) else null
+        val named = contact != null || ChatRules.text(payload.optString("senderName", "")) != null
+        val contactPhoto = PhoneBook.bitmap(context, contact)
+        val avatarUrl = if (named && contactPhoto == null) ChatRules.avatarUrl(payload.optString("senderAvatarUrl", "")) else null
+        val face = contactPhoto?.let { IconCompat.createWithBitmap(it) } ?: if (named) Avatars.icon(context, account, sender, avatarUrl) else null
         val from = Person.Builder().setName(sender)
             .setKey(ChatRules.personKey(account, payload.optString("senderUserId", ""), sender))
             .apply { if (face != null) setIcon(face) }
@@ -244,7 +248,9 @@ object ChatNotifications {
         val link = roomLink(context, account, room, eventSeq)
         val shortcutId = ChatRules.shortcutId(account, room)
         // a direct room's shortcut has the person's face, another room's its name's initials
-        val shortcutIcon = if (direct && named) {
+        val shortcutIcon = if (direct && contactPhoto != null) {
+            IconCompat.createWithAdaptiveBitmap(contactPhoto)
+        } else if (direct && named) {
             Avatars.shortcutIcon(context, account, sender, avatarUrl)
         } else {
             Avatars.shortcutIcon(context, account, roomName ?: sender, null)

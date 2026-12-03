@@ -210,6 +210,20 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   go both ways; other files and reactions are not sent. Only your own messages go out, from your account. Disconnect
   stops the syncing and forgets the token; the rooms keep their history. GroupMe has no end-to-end encryption, and the
   room says so. See [GroupMe](../interfaces/GroupMe.md).
+- <a id="imessage"></a>**iMessage** (not yet tested with a Mac). With BlueBubbles Server 1.9.10 or later on a Mac that stays
+  on and signed in to your Apple ID, connect it in Settings, Chat, iMessage (its https address and password; Connect asks for a recent sign-in, and a changed address needs the password again). Your
+  iMessage chats, direct and group, come in as rooms you own: text, photos and files both ways, tapbacks as reactions,
+  and with BlueBubbles' Private API also inline replies, edits, unsend and typing. Delivered and read show on what you
+  send. Texts the Mac relays from your iPhone stay on your SMS bridge. The room says it is not end-to-end encrypted here:
+  the Mac and this server read the messages. An administrator can add a Mac on the server's own network in System, Chat
+  Bridges, where its health shows. See [iMessage](../interfaces/iMessage.md).
+- <a id="sim"></a>**SIM texts** (the phone APK; not yet tried on a phone). The phone app can sync its SIM threads to the
+  server as rooms (Texts on the server, off by default for each user; `chat@sim-sync` lets a server offer it): they show
+  on the desktop and the web, and a text written there waits for the phone and goes out on its SIM ("Waiting for your
+  phone"). On the phone APK as the default texting app, Chat lists the SIM's threads among the rooms (they stay on the
+  phone); with Texts on the server on, the synced rooms replace them. A synced SIM room says "Waiting for your phone ·
+  last seen …" or "Your phone is signed out of this account", and its waiting texts so. A compose from Android (`sms:`
+  links, Share) opens the thread in Chat. See [SIM](../interfaces/SIM.md).
 - <a id="mesh"></a>**Mesh** (not yet checked with a radio). When the server has a mesh radio, Settings, Chat, Mesh
   links your own radio: Get a code (shown once), and send its 8 digits from the radio to the server's radio as a
   direct message.

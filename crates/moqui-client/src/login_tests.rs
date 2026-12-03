@@ -73,6 +73,16 @@ fn the_server_sync_is_read_from_the_client_config() {
     assert_eq!(hosts.web_hosts, vec!["api.example.com".to_string()]);
     assert_eq!(hosts.media_hosts, vec!["*.media.example.com".to_string()]);
     assert_eq!(ServerSync::default().client_api, 0);
+    // the contacts sync is offered only where the server has address books
+    assert_eq!(boss.contacts_url, None);
+    let contacts = ServerSync::of(&json!({"server": {"clientApi": 4,
+        "features": {"contacts": {"addressBooksUrl": "https://moqui.example.com/dav/addressbooks/joe/"}}}}));
+    assert_eq!(
+        contacts.contacts_url.as_deref(),
+        Some("https://moqui.example.com/dav/addressbooks/joe/")
+    );
+    let empty = ServerSync::of(&json!({"server": {"features": {"contacts": {"addressBooksUrl": null}}}}));
+    assert_eq!(empty.contacts_url, None);
 }
 
 /// SEC-CLI-108: a key the server did not hear signed out is revoked at a later pass: one the server answers goes, one

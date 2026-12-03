@@ -353,3 +353,143 @@ fn drafts_and_files_are_capped() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A server that keeps the phone's SIM threads (plans/Comms-Messaging2.md §2).
+fn sim_server() -> ServerSync {
+    ServerSync {
+        client_api: 4,
+        sim_sync: true,
+        ..ServerSync::default()
+    }
+}
+
+const INSTALL: &str = "0123456789abcdef0123456789abcdef";
+
+fn sim_item(room: &str, row: &str, files: Value) -> Value {
+    json!({ "type": "message", "externalRoomId": room, "externalEventId": row, "externalUserId": room,
+        "text": "hi", "originDate": NOW - 5_000, "subId": 1, "ownerEcho": false, "files": files })
+}
+
+#[test]
+fn the_sim_kinds_are_the_hosts_own_and_need_a_server_that_keeps_sim_texts() {
+    let payload = json!({ "installId": INSTALL, "items": [sim_item("+15551234567", "s:1:2", json!([]))], "files": [] });
+    // a page's add, whatever the server
+    assert!(checked(SIM_IN, &payload).unwrap_err().contains("the app's own"));
+    assert!(check_with(SIM_SENT, &json!({}), &[], NOW, &sim_server()).is_err());
+    // the host's, only where the server says it keeps them
+    let without = ServerSync {
+        client_api: 4,
+        ..ServerSync::default()
+    };
+    assert!(check_host(SIM_IN, &payload, &[], NOW, &without).is_err());
+    let op = check_host(SIM_IN, &payload, &[], NOW, &sim_server()).unwrap();
+    assert_eq!((op.kind.as_str(), op.target.as_str()), (SIM_IN, "+15551234567"));
+    // the page's kinds go as a page's
+    assert!(check_host(CHAT_SEND, &chat_item("c1", "R1"), &[], NOW, &sim_server()).is_ok());
+    // never listed for a page
+    assert!(!kinds_json(&sim_server())["kinds"].to_string().contains("sim-"));
+}
+
+#[test]
+fn a_sim_in_is_one_room_within_the_outboxs_limits() {
+    let server = sim_server();
+    let files = vec!["p1.jpg".to_string(), "p2.png".to_string()];
+    let entries = json!([{ "file": "p1.jpg", "name": "IMG1.jpg", "contentType": "image/jpeg" },
+        { "file": "p2.png", "name": "IMG2.png", "contentType": "image/png" }]);
+    let group = "g:0123456789abcdef0123456789abcdef";
+    let mut payload = json!({ "installId": INSTALL, "importDone": true, "files": entries, "items": [
+        sim_item(group, "m:7:1700", json!([0, 1])),
+        sim_item(group, "s:8:1701", json!([])),
+    ] });
+    payload["items"][0]["externalUserId"] = json!("+15550001111");
+    payload["items"][1]["externalUserId"] = json!("x:amazon");
+    let op = check_host(SIM_IN, &payload, &files, NOW, &server).unwrap();
+    assert_eq!(op.target, group);
+    assert_eq!(op.files, files);
+    let kept: Value = serde_json::from_str(&op.payload).unwrap();
+    assert_eq!(kept["importDone"], true);
+    assert_eq!(kept["files"][1]["contentType"], "image/png");
+    assert_eq!(kept["items"].as_array().unwrap().len(), 2);
+    // a given clientRef is its id, so the host adding it again keeps the one there
+    payload["clientRef"] = json!("sim.1");
+    assert_eq!(check_host(SIM_IN, &payload, &files, NOW, &server).unwrap().id, "sim.1");
+
+    let refused = |change: &dyn Fn(&mut Value), files: &[String]| {
+        let mut bad = payload.clone();
+        change(&mut bad);
+        check_host(SIM_IN, &bad, files, NOW, &server).unwrap_err()
+    };
+    assert!(refused(&|bad| bad["items"][0]["media"] = json!("https://x.org/a.jpg"), &files).contains("no field media"));
+    assert!(refused(&|bad| bad["items"][1]["externalRoomId"] = json!("+15551234567"), &files).contains("one room"));
+    assert!(refused(&|bad| bad["items"][0]["externalRoomId"] = json!("5551234567"), &files).contains("room key"));
+    assert!(refused(&|bad| bad["items"][0]["externalUserId"] = json!(group), &files).contains("sender"));
+    assert!(refused(&|bad| bad["items"][0]["externalEventId"] = json!("9"), &files).contains("provider row"));
+    assert!(refused(&|bad| bad["items"][0]["originDate"] = json!(null), &files).contains("date"));
+    assert!(refused(&|bad| bad["items"][0]["files"] = json!([2]), &files).contains("files"));
+    assert!(refused(&|bad| bad["installId"] = json!("ABC"), &files).contains("install"));
+    assert!(refused(&|bad| bad["files"][0]["file"] = json!("other.jpg"), &files).contains("not its own"));
+    assert!(refused(&|bad| bad["items"][0]["files"] = json!([0]), &files[..1]).contains("needs its name"));
+    assert!(refused(&|bad| bad["items"][0]["files"] = json!(vec![0; 11]), &files).contains("at most 10"));
+    let many: Vec<Value> = (0..51)
+        .map(|at| sim_item("+15551234567", &format!("s:{at}:1"), json!([])))
+        .collect();
+    assert!(refused(&|bad| bad["items"] = json!(many.clone()), &files).contains("1 to 50"));
+    // past 48 KiB of JSON it waits in the crate's own queue instead
+    assert!(refused(&|bad| bad["items"][1]["text"] = json!("x".repeat(48 * 1024)), &files).contains("too large"));
+    let too_many_files: Vec<String> = (0..21).map(|at| format!("f{at}.jpg")).collect();
+    assert!(refused(&|_| {}, &too_many_files).contains("store's"));
+}
+
+#[test]
+fn a_sim_sent_is_one_of_its_answers_in_the_order_of_its_delivery() {
+    let server = sim_server();
+    let sent = json!({ "installId": INSTALL, "chatBridgeDeliveryId": "D1", "status": "sent",
+        "externalEventId": "s:12:1700", "errorCode": null });
+    let op = check_host(SIM_SENT, &sent, &[], NOW, &server).unwrap();
+    assert_eq!(op.target, "D1");
+    let kept: Value = serde_json::from_str(&op.payload).unwrap();
+    assert_eq!(
+        kept,
+        json!({ "installId": INSTALL, "chatBridgeDeliveryId": "D1", "status": "sent", "externalEventId": "s:12:1700" })
+    );
+    let mut failed = sent.clone();
+    failed["status"] = json!("failed");
+    failed["errorCode"] = json!(4);
+    let kept: Value = serde_json::from_str(&check_host(SIM_SENT, &failed, &[], NOW, &server).unwrap().payload).unwrap();
+    assert_eq!(kept["errorCode"], "4");
+    for status in ["uncertain", "delivered"] {
+        let mut answer = sent.clone();
+        answer["status"] = json!(status);
+        assert!(check_host(SIM_SENT, &answer, &[], NOW, &server).is_ok(), "{status}");
+    }
+    let mut bad = sent.clone();
+    bad["status"] = json!("read");
+    assert!(check_host(SIM_SENT, &bad, &[], NOW, &server).is_err());
+    assert!(check_host(SIM_SENT, &sent, &["a.jpg".to_string()], NOW, &server).is_err());
+}
+
+#[test]
+fn a_sim_room_key_is_a_number_a_sender_or_a_group() {
+    for key in [
+        "+15551234567",
+        "+447700900123",
+        "x:amazon",
+        "x:72345",
+        "g:0123456789abcdef0123456789abcdef",
+    ] {
+        assert!(sim_key(key), "{key}");
+    }
+    for key in [
+        "15551234567",
+        "+0555",
+        "+1",
+        "+1234567890123456",
+        "x:",
+        "x:AMAZON",
+        "g:0123",
+        "g:0123456789ABCDEF0123456789ABCDEF",
+        "",
+    ] {
+        assert!(!sim_key(key), "{key}");
+    }
+}

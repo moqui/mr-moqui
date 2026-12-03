@@ -28,6 +28,8 @@ presenter = ["moqui-host/presenter"]
 sip = ["moqui-host/sip"]
 # Business messaging channels (crates/moqui-channels: SMS on Telnyx), in Enterprise and Maximal.
 channels = ["moqui-host/channels"]
+# The iMessage adapter (BlueBubbles Server on the user's Mac), in Maximal only.
+imessage = ["moqui-host/imessage"]
 # XMPP for local users (crates/moqui-xmpp), in Enterprise, Maximal and Debug.
 xmpp = ["moqui-host/xmpp"]
 # The edge link (plans/archive/Edge-Node.md), in Enterprise and Maximal.

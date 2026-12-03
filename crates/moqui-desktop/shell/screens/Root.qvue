@@ -552,6 +552,54 @@ module.exports = {
             // the phone's contacts name numbers and are found in a new chat (§9.2), read on the phone only
             if (state.contacts !== undefined) rows.push({ key: 'contacts', ok: state.contacts === true, label: t("Names from the phone's contacts"),
                 caption: state.contacts === true ? '' : t('Allow contacts to see names on texts and find people as you type'), fix: 'contacts' });
+            // the server's contact books in the phone's contacts, both ways (plans/Comms-Messaging2.md §4): only where the
+            // server has them (mr-mantle); off, on with the last sync, or what stopped it. A password the server no longer
+            // takes (revoked, or the device key ended) or contacts no longer allowed: turned on again here
+            const sync = state.contactsSync;
+            if (moqui.isPlainObject(sync) && sync.available === true) {
+                const on = sync.on === true;
+                const again = !on || sync.error === 'unauthorized' || sync.error === 'permission';
+                const errors = { unauthorized: t("The server no longer takes this phone's password: turn the sync on again"),
+                    permission: t('Contacts are no longer allowed for the app: turn the sync on again'),
+                    failed: t('The last sync did not go through: it is tried again') };
+                let caption = t('Your contacts from the server in the phone app, both ways');
+                if (on && sync.error) caption = (errors[sync.error] || errors.failed) + (sync.message ? ': ' + sync.message : '');
+                else if (on) caption = (sync.lastSync ? t('Synced') + ' ' + this.when(sync.lastSync) : t('The first sync is under way'))
+                    + (sync.notSynced ? ' · ' + fill(t('{count} not synced: tried again at the next sync'), { count: sync.notSynced }) : '');
+                rows.push({ key: 'contactsSync', ok: on && !sync.error, label: t('Contacts on this phone'), caption,
+                    fix: 'contactsSync', fixLabel: again ? t('Turn on') : t('Turn off'),
+                    run: () => (again ? this.turnContactsOn() : this.turnContactsOff()) });
+            }
+            // the phone APK's (plans/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
+            // default texting app, the SIM's texts on the server, and the default phone app. A role is offered only while
+            // an account is signed in; the app's own dialog says what it means before Android's
+            const sim = state.sim;
+            if (moqui.isPlainObject(sim) && sim.unavailable !== true) {
+                const sms = moqui.isPlainObject(sim.sms) ? sim.sms : {};
+                const dialer = moqui.isPlainObject(sim.dialer) ? sim.dialer : {};
+                const signedIn = !!this.currentId;
+                if (sms.built === true) {
+                    const held = sms.held === true;
+                    rows.push({ key: 'simSms', ok: held, label: t('Default texting app'),
+                        caption: held ? t("MR Moqui gets and sends this phone's SIM texts")
+                            : sms.lost === true ? t("Another app is the texting app now: this phone's SIM texts do not reach MR Moqui")
+                                : t("Make MR Moqui the texting app for this phone's SIM"),
+                        fix: held || !signedIn ? null : 'simSms', fixLabel: t('Make default'), run: () => this.simRole('sms') });
+                    if (held || sms.syncAccount) {
+                        const on = !!sms.syncAccount;
+                        rows.push({ key: 'simSync', ok: true, label: t('Texts on the server'),
+                            caption: on ? t('Your SIM texts show on your other devices too') : t('Your SIM texts stay on this phone'),
+                            fix: signedIn ? 'simSync' : null, fixLabel: on ? t('Turn off') : t('Turn on'),
+                            run: () => (on ? this.simSyncOff() : this.simSyncOn()) });
+                    }
+                }
+                if (dialer.built === true) {
+                    const held = dialer.held === true;
+                    rows.push({ key: 'simDialer', ok: held, label: t('Default phone app'),
+                        caption: held ? t("MR Moqui answers and places this phone's calls") : t('Make MR Moqui the phone app for every call on this phone'),
+                        fix: held || !signedIn ? null : 'simDialer', fixLabel: t('Make default'), run: () => this.simRole('dialer') });
+                }
+            }
             // live location from this phone (plans/archive/Location-Sharing.md §3.4): the location permission, which Maps' Share asks
             // for with the app's reason, and the shares the app sends now, each under its notification with Stop
             if (moqui.isPlainObject(state.location)) {
@@ -959,6 +1007,7 @@ module.exports = {
         },
         // a row's fix, after its question where it has one
         askFix(row) {
+            if (row.run) { row.run(); return; }
             if (!row.confirm) { this.fixPush(row.fix); return; }
             this.pushBox.confirmRow = row;
             this.pushBox.confirmOpen = true;
@@ -1012,6 +1061,91 @@ module.exports = {
                 const json = result.json || {};
                 if (json.errors) return;
                 desktop.dialAccount(!!json.phoneActive && Array.isArray(json.callerIdList) && json.callerIdList.length > 0);
+            }, () => null);
+        },
+        // The server's contact books in the phone's contacts (plans/Comms-Messaging2.md §4; the mobile app's contactsSync*):
+        // turned on after the user confirms who they are (the server makes this phone's own password only after a recent
+        // sign-in, which a new device key does not have), and once more if the server still asks; the phone asks for the
+        // contacts permissions itself, after its dialog that says why. Off removes the synced contacts from the phone.
+        turnContactsOn() {
+            const desktop = host();
+            if (!desktop || typeof desktop.contactsSyncOn !== 'function') return Promise.resolve();
+            const reauth = moqui.reauth;
+            return (reauth ? reauth.ensure() : Promise.resolve()).then(() => desktop.contactsSyncOn()).then((answer) => {
+                if (answer && answer.state === 'reauthRequired' && reauth) return reauth.confirm().then(() => desktop.contactsSyncOn());
+                return answer;
+            }).then((answer) => {
+                const state = answer && answer.state;
+                const said = { on: t('Your contacts now sync with this phone'), unavailable: t('This server has no contact books to sync'),
+                    permissionDenied: t('Contacts were not allowed: nothing was synced'),
+                    reauthRequired: t('Confirm it is you to turn on the contacts sync') };
+                const message = state === 'refused' ? (answer.reason || t('The server did not turn on the contacts sync'))
+                    : (said[state] || t('The contacts sync did not turn on'));
+                this.$q.notify({ type: state === 'on' ? 'positive' : 'warning', message });
+                if (this.pushBox.open) this.readPushCheck();
+            }).catch((err) => {
+                if (err && err.reasonCode === 'cancelled') return;
+                this.failed((err && err.errors) || err);
+            });
+        },
+        turnContactsOff() {
+            const desktop = host();
+            if (!desktop || typeof desktop.contactsSyncOff !== 'function') return;
+            this.$q.dialog({ title: t('Contacts on this phone'), class: 'm-shell-contacts-off',
+                message: t('Stop syncing your contacts with this phone? The synced contacts are removed from the phone; they stay on the server.'),
+                ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk(() => Promise.resolve(desktop.contactsSyncOff()).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
+        },
+        // The phone APK's roles (plans/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
+        // the role means (texts: RCS falls back to SMS and MMS; calls: emergency calls stay with the carrier), then Android
+        // asks; the row is read again after
+        simRole(role) {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return Promise.resolve();
+            return Promise.resolve(desktop.sim.roleRequest(role)).then((answer) => {
+                if (answer && answer.state === 'refused') this.$q.notify({ type: 'warning', message: t('Android did not make MR Moqui the default') });
+                if (this.pushBox.open) this.readPushCheck();
+            }, (err) => this.failed(err));
+        },
+        // the SIM threads stored on the current account's server, so they show on the desktop and the web: said first
+        simSyncOn() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            const current = this.accounts.find((account) => account.id === this.currentId);
+            const where = current ? (current.display || current.username) + ' · ' + (current.serverName || current.server) : '';
+            this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-on',
+                message: t("Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other devices.")
+                    + (where ? ' ' + fill(t('Account: {account}'), { account: where }) : ''),
+                ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk(() => Promise.resolve(desktop.sim.syncSet({ on: true })).then((answer) => {
+                    const state = answer && answer.state;
+                    if (state && state !== 'on') this.$q.notify({ type: 'warning', message: answer.reason || t('The texts were not put on the server') });
+                    if (this.pushBox.open) this.readPushCheck();
+                }, (err) => this.failed(err)));
+        },
+        // off: the user keeps the synced rooms on the server or deletes them; the texts stay on the phone either way
+        simSyncOff() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-off',
+                message: t('Stop putting your SIM texts on the server? They stay on this phone.'),
+                options: { type: 'radio', model: 'keep', items: [{ label: t('Keep the texts already on the server'), value: 'keep' },
+                    { label: t('Delete them from the server'), value: 'delete' }] },
+                ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk((choice) => Promise.resolve(desktop.sim.syncSet({ on: false, deleteRooms: choice === 'delete' }))
+                    .then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
+        },
+        // the one-time offer after a sign-in to a server with contact books: the host answers offer true once for the
+        // account, until it signs out; the phone check's row turns it on later too
+        offerContactsSync() {
+            const desktop = host();
+            if (!desktop || typeof desktop.contactsSyncState !== 'function' || this.isOffline) return;
+            Promise.resolve(desktop.contactsSyncState(true)).then((state) => {
+                if (!state || state.offer !== true) return;
+                this.$q.dialog({ title: t('Contacts on this phone'), class: 'm-shell-contacts-offer',
+                    message: t('Sync your contacts on the server with this phone, both ways, so the phone app, the keyboard and the car have them, and calls and texts show who they are from?'),
+                    ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Not now'), flat: true, noCaps: true } })
+                    .onOk(() => this.turnContactsOn());
             }, () => null);
         },
         // Another person asks to verify with this device and no screen shown here shows it (shellVerifyFlows): Accept takes
@@ -1198,6 +1332,8 @@ module.exports = {
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
         if (this.callsOn) moqui.call.start(this);
         this.tellDialAccount();
+        // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
+        this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
         // my presence on the tray, as m-qapps-root hands it
         const desktop = host();
         if (desktop && desktop.setPresence && moqui.chat) this.$watch(() => moqui.chat.myPresence(), (status) => { if (status) desktop.setPresence(status); },
@@ -1215,6 +1351,7 @@ module.exports = {
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);
         clearInterval(this.meshTimer);
         if (this.shellKeysOff) this.shellKeysOff();

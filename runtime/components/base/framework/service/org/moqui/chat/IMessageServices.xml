@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The iMessage bridge (plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): a ChatBridge of type CbtIMessage whose
+    adapter, crates/moqui-channels/src/bluebubbles (the imessage build feature), talks to BlueBubbles Server on the user's
+    Mac. The logic is IMessage.js beside this file; check#Server is the adapter's, in Rust. ensure#Room, receive#Tapback and
+    check#Bridge are internal (the adapter and store#Bridge); get#MyIMessage, connect#MyIMessage and disconnect#MyIMessage
+    are the current user's own bridge (Settings, Chat), unless chat@imessage-self-service is false. No Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="ensure" noun="Room" allow-remote="false">
+        <description>Internal (the adapter): the room of an iMessage chat (kind direct, externalRoomId dm:(address); kind group,
+            g:(chat identifier)), found or made under the bridge's row lock: a private room the bridge's owner owns, with a
+            mapping both ways whose externalThreadId is chatGuid, the chat's full guid on the Mac (a send uses it). A new name
+            from the Mac (a group's) renames the room while it still has the Mac's last one. reasonCode roomLimit, with no
+            error, past the bridge's maxRooms (200).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalRoomId" required="true"/>
+            <parameter name="kind"/>
+            <parameter name="name"/>
+            <parameter name="chatGuid"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="chatRoomBridgeId"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/IMessage.js').execute('ensureRoom', context))</script></actions>
+    </service>
+
+    <service verb="receive" noun="Tapback" allow-remote="false" transaction="ignore">
+        <description>Internal (the adapter, inside its transport mark): tapback tapbackGuid of externalRoomId on message
+            targetGuid, its reaction key, add (else a removal), by externalUserId, or by the owner (fromMe: from their
+            iPhone, or our own send echoed). Deduped by the tapback's own guid. Another person's: their reaction through
+            ingest#Event, or the redaction of their latest reaction of that key on the message. The owner's: left when the
+            owner already has that key on the message here (an add) or has none (a removal), else the owner's own reaction
+            or its removal. Out: outcome (sent, left, duplicate, unknownMessage).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalRoomId" required="true"/>
+            <parameter name="tapbackGuid" required="true"/>
+            <parameter name="targetGuid" required="true"/>
+            <parameter name="key" required="true" allow-html="any"/>
+            <parameter name="add" type="Boolean" default="true"/>
+            <parameter name="fromMe" type="Boolean" default="false"/>
+            <parameter name="externalUserId"/>
+            <parameter name="originDate" type="Long"/>
+        </in-parameters>
+        <out-parameters><parameter name="outcome"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/IMessage.js').execute('receiveTapback', context))</script></actions>
+    </service>
+
+    <service verb="check" noun="Bridge" allow-remote="false">
+        <description>Internal (store#Bridge): why an iMessage bridge's configuration is refused, else no reasonCode: the adapter
+            bluebubbles, a serverUrl that is https (or http to a private address with lanHttp, which only an administrator
+            sets), a password, an ownerUserId who is a user, the owner unchanged while the bridge has rooms (ownerFixed), no
+            other iMessage bridge of that owner (oneBridge), and, with checkServer, the Mac answering check#Server
+            (serverRefused, or notAvailable in a build without the adapter). Out also ownerUserId, adapterName and configJson
+            with its webhookSecret (32 random bytes; the bridge's own kept only while its Mac's address is the same).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="adapterName"/>
+            <parameter name="configJson" allow-html="any"/>
+            <parameter name="checkServer" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+            <parameter name="ownerUserId"/>
+            <parameter name="adapterName"/>
+            <parameter name="configJson"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/IMessage.js').execute('checkBridge', context))</script></actions>
+    </service>
+
+    <service verb="check" noun="Server" type="rust" location="moqui_channels::bluebubbles::check_server" allow-remote="false"
+            transaction="ignore">
+        <description>Internal: whether the Mac at serverUrl answers BlueBubbles' /server/info with password (lanHttp: an
+            administrator's Mac on this server's network, http to its private address). Out: ok, serverVersion, osVersion,
+            privateApi (usable: on, with its helper connected), else reason ("code: text": privateAddress, passwordRefused,
+            oldServer below 1.9.10, connectFailed, notHttps). In a build without the imessage feature a call says the feature
+            is not built in.</description>
+        <in-parameters>
+            <parameter name="serverUrl" required="true"/>
+            <parameter name="password"/>
+            <parameter name="lanHttp" type="Boolean" default="false"/>
+            <parameter name="allowInternalAddresses" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="ok" type="Boolean"/>
+            <parameter name="serverVersion"/>
+            <parameter name="osVersion"/>
+            <parameter name="privateApi" type="Boolean"/>
+            <parameter name="reason"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="MyIMessage">
+        <description>The current user's own iMessage bridge: available (this build has the adapter), enabled (users may connect
+            their own here), hasBridge, its status (statusId, statusText, connected, errorCode and errorText: the last error's
+            code and its words in the user's language), serverUrl, hasPassword, roomCount, and the Mac's health (health, as
+            the adapter last read it, and healthText, one line). Never the password.</description>
+        <out-parameters>
+            <parameter name="available" type="Boolean"/>
+            <parameter name="enabled" type="Boolean"/>
+            <parameter name="hasBridge" type="Boolean"/>
+            <parameter name="chatBridgeId"/>
+            <parameter name="statusId"/>
+            <parameter name="statusText"/>
+            <parameter name="connected" type="Boolean"/>
+            <parameter name="serverUrl"/>
+            <parameter name="hasPassword" type="Boolean"/>
+            <parameter name="roomCount" type="Integer"/>
+            <parameter name="errorCode"/>
+            <parameter name="errorText"/>
+            <parameter name="health" type="Map"/>
+            <parameter name="healthText"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/IMessage.js').execute('getMine', context))</script></actions>
+    </service>
+
+    <service verb="connect" noun="MyIMessage">
+        <description>Connect the current user's own iMessage: their Mac's BlueBubbles Server at serverUrl (https, at an address
+            this server reaches over the internet) with its password, checked with check#Server first. Makes their iMessage
+            bridge (one per user, owned by them), or replaces its address and password and connects it again; an empty
+            password keeps the one kept, only for the same address (scheme, host and port: a kept password never goes to a
+            new one, passwordRequired), and a new address gets a new webhook secret. Needs a sign-in in the last five minutes
+            (reauthRequired, which the page asks for). Refused (reasonCode) without the adapter in this build (notAvailable), when
+            chat@imessage-self-service is false (selfServiceOff), for an address that is not https or is private
+            (notHttps, privateAddress: an administrator adds a Mac on this server's network), with no password
+            (passwordRequired), and with the Mac's answer when it refuses (serverRefused).</description>
+        <in-parameters>
+            <parameter name="serverUrl"/>
+            <parameter name="password"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/IMessage.js').execute('connectMine', context))</script></actions>
+    </service>
+
+    <service verb="disconnect" noun="MyIMessage">
+        <description>Disconnect the current user's own iMessage: the bridge is disabled (its catch-up and webhook stop), its
+            password forgotten, and its rooms keep their history and stop syncing.</description>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/IMessage.js').execute('disconnectMine', context))</script></actions>
+    </service>
+</services>

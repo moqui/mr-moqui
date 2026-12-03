@@ -27,7 +27,10 @@ along with this software (see the LICENSE.md file). If not, see
     status dialog offer (Use sets one now). The Chat screens read these when they open. GroupMe: the user's own GroupMe
     account as a bridge (org.moqui.chat.GroupMeServices get#MyGroupMe, connect#MyGroupMe, disconnect#MyGroupMe;
     docs/interfaces/GroupMe.md): its status, the token (write-only) and Disconnect, unless the property
-    chat@groupme-self-service is false. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
+    chat@groupme-self-service is false. iMessage: the user's own Mac's iMessage through BlueBubbles Server as a bridge
+    (org.moqui.chat.IMessageServices get#MyIMessage, connect#MyIMessage, disconnect#MyIMessage; docs/interfaces/iMessage.md):
+    its status, the Mac's health, the address and password (write-only) and Disconnect, when the build has the adapter and
+    chat@imessage-self-service is not false, or the user has a bridge. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
     get#MyJmp, connect#MyJmp, disconnect#MyJmp; docs/interfaces/SMS.md#jmp): each number, whether its texts come through
     JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false, and Account (JmpCommands:
     JMP's account commands, J7); and "My JID is on another server" (connect#MyJmpElsewhere, plans/JMP-Chat2.md JC1): the
@@ -106,6 +109,18 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="disconnectGroupMe">
         <service-call name="org.moqui.chat.GroupMeServices.disconnect#MyGroupMe"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">GroupMe disconnected: its rooms keep their history</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="connectIMessage">
+        <service-call name="org.moqui.chat.IMessageServices.connect#MyIMessage" in-map="{serverUrl:serverUrl, password:password}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">iMessage is connecting: your chats appear in Chat as they sync</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disconnectIMessage">
+        <service-call name="org.moqui.chat.IMessageServices.disconnect#MyIMessage"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">iMessage disconnected: its rooms keep their history</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -212,6 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.comms.ChatScreenServices.get#ChatPrefs" out-map="prefsOut"/>
         <service-call name="org.moqui.chat.ChatBlockServices.find#BlockedUsers" out-map="blockedOut"/>
         <service-call name="org.moqui.chat.GroupMeServices.get#MyGroupMe" out-map="groupMe"/>
+        <service-call name="org.moqui.chat.IMessageServices.get#MyIMessage" out-map="iMessage"/>
         <service-call name="org.moqui.chat.MeshServices.get#MyMesh" out-map="mesh"/>
         <service-call name="org.moqui.chat.MeshAdminServices.get#MyMeshAdmin" out-map="meshAdmin"/>
         <service-call name="org.moqui.chat.JmpServices.get#MyJmp" out-map="jmp"/>
@@ -249,6 +265,19 @@ along with this software (see the LICENSE.md file). If not, see
             groupMeError = groupMe.hasBridge ? (groupMe.errorText || '') : ''
             groupMeForm = {accessToken: ''}
             groupMeButton = groupMe.hasBridge ? L('Connect again') : L('Connect')
+            // iMessage: the user's own bridge's status and the Mac's health, never its password (docs/interfaces/iMessage.md)
+            showIMessage = !!((iMessage.available && iMessage.enabled) || iMessage.hasBridge)
+            iMessageConnect = !!(iMessage.available && iMessage.enabled)
+            iMessageConnected = !!(iMessage.hasBridge && iMessage.statusId !== 'CbsDisabled')
+            iMessageText = !iMessage.available && iMessage.hasBridge ? L('This server\'s build has no iMessage adapter: the bridge is kept and does not sync.')
+                : !iMessage.hasBridge ? L('Not connected. Enter your Mac\'s BlueBubbles Server address and password to bring your iMessage chats here.')
+                : iMessage.statusId === 'CbsDisabled' ? L('Disconnected. Your iMessage rooms keep their history and no longer sync.')
+                : iMessage.connected ? iMessage.statusText
+                : L('Not connected yet.')
+            iMessageError = iMessage.hasBridge ? (iMessage.errorText || '') : ''
+            iMessageHealth = iMessage.healthText || ''
+            iMessageForm = {serverUrl: iMessage.serverUrl || '', password: ''}
+            iMessageButton = iMessage.hasBridge ? L('Connect again') : L('Connect')
             // JMP: the numbers routed to the user, and which text through JMP (docs/interfaces/SMS.md#jmp)
             jmpNumberList = Array.from(jmp.numberList || []).filter((row) => row.jmp || (jmp.enabled && row.available)).map((row) => Object.assign({}, row,
                 {stateText: !row.jmp ? L('Not connected') : row.elsewhere ? (row.statusId === 'CbsConnected' ? L('Signed in') : row.lastErrorText || L('Signing in'))
@@ -375,6 +404,31 @@ along with this software (see the LICENSE.md file). If not, see
                                     confirmation="Disconnect GroupMe? Its rooms keep their history and stop syncing, and the token is forgotten."/>
                         </widgets></section>
                         <label type="p" text="Get your token at dev.groupme.com: sign in, then Access Token. GroupMe has no end-to-end encryption, and this server reads the messages it passes on."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="IMessageSection" condition="showIMessage"><widgets>
+                    <container-box><box-header title="iMessage"/><box-body>
+                        <label type="p" text="${iMessageText}" style="text-body2"/>
+                        <section name="IMessageHealth" condition="iMessageHealth"><widgets>
+                            <label type="p" text="${iMessageHealth}" style="text-caption"/>
+                        </widgets></section>
+                        <section name="IMessageError" condition="iMessageError"><widgets>
+                            <label type="p" text="${iMessageError}" style="text-caption m-muted"/>
+                        </widgets></section>
+                        <section name="IMessageConnect" condition="iMessageConnect"><widgets>
+                            <form-single name="IMessageServer" transition="connectIMessage" map="iMessageForm">
+                                <field name="serverUrl"><default-field title="Server address" tooltip="BlueBubbles Server's https address, as it shows it"><text-line size="40" maxlength="255"/></default-field></field>
+                                <field name="password"><default-field title="Password" tooltip="Empty keeps the password kept"><password size="24" maxlength="200"/></default-field></field>
+                                <field name="submitButton"><default-field title="${iMessageButton}"><submit/></default-field></field>
+                                <field-layout><field-row><field-ref name="serverUrl"/><field-ref name="password"/><field-ref name="submitButton"/></field-row></field-layout>
+                            </form-single>
+                        </widgets></section>
+                        <section name="IMessageDisconnect" condition="iMessageConnected"><widgets>
+                            <link url="disconnectIMessage" link-type="hidden-form-link" text="Disconnect" icon="sym_o_link_off"
+                                    confirmation="Disconnect iMessage? Its rooms keep their history and stop syncing, and the password is forgotten."/>
+                        </widgets></section>
+                        <label type="p" text="Needs a Mac that stays on and signed in to your Apple ID, running BlueBubbles Server 1.9.10 or later at an https address this server reaches. The Mac and this server read every message. Apple may block an Apple ID that sends unusually many."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
                     </box-body></container-box>
                 </widgets></section>

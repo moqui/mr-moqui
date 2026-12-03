@@ -189,13 +189,14 @@ ANDROID_AVD_DEFAULT=moqui-36
 ANDROID_AVD_API=36
 
 task_android() {
-    local command= release= window=
+    local command= release= window= phone=
     local -a tauri_args
     tauri_args=()
     while [ $# -gt 0 ]; do
         case $1 in
             --release) release=1 ;;
             --window) window=1 ;;
+            --phone) phone=1 ;;
             --)
                 shift
                 tauri_args+=("$@")
@@ -218,6 +219,7 @@ task_android() {
     command=${command:-dev}
     case $command in emulator | init) [ -z "$release" ] || warn "--release is ignored for $command" ;; esac
     [ "$command" = emulator ] || [ -z "$window" ] || warn "--window is ignored for $command"
+    case $command in emulator | init) [ -z "$phone" ] || warn "--phone is ignored for $command" ;; esac
     # The SDK, the JDK, and for a build the NDK and its compilers; the emulator needs only the SDK.
     local ANDROID_ENV_NO_NDK=
     [ "$command" != emulator ] || ANDROID_ENV_NO_NDK=1
@@ -268,6 +270,19 @@ task_android() {
         esac
         args+=(--config "{\"version\":\"$version\"}")
         info "The app's version: $version"
+    fi
+    if [ -n "$phone" ] && [ "$command" != init ]; then
+        # The phone APK (plans/Comms-Messaging2.md §2): the SIM texts and the default phone app (crates/tauri-plugin-sim-*),
+        # whose Android libraries only this build merges, under its own id and name through the "Another app" variables
+        # (unless they are set), so it installs beside a Play copy of the default APK; the default APK's id goes to the
+        # sim-sms library's <queries>, so the phone APK sees one installed beside it.
+        tauri_args+=(--features phone)
+        export_var MOQUI_ANDROID_APP_ID "${MOQUI_ANDROID_APP_ID:-org.moqui.phone}"
+        export_var MOQUI_ANDROID_APP_LABEL "${MOQUI_ANDROID_APP_LABEL:-MR Moqui Phone}"
+        export_var MOQUI_ANDROID_DEFAULT_APP_ID "${MOQUI_ANDROID_DEFAULT_APP_ID:-org.moqui.mobile}"
+        info "The phone APK: $MOQUI_ANDROID_APP_ID (\"$MOQUI_ANDROID_APP_LABEL\"), with the SIM texts and the phone app"
+        # cargo tauri android dev starts the Tauri identifier's package (org.moqui.mobile), not this one
+        [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
     fi
     if [ "$command" = build ] && [ -n "$release" ]; then
         android_signing_info || exit 1
@@ -829,6 +844,13 @@ dev and build stage the client's shell, which the app embeds, in target/mobile-s
 app's version name is the crate's version (crates/moqui-mobile/Cargo.toml), and its version code
 major*1000000 + minor*1000 + patch.
 
+--phone builds the phone APK, a direct download: the default APK and the phone's SIM texts and
+default phone app (cargo feature phone, crates/tauri-plugin-sim-sms and -sim-dialer), as
+org.moqui.phone, "MR Moqui Phone" (MOQUI_ANDROID_APP_ID and MOQUI_ANDROID_APP_LABEL when set),
+so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, default
+org.moqui.mobile) it looks for. A release makes both: build --release, then build --release
+--phone. Native push needs the phone APK's id in google-services.json too.
+
 A release build is signed with the upload key from these variables, else it is unsigned (with a
 warning: an unsigned APK does not install, and Play takes only a signed AAB):
 
@@ -855,6 +877,7 @@ against on its first build. See crates/moqui-mobile/README.md.
 
 Options:
       --release        Optimized, for dev and build
+      --phone          dev and build: the phone APK (the SIM texts and the default phone app)
       --window         emulator: show the emulator's window
 EOF
 }

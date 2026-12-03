@@ -68,6 +68,10 @@
     "allow-call-dial-from",
     "allow-contacts-search",
     "allow-contact-names",
+    "allow-contact-photos",
+    "allow-contacts-sync-state",
+    "allow-contacts-sync-enable",
+    "allow-contacts-sync-disable",
     "allow-location-allow",
     "allow-location-share-start",
     "allow-location-share-stop",
@@ -76,6 +80,18 @@
     "allow-media-session",
     "allow-fullscreen-orientation",
     "allow-site-sign-in",
-    "allow-opened-links"
+    "allow-opened-links",
+    "allow-sim-state",
+    "allow-sim-role-request",
+    "allow-sim-sync-set",
+    "allow-sim-import",
+    "allow-sim-lines",
+    "allow-sim-threads",
+    "allow-sim-thread",
+    "allow-sim-send",
+    "allow-sim-read",
+    "allow-sim-delete",
+    "allow-sim-dial",
+    "allow-sim-call-log"
   ]
 }

@@ -35,7 +35,9 @@
 //!   UnifiedPush's (404, 410) disable it.
 //! - `queue#ReadClear` (`mark#Read`, in a transaction of its own): the user's rows of the room not yet sent are dropped
 //!   (one newer than the read counts only what is left), and each other device that was sent one gets a `clear` push,
-//!   unless a newer push of the room is unread there. A device that moves to another user drops what waits for it
+//!   unless a newer push of the room is unread there. A SIM room's phone (plans/Comms-Messaging2.md §2: the device key of a
+//!   `CbtSim` bridge mapped to the room, [`sim_phones`]) gets none of the room's message pushes, since it notified from
+//!   the SIM already, and a clear of every read of its owner, which it takes to mark the thread read. A device that moves to another user drops what waits for it
 //!   ([`forget_device_pushes`]). `ack#Push` (the app or the service worker showed a push) keeps the device's acked
 //!   count.
 //! - `queue#ReminderPush` (plans/archive/Comms-Messaging.md phase 15, §7.2 rule 9): a reminder the user set, one `PokReminder`
@@ -92,6 +94,10 @@ const MEMBER: &str = "moqui.chat.ChatRoomMember";
 const ACTIVITY: &str = "moqui.chat.ChatUserActivity";
 const STATUS: &str = "moqui.security.UserStatus";
 const PREFERENCE: &str = "moqui.security.UserPreference";
+const MAPPING: &str = "moqui.chat.ChatRoomBridge";
+const BRIDGE: &str = "moqui.chat.ChatBridge";
+/// The bridge type of a phone's SIM texts (plans/Comms-Messaging2.md §2).
+const SIM_BRIDGE: &str = "CbtSim";
 
 const PENDING: &str = "PosPending";
 const HELD: &str = "PosHeld";
@@ -584,6 +590,9 @@ struct Content {
     sender_user_id: Option<String>,
     /// An outside sender's avatar (`ChatExternalUser.avatarUrl`), an https URL of at most [`MAX_AVATAR_URL`] bytes.
     sender_avatar_url: Option<String>,
+    /// An outside sender's phone number (`ChatExternalUser.externalUserId` when it is E.164: a text's sender on an SMS
+    /// or RCS bridge), for the app to name and show them from the phone's contacts (plans/Comms-Messaging2.md §4).
+    sender_address: Option<String>,
     snippet: Option<String>,
     encrypted: bool,
     sent_date: i64,
@@ -711,10 +720,22 @@ impl Content {
             MAX_NAME,
         );
         // who sent it, for the app's avatar: only with the sender's name (a push that names no sender shows no face)
-        let (sender_user_id, sender_avatar_url) = if sender_name.is_empty() {
-            (None, None)
+        let (sender_user_id, sender_avatar_url, sender_address) = if sender_name.is_empty() {
+            (None, None, None)
         } else {
-            (text_of(event, "senderUserId"), sender_avatar_url(facade, event)?)
+            let external = external_sender(facade, event)?;
+            (
+                text_of(event, "senderUserId"),
+                external
+                    .as_ref()
+                    .and_then(|row| text_of(row, "avatarUrl"))
+                    .map(|url| url.trim().to_string())
+                    .filter(|url| avatar_url_ok(url)),
+                external
+                    .as_ref()
+                    .and_then(|row| text_of(row, "externalUserId"))
+                    .and_then(|id| e164_of(&id)),
+            )
         };
         Ok(Self {
             link: format!("{root}/Chat?chatRoomId={encoded}"),
@@ -724,6 +745,7 @@ impl Content {
             sender_name,
             sender_user_id,
             sender_avatar_url,
+            sender_address,
             snippet,
             encrypted,
             sent_date: millis_of(event, "sentDate").unwrap_or(0),
@@ -767,12 +789,19 @@ impl Content {
             payload["otp"] = json!({"code": code});
         }
         payload["title"] = title_of(&payload).into();
-        // the outside sender's avatar, a link the app fetches (never the image: a push is at most 4096 bytes), where it fits
-        if let Some(url) = &self.sender_avatar_url {
-            payload["senderAvatarUrl"] = url.as_str().into();
-            if payload.to_string().len() > MAX_PAYLOAD_BYTES {
-                if let Some(fields) = payload.as_object_mut() {
-                    fields.remove("senderAvatarUrl");
+        // the outside sender's number, which the app looks up in the phone's contacts, and their avatar, a link the app
+        // fetches (never the image: a push is at most 4096 bytes), each where it fits. In the payload only, which goes
+        // sealed or encrypted to a device: a device without push keys gets none of it
+        for (name, value) in [
+            ("senderAddress", &self.sender_address),
+            ("senderAvatarUrl", &self.sender_avatar_url),
+        ] {
+            if let Some(value) = value {
+                payload[name] = value.as_str().into();
+                if payload.to_string().len() > MAX_PAYLOAD_BYTES {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove(name);
+                    }
                 }
             }
         }
@@ -780,10 +809,9 @@ impl Content {
     }
 }
 
-/// An outside sender's avatar for a push (`ChatExternalUser.avatarUrl` of the event's actor): an https URL with a host
-/// and no user or password, at most [`MAX_AVATAR_URL`] bytes; none for a local user (the server keeps no image of them:
-/// a theme's `STRT_AVATAR_URL` is a template the browser fills in) or any other URL.
-fn sender_avatar_url(facade: &EntityFacade, event: &EntityValue) -> Result<Option<String>, LibError> {
+/// The `ChatExternalUser` of an outside sender (the event's actor), for a push's avatar and number; none for a local
+/// user (the server keeps no image of them: a theme's `STRT_AVATAR_URL` is a template the browser fills in).
+fn external_sender(facade: &EntityFacade, event: &EntityValue) -> Result<Option<EntityValue>, LibError> {
     if text_of(event, "senderUserId").is_some() {
         return Ok(None);
     }
@@ -799,13 +827,24 @@ fn sender_avatar_url(facade: &EntityFacade, event: &EntityValue) -> Result<Optio
     let Some(external) = external else {
         return Ok(None);
     };
-    let url = facade
+    facade
         .find("moqui.chat.ChatExternalUser")?
         .eq("chatExternalUserId", Value::string(&external))
         .disable_authz()
-        .one()?
-        .and_then(|row| text_of(&row, "avatarUrl"));
-    Ok(url.map(|url| url.trim().to_string()).filter(|url| avatar_url_ok(url)))
+        .one()
+}
+
+/// A phone number in E.164 (`+` and 8 to 15 digits, the first not 0), as an SMS or RCS bridge keeps a sender's
+/// `externalUserId` (a `tel:` before it is dropped); none for any other id (an XMPP JID, a Matrix id, a short code).
+fn e164_of(id: &str) -> Option<String> {
+    let id = id.trim();
+    let number = id.strip_prefix("tel:").unwrap_or(id);
+    let digits = number.strip_prefix('+')?;
+    (digits.len() >= 8
+        && digits.len() <= 15
+        && !digits.starts_with('0')
+        && digits.bytes().all(|byte| byte.is_ascii_digit()))
+    .then(|| number.to_string())
 }
 
 /// Whether `url` may be a push's `senderAvatarUrl`: `https://`, a host, no user or password, no space or control
@@ -1011,6 +1050,8 @@ fn fan_out_job(
     let hidden = preview_off(facade, &users)?;
     let dnd = on_dnd(facade, &users, now)?;
     let content = Content::of(facade, &room, &event)?;
+    // the phone whose SIM texts the room is notified from the SIM itself
+    let phones = sim_phones(facade, &room_id)?;
     let mut queued = 0;
     for device in &devices {
         let Some(user) = text_of(device, "userId") else {
@@ -1019,6 +1060,9 @@ fn fan_out_job(
         let Some(mention) = recipients.get(&user) else {
             continue;
         };
+        if text_of(device, "loginKey").is_some_and(|key| phones.contains(&(user.clone(), key))) {
+            continue;
+        }
         if !transport.available(Provider::of(device)) {
             continue;
         }
@@ -1888,18 +1932,22 @@ fn queue_read_clear(
             .eq("statusEnumId", Value::string(SENT))
             .condition(Condition::is_null("clearedDate"))
             .list()?;
-        let devices: BTreeSet<String> = shown
+        let mut devices: BTreeSet<String> = shown
             .values()
             .iter()
             .filter_map(|row| text_of(row, "subscriptionId"))
             .collect();
+        if !devices.is_empty() {
+            read(facade.find(OUTBOX)?)
+                .eq("statusEnumId", Value::string(SENT))
+                .condition(Condition::is_null("clearedDate"))
+                .update_all([("clearedDate".to_string(), stamp(now))])?;
+        }
+        // the phone of a SIM room was sent none of its pushes, and clears the thread's notification on the read
+        devices.extend(sim_phone_devices(facade, &user, room_id)?);
         if devices.is_empty() {
             continue;
         }
-        read(facade.find(OUTBOX)?)
-            .eq("statusEnumId", Value::string(SENT))
-            .condition(Condition::is_null("clearedDate"))
-            .update_all([("clearedDate".to_string(), stamp(now))])?;
         for device in devices.iter().filter(|device| !reader.contains(*device)) {
             // its notification shows a newer message, not read: it stays
             if newer_unread(facade, device, room_id, seq)? {
@@ -1913,6 +1961,60 @@ fn queue_read_clear(
         wake_after_commit(facade);
     }
     out(clears)
+}
+
+/// The phones whose SIM texts room `room_id` is (plans/Comms-Messaging2.md §2): each `CbtSim` bridge mapped to it, as
+/// its owner and the device key that last posted from the phone (`deviceLoginKey`).
+fn sim_phones(facade: &EntityFacade, room_id: &str) -> Result<HashSet<(String, String)>, LibError> {
+    let bridges: BTreeSet<String> = facade
+        .find(MAPPING)?
+        .eq("chatRoomId", Value::string(room_id))
+        .condition(Condition::is_null("thruDate"))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "chatBridgeId"))
+        .collect();
+    if bridges.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(facade
+        .find(BRIDGE)?
+        .condition(Condition::is_in(
+            "chatBridgeId",
+            bridges.iter().map(Value::string).collect(),
+        ))
+        .eq("typeEnumId", Value::string(SIM_BRIDGE))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| Some((text_of(row, "ownerUserId")?, text_of(row, "deviceLoginKey")?)))
+        .collect())
+}
+
+/// The push registrations of `user`'s phones whose SIM texts room `room_id` is ([`sim_phones`]), not disabled.
+fn sim_phone_devices(facade: &EntityFacade, user: &str, room_id: &str) -> Result<Vec<String>, LibError> {
+    let keys: Vec<Value> = sim_phones(facade, room_id)?
+        .into_iter()
+        .filter(|(owner, _)| owner == user)
+        .map(|(_, key)| Value::string(key))
+        .collect();
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(facade
+        .find(DEVICE)?
+        .eq("userId", Value::string(user))
+        .condition(Condition::is_in("loginKey", keys))
+        .condition(Condition::is_null("disabledDate"))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "subscriptionId"))
+        .collect())
 }
 
 /// A waiting push of the room newer than the read at `seq` counted messages the user has now read: its count becomes

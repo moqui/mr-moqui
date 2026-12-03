@@ -506,6 +506,38 @@ feature("a ring's end goes to the apps only; a message FCM refuses, or an FCM ou
     }
 })
 
+// plans/Comms-Messaging2.md §4: a contact book's change wakes the phones that sync it, and no other device of the user's
+feature("a contacts change goes to the registrations of loginKeyList alone, quietly, and to none without the list", {
+    when() {
+        setConf("push/fcm@service-account", ACCOUNT)
+        setConf("push/fcm@base-url", FCM_BASE)
+        const phone = deviceKey("Push spec phone")
+        register(TOKEN_PREFIX + "contacts", phone.key)
+        register(TOKEN_PREFIX + "other", deviceKey("Push spec tablet").key)
+        http.enable()
+        http.add(tokenAnswer)
+        http.add(fcmAnswer(200, {name: "projects/demo-project/messages/3"}))
+        const out = sendPush({title: null, kind: "contactsChanged", loginKeyList: [phone.hash]})
+        const sent = http.requests().filter(request => request.url == SEND_URL).map(request => JSON.parse(request.body))
+        http.clear()
+        const none = sendPush({title: null, kind: "contactsChanged"})
+        return {out, sent, none, after: http.count()}
+    },
+    then({out, sent, none, after}) {
+        out.sentCount == 1
+        sent.length == 1
+        sent[0].message.token == TOKEN_PREFIX + "contacts"
+        sent[0].message.data.kind == "contactsChanged"
+        typeof sent[0].message.data.pushId == "string"
+        sent[0].message.data.title === undefined && sent[0].message.data.link === undefined
+        sent[0].message.android.priority == "NORMAL"
+        sent[0].message.android.ttl == "3600s"
+        sent[0].message.android.collapse_key == "contactsChanged"
+        none.sentCount == 0
+        after == 0
+    }
+})
+
 feature("a browser's subscription with no provider is still a Web Push subscription", {
     when() {
         const endpoint = "https://push.pushdevice-spec.invalid/send/legacy"

@@ -35,6 +35,10 @@ fun buildEnv(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
 val appId = buildEnv("MOQUI_ANDROID_APP_ID") ?: "org.moqui.mobile"
 val appLabel = buildEnv("MOQUI_ANDROID_APP_LABEL")
 val appRes = buildEnv("MOQUI_ANDROID_RES")
+// The phone APK (`./moq android build --phone`, plans/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
+// library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
+// says to remove it (notifications would come twice). Unused by a build without the library.
+val defaultAppId = buildEnv("MOQUI_ANDROID_DEFAULT_APP_ID") ?: "org.moqui.mobile"
 
 // The web hosts whose links the app opens (crates/moqui-mobile/README.md "Links to the app"): MOQUI_ANDROID_LINK_HOSTS,
 // host names apart by commas, none by default. With some, Android offers the app for an http or https link to one of
@@ -92,12 +96,16 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         manifestPlaceholders["appLabel"] = appLabel ?: "@string/app_name"
         manifestPlaceholders["activityLabel"] = appLabel ?: "@string/main_activity_title"
+        manifestPlaceholders["defaultAppId"] = defaultAppId
         applicationId = appId
         minSdk = 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
+        // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
+        // plans/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
+        resValue("string", "account_type", "$appId.account")
         // the hosts of MOQUI_ANDROID_LINK_HOSTS: a shared text's first link to one of them opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:

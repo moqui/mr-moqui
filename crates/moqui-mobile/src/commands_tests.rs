@@ -14,7 +14,7 @@
 
 use super::{
     call_name, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title, orientation_of,
-    tag_id, tapped_path, under,
+    sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
 };
 use crate::calls::notify_signature;
 
@@ -202,4 +202,16 @@ fn a_fullscreen_orientation_is_portrait_landscape_or_auto() {
     for bad in ["", "Portrait", "reverse-portrait", "sensor"] {
         assert!(orientation_of(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn a_phone_commands_arguments_are_one_json_object_within_its_size() {
+    assert_eq!(sim_args(None), Ok(serde_json::json!({})));
+    let args = serde_json::json!({ "threadId": 4, "limit": 50 });
+    assert_eq!(sim_args(Some(args.clone())), Ok(args));
+    for bad in [serde_json::json!([1]), serde_json::json!("x"), serde_json::json!(null)] {
+        assert!(sim_args(Some(bad.clone())).is_err(), "{bad}");
+    }
+    let big = serde_json::json!({ "text": "x".repeat(SIM_ARGS_MAX) });
+    assert!(sim_args(Some(big)).is_err());
 }

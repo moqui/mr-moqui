@@ -596,3 +596,99 @@ fn a_scoped_keys_login_is_held_for_its_request_and_never_the_sessions() {
     assert!(!crate::user::session::identity_held());
     assert_eq!(crate::user::current_user_id().unwrap(), None);
 }
+
+/// The phone's contacts sync (plans/Comms-Messaging2.md §4): `forThisDevice` binds an app password to the device key
+/// the request signed in with, and is refused for a request with none; the password moves with the key's renewal and
+/// is revoked with the key, by `revoke#UserDeviceKey` and by the device's sign-out.
+#[test]
+fn an_app_password_for_this_device_follows_its_key() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.dev"));
+        row.set("username", Value::string("keys.dev"));
+        row.create(&facade).unwrap();
+    }
+    let parameters = [
+        ("name", Value::string("Pixel · Phone contacts")),
+        ("scope", Value::string("carddav")),
+        ("forThisDevice", Value::Bool(true)),
+    ];
+    let (out, refused) = call_as("keys.dev", "create#UserAppPassword", &parameters);
+    assert!(refused.contains("forThisDevice"), "{refused}");
+    assert!(!out.contains_key("password"), "{out:?}");
+
+    let _web = crate::web::install(BTreeMap::new());
+    let signed_by = |key: &str| {
+        let mut request = crate::web::WebRequest::new("POST", "/qapps/contactsAppPassword");
+        request.set_header("login_key", key);
+        crate::web::set_request(std::sync::Arc::new(request), bytes::Bytes::new());
+    };
+    let device_of = |id: &str| {
+        let _authz = context.disable_authz();
+        let row = facade
+            .find("moqui.security.UserAppPassword")
+            .unwrap()
+            .eq("appPasswordId", Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap();
+        (
+            row.get("deviceLoginKey").map(to_plain_string).unwrap_or_default(),
+            row.get("revokedDate")
+                .is_some_and(|value| !matches!(value, Value::Null)),
+        )
+    };
+    let key = crate::user::issue_device_key("keys.dev", "Pixel").unwrap();
+    signed_by(&key);
+    let (made, errors) = call_as("keys.dev", "create#UserAppPassword", &parameters);
+    assert!(errors.is_empty(), "{errors}");
+    let id = to_plain_string(&made["appPasswordId"]);
+    let password = to_plain_string(&made["password"]);
+    assert_eq!(device_of(&id), (crate::user::hash_login_key(&key).unwrap(), false));
+    let listed = call_as("keys.dev", "get#UserAppPasswords", &[]).0;
+    assert_eq!(
+        maps(&listed, "appPasswordList")[0]["deviceLoginKey"],
+        crate::user::hash_login_key(&key).unwrap()
+    );
+    let takes = |password: &str| {
+        let taken = crate::user::login_app_password("keys.dev", password, "carddav").is_ok();
+        crate::user::logout().unwrap();
+        taken
+    };
+    assert!(takes(&password));
+
+    // the key's renewal takes the password along
+    crate::user::internal_login_user("keys.dev").unwrap();
+    let (renewed, _) = crate::user::renew_device_key(&key).unwrap().unwrap();
+    crate::user::logout().unwrap();
+    assert_eq!(device_of(&id), (crate::user::hash_login_key(&renewed).unwrap(), false));
+    assert!(takes(&password), "after the renewal");
+
+    // revoke#UserDeviceKey revokes it
+    let (_, errors) = call_as(
+        "keys.dev",
+        "revoke#UserDeviceKey",
+        &[(
+            "loginKey",
+            Value::string(crate::user::hash_login_key(&renewed).unwrap()),
+        )],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(device_of(&id).1, "revoked with its key");
+    assert!(!takes(&password));
+
+    // and so does the device's sign-out (logout with revokeLoginKey)
+    let second = crate::user::issue_device_key("keys.dev", "Tablet").unwrap();
+    signed_by(&second);
+    let (made, errors) = call_as("keys.dev", "create#UserAppPassword", &parameters);
+    assert!(errors.is_empty(), "{errors}");
+    let second_id = to_plain_string(&made["appPasswordId"]);
+    crate::user::internal_login_user("keys.dev").unwrap();
+    assert!(crate::user::revoke_login_key(&second).unwrap());
+    crate::user::logout().unwrap();
+    assert!(device_of(&second_id).1, "revoked at the device's sign-out");
+}

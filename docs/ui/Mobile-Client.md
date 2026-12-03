@@ -536,6 +536,36 @@ and `contact_names`.
   room the composer's network button opens their ways as a sheet from the bottom, and the People tab's card fills the
   details pane, its Add a full-screen dialog.
 
+## The contacts sync
+
+[plans/Comms-Messaging2.md §4](../../plans/Comms-Messaging2.md); the server side in
+[Sync](../interfaces/Sync.md#the-phones-contacts-sync). Kotlin `ContactsSync`, `ContactsSyncAdapter`,
+`ContactsSyncService`, `ContactsAuthenticator`; Rust `src/contacts.rs` (on `moqui_client::carddav`), commands
+`contacts_sync_enable`, `contacts_sync_disable`, `contacts_sync_state`, `contact_photos`.
+- **On** (the phone check's "Contacts on this phone" row, or the one-time offer after a sign-in to a server with
+  `server.features.contacts`; `client/contacts.json` notes the offer until the account signs out): the page runs
+  `moqui.reauth.ensure()` (the shell loads `WebrootReAuth.js`), then `contacts_sync_enable`: `unavailable` without the
+  server's contact books, before anything is asked; READ_CONTACTS and WRITE_CONTACTS asked by `ContactsSync.ask` after
+  its reason dialog (`permissionDenied` makes nothing); `/qapps/contactsAppPassword` with the device key
+  (`reauthRequired`: the page runs `moqui.reauth.confirm()` and asks once more); the credentials in the key store as
+  `<account>.carddav`, never in AccountManager; an Android account of type `<applicationId>.account` named
+  `username@host` (`accountId` in its user data), syncing automatically, periodically (an hour with a push
+  registration, else 15 minutes) and at once.
+- **Off** (`contacts_sync_disable`): the password revoked, the entry deleted, the account removed with its contacts. A
+  sign-out does the last two with no request; the server ends the password with the device key. A revoked password
+  makes the next sync's 401, and the row says to turn the sync on again.
+- **A sync** (`ContactsSync.perform`): groups (a book each: `SOURCE_ID` href, `SYNC1` ctag, `GROUP_IS_READ_ONLY`) and raw
+  contacts (`SOURCE_ID` href, `SYNC1` etag, `SYNC2` book, `SYNC3` photo id, `SYNC4` thumbnail SHA-256, `DIRTY`,
+  `DELETED`; rows and photo of the dirty ones) go to Rust (`Native.contactsSync`), which answers a plan applied as the
+  sync adapter in batches of 100: clean where `VERSION` is unchanged, groups, deletes, cards, photos last through
+  `RawContacts.DisplayPhoto`. Read-only books' raw contacts are `RAW_CONTACT_IS_READ_ONLY`; the server wins a conflict.
+  No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
+- **Changes:** a `contactsChanged` push (FCM in `Push.onMessage` before the chat's hand-off, UnifiedPush in
+  `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
+- **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with
+  `PhoneBook.lookup` (never asking): the Telecom name, the ring notification's Person icon, the ring screen's photo, and
+  the chat notification's Person; otherwise the push's name. No page shows `contact_photos` yet (phone rooms' avatars).
+
 ## Chat notifications
 
 The chat's pushes are shown by Kotlin with no WebView, also when the push started the process
@@ -853,6 +883,20 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - `openExternal` opens any app's own scheme a server page names, with no gesture or confirmation, as a link to that
   scheme would in a browser that asks no question.
 
+## The phone APK
+
+A second build, a direct download: `./moq android build --phone` (cargo feature `phone` = `sim-sms` + `sim-dialer`,
+crates `tauri-plugin-sim-sms` and `tauri-plugin-sim-dialer`, members of moqui-mobile's workspace), as `org.moqui.phone`
+"MR Moqui Phone", beside the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`) its `<queries>` names. Only this
+build merges the plugins' Android libraries, so the default APK has no SMS, call log, call or phone-state permission
+(`android_settings`). The shell's `sim_*` commands are in every build and answer `{unavailable: true}` without their
+part; the plugins reach the app through `SimHost` (`src/sim.rs`, installed by `Native.init(context, dataDir)`), their
+pushes (`sim*` kinds, `simSend`) through `Native.pluginPush`, and a compose from Android through
+`org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`). The phone check shows "Default texting app", "Texts on the
+server" and "Default phone app". Chat reads the SIM threads through `moquiDesktop.sim` (threads, thread, send,
+read, remove) and hears `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`.
+Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
+
 ## Tests
 
 - `cd crates/moqui-mobile && cargo test`: the page check, where a navigation goes, the
@@ -860,6 +904,8 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
   and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
+- `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
+  `screening.rs`) and the plugin crates.
 - `scripts/check-android.sh`: clippy for both Android targets.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,

@@ -27,10 +27,12 @@
 //!
 //! **Logging in.** HTTP Basic with the username and an app password (`UserAppPassword`, made on the user's Sync settings),
 //! on every request; with `dav-server` `account-password="true"` the account password too, for an account with no second
-//! factor. Credentials are taken only over HTTPS (the listener, or `X-Forwarded-Proto` from the trusted proxy), from
-//! loopback, or with `dav-server` `allow-http="true"`. A path under another user's name is not found. Each request then
-//! runs as the user with authorization on, and every read and write goes through the services that check access
-//! (`FileServices`, and the adapter's).
+//! factor. An app password of the `dav` scope opens every path; one of the `carddav` scope (the phone's contacts sync,
+//! plans/Comms-Messaging2.md §4) only `/dav/addressbooks/<username>/` and below (`scope_of`). Credentials are taken
+//! only over HTTPS (the listener, or `X-Forwarded-Proto` from the trusted proxy), from loopback, or with `dav-server`
+//! `allow-http="true"`. A path under another user's name is not found. Each request then runs as the user with
+//! authorization on, and every read and write goes through the services that check access (`FileServices`, and the
+//! adapter's).
 
 pub mod files;
 pub(crate) mod locks;
@@ -259,7 +261,7 @@ pub fn credentials_hold(factory: &ExecutionContextFactory, request: &DavRequest)
     }
     let authorization = request.header("authorization");
     let user = moqui_core::user::with_client_ip(&request.client_ip, || {
-        moqui_core::user::credential_user(None, None, authorization, account_password, Some("dav"))
+        moqui_core::user::credential_user(None, None, authorization, account_password, Some(scope_of(request)))
     });
     match user {
         Ok(Some(_)) => Ok(()),
@@ -365,6 +367,22 @@ fn credentials(factory: &ExecutionContextFactory, request: &DavRequest) -> Resul
     Ok((username, password))
 }
 
+/// The app password scope a request asks: `carddav` for a user's address books (`/dav/addressbooks/<username>/` and
+/// below), which a `dav` password also opens, and `dav` for the rest.
+fn scope_of(request: &DavRequest) -> &'static str {
+    let path = request.path.split('?').next().unwrap_or_default();
+    let mut segments = path
+        .strip_prefix(BASE)
+        .unwrap_or_default()
+        .split('/')
+        .filter(|part| !part.is_empty());
+    if segments.next() == Some("addressbooks") && segments.next().is_some() {
+        "carddav"
+    } else {
+        "dav"
+    }
+}
+
 /// Log the request's user in: false when the credentials ([`credentials`], present by now) are not taken.
 fn login(factory: &ExecutionContextFactory, request: &DavRequest) -> bool {
     let Ok((username, password)) = credentials(factory, request) else {
@@ -373,7 +391,7 @@ fn login(factory: &ExecutionContextFactory, request: &DavRequest) -> bool {
     let account_password = factory.conf_flag("dav-server", "account-password", false);
     moqui_core::user::with_client_ip(&request.client_ip, || {
         if moqui_core::user::looks_like_app_password(&password) || !account_password {
-            if moqui_core::user::login_app_password(&username, &password, "dav").is_ok() {
+            if moqui_core::user::login_app_password(&username, &password, scope_of(request)).is_ok() {
                 return true;
             }
             if !account_password {

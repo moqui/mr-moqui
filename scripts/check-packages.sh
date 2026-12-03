@@ -58,6 +58,8 @@ run -p moqui-devkit --all-targets "$@"
 run -p moqui-tools --all-targets "$@"
 run -p moqui-maps --all-targets "$@"
 run -p moqui-channels --no-default-features --all-targets "$@"
+# The iMessage adapter alone (plans/Comms-Messaging2.md §5).
+run -p moqui-channels --no-default-features --features imessage --all-targets "$@"
 # The mesh helper protocol alone, as the helper (mr-gpl-helper) links it.
 run -p moqui-mesh --no-default-features --features helper-proto --lib "$@"
 run -p moqui-drivers --all-targets "$@"

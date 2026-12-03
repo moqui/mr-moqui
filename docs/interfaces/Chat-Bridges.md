@@ -4,7 +4,7 @@ A chat room can reach outside Moqui: a connector maps it to a room or conversati
 Telegram, Slack and others), and a native endpoint (XMPP, Matrix) serves Moqui rooms to their clients. This is the layer
 under both: chat actors, the input from a network, and the durable delivery of what goes out. The design is
 [plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md) §4.1, §4.3 and §4.4, milestone C1. C1 has no network adapter
-of its own: C4-SMS adds the SMS adapters, one for each provider (`sms` on Telnyx, `sms-twilio` on Twilio, not yet tested with Twilio; [SMS](SMS.md)), and business RCS on the same core (`rcs-twilio`, `rcs-sinch`, bridges of network RCS, not yet tested with the provider; [RCS](RCS.md)). The GroupMe adapter (`groupme`, network GroupMe, not yet tested with GroupMe; [GroupMe](GroupMe.md)) is one person's account, which connects out to GroupMe's push channel. The mesh adapter (`meshcore`, network MeshCore, not yet checked with a radio; [Chat-Mesh](Chat-Mesh.md)) is a radio attached to the server. The user guide is [Comms](../tools/Comms.md#bridged-rooms).
+of its own: C4-SMS adds the SMS adapters, one for each provider (`sms` on Telnyx, `sms-twilio` on Twilio, not yet tested with Twilio; [SMS](SMS.md)), and business RCS on the same core (`rcs-twilio`, `rcs-sinch`, bridges of network RCS, not yet tested with the provider; [RCS](RCS.md)). The GroupMe adapter (`groupme`, network GroupMe, not yet tested with GroupMe; [GroupMe](GroupMe.md)) is one person's account, which connects out to GroupMe's push channel. The iMessage adapter (`bluebubbles`, network iMessage, under the `imessage` build feature, not yet tested with a Mac; [iMessage](iMessage.md)) is one person's Apple ID through BlueBubbles Server on their Mac. The mesh adapter (`meshcore`, network MeshCore, not yet checked with a radio; [Chat-Mesh](Chat-Mesh.md)) is a radio attached to the server. The user guide is [Comms](../tools/Comms.md#bridged-rooms).
 
 - **Entities:** the C1 block at the end of `framework/entity/ChatEntities.xml` (`ChatActor`, `ChatExternalUser`,
   `ChatBridge`, `ChatRoomBridge`, `ChatEventExternal`, `ChatBridgeInbound`, `ChatBridgeDelivery`), with
@@ -46,14 +46,14 @@ A network adapter implements `ChatBridgeAdapter` (moqui-core `service/chat_bridg
 | Part | What it does |
 | --- | --- |
 | `name` | The name a `ChatBridge` row selects it by: its `adapterName`, else its network's enumeration code (`sms`, `whatsapp`, `xmpp` and so on). |
-| `capabilities` | `edit`, `delete`, `reaction`, `idempotent` (the network dedupes a send by its idempotency key), `sends_per_minute` (0: no limit), `encryption` (below), `group_max` (the most outside numbers of a group text: Telnyx 8, Twilio 9; 0 for none, and a group room then refuses to send, `groupTextsNotSupported`), `media_max_bytes`, `sender_verified` (the network proves who sent a message, so a chat command is taken from it: false for SMS, GroupMe and any channel, and by default; [Chat-Commands](../tools/Chat-Commands.md#sender-verification)), `text_max` (the most characters of one message; 0 for no limit known: a chat command's answer is cut to it, with `more` for the rest), `relay_marks` (the adapter sends and reads relay origin marks, [Relays](#relays): only one whose network rooms other servers relay too; false by default). Each implementation narrows these to the API version it verified. `get#BridgeCapabilities` gives them as `senderVerified` and `textMax` too. |
+| `capabilities` | `edit`, `delete`, `reaction`, `idempotent` (the network dedupes a send by its idempotency key), `sends_per_minute` (0: no limit), `encryption` (below), `group_max` (the most outside numbers of a group text: Telnyx 8, Twilio 9; 0 for none, and a group room then refuses to send, `groupTextsNotSupported`), `media_max_bytes`, `sender_verified` (the network proves who sent a message, so a chat command is taken from it: false for SMS, GroupMe and any channel, and by default; [Chat-Commands](../tools/Chat-Commands.md#sender-verification)), `text_max` (the most characters of one message; 0 for no limit known: a chat command's answer is cut to it, with `more` for the rest), `relay_marks` (the adapter sends and reads relay origin marks, [Relays](#relays): only one whose network rooms other servers relay too; false by default). Each implementation narrows these to the API version it verified. `get#BridgeCapabilities` gives them as `senderVerified` and `textMax` too, and with `adapterNameList` answers `adapterMap`, each name to whether this build has that adapter (an adapter behind a build feature, `bluebubbles` under `imessage`). |
 | `start`, `stop` | Connect the bridge on this node, or disconnect it. An error marks the bridge not connected, with the error as its last error, and the next round tries again. An adapter that keeps a connection of its own (GroupMe's push channel) starts its node's coordinator here, which holds a lease per bridge so one node of a cluster connects (`moqui.edge.EdgeSenderLock`), and keeps the bridge's status itself (`chat_bridge::note_status`). |
 | `keeps_status` | True for an adapter whose own connection's outcome is the bridge's status (GroupMe): a `start` that succeeds then does not mark the bridge connected. The default is false. |
 | `retry_schedule` | When a delivery that answered `Retry` is tried again, and its attempts in all (`RetrySchedule`): the default is `BACKOFF` and `MAX_ATTEMPTS` (below); the mesh's is longer, minutes, hours, then daily for a week ([Chat-Mesh](Chat-Mesh.md#delivery)). |
-| `deliver` | Send one event (`DeliveryRequest`: the idempotency key, the external room and the network's own conversation of it when the adapter stored one (`external_thread_id`, `store#MappingThread`), the kind, the text and HTML, the sender's name and local user, the sender's network when they are on another bridge (`origin_network`; `sender_label` gives `Ana (XMPP)`) and a relayed message's origin mark (`relay_mark`), both under [Relays](#relays), the message's files (`attachments`, its `ChatAttachment` rows in order), the network id of the message an edit, reaction or delete is about, the reaction key, a rich message's cards and buttons (`rich`, its `content.rich`: an adapter that cannot send them sends the text, their text form), the attempt) and answer `Accepted` (the network's id), `Retry` (with `not_connected`), `Failed` (a reason code) or `Uncertain`. A request with no room is a direct send (`send#BridgeDirect`, below). |
+| `deliver` | Send one event (`DeliveryRequest`: the idempotency key, the external room and the network's own conversation of it when the adapter stored one (`external_thread_id`, `store#MappingThread`), the kind, the text and HTML, the sender's name and local user, the sender's network when they are on another bridge (`origin_network`; `sender_label` gives `Ana (XMPP)`) and a relayed message's origin mark (`relay_mark`), both under [Relays](#relays), the message's files (`attachments`, its `ChatAttachment` rows in order), the network id of the message an edit, reaction or delete is about, the network id of the message a message replies to (`reply_to_remote_id`: its accepted delivery's remote id on this bridge, else the external id it came with; none when it never reached the network, and the reply then goes plain), the reaction key, a rich message's cards and buttons (`rich`, its `content.rich`: an adapter that cannot send them sends the text, their text form), the attempt) and answer `Accepted` (the network's id), `Retry` (with `not_connected`), `Failed` (a reason code) or `Uncertain`. A request with no room is a direct send (`send#BridgeDirect`, below). |
 | `webhook` | A request to the bridge's webhook route, `POST /channels/{chatBridgeId}/webhook` (C4-SMS): the raw body, read within its bound, and the headers. The adapter checks the network's signature over those bytes and its replay window before it parses anything, then hands what came to `ingest#Event`. The default answers as an unsigned request (`WebhookResponse::not_signed`). |
 | `verify_webhook` | The signature step alone, for a disabled bridge and behind an edge node: whether the request is the network's. It keeps no replay state. The default refuses every request. |
-| `webhook_verification` | Where `verify_webhook` runs behind an edge node: `Edge` (the default; with the bridge's replicated copy, a public key) or `Core { signature_header }` (a secret only the local node holds: the edge node checks the header is there and queues). The local node checks every queued request again, either way. |
+| `webhook_verification` | Where `verify_webhook` runs behind an edge node: `Edge` (the default; with the bridge's replicated copy, a public key), `Core { signature_header }` (a secret only the local node holds: the edge node checks the header is there and queues) or `CoreQuery { parameter }` (a network that sends no signature but posts to a URL with a secret in its query, BlueBubbles': the edge node checks the query parameter is there and queues the request with its URL less the secret, whose SHA-256 goes as the header `x-moqui-query-secret-sha256`, so the queue and the refused webhooks never hold it; `WebhookRequest::secret_matches` compares either, and the header is dropped from any request that comes to the route). The local node checks every queued request again, either way. |
 | `webhook_verifiable` | Whether this node has what `verify_webhook` needs (a key or secret, a configuration that read): a queued request it cannot check waits rather than being refused as forged. |
 | `edge_answer` | An edge node's answer to the network for a request it queued (2xx) or refused for its rate (429), in the network's shape (Twilio's TwiML); never an unsigned request's. |
 | `webhook_event_id`, `apply_webhook` | For an edge node's queue: the event's id (a repeat is dropped) and what orders it, and the work of `webhook` after its checks, on the local node. |
@@ -118,13 +118,15 @@ with the same reason; it is never shown as synchronized.
 `encryption` is how far the network keeps a message from others: `None` (the network and its providers read it: SMS and
 MMS, every SMS adapter), `NoneByNetwork` (the same, and the adapter says so of its network: it has no end-to-end
 encryption at all; GroupMe), `Transport` (TLS in transit only), `BridgeDecrypted` (end to end on the network, decrypted by
-the bridge here: WhatsApp through a bridge) or `EndToEnd` (end to end through the bridge; none yet). An adapter that says
+the bridge here: iMessage through the user's Mac, WhatsApp through a bridge) or `EndToEnd` (end to end through the bridge; none yet). An adapter that says
 nothing says `None`, and so does a bridge with no adapter in the build. `get#BridgeCapabilities` returns it, each bridge
 of `get#RoomBridges` (and so `get#Room`'s `bridges`) has it, and `find#Rooms` gives each room's `bridgeNetworks`
 (`{network, networkName, encryption, outbound}`). A bridged room is never end-to-end encrypted on this server, whatever
 the network does: its label (`moqui.chat.e2eeLabel`, [Comms-Messaging §6.2](../../plans/archive/Comms-Messaging.md#62-labels))
 is the SMS one for a text; for a room whose bridges all say `NoneByNetwork` (GroupMe), "{network} has no end-to-end
-encryption, and the bridge reads messages to pass them on"; else "the bridge reads messages to pass them on" (`None`
+encryption, and the bridge reads messages to pass them on"; for one whose bridges all say `BridgeDecrypted` (iMessage),
+"{network} is end to end between its own devices, but the bridge and this server read the messages they pass on"; else
+"the bridge reads messages to pass them on" (`None`
 alone may be an adapter that said nothing). The room
 settings name each bridge's encryption.
 
@@ -140,7 +142,8 @@ contract:
    working that bridge's request, or while the adapter's own authenticated connection to the network is (GroupMe's push
    channel, `sms::with_mark`)), a malformed transaction id, a batch over 200 items or 1 MB, or
    an item that names a local user (`userId`, `senderUserId`, `localUserId`, `chatActorId`, `senderActorId`) refuses the
-   batch with its reason code before anything is stored.
+   batch with its reason code before anything is stored. Only a `transportVerified` batch may carry `backfill` or a
+   file the server keeps (`sim:upload/<id>`, [SIM](SIM.md)), else `notVerified`.
 2. **Stored before it is acknowledged.** The batch is a `ChatBridgeInbound` row, unique on the bridge and transaction
    id, written in a transaction of its own. A transaction id sent before answers with the outcomes it has so far (an
    item not yet worked is `waiting`) and does nothing again: the first call, or the worker for one that a crash left
@@ -151,7 +154,11 @@ contract:
    and the others go on. An item's `mentions` may be `['@room']` only (GroupMe's `@all`): the text's first `@all` or
    `@everyone` becomes the room's mention. A message's files come as `media` (up to 10 addresses): each is fetched by the adapter in the
    item's transaction (`store#BridgeMedia`, a safe content type, no uploader) and sent with the message; one that cannot
-   be fetched is named in the message's text and the rest go on. An `attachments` list is still refused.
+   be fetched is named in the message's text and the rest go on; a SIM bridge's are `sim:upload/<id>` alone, the
+   files its phone posted, which its adapter reads from the server's store. An `attachments` list is still refused. A
+   message with `backfill` true (an old one the bridge brings in: a SIM import, a text the phone held) keeps its
+   `originDate` as its `sentDate`, does not become the room's last message when it is older than that, and notifies
+   nobody (`send#Message` `sentDate` and `backfill`).
 4. **Mapped once.** An item maps to a local event through `ChatEventExternal`, unique on the bridge, the external room
    and the external event id, written before the event: one seen before is a `duplicate`, and one this server sent there
    (origin outbound) is an `echo`. Both change nothing. A message another server relayed is an `echo` or a `duplicate`
@@ -318,8 +325,8 @@ each mapping with its name there and its direction; it does not change them.
 `/channels/{chatBridgeId}/webhook`; the edge node checks the request with the bridge's replicated copy (its type,
 adapter, status and webhook key, never `configJson`) and queues it, and the local node applies it through the adapter's
 `apply_webhook` with the same input checks and dedupe. A network that signs with a secret (`webhook_verification`
-`Core`) is checked on the local node instead: the edge node checks only the method, the size, that the signature header
-is there, a rate per client address and per bridge (`channels/edge-limits@webhooks-per-client-minute`, 120, and
+`Core`, or a secret in the URL's query, `CoreQuery`) is checked on the local node instead: the edge node checks only the
+method, the size, that the signature header (or the query parameter) is there, a rate per client address and per bridge (`channels/edge-limits@webhooks-per-client-minute`, 120, and
 `channels/edge-limits@webhooks-per-minute`, 600), a smaller body (`channels/edge-limits@unverified-max-bytes`, 32 KiB) and how many of
 the bridge's items wait (`channels/edge-limits@unverified-waiting`, 500), reads the event key from the unverified body and
 queues the request with its path and query, keyed by its signature too. The local node's `apply#EdgeWebhook` checks

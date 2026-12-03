@@ -102,6 +102,7 @@ fn bot_request() -> DeliveryRequest {
         relay_mark: None,
         attachments: Vec::new(),
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich: None,
         location: None,

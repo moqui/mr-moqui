@@ -27,6 +27,8 @@
 //! - [`mesh`]: the account's own mesh radio, a path to its server when IP cannot reach it (feature `mesh`,
 //!   plans/Chat-Mesh.md §4.7).
 //! - [`socket`]: `/notws` and `/callws` held by the host and bridged to the page.
+//! - [`carddav`]: the phone's contacts sync with the server's CardDAV books, the network part and the plan Android's
+//!   sync adapter applies (plans/Comms-Messaging2.md §4).
 //! - [`cache`]: the shell's answers as MD3 kept them in files, moved once into the account's [`store`].
 //! - [`store`]: an account's data on the device for offline reading and writing: cached answers, chat, mail, the
 //!   outbox, drafts and files, in SQLite under a size cap.
@@ -57,6 +59,7 @@ pub mod app;
 pub mod assets;
 pub mod bridge;
 pub mod cache;
+pub mod carddav;
 pub mod conf;
 mod files;
 mod http;

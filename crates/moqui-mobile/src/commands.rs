@@ -15,8 +15,9 @@
 //! The mobile app's own commands, beside the shared ones of `moqui_client_tauri`: the way back from a server page to
 //! the shell, a comms screen of a server page shown in the shell (an encrypted room, whose crypto device is the
 //! shell's), a native notification, a link opened outside the app; and the shell's own: the notification check, the
-//! native call, the phone's contacts and the calling account of the phone's dialer. Any page of the app may call the
-//! first ones, none reaching more than a page could; the shell's check its page and nonce.
+//! native call, the phone's contacts and their sync with the server's contact books, and the calling account of the
+//! phone's dialer. Any page of the app may call the first ones, none reaching more than a page could; the shell's check
+//! its page and nonce.
 
 use std::sync::Arc;
 
@@ -267,9 +268,9 @@ pub(crate) fn tapped_path<'a>(
 }
 
 /// The phone's notification state for the shell's check screen (plans/archive/Comms-Messaging.md §7.6): the native code's
-/// (`permission`, `channels`, `batteryOptimized`, `fullScreen`, `lastPushDate`, `lastPushKind`, `fcm`), and whether the
-/// push token is registered with the current account's server (`registered`). The shell's page only, by its nonce
-/// (SEC-CLI-97).
+/// (`permission`, `channels`, `batteryOptimized`, `fullScreen`, `lastPushDate`, `lastPushKind`, `fcm`), whether the
+/// push token is registered with the current account's server (`registered`), and the current account's contacts sync
+/// (`contactsSync`, [`contacts_sync_state`]'s). The shell's page only, by its nonce (SEC-CLI-97).
 #[tauri::command(async)]
 pub(crate) fn push_check(
     app: AppHandle,
@@ -287,6 +288,14 @@ pub(crate) fn push_check(
         .is_some_and(|account| crate::native::push_registered(host.client_dir(), account));
     state["registered"] = registered.into();
     state["platform"] = "android".into();
+    // the contacts sync's row (plans/Comms-Messaging2.md §4): only for an account whose server has contact books
+    if let (Some(account), Ok(client)) = (account.as_deref(), moqui_client_tauri::state(&app)) {
+        state["contactsSync"] = contacts_state(&client.core, account);
+    }
+    // the phone APK's rows (plans/Comms-Messaging2.md §2, §3, [`sim_state`]'s): only in a build with one of its parts
+    if crate::sim::SMS_BUILT || crate::sim::DIALER_BUILT {
+        state["sim"] = crate::sim::state(account.as_deref());
+    }
     Ok(state)
 }
 
@@ -695,6 +704,137 @@ pub(crate) fn contact_names(
         log::info!("No phone contacts here to name {} numbers", numbers.len());
         Ok(serde_json::json!({}))
     }
+}
+
+/// The thumbnails the phone's contacts have for `numbers` (E.164, at most 50; others are left out): `{number: data
+/// URL}`, for the avatars of phone rooms (plans/Comms-Messaging2.md §4). Never asks for the permission; without it,
+/// none. The shell's page only; nothing is sent.
+#[tauri::command(async)]
+pub(crate) fn contact_photos(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    numbers: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let numbers = contact_numbers(&numbers);
+    if numbers.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+    #[cfg(target_os = "android")]
+    {
+        let text = crate::android::contact_photos(&numbers)?;
+        serde_json::from_str(&text).map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("No phone contacts here to show {} numbers", numbers.len());
+        Ok(serde_json::json!({}))
+    }
+}
+
+/// The contacts sync of the current account (plans/Comms-Messaging2.md §4), for the shell's phone check: `{available,
+/// on, lastSync, error, message}` (`crate::contacts::state_of`), and with `offer`, `offer` true once after a sign-in
+/// where the sync can be turned on and is not (the shell's one-time offer). The shell's page only.
+#[tauri::command(async)]
+pub(crate) fn contacts_sync_state(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    offer: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let account = host.signed_in().ok_or("No account is signed in")?;
+    let state = moqui_client_tauri::state(&app)?;
+    let mut answer = contacts_state(&state.core, &account);
+    if offer == Some(true) {
+        answer["offer"] = crate::contacts::offer(host.client_dir(), &account, &answer).into();
+    }
+    Ok(answer)
+}
+
+/// The sync's state of `account` ([`contacts_sync_state`], and the phone check's `contactsSync`).
+fn contacts_state(core: &moqui_client::app::Client, account: &str) -> serde_json::Value {
+    let available = core.server_sync_of(account).contacts_url.is_some();
+    let kept = moqui_client::carddav::Credentials::load(core.keys(), account).is_some();
+    crate::contacts::state_of(available, kept, &crate::contacts::native_state(account))
+}
+
+/// Turn the contacts sync on for the current account (plans/Comms-Messaging2.md §4), after the page ran
+/// `moqui.reauth.ensure()`: `{state}` of `crate::contacts::Enabled` (`unavailable` without the server's contact books,
+/// `permissionDenied`, `reauthRequired`, for which the page runs `moqui.reauth.confirm()` and asks once more,
+/// `refused`, `on`). The contacts permissions are asked here, after the app's dialog that says why. The shell's page
+/// only. Waits for the person's answer and makes a request, so on Tauri's blocking pool.
+#[tauri::command]
+pub(crate) async fn contacts_sync_enable(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let account = host.signed_in().ok_or("No account is signed in")?;
+    let dir = host.client_dir().to_path_buf();
+    moqui_client_tauri::commands::blocking(move || {
+        let state = moqui_client_tauri::state(&app)?;
+        let core = &state.core;
+        let contacts_url = core.server_sync_of(&account).contacts_url;
+        let asked = crate::native::asked(core)
+            .into_iter()
+            .find(|asked| asked.account.id == account)
+            .ok_or_else(|| format!("the account {account} is not signed in here"))?;
+        let period = crate::contacts::period(crate::native::push_registered(&dir, &account));
+        let enabled = crate::contacts::enable(
+            contacts_url.as_deref(),
+            core.keys(),
+            &asked,
+            period,
+            &crate::contacts::AndroidPhone,
+            &crate::native::ProxyPoster(core),
+        )?;
+        Ok(enabled.to_json())
+    })
+    .await
+}
+
+/// Turn the contacts sync off for the current account: its password revoked on the server, its key store entry deleted
+/// and the Android account removed with the contacts it synced (they stay on the server). `{state: off}`. The shell's
+/// page only; on Tauri's blocking pool (a request).
+#[tauri::command]
+pub(crate) async fn contacts_sync_disable(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let account = host.signed_in().ok_or("No account is signed in")?;
+    moqui_client_tauri::commands::blocking(move || {
+        let state = moqui_client_tauri::state(&app)?;
+        let core = &state.core;
+        let asked = crate::native::asked(core)
+            .into_iter()
+            .find(|asked| asked.account.id == account);
+        crate::contacts::disable(
+            core.keys(),
+            &account,
+            asked.as_ref(),
+            &crate::contacts::AndroidPhone,
+            &crate::native::ProxyPoster(core),
+        );
+        Ok(serde_json::json!({"state": "off"}))
+    })
+    .await
 }
 
 /// A contacts search's term: trimmed, no control characters, two to 100 characters; none otherwise.
@@ -1177,6 +1317,179 @@ pub(crate) fn location_share_status(app: AppHandle, webview: tauri::Webview) -> 
     return serde_json::from_str(&crate::android::location_sending(&account)?).map_err(|err| err.to_string());
     #[cfg(not(target_os = "android"))]
     Ok(crate::location::sending(&account))
+}
+
+/// The most bytes of a `sim_*` command's arguments (a compose's text, a page of the server's calls): a file goes by the
+/// store (`file_save`), by its name.
+pub(crate) const SIM_ARGS_MAX: usize = 256 * 1024;
+
+/// A `sim_*` command's arguments: a JSON object of at most [`SIM_ARGS_MAX`] bytes, `{}` for none.
+pub(crate) fn sim_args(args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let args = args.unwrap_or_else(|| serde_json::json!({}));
+    if !args.is_object() {
+        return Err("A phone command's arguments are a JSON object".to_string());
+    }
+    if args.to_string().len() > SIM_ARGS_MAX {
+        return Err("A phone command's arguments are too large".to_string());
+    }
+    Ok(args)
+}
+
+/// A `sim_*` command (plans/Comms-Messaging2.md §2, §3, the phone APK): the shell's page only, by its nonce; its work
+/// (`crate::sim`) with the current account and the page's arguments, on Tauri's blocking pool, since a plugin may wait
+/// for the person (a role's dialog) or the phone's provider. In a build without the part, `{unavailable: true}`.
+async fn sim_command(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+    work: fn(Option<&str>, &serde_json::Value) -> Result<serde_json::Value, String>,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let args = sim_args(args)?;
+    let account = host.signed_in();
+    moqui_client_tauri::commands::blocking(move || work(account.as_deref(), &args)).await
+}
+
+/// The phone APK's parts: `{sms: {built, held, syncAccount, lost}, dialer: {built, held}}`, or `{unavailable: true}` in
+/// the default APK (the shell's phone check shows its rows only then). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_state(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, |account, _| Ok(crate::sim::state(account))).await
+}
+
+/// Make the app the default SMS app (`{role: "sms"}`, after the RCS warning) or phone app (`{role: "dialer"}`, after
+/// its dialog): `{state}` when the person answered. The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_role_request(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::role_request).await
+}
+
+/// The SIM threads' sync to the current account's server on (`{on: true}`) or off (`{on: false, deleteRooms}`). The
+/// shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_sync_set(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::sync_set).await
+}
+
+/// The SIM threads' import to the server again from the start. The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_import(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::import).await
+}
+
+/// The phone's SIMs (`[{subId, slot, carrier, number, countryIso}]`). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_lines(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::lines).await
+}
+
+/// The SIM threads by their last message (`{before, limit}`). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_threads(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::threads).await
+}
+
+/// A page of a SIM thread's messages (`{threadId, before, limit}`). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_thread(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::thread).await
+}
+
+/// A text or an MMS on the SIM (`{numbers, text, files, subId, threadId}`). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_send(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::send).await
+}
+
+/// A SIM thread read (`{threadId}`). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_read(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::read).await
+}
+
+/// A SIM thread, or messages of it, deleted from the phone (`{threadId, messageIds}`). The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_delete(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::delete).await
+}
+
+/// The Dialer's Call, to the host first (`{number, line}`): `{state: placed}` (on a SIM, or an emergency number) or
+/// `{state: goOn}`, and `{unavailable: true}` in a build without the phone app, where the page goes on as well. The
+/// shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_dial(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::dial).await
+}
+
+/// The Dialer's Recents (`{serverCalls, before, limit}`): the server's page of calls merged with the phone's call log.
+/// The shell's page only.
+#[tauri::command]
+pub(crate) async fn sim_call_log(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    sim_command(app, webview, nonce, args, crate::sim::call_log).await
 }
 
 #[cfg(test)]

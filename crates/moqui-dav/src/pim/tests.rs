@@ -12,14 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The tools over exports of Google, Apple and Outlook (testdata/).
+//! The ICalendar tool over exports of Google, Apple and Outlook (testdata/); vCard's tests are `moqui_lib::pim`'s.
 
 use indexmap::IndexMap;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::{ics, vcard};
+use super::ics;
 
 fn sample(name: &str) -> String {
     std::fs::read_to_string(
@@ -43,174 +43,6 @@ fn local(millis: &Value, zone: &str) -> String {
         .to_zoned_datetime(TimeZone::get(zone).unwrap())
         .strftime("%Y-%m-%d %H:%M %:z")
         .to_string()
-}
-
-#[test]
-fn a_google_vcard_reads_into_the_import_fields() {
-    let cards = vcard::parse(&sample("google.vcf"));
-    assert_eq!(cards.len(), 2);
-    let gina = &cards[0];
-    assert_eq!(text(gina, "fullName"), "Gina Googler");
-    assert_eq!(text(gina, "firstName"), "Gina");
-    assert_eq!(text(gina, "middleName"), "Marie");
-    assert_eq!(text(gina, "lastName"), "Googler");
-    assert_eq!(text(gina, "prefix"), "Dr.");
-    assert_eq!(text(gina, "suffix"), "PhD");
-    assert_eq!(text(gina, "nickname"), "Gigi");
-    assert_eq!(text(gina, "organizationName"), "Googler Widgets");
-    assert_eq!(text(gina, "department"), "Research");
-    assert_eq!(text(gina, "jobTitle"), "Chief Widget Officer");
-    assert_eq!(text(gina, "birthday"), "1985-04-12");
-    assert_eq!(text(gina, "email1"), "gina.home@example.com");
-    assert_eq!(text(gina, "email1.label"), "Home");
-    assert_eq!(text(gina, "email2"), "gina.googler@example.com");
-    assert_eq!(text(gina, "email2.label"), "* Work");
-    assert_eq!(text(gina, "phone1.label"), "Mobile");
-    assert_eq!(text(gina, "phone2"), "(801) 555-8123");
-    assert_eq!(text(gina, "phone2.label"), "Work");
-    assert_eq!(text(gina, "phone3.label"), "Home Fax");
-    assert_eq!(text(gina, "address1.street"), "123 Main St");
-    assert_eq!(text(gina, "address1.street2"), "Building B, Apt 4");
-    assert_eq!(text(gina, "address1.city"), "Salt Lake City");
-    assert_eq!(text(gina, "address1.region"), "UT");
-    assert_eq!(text(gina, "address1.postalCode"), "84101");
-    assert_eq!(text(gina, "address1.country"), "United States");
-    assert_eq!(text(gina, "address1.label"), "Home");
-    assert_eq!(text(gina, "website1"), "https://gina.example.com");
-    assert_eq!(text(gina, "notes"), "Met at the fair, 2024\nAsk about widgets");
-    assert_eq!(text(gina, "groups"), "* myContacts, Friends, Work");
-    assert_eq!(text(&cards[1], "birthday"), "--07-04");
-}
-
-#[test]
-fn apple_labels_companies_and_groups() {
-    let cards = vcard::parse(&sample("apple.vcf"));
-    assert_eq!(cards.len(), 2, "the group card is not a contact");
-    let johnny = &cards[0];
-    assert_eq!(text(johnny, "email1.label"), "* Other");
-    assert_eq!(text(johnny, "phone1"), "+1 (408) 555-0199");
-    assert_eq!(text(johnny, "phone1.label"), "* iPhone");
-    assert_eq!(text(johnny, "phone2.label"), "Work");
-    assert_eq!(text(johnny, "address1.city"), "Cupertino");
-    assert_eq!(text(johnny, "birthday"), "--06-15");
-    assert_eq!(text(johnny, "organizationName"), "Apple Inc.");
-    assert_eq!(text(johnny, "groups"), "Hiking Club");
-    let acme = &cards[1];
-    assert!(
-        !acme.contains_key("fullName") && !acme.contains_key("firstName"),
-        "{acme:?}"
-    );
-    assert_eq!(text(acme, "organizationName"), "Acme Rockets");
-    assert_eq!(text(acme, "phone1.label"), "Main");
-}
-
-/// SEC-FIL-95: a card's grouped labels are read once, and a card keeps at most 10,000 properties, so a hostile card's
-/// reading stays bounded.
-#[test]
-fn a_card_with_many_grouped_lines_reads_its_labels_and_stops_at_its_cap() {
-    let mut body = String::from("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Many\r\nitem1.X-ABLabel:Desk\r\n");
-    for index in 0..12_000 {
-        body.push_str(&format!("item1.TEL:+1 555 {index:05}\r\n"));
-    }
-    body.push_str("END:VCARD\r\n");
-    let cards = vcard::parse(&body);
-    let card = &cards[0];
-    assert_eq!(text(card, "phone1.label"), "Desk");
-    assert_eq!(text(card, "phone9998"), "+1 555 09997");
-    assert!(
-        !card.contains_key("phone9999"),
-        "past the cap: FN and the label are two of the 10,000"
-    );
-}
-
-#[test]
-fn outlook_21_quoted_printable_and_charsets() {
-    let cards = vcard::parse(&sample("outlook21.vcf"));
-    assert_eq!(cards.len(), 1);
-    let card = &cards[0];
-    assert_eq!(text(card, "lastName"), "Müller");
-    assert_eq!(text(card, "firstName"), "Jürgen");
-    assert_eq!(text(card, "fullName"), "Jürgen Müller");
-    assert_eq!(text(card, "phone1.label"), "Work");
-    assert_eq!(text(card, "phone2.label"), "Mobile");
-    assert_eq!(text(card, "address1.street"), "Hauptstraße 1");
-    assert_eq!(text(card, "address1.street2"), "Hinterhaus");
-    assert_eq!(text(card, "address1.country"), "Deutschland");
-    assert_eq!(text(card, "address1.formatted"), "Hauptstraße 1\r\n10115 Berlin");
-    assert_eq!(text(card, "email1.label"), "*");
-    assert_eq!(text(card, "notes"), "Zeile eins\r\nZeile zwei");
-}
-
-#[test]
-fn rfc_6350_cards_with_uris_lists_and_organizations() {
-    let cards = vcard::parse(&sample("rfc6350.vcf"));
-    let simon = &cards[0];
-    assert_eq!(text(simon, "suffix"), "ing. jr M.Sc.");
-    assert_eq!(text(simon, "birthday"), "--02-03");
-    assert_eq!(text(simon, "phone1"), "+1 418 656 9254 ext. 102");
-    assert_eq!(text(simon, "phone1.label"), "* Work");
-    assert_eq!(text(simon, "phone2.label"), "Mobile");
-    assert_eq!(text(simon, "address1.street2"), "Suite D2-630");
-    let abc = &cards[1];
-    assert_eq!(text(abc, "organizationName"), "ABC, Inc.");
-    assert_eq!(text(abc, "department"), "North American Division, Marketing");
-}
-
-#[test]
-fn vcards_write_as_the_mantle_export_does_and_read_back() {
-    let export: Value = serde_json::from_str::<serde_json::Value>(
-        r#"{"partyId": "100050", "isOrganization": false, "firstName": "Gina", "middleName": null, "lastName": "Googler",
-        "personalTitle": null, "suffix": null, "nickname": null, "organizationName": "Googler Widgets", "jobTitle": "CWO",
-        "birthDate": "1985-04-12", "comments": "Met at the fair, 2024", "name": "Gina Googler",
-        "emails": [{"emailAddress": "gina.googler@example.com", "contactMechPurposeId": "EmailPrimary"}],
-        "phones": [{"countryCode": "1", "areaCode": "801", "contactNumber": "555-8142", "contactMechPurposeId": "PhoneMobile"},
-                   {"areaCode": "801", "contactNumber": "555-8123", "contactMechPurposeId": "PhoneWork"}],
-        "addresses": [{"address1": "123 Main St", "address2": "Apt 4", "city": "Salt Lake City", "stateGeoCodeAlpha2": "UT",
-                       "postalCode": "84101", "countryName": "United States", "contactMechPurposeId": "PostalHome"}],
-        "websites": [{"webAddress": "https://gina.example.com"}], "groupNames": ["Friends", "Work, Play"], "isFavorite": true}"#,
-    )
-    .map(|json| moqui_lib::json::from_json(&json))
-    .unwrap();
-    let text4 = vcard::write(std::slice::from_ref(&export), "4.0").unwrap();
-    // the lines Mantle's ContactBooks spec reads
-    assert!(text4.starts_with("BEGIN:VCARD\r\nVERSION:4.0\r\n"), "{text4}");
-    for line in [
-        "UID:urn:moqui:mantle.party.Party:100050",
-        "FN:Gina Googler",
-        "N:Googler;Gina;;;",
-        "EMAIL;TYPE=home;PREF=1:gina.googler@example.com",
-        "TEL;TYPE=cell;PREF=1:+1 801 555-8142",
-        "TEL;TYPE=work:801 555-8123",
-        "ADR;TYPE=home:;Apt 4;123 Main St;Salt Lake City;UT;84101;United States",
-        "BDAY:19850412",
-        "NOTE:Met at the fair\\, 2024",
-        "ORG:Googler Widgets",
-        "CATEGORIES:starred,Friends,Work\\, Play",
-    ] {
-        assert!(text4.contains(&format!("\r\n{line}\r\n")), "{line} in\n{text4}");
-    }
-    assert!(text4.ends_with("END:VCARD\r\n"));
-    let text3 = vcard::write(std::slice::from_ref(&export), "3.0").unwrap();
-    assert!(
-        text3.contains("\r\nEMAIL;TYPE=INTERNET,HOME,PREF:gina.googler@example.com\r\n"),
-        "{text3}"
-    );
-    assert!(text3.contains("\r\nBDAY:1985-04-12\r\n"), "{text3}");
-    // what was written reads back
-    let read = vcard::parse(&text4);
-    assert_eq!(text(&read[0], "firstName"), "Gina");
-    assert_eq!(text(&read[0], "email1.label"), "* Home");
-    assert_eq!(text(&read[0], "phone1.label"), "* Mobile");
-    assert_eq!(text(&read[0], "groups"), "* starred, Friends, Work, Play");
-    // and a read card writes again
-    let again = vcard::write(&[Value::Map(vcard::parse(&sample("google.vcf")).remove(0))], "4.0").unwrap();
-    assert!(
-        again.contains("\r\nEMAIL;TYPE=work;PREF=1:gina.googler@example.com\r\n"),
-        "{again}"
-    );
-    assert!(again.contains("\r\nTEL;TYPE=fax,home:801 555 8199\r\n"), "{again}");
-    assert!(vcard::write(&[], "2.1").is_err());
-    assert_eq!(vcard::write(&[], "").unwrap(), "");
 }
 
 #[test]
@@ -575,13 +407,6 @@ fn to_dos_read_and_write_and_a_calendar_object_has_no_method() {
         panic!()
     };
     assert_eq!(back, todos, "a to-do reads back as it was written");
-}
-
-#[test]
-fn a_vcard_keeps_its_uid() {
-    let cards =
-        vcard::parse("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:card-77\r\nFN:Una Uid\r\nN:Uid;Una;;;\r\nEND:VCARD\r\n");
-    assert_eq!(text(&cards[0], "uid"), "card-77");
 }
 
 /// SEC-FIL-82: a file of nested BEGIN lines with no END reads in a small stack (the drop of a deep tree recursed a

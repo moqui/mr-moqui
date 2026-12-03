@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sim-dialer library's manifest (plans/Comms-Messaging2.md §3), merged into the APK only with the feature: the call
+     permissions and the default phone app's components (SimInCallService, SimScreeningService, SimDialActivity,
+     SimCallActivity) are the dialer's (D). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

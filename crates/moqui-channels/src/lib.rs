@@ -28,6 +28,10 @@
 //! - [`providers`]: one module a provider. [`providers::telnyx`] is the `sms` adapter's, on the Telnyx Messaging API
 //!   v2; [`providers::sinch`] is `sms-sinch`'s, on the Sinch Conversation API.
 //! - [`groupme`]: one person's GroupMe account (docs/interfaces/GroupMe.md).
+//! - `bluebubbles` (feature `imessage`): one person's iMessage, through BlueBubbles Server on their Mac
+//!   (docs/interfaces/iMessage.md).
+//! - [`sim`]: a phone's SIM texts, synced by the phone APK (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): no
+//!   network of its own; a send waits for the phone, which is pushed to take it.
 //! - [`jmp`]: a JMP personal number, `sms-jmp`, its texts as XMPP messages through the host's federation
 //!   (plans/archive/JMP-Chat.md, docs/interfaces/SMS.md); `jmp_client` (feature `jmp-client`), `sms-jmp-client`, the same
 //!   number with its JID kept on another server, signed in to as an XMPP app.
@@ -43,6 +47,9 @@
 //! without it no SMS adapter is registered, so an SMS bridge stays not connected and its webhook answers 401, as an
 //! unknown bridge's does.
 
+// iMessage through BlueBubbles Server on the user's Mac (plans/Comms-Messaging2.md §5), under the imessage feature
+#[cfg(feature = "imessage")]
+pub mod bluebubbles;
 pub mod groupme;
 pub mod jmp;
 #[cfg(feature = "jmp-client")]
@@ -53,6 +60,7 @@ pub mod lease;
 #[cfg(feature = "mesh")]
 pub mod mesh;
 pub mod providers;
+pub mod sim;
 pub mod sms;
 
 use std::collections::BTreeMap;
@@ -63,9 +71,15 @@ use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_core::service::chat_bridge::ChatBridgeAdapter;
 use moqui_lib::object::Value;
 
+/// The build features the crate is: `channels`, and `imessage` with the iMessage adapter.
+#[cfg(feature = "imessage")]
+const FEATURES: &[&str] = &["channels", "imessage"];
+#[cfg(not(feature = "imessage"))]
+const FEATURES: &[&str] = &["channels"];
+
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {
-        features: &["channels"],
+        features: FEATURES,
         chat_bridge_adapters: adapters,
         register_services,
         ..moqui_core::extension::Extension::EMPTY
@@ -82,6 +96,11 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
         Arc::new(sms::SmsAdapter::new(providers::twilio::Twilio::rcs())),
         Arc::new(sms::SmsAdapter::new(providers::sinch::Sinch::rcs())),
         Arc::new(groupme::GroupMeAdapter::default()),
+        // a phone's SIM texts, through the phone APK (plans/Comms-Messaging2.md §2)
+        Arc::new(sim::SimAdapter::default()),
+        // iMessage through BlueBubbles Server on the user's Mac (plans/Comms-Messaging2.md §5)
+        #[cfg(feature = "imessage")]
+        Arc::new(bluebubbles::BlueBubblesAdapter::default()),
         // a JMP personal number, its texts over XMPP federation (plans/archive/JMP-Chat.md §4.3)
         Arc::new(jmp::JmpAdapter),
         // the same number with its JID kept on another server (J6)
@@ -95,9 +114,11 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
     ]
 }
 
-/// The crate's Rust services: a JMP number's inbound stanzas.
+/// The crate's Rust services: a JMP number's inbound stanzas, and the iMessage adapter's check of a Mac.
 fn register_services(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     jmp::register(map)?;
+    #[cfg(feature = "imessage")]
+    bluebubbles::register(map)?;
     // JMP's account commands (J7)
     #[cfg(feature = "jmp-client")]
     jmp_commands::register(map)?;

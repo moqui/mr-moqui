@@ -2513,6 +2513,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="schedule-user-per-run" type="non-neg-int-expandable" default="20"/>
             <xs:attribute name="groupme-node-max" type="non-neg-int-expandable" default="50"/>
             <xs:attribute name="groupme-self-service" type="boolean-expandable" default="true"/>
+            <xs:attribute name="imessage-self-service" type="boolean-expandable" default="true">
+                <xs:annotation><xs:documentation>Whether users connect their own Mac's iMessage (BlueBubbles Server) in Settings,
+                    Chat; false leaves an iMessage bridge to an administrator (plans/Comms-Messaging2.md §5).</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="jmp-client-node-max" type="non-neg-int-expandable" default="50">
                 <xs:annotation><xs:documentation>The JMP numbers whose JID is kept on another server (adapter sms-jmp-client)
                     one node holds a session of at once; the others go to another node of the cluster.</xs:documentation></xs:annotation>
@@ -2520,6 +2524,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="jmp-self-service" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users connect the texts of their own JMP number (one routed to them)
                     in Settings, Chat; false leaves it to an administrator.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="sim-sync" type="boolean-expandable" default="true">
+                <xs:annotation><xs:documentation>Whether users sync their phone's SIM texts to the server as rooms (the phone
+                    APK's "Texts on the server", plans/Comms-Messaging2.md §2); false refuses the phone's check-in and its
+                    texts.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="sim-send-wait-hours" type="non-neg-int-expandable" default="72">
+                <xs:annotation><xs:documentation>A text sent from another device into a synced SIM room that the phone has not
+                    sent in this many hours fails (phoneUnreachable); the user may send it again, and a late send from the
+                    phone still corrects it.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="view-once-days" type="non-neg-int-expandable" default="14"/>
             <xs:attribute name="expiry-round-limit" type="non-neg-int-expandable" default="2000"/>

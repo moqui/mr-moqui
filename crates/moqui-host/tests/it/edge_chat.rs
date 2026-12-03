@@ -640,6 +640,7 @@ fn send_mms(local: &Gate, telnyx: &str, bridge_id: &str, key: &str, attachment: 
                 file_size: Some(1500),
             }],
             target_remote_id: None,
+            reply_to_remote_id: None,
             reaction_key: None,
             rich: None,
             location: None,

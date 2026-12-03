@@ -959,7 +959,8 @@ fn key_app_password_and_external_logins_leave_history_rows() {
 /// another user's or a revoked app password is refused.
 /// SEC-COM-21: an app password made for one protocol is taken by that protocol's login only, the check before a body
 /// too; one made before scopes is taken by each; an XMPP sign-in the protocol verified itself takes one made for XMPP
-/// or for none.
+/// or for none. A `carddav` one is taken only where `carddav` is asked, where a `dav` one is taken too (the DAV server
+/// asks it for the address books).
 #[test]
 fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     use base64::Engine as _;
@@ -983,11 +984,18 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     };
     let dav = made("AP_DAV", "dav");
     let any = made("AP_ANY", "");
+    let carddav = made("AP_CARDDAV", "carddav");
     for scope in super::APP_PASSWORD_SCOPES {
         assert_eq!(
             login_app_password("pat", &dav, scope).is_ok(),
-            scope == "dav",
+            scope == "dav" || scope == "carddav",
             "{scope}"
+        );
+        logout().unwrap();
+        assert_eq!(
+            login_app_password("pat", &carddav, scope).is_ok(),
+            scope == "carddav",
+            "a carddav password by {scope}"
         );
         logout().unwrap();
         assert!(
@@ -1016,6 +1024,15 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         pat,
         "any, for a check before the login"
     );
+    assert_eq!(
+        credential_user(None, None, Some(&basic(&carddav)), false, Some("dav")).unwrap(),
+        None,
+        "a carddav password opens no other DAV path"
+    );
+    assert_eq!(
+        credential_user(None, None, Some(&basic(&carddav)), false, Some("carddav")).unwrap(),
+        pat
+    );
     assert!(
         login_verified_app_password("pat", Some("AP_DAV")).is_err(),
         "not made for XMPP"
@@ -1023,6 +1040,68 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     logout().unwrap();
     login_verified_app_password("pat", Some("AP_ANY")).unwrap();
     logout().unwrap();
+}
+
+/// The phone's contacts sync (plans/Comms-Messaging2.md §4): an app password made for a device key (`deviceLoginKey`)
+/// is refused once that key's row is gone, past its `thruDate` or another user's, by the login and the check before a
+/// body alike, however the key ended; a live key's is taken.
+#[test]
+fn an_app_password_made_for_a_device_lives_only_as_long_as_its_key() {
+    use base64::Engine as _;
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "dee", "Secret1!", |_| {});
+    let device_key = issue_device_key("dee", "Pixel").unwrap();
+    let hashed = password::hash_login_key(&device_key).unwrap();
+    let password = new_app_password().unwrap();
+    let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
+    row.set("appPasswordId", Value::string("AP_PHONE"));
+    row.set("userId", Value::string("dee"));
+    row.set(
+        "passwordHash",
+        Value::string(password::hash_login_key(&app_password_key(&password)).unwrap()),
+    );
+    row.set("scope", Value::string("carddav"));
+    row.set("deviceLoginKey", Value::string(&hashed));
+    row.create(&facade).unwrap();
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("dee:{password}"))
+    );
+    let taken = || {
+        let login = login_app_password("dee", &password, "carddav").is_ok();
+        logout().unwrap();
+        let check = credential_user(None, None, Some(&basic), false, Some("carddav"))
+            .unwrap()
+            .is_some();
+        assert_eq!(login, check, "the login and the check before a body agree");
+        login
+    };
+    let set_key = |fields: &[(&str, Value)]| {
+        facade
+            .find(USER_LOGIN_KEY)
+            .unwrap()
+            .eq("loginKey", Value::string(&hashed))
+            .update_all(fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())))
+            .unwrap();
+    };
+    assert!(taken(), "its key is live");
+    // ended (a revoke, revoke#AllAccess, an end of the credential) or expired: past its thruDate
+    set_key(&[("thruDate", stamp_value(now_millis() - 1000))]);
+    assert!(!taken(), "its key has ended");
+    set_key(&[("thruDate", stamp_value(now_millis() + 60_000))]);
+    assert!(taken(), "a thruDate still to come");
+    set_key(&[("userId", Value::string("someone.else"))]);
+    assert!(!taken(), "another user's key");
+    set_key(&[("userId", Value::string("dee"))]);
+    // deleted, as an expired key is at the next make_key
+    facade
+        .find(USER_LOGIN_KEY)
+        .unwrap()
+        .eq("loginKey", Value::string(&hashed))
+        .delete_all()
+        .unwrap();
+    assert!(!taken(), "its key is gone");
 }
 
 #[test]

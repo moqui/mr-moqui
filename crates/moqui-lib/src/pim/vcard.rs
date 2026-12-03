@@ -22,14 +22,35 @@
 //! `.formatted` and `.label`, `notes`, `groups` (comma separated) and `uid` (the card's UID as written). A group card (4.0 KIND:group, Apple's
 //! X-ADDRESSBOOKSERVER-KIND:group) is not a contact: its name goes in the groups of its members. An organization card
 //! (KIND:org, Apple's X-ABShowAs:COMPANY) has no person names. Quoted-printable 2.1 values are read in their CHARSET.
+//!
+//! PHOTO (the first one a card has that reads): `photo` the base64 with its white space out, `photo.type` (image/jpeg,
+//! image/png, image/gif or image/webp, from the parameters, a `data:` URI or the bytes), `photo.id` (the `X-MOQUI-ID`
+//! parameter, the server's id of the photo) or, for a URI value, `photo.uri` in place of `photo`. Read from 2.1
+//! `PHOTO;JPEG;ENCODING=BASE64`, 3.0 `ENCODING=b;TYPE=JPEG` and `VALUE=uri`, and 4.0 `data:` and other URIs. A PHOTO
+//! over [`MAX_PHOTO_TEXT`] is left out and the rest of the card read. Written as 3.0 `PHOTO;ENCODING=b;TYPE=PNG;
+//! X-MOQUI-ID=<id>:<base64>` or 4.0 `PHOTO;X-MOQUI-ID=<id>:data:image/png;base64,<base64>`, and a URI alone as
+//! `PHOTO;VALUE=uri:<uri>` (3.0) or `PHOTO:<uri>` (4.0), from a contact map's `photo` (`{data, mediaType, id, uri}`,
+//! or the flat keys `parse` gives).
 
+use crate::object::{to_plain_string, Value};
 use indexmap::IndexMap;
-use moqui_lib::object::{to_plain_string, Value};
 
 use super::line::{self, Property};
 
 /// The most properties one card keeps; the rest are left out, so a hostile card's reading stays bounded (SEC-FIL-95).
 const MAX_CARD_PROPERTIES: usize = 10_000;
+
+/// The most text of one PHOTO value (1 MB); a larger one is left out (a card over 1 MB is refused by the DAV server
+/// anyway).
+pub const MAX_PHOTO_TEXT: usize = 1024 * 1024;
+
+/// The media types a photo is read and written as.
+const PHOTO_TYPES: [(&str, &str); 4] = [
+    ("JPEG", "image/jpeg"),
+    ("PNG", "image/png"),
+    ("GIF", "image/gif"),
+    ("WEBP", "image/webp"),
+];
 
 struct Card {
     version: String,
@@ -261,7 +282,7 @@ fn birthday(property: &Property, text: &str) -> String {
 }
 
 /// The contacts of a vCard file, one map per card (group cards are not contacts), keyed as the module doc says.
-pub(crate) fn parse(text: &str) -> Vec<moqui_lib::object::ValueMap> {
+pub fn parse(text: &str) -> Vec<crate::object::ValueMap> {
     let cards = cards(text);
     // the groups each member is in, by UID
     let mut groups_of: IndexMap<String, Vec<String>> = IndexMap::default();
@@ -308,9 +329,9 @@ pub(crate) fn parse(text: &str) -> Vec<moqui_lib::object::ValueMap> {
         .collect()
 }
 
-fn contact(card: &Card, member_of: Vec<String>) -> moqui_lib::object::ValueMap {
-    let mut out: moqui_lib::object::ValueMap = IndexMap::default();
-    let put = |out: &mut moqui_lib::object::ValueMap, key: String, value: String| {
+fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
+    let mut out: crate::object::ValueMap = IndexMap::default();
+    let put = |out: &mut crate::object::ValueMap, key: String, value: String| {
         let value = value.trim().to_string();
         if !value.is_empty() {
             out.insert(key, Value::String(value));
@@ -489,7 +510,107 @@ fn contact(card: &Card, member_of: Vec<String>) -> moqui_lib::object::ValueMap {
         }
     }
     put(&mut out, "groups".into(), groups.join(", "));
+    if let Some(photo) = card.all("PHOTO").find_map(read_photo) {
+        match photo {
+            Photo::Data { data, media_type } => {
+                out.insert("photo".into(), Value::String(data));
+                if let Some(media_type) = media_type {
+                    out.insert("photo.type".into(), Value::String(media_type.to_string()));
+                }
+            }
+            Photo::Uri(uri) => put(&mut out, "photo.uri".into(), uri),
+        }
+        if let Some(id) = card.all("PHOTO").find_map(|property| property.param("X-MOQUI-ID")) {
+            put(&mut out, "photo.id".into(), id.to_string());
+        }
+    }
     out
+}
+
+/// A PHOTO as read: base64 with its media type, or a URI.
+enum Photo {
+    Data {
+        data: String,
+        media_type: Option<&'static str>,
+    },
+    Uri(String),
+}
+
+/// The media type of a TYPE or MEDIATYPE value (`JPEG`, `image/jpeg`), when it is one a photo is read as.
+fn photo_type_of(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let name = line::strip_prefix_ignore_case(text, "image/").unwrap_or(text);
+    let name = if name.eq_ignore_ascii_case("jpg") { "JPEG" } else { name };
+    PHOTO_TYPES
+        .iter()
+        .find(|(short, _)| short.eq_ignore_ascii_case(name))
+        .map(|(_, media_type)| *media_type)
+}
+
+/// The media type of base64 photo bytes by their first bytes.
+fn photo_type_sniffed(base64: &str) -> Option<&'static str> {
+    [
+        ("/9j/", "image/jpeg"),
+        ("iVBORw0KGgo", "image/png"),
+        ("R0lGOD", "image/gif"),
+        ("UklGR", "image/webp"),
+    ]
+    .iter()
+    .find(|(prefix, _)| base64.starts_with(prefix))
+    .map(|(_, media_type)| *media_type)
+}
+
+/// Whether text starts with a URI scheme (`https:`, `urn:`); base64 has no colon.
+fn is_uri(text: &str) -> bool {
+    text.split_once(':').is_some_and(|(scheme, _)| {
+        let mut chars = scheme.chars();
+        chars.next().is_some_and(|first| first.is_ascii_alphabetic())
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+    })
+}
+
+/// One PHOTO property read, None when it is over [`MAX_PHOTO_TEXT`], empty or a `data:` URI that is not base64.
+fn read_photo(property: &Property) -> Option<Photo> {
+    if property.value.len() > MAX_PHOTO_TEXT {
+        tracing::warn!(
+            "a contact card's PHOTO of {} bytes is over {MAX_PHOTO_TEXT}; it is left out",
+            property.value.len()
+        );
+        return None;
+    }
+    let value = property.value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let compact = |text: &str| text.chars().filter(|ch| !ch.is_ascii_whitespace()).collect::<String>();
+    if let Some(rest) = line::strip_prefix_ignore_case(value, "data:") {
+        // data:image/png;base64,<base64>
+        let (meta, data) = rest.split_once(',')?;
+        let mut meta = meta.split(';');
+        let media_type = meta.next().and_then(photo_type_of);
+        if !meta.any(|part| part.trim().eq_ignore_ascii_case("base64")) {
+            return None;
+        }
+        let data = compact(data);
+        let media_type = media_type.or_else(|| photo_type_sniffed(&data));
+        return (!data.is_empty()).then_some(Photo::Data { data, media_type });
+    }
+    let encoded = property
+        .param("ENCODING")
+        .is_some_and(|encoding| encoding.eq_ignore_ascii_case("b") || encoding.eq_ignore_ascii_case("BASE64"));
+    let uri_value = property
+        .param("VALUE")
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("uri") || kind.eq_ignore_ascii_case("url"));
+    if !encoded && (uri_value || is_uri(value)) {
+        return Some(Photo::Uri(line::unescape(value).trim().to_string()));
+    }
+    let data = compact(value);
+    let media_type = property
+        .param_values("TYPE")
+        .chain(property.param_values("MEDIATYPE"))
+        .find_map(photo_type_of)
+        .or_else(|| photo_type_sniffed(&data));
+    Some(Photo::Data { data, media_type })
 }
 
 // ===== writing
@@ -513,7 +634,7 @@ struct Address {
     types: Vec<&'static str>,
 }
 
-fn text_of(map: &moqui_lib::object::ValueMap, keys: &[&str]) -> String {
+fn text_of(map: &crate::object::ValueMap, keys: &[&str]) -> String {
     keys.iter()
         .filter_map(|key| map.get(*key))
         .map(|value| to_plain_string(value).trim().to_string())
@@ -521,7 +642,7 @@ fn text_of(map: &moqui_lib::object::ValueMap, keys: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-fn flag_of(map: &moqui_lib::object::ValueMap, key: &str) -> bool {
+fn flag_of(map: &crate::object::ValueMap, key: &str) -> bool {
     match map.get(key) {
         Some(Value::Bool(flag)) => *flag,
         Some(value) => matches!(
@@ -532,7 +653,7 @@ fn flag_of(map: &moqui_lib::object::ValueMap, key: &str) -> bool {
     }
 }
 
-fn list_of<'a>(map: &'a moqui_lib::object::ValueMap, key: &str) -> Vec<&'a moqui_lib::object::ValueMap> {
+fn list_of<'a>(map: &'a crate::object::ValueMap, key: &str) -> Vec<&'a crate::object::ValueMap> {
     match map.get(key) {
         Some(Value::List(items)) => items
             .iter()
@@ -589,11 +710,77 @@ struct Contact {
     addresses: Vec<Address>,
     urls: Vec<String>,
     groups: Vec<String>,
+    photo: Option<PhotoOut>,
+}
+
+/// A contact's photo to write: base64 with its media type, or a URI alone; `id` the server's id of it.
+struct PhotoOut {
+    data: String,
+    media_type: Option<&'static str>,
+    uri: String,
+    id: String,
+}
+
+/// The photo of a contact map: `photo` a map `{data, mediaType, id, uri}`, or the flat `photo`, `photo.type`,
+/// `photo.id` and `photo.uri` of a read card.
+fn photo_of(map: &crate::object::ValueMap) -> Option<PhotoOut> {
+    let (data, media_type, id, uri) = match map.get("photo") {
+        Some(Value::Map(photo)) => (
+            text_of(photo, &["data"]),
+            text_of(photo, &["mediaType", "type"]),
+            text_of(photo, &["id"]),
+            text_of(photo, &["uri"]),
+        ),
+        _ => (
+            text_of(map, &["photo"]),
+            text_of(map, &["photo.type"]),
+            text_of(map, &["photo.id"]),
+            text_of(map, &["photo.uri"]),
+        ),
+    };
+    let data: String = data.chars().filter(|ch| !ch.is_ascii_whitespace()).collect();
+    if data.is_empty() && uri.is_empty() {
+        return None;
+    }
+    let media_type = photo_type_of(&media_type).or_else(|| photo_type_sniffed(&data));
+    Some(PhotoOut {
+        data,
+        media_type,
+        uri,
+        id,
+    })
+}
+
+/// The PHOTO line of a contact, unfolded.
+fn photo_line(photo: &PhotoOut, modern: bool) -> String {
+    let id = if photo.id.is_empty() {
+        String::new()
+    } else {
+        format!(";X-MOQUI-ID={}", line::param_value(&photo.id))
+    };
+    if photo.data.is_empty() {
+        return if modern {
+            format!("PHOTO{id}:{}", photo.uri)
+        } else {
+            format!("PHOTO;VALUE=uri{id}:{}", photo.uri)
+        };
+    }
+    if modern {
+        let media_type = photo.media_type.unwrap_or("application/octet-stream");
+        format!("PHOTO{id}:data:{media_type};base64,{}", photo.data)
+    } else {
+        let kind = photo
+            .media_type
+            .and_then(|media_type| PHOTO_TYPES.iter().find(|(_, known)| *known == media_type))
+            .map(|(short, _)| format!(";TYPE={short}"))
+            .unwrap_or_default();
+        format!("PHOTO;ENCODING=b{kind}{id}:{}", photo.data)
+    }
 }
 
 /// A contact from the map of an export (emails, phones, addresses and websites as lists of contact mech maps with
 /// a contactMechPurposeId) or the flat map `parse` gives (email1, phone1.label, address1.city, ...).
-fn contact_of(map: &moqui_lib::object::ValueMap) -> Contact {
+fn contact_of(map: &crate::object::ValueMap) -> Contact {
     let text = |keys: &[&str]| text_of(map, keys);
     let party_id = text(&["partyId"]);
     let uid = match text(&["uid", "universalId"]) {
@@ -843,6 +1030,7 @@ fn contact_of(map: &moqui_lib::object::ValueMap) -> Contact {
         addresses,
         urls,
         groups,
+        photo: photo_of(map),
     }
 }
 
@@ -869,7 +1057,7 @@ fn bday(text: &str, modern: bool) -> String {
 
 /// The contacts as vCard text, version `4.0` (the default) or `3.0`: CRLF line ends, lines folded at 75 octets,
 /// the first email and phone preferred.
-pub(crate) fn write(contacts: &[Value], version: &str) -> Result<String, String> {
+pub fn write(contacts: &[Value], version: &str) -> Result<String, String> {
     let modern = match version.trim() {
         "" | "4" | "4.0" => true,
         "3" | "3.0" => false,
@@ -1011,6 +1199,9 @@ pub(crate) fn write(contacts: &[Value], version: &str) -> Result<String, String>
         }
         if !contact.notes.is_empty() {
             lines.push(format!("NOTE:{}", escape(&contact.notes)));
+        }
+        if let Some(photo) = &contact.photo {
+            lines.push(photo_line(photo, modern));
         }
         lines.push("END:VCARD".to_string());
         cards.push(

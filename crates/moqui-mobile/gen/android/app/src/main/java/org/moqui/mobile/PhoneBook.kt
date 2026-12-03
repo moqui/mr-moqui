@@ -25,6 +25,9 @@ import java.util.concurrent.TimeUnit
  * The permission is asked on first use, a search, with the reason first ([askOnce]); a phone room's names never ask (a
  * room list opened is not a use), and without it they come from the server's apps (`find#PhoneNames`) only. Once asked
  * the app does not ask again by itself: the notification check's Contacts row asks on the user's tap ([fix]).
+ *
+ * The name and photo of a caller or a texter come from here too ([lookup], [photos]), the contacts the sync brings
+ * from the server's books included ([ContactsSync], plans/Comms-Messaging2.md §4).
  */
 object PhoneBook {
     private const val TAG = "moqui-contacts"
@@ -34,6 +37,8 @@ object PhoneBook {
     private const val ASK_WAIT_S = 60L
     private const val SEARCH_MAX = 20
     private const val NAMES_MAX = 50
+    /** The largest contact thumbnail read (Android's are a few KB). */
+    private const val PHOTO_MAX = 64 * 1024
 
     @Volatile private var answer: CountDownLatch? = null
 
@@ -95,6 +100,70 @@ object PhoneBook {
             }
         }
         return named.toString()
+    }
+
+    /** A contact found for a number: its name and its thumbnail's URI (`content:`), when it has one. */
+    data class Contact(val name: String, val photoUri: String?)
+
+    /**
+     * The contact the phone has for [number] (`PhoneLookup` over every account, the synced contacts too;
+     * plans/Comms-Messaging2.md §4): its name and photo for a call or a text from it; null for none, for no number, or
+     * without the permission (never asked here). A quick indexed query.
+     */
+    fun lookup(context: Context, number: String?): Contact? {
+        val app = context.applicationContext
+        val plain = number?.trim()?.takeIf { it.isNotEmpty() && it.length <= 32 } ?: return null
+        if (!granted(app)) return null
+        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(plain))
+        val columns = arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME, ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI)
+        return try {
+            app.contentResolver.query(uri, columns, null, null, null)?.use { rows ->
+                if (!rows.moveToFirst()) return@use null
+                val name = rows.getString(0)?.takeIf { it.isNotBlank() }?.take(200) ?: return@use null
+                Contact(name, rows.getString(1)?.takeIf { it.isNotBlank() })
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "A number's contact was not looked up: ${err.message}")
+            null
+        }
+    }
+
+    /** The thumbnail of [contact], at most [PHOTO_MAX] bytes; null for none. */
+    fun photo(context: Context, contact: Contact?): ByteArray? {
+        val uri = contact?.photoUri ?: return null
+        return try {
+            context.applicationContext.contentResolver.openInputStream(Uri.parse(uri))?.use { ContactsRules.readAtMost(it, PHOTO_MAX) }
+        } catch (err: Exception) {
+            null
+        }
+    }
+
+    /** The photo of [contact] as a bitmap, for a notification's Person or the ring screen; null for none. */
+    fun bitmap(context: Context, contact: Contact?): android.graphics.Bitmap? {
+        val bytes = photo(context, contact) ?: return null
+        return try {
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (err: Exception) {
+            null
+        }
+    }
+
+    /**
+     * The thumbnails of [numbers] (newline-separated, E.164) the phone's contacts have, as JSON `{number: data URL}`; at
+     * most 50, and none without the permission (never asked here). For the avatars of phone rooms (`contact_photos`,
+     * src/commands.rs). Not on the main thread.
+     */
+    @JvmStatic
+    fun photos(context: Context, numbers: String): String {
+        val app = context.applicationContext
+        val found = JSONObject()
+        if (!granted(app)) return found.toString()
+        for (number in numbers.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(NAMES_MAX)) {
+            val bytes = photo(app, lookup(app, number)) ?: continue
+            val data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            found.put(number, "data:${ContactsRules.imageType(bytes)};base64,$data")
+        }
+        return found.toString()
     }
 
     /** The first use: the reason, then the system's question, once; waits for the answer. Whether it was granted. */

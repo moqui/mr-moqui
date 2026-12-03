@@ -18,20 +18,20 @@
 
 /// One property of a content line: `item1.EMAIL;TYPE=work,pref:jane@example.com`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Property {
+pub struct Property {
     /// The group before a dot (Apple's `item1`), if any.
-    pub(crate) group: Option<String>,
+    pub group: Option<String>,
     /// Upper case.
-    pub(crate) name: String,
+    pub name: String,
     /// Parameter names upper case, each with its values unquoted (RFC 6868 caret escapes decoded).
-    pub(crate) params: Vec<(String, Vec<String>)>,
+    pub params: Vec<(String, Vec<String>)>,
     /// The value as written, after a quoted-printable value is decoded in its character set.
-    pub(crate) value: String,
+    pub value: String,
 }
 
 impl Property {
     /// The first value of a parameter.
-    pub(crate) fn param(&self, name: &str) -> Option<&str> {
+    pub fn param(&self, name: &str) -> Option<&str> {
         self.params
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -40,7 +40,7 @@ impl Property {
     }
 
     /// Every value of every parameter of this name, each comma list split (TYPE=home,pref and TYPE=home;TYPE=pref).
-    pub(crate) fn param_values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    pub fn param_values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         self.params
             .iter()
             .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
@@ -51,7 +51,7 @@ impl Property {
     }
 
     /// Whether TYPE has this value, ignoring case.
-    pub(crate) fn has_type(&self, kind: &str) -> bool {
+    pub fn has_type(&self, kind: &str) -> bool {
         self.param_values("TYPE").any(|value| value.eq_ignore_ascii_case(kind))
     }
 }
@@ -59,7 +59,7 @@ impl Property {
 /// Splits text into logical lines. A line ends with CRLF, LF or CR; a line that starts with a space or a tab
 /// continues the line before it (that one character dropped). A vCard 2.1 quoted-printable value that ends with `=`
 /// is a soft line break and continues on the next physical line as it is.
-pub(crate) fn unfold(text: &str) -> Vec<String> {
+pub fn unfold(text: &str) -> Vec<String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines: Vec<String> = Vec::new();
     let mut soft_break = false;
@@ -113,7 +113,7 @@ fn value_start(line: &str) -> Option<usize> {
 }
 
 /// Reads one logical line. None for a line without a name or a colon.
-pub(crate) fn parse_line(line: &str) -> Option<Property> {
+pub fn parse_line(line: &str) -> Option<Property> {
     let colon = value_start(line)?;
     let head = &line[..colon];
     let mut value = line[colon + 1..].to_string();
@@ -168,7 +168,7 @@ pub(crate) fn parse_line(line: &str) -> Option<Property> {
 
 /// `text` after `prefix`, the prefix matched ignoring ASCII case (`mailto:`, `TZID=`). None when `text` does not start
 /// with it.
-pub(crate) fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+pub fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let (head, rest) = text.split_at_checked(prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then_some(rest)
 }
@@ -240,7 +240,7 @@ fn decode_caret(text: &str) -> String {
 }
 
 /// Quoted-printable bytes (soft line breaks are already gone).
-pub(crate) fn decode_qp(text: &str) -> Vec<u8> {
+pub fn decode_qp(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -265,7 +265,7 @@ fn hex_digit(byte: u8) -> Option<u8> {
 
 /// Bytes in a character set by its label (UTF-8, ISO-8859-1, Windows-1252, ...): UTF-8 when there is none, and
 /// Windows-1252 for bytes that are not UTF-8 (Outlook's exports).
-pub(crate) fn decode_charset(bytes: &[u8], charset: Option<&str>) -> String {
+pub fn decode_charset(bytes: &[u8], charset: Option<&str>) -> String {
     let encoding = charset
         .and_then(|label| encoding_rs::Encoding::for_label(label.trim().as_bytes()))
         .unwrap_or(encoding_rs::UTF_8);
@@ -279,7 +279,7 @@ pub(crate) fn decode_charset(bytes: &[u8], charset: Option<&str>) -> String {
 }
 
 /// A text value's escapes: `\n` and `\N` line breaks, `\\`, `\,`, `\;` and `\:`.
-pub(crate) fn unescape(text: &str) -> String {
+pub fn unescape(text: &str) -> String {
     if !text.contains('\\') {
         return text.to_string();
     }
@@ -300,7 +300,7 @@ pub(crate) fn unescape(text: &str) -> String {
 }
 
 /// Splits on a separator that is not escaped with a backslash; the parts keep their escapes.
-pub(crate) fn split_unescaped(text: &str, separator: char) -> Vec<String> {
+pub fn split_unescaped(text: &str, separator: char) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
     let mut escaped = false;
@@ -322,7 +322,7 @@ pub(crate) fn split_unescaped(text: &str, separator: char) -> Vec<String> {
 }
 
 /// A text value escaped: backslash, comma, semicolon and line breaks.
-pub(crate) fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -344,7 +344,7 @@ pub(crate) fn escape(text: &str) -> String {
 
 /// A parameter value, in double quotes when it has a colon, a semicolon or a comma (RFC 6868 carets for line breaks
 /// and quotes).
-pub(crate) fn param_value(text: &str) -> String {
+pub fn param_value(text: &str) -> String {
     let mut value = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -365,7 +365,7 @@ pub(crate) fn param_value(text: &str) -> String {
 /// A content line folded at 75 octets, never inside a UTF-8 character; the continuation lines start with a space.
 /// A line break or other control character in it (a stored value written as it is, such as an RRULE or a URL a
 /// quoted-printable PUT decoded) is left out, so no value adds a content line of its own (SEC-FIL-94).
-pub(crate) fn fold(line: &str) -> String {
+pub fn fold(line: &str) -> String {
     let cleaned;
     let line = if line.chars().any(|ch| ch.is_control() && ch != '\t') {
         cleaned = line

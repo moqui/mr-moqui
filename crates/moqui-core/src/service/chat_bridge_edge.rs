@@ -34,7 +34,9 @@
 //! - **Verified on the local node only.** A network that signs with a secret (Twilio's auth token, Sinch's webhook
 //!   secret) cannot be checked on the edge node, which never holds one ([`WebhookVerification::Core`]). For its adapter
 //!   the edge node checks only the method, the size (`channels/edge-limits@unverified-max-bytes`, 32 KiB), that the signature
-//!   header is there, a rate a client address (`channels/edge-limits@webhooks-per-client-minute`, 120) and a bridge
+//!   header is there (for a network that posts to a URL with a secret in its query, BlueBubbles',
+//!   [`WebhookVerification::CoreQuery`]: that the query parameter is there), a rate a client address
+//!   (`channels/edge-limits@webhooks-per-client-minute`, 120) and a bridge
 //!   (`channels/edge-limits@webhooks-per-minute`, 600; token buckets on each edge node), and how many of the bridge's items
 //!   wait (`channels/edge-limits@unverified-waiting`, 500, so at most 16 MiB), then reads the event key from the unverified
 //!   body and queues the request, its idempotency key including a hash of the signature so a forged item cannot take a
@@ -71,7 +73,7 @@ use sha2::Digest;
 use super::web::{marked, media_keys, media_minutes, public_base, safe_type};
 use super::{
     adapter_of, bridge_info, current_factory, param, text_of, BridgeInfo, DeliveryRequest, MediaFile, WebhookRequest,
-    WebhookResponse, WebhookVerification, BRIDGE,
+    WebhookResponse, WebhookVerification, BRIDGE, QUERY_DIGEST_HEADER,
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::edge::queue::{self, NewItem};
@@ -128,6 +130,32 @@ const DEFAULT_UNVERIFIED_WAITING: i64 = 500;
 
 fn sha256_hex(text: &str) -> String {
     moqui_lib::codec::hex_encode(&sha2::Sha256::digest(text.as_bytes()))
+}
+
+/// `url` (a path and query) without the query parameter `parameter`, every other part as it came.
+fn without_parameter(url: &str, parameter: &str) -> String {
+    let Some((path, rest)) = url.split_once('?') else {
+        return url.to_string();
+    };
+    let (query, fragment) = match rest.split_once('#') {
+        Some((query, fragment)) => (query, Some(fragment)),
+        None => (rest, None),
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| crate::web::percent_decode(pair.split('=').next().unwrap_or_default()) != parameter)
+        .collect();
+    let mut out = path.to_string();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
 }
 
 fn transaction<T>(
@@ -381,15 +409,21 @@ pub(super) fn paired_webhook_within(
                 Err(_) => return WebhookResponse::not_signed(),
             }
         }
-        WebhookVerification::Core { signature_header } => {
+        verification @ (WebhookVerification::Core { .. } | WebhookVerification::CoreQuery { .. }) => {
             // nothing here proves the sender, so a disabled bridge is answered as one that does not exist, before it
             // spends a rate or tells that it exists (SEC-COM-89)
             if field(fields, "statusId") == "CbsDisabled" {
                 return WebhookResponse::not_signed();
             }
+            // what the local node checks: the signature header, or the secret in the URL's query
+            let credential = match verification {
+                WebhookVerification::CoreQuery { parameter } => request.query(parameter),
+                WebhookVerification::Core { signature_header } => request.header(signature_header).map(str::to_string),
+                WebhookVerification::Edge => None,
+            };
             let rates = factory.extension(|_| EdgeRates::default());
             let key = format!("{node}:{bridge_id}");
-            if let Some(refused) = deferred_checks(&rates, &key, request, signature_header, limits) {
+            if let Some(refused) = deferred_checks(&rates, &key, request, credential.as_deref(), limits) {
                 return shaped(adapter.as_ref(), &info, refused);
             }
             match unverified_waiting(facade, node, bridge_id) {
@@ -410,7 +444,7 @@ pub(super) fn paired_webhook_within(
                     return WebhookResponse::text(503, "try again later");
                 }
             }
-            request.header(signature_header)
+            credential
         }
     };
     if field(fields, "statusId") == "CbsDisabled" {
@@ -420,7 +454,11 @@ pub(super) fn paired_webhook_within(
     let Ok(Some(key)) = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.webhook_event_id(&info, request))) else {
         return WebhookResponse::text(400, "the request names no event");
     };
-    let item = webhook_item(bridge_id, &key, request, signed_by);
+    let query_secret = match adapter.webhook_verification() {
+        WebhookVerification::CoreQuery { parameter } => Some(parameter),
+        _ => None,
+    };
+    let item = webhook_item(bridge_id, &key, request, signed_by.as_deref(), query_secret);
     match queue::enqueue(factory, facade, Some(node), &item) {
         Ok(queued) => {
             let outcome = if queued.created { "queued" } else { "duplicate" };
@@ -573,15 +611,16 @@ struct Rate<'a> {
 }
 
 /// What an edge node checks of a webhook it cannot verify (the network signs with a secret only the local node holds,
-/// [`WebhookVerification::Core`]), before it queues it: the size bound (413), the signature header there (else the
-/// answer of an unsigned request, counted by web protection), and the rates: the bridge's (`key`, its node and id) and
+/// [`WebhookVerification::Core`], or posts it in the URL's query, [`WebhookVerification::CoreQuery`]), before it queues
+/// it: the size bound (413), the signature or secret (`credential`) there (else the answer of an unsigned request,
+/// counted by web protection), and the rates: the bridge's (`key`, its node and id) and
 /// the client address's share of it, both or neither, so one address cannot spend the bridge's (429, so the network
 /// tries again). None when it may be queued. The local node verifies it before applying.
 pub(super) fn deferred_checks(
     rates: &EdgeRates,
     key: &str,
     request: &WebhookRequest,
-    signature_header: &str,
+    credential: Option<&str>,
     limits: &UnverifiedLimits,
 ) -> Option<WebhookResponse> {
     if request.body.len() > limits.max_bytes {
@@ -590,10 +629,7 @@ pub(super) fn deferred_checks(
             &format!("the request is over {} bytes", limits.max_bytes),
         ));
     }
-    if request
-        .header(signature_header)
-        .is_none_or(|value| value.trim().is_empty())
-    {
+    if credential.is_none_or(|value| value.trim().is_empty()) {
         return Some(WebhookResponse::not_signed());
     }
     let now = request.now_millis;
@@ -637,23 +673,36 @@ fn unverified_waiting(facade: &EntityFacade, node: &str, bridge_id: &str) -> Res
 /// The queue item of a webhook request: the request as the payload (the body in base64, the path and query it came
 /// to), keyed by the network's event id, ordered by `key.conversation` within the bridge. A request the edge node did
 /// not verify (`signed_by`, its signature) is keyed by its signature too: its event id comes from a body anyone could
-/// have sent, so a forged one must not take the key of the network's own event.
+/// have sent, so a forged one must not take the key of the network's own event. A secret in the URL's query
+/// (`query_secret`, [`WebhookVerification::CoreQuery`]'s parameter) is never kept: it is taken out of the URL and its
+/// SHA-256 goes as [`QUERY_DIGEST_HEADER`], which the local node compares ([`WebhookRequest::secret_matches`]); a
+/// request's own header of that name is dropped.
 fn webhook_item(
     bridge_id: &str,
     key: &super::WebhookEventKey,
     request: &WebhookRequest,
     signed_by: Option<&str>,
+    query_secret: Option<&str>,
 ) -> NewItem {
-    let headers: Vec<[&str; 2]> = request
+    let mut headers: Vec<[String; 2]> = request
         .headers
         .iter()
-        .filter(|(name, _)| !DROPPED_HEADERS.contains(&name.as_str()))
-        .map(|(name, value)| [name.as_str(), value.as_str()])
+        .filter(|(name, _)| !DROPPED_HEADERS.contains(&name.as_str()) && name != QUERY_DIGEST_HEADER)
+        .map(|(name, value)| [name.clone(), value.clone()])
         .collect();
+    let url = match query_secret {
+        Some(parameter) => {
+            if let Some(value) = request.query(parameter) {
+                headers.push([QUERY_DIGEST_HEADER.to_string(), sha256_hex(&value)]);
+            }
+            without_parameter(&request.url, parameter)
+        }
+        None => request.url.clone(),
+    };
     let payload = serde_json::json!({
         "chatBridgeId": bridge_id,
         "method": request.method,
-        "url": request.url,
+        "url": url,
         "headers": headers,
         "body": base64::engine::general_purpose::STANDARD.encode(&request.body),
         "clientIp": request.client_ip,

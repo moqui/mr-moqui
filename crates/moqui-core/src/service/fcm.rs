@@ -265,6 +265,10 @@ pub(crate) struct Ring {
     pub video: bool,
     /// When the ring ends, Unix milliseconds.
     pub expires_at: i64,
+    /// A phone leg's caller, E.164 (`callerNumber`), which the app looks up in the phone's contacts for the caller's
+    /// name and photo (plans/Comms-Messaging2.md §4). Only in the sealed part ([`device_message`]): a device without
+    /// push keys gets none.
+    pub caller_number: String,
 }
 
 /// What a push is for.
@@ -277,7 +281,20 @@ pub(crate) enum Kind {
     Ring(Ring),
     /// The ring of a call ended (answered, declined, timed out, canceled): the app's ring screen stops. FCM only.
     RingEnded { call_session_id: String, reason: String },
+    /// A contact book the device syncs changed: the app's sync adapter syncs (plans/Comms-Messaging2.md §4). FCM and
+    /// UnifiedPush only, normal priority, an hour to live, one collapse key per device; nothing but `kind` and `pushId`.
+    ContactsChanged,
+    /// A text waits for the phone of a SIM bridge to send it (plans/Comms-Messaging2.md §2): the phone's SIM texts
+    /// crate takes the bridge's outbox. FCM and UnifiedPush only, to the bridge's device key alone, high priority, 10
+    /// minutes to live, one collapse key a bridge; `kind`, `pushId` and the bridge's `chatBridgeId`, sealed as a
+    /// notification is.
+    SimSend { chat_bridge_id: String },
 }
+
+/// The collapse key of a contacts change: the device's pushes of it collapse into one.
+const CONTACTS_COLLAPSE_KEY: &str = "contactsChanged";
+/// The collapse key of a SIM bridge's sends, before its id: a bridge's pushes collapse into one.
+const SIM_SEND_COLLAPSE_PREFIX: &str = "simSend:";
 
 /// What a push says: what Web Push carries (title, link, topic, tag; never a message's body), and a ring's call.
 #[derive(Debug, Default, Clone)]
@@ -346,6 +363,8 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
         Kind::Notification => "notification",
         Kind::Ring(_) => "ring",
         Kind::RingEnded { .. } => "ringEnded",
+        Kind::ContactsChanged => "contactsChanged",
+        Kind::SimSend { .. } => "simSend",
     };
     put("kind", kind, MAX_FIELD_BYTES);
     put("topic", &notice.topic, MAX_FIELD_BYTES);
@@ -362,6 +381,8 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
             put("title", &notice.title, MAX_TITLE_BYTES);
             put("link", &notice.link, MAX_LINK_BYTES);
         }
+        Kind::ContactsChanged => {}
+        Kind::SimSend { chat_bridge_id } => put("chatBridgeId", chat_bridge_id, MAX_FIELD_BYTES),
     }
     if let Kind::Ring(ring) = &notice.kind {
         put("callSessionId", &ring.call_session_id, MAX_FIELD_BYTES);
@@ -387,7 +408,12 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
         "priority": if notice.high { "HIGH" } else { "NORMAL" },
         "ttl": format!("{}s", notice.ttl),
     });
-    if !notice.tag.is_empty() {
+    if matches!(notice.kind, Kind::ContactsChanged) {
+        android["collapse_key"] = CONTACTS_COLLAPSE_KEY.into();
+    } else if let Kind::SimSend { chat_bridge_id } = &notice.kind {
+        let key = format!("{SIM_SEND_COLLAPSE_PREFIX}{chat_bridge_id}");
+        android["collapse_key"] = cut_bytes(&key, MAX_FIELD_BYTES).into();
+    } else if !notice.tag.is_empty() {
         android["collapse_key"] = cut_bytes(&notice.tag, MAX_FIELD_BYTES).into();
     }
     serde_json::json!({"message": {"token": token, "data": data, "android": android}})
@@ -676,11 +702,12 @@ pub(crate) fn device_message(
         }
         add_device_fields(data, device, notice, now);
         let sealed = keys.and_then(|(p256dh, auth)| {
-            let plain: serde_json::Map<String, serde_json::Value> = data
+            let mut plain: serde_json::Map<String, serde_json::Value> = data
                 .iter()
                 .filter(|(name, _)| !matches!(name.as_str(), "kind" | "pushId"))
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
+            add_sealed_fields(&mut plain, notice);
             crate::notify::push_crypto::encrypt(serde_json::Value::Object(plain).to_string().as_bytes(), p256dh, auth)
                 .map_err(|reason| tracing::warn!(subscription_id = %device, "FCM push not encrypted: {reason}"))
                 .ok()
@@ -702,7 +729,20 @@ pub(crate) fn device_data(device: &str, notice: &Notice, now: i64) -> serde_json
     let body = message("", notice);
     let mut data = body["message"]["data"].as_object().cloned().unwrap_or_default();
     add_device_fields(&mut data, device, notice, now);
+    add_sealed_fields(&mut data, notice);
     data
+}
+
+/// The fields only a sealed or encrypted push carries: a ring's `callerNumber`.
+fn add_sealed_fields(data: &mut serde_json::Map<String, serde_json::Value>, notice: &Notice) {
+    if let Kind::Ring(ring) = &notice.kind {
+        if !ring.caller_number.is_empty() {
+            data.insert(
+                "callerNumber".to_string(),
+                cut_bytes(&ring.caller_number, MAX_FIELD_BYTES).into(),
+            );
+        }
+    }
 }
 
 fn add_device_fields(data: &mut serde_json::Map<String, serde_json::Value>, device: &str, notice: &Notice, now: i64) {

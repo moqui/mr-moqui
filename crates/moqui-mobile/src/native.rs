@@ -257,7 +257,7 @@ pub(crate) fn core_in(dir: &Path) -> Result<Arc<Client>, String> {
 }
 
 /// Requests may be made: the TLS verifier is set up (Android), else a request would panic.
-fn network_ready() -> bool {
+pub(crate) fn network_ready() -> bool {
     #[cfg(target_os = "android")]
     return crate::android::verifier_ready();
     #[cfg(not(target_os = "android"))]
@@ -683,11 +683,26 @@ fn queue_op(dir: &Path, account: &str, kind: &str, payload: &Value) -> Result<()
     let op = moqui_client::sync::outbox::check_with(kind, payload, &[], now, &server)?;
     core.with_store(account, |store| moqui_client::sync::outbox::add_kept(store, op))
         .ok_or_else(|| format!("no store for {account}"))??;
+    outbox_changed(&core, account);
+    Ok(())
+}
+
+/// An operation was queued for `account` with no page (the notification's actions, the phone APK's plugins,
+/// `crate::sim`): the sender woken, and the app's pages told.
+pub(crate) fn outbox_changed(core: &Client, account: &str) {
     core.flusher().wake();
     if let Some(host) = moqui_lib::sync::lock(&APP_HOST).clone() {
         host.notify_pages(account, &serde_json::json!({ "kind": "changed" }));
     }
-    Ok(())
+}
+
+/// `Native.pluginPush(dataDir, account, kind, json)`: a push of a plugin's kind (`simSend`), opened by the native code
+/// with the account's keys, for the plugin of its kind ([`crate::sim::plugin_push`]). Not on the main thread.
+pub(crate) fn plugin_push(account: &str, kind: &str, json: &str) {
+    match calls::account_id(account) {
+        Some(account) => crate::sim::plugin_push(account, kind, json),
+        None => log::warn!("Push: a plugin's push of no account; dropped"),
+    }
 }
 
 /// The notification's Reply: `text` to the room, queued in `account`'s outbox.
@@ -1107,16 +1122,48 @@ mod entries {
         .resolve::<LogErrorAndDefault>();
     }
 
-    /// `Native.init(context)`: the app's context for Rust's JNI calls and the TLS verifier; whether requests may be made.
+    /// `Native.init(context, dataDir)`: the app's context for Rust's JNI calls and the TLS verifier, and the phone APK's
+    /// plugins given their context and host (`crate::sim`), so a receiver that started the process has them before its
+    /// first call; whether requests may be made.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_init<'caller>(
         mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         context: JObject<'caller>,
+        data_dir: JString<'caller>,
     ) -> jboolean {
         crate::init_logging();
-        env.with_env(|env| -> Result<bool, jni::errors::Error> { Ok(crate::android::init_from_native(env, &context)) })
-            .resolve::<LogErrorAndDefault>()
+        env.with_env(|env| -> Result<bool, jni::errors::Error> {
+            let ready = crate::android::init_from_native(env, &context);
+            crate::sim::keep_context(env, &context);
+            crate::sim::install(&client_dir(&data_dir.try_to_string(env)?));
+            Ok(ready)
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.pluginPush(dataDir, account, kind, json)`: a push of a plugin's kind, opened with the account's keys.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_pluginPush<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+        account: JString<'caller>,
+        kind: JString<'caller>,
+        json: JString<'caller>,
+    ) {
+        env.with_env(|env| -> Result<(), jni::errors::Error> {
+            // the plugins have their host from Native.init; this process's client is the one of this directory
+            crate::sim::install(&client_dir(&data_dir.try_to_string(env)?));
+            let (account, kind, json) = (
+                account.try_to_string(env)?,
+                kind.try_to_string(env)?,
+                json.try_to_string(env)?,
+            );
+            super::plugin_push(&account, &kind, &json);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>();
     }
 
     /// `Native.pushToken(dataDir, token)`.

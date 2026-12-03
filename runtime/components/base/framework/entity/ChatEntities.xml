@@ -676,7 +676,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A connector account or federated network: one row each. typeEnumId is the network; adapterName picks the
             ChatBridgeAdapter registered through moqui_core::extension that serves it (empty: the network's code; an SMS
             bridge's names its provider's adapter: sms for Telnyx; an RCS bridge, CbtRcs, rcs-twilio or rcs-sinch; a GroupMe bridge,
-            CbtGroupMe, groupme: one person's account, its configJson's ownerUserId, org.moqui.chat.GroupMeServices). configJson
+            CbtGroupMe, groupme: one person's account, its configJson's ownerUserId, org.moqui.chat.GroupMeServices; an iMessage
+            bridge, CbtIMessage, bluebubbles: one person's Apple ID through BlueBubbles Server on their Mac,
+            org.moqui.chat.IMessageServices; a SIM bridge, CbtSim, sim: one phone install's SIM texts, synced by the phone
+            APK, org.moqui.chat.SimServices). configJson
             holds the provider account's settings and secrets, encrypted; inboundTokenHash is the SHA-256 (hex) of the token
             an adapter gives ingest#Event. statusId: CbsConnected, CbsNotConnected (its rooms show "not connected" and keep
             their local timeline), CbsDisabled (no deliveries, no input). sendsPerMinute caps the deliveries a node sends to
@@ -704,6 +707,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="retryDate" type="date-time"><description>An adapter's own connection (GroupMe's push channel) tries
             again from then: a refused token, or failures in a row. Whichever node holds the connection reads it, so a
             hand-over keeps the wait</description></field>
+        <field name="healthJson" type="text-long"><description>What the adapter last read of the bridge's own server, as
+            JSON (an iMessage bridge: its Mac's BlueBubbles Server, {serverVersion, osVersion, privateApi, helperConnected,
+            imessageAddress, proxyService, webhook {on, reason}, checkedDate}), written by the node that holds the bridge
+            and shown by System, Chat Bridges</description></field>
+        <field name="syncCursor" type="text-medium"><description>An adapter's catch-up mark for the whole bridge (an
+            iMessage bridge: the Mac's message time, epoch milliseconds, up to which every message was taken); a room's own
+            mark is ChatRoomBridge.syncCursor</description></field>
+        <field name="deviceInstallId" type="id"><description>A SIM bridge (CbtSim): the phone install it is, a random
+            128-bit id the phone app makes once and keeps across sign-outs and key renewals (an uninstall or cleared data
+            makes a new one); unique with ownerUserId (plans/Comms-Messaging2.md §2)</description></field>
+        <field name="deviceLoginKey" type="text-medium"><description>A SIM bridge: the stored hash (UserLoginKey.loginKey)
+            of the device key that last posted from the phone, which every post sets; the adapter pushes only to it while
+            that key is live</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -711,6 +727,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="typeEnumId"/></relationship>
         <relationship type="one" title="ChatBridge" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
+        <index name="CHAT_BRIDGE_DEVICE" unique="true"><index-field name="ownerUserId"/><index-field name="deviceInstallId"/></index>
         <seed-data>
             <!-- a type's optionValue, else its description, is the network's short label a relayed message names its
                 sender with: Ana (XMPP) (plans/Chat-Mesh.md §4.13) -->
@@ -729,6 +746,10 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="RCS" enumId="CbtRcs" enumCode="rcs" enumTypeId="ChatBridgeType" sequenceNum="12"/>
             <moqui.basic.Enumeration description="GroupMe" enumId="CbtGroupMe" enumCode="groupme" enumTypeId="ChatBridgeType" sequenceNum="13"/>
             <moqui.basic.Enumeration description="MeshCore" optionValue="Mesh" enumId="CbtMeshCore" enumCode="meshcore" enumTypeId="ChatBridgeType" sequenceNum="14"/>
+            <!-- one person's iMessage, through BlueBubbles Server on their Mac (adapter bluebubbles, plans/Comms-Messaging2.md §5) -->
+            <moqui.basic.Enumeration description="iMessage" enumId="CbtIMessage" enumCode="imessage" enumTypeId="ChatBridgeType" sequenceNum="15"/>
+            <!-- the SIM texts of one phone install, synced by the phone APK (adapter sim, plans/Comms-Messaging2.md §2) -->
+            <moqui.basic.Enumeration description="SIM texts" optionValue="SIM" enumId="CbtSim" enumCode="sim" enumTypeId="ChatBridgeType" sequenceNum="16"/>
 
             <moqui.basic.StatusType description="Chat Bridge" statusTypeId="ChatBridge"/>
             <moqui.basic.StatusItem statusId="CbsConnected" statusTypeId="ChatBridge" sequenceNum="1" description="Connected"/>
@@ -771,6 +792,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="welcomeDate" type="date-time"/>
         <field name="welcomeReasonCode" type="text-short"><description>Why the welcome text was not sent</description></field>
         <field name="helpReplyDate" type="date-time"><description>The last reply to a HELP of the text member (one a day)</description></field>
+        <field name="metadataJson" type="text-long"><description>What the mapping's adapter keeps of the room, as JSON: a
+            SIM room (CbtSim, org.moqui.chat.SimServices) {members: a group's keys, sorted; subId: the SIM the thread last
+            used}</description></field>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatBridgeDirection" related="moqui.basic.Enumeration" short-alias="direction">

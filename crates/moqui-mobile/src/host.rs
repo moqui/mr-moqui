@@ -999,10 +999,13 @@ impl ShellHost for MobileHost {
     /// shown (`ChatNotifications.forgetAccount`, SEC-CLI-100); its number for the phone's dialer; its push registration,
     /// keys and UnifiedPush instance here (taken back from the distributor by `registerAll`); and with no account left
     /// signed in, the FCM token and the Firebase installation (SEC-CLI-121). The server's take-back of the push
-    /// registration is [`Self::account_signing_out`]'s, when the app can reach it.
+    /// registration is [`Self::account_signing_out`]'s, when the app can reach it. Its contacts sync's password here and
+    /// its Android account, with the contacts it synced, go too (the server ends the password with the key;
+    /// plans/Comms-Messaging2.md §4).
     fn account_signed_out(&self, account: &str) {
         forget_chats(account);
         forget_location(account);
+        forget_contacts(&self.dir, self.core().as_deref(), account);
         if let Err(err) = self.set_dial_account(account, false) {
             log::warn!("The calling account was not changed for the sign-out: {err}");
         }
@@ -1082,6 +1085,16 @@ fn forget_chats(account: &str) {
     }
     #[cfg(not(target_os = "android"))]
     log::info!("The chat notifications of {account} go");
+}
+
+/// The contacts sync of `account`, signed out: its password in the key store and its Android account, which takes the
+/// contacts it synced, go with no request, and its next sign-in is offered the sync again.
+fn forget_contacts(dir: &std::path::Path, core: Option<&Client>, account: &str) {
+    match core {
+        Some(core) => crate::contacts::forget(core.keys(), account, &crate::contacts::AndroidPhone),
+        None => crate::contacts::Phone::remove_account(&crate::contacts::AndroidPhone, account),
+    }
+    crate::contacts::forget_offer(dir, account);
 }
 
 /// The live location shares of `account`, signed out or removed, are no longer sent from this phone: its reporters go
