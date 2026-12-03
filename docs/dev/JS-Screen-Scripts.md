@@ -301,7 +301,9 @@ screens](../ui/Qvt-Client.md#server-static-screens)). This changes where its Jav
 
 The data package is the context after the actions, as plain data (`screen/statics.rs`): a decimal is a string, a
 timestamp is text, an entity value is a map of its fields, credential names are removed, and the lists and page keys
-of each form-list are left out and fetched by `GET <screen>/actions/<form>`.
+of each form-list are left out and fetched by `GET <screen>/actions/<form>`. A form-list's list the template also reads
+beside the form (a section's `condition="rowList.length"`) is sent whole in the package as well, so that condition
+does not read undefined; the template's build logs a warning for it, as a flag the actions set (`hasRows`) sends less.
 
 **Only the names the template reads.** When the template is built, the names its compiled render function reads
 (`_ctx.name`, `$scope['name']`) are recorded, and the package holds only those, `hideNav`, and the names listed in
