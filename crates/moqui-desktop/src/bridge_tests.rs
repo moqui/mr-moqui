@@ -221,6 +221,65 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
     assert!(resolved.denied_commands.is_empty());
 }
 
+/// The app's capabilities name webviews, not windows: Tauri grants a command when either label matches, so a child
+/// webview in the main window or an app window (a web tab, `web-<n>`) gets none of their commands
+/// (plans/Autofill-Tools.md §3.2 rule 2).
+#[test]
+fn a_child_webview_of_an_app_window_resolves_to_no_command() {
+    use std::collections::BTreeMap;
+    use tauri::ipc::RuntimeCapability;
+    use tauri::utils::acl::capability::{Capability, CapabilityFile};
+    use tauri::utils::acl::manifest::Manifest;
+    use tauri::utils::acl::resolved::Resolved;
+    use tauri::utils::platform::Target;
+
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/gen/schemas/acl-manifests.json");
+    let acl: BTreeMap<String, Manifest> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let one = |file: CapabilityFile| -> Capability {
+        let CapabilityFile::Capability(capability) = file else {
+            panic!("one capability");
+        };
+        capability
+    };
+    let splash = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities/splash.json");
+    let splash = one(std::fs::read_to_string(splash).unwrap().parse().unwrap());
+    let mut capabilities = vec![
+        ("main", one(capability("http://127.0.0.1:18080").build())),
+        ("main", one(capability(crate::node::scheme::NODE_ORIGIN).build())),
+        ("main", splash),
+    ];
+    for (_, builder) in crate::client::windows::capabilities() {
+        let capability = one(builder.build());
+        let label = if capability.identifier == "client-shell" {
+            "main"
+        } else {
+            "remote-3"
+        };
+        capabilities.push((label, capability));
+    }
+    for (label, capability) in capabilities {
+        let identifier = capability.identifier.clone();
+        assert!(capability.windows.is_empty(), "{identifier} names a window");
+        let resolved = Resolved::resolve(&acl, [(identifier.clone(), capability)].into(), Target::current()).unwrap();
+        assert!(!resolved.allowed_commands.is_empty(), "{identifier}");
+        for (command, grants) in &resolved.allowed_commands {
+            for grant in grants {
+                assert!(grant.windows.is_empty(), "{identifier} {command} names a window");
+                assert!(
+                    grant.webviews.iter().any(|w| w.matches(label)),
+                    "{identifier} {command} {label}"
+                );
+                for web in ["web-1", "web-main", "main-web-1"] {
+                    assert!(
+                        !grant.webviews.iter().any(|w| w.matches(web)),
+                        "{identifier} {command} {web}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn the_camera_and_microphone_are_only_for_the_app_s_own_pages() {
     let node = Url::parse("http://127.0.0.1:43210/qapps").unwrap();
