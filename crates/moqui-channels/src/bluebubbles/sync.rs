@@ -77,6 +77,10 @@ pub const PAGES: usize = 10;
 const RECHECK_EVERY: i64 = 3_600_000;
 /// How far back the recheck reads.
 pub const RECHECK_MILLIS: i64 = 24 * 3_600_000;
+/// The rounds a message may fail in before the mark moves past it (logged as an error naming it), so one message that
+/// always fails does not hold every later round at the same mark (AGENTS.md, failure tolerance). A held message of ours
+/// is not counted: it is decided once it is old enough.
+pub const FAILED_ROUNDS: u32 = 3;
 /// The next round soon, when the catch-up did not finish.
 const SYNC_AGAIN: Duration = Duration::from_secs(60);
 const DAY: i64 = 86_400_000;
@@ -241,6 +245,8 @@ pub struct Session {
     webhooks: Option<WebhookSettings>,
     /// A test's page size, else [`PAGE`].
     page: Option<usize>,
+    /// The rounds each message failed in, by its guid: past [`FAILED_ROUNDS`] the mark moves past it.
+    failures: HashMap<String, u32>,
 }
 
 impl Session {
@@ -450,8 +456,27 @@ impl Session {
             };
             for message in &list {
                 let created = message.get("dateCreated").and_then(Json::as_i64).unwrap_or(0);
-                let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| inbound.apply(message, false)))
+                let mut outcome = std::panic::catch_unwind(AssertUnwindSafe(|| inbound.apply(message, false)))
                     .unwrap_or(Taken::Failed);
+                let guid = message
+                    .get("guid")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if outcome == Taken::Failed {
+                    let rounds = self.failures.entry(guid.clone()).or_insert(0);
+                    *rounds += 1;
+                    if *rounds >= FAILED_ROUNDS {
+                        tracing::error!(
+                            "iMessage bridge {id}: message {guid} failed in {rounds} rounds and is left; the catch-up goes on \
+                             past it"
+                        );
+                        self.failures.remove(&guid);
+                        outcome = Taken::Left;
+                    }
+                } else {
+                    self.failures.remove(&guid);
+                }
                 match outcome {
                     Taken::Stored | Taken::Left => {
                         if outcome == Taken::Stored {

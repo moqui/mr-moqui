@@ -549,6 +549,11 @@ impl<'a> Inbound<'a> {
             Ok(None) => return Taken::Left,
             Err(()) => return Taken::Failed,
         }
+        // a send of ours whose answer was lost: its echo, kept as that message's, not the owner's own a second time
+        if let Some((room_id, seq)) = self.uncertain_send(message, &external) {
+            self.keep_ours(&room_id, seq, &external, guid);
+            return Taken::Left;
+        }
         let own = self
             .inner
             .known_info(self.id(), self.config)
@@ -562,6 +567,103 @@ impl<'a> Inbound<'a> {
             Taken::Stored
         } else {
             Taken::Failed
+        }
+    }
+
+    /// The local message (room, eventSeq) of an uncertain send of this bridge (its answer was lost, so its guid is not
+    /// known) that `message` of ours is: by its `tempGuid` (`mq-<idempotency key>`, a file's `-<n>` after it) when the
+    /// Mac gives one, else by its words in the same room, sent within [`HOLD_MILLIS`] of it.
+    fn uncertain_send(&self, message: &Json, external: &str) -> Option<(String, i64)> {
+        let room_id = self
+            .facade
+            .find("moqui.chat.ChatRoomBridge")
+            .and_then(|find| {
+                find.eq("chatBridgeId", Value::string(self.id()))
+                    .eq("externalRoomId", Value::string(external))
+                    .eq("thruDate", Value::Null)
+                    .disable_authz()
+                    .list()
+            })
+            .ok()?
+            .values()
+            .iter()
+            .find_map(|row| row.get("chatRoomId").map(to_plain_string))?;
+        let rows = self
+            .facade
+            .find("moqui.chat.ChatBridgeDelivery")
+            .and_then(|find| {
+                find.eq("chatBridgeId", Value::string(self.id()))
+                    .eq("chatRoomId", Value::string(&room_id))
+                    .eq("statusEnumId", Value::string("CdsUncertain"))
+                    .disable_authz()
+                    .list()
+            })
+            .ok()?;
+        let field =
+            |row: &moqui_core::entity::EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+        let seq_of = |row: &moqui_core::entity::EntityValue| field(row, "eventSeq").parse::<i64>().ok();
+        if let Some(temp) =
+            text_field(message, "tempGuid").and_then(|temp| temp.strip_prefix(super::TEMP_GUID).map(str::to_string))
+        {
+            let found = rows.values().iter().find(|row| {
+                let key = field(row, "idempotencyKey");
+                !key.is_empty() && (temp == key || temp.starts_with(&format!("{key}-")))
+            });
+            if let Some(row) = found {
+                return seq_of(row).map(|seq| (room_id.clone(), seq));
+            }
+        }
+        let words = Self::words_of(message);
+        let created = millis(message, "dateCreated")?;
+        if words.is_empty() {
+            return None;
+        }
+        rows.values().iter().find_map(|row| {
+            let at = row.get("lastAttemptDate").and_then(moqui_core::user::value_millis)?;
+            if (at - created).abs() > HOLD_MILLIS {
+                return None;
+            }
+            let seq = seq_of(row)?;
+            let event = self
+                .facade
+                .find("moqui.chat.ChatEvent")
+                .and_then(|find| {
+                    find.eq("chatRoomId", Value::string(&room_id))
+                        .eq("eventSeq", Value::I64(seq))
+                        .disable_authz()
+                        .one()
+                })
+                .ok()
+                .flatten()?;
+            let body = event.get("bodyText").map(to_plain_string).unwrap_or_default();
+            (body.trim() == words).then(|| (room_id.clone(), seq))
+        })
+    }
+
+    /// Keep `guid` as the Mac's id of our message (room, eventSeq), so a repeat, a tapback or a reply finds it.
+    fn keep_ours(&self, room_id: &str, seq: i64, external: &str, guid: &str) {
+        let now = moqui_core::user::stamp_value(self.now);
+        let result = self
+            .facade
+            .make_value("moqui.chat.ChatEventExternal")
+            .and_then(|mut row| {
+                row.set_sequenced_id_primary(self.facade)?;
+                row.set("chatRoomId", Value::string(room_id));
+                row.set("eventSeq", Value::I64(seq));
+                row.set("chatBridgeId", Value::string(self.id()));
+                row.set("externalRoomId", Value::string(external));
+                row.set("externalEventId", Value::string(guid));
+                row.set("originEnumId", Value::string("CeoOutbound"));
+                row.set("originDate", now.clone());
+                row.set("createdDate", now.clone());
+                row.create_if_missing(self.facade)
+            });
+        match result {
+            Ok(_) => tracing::info!(
+                "iMessage bridge {}: {guid} is the echo of {room_id}::{seq}, whose send was uncertain",
+                self.id()
+            ),
+            Err(error) => tracing::warn!("iMessage bridge {}: {guid} was not kept: {error}", self.id()),
         }
     }
 

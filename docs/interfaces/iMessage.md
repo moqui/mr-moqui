@@ -55,7 +55,11 @@ its password; Connect.
 - A private address (a LAN IP, `.local`, `localhost`) is refused: "Ask an administrator to add a Mac on this server's
   network".
 - A user has at most one iMessage bridge. Connect again replaces the address and password; an empty password keeps the
-  one kept. The password is write-only: kept encrypted in the bridge's `configJson`, never shown again.
+  one kept only for the same Mac (the same scheme, host and port): a new address needs the password typed again, so a
+  kept password is never sent anywhere else, and it gets a new webhook secret.
+- The password is write-only: kept encrypted in the bridge's `configJson`, never shown again, and sent only to the Mac
+  it was given for.
+- Connect needs a sign-in in the last five minutes; the page asks you to confirm who you are (`reauthRequired`).
 - The section shows the bridge's status, the Mac's health line, and its last error as a code and its words
   (`passwordRefused`, `connectFailed`, `oldServer`, `noPassword`, `notHttps`, `disconnected`).
 - **Disconnect** disables the bridge and forgets its password. Its rooms keep their history and no longer sync.
@@ -68,7 +72,9 @@ user already has, and Connect is refused (`selfServiceOff`). In a build without 
 
 **An administrator** can make an iMessage bridge in System, Chat Bridges: network iMessage, adapter `bluebubbles`, and
 `configJson` with `serverUrl`, `password` and `ownerUserId`. With `lanHttp: true` the address may be http to the Mac's
-private IP address written out (`http://192.168.1.20:1234`); a cloud's metadata address never. `store#Bridge` checks
+private IP address written out (`http://192.168.1.20:1234`); a cloud's metadata address never; and while an http proxy
+is set for the server (`HTTP_PROXY`) the address must be in `NO_PROXY`, or the proxy would see the password
+(`proxyInTheWay`). `store#Bridge` checks
 the Mac when the configuration is new or changed, makes the webhook's secret, and refuses a second bridge of one owner
 (`oneBridge`) and a new owner for a bridge with rooms (`ownerFixed`).
 
@@ -111,12 +117,14 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
   older webhooks of this bridge's path. A webhook only names a message: the adapter fetches it by its guid on its own
   connection, signed in with the password, and ingests what the Mac answers, never the webhook's body. So a forged
   webhook can at most make the adapter look, and the secret keeps strangers from that too. Behind an edge node the edge
-  checks only that the secret is there (`WebhookVerification::CoreQuery`) and the local node compares it
+  checks only that the secret is there (`WebhookVerification::CoreQuery`) and queues the request without it (only its
+  SHA-256, which the local node compares; the queue and the refused webhooks never hold the secret)
   ([Chat-Bridges](Chat-Bridges.md#the-adapter-contract)).
 - **The catch-up.** BlueBubbles retries no webhook, so every `syncMinutes` the holder reads the Mac's messages from the
   bridge's mark (`syncCursor`, the Mac's message time up to which every message was taken), oldest first, in pages of
   1,000, at most 10 pages a round. The mark moves past a message only once it and every one before it was taken or left
-  on purpose; a repeat is dropped by its ids. A new bridge's mark starts `backfillDays` ago, so its first rounds are the
+  on purpose; a repeat is dropped by its ids. A message that fails in three rounds is logged as an error naming it and
+  left, so the catch-up goes on past it. A new bridge's mark starts `backfillDays` ago, so its first rounds are the
   backfill. An hourly **recheck** reads the last day's messages again for the edits, unsends and receipts a lost
   webhook carried (the catch-up filters by a message's creation time).
 - **One node** holds each bridge: each node runs one coordinator for all iMessage bridges, which claims the bridges'
@@ -129,7 +137,9 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
   a failure; a failure after part of a message went is uncertain.
 - **Our own messages.** The Mac's copy of a message sent from here usually comes before the send returns its guid. So a
   message of the owner's whose guid is not yet a send's is held, and the catch-up decides it once it is 3 minutes old:
-  a send's guid is our echo, left; another was sent on the iPhone or the Mac, and is the owner's own message here.
+  a send's guid is our echo, left; one matching a send whose answer was lost (its `tempGuid`, else its words in the same
+  room within 3 minutes) is that message's echo; another was sent on the iPhone or the Mac, and is the owner's own
+  message here.
 - **Replies.** An inline reply on iMessage names the message it replies to. A reply from here goes inline through the
   Private API, and as a plain message without it.
 - **Tapbacks.** ❤️ love, 👍 like, 👎 dislike, 😂 laugh, ‼️ emphasize, ❓ question, both ways (variation selectors and skin
@@ -186,8 +196,10 @@ against a fake BlueBubbles on loopback, with the rounds driven one at a time:
 - the catch-up's paging, a lost webhook, a failed page holding the mark, the 24-hour recheck;
 - the address guard with and without `lanHttp`, and `check#Server`;
 - the password never in an error or the settings' `Debug`;
-- a user's own Mac (refused when private or plain http, the self-service switch, never showing the password,
-  disconnect) and an administrator's on the network;
+- a user's own Mac (refused when private or plain http, the self-service switch, a recent sign-in, the kept password
+  never sent to a changed address, never showing the password, disconnect) and an administrator's on the network;
+- a message that keeps failing left after three rounds, the echo of an uncertain send not a second message, a proxy in
+  the way of a LAN Mac, and `react#Message`'s `ownerEcho` ignored with authorization on;
 - typing, read receipts and a group's new name.
 
 `basic-comms/test/BasicCommsBridges.spec.js`: the seed row and the room's labels, `store#Bridge` refusing plain http to a
