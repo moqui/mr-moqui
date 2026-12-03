@@ -13,8 +13,9 @@
 # asked or when the walk changes (about 15 minutes, five of them V5-6's wait; --skip-taken-off-open leaves that out):
 #   ./moq android emulator && ./moq android build --target x86_64 --apk
 #   scripts/android-vault.sh [--skip-taken-off-open]
-# On a real phone it wipes the app's data (pm clear) first, and it sets and at the end clears the screen lock (PIN 1111),
-# which removes the fingerprints: use the emulator. ANDROID_SERIAL names the device (default: the first adb lists);
+# It wipes the app's data (pm clear) first, and it sets and at the end clears the screen lock (PIN 1111), which removes
+# the fingerprints: so it runs on an emulator (a serial emulator-*) only, and on another device only with
+# MOQUI_VAULT_ANY_DEVICE=1. ANDROID_SERIAL names the device (default: the first adb lists);
 # MOQUI_MOBILE_APK the APK (default: the universal debug APK of ./moq android build --apk); MOQUI_WALK_PORT the server's
 # port (18091); MOQUI_WALK_PACKAGE the moq package of the server binary (release, target/release/moqui, by default;
 # debug for ./moq build --debug); MOQUI_DEVTOOLS_PORT the DevTools port (9233); MOQUI_VAULT_EVIDENCE the evidence
@@ -34,6 +35,16 @@ app=org.moqui.mobile
 [ -x "$adb_bin" ] || { echo "no adb in $sdk (ANDROID_HOME)" >&2; exit 1; }
 serial=${ANDROID_SERIAL:-$("$adb_bin" devices | sed -n 's/^\([^[:space:]]*\)[[:space:]]*device$/\1/p' | head -1)}
 [ -n "$serial" ] || { echo "no device: ./moq android emulator, or a phone over adb" >&2; exit 1; }
+case "$serial" in
+emulator-*) ;;
+*)
+    [ "${MOQUI_VAULT_ANY_DEVICE:-}" = 1 ] || {
+        echo "$serial is not an emulator: the walk wipes the app's data and sets and clears the screen lock, which removes" \
+            "the fingerprints; MOQUI_VAULT_ANY_DEVICE=1 runs it there all the same" >&2
+        exit 1
+    }
+    ;;
+esac
 [ -f "$apk" ] || { echo "no APK at $apk: ./moq android build --target x86_64 --apk" >&2; exit 1; }
 [ -d runtime/components/addon/mr-boss ] || { echo "no mr-boss in runtime/components/addon (./moq component-get mr-boss)" >&2; exit 1; }
 # -P (Python 3.11 and later) leaves the script's directory off sys.path and keeps the user's site-packages
@@ -89,10 +100,6 @@ grep -E 'VaultAndroidFixtures|PASSED|FAILED' "$out/server.log" | grep -v '^\s*$'
 echo "   serving $(head -1 "$out/ready") after $(elapsed) s" >&2
 
 echo "== installing $apk on $serial, its data cleared" >&2
-case "$serial" in
-emulator-*) ;;
-*) echo "warning: $serial is not an emulator: pm clear wipes all of this app's data on it, and the walk clears its screen lock" >&2 ;;
-esac
 adb shell am force-stop "$app" >/dev/null 2>&1 || true
 adb shell pm clear "$app" >/dev/null 2>&1 || true
 adb install -r -g "$apk" >/dev/null
