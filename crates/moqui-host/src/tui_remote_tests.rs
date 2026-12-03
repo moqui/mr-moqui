@@ -288,3 +288,21 @@ fn a_tui_sign_in_with_no_key_is_refused_and_nothing_is_kept() {
     assert_eq!(reason, moqui_lib::remote_login::NO_KEY);
     assert_eq!(http.user(), None);
 }
+
+/// The TUI's client has a connect timeout shorter than its whole-request one, as the apps' has: a host that drops the
+/// packets is then a connect error, which the sign-in tells as not reached (`UNREACHABLE`), not as no answer in time
+/// (`NO_ANSWER`, a request that was sent). reqwest does not show a client's timeouts, so its source is read.
+#[test]
+fn the_tui_client_has_a_connect_timeout_shorter_than_the_request_one() {
+    let source = include_str!("tui_remote.rs");
+    let built = &source[source.find("fn client(").expect("tui_remote has no client")..];
+    assert!(
+        built[..built.find("\n}\n").unwrap()].contains(".connect_timeout(connect)"),
+        "the client sets no connect timeout"
+    );
+    assert!(
+        source.contains("client(\n            std::time::Duration::from_secs(CONNECT_SECONDS),"),
+        "Http::new does not give its client CONNECT_SECONDS"
+    );
+    assert!(CONNECT_SECONDS < TIMEOUT_SECONDS);
+}
