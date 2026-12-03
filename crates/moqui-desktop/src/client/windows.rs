@@ -263,7 +263,7 @@ fn goes(url: &Url, origin: &str) -> Goes {
 }
 
 /// Whether a window on `origin` may go to `url`; the server's page from the shell opens in an app window, and the web
-/// in the system browser.
+/// in a web tab of the main window or the system browser (`browser::open_link`).
 fn stays_on(url: &Url, origin: &str) -> bool {
     match goes(url, origin) {
         Goes::Here => true,
@@ -274,7 +274,10 @@ fn stays_on(url: &Url, origin: &str) -> bool {
             false
         }
         Goes::Outside => {
-            crate::open_externally(url);
+            match APP.get() {
+                Some(app) => crate::browser::open_link(app, url),
+                None => crate::open_externally(url),
+            }
             false
         }
         Goes::Nowhere => false,

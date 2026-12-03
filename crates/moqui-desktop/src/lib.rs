@@ -23,6 +23,7 @@
 mod backup;
 mod backup_key;
 mod bridge;
+mod browser;
 mod capture;
 mod client;
 mod download;
@@ -157,6 +158,16 @@ pub fn run() {
             // the call's mini window while the main window is not in front (plans/Autofill-Tools.md §3.9)
             tools::call::main_focus(app, focused);
         }
+        // the web tabs, the chrome and the side panel follow the window's size
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Resized(_),
+            ..
+        } if label == "main" => {
+            // off the main thread: the window's size is asked of it
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { browser::relayout(&app) });
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::Opened { urls } => os::opened(app, urls),
@@ -211,6 +222,8 @@ fn cef() -> tauri_runtime_cef::Cef {
 fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<WebviewWindow> {
     let navigation = Arc::clone(origin);
     let popup = Arc::clone(origin);
+    let linking = app.clone();
+    let popping = app.clone();
     // Where the window opens, known before it does: its first navigation is checked against it.
     splash::init(app.config().build.dev_url.as_ref().filter(|_| tauri::is_dev()));
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -229,9 +242,9 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
             }
             os::page_loaded(&window, payload);
         })
-        .on_navigation(move |url| stays_in_app(url, navigation.get()))
+        .on_navigation(move |url| stays_in_app(&linking, url, navigation.get()))
         .on_new_window(move |url, _features| {
-            if stays_in_app(&url, popup.get()) {
+            if stays_in_app(&popping, &url, popup.get()) {
                 NewWindowResponse::Allow
             } else {
                 NewWindowResponse::Deny
@@ -249,14 +262,14 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
     Ok(window)
 }
 
-/// Whether the window may go to `url`: the app's own pages and the node's origin. Anything else on the web, and
-/// `mailto:` and `tel:` links, opens in the system browser or the handler the OS has for it, and the window stays; any
-/// other scheme goes nowhere.
-fn stays_in_app(url: &Url, node: Option<&Url>) -> bool {
+/// Whether the window may go to `url`: the app's own pages and the node's origin. Anything else on the web opens in a
+/// web tab or the system browser (`browser::open_link`), `mailto:` and `tel:` links in the handler the OS has for
+/// them, and the window stays; any other scheme goes nowhere.
+fn stays_in_app(app: &AppHandle, url: &Url, node: Option<&Url>) -> bool {
     match node_goes(url, node, &splash::base()) {
         NodeGoes::Here => true,
         NodeGoes::Outside => {
-            open_externally(url);
+            browser::open_link(app, url);
             false
         }
         NodeGoes::Nowhere => {

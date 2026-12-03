@@ -25,7 +25,8 @@
 //! (plans/archive/Vault-Instances.md V5), granted to the app windows only. The `viewer_` commands are the quick viewer's
 //! (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
 //! `call_status` are the main window's page's report of its call (src/tools/call.rs), granted with the bridge's; the
-//! `call_mini_` commands are the call's mini window's, granted to its own webview alone.
+//! `call_mini_` commands are the call's mini window's, granted to its own webview alone. The `browser_` commands are
+//! the web tabs' chrome's (src/browser/chrome.rs, plans/Autofill-Tools.md §3.1), granted to its own webview alone.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -101,6 +102,20 @@ fn main() {
         "call_status",
         "call_mini_state",
         "call_mini_act",
+        "browser_state",
+        "browser_open",
+        "browser_close",
+        "browser_select",
+        "browser_navigate",
+        "browser_go",
+        "browser_panel",
+        "browser_expand",
+        "browser_bookmark",
+        "browser_bookmarks",
+        "browser_history",
+        "browser_clear_history",
+        "browser_settings",
+        "browser_call",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build steps failed");

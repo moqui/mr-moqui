@@ -1,0 +1,343 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The chrome of the web tabs (plans/Autofill-Tools.md §3.1, D2): the app's own bundled page (`splash/chrome.html`)
+//! in a webview of the main window above the tabs, with the tab strip, the address line, the page's actions, the
+//! side panel's button, the shell's counts and the call chip. It is not a server's page, so what it says about a site
+//! does not depend on code a server sent. Its `browser_*` commands are its webview's alone, on its own page.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+use tauri::ipc::CapabilityBuilder;
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl, Window};
+
+use super::{guard, store};
+
+/// The chrome's webview label.
+pub(crate) const CHROME: &str = "chrome";
+
+/// The chrome's commands, each granted to its webview alone.
+pub(crate) const PERMISSIONS: [&str; 14] = [
+    "allow-browser-state",
+    "allow-browser-open",
+    "allow-browser-close",
+    "allow-browser-select",
+    "allow-browser-navigate",
+    "allow-browser-go",
+    "allow-browser-panel",
+    "allow-browser-expand",
+    "allow-browser-bookmark",
+    "allow-browser-bookmarks",
+    "allow-browser-history",
+    "allow-browser-clear-history",
+    "allow-browser-settings",
+    "allow-browser-call",
+];
+
+/// What a page's actions in the chrome do to the tab in front.
+pub(crate) const GO: [&str; 9] = [
+    "back",
+    "forward",
+    "reload",
+    "stop",
+    "print",
+    "zoom-in",
+    "zoom-out",
+    "zoom-reset",
+    "external",
+];
+
+/// The chrome's capability: its commands, to the app's own page in its webview (Tauri counts it as local).
+pub(crate) fn capability() -> CapabilityBuilder {
+    PERMISSIONS.iter().fold(
+        CapabilityBuilder::new("browser-chrome").local(true).webview(CHROME),
+        |capability, permission| capability.permission(*permission),
+    )
+}
+
+/// The shell's counts, as it last told them (`set_counts`), for the chrome's badges.
+#[derive(Default)]
+pub(crate) struct Counts(pub(crate) std::sync::Mutex<BTreeMap<String, f64>>);
+
+/// The shell told its counts: the chrome shows them.
+pub(crate) fn counts(app: &AppHandle, counts: &std::collections::HashMap<String, f64>) {
+    let Some(kept) = app.try_state::<Counts>() else {
+        return;
+    };
+    *moqui_lib::sync::lock(&kept.0) = counts.iter().map(|(key, count)| (key.clone(), *count)).collect();
+    tell(app);
+}
+
+fn pages_base(app: &AppHandle) -> Url {
+    crate::splash::base_for(app.config().build.dev_url.as_ref().filter(|_| tauri::is_dev()))
+}
+
+/// Whether the chrome may go to `url`: its own page only.
+pub(crate) fn stays(url: &Url, base: &Url) -> bool {
+    url.origin() == base.origin() && url.path() == "/chrome.html"
+}
+
+/// The chrome's webview in `window`, made the first time a web tab opens; never on the main thread.
+pub(crate) fn ensure(app: &AppHandle, window: &Window) -> Result<(), String> {
+    if app.get_webview(CHROME).is_some() {
+        return Ok(());
+    }
+    let base = pages_base(app);
+    let width = window
+        .inner_size()
+        .map_err(|err| err.to_string())?
+        .to_logical::<f64>(window.scale_factor().unwrap_or(1.0))
+        .width;
+    let builder = WebviewBuilder::new(CHROME, WebviewUrl::App("chrome.html".into()))
+        .on_navigation(move |url| stays(url, &base))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .position(LogicalPosition::new(0.0, 0.0))
+        .size(LogicalSize::new(width, super::CHROME_HEIGHT));
+    let chrome = window.add_child(builder).map_err(|err| err.to_string())?;
+    let _ = chrome.set_auto_resize(false);
+    Ok(())
+}
+
+/// The chrome's state: the tabs, the settings, the counts and the call.
+pub(crate) fn state(app: &AppHandle) -> Value {
+    let mut state = super::state(app);
+    state["counts"] = app
+        .try_state::<Counts>()
+        .map_or(json!({}), |counts| json!(*moqui_lib::sync::lock(&counts.0)));
+    state["call"] = crate::tools::call::live_json_of(app);
+    state["tabsAllowed"] = json!(super::tabs_allowed(app));
+    state
+}
+
+/// Tell the chrome its state changed.
+pub(crate) fn tell(app: &AppHandle) {
+    if let Some(chrome) = app.get_webview(CHROME) {
+        let script = format!("window.browserChanged && window.browserChanged({})", state(app));
+        let _ = chrome.eval(script);
+    }
+}
+
+/// Only the chrome's own page calls these: its label and its document.
+fn caller(webview: &Webview) -> Result<(), String> {
+    let at_home = webview
+        .url()
+        .is_ok_and(|url| stays(&url, &pages_base(webview.app_handle())));
+    if webview.label() == CHROME && at_home {
+        Ok(())
+    } else {
+        Err("not the browser's chrome".to_string())
+    }
+}
+
+fn front(app: &AppHandle) -> Option<u32> {
+    moqui_lib::sync::lock(&super::browser(app).tabs).front
+}
+
+#[tauri::command]
+pub(crate) async fn browser_state(app: AppHandle, webview: Webview) -> Result<Value, String> {
+    caller(&webview)?;
+    Ok(state(&app))
+}
+
+/// A new tab on `address` (an address typed or picked), private or in the current profile.
+#[tauri::command]
+pub(crate) async fn browser_open(
+    app: AppHandle,
+    webview: Webview,
+    address: String,
+    private: bool,
+) -> Result<u32, String> {
+    caller(&webview)?;
+    let url = guard::address(&address).ok_or("Enter a web address, as example.com")?;
+    super::open(&app, &url, private)
+}
+
+#[tauri::command]
+pub(crate) async fn browser_close(app: AppHandle, webview: Webview, id: u32) -> Result<(), String> {
+    caller(&webview)?;
+    super::close(&app, id);
+    Ok(())
+}
+
+/// Bring a tab in front, or the app with none.
+#[tauri::command]
+pub(crate) async fn browser_select(app: AppHandle, webview: Webview, id: Option<u32>) -> Result<(), String> {
+    caller(&webview)?;
+    super::select(&app, id);
+    Ok(())
+}
+
+/// The tab `id` goes to `address`.
+#[tauri::command]
+pub(crate) async fn browser_navigate(app: AppHandle, webview: Webview, id: u32, address: String) -> Result<(), String> {
+    caller(&webview)?;
+    let url = guard::address(&address).ok_or("Enter a web address, as example.com")?;
+    if guard::tab_goes(&url, super::node_port(&app)) != guard::TabGoes::Here {
+        return Err("A tab does not open that address".to_string());
+    }
+    let tab = super::webview_of(&app, id).ok_or("No such tab")?;
+    tab.navigate(url).map_err(|err| err.to_string())
+}
+
+/// One of the page's actions ([`GO`]) on tab `id`.
+#[tauri::command]
+pub(crate) async fn browser_go(app: AppHandle, webview: Webview, id: u32, action: String) -> Result<(), String> {
+    caller(&webview)?;
+    if !GO.contains(&action.as_str()) {
+        return Err(format!("not a page action: {action}"));
+    }
+    let tab = super::webview_of(&app, id).ok_or("No such tab")?;
+    let zoom = |change: fn(f64) -> f64| {
+        let mut tabs = moqui_lib::sync::lock(&super::browser(&app).tabs);
+        let Some(entry) = tabs.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return 1.0;
+        };
+        entry.zoom = change(entry.zoom).clamp(0.25, 5.0);
+        entry.zoom
+    };
+    let done = match action.as_str() {
+        "back" => tab.go_back(),
+        "forward" => tab.go_forward(),
+        "reload" => tab.reload(),
+        "stop" => tab.eval("window.stop()"),
+        "print" => tab.print(),
+        "zoom-in" => tab.set_zoom(zoom(|zoom| zoom * 1.1)),
+        "zoom-out" => tab.set_zoom(zoom(|zoom| zoom / 1.1)),
+        "zoom-reset" => tab.set_zoom(zoom(|_| 1.0)),
+        // "external": the page in the system browser
+        _ => {
+            if let Ok(url) = tab.url() {
+                crate::open_externally(&url);
+            }
+            Ok(())
+        }
+    };
+    tell(&app);
+    done.map_err(|err| err.to_string())
+}
+
+/// The side panel beside the tab in front, or not; with `tab`, the shell's tray opens on that tab (a count's badge).
+#[tauri::command]
+pub(crate) async fn browser_panel(
+    app: AppHandle,
+    webview: Webview,
+    on: bool,
+    tab: Option<String>,
+) -> Result<(), String> {
+    caller(&webview)?;
+    if on && front(&app).is_none() {
+        return Ok(());
+    }
+    super::set_panel(&app, on);
+    if let (true, Some(tab)) = (
+        on,
+        tab.filter(|tab| tab.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
+    ) {
+        if let Some(main) = app.get_webview("main") {
+            let _ = main.eval(super::tray_script(&tab));
+        }
+    }
+    Ok(())
+}
+
+/// The chrome open over the window (its menu), or back to its strip.
+#[tauri::command]
+pub(crate) async fn browser_expand(app: AppHandle, webview: Webview, on: bool) -> Result<(), String> {
+    caller(&webview)?;
+    super::set_expanded(&app, on);
+    Ok(())
+}
+
+/// The tab in front's page added to the bookmarks, or taken out; answers whether it is one now.
+#[tauri::command]
+pub(crate) async fn browser_bookmark(app: AppHandle, webview: Webview, id: u32) -> Result<bool, String> {
+    caller(&webview)?;
+    let tab = super::tab_of(&app, &super::label_of(id)).ok_or("No such tab")?;
+    if tab.private {
+        return Err("A private tab keeps no bookmarks".to_string());
+    }
+    let root = super::root(&app).ok_or("No config folder")?;
+    Ok(store::toggle_bookmark(&root, &tab.profile, &tab.url, &tab.title))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_bookmarks(app: AppHandle, webview: Webview) -> Result<Value, String> {
+    caller(&webview)?;
+    let root = super::root(&app).ok_or("No config folder")?;
+    Ok(Value::Array(store::bookmarks(&root, &super::profile(&app))))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_history(app: AppHandle, webview: Webview, query: Option<String>) -> Result<Value, String> {
+    caller(&webview)?;
+    let root = super::root(&app).ok_or("No config folder")?;
+    Ok(Value::Array(store::history(
+        &root,
+        &super::profile(&app),
+        query.as_deref().unwrap_or(""),
+        200,
+    )))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_clear_history(app: AppHandle, webview: Webview) -> Result<(), String> {
+    caller(&webview)?;
+    let root = super::root(&app).ok_or("No config folder")?;
+    store::clear_history(&root, &super::profile(&app));
+    Ok(())
+}
+
+/// The browser's settings: links in tabs or the system browser, and web tabs off. Turned off, every tab closes.
+#[tauri::command]
+pub(crate) async fn browser_settings(
+    app: AppHandle,
+    webview: Webview,
+    links_in_tabs: bool,
+    tabs_off: bool,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    let root = super::root(&app).ok_or("No config folder")?;
+    let settings = store::Settings {
+        links_in_tabs,
+        tabs_off,
+    };
+    store::save_settings(&root, &settings);
+    if tabs_off {
+        let ids: Vec<u32> = moqui_lib::sync::lock(&super::browser(&app).tabs)
+            .tabs
+            .iter()
+            .map(|tab| tab.id)
+            .collect();
+        for id in ids {
+            super::close(&app, id);
+        }
+    }
+    tell(&app);
+    Ok(settings.to_json())
+}
+
+/// The call chip's buttons: an action of the call controls (`tools::call::ACTIONS`), or `show` (the app in front).
+#[tauri::command]
+pub(crate) async fn browser_call(app: AppHandle, webview: Webview, action: String) -> Result<(), String> {
+    caller(&webview)?;
+    match action.as_str() {
+        "show" => super::select(&app, None),
+        action if crate::tools::call::ACTIONS.contains(&action) => crate::tools::call::act(&app, action),
+        other => return Err(format!("not a call action: {other}")),
+    }
+    Ok(())
+}

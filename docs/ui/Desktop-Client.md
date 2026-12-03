@@ -450,6 +450,24 @@ My devices (BasicComms `Settings/Devices`) is bundled in the shell and opened th
 (encryption)") and from a link to it (`SHELL_SCREENS` in `client/windows.rs`, Root's route): the shell's device backs up,
 verifies and is set up there.
 
+## Web tabs
+
+A link from the app to another site opens in a tab of the app's window, beside the app's own first tab (a setting in
+the tabs' menu, ⋯, sends links to the system browser instead). The strip over the tabs is the app's own: the tabs, ＋
+for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
+beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
+its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
+the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
+Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
+the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What
+you browse stays on this computer (`browser/` in the app's config folder, the tabs' own Chromium profile `web-<id>`).
+
+A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
+scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
+node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/Autofill-Tools.md#32-isolation-of-a-web-tab),
+`src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
+no tabs and links open in the system browser.
+
 ## Quick access
 
 The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small

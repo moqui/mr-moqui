@@ -523,6 +523,9 @@
         closePanel() {
             state.panel = null;
         },
+        narrowed() {
+            if (state.panel && !call.wide()) call.closePanel();
+        },
         // the call's screen left for the one before it (the call goes on in the floating window)
         minimize() {
             state.panel = null;
@@ -3075,6 +3078,10 @@
         root.addEventListener("keydown", (event) => call.talkKey(event), true);
         root.addEventListener("keyup", (event) => call.talkKey(event), true);
         root.addEventListener("blur", () => call.talkUp());
+        // the call's side panel is chosen when it opens (wide()); a window made narrow under it (the desktop app's side
+        // column beside a web tab, plans/Autofill-Tools.md §3.3) closes the panel, and the call goes on in its
+        // floating window
+        root.addEventListener("resize", () => call.narrowed());
     }
 
     // ---- components (registered by WebrootVue.qvt.js) ----

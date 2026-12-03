@@ -177,6 +177,21 @@ shows, never a server's page.
   page by `moqui.call.hostAction`, so the page owns the call and its media; only the mini window's page may call its
   `call_mini_*` commands.
 
+## Web tabs
+
+`src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
+pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its
+`browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
+IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
+`*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
+or incognito for a private tab), its permissions refused and its new windows tabs. The layout (`browser::layout`)
+covers the app's webview under the tab in front, never hides it, or shows it as a 400 px column (the shell hears
+`moqui-browse` and opens its tray). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
+stays_on`) open in a tab unless the setting says the system browser. History, bookmarks and the settings are JSON
+under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromium's sandbox is off
+(`os::sandbox::web_tabs_allowed`). A webview is made and a window asked off the main thread: every command of the
+tools and the browser is async, as a getter called from an IPC command on the main thread waits on itself.
+
 ## OS integration
 
 `src/os/`, with tray items for the settings:

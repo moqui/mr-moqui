@@ -219,6 +219,13 @@ fn live_json(live: Option<&Live>) -> Value {
     live.map_or(Value::Null, Live::to_json)
 }
 
+/// The live call, for the browser's call chip: null when there is none.
+pub(crate) fn live_json_of(app: &AppHandle) -> Value {
+    app.try_state::<Calls>().map_or(Value::Null, |calls| {
+        live_json(moqui_lib::sync::lock(&calls.inner).live.as_ref())
+    })
+}
+
 /// Ask the main window's page to do `action` to its call.
 pub(crate) fn act(app: &AppHandle, action: &str) {
     let Some(script) = act_script(action) else {
@@ -271,6 +278,8 @@ fn changed(app: &AppHandle, started: bool) {
         let inner = moqui_lib::sync::lock(&calls.inner);
         (inner.live.clone(), inner.dismissed)
     };
+    // the browser's call chip (plans/Autofill-Tools.md §3.9)
+    crate::browser::chrome::tell(app);
     if live.is_none() {
         hide_mini(app);
         return;

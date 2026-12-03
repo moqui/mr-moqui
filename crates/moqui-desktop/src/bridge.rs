@@ -89,6 +89,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
         .manage(Bridge::default())
         .manage(crate::capture::Capture::default())
         .manage(crate::tools::call::Calls::default())
+        .manage(crate::browser::Browser::default())
+        .manage(crate::browser::chrome::Counts::default())
         .plugin(tauri_plugin_notification::init())
         // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -161,7 +163,21 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::tools::call::call_state,
             crate::tools::call::call_status,
             crate::tools::call::call_mini_state,
-            crate::tools::call::call_mini_act
+            crate::tools::call::call_mini_act,
+            crate::browser::chrome::browser_state,
+            crate::browser::chrome::browser_open,
+            crate::browser::chrome::browser_close,
+            crate::browser::chrome::browser_select,
+            crate::browser::chrome::browser_navigate,
+            crate::browser::chrome::browser_go,
+            crate::browser::chrome::browser_panel,
+            crate::browser::chrome::browser_expand,
+            crate::browser::chrome::browser_bookmark,
+            crate::browser::chrome::browser_bookmarks,
+            crate::browser::chrome::browser_history,
+            crate::browser::chrome::browser_clear_history,
+            crate::browser::chrome::browser_settings,
+            crate::browser::chrome::browser_call
         ])
 }
 
@@ -355,6 +371,8 @@ pub(crate) fn push_test(app: AppHandle, title: String, body: Option<String>) -> 
 /// The shell's counts (`shellCounts`, each a number): their total on the tray and the dock or launcher badge.
 #[tauri::command]
 pub(crate) fn set_counts(app: AppHandle, counts: HashMap<String, f64>) {
+    // the web tabs' chrome shows them as badges (plans/Autofill-Tools.md §3.3)
+    crate::browser::chrome::counts(&app, &counts);
     let total = count_total(&counts);
     let state = {
         let bridge = app.state::<Bridge>();

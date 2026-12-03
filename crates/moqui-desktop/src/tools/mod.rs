@@ -36,6 +36,9 @@ pub(crate) fn setup(app: &AppHandle, node: bool) {
     if let Err(err) = app.add_capability(call::capability()) {
         tracing::error!("The call's mini window has no commands: {err}");
     }
+    if let Err(err) = app.add_capability(crate::browser::chrome::capability()) {
+        tracing::error!("The web tabs' chrome has no commands: {err}");
+    }
     if node {
         match app.path().app_config_dir() {
             Ok(dir) => {
