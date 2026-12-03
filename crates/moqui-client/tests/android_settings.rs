@@ -1164,9 +1164,17 @@ fn a_sign_out_takes_the_accounts_chat_notifications_and_shortcuts_off_the_phone(
     let path = android().join("app/src/main/java/org/moqui/mobile/ChatNotifications.kt");
     let chats = lex(&read(&path));
     let forget = body_of(&chats, "fun forgetAccount(").expect("ChatNotifications.forgetAccount");
+    // its room and other notifications (a test, a reminder) go in signOut, with the sign-out counted in the same lock
+    let sign_out = body_of(&chats, "fun signOut(").expect("ChatNotifications.signOut");
     for wanted in [
-        "clearAll(app, plainAccount)",
-        "ChatRules.otherTag(plainAccount, \"\")",
+        "order.signedOut(prefix, account)",
+        "ChatRules.otherTag(account, \"\")",
+        "manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)",
+    ] {
+        assert!(sign_out.contains(wanted), "{}: signOut has no {wanted}", path.display());
+    }
+    for wanted in [
+        "signOut(app, plainAccount)",
         "ChatRules.shortcutId(plainAccount, \"\")",
         "FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED",
         "ShortcutManagerCompat.removeLongLivedShortcuts(app, ids)",
@@ -1186,7 +1194,7 @@ fn a_sign_out_takes_the_accounts_chat_notifications_and_shortcuts_off_the_phone(
     );
     let other = body_of(&chats, "fun showOther(").expect("ChatNotifications.showOther");
     assert!(
-        other.contains("ChatRules.otherTag(account, tag)"),
+        other.contains("ChatRules.otherTag(account, payload.optString(\"tag\""),
         "{}: an account's other notification is not tagged by it",
         path.display()
     );

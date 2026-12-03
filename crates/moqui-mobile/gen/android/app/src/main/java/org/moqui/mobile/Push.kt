@@ -110,6 +110,8 @@ object Push {
                 Log.w(TAG, "A $kind that is not sealed: dropped")
                 return
             }
+            // received now: a sign-out while it is opened leaves it unshown
+            val receivedAt = ChatNotifications.receivedAt()
             Native.open {
                 val opened = if (Native.ensure(app)) Native.openPush(Native.dataDir(app), data["pushId"] ?: "", kind, enc) else null
                 val json = try {
@@ -121,7 +123,7 @@ object Push {
                     Log.w(TAG, "A $kind that does not open: dropped")
                     return@open
                 }
-                ChatNotifications.stamp(json)
+                ChatNotifications.stamp(json, receivedAt)
                 main.post { onOpened(app, json, received) }
             }
             return
@@ -135,6 +137,7 @@ object Push {
                 ContactsSync.requestSyncAll(app)
                 return
             }
+            val receivedAt = ChatNotifications.receivedAt()
             Native.open {
                 val opened = if (Native.ensure(app)) Native.openPush(Native.dataDir(app), data["pushId"] ?: "", kind, enc) else null
                 val json = try {
@@ -146,6 +149,7 @@ object Push {
                     Log.w(TAG, "A contactsChanged that does not open: dropped")
                     return@open
                 }
+                ChatNotifications.stamp(json, receivedAt)
                 main.post { onOpened(app, json, received) }
             }
             return
@@ -160,6 +164,7 @@ object Push {
         }
         // the ring's caller and call are sealed to the account's keys: opened (on the opener's thread, never behind a
         // registration's posts) before it rings
+        val receivedAt = ChatNotifications.receivedAt()
         Native.open {
             val opened = if (Native.ensure(app)) Native.openPush(Native.dataDir(app), data["pushId"] ?: "", kind, enc) else null
             val json = try {
@@ -175,7 +180,7 @@ object Push {
                 if (known) main.post { ChatNotifications.ringNotOpened(app) }
                 return@open
             }
-            ChatNotifications.stamp(json)
+            ChatNotifications.stamp(json, receivedAt)
             main.post { onOpened(app, json, received) }
         }
     }

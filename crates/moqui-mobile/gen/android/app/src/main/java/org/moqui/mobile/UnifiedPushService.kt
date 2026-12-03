@@ -88,6 +88,8 @@ class UnifiedPushService : PushService() {
                 return
             }
             val sealed = message.content
+            // received now: a sign-out while it is opened leaves it unshown
+            val receivedAt = ChatNotifications.receivedAt()
             Native.open {
                 val plain = open(sealed)
                 val opened = try {
@@ -100,7 +102,7 @@ class UnifiedPushService : PushService() {
                     return@open
                 }
                 opened.put("account", account)
-                ChatNotifications.stamp(opened)
+                ChatNotifications.stamp(opened, receivedAt)
                 main.post { Push.onOpened(app, opened, received) }
             }
         }
