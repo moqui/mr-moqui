@@ -141,7 +141,7 @@ fn device_memory_ends_at_its_time_limit() {
     // the app starts again: the key opens from memory with no passphrase, as the same key
     let again = vaults(&client, &keys, KIND_OS);
     assert!(!again.is_open(ACCOUNT, PAGE));
-    let restored = again.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE);
+    let restored = again.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE, &|| true);
     let Restore::Opened(result) = &restored else {
         panic!("not opened: {restored:?}");
     };
@@ -154,7 +154,7 @@ fn device_memory_ends_at_its_time_limit() {
     assert!(!again.is_open(ACCOUNT, PAGE), "the session ends with the memory");
     assert_eq!(kept_files(&client, &keys), (false, false));
     assert_eq!(
-        again.restore_at(ACCOUNT, PAGE, true, &server, T0 + 11 * MINUTE),
+        again.restore_at(ACCOUNT, PAGE, true, &server, T0 + 11 * MINUTE, &|| true),
         Restore::Nothing
     );
 
@@ -170,7 +170,7 @@ fn device_memory_ends_at_its_time_limit() {
     std::fs::write(&path, record.to_string()).unwrap();
     let later = vaults(&client, &keys, KIND_OS);
     assert!(matches!(
-        later.restore_at(ACCOUNT, PAGE, true, &server, T0 + 6 * MINUTE),
+        later.restore_at(ACCOUNT, PAGE, true, &server, T0 + 6 * MINUTE, &|| true),
         Restore::Ended(_)
     ));
     assert_eq!(kept_files(&client, &keys), (false, false));
@@ -194,7 +194,7 @@ fn device_memory_ends_when_the_device_is_revoked() {
     server.revoked = true;
     let fresh = vaults(&client, &keys, KIND_OS);
     assert!(matches!(
-        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE),
+        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE, &|| true),
         Restore::Ended(_)
     ));
     assert!(!fresh.is_open(ACCOUNT, PAGE));
@@ -206,7 +206,7 @@ fn device_memory_ends_when_the_device_is_revoked() {
     server.live.borrow_mut().clear();
     let fresh = vaults(&client, &keys, KIND_OS);
     assert!(matches!(
-        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE),
+        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE, &|| true),
         Restore::Ended(_)
     ));
     assert_eq!(kept_files(&client, &keys), (false, false));
@@ -219,7 +219,7 @@ fn device_memory_ends_when_the_device_is_revoked() {
     }
     let fresh = vaults(&client, &keys, KIND_OS);
     assert!(matches!(
-        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE),
+        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE, &|| true),
         Restore::Ended(_)
     ));
 
@@ -228,7 +228,7 @@ fn device_memory_ends_when_the_device_is_revoked() {
     remembered(&server);
     let fresh = vaults(&client, &keys, KIND_OS);
     assert!(matches!(
-        fresh.restore_at(ACCOUNT, PAGE, false, &server, T0 + MINUTE),
+        fresh.restore_at(ACCOUNT, PAGE, false, &server, T0 + MINUTE, &|| true),
         Restore::Ended(_)
     ));
     assert_eq!(kept_files(&client, &keys), (false, false));
@@ -244,7 +244,14 @@ fn device_memory_ends_when_the_device_is_revoked() {
     let server = FakeServer::default();
     remembered(&server);
     let open = vaults(&client, &keys, KIND_OS);
-    assert!(opened(&open.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE)));
+    assert!(opened(&open.restore_at(
+        ACCOUNT,
+        PAGE,
+        true,
+        &server,
+        T0 + MINUTE,
+        &|| true
+    )));
     let (account, memory_id) = open.memories_in_use().pop().unwrap();
     open.memory_ended(&account, &memory_id);
     assert!(!open.is_open(ACCOUNT, PAGE));
@@ -256,13 +263,20 @@ fn device_memory_ends_when_the_device_is_revoked() {
     server.unreachable = true;
     let fresh = vaults(&client, &keys, KIND_OS);
     assert!(matches!(
-        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE),
+        fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE, &|| true),
         Restore::Unconfirmed(_)
     ));
     assert!(!fresh.is_open(ACCOUNT, PAGE));
     assert_eq!(kept_files(&client, &keys), (true, true));
     server.unreachable = false;
-    assert!(opened(&fresh.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE)));
+    assert!(opened(&fresh.restore_at(
+        ACCOUNT,
+        PAGE,
+        true,
+        &server,
+        T0 + MINUTE,
+        &|| true
+    )));
 }
 
 #[test]
@@ -337,7 +351,7 @@ fn a_lock_in_the_middle_leaves_nothing_behind() {
         ..FakeServer::default()
     };
     assert!(matches!(
-        vaults.restore_at(ACCOUNT, PAGE, true, &locking, T0 + MINUTE),
+        vaults.restore_at(ACCOUNT, PAGE, true, &locking, T0 + MINUTE, &|| true),
         Restore::Unconfirmed(_)
     ));
     assert!(!vaults.is_open(ACCOUNT, PAGE));
@@ -381,7 +395,7 @@ fn a_key_that_needs_the_device_lock_waits_for_it() {
         unlocked: std::sync::atomic::AtomicBool::new(false),
     }));
     assert_eq!(
-        phone.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE),
+        phone.restore_at(ACCOUNT, PAGE, true, &server, T0 + MINUTE, &|| true),
         Restore::NeedsUnlock
     );
     assert_eq!(kept_files(&client, &keys), (true, true), "kept for the unlock");

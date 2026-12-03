@@ -22,24 +22,30 @@
 use moqui_client_tauri::vault::{duration_text, MemoryAsk};
 use tauri::{AppHandle, Manager};
 
-/// The dialog's title, text and confirming button for `ask`; the other button is Cancel.
-pub(crate) fn words(ask: MemoryAsk) -> (&'static str, String, &'static str) {
+/// The dialog's title, text and confirming button for `ask` of `account` (as `vault::account_text` names it, from the
+/// app's record; empty when the app has none); the other button is Cancel.
+pub(crate) fn words(ask: MemoryAsk, account: &str) -> (&'static str, String, &'static str) {
+    let asked = if account.is_empty() {
+        "Your vault page asked for this".to_string()
+    } else {
+        format!("The vault page of {account} asked for this")
+    };
     match ask {
         MemoryAsk::Remember { minutes } => (
             "Remember your vault key on this computer?",
             format!(
                 "MR Moqui keeps your vault key on this computer for {}. Until then your vault opens here without its \
-                 passphrase, for anyone using this computer as you. Your vault page asked for this; if you did not, \
-                 choose Cancel.",
+                 passphrase, for anyone using this computer as you. {asked}; if you did not, choose Cancel.",
                 duration_text(minutes)
             ),
             "Remember",
         ),
         MemoryAsk::Restore => (
             "Open your vault with the key this computer remembers?",
-            "Your vault opens without its passphrase, with the key this computer keeps. Your vault page asked for \
-             this; if you did not, choose Cancel."
-                .to_string(),
+            format!(
+                "Your vault opens without its passphrase, with the key this computer keeps. {asked}; if you did not, \
+                 choose Cancel."
+            ),
             "Open",
         ),
     }
@@ -56,8 +62,8 @@ pub(crate) fn accepted(answer: &rfd::MessageDialogResult, accept: &str) -> bool 
 }
 
 /// Ask the person, shown on the main thread and waited for on this one (never the main thread): whether they confirmed.
-pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk) -> bool {
-    let (title, text, accept) = words(ask);
+pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk, account: &str) -> bool {
+    let (title, text, accept) = words(ask, account);
     let (sender, receiver) = std::sync::mpsc::channel();
     let shown = app.run_on_main_thread(move || {
         let answer = rfd::AsyncMessageDialog::new()
@@ -85,17 +91,24 @@ mod tests {
     use super::{accepted, words};
     use moqui_client_tauri::vault::MemoryAsk;
 
-    /// The dialog's words are the app's: the time it names is the one the vault keeps the key for, and only its own
-    /// confirming button (or Ok) is a yes.
+    /// The dialog's words are the app's: the time it names is the one the vault keeps the key for, it names the account
+    /// that asks, and only its own confirming button (or Ok) is a yes.
     #[test]
     fn the_vault_memory_dialog_says_what_it_does_and_only_its_button_confirms() {
-        let (title, text, accept) = words(MemoryAsk::Remember { minutes: 90 });
+        let (title, text, accept) = words(MemoryAsk::Remember { minutes: 90 }, "john.doe on moqui.example");
         assert!(title.contains("Remember"));
         assert!(text.contains("for 1 hour 30 minutes."), "{text}");
+        assert!(
+            text.contains("The vault page of john.doe on moqui.example asked for this"),
+            "{text}"
+        );
         assert_eq!(accept, "Remember");
-        let (_, text, accept) = words(MemoryAsk::Restore);
+        let (_, text, accept) = words(MemoryAsk::Restore, "john.doe on moqui.example");
         assert!(text.contains("without its passphrase"), "{text}");
+        assert!(text.contains("john.doe on moqui.example"), "{text}");
         assert_eq!(accept, "Open");
+        let (_, text, _) = words(MemoryAsk::Restore, "");
+        assert!(text.contains("Your vault page asked for this"), "{text}");
         assert!(accepted(&rfd::MessageDialogResult::Ok, "Open"));
         assert!(accepted(&rfd::MessageDialogResult::Custom("Open".to_string()), "Open"));
         assert!(!accepted(

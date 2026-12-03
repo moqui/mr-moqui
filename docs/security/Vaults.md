@@ -536,12 +536,17 @@ process.
 - **Device memory** (§3.5). With the personal key open, the user may have the app remember it for a time
   (`remember(minutes)`, at most 24 hours and at most `vault@device-memory-max-hours`, 8 by default; 0 offers none). It
   goes on only once the person confirms in the app's own native dialog ("Remember your vault key on this computer?",
-  naming the time; `ShellHost::confirm_vault_memory`: `rfd` on the desktop, an `AlertDialog` guarded against touches
-  through another app's window on Android, `VaultConfirm.kt`), whose words are the app's, never the page's: a server
-  page's script can call the app's IPC itself with any argument, so nothing the page sends counts as consent. One such
-  dialog shows at a time, a call with nothing to ask about (no key store, no key open, nothing kept) asks nothing, and a
-  page that left the vault screens while it showed gets nothing. On Linux the dialog is zenity's; without zenity the
-  answer is Cancel and device memory is refused. The private halves are wrapped (`personal::wrap_with_device_key`; the memory's id, user and end time in the
+  naming the time and the account from the app's own record, "john.doe on moqui.example";
+  `ShellHost::confirm_vault_memory`: `rfd` on the desktop, an `AlertDialog` guarded against touches through another
+  app's window on Android, `VaultConfirm.kt`), whose words are the app's, never the page's: a server page's script can
+  call the app's IPC itself with any argument, so nothing the page sends counts as consent. One such dialog shows at a
+  time; after the person declines, the app asks nothing more about the account's device memory for 30 seconds, from
+  any page (`DECLINE_PAUSE_MS`), so a page cannot put it up again and again. A call with nothing to ask about (no key
+  store, no key open, nothing kept) asks nothing, and a page that left the vault screens while it showed gets nothing.
+  A restore asks under the account's memory lock once it has read the memory kept (`Vaults::restore_at`'s `confirm`),
+  so a memory another page's remember records while the restore waits is never opened unasked. On Linux the dialog is
+  zenity's; without zenity the answer is Cancel and device memory is refused. The private halves are wrapped
+  (`personal::wrap_with_device_key`; the memory's id, user and end time in the
   associated data) into `vault/<account>.memory.json`, under a key made by HKDF of two halves
   (`personal::device_wrap_key`): the device's, kept in its key store, and the server record's 32-byte secret
   (`memorySecret`, an encrypted field), which `check#VaultDeviceMemory` hands only to a device's key and only while the

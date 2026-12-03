@@ -939,13 +939,14 @@ impl ShellHost for MobileHost {
     }
 
     /// `VaultConfirm.confirm`, the app's own dialog with the app's words; no off Android, where nothing can ask.
-    fn confirm_vault_memory(&self, ask: moqui_client_tauri::vault::MemoryAsk) -> bool {
+    fn confirm_vault_memory(&self, ask: moqui_client_tauri::vault::MemoryAsk, account: &str) -> bool {
         #[cfg(target_os = "android")]
-        return crate::android::vault_confirm(ask.action(), ask.minutes())
+        return crate::android::vault_confirm(ask.action(), ask.minutes(), account)
             .inspect_err(|err| log::error!("The vault's device memory dialog did not show: {err}"))
             .unwrap_or(false);
         #[cfg(not(target_os = "android"))]
         {
+            let _ = account;
             log::info!("No dialog for the vault's device memory here: {} refused", ask.action());
             false
         }

@@ -31,12 +31,16 @@
 //! - `vault_memory`: device memory, `state`, `remember` (`minutes`), `restore` and `forget`. Remember and restore go on
 //!   only once the person says so in the app's own native dialog ([`ShellHost::confirm_vault_memory`]), whose words are
 //!   the app's, never the page's: a server page's script can reach the IPC with any argument, so nothing the page sends
-//!   (a click it reports) counts as the person's consent. A restore asks the server for its half of the key first. On
+//!   (a click it reports) counts as the person's consent. The dialog names the account, one shows at a time, none for
+//!   half a minute after the person declines ([`MemoryAsking`]), and a restore asks under the account's memory lock,
+//!   once it has read a memory kept. A restore asks the server for its half of the key first. On
 //!   the phone the Keystore then asks for the lock screen or a biometric at each use; on the desktop the OS key store
 //!   opens with the computer's sign-in, so the dialog and that store's access control are what a restore relies on.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use moqui_client::app::Client;
 use moqui_client::vault::server::{MemoryServer, RestMemoryServer};
@@ -192,29 +196,95 @@ pub fn duration_text(minutes: u32) -> String {
     }
 }
 
+/// How long after the person declines the app asks nothing more about the account's device memory, so a page cannot
+/// put the dialog up again and again until a tired person says yes.
+pub const DECLINE_PAUSE_MS: i64 = 30_000;
+
+/// The app's dialog of the vault's device memory, kept on the client's state: whether one is showing (one at a time,
+/// so a page cannot pile them up), and when the person last declined, by account ([`DECLINE_PAUSE_MS`]).
+#[derive(Default)]
+pub struct MemoryAsking {
+    pub showing: AtomicBool,
+    pub declined: Mutex<HashMap<String, i64>>,
+}
+
+/// The longest account name the dialog shows, in characters; more is cut with an ellipsis.
+const WHO_MAX: usize = 120;
+
+/// The account as the app's dialog names it, from the app's own record (never the page): "john.doe on moqui.example",
+/// on one line (control characters and runs of spaces as one space), with no format characters (bidi overrides,
+/// zero-width ones) that could reorder or hide what the dialog shows, at most [`WHO_MAX`] characters.
+pub fn account_text(username: &str, server: &str) -> String {
+    let host = tauri::Url::parse(server)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_else(|| server.to_string());
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !is_format_char(*c))
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let text = match (plain(username), plain(&host)) {
+        (user, host) if user.is_empty() => host,
+        (user, host) if host.is_empty() => user,
+        (user, host) => format!("{user} on {host}"),
+    };
+    if text.chars().count() > WHO_MAX {
+        format!("{}…", text.chars().take(WHO_MAX - 1).collect::<String>())
+    } else {
+        text
+    }
+}
+
+/// A Unicode format character (category Cf) of those that change how text shows: the soft hyphen, the Arabic letter
+/// mark, zero-width spaces and joiners, the directional marks, embeddings, overrides and isolates, and the BOM.
+fn is_format_char(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// One page's device memory call, run off the async runtime: the vault, the host that asks the person, and whether
 /// the page may still call the vault once the person answered (it may have left the vault screens meanwhile).
 pub(crate) struct MemoryCall<'a> {
     pub(crate) core: &'a Client,
     pub(crate) shell: &'a dyn ShellHost,
-    /// One of these dialogs is showing: one at a time, so a page cannot pile them up.
-    pub(crate) asking: &'a AtomicBool,
+    pub(crate) asking: &'a MemoryAsking,
     pub(crate) account: &'a str,
     pub(crate) page: &'a str,
     pub(crate) still: &'a dyn Fn() -> bool,
 }
 
 impl MemoryCall<'_> {
-    /// The person's answer to `ask` in the app's own dialog: refused when they declined, when another of these dialogs
-    /// is showing, or when the page may no longer call the vault.
+    /// The person's answer to `ask` in the app's own dialog, which names the account: refused within
+    /// [`DECLINE_PAUSE_MS`] of the person's last decline for the account, when another of these dialogs is showing,
+    /// when they decline (or the dialog fails), or when the page may no longer call the vault.
     fn confirm(&self, ask: MemoryAsk) -> Result<(), String> {
-        if self.asking.swap(true, Ordering::SeqCst) {
+        let now = now_ms();
+        let paused = moqui_lib::sync::lock(&self.asking.declined)
+            .get(self.account)
+            .is_some_and(|at| now.saturating_sub(*at) < DECLINE_PAUSE_MS && now >= *at);
+        if paused {
+            return Err("This was declined a moment ago: try again in half a minute".to_string());
+        }
+        if self.asking.showing.swap(true, Ordering::SeqCst) {
             return Err("The app is already asking about the vault key on this device".to_string());
         }
-        let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.shell.confirm_vault_memory(ask)))
-            .unwrap_or(false);
-        self.asking.store(false, Ordering::SeqCst);
+        let who = self
+            .core
+            .account(self.account)
+            .map(|(account, _)| account_text(&account.username, &account.server))
+            .unwrap_or_default();
+        let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.shell.confirm_vault_memory(ask, &who)
+        }))
+        .unwrap_or(false);
+        self.asking.showing.store(false, Ordering::SeqCst);
         if !yes {
+            moqui_lib::sync::lock(&self.asking.declined).insert(self.account.to_string(), now_ms());
             return Err(match ask {
                 MemoryAsk::Remember { .. } => "The key was not remembered: it was not confirmed in the app's dialog",
                 MemoryAsk::Restore => {
@@ -248,17 +318,30 @@ impl MemoryCall<'_> {
     }
 
     /// Open the personal key from device memory into the page, with `server`, once the person confirms; `signed_in`:
-    /// whether the account still has its device key here. With nothing kept, or the account signed out, nothing can
-    /// open and nothing is asked.
+    /// whether the account still has its device key here. The vault asks under the account's memory lock, once it
+    /// has read a memory kept ([`Vaults::restore_at`]), so one another page's remember records meanwhile is never
+    /// opened unasked; with nothing kept, or the account signed out, nothing can open and nothing is asked.
+    ///
+    /// [`Vaults::restore_at`]: moqui_client::vault::Vaults::restore_at
     pub(crate) fn restore(&self, signed_in: bool, server: &dyn MemoryServer) -> Result<Value, String> {
-        let vault = self.core.vault();
-        let kept = !vault.memory_state_at(self.account, self.page, now_ms())["until"].is_null();
-        if kept && signed_in {
-            self.confirm(MemoryAsk::Restore)?;
+        let refused = RefCell::new(None);
+        let confirm = || match self.confirm(MemoryAsk::Restore) {
+            Ok(()) => true,
+            Err(why) => {
+                *refused.borrow_mut() = Some(why);
+                false
+            }
+        };
+        let restored = self
+            .core
+            .vault()
+            .restore_at(self.account, self.page, signed_in, server, now_ms(), &confirm);
+        match restored {
+            Restore::Declined => Err(refused
+                .take()
+                .unwrap_or_else(|| "The key was not opened from this device".to_string())),
+            other => Ok(other.to_json()),
         }
-        Ok(vault
-            .restore_at(self.account, self.page, signed_in, server, now_ms())
-            .to_json())
     }
 }
 

@@ -103,7 +103,8 @@ own `/qapps`), never both:
   it keeps the key or opens it, the app asks in its own dialog (`VaultConfirm.kt`, guarded as live location's Send is:
   other apps' overlays hidden, touches through another window refused, the button enabled a second after focus), with
   the app's words: "Remember your vault key on this phone?" with the time, or "Open your vault with the key this phone
-  remembers?". The page sends only the action and the minutes, as a server page's script can call the IPC itself
+  remembers?", naming the account; not again for 30 seconds after Not now. The page sends only the action and the
+  minutes, as a server page's script can call the IPC itself
   ([Vaults](../security/Vaults.md#the-desktop-and-mobile-apps)).
 - **No backup.** `allowBackup` is off and `data_extraction_rules.xml` excludes every file from cloud backups and device
   transfers: the private files hold each account's store (its mail and chat) and the sealed keys, whose Keystore key

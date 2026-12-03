@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
+use std::sync::{Barrier, Mutex};
 
 use moqui_client::keys::FileKeyStore;
 use moqui_client::vault::memory::{Key32, StoreMemoryKeys, KIND_OS};
@@ -22,7 +22,9 @@ use moqui_client::vault::server::{MemoryServer, Registered, ServerError};
 use serde_json::{json, Value};
 use tauri::http::{HeaderMap, HeaderValue};
 
-use super::{duration_text, is_vault_screen, note_request, MemoryAsk, MemoryCall};
+use super::{
+    account_text, duration_text, is_vault_screen, note_request, MemoryAsk, MemoryAsking, MemoryCall, DECLINE_PAUSE_MS,
+};
 use crate::tests::{fixture, Fixture};
 
 fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
@@ -94,16 +96,22 @@ fn a_page_may_call_the_vault_only_from_a_vault_screens_document() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A server's live memories and their secrets.
+/// A server's live memories and their secrets; with a `gate`, a register waits at it twice (it has started, then it
+/// may go on), as a slow round trip would.
 #[derive(Default)]
 struct FakeServer {
-    live: RefCell<BTreeMap<String, [u8; 32]>>,
+    live: Mutex<BTreeMap<String, [u8; 32]>>,
+    gate: Option<Barrier>,
 }
 
 impl MemoryServer for FakeServer {
     fn register(&self, memory_id: &str, _key: &str, _device: &str, minutes: u32) -> Result<Registered, ServerError> {
+        if let Some(gate) = &self.gate {
+            gate.wait();
+            gate.wait();
+        }
         let secret = [7_u8; 32];
-        self.live.borrow_mut().insert(memory_id.to_string(), secret);
+        moqui_lib::sync::lock(&self.live).insert(memory_id.to_string(), secret);
         Ok(Registered {
             until: moqui_client::vault::now_ms() + i64::from(minutes) * 60_000,
             secret: Key32::from_bytes(secret),
@@ -111,37 +119,66 @@ impl MemoryServer for FakeServer {
     }
 
     fn check(&self, memory_id: &str) -> Result<Option<Key32>, ServerError> {
-        Ok(self.live.borrow().get(memory_id).map(|bytes| Key32::from_bytes(*bytes)))
+        Ok(moqui_lib::sync::lock(&self.live)
+            .get(memory_id)
+            .map(|bytes| Key32::from_bytes(*bytes)))
     }
 
     fn forget(&self, memory_id: &str) -> Result<(), ServerError> {
-        self.live.borrow_mut().remove(memory_id);
+        moqui_lib::sync::lock(&self.live).remove(memory_id);
         Ok(())
     }
 }
 
+/// A client whose account (`john.doe` of `https://moqui.example`) has device memory keys, and a page of it with its
+/// personal key open.
+fn memory_fixture(name: &str, page: &str) -> Fixture {
+    let fixture = fixture(name, true);
+    let vault = fixture.state.core.vault();
+    vault.set_memory_keys(Box::new(StoreMemoryKeys::new(
+        Box::new(FileKeyStore::new(&fixture.dir.join("memory-keys"))),
+        KIND_OS,
+    )));
+    vault
+        .call(
+            &fixture.account,
+            page,
+            "personal_make",
+            json!({ "personal_key_id": "pk-john", "user_id": "EX_JOHN_DOE", "passphrase": "pass phrase" }),
+        )
+        .unwrap();
+    assert!(vault.is_open(&fixture.account, page));
+    fixture
+}
+
 /// V5 review: a server page's script can call `vault_memory` with any argument (the bridge's `gesture` flag was one it
 /// could forge, and the command no longer takes one), so remembering the vault key on the device and opening it from
-/// there go on only once the person says so in the app's own dialog: declined, nothing is registered, kept or opened;
-/// confirmed, they proceed. A call with nothing to ask about asks nothing, and a page that left the vault screens while
-/// the dialog showed gets nothing.
+/// there go on only once the person says so in the app's own dialog, which names the account: declined, nothing is
+/// registered, kept or opened; confirmed, they proceed. A call with nothing to ask about asks nothing, and a page that
+/// left the vault screens while the dialog showed gets nothing.
 #[test]
 fn remembering_and_opening_the_key_from_the_device_need_the_persons_answer_in_the_apps_dialog() {
+    let page = "remote-1";
     let Fixture {
         state,
         dir,
         account,
         host,
-    } = fixture("vault-memory-confirm", true);
-    let page = "remote-1";
+    } = memory_fixture("vault-memory-confirm", page);
     let vault = state.core.vault();
-    vault.set_memory_keys(Box::new(StoreMemoryKeys::new(
-        Box::new(FileKeyStore::new(&dir.join("memory-keys"))),
-        KIND_OS,
-    )));
     let server = FakeServer::default();
     let answer = |yes: bool| *moqui_lib::sync::lock(&host.vault_answer) = yes;
-    let asked = || std::mem::take(&mut *moqui_lib::sync::lock(&host.vault_asked));
+    let asked = || -> Vec<MemoryAsk> {
+        std::mem::take(&mut *moqui_lib::sync::lock(&host.vault_asked))
+            .into_iter()
+            .map(|(ask, who)| {
+                assert_eq!(who, "john.doe on moqui.example");
+                ask
+            })
+            .collect()
+    };
+    // the pause after a decline, which its own test checks, let go of here
+    let pause_over = || moqui_lib::sync::lock(&state.vault_asking.declined).clear();
     let still = || true;
     let call = MemoryCall {
         core: &state.core,
@@ -151,45 +188,41 @@ fn remembering_and_opening_the_key_from_the_device_need_the_persons_answer_in_th
         page,
         still: &still,
     };
+    let other = MemoryCall {
+        page: "remote-2",
+        ..call
+    };
 
-    // no key open: refused with no dialog
-    let refused = call.remember(10, "a test", &server).unwrap_err();
+    // no key open on that page: refused with no dialog
+    let refused = other.remember(10, "a test", &server).unwrap_err();
     assert!(refused.contains("Open your vault key first"), "{refused}");
     assert!(asked().is_empty());
-
-    vault
-        .call(
-            &account,
-            page,
-            "personal_make",
-            json!({ "personal_key_id": "pk-john", "user_id": "EX_JOHN_DOE", "passphrase": "pass phrase" }),
-        )
-        .unwrap();
-    assert!(vault.is_open(&account, page));
 
     // declined: nothing registered or kept
     answer(false);
     let refused = call.remember(10, "a test", &server).unwrap_err();
     assert!(refused.contains("not confirmed"), "{refused}");
     assert_eq!(asked(), vec![MemoryAsk::Remember { minutes: 10 }]);
-    assert!(server.live.borrow().is_empty());
+    assert!(moqui_lib::sync::lock(&server.live).is_empty());
     let until = vault.memory_state_at(&account, page, moqui_client::vault::now_ms())["until"].clone();
     assert_eq!(until, Value::Null);
+    pause_over();
 
     // confirmed: remembered
     answer(true);
     let remembered = call.remember(10, "a test", &server).unwrap();
     assert!(remembered["until"].is_i64(), "{remembered}");
     assert_eq!(asked(), vec![MemoryAsk::Remember { minutes: 10 }]);
-    assert_eq!(server.live.borrow().len(), 1);
+    assert_eq!(moqui_lib::sync::lock(&server.live).len(), 1);
 
-    // the page locks; declined, the key stays shut
+    // the page locks; declined, the key stays shut, and the server is not asked
     vault.lock(&account);
     answer(false);
     let refused = call.restore(true, &server).unwrap_err();
     assert!(refused.contains("not confirmed"), "{refused}");
     assert_eq!(asked(), vec![MemoryAsk::Restore]);
     assert!(!vault.is_open(&account, page));
+    pause_over();
 
     // confirmed, but the page left the vault screens while the dialog showed: nothing opens
     answer(true);
@@ -197,13 +230,14 @@ fn remembering_and_opening_the_key_from_the_device_need_the_persons_answer_in_th
     let left = MemoryCall { still: &gone, ..call };
     assert!(left.restore(true, &server).is_err());
     assert!(!vault.is_open(&account, page));
+    pause_over();
 
     // another of the vault's dialogs showing: refused with no second dialog
     asked();
-    state.vault_asking.store(true, Ordering::SeqCst);
+    state.vault_asking.showing.store(true, Ordering::SeqCst);
     assert!(call.restore(true, &server).is_err());
     assert!(asked().is_empty());
-    state.vault_asking.store(false, Ordering::SeqCst);
+    state.vault_asking.showing.store(false, Ordering::SeqCst);
 
     // confirmed: opened
     let opened = call.restore(true, &server).unwrap();
@@ -211,11 +245,154 @@ fn remembering_and_opening_the_key_from_the_device_need_the_persons_answer_in_th
     assert_eq!(asked(), vec![MemoryAsk::Restore]);
     assert!(vault.is_open(&account, page));
 
-    // nothing kept: nothing to open, and nothing asked
+    // nothing kept, or the account signed out: nothing to open, and nothing asked
     vault.lock(&account);
     vault.forget(&account);
     assert_eq!(call.restore(true, &server).unwrap()["reason"], json!("none"));
+    assert_eq!(call.restore(false, &server).unwrap()["reason"], json!("none"));
     assert!(asked().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Review of the dialog: a restore that read nothing kept must not open, unasked, a memory another page's remember
+/// records while it waits. Page 1's remember is confirmed and its register is under way (holding the account's memory
+/// lock) when page 2 restores: page 2's restore waits for it, then asks the person before it opens anything.
+#[test]
+fn a_restore_while_another_page_remembers_asks_before_it_opens() {
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = memory_fixture("vault-memory-race", "remote-1");
+    let vault = state.core.vault();
+    let server = FakeServer {
+        gate: Some(Barrier::new(2)),
+        ..FakeServer::default()
+    };
+    *moqui_lib::sync::lock(&host.vault_answer) = true;
+    let restored = std::thread::scope(|scope| {
+        let remembering = scope.spawn(|| {
+            let still = || true;
+            MemoryCall {
+                core: &state.core,
+                shell: state.shell.as_ref(),
+                asking: &state.vault_asking,
+                account: &account,
+                page: "remote-1",
+                still: &still,
+            }
+            .remember(10, "a test", &server)
+        });
+        // the register has started: the remember was confirmed, and nothing is kept yet
+        server.gate.as_ref().unwrap().wait();
+        assert!(vault.memory_state_at(&account, "remote-2", moqui_client::vault::now_ms())["until"].is_null());
+        *moqui_lib::sync::lock(&host.vault_answer) = false;
+        let restoring = scope.spawn(|| {
+            let still = || true;
+            MemoryCall {
+                core: &state.core,
+                shell: state.shell.as_ref(),
+                asking: &state.vault_asking,
+                account: &account,
+                page: "remote-2",
+                still: &still,
+            }
+            .restore(true, &server)
+        });
+        // the restore is waiting on the account's memory lock before the register goes on
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        server.gate.as_ref().unwrap().wait();
+        assert!(remembering.join().unwrap().is_ok());
+        restoring.join().unwrap()
+    });
+    let asks: Vec<MemoryAsk> = moqui_lib::sync::lock(&host.vault_asked)
+        .iter()
+        .map(|(ask, _)| *ask)
+        .collect();
+    assert_eq!(asks, vec![MemoryAsk::Remember { minutes: 10 }, MemoryAsk::Restore]);
+    assert!(restored.is_err(), "{restored:?}");
+    assert!(!vault.is_open(&account, "remote-2"), "never opened unasked");
+    assert!(!vault.memory_state_at(&account, "remote-2", moqui_client::vault::now_ms())["until"].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Review of the dialog: after the person declines, the app asks nothing more about the account's device memory for
+/// half a minute, from any page, so a page cannot put the dialog up again and again; then it asks again.
+#[test]
+fn after_a_decline_the_app_asks_again_only_after_a_pause() {
+    let page = "remote-1";
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = memory_fixture("vault-memory-pause", page);
+    let server = FakeServer::default();
+    let still = || true;
+    let call = MemoryCall {
+        core: &state.core,
+        shell: state.shell.as_ref(),
+        asking: &state.vault_asking,
+        account: &account,
+        page,
+        still: &still,
+    };
+    let asks = || std::mem::take(&mut *moqui_lib::sync::lock(&host.vault_asked)).len();
+
+    assert!(call.remember(10, "a test", &server).is_err());
+    assert_eq!(asks(), 1);
+    // at once, and from another page of the account: refused with no dialog
+    *moqui_lib::sync::lock(&host.vault_answer) = true;
+    let refused = call.remember(10, "a test", &server).unwrap_err();
+    assert!(refused.contains("a moment ago"), "{refused}");
+    let other = MemoryCall {
+        page: "remote-2",
+        ..call
+    };
+    assert!(other.confirm(MemoryAsk::Restore).is_err());
+    assert_eq!(asks(), 0);
+    assert!(moqui_lib::sync::lock(&server.live).is_empty());
+
+    // half a minute later it asks again
+    let earlier = moqui_client::vault::now_ms() - DECLINE_PAUSE_MS - 1;
+    moqui_lib::sync::lock(&state.vault_asking.declined).insert(account.clone(), earlier);
+    assert!(call.remember(10, "a test", &server).is_ok());
+    assert_eq!(asks(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A dialog that fails (the host panics) is a no, and gives the dialog's turn back: the next call can ask.
+#[test]
+fn a_dialog_that_fails_is_a_no_and_gives_the_turn_back() {
+    let page = "remote-1";
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = memory_fixture("vault-memory-panic", page);
+    let server = FakeServer::default();
+    let still = || true;
+    let call = MemoryCall {
+        core: &state.core,
+        shell: state.shell.as_ref(),
+        asking: &state.vault_asking,
+        account: &account,
+        page,
+        still: &still,
+    };
+    *moqui_lib::sync::lock(&host.vault_answer) = true;
+    *moqui_lib::sync::lock(&host.vault_panics) = true;
+    assert!(call.remember(10, "a test", &server).is_err());
+    assert!(
+        !state.vault_asking.showing.load(Ordering::SeqCst),
+        "the dialog's turn is given back"
+    );
+    assert!(moqui_lib::sync::lock(&server.live).is_empty());
+    *moqui_lib::sync::lock(&host.vault_panics) = false;
+    moqui_lib::sync::lock(&state.vault_asking.declined).clear();
+    assert!(call.remember(10, "a test", &server).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -240,7 +417,7 @@ fn a_host_with_no_dialog_refuses_device_memory() {
     let Fixture {
         state, dir, account, ..
     } = fixture("vault-memory-no-dialog", true);
-    let asking = AtomicBool::new(false);
+    let asking = MemoryAsking::default();
     let still = || true;
     let call = MemoryCall {
         core: &state.core,
@@ -252,8 +429,28 @@ fn a_host_with_no_dialog_refuses_device_memory() {
     };
     assert!(call.confirm(MemoryAsk::Restore).is_err());
     assert!(call.confirm(MemoryAsk::Remember { minutes: 5 }).is_err());
-    assert!(!asking.load(Ordering::SeqCst), "the dialog's turn is given back");
+    assert!(
+        !asking.showing.load(Ordering::SeqCst),
+        "the dialog's turn is given back"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The dialog names the account from the app's record, on one line, with nothing that could reorder or hide its text.
+#[test]
+fn the_dialog_names_the_account_plainly() {
+    assert_eq!(
+        account_text("john.doe", "https://moqui.example"),
+        "john.doe on moqui.example"
+    );
+    assert_eq!(account_text("", "https://moqui.example:8443/x"), "moqui.example");
+    assert_eq!(
+        account_text("evil\u{202e}eod.nhoj\n\u{200b}x", "https://moqui.example"),
+        "evileod.nhoj x on moqui.example"
+    );
+    let long = account_text(&"a".repeat(300), "https://moqui.example");
+    assert_eq!(long.chars().count(), 120);
+    assert!(long.ends_with('…'));
 }
 
 #[test]

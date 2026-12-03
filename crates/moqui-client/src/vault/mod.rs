@@ -110,6 +110,8 @@ pub enum Restore {
     NeedsUnlock,
     /// The server could not confirm the memory, or the page locked while it opened: it is kept, and not opened.
     Unconfirmed(String),
+    /// The person did not confirm the open in the app's own dialog: it is kept, and not opened.
+    Declined,
 }
 
 impl Restore {
@@ -121,6 +123,7 @@ impl Restore {
             Self::Ended(why) => json!({ "opened": false, "reason": "ended", "message": why }),
             Self::NeedsUnlock => json!({ "opened": false, "reason": "unlock" }),
             Self::Unconfirmed(why) => json!({ "opened": false, "reason": "unconfirmed", "message": why }),
+            Self::Declined => json!({ "opened": false, "reason": "declined" }),
         }
     }
 }
@@ -591,7 +594,10 @@ impl Vaults {
 
     /// Open `account`'s personal key from device memory into its page `page`, with the server's half of the memory's
     /// key, which the server gives only while the memory is live. `signed_in`: whether the account still has its device
-    /// key here.
+    /// key here. `confirm`: the person's consent (the app's own dialog), asked under the account's memory lock once a
+    /// memory is kept and before the server is asked, so a memory a remember of another page records meanwhile is never
+    /// opened unasked; not asked when nothing is kept or the account is signed out. While it asks, the account's other
+    /// device memory changes wait.
     pub fn restore_at(
         &self,
         account: &str,
@@ -599,6 +605,7 @@ impl Vaults {
         signed_in: bool,
         server: &dyn MemoryServer,
         now: i64,
+        confirm: &dyn Fn() -> bool,
     ) -> Restore {
         if !memory::plain_name(account) || page.is_empty() {
             return Restore::Nothing;
@@ -613,6 +620,9 @@ impl Vaults {
         if !signed_in {
             self.forget_held(account);
             return Restore::Ended("the account is signed out on this device".to_string());
+        }
+        if !confirm() {
+            return Restore::Declined;
         }
         let secret = match server.check(&record.memory_id) {
             Ok(Some(secret)) => secret,

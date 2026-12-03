@@ -98,10 +98,12 @@
     <string name="vault_unlock_reason">Confirm it is you to use the vault key this phone remembers</string>
     <!-- the app's own question before device memory keeps or opens the key (VaultConfirm.kt): the page cannot answer it -->
     <string name="vault_remember_title">Remember your vault key on this phone?</string>
-    <string name="vault_remember_text">The app keeps your vault key on this phone for %1$s. Until then your vault opens here without its passphrase, after the phone\'s lock or a biometric. Your vault page asked for this; if you did not, choose Not now.</string>
+    <string name="vault_remember_text">The app keeps your vault key on this phone for %1$s. Until then your vault opens here without its passphrase, after the phone\'s lock or a biometric. %2$s</string>
     <string name="vault_remember">Remember</string>
     <string name="vault_restore_title">Open your vault with the key this phone remembers?</string>
-    <string name="vault_restore_text">Your vault opens without its passphrase, with the key this phone keeps, after the phone\'s lock or a biometric. Your vault page asked for this; if you did not, choose Not now.</string>
+    <string name="vault_restore_text">Your vault opens without its passphrase, with the key this phone keeps, after the phone\'s lock or a biometric. %1$s</string>
+    <string name="vault_asked">Your vault page asked for this; if you did not, choose Not now.</string>
+    <string name="vault_asked_by">The vault page of %1$s asked for this; if you did not, choose Not now.</string>
     <string name="vault_restore">Open</string>
     <string name="vault_hours_minutes">%1$s %2$s</string>
     <plurals name="vault_minutes">

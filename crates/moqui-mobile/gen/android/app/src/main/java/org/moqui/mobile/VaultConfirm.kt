@@ -22,26 +22,28 @@ object VaultConfirm {
     private const val WAIT_S = 60L
 
     /**
-     * Whether the person confirmed `action`: `remember` (keep the key for `minutes`) or `restore`. No without the app's
-     * activity, with the app no longer in front when they answered, or with no answer in a minute. Waits for the
-     * answer, so never on the main thread.
+     * Whether the person confirmed `action`: `remember` (keep the key for `minutes`) or `restore`, asked for by the
+     * vault page of `account` (the app's own record of it, "john.doe on moqui.example", made plain by the host; empty
+     * when it has none). No without the app's activity, with the app no longer in front when they answered, or with no
+     * answer in a minute. Waits for the answer, so never on the main thread.
      */
     @JvmStatic
-    fun confirm(context: Context, action: String, minutes: Int): Boolean {
+    fun confirm(context: Context, action: String, minutes: Int, account: String): Boolean {
         val activity = CallManager.appActivity() ?: return false
         val app = context.applicationContext
+        val asked = if (account.isBlank()) app.getString(R.string.vault_asked) else app.getString(R.string.vault_asked_by, account)
         val title: Int
         val text: String
         val accept: Int
         when (action) {
             "remember" -> {
                 title = R.string.vault_remember_title
-                text = app.getString(R.string.vault_remember_text, duration(app, minutes))
+                text = app.getString(R.string.vault_remember_text, duration(app, minutes), asked)
                 accept = R.string.vault_remember
             }
             "restore" -> {
                 title = R.string.vault_restore_title
-                text = app.getString(R.string.vault_restore_text)
+                text = app.getString(R.string.vault_restore_text, asked)
                 accept = R.string.vault_restore
             }
             else -> return false
