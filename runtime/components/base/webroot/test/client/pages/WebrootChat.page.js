@@ -1651,6 +1651,45 @@ test("a draft sealed under this device's store key opens again here only, and a 
     }
 });
 
+test("a browser with a device listens for its wakes before the store opens, and a to-device wake opens it; with no device, none is made", async () => {
+    // a fresh copy of the module, loaded while the page has a user, a notification client and this browser's device pointer
+    // (the desktop shell loads the crypto module on demand: a request to verify came while no store was open and was lost)
+    const was = { vue: moqui.webrootVue, crypto: moqui.crypto, fetch: globalThis.fetch };
+    const pointer = moqui.scopedKey("moqui.crypto.device.waker");
+    const heard = {};
+    moqui.webrootVue = { userId: "waker", notificationClient: { registerListener: (topic, fn) => { heard[topic] = fn; return () => null; } } };
+    localStorage.setItem(pointer, JSON.stringify({ deviceId: "WD1", user_id: "@waker:example" }));
+    globalThis.fetch = () => Promise.reject(new Error("no server here"));
+    try {
+        await new Promise((ok, fail) => {
+            const script = document.createElement("script");
+            script.src = "/js/WebrootCrypto.js?wake";
+            script.onload = ok;
+            script.onerror = fail;
+            document.head.appendChild(script);
+        });
+        const fresh = moqui.crypto;
+        assert.ok(fresh !== was.crypto);
+        assert.deepEqual(Object.keys(heard), ["chatUser:waker"], "it listens before any store opens");
+        const wake = heard["chatUser:waker"];
+        wake({ message: JSON.stringify({ kind: "devices", action: "added" }) });
+        assert.equal(fresh.state.status, "idle", "only a to-device message opens the store");
+        localStorage.removeItem(pointer);
+        wake({ message: JSON.stringify({ kind: "toDevice" }) });
+        assert.equal(fresh.state.status, "idle", "a browser with no device of its own makes none");
+        localStorage.setItem(pointer, JSON.stringify({ deviceId: "WD1", user_id: "@waker:example" }));
+        wake({ message: JSON.stringify({ kind: "toDevice" }) });
+        assert.equal(fresh.state.status, "loading", "a to-device wake opens this browser's device");
+        await fresh.ensureDevice().catch(() => null);
+    } finally {
+        if (moqui.crypto !== was.crypto) await moqui.crypto.close().catch(() => null);
+        localStorage.removeItem(pointer);
+        moqui.crypto = was.crypto;
+        moqui.webrootVue = was.vue;
+        globalThis.fetch = was.fetch;
+    }
+});
+
 test("a held message's send: claimed, sealed and sent with its claim checked; a lost report, a lost draft, a refusal counted, a review, a cancel meanwhile", async () => {
     const was = { request: moqui.request, crypto: moqui.crypto, seal: chat.sealMessage };
     const url = (name) => "/apps/BasicComms/Chat/" + name;

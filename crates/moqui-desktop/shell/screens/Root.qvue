@@ -1384,6 +1384,8 @@ module.exports = {
             client.registerListener('ALL');
             client.registerListener('shellCounts', (message) => this.onNotification(message));
             this.notificationClient = client;
+            // a request to verify this device shows here before Chat opens its store (WebrootCrypto.js, the verify ask)
+            if (moqui.crypto && moqui.crypto.listenForWakes) moqui.crypto.listenForWakes();
         }
     },
     mounted() {

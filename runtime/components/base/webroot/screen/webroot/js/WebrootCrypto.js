@@ -61,6 +61,8 @@
  * - startOver(): after state.problem, delete the unreadable store and drop its device; the next ensureDevice makes another.
  * - settingsChanged(): the verified-devices-only settings are read again before the next room message.
  * - thisDeviceId(): the deviceId this browser uses for the signed-in user, without loading anything (null when none).
+ * - listenForWakes(): with a device here for the signed-in user, listen on the page's notification client for its to-device
+ *   wakes before any store opens (a wake opens it); the page calls it once it has made its client.
  * - state: {status: idle, loading, ready or error, deviceId, matrixUserId, error, problem ({reasonCode storeUnreadable,
  *   deviceId}: the store cannot be read)}.
  * - setupStatus(): whether this device reads what was sent before it (plans/archive/Comms-Messaging.md §6.5): {deviceId, backup,
@@ -353,7 +355,16 @@
         if (typeof data === "string") {
             try { data = JSON.parse(data); } catch (err) { data = null; }
         }
-        if (!data || !machine) return;
+        if (!data) return;
+        // a wake while no store is open (the module loads on demand): open the device this browser already has and sync,
+        // so another person's request to verify reaches it (the desktop shell's dialog, Comms-Messaging2 §1 row 11); a
+        // browser with no device of its own makes none here
+        if (!machine) {
+            if (data.kind === "toDevice" && !loading && !elsewhere() && thisDeviceId()) {
+                ensureDevice().then(() => sync()).catch((err) => console.info("Crypto wake failed", err));
+            }
+            return;
+        }
         if (data.kind === "toDevice") sync().catch((err) => console.info("Crypto sync failed", err));
         if (data.kind === "devices" && data.action === "revoked" && data.deviceId === state.deviceId) serial(() => gone());
     }
@@ -1664,7 +1675,17 @@
     // a page that goes away closes its store (logout closes it before the logout request, WebrootVue.qvt.js logoutClick)
     if (root.addEventListener) root.addEventListener("pagehide", () => { if (machine) closeNow(); });
 
-    moqui.crypto = { state, ensureDevice, elsewhere, onToDevice, close, thisDeviceId, sealLocal, openLocal, matrixId, userIdOf, onRoomKeys, encryptFile, decryptFile,
+    // A browser that already has a device for the signed-in user listens for its wakes before any store opens, so a
+    // to-device message (a request to verify) opens the store then (onPush); the store itself still opens only on demand.
+    // The page calls it once its notification client is made (WebrootVue.qvt.js, the desktop shell's Root), after this script.
+    function listenForWakes() {
+        if (machine || unsubscribe || elsewhere()) return;
+        const user = currentUser();
+        if (user && thisDeviceId()) listen(user);
+    }
+    listenForWakes();
+
+    moqui.crypto = { state, ensureDevice, elsewhere, onToDevice, close, thisDeviceId, listenForWakes, sealLocal, openLocal, matrixId, userIdOf, onRoomKeys, encryptFile, decryptFile,
         sendToDevices: api("sendToDevices", sendToDevicesNow), devicesOf: api("devicesOf", devicesOfNow), sync: relayOnly("sync", sync),
         forget: relayOnly("forget", forgetNow), startOver: startOverNow, settingsChanged: relayOnly("settingsChanged", settingsChanged),
         encryptRoom: api("encryptRoom", encryptRoomNow), decryptRoom: api("decryptRoom", decryptRoomNow), rotateRoom: api("rotateRoom", rotateRoomNow),

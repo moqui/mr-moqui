@@ -11305,6 +11305,8 @@
             if (config.notificationEndpoint && config.userId) {
                 const wsScheme = root.location.protocol === "https:" ? "wss://" : "ws://";
                 this.notificationClient = new moqui.NotificationClient(wsScheme + this.appHost + this.appRootPath + config.notificationEndpoint);
+                // a request to verify this browser's device reaches it before Chat opens its store (WebrootCrypto.js)
+                if (moqui.crypto && moqui.crypto.listenForWakes) moqui.crypto.listenForWakes();
             }
             // the session token is shared between the tabs and windows of the site
             if (root.BroadcastChannel) {
