@@ -2737,3 +2737,29 @@ fn an_app_that_shows_a_biometric_prompt_declares_use_biometric() {
         "USE_BIOMETRIC is not declared"
     );
 }
+
+/// The app's own end (the activity finished: backed out, or swiped from the recent apps in front) ends the process at
+/// once (`Process.killProcess`, src/android.rs `end_process`), before Tauri's exit: an exit ran the C and C++ static
+/// destructors while the WebView's render threads still used them, and a swipe ended in a native crash (SIGABRT
+/// "pthread_mutex_lock called on a destroyed mutex" in hwuiTask, or SIGSEGV in RenderThread) three times in eight on
+/// the emulator (Mobile-Desktop-Exit-Checks MD6).
+#[test]
+fn the_apps_own_end_kills_the_process_before_any_exit() {
+    let lib = read(&root().join("crates/moqui-mobile/src/lib.rs"));
+    let ended = &lib[lib
+        .find("shut_down(app, \"the activity ended\")")
+        .expect("lib.rs has no end of the activity")..];
+    let ended = &ended[..ended
+        .find("app.exit(0)")
+        .expect("the activity's end has no fallback exit")];
+    assert!(
+        ended.contains("android::end_process()"),
+        "the activity's end exits with no end_process first: {ended}"
+    );
+    let android = read(&root().join("crates/moqui-mobile/src/android.rs"));
+    let end = &android[android.find("fn end_process(").expect("android.rs has no end_process")..];
+    assert!(
+        end[..end.find("\n}\n").unwrap()].contains("jni_str!(\"killProcess\")"),
+        "end_process does not kill the process"
+    );
+}
