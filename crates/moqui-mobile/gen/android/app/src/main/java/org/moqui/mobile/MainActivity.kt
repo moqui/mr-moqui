@@ -414,6 +414,8 @@ class MainActivity : TauriActivity() {
       if (Native.hasAccount(dir)) {
         main.post {
           if (isFinishing || isDestroyed) return@post
+          // asked again here, on the main thread: a resume and a sign-in may each have posted before either asked
+          if (prefs.getBoolean("askedForCalls", false)) return@post
           prefs.edit().putBoolean("askedForCalls", true).apply()
           Log.i(CallManager.TAG, "Asking for what calls need: $missing")
           // the reason first (plans/archive/Comms-Messaging.md §7.4, Permissions), then the system's question, asked only from

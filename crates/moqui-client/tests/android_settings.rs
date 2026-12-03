@@ -2811,3 +2811,24 @@ fn what_calls_need_is_asked_after_a_sign_in() {
         "accountSignedIn asks nothing"
     );
 }
+
+/// What calls need is asked once, also when a resume and a sign-in both ask (`askForCallsOnce`): each reads the flag
+/// before its background check and sets it in the post to the main thread, so the post reads it again there before it
+/// sets it, or two dialogs stack.
+#[test]
+fn what_calls_need_is_asked_once_when_a_resume_and_a_sign_in_both_ask() {
+    let source = read(&android().join("app/src/main/java/org/moqui/mobile/MainActivity.kt"));
+    let body = &source[source
+        .find("fun askForCallsOnce(")
+        .expect("MainActivity has no askForCallsOnce")..];
+    let post = &body[body
+        .find("main.post {")
+        .expect("askForCallsOnce posts to the main thread")..];
+    let read_at = post
+        .find("getBoolean(\"askedForCalls\"")
+        .expect("the post does not read askedForCalls again");
+    let set_at = post
+        .find("putBoolean(\"askedForCalls\", true)")
+        .expect("the post does not set askedForCalls");
+    assert!(read_at < set_at, "the post sets askedForCalls before it reads it");
+}
