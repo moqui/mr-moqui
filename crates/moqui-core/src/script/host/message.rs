@@ -68,10 +68,13 @@ pub(super) static MESSAGE: HostClass = HostClass {
 /// `unauthorized`, as [`error_class`] gives it), so a script that records what it caught keeps its class (MD5-5).
 fn add_error(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let message = call.text(0).unwrap_or_default().to_string();
-    let class = call
-        .opt_text(1)
-        .and_then(|name| ErrorClass::from_name(&name))
-        .unwrap_or(ErrorClass::Refusal);
+    let class = match call.opt_text(1).filter(|name| !name.is_empty()) {
+        None => ErrorClass::Refusal,
+        Some(name) => class_named(&name).unwrap_or_else(|| {
+            tracing::warn!("ec.message.addError: no error class {name}; added as a refusal");
+            ErrorClass::Refusal
+        }),
+    };
     with_ec(|ec| ec.message().add_classed(message, class))?;
     Ok(Ret::Undefined)
 }
@@ -126,6 +129,12 @@ fn has_fault(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(with_ec(|ec| ec.message().has_fault())?.into())
 }
 
+/// An error class by its name (`refusal`, `fault`, `authenticationRequired`, `unauthorized`), or by a kind's as
+/// `moquiErrorKind` and [`error_mark`] write it (`Unauthorized`, `AuthenticationRequired`, `Conflict`, `Unavailable`...).
+fn class_named(name: &str) -> Option<ErrorClass> {
+    ErrorClass::from_name(name).or_else(|| crate::script::runtime::carried_kind(name).map(ErrorClass::of))
+}
+
 /// The class of a caught error (MD5-5): by its `moquiErrorKind` when it carries a kind, a fault kind winning over the
 /// refusal mark as the engine reads a thrown error (`oxide/errors.rs`); else a refusal for the mark `moquiRefusal`; else
 /// a fault (any other throw, or a value that is not an error).
@@ -171,7 +180,7 @@ fn error_class(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// refusal, nothing for a fault. `throw Object.assign(new Error(ec.message.errorsString), ec.message.errorMark())`.
 fn error_mark(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let class = match call.opt_text(0).filter(|name| !name.is_empty()) {
-        Some(name) => ErrorClass::from_name(&name),
+        Some(name) => class_named(&name),
         None => with_ec(|ec| ec.message().class_since(crate::context::ErrorMark::default()))?,
     };
     let mut mark = moqui_lib::object::ValueMap::default();

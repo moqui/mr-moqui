@@ -60,8 +60,11 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   which keeps a client kind a refusal and anything else a fault, and a script `ec.message.addError(text,
   ec.message.errorClass(err))` (or `addFault`, `isFault`). A client tries it again. The errors are the message text only, as above.
 - **401 or 403.** A caught sign-in or authorization refusal recorded as an error keeps its class
-  (`ErrorClass::AuthenticationRequired`, `Unauthorized`), so the answer is 401 or 403, which a client holds until a
-  sign-in, never a retried 500.
+  (`ErrorClass::AuthenticationRequired`, `Unauthorized`), so the answer is 401 or 403, never a retried 500. An outbox
+  holds a 401 (the session) until a sign-in, and fails a 403 that carries the application's reason (no permission,
+  which a sign-in does not change). A delegated call's sign-in or authorization refusal is the local node's `_EDGE_`'s,
+  its configuration: a fault on the edge node (`edge::delegate::as_edge`). `sync_checked` with `throwOnError` gives a
+  permission refusal among refusals as Unprocessable, a sign-in refusal as AuthenticationRequired.
 
 Otherwise 401 and 403 are sign-in and authorization errors of their kind, as before. A transition
 that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for

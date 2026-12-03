@@ -275,11 +275,13 @@
                 && (threadRoot == null ? item.threadRootEventSeq == null : Number(item.threadRootEventSeq) === Number(threadRoot)))
                 .map((item) => (chat.outboxExpired(item, now) ? Object.assign({}, item, { status: "failed", expired: true }) : item));
         },
-        // What a send that did not go does next, by its HTTP status: retry (0 no answer, 408, 429, 5xx), hold (401 and 403,
-        // until the user is signed in again) or fail (another 4xx, or an answer with no message).
-        classify(status) {
+        // What a send that did not go does next, by its HTTP status: retry (0 no answer, 408, 429, 5xx), hold (401, and a
+        // 403 with no reason: until the user is signed in again) or fail (a 403 with the application's reason, a permission
+        // refusal that signing in again does not change; another 4xx; an answer with no message). As moqui-client's.
+        classify(status, json) {
             const code = Number(status) || 0;
             if (code === 0 || code === 408 || code === 429 || code >= 500) return "retry";
+            if (code === 403 && json && json.errors) return "fail";
             if (code === 401 || code === 403) return "hold";
             return "fail";
         },
@@ -1255,7 +1257,7 @@
         inFlight: {},
         // a send that did not go: tried again later, held, or failed with the server's message
         notSent(item, status, json) {
-            const next = chat.classify(status);
+            const next = chat.classify(status, json);
             const attempts = Number(item.attempts || 0) + 1;
             const errors = json && json.errors ? (Array.isArray(json.errors) ? json.errors.join(" ") : String(json.errors)) : null;
             if (next === "retry") {

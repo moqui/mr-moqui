@@ -941,6 +941,90 @@ fn a_mail_state_change_sends_a_thread_that_faulted_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MD5-5: a thread that fails on the server every time is not tried forever: after [`FAULT_ROUNDS`] sends the operation
+/// is failed with the reason (Retry or Discard), its rows put back, its undo only that thread's, and the account's later
+/// change goes; each send again has a new request ref.
+#[test]
+fn a_thread_that_faults_every_time_fails_and_holds_up_no_later_change() {
+    let (store, dir) = store("state-fault-always");
+    {
+        let locked = store.lock().unwrap();
+        let row = |id: &str| crate::store::MailThread {
+            folder_id: "view=inbox".to_string(),
+            thread_id: format!("email:{id}"),
+            sort_ms: 1,
+            row: json!({ "threadId": id, "isUnread": true }).to_string(),
+        };
+        locked.put_mail_threads(&[row("T1"), row("T2")]).unwrap();
+    }
+    let targets = json!([{ "store": "email", "threadId": "T1", "rowKey": "email:T1" },
+        { "store": "email", "threadId": "T2", "rowKey": "email:T2" }]);
+    queue_md5(
+        &store,
+        outbox::MAIL_STATE,
+        json!({ "targets": targets, "action": "archive" }),
+        &[],
+        NOW,
+        false,
+    );
+    let op = store.lock().unwrap().outbox_list().remove(0);
+    let server = Server::default();
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 1, "failedList": [
+            { "key": "email:T2", "message": "lock wait timeout", "fault": true }] })),
+    );
+    let mut now = NOW + 1;
+    let mut refs = Vec::new();
+    for round in 1..=FAULT_ROUNDS {
+        run_md5(&server, &store, now);
+        let asked = server.take();
+        assert_eq!(asked.len(), 1, "round {round}");
+        refs.push(asked[0].1.clone());
+        let kept = store.lock().unwrap().outbox_get(&op.id).unwrap();
+        if round < FAULT_ROUNDS {
+            assert_eq!(kept.state, OutboxState::Retry, "round {round}");
+            let narrowed = outbox::payload_of(&kept);
+            assert_eq!(narrowed["targets"].as_array().unwrap().len(), 1);
+            // only that thread's undo row is kept: T1 is the server's now
+            assert!(narrowed["undo"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["threadId"] == "email:T2"));
+            now = kept.next_ms + 1;
+        }
+    }
+    let failed = store.lock().unwrap().outbox_get(&op.id).unwrap();
+    assert_eq!(failed.state, OutboxState::Failed);
+    assert!(failed.error.as_deref().unwrap_or("").contains("lock wait timeout"));
+    let unique: std::collections::HashSet<&String> = refs.iter().collect();
+    assert_eq!(unique.len(), refs.len(), "a new request ref each time");
+    // a later change of the account goes now
+    queue_md5(
+        &store,
+        outbox::MAIL_STATE,
+        json!({ "targets": [{ "store": "email", "threadId": "T3" }], "action": "flag" }),
+        &[],
+        now + 1,
+        false,
+    );
+    forget(&server, &format!("{MAIL}/state"));
+    server.answer(
+        &format!("{MAIL}/state"),
+        ok(json!({ "updatedCount": 1, "failedList": [] })),
+    );
+    run_md5(&server, &store, now + 2);
+    let asked = server.take();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].1.contains("T3"), "{}", asked[0].1);
+    // the user's retry starts the rounds again under a new ref
+    outbox::retry(&store.lock().unwrap(), &op.id, now + 3).unwrap();
+    let retried = outbox::payload_of(&store.lock().unwrap().outbox_get(&op.id).unwrap());
+    assert!(retried["faultRounds"].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_server_of_md4_is_sent_no_seen() {
     let (store, dir) = store("seen-md4");
@@ -1327,6 +1411,41 @@ fn a_place_saved_offline_goes_once_by_its_ref_and_a_refusal_says_why_and_may_be_
 
 /// plans/archive/Maps-Offline.md §2.5: a user the server does not let save places (its JSON 403) is told why and the place
 /// fails, holding up no later one; a 403 with no JSON (a key not taken) waits for a sign-in, as every operation does.
+/// MD5-5: a 403 the application answers with its reason is a permission refusal, which a sign-in does not change: the
+/// send fails, shown as not allowed, and holds up nothing; a bare 403 (a key the server no longer takes) is held.
+#[test]
+fn a_chat_send_refused_by_a_403_with_its_reason_fails_and_a_bare_403_is_held() {
+    let (store, dir) = store("chat-403");
+    chat(&store, "c1", "R1", NOW);
+    chat(&store, "c2", "R1", NOW + 1);
+    let server = Server::default();
+    let send = format!("{CHAT}/send");
+    server.answer(
+        &send,
+        Sent::Answer(403, br#"{"errors":"User ann may not post in room R1"}"#.to_vec()),
+    );
+    server.answer(&send, ok(json!({ "eventSeq": 7, "event": {} })));
+    run(&server, &store, NOW + 10);
+    let failed = store.lock().unwrap().outbox_get("c1").unwrap();
+    assert_eq!(failed.state, OutboxState::Failed);
+    assert!(
+        failed.error.as_deref().unwrap_or("").contains("not allowed"),
+        "{:?}",
+        failed.error
+    );
+    assert_ne!(
+        state(&store, "c2"),
+        Some(OutboxState::Queued),
+        "the next send is not held up"
+    );
+    chat(&store, "c3", "R2", NOW + 2);
+    server.answers.borrow_mut().clear();
+    server.answer(&send, Sent::Answer(403, b"Forbidden".to_vec()));
+    run(&server, &store, NOW + 20);
+    assert_eq!(state(&store, "c3"), Some(OutboxState::Held));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_place_refused_by_a_403_fails_with_its_reason_and_a_bare_403_is_held() {
     let (store, dir) = store("map-place-403");

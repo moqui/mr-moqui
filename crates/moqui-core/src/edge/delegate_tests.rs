@@ -136,7 +136,7 @@ fn a_delegated_call_past_its_deadline_is_not_run() {
 }
 
 /// MD5-5: the local node's errors keep what they were on the edge node: a fault a fault (a 500 a client retries), a
-/// refusal a refusal, a sign-in or an authorization refusal itself (a 401 or 403 a client holds), carried by name;
+/// refusal a refusal, carried by name, a sign-in or an authorization refusal (_EDGE_'s) a fault;
 /// from a node of the first round, by its fault marks; with no class, from a node before MD5-5, a fault, the 500 it was.
 #[test]
 fn the_local_node_s_error_classes_stay_on_the_edge_node() {
@@ -161,12 +161,18 @@ fn the_local_node_s_error_classes_stay_on_the_edge_node() {
     record_errors(&answer(Vec::new()));
     assert!(ctx.message().has_fault(), "no classes: faults");
     ctx.message().clear_errors();
-    // a delegated authorization refusal: a 403 here too, never a retried 500
+    // a delegated authorization refusal is _EDGE_'s, the node's configuration: a fault, never a 403 that holds the end
+    // user's outbox for a sign-in they have; so is one a node of the last round sent as unauthorized
     let refused = failed(&Error::of_kind(ErrorKind::Unauthorized, "Not for _EDGE_"));
-    assert_eq!(refused.classes, [ErrorClass::Unauthorized]);
-    record_errors(&refused);
-    assert!(!ctx.message().has_fault());
-    assert!(ctx.message().has_class(ErrorClass::Unauthorized));
+    assert_eq!(refused.classes, [ErrorClass::Fault]);
+    let sent_before = DelegateAnswer {
+        result: serde_json::Value::Null,
+        errors: vec!["Not for _EDGE_".to_string()],
+        classes: vec![ErrorClass::Unauthorized],
+    };
+    record_errors(&sent_before);
+    assert!(ctx.message().has_fault());
+    assert!(!ctx.message().has_class(ErrorClass::Unauthorized));
     ctx.message().clear_errors();
     // what the link carried: classes by name, else the first round's fault marks
     let names = ["refusal".to_string(), "unauthorized".to_string()];

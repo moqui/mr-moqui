@@ -1259,6 +1259,17 @@ pub fn retry(store: &Store, id: &str, now_ms: i64) -> Result<bool, String> {
     if matches!(op.state, OutboxState::Sending | OutboxState::Acked) {
         return Ok(true);
     }
+    // a mail state change that failed on the server every time (MD5-5): its rounds start again, under a new request ref
+    if op.state == OutboxState::Failed && op.kind == MAIL_STATE && !payload_of(&op)["faultRounds"].is_null() {
+        let mut payload = payload_of(&op);
+        if let Some(map) = payload.as_object_mut() {
+            map.remove("faultRounds");
+        }
+        payload["requestRef"] = json!(new_client_ref().map_err(|err| err.to_string())?);
+        store
+            .outbox_set_payload(id, &payload.to_string())
+            .map_err(|err| err.to_string())?;
+    }
     if op.state == OutboxState::Conflict {
         let mut payload = payload_of(&op);
         match op.kind.as_str() {

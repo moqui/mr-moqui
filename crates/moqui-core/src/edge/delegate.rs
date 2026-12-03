@@ -137,15 +137,29 @@ fn record_errors(answer: &DelegateAnswer) {
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
         for (index, error) in answer.errors.iter().enumerate() {
-            // its class, a sign-in or an authorization refusal kept as itself; an error with no class a fault
-            let class = answer
-                .classes
-                .get(index)
-                .copied()
-                .unwrap_or(crate::context::ErrorClass::Fault);
+            // its class; an error with no class a fault, and so is a sign-in or an authorization refusal (a node of the
+            // last round sent them): the call ran as _EDGE_, not as the end user
+            let class = as_edge(
+                answer
+                    .classes
+                    .get(index)
+                    .copied()
+                    .unwrap_or(crate::context::ErrorClass::Fault),
+            );
             messages.add_classed(error.clone(), class);
         }
     });
+}
+
+/// The class an error of a delegated call keeps (MD5-5). The local node runs it as `_EDGE_`, so a sign-in or an
+/// authorization refusal there is about that node's configuration (`_EDGE_`'s grants), not the end user's session: a
+/// fault, which the operator fixes and a client tries again, never a 401 or 403 that holds the user's outbox for a sign-in.
+pub(crate) fn as_edge(class: crate::context::ErrorClass) -> crate::context::ErrorClass {
+    use crate::context::ErrorClass;
+    match class {
+        ErrorClass::AuthenticationRequired | ErrorClass::Unauthorized => ErrorClass::Fault,
+        other => other,
+    }
 }
 
 /// The classes of a local node's answer from what the link carried (MD5-5): its `classes` by name when it sent one for
@@ -313,7 +327,10 @@ fn answer_of(called: Result<BTreeMap<String, Value>, Error>) -> DelegateAnswer {
         Ok(result) => {
             let (errors, classes) = ExecutionContext::with_current(|ctx| {
                 let messages = ctx.message();
-                (messages.errors().to_vec(), messages.classes().to_vec())
+                (
+                    messages.errors().to_vec(),
+                    messages.classes().iter().copied().map(as_edge).collect(),
+                )
             })
             .unwrap_or_default();
             let object: serde_json::Map<String, serde_json::Value> = result
@@ -330,13 +347,13 @@ fn answer_of(called: Result<BTreeMap<String, Value>, Error>) -> DelegateAnswer {
     }
 }
 
-/// The answer of a call that failed with `err`, of its class: a refusal, a sign-in or an authorization refusal, or a
+/// The answer of a call that failed with `err`, of its class as a delegated call keeps it ([`as_edge`]): a refusal or a
 /// fault (MD5-5).
 fn failed(err: &Error) -> DelegateAnswer {
     DelegateAnswer {
         result: serde_json::Value::Null,
         errors: vec![err.message().to_string()],
-        classes: vec![crate::context::ErrorClass::of(err.kind())],
+        classes: vec![as_edge(crate::context::ErrorClass::of(err.kind()))],
     }
 }
 

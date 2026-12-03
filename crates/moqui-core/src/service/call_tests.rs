@@ -749,6 +749,9 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
                         ec.message.clearErrors()
                         throw Object.assign(new Error(errors), refused ? {moquiRefusal: true} : {})</script></actions>
                 </service>
+                <service verb="deny" noun="Recorded">
+                    <actions><script>ec.message.addError('Not your record', 'Unauthorized')</script></actions>
+                </service>
                 <service verb="fault" noun="Recorded">
                     <actions><script>ec.message.addFault('The mail server did not answer')</script></actions>
                 </service>
@@ -859,6 +862,8 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     };
     assert_eq!(checked("refuse#Inner"), crate::context::ErrorKind::Unprocessable);
     assert_eq!(checked("fault#Recorded"), crate::context::ErrorKind::General);
+    // the user's own missing permission is permanent: a refusal, Unprocessable, not a hold for a sign-in
+    assert_eq!(checked("deny#Recorded"), crate::context::ErrorKind::Unprocessable);
     // a tolerant call takes the errors back and keeps what they were, so a caller that records its error again (a
     // shell provider's mutation) records a fault as a fault
     let tolerant = |name: &str| {
