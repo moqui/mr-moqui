@@ -1178,7 +1178,7 @@ fn a_sign_out_takes_the_accounts_chat_notifications_and_shortcuts_off_the_phone(
             path.display()
         );
     }
-    let room = body_of(&chats, "fun showRoom(").expect("ChatNotifications.showRoom");
+    let room = body_of(&chats, "fun postRoom(").expect("ChatNotifications.postRoom");
     assert!(
         room.contains("val shortcutId = ChatRules.shortcutId(account, room)"),
         "{}: a room's shortcut is not named by the id forgetAccount finds",
@@ -2879,20 +2879,36 @@ fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
         let text = read(path);
         for (at, _) in text.match_indices(".resolveActivity(") {
             let before = &text[..at];
-            let intent = before.rfind("Intent(").expect("resolveActivity with no Intent before it");
+            let intent = before
+                .rfind("Intent(")
+                .expect("resolveActivity with no Intent before it");
             let made = &before[intent..];
             let (_, action) = actions
                 .iter()
                 .find(|(constant, _)| made.starts_with(&format!("Intent({constant})")))
-                .unwrap_or_else(|| panic!("{}: an intent resolved that this check does not know: {}", path.display(), &made[..made.len().min(80)]));
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: an intent resolved that this check does not know: {}",
+                        path.display(),
+                        &made[..made.len().min(80)]
+                    )
+                });
             resolved.push(*action);
         }
     }
-    assert!(!resolved.is_empty(), "no Kotlin source resolves an intent any more: drop this check");
+    assert!(
+        !resolved.is_empty(),
+        "no Kotlin source resolves an intent any more: drop this check"
+    );
     let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
     let queries = manifest
         .find("<queries>")
-        .map(|start| &manifest[start..manifest[start..].find("</queries>").map_or(manifest.len(), |end| start + end)])
+        .map(|start| {
+            &manifest[start
+                ..manifest[start..]
+                    .find("</queries>")
+                    .map_or(manifest.len(), |end| start + end)]
+        })
         .unwrap_or("");
     for action in resolved {
         assert!(
@@ -2913,6 +2929,32 @@ fn the_apps_webview_client_survives_its_renderer_gone() {
         .expect("the WebView client does not handle onRenderProcessGone: the renderer's end ends the app");
     let body = &client[at..];
     let body = &body[..body.find("\n    }\n").expect("onRenderProcessGone's end")];
-    assert!(body.contains("return true"), "onRenderProcessGone does not answer true: {body}");
-    assert!(body.contains(".recreate()"), "onRenderProcessGone does not make the activity again: {body}");
+    assert!(
+        body.contains("return true"),
+        "onRenderProcessGone does not answer true: {body}"
+    );
+    assert!(
+        body.contains(".recreate()"),
+        "onRenderProcessGone does not make the activity again: {body}"
+    );
+    // the app's WebViews share one renderer: each client of its own handles the renderer's end too (the site sign-in's,
+    // the storage reset's), or one of them unhandled ends the app all the same
+    let sources: Vec<PathBuf> = files_under(&android().join("app/src/main/java/org/moqui/mobile"), &|name: &str| {
+        name.ends_with(".kt")
+    })
+    .into_iter()
+    .filter(|path| !path.to_string_lossy().contains("/generated/"))
+    .collect();
+    let mut clients = 0;
+    for path in sources {
+        let text = read(&path);
+        let made = text.matches(": WebViewClient()").count();
+        clients += made;
+        assert!(
+            text.matches("override fun onRenderProcessGone(").count() >= made,
+            "{}: a WebViewClient that does not handle onRenderProcessGone",
+            path.display()
+        );
+    }
+    assert!(clients >= 2, "the app's own WebViewClients are gone: change this check");
 }
