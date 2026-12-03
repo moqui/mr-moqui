@@ -156,3 +156,27 @@ fn a_sign_in_that_reaches_no_server_says_so() {
         err.message()
     );
 }
+
+/// A sign-in's request that reached the server and got no answer in time says so, not that the server could not be
+/// reached: a server that takes the connection and the request and never answers.
+#[test]
+fn a_sign_in_the_server_does_not_answer_in_time_is_not_told_unreachable() {
+    use std::io::Read as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let held = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 4096];
+        let _ = stream.read(&mut buffer);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    });
+    let client = crate::http::client_with(std::time::Duration::from_secs(1)).unwrap();
+    let url = format!("http://127.0.0.1:{port}/rest/login");
+    let err = post_form(&client, &url, &[("username", "ann")], &[]).unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::NO_ANSWER),
+        "{}",
+        err.message()
+    );
+    held.join().unwrap();
+}

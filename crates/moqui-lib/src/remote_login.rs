@@ -53,11 +53,24 @@ pub struct Sendable {
 /// stay signed in, so it is an error and not a session.
 pub const NO_KEY: &str = "the server signed in but made no login key";
 
-/// A sign-in's request that reached no server (no network, a wrong address, a server that is down, no answer in
+/// A sign-in's request that reached no server (no network, a wrong address, a server that is down, no connection in
 /// time): the transport's own text says neither, and the apps show this to the person signing in (the Android app's
-/// first open with no network, plans/Mobile-Desktop-Exit-Checks.md MD6 check 2). The request's URL follows it.
+/// first open with no network, plans/Mobile-Desktop-Exit-Checks.md MD6 check 2). The request's URL follows it, as it
+/// follows each of these texts.
 pub const UNREACHABLE: &str =
     "The server could not be reached: check this device's connection and the server's address";
+
+/// A sign-in's request to a server whose certificate this device does not trust (signed by no authority it trusts,
+/// expired, or for another name): the connection is not the problem.
+pub const UNTRUSTED: &str =
+    "The server's certificate is not trusted by this device: check the server's address, or ask its administrator";
+
+/// A sign-in's request whose secure connection failed for another reason than the certificate (no common protocol, a
+/// server that does not speak TLS on that port).
+pub const NOT_SECURE: &str = "The secure connection to the server failed: check the server's address";
+
+/// A sign-in's request that was sent and got no answer in time: the server was reached, so it may be busy.
+pub const NO_ANSWER: &str = "The server did not answer in time: try again";
 
 /// The answer of `/rest/login` (its status and JSON, `null` when it is not JSON) as a [`SignIn`]. `code_given` says a
 /// code went with the password, so a second ask means it was not valid.
@@ -145,17 +158,47 @@ pub use self::requests::{form_body, post_form, send_code, sign_in};
 
 #[cfg(feature = "http")]
 mod requests {
-    use super::{send_refusal, signed_in, SignIn, UNREACHABLE};
+    use super::{send_refusal, signed_in, SignIn, NOT_SECURE, NO_ANSWER, UNREACHABLE, UNTRUSTED};
     use crate::error::Error;
 
-    /// A request that got no answer as an error: [`UNREACHABLE`] when no server was reached, else the transport's
-    /// own text, each with the URL.
+    /// A request that got no answer as an error, with the URL: [`UNTRUSTED`] or [`NOT_SECURE`] for a TLS failure
+    /// (reqwest counts a handshake as connecting), [`UNREACHABLE`] when no connection was made (in time),
+    /// [`NO_ANSWER`] when one was and the answer did not come in time, else the transport's own text.
     fn not_answered(url: &str, err: &reqwest::Error) -> Error {
-        if err.is_connect() || err.is_timeout() {
-            Error::new(format!("{UNREACHABLE} ({url})"))
-        } else {
-            Error::new(format!("{url}: {err}"))
+        let what = match tls_failure(err) {
+            Some(true) => UNTRUSTED,
+            Some(false) => NOT_SECURE,
+            None if err.is_connect() => UNREACHABLE,
+            None if err.is_timeout() => NO_ANSWER,
+            None => return Error::new(format!("{url}: {err}")),
+        };
+        Error::new(format!("{what} ({url})"))
+    }
+
+    /// Whether `err`'s cause chain has a TLS failure: `Some(true)` for the peer's certificate, `Some(false)` for
+    /// another, none for no TLS failure. rustls's error, alone or inside an I/O error, else the chain's words.
+    fn tls_failure(err: &reqwest::Error) -> Option<bool> {
+        let mut found = None;
+        let mut source = std::error::Error::source(err);
+        while let Some(cause) = source {
+            let rustls = cause.downcast_ref::<rustls::Error>().or_else(|| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(|io| io.get_ref())
+                    .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+            });
+            if let Some(rustls) = rustls {
+                return Some(matches!(rustls, rustls::Error::InvalidCertificate(_)));
+            }
+            let text = cause.to_string().to_ascii_lowercase();
+            if text.contains("certificate") {
+                found = Some(true);
+            } else if found.is_none() && (text.contains("tls") || text.contains("handshake")) {
+                found = Some(false);
+            }
+            source = cause.source();
         }
+        found
     }
 
     /// Sign in to `base` (`https://host:port[/path]`, no trailing slash) as `username`. With `device` the key is that
