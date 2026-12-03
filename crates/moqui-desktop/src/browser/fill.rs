@@ -1,0 +1,706 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Fill in a web tab (plans/Autofill-Tools.md §3.4, §3.6): on the user's act in the chrome (its key button, or the
+//! fill key), the host finds the sign-in fields of the tab in front, in an isolated world of each frame of the page's
+//! own site, so the page's scripts neither see nor change what is done there; it reads the top document's and the
+//! frame's origins from Chromium (`Page.getFrameTree`), never from the page; the picker lists the host session's
+//! items that match ([`moqui_client::vault::host`], `moqui_vault::fill`). At the fill it reads the frame again and
+//! fills only the document it checked (its frame id and loader id), with `Input.insertText` into the field focused
+//! from the isolated world. A vault others hold records the fill (`record#VaultItemUse`). An item with a code seed
+//! then offers its code for a `one-time-code` field.
+
+use std::collections::HashMap;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, Webview};
+use tauri_runtime_cef::{allocate_devtools_message_id, DevToolsProtocol, WebviewCefExt};
+
+use crate::tools::host::host;
+
+/// How long a DevTools request may take.
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// The isolated world's name.
+const WORLD: &str = "moqui-fill";
+/// How long a scan stays good for its fill.
+const SCAN_FOR: Duration = Duration::from_secs(300);
+
+/// Finds the fields in an isolated world of a frame and keeps them there (its globals are not the page's): the
+/// password (current, not new), the username (by its token, else the text field before the password in its form,
+/// else an email field), and a one-time-code field. Only visible, enabled, writable fields. Answers what it found
+/// and whether the frame has the focus.
+pub(crate) const FIND_SCRIPT: &str = r#"(() => {
+  const PROFILE = ["name", "given-name", "family-name", "organization", "email", "tel", "street-address", "address-line1",
+    "address-line2", "address-level2", "address-level1", "postal-code", "country", "country-name", "cc-name", "cc-type",
+    "cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc"];
+  const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && !el.disabled && !el.readOnly; };
+  const tokens = (el) => String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
+  const inputs = Array.from(document.querySelectorAll("input")).filter(shown);
+  const pass = inputs.find((el) => el.type === "password" && tokens(el).includes("current-password"))
+    || inputs.find((el) => el.type === "password" && !tokens(el).includes("new-password")) || null;
+  let user = inputs.find((el) => tokens(el).includes("username")) || null;
+  if (!user && pass) {
+    const scope = pass.form || document;
+    const before = Array.from(scope.querySelectorAll("input")).filter(shown)
+      .filter((el) => ["text", "email", "tel", ""].includes(el.type) && (el.compareDocumentPosition(pass) & Node.DOCUMENT_POSITION_FOLLOWING));
+    user = before[before.length - 1] || null;
+  }
+  if (!user) user = inputs.find((el) => el.type === "email") || null;
+  const otp = inputs.find((el) => tokens(el).includes("one-time-code")) || null;
+  // a profile or payment form's fields, each by the token that names it (the first of each)
+  const named = {};
+  for (const el of Array.from(document.querySelectorAll("input, select")).filter(shown)) {
+    for (const token of tokens(el)) if (PROFILE.includes(token) && !named[token]) named[token] = el;
+  }
+  // a new password and its confirmation (a sign-up or a change): the generator's
+  const fresh = inputs.filter((el) => el.type === "password" && tokens(el).includes("new-password"));
+  window.__moquiFill = { user, pass, otp, named, fresh };
+  return { user: !!user, pass: !!pass, otp: !!otp, focused: document.hasFocus(), tokens: Object.keys(named), fresh: fresh.length };
+})()"#;
+
+/// Focuses a field the scan kept (`user`, `pass` or `otp`) and selects what it holds, so the text inserted replaces
+/// it. Answers whether it has the focus now.
+pub(crate) fn focus_script(field: &str) -> String {
+    format!(
+        "(() => {{ const el = window.__moquiFill && window.__moquiFill[{}]; if (!el || !el.isConnected) return false; \
+         el.focus(); if (el.select) el.select(); return document.activeElement === el; }})()",
+        json!(field)
+    )
+}
+
+/// A frame of the page, as Chromium names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    pub(crate) id: String,
+    pub(crate) loader: String,
+    pub(crate) url: String,
+}
+
+/// The frames of a `Page.getFrameTree` answer, the main frame first.
+pub(crate) fn frames(tree: &Value) -> Vec<Frame> {
+    fn walk(node: &Value, out: &mut Vec<Frame>) {
+        let frame = &node["frame"];
+        let text = |name: &str| frame[name].as_str().unwrap_or("").to_string();
+        if !text("id").is_empty() {
+            out.push(Frame {
+                id: text("id"),
+                loader: text("loaderId"),
+                url: text("url"),
+            });
+        }
+        for child in node["childFrames"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&tree["frameTree"], &mut out);
+    out
+}
+
+/// What a frame's scan found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) user: bool,
+    pub(crate) pass: bool,
+    pub(crate) otp: bool,
+    pub(crate) focused: bool,
+    /// The autocomplete tokens of a profile's or a card's fields the form has (§3.8).
+    pub(crate) tokens: Vec<String>,
+    /// How many new-password fields it has (§3.6, the generator).
+    pub(crate) fresh: usize,
+}
+
+impl Found {
+    fn from_json(value: &Value) -> Found {
+        let flag = |name: &str| value[name].as_bool().unwrap_or(false);
+        Found {
+            user: flag("user"),
+            pass: flag("pass"),
+            otp: flag("otp"),
+            focused: flag("focused"),
+            fresh: value["fresh"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0),
+            tokens: value["tokens"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|token| token.as_str().map(str::to_string))
+                .collect(),
+        }
+    }
+
+    /// The form takes a card: one of its fields is named `cc-…`.
+    pub(crate) fn card(&self) -> bool {
+        self.tokens.iter().any(|token| token.starts_with("cc-"))
+    }
+
+    /// The form takes a person's details: a field named by a profile token.
+    pub(crate) fn profile(&self) -> bool {
+        self.tokens.iter().any(|token| !token.starts_with("cc-"))
+    }
+
+    fn any(&self) -> bool {
+        self.user || self.pass || self.otp || self.fresh > 0 || !self.tokens.is_empty()
+    }
+}
+
+/// The frame to fill: of the frames scanned that found a field, the focused one, else the first with a password,
+/// else the first with any field.
+pub(crate) fn pick(scanned: &[(usize, Found)]) -> Option<usize> {
+    let with_fields = || scanned.iter().filter(|(_, found)| found.any());
+    with_fields()
+        .find(|(_, found)| found.focused)
+        .or_else(|| with_fields().find(|(_, found)| found.pass))
+        .or_else(|| with_fields().next())
+        .map(|(at, _)| *at)
+}
+
+/// The origin of a URL, `scheme://host[:port]`: what the item gets when the user adds the site to it.
+pub(crate) fn origin_of(url: &str) -> Option<String> {
+    let parsed = tauri::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.origin().ascii_serialization())
+}
+
+/// A scan the picker fills from: the tab, the frame and its document, the isolated world that holds the fields.
+#[derive(Clone, Debug)]
+pub(crate) struct Scan {
+    pub(crate) tab: u32,
+    pub(crate) frame: Frame,
+    pub(crate) top_url: String,
+    pub(crate) context: i64,
+    pub(crate) found: Found,
+    at: std::time::Instant,
+}
+
+/// The DevTools requests waiting for their answers, by message id.
+type Waiting = Arc<Mutex<HashMap<i32, Sender<Result<Value, String>>>>>;
+
+/// The fills' state: each tab's DevTools observer, and the scans by id.
+#[derive(Default)]
+pub(crate) struct Fills {
+    observed: Mutex<HashMap<String, Waiting>>,
+    scans: Mutex<HashMap<u64, Scan>>,
+    next: Mutex<u64>,
+}
+
+/// A tab's DevTools: requests sent and their answers waited for, off the main thread.
+pub(crate) struct Devtools {
+    webview: Webview,
+    waiting: Waiting,
+}
+
+impl Devtools {
+    fn of(app: &AppHandle, webview: Webview) -> Result<Devtools, String> {
+        let fills = app.state::<Fills>();
+        let mut observed = moqui_lib::sync::lock(&fills.observed);
+        let waiting = match observed.get(webview.label()) {
+            Some(waiting) => Arc::clone(waiting),
+            None => {
+                let waiting: Waiting = Arc::default();
+                let answers = Arc::clone(&waiting);
+                webview
+                    .on_dev_tools_protocol(move |message| {
+                        if let DevToolsProtocol::MethodResult {
+                            message_id,
+                            success,
+                            result,
+                        } = message
+                        {
+                            if let Some(sender) = moqui_lib::sync::lock(&answers).remove(&message_id) {
+                                let answer = if success {
+                                    serde_json::from_slice(&result).map_err(|err| err.to_string())
+                                } else {
+                                    Err(String::from_utf8_lossy(&result).into_owned())
+                                };
+                                let _ = sender.send(answer);
+                            }
+                        }
+                    })
+                    .map_err(|err| format!("the tab has no DevTools protocol: {err}"))?;
+                observed.insert(webview.label().to_string(), Arc::clone(&waiting));
+                waiting
+            }
+        };
+        Ok(Devtools { webview, waiting })
+    }
+
+    /// Send `method` and wait for its answer; never on the main thread.
+    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        let id = allocate_devtools_message_id().map_err(|err| err.to_string())?;
+        let (sender, answer) = std::sync::mpsc::channel();
+        moqui_lib::sync::lock(&self.waiting).insert(id, sender);
+        let message = json!({ "id": id, "method": method, "params": params }).to_string();
+        let sent = self.webview.send_dev_tools_message(message.as_bytes());
+        let answered = sent.map_err(|err| err.to_string()).and_then(|()| {
+            answer
+                .recv_timeout(TIMEOUT)
+                .map_err(|_| "the page did not answer".to_string())?
+        });
+        moqui_lib::sync::lock(&self.waiting).remove(&id);
+        answered.map_err(|err| format!("{method}: {err}"))
+    }
+
+    /// A new isolated world in `frame`: its execution context id.
+    pub(crate) fn world(&self, frame: &str) -> Result<i64, String> {
+        let made = self.call(
+            "Page.createIsolatedWorld",
+            json!({ "frameId": frame, "worldName": WORLD, "grantUniveralAccess": false }),
+        )?;
+        made["executionContextId"]
+            .as_i64()
+            .ok_or_else(|| "no isolated world".to_string())
+    }
+
+    pub(crate) fn evaluate(&self, context: i64, expression: &str) -> Result<Value, String> {
+        let answer = self.call(
+            "Runtime.evaluate",
+            json!({ "expression": expression, "contextId": context, "returnByValue": true }),
+        )?;
+        if answer["exceptionDetails"].is_object() {
+            return Err("the page's frame refused the script".to_string());
+        }
+        Ok(answer["result"]["value"].clone())
+    }
+
+    pub(crate) fn frames(&self) -> Result<Vec<Frame>, String> {
+        Ok(frames(&self.call("Page.getFrameTree", json!({}))?))
+    }
+}
+
+pub(crate) fn tab_devtools(app: &AppHandle, tab: u32) -> Result<Devtools, String> {
+    let webview = super::webview_of(app, tab).ok_or("No such tab")?;
+    Devtools::of(app, webview)
+}
+
+/// Scan the tab in front: its frames of the page's own site, for sign-in fields; then what the host session has for
+/// the frame chosen. Answers the picker's state.
+pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
+    let tab = moqui_lib::sync::lock(&super::browser(app).tabs)
+        .front
+        .ok_or("No web tab is in front")?;
+    let devtools = tab_devtools(app, tab)?;
+    let frames = devtools.frames()?;
+    let top = frames.first().cloned().ok_or("The page has no frame")?;
+    let mut scanned = Vec::new();
+    let mut contexts = Vec::new();
+    for (at, frame) in frames.iter().enumerate() {
+        // a frame of another site gets no sign-in (§3.4): it is not even looked into
+        if !moqui_client::vault::host::same_site(&top.url, &frame.url) {
+            continue;
+        }
+        let Ok(context) = devtools.world(&frame.id) else {
+            continue;
+        };
+        match devtools.evaluate(context, FIND_SCRIPT) {
+            Ok(found) => {
+                scanned.push((at, Found::from_json(&found)));
+                contexts.push((at, context));
+            }
+            Err(err) => tracing::debug!("A frame of the tab was not scanned: {err}"),
+        }
+    }
+    let Some(at) = pick(&scanned) else {
+        return Ok(json!({ "found": false, "site": origin_of(&top.url) }));
+    };
+    let found = scanned
+        .iter()
+        .find(|(i, _)| *i == at)
+        .map(|(_, f)| f.clone())
+        .unwrap_or_default();
+    let context = contexts.iter().find(|(i, _)| *i == at).map_or(0, |(_, c)| *c);
+    let frame = frames[at].clone();
+    let fills = app.state::<Fills>();
+    let id = {
+        let mut next = moqui_lib::sync::lock(&fills.next);
+        *next += 1;
+        *next
+    };
+    let scan = Scan {
+        tab,
+        frame,
+        top_url: top.url.clone(),
+        context,
+        found,
+        at: std::time::Instant::now(),
+    };
+    let answer = picker(app, id, &scan);
+    let mut scans = moqui_lib::sync::lock(&fills.scans);
+    scans.retain(|_, kept| kept.at.elapsed() < SCAN_FOR);
+    scans.insert(id, scan);
+    answer
+}
+
+/// The picker's state for a scan: locked, or the matches with what matched, and the site.
+fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
+    let host = host(app)?;
+    let vaults = host.vaults();
+    let status = vaults.host_status(&host.account);
+    let site = origin_of(&scan.frame.url);
+    if status["open"] != json!(true) {
+        return Ok(json!({ "found": true, "scan": id, "locked": true, "site": site }));
+    }
+    let matches: Vec<Value> = vaults
+        .host_matches(&host.account, &scan.top_url, &scan.frame.url)
+        .into_iter()
+        .map(|(item, candidate)| {
+            let mut shown = item.to_json();
+            shown["matched"] = json!(candidate.uri);
+            shown["insecure"] = json!(candidate.insecure);
+            shown
+        })
+        .collect();
+    let others: Vec<Value> = vaults
+        .host_search(&host.account, "")
+        .into_iter()
+        .filter(|item| item.item_type == "login")
+        .map(|item| item.to_json())
+        .collect();
+    // a form of a person's details or of a card: the vault's identities and contacts, or its cards (§3.8)
+    let of_types = |types: &[&str]| -> Vec<Value> {
+        vaults
+            .host_search(&host.account, "")
+            .into_iter()
+            .filter(|item| types.contains(&item.item_type.as_str()))
+            .map(|item| item.to_json())
+            .collect()
+    };
+    let profiles = if scan.found.profile() {
+        of_types(&["identity", "contact"])
+    } else {
+        Vec::new()
+    };
+    let cards = if scan.found.card() {
+        of_types(&["card"])
+    } else {
+        Vec::new()
+    };
+    let card_secure = scan.top_url.starts_with("https://") && scan.frame.url.starts_with("https://");
+    // where a sign-in may be saved: the vaults open here
+    let open_vaults: Vec<Value> = status["vaults"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|vault| vault["open"] == json!(true))
+        .map(|vault| json!({ "vaultId": vault["vaultId"], "name": vault["name"] }))
+        .collect();
+    Ok(
+        json!({ "found": true, "scan": id, "locked": false, "site": site, "fields": {
+                 "user": scan.found.user, "pass": scan.found.pass, "otp": scan.found.otp, "tokens": scan.found.tokens,
+                 "fresh": scan.found.fresh },
+               "matches": matches, "others": others, "profiles": profiles, "cards": cards, "cardSecure": card_secure,
+               "vaults": open_vaults }),
+    )
+}
+
+fn kept_scan(app: &AppHandle, id: u64) -> Result<Scan, String> {
+    moqui_lib::sync::lock(&app.state::<Fills>().scans)
+        .get(&id)
+        .filter(|scan| scan.at.elapsed() < SCAN_FOR)
+        .cloned()
+        .ok_or_else(|| "Fill again: the page was read too long ago".to_string())
+}
+
+/// The frame the scan checked, read again: still there, still the same document (§3.4, checked again at the fill).
+fn checked_again(devtools: &Devtools, scan: &Scan) -> Result<(), String> {
+    let now = devtools.frames()?;
+    let top_same = now.first().is_some_and(|top| top.url == scan.top_url);
+    let frame_same = now
+        .iter()
+        .any(|frame| frame.id == scan.frame.id && frame.loader == scan.frame.loader && frame.url == scan.frame.url);
+    if top_same && frame_same {
+        Ok(())
+    } else {
+        Err("The page changed since it was read: fill again".to_string())
+    }
+}
+
+fn insert(devtools: &Devtools, scan: &Scan, field: &str, text: &str) -> Result<(), String> {
+    if devtools.evaluate(scan.context, &focus_script(field))? != json!(true) {
+        return Err(format!("The {field} field is gone"));
+    }
+    devtools.call("Input.insertText", json!({ "text": text }))?;
+    Ok(())
+}
+
+/// Fill the item into the scan's frame: checked again, the username and the password inserted, the use recorded for
+/// a vault others hold. Answers whether the item has a code to offer.
+pub(crate) fn fill(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    let host = host(app)?;
+    let vaults = host.vaults();
+    let (item, candidate) = vaults
+        .host_matches(&host.account, &scan.top_url, &scan.frame.url)
+        .into_iter()
+        .find(|(item, _)| item.vault_id == vault_id && item.item_id == item_id)
+        .ok_or("That item is not for this site: add the site to it first")?;
+    let devtools = tab_devtools(app, scan.tab)?;
+    checked_again(&devtools, &scan)?;
+    let username = item.shown["username"].as_str().unwrap_or("").to_string();
+    if scan.found.user && !username.is_empty() {
+        insert(&devtools, &scan, "user", &username)?;
+    }
+    if scan.found.pass {
+        let password = vaults.host_field(&host.account, vault_id, item_id, "password")?;
+        // the page may have navigated while the value was opened
+        checked_again(&devtools, &scan)?;
+        insert(&devtools, &scan, "pass", &password)?;
+    }
+    if let Ok(rest) = host.rest() {
+        if let Err(err) = vaults.host_record_use(rest, &item, "VeItemFill", Some(&candidate.uri)) {
+            tracing::warn!("The fill was not recorded in the vault's events: {err}");
+        }
+    }
+    Ok(json!({ "filled": true, "hasCode": item.has_code, "otpField": scan.found.otp }))
+}
+
+/// Fill the item's one-time code into the scan's code field (or the field in focus when it has none).
+pub(crate) fn fill_code(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    let host = host(app)?;
+    let vaults = host.vaults();
+    // the item must still be one for this site
+    vaults
+        .host_matches(&host.account, &scan.top_url, &scan.frame.url)
+        .into_iter()
+        .find(|(item, _)| item.vault_id == vault_id && item.item_id == item_id)
+        .ok_or("That item is not for this site")?;
+    let code = vaults.host_code(&host.account, vault_id, item_id)?;
+    let text = code["code"].as_str().ok_or("The item has no code")?.to_string();
+    let devtools = tab_devtools(app, scan.tab)?;
+    checked_again(&devtools, &scan)?;
+    let field = if scan.found.otp { "otp" } else { "pass" };
+    if scan.found.otp {
+        insert(&devtools, &scan, field, &text)?;
+    } else {
+        devtools.call("Input.insertText", json!({ "text": text }))?;
+    }
+    Ok(json!({ "filled": true, "remainingMs": code["remaining_ms"] }))
+}
+
+/// Add the scan's site to the item (a new revision of it, §3.4), then fill it.
+pub(crate) fn add_site_and_fill(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    let origin = origin_of(&scan.frame.url).ok_or("This page has no web address to add")?;
+    let host = host(app)?;
+    host.vaults()
+        .host_add_uri(&host.account, host.rest()?, vault_id, item_id, &origin)?;
+    fill(app, id, vault_id, item_id)
+}
+
+/// The value an item gives a field a form names by `token` (§3.8, D10): an identity's or a contact's details for the
+/// profile tokens, a card's for the `cc-` ones; none for a token the item's type does not fill. `field` reads one of
+/// the item's fields (the secret ones opened only when asked for).
+pub(crate) fn token_value(item_type: &str, token: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let card = item_type == "card";
+    let person = matches!(item_type, "identity" | "contact");
+    let words = || field("fullName").map(|name| name.split_whitespace().map(str::to_string).collect::<Vec<_>>());
+    let value = match token {
+        "cc-name" if card => field("cardholder"),
+        "cc-type" if card => field("brand"),
+        "cc-number" if card => field("number").map(|number| number.chars().filter(char::is_ascii_digit).collect()),
+        "cc-csc" if card => field("code"),
+        "cc-exp-month" if card => field("expMonth").map(|month| two_digits(&month)),
+        "cc-exp-year" if card => field("expYear"),
+        "cc-exp" if card => {
+            let month = field("expMonth").map(|month| two_digits(&month))?;
+            let year = field("expYear")?;
+            let short = if year.len() == 4 { year[2..].to_string() } else { year };
+            Some(format!("{month}/{short}"))
+        }
+        "name" if person => field("fullName"),
+        "given-name" if person => words().and_then(|words| words.first().cloned()),
+        "family-name" if person => words()
+            .filter(|words| words.len() > 1)
+            .map(|words| words[1..].join(" ")),
+        "organization" if person => field("organization"),
+        "email" if person => field("email"),
+        "tel" if person => field("phone"),
+        "street-address" if person => {
+            let lines: Vec<String> = ["address1", "address2"].iter().filter_map(|name| field(name)).collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        }
+        "address-line1" if person => field("address1"),
+        "address-line2" if person => field("address2"),
+        "address-level2" if person => field("city"),
+        "address-level1" if person => field("region"),
+        "postal-code" if person => field("postalCode"),
+        "country" | "country-name" if person => field("country"),
+        _ => None,
+    };
+    value.filter(|value| !value.trim().is_empty())
+}
+
+fn two_digits(month: &str) -> String {
+    match month.trim().parse::<u8>() {
+        Ok(number) if (1..=12).contains(&number) => format!("{number:02}"),
+        _ => month.trim().to_string(),
+    }
+}
+
+/// What the host runs in the scan's world to fill the field named by `token` when it is a `<select>`: the option whose
+/// value or text is `value` (case aside, and a month's number with or without its 0) chosen and its change sent;
+/// "input" for a text field, which then takes the value as typed; "gone" when it is no more.
+pub(crate) fn named_script(token: &str, value: &str) -> String {
+    format!(
+        "(() => {{ const el = window.__moquiFill && window.__moquiFill.named && window.__moquiFill.named[{token}]; \
+         if (!el || !el.isConnected) return 'gone'; \
+         if (el.tagName !== 'SELECT') {{ el.focus(); if (el.select) el.select(); return document.activeElement === el ? 'input' : 'gone'; }} \
+         const want = String({value}).toLowerCase(), bare = want.replace(/^0+/, ''); \
+         const option = Array.from(el.options).find((o) => [o.value, o.text].some((v) => {{ const t = String(v).trim().toLowerCase(); \
+           return t === want || (bare && t.replace(/^0+/, '') === bare); }})); \
+         if (!option) return 'none'; el.value = option.value; \
+         el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return 'set'; }})()",
+        token = json!(token),
+        value = json!(value)
+    )
+}
+
+/// Fill an identity, a contact or a card into the form the scan read (§3.8): each field it names by a token the item's
+/// type fills. A card only into an https frame of an https page. Checked again first, as a sign-in is.
+pub(crate) fn fill_profile(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    let host = host(app)?;
+    let vaults = host.vaults();
+    let item = vaults
+        .host_item(&host.account, vault_id, item_id)
+        .ok_or("The vault is locked, or has no such item")?;
+    if !matches!(item.item_type.as_str(), "identity" | "contact" | "card") {
+        return Err("Only your details or a card fill a form".to_string());
+    }
+    let secure = |url: &str| url.starts_with("https://");
+    if item.item_type == "card" && !(secure(&scan.top_url) && secure(&scan.frame.url)) {
+        return Err("A card fills only a secure (https) page".to_string());
+    }
+    let devtools = tab_devtools(app, scan.tab)?;
+    checked_again(&devtools, &scan)?;
+    // a field the summary shows, else opened from the item: a card's number and code, and any field whose name the
+    // vault takes for a secret's (a postal code)
+    let read = |name: &str| -> Option<String> {
+        item.shown[name].as_str().map(str::to_string).or_else(|| {
+            vaults
+                .host_field(&host.account, vault_id, item_id, name)
+                .ok()
+                .map(|value| value.to_string())
+        })
+    };
+    let mut filled = 0;
+    for token in &scan.found.tokens {
+        let Some(value) = token_value(&item.item_type, token, &read) else {
+            continue;
+        };
+        match devtools.evaluate(scan.context, &named_script(token, &value))? {
+            Value::String(answer) if answer == "input" => {
+                devtools.call("Input.insertText", json!({ "text": value }))?;
+                filled += 1;
+            }
+            Value::String(answer) if answer == "set" => filled += 1,
+            _ => {}
+        }
+    }
+    if filled == 0 {
+        return Err("Nothing on the form is one this item fills".to_string());
+    }
+    if let Ok(rest) = host.rest() {
+        if let Err(err) = vaults.host_record_use(rest, &item, "VeItemFill", None) {
+            tracing::warn!("The fill was not recorded in the vault's events: {err}");
+        }
+    }
+    Ok(json!({ "filled": filled }))
+}
+
+/// Reads the form's sign-in from the scan's world: its username, and its password (a new one when the form has one).
+const READ_SIGN_IN: &str =
+    "(() => { const f = window.__moquiFill || {}; const pass = (f.fresh && f.fresh[0]) || f.pass; \
+    return { username: f.user && f.user.isConnected ? String(f.user.value || '') : '', \
+             password: pass && pass.isConnected ? String(pass.value || '') : '' }; })()";
+
+/// Focuses the `at`-th new-password field the scan kept, emptied, for the generated password to be typed.
+fn fresh_script(at: usize) -> String {
+    format!(
+        "(() => {{ const el = window.__moquiFill && window.__moquiFill.fresh && window.__moquiFill.fresh[{at}]; \
+         if (!el || !el.isConnected) return false; el.focus(); if (el.select) el.select(); return document.activeElement === el; }})()"
+    )
+}
+
+/// Save the form's sign-in (§3.6, on the user's ask): a new item in `vault_id`, named by the site, or with `item_id`
+/// the matching item's password changed. The form is read again from the document the scan checked.
+pub(crate) fn save_sign_in(app: &AppHandle, id: u64, vault_id: &str, item_id: Option<&str>) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    let devtools = tab_devtools(app, scan.tab)?;
+    checked_again(&devtools, &scan)?;
+    let read = devtools.evaluate(scan.context, READ_SIGN_IN)?;
+    let password = zeroize::Zeroizing::new(read["password"].as_str().unwrap_or("").to_string());
+    if password.is_empty() {
+        return Err("The form has no password to save".to_string());
+    }
+    let username = read["username"].as_str().unwrap_or("").trim().to_string();
+    let host = host(app)?;
+    let vaults = host.vaults();
+    let rest = host.rest()?;
+    match item_id {
+        Some(item_id) => {
+            // only an item that is for this site
+            vaults
+                .host_matches(&host.account, &scan.top_url, &scan.frame.url)
+                .into_iter()
+                .find(|(item, _)| item.vault_id == vault_id && item.item_id == item_id)
+                .ok_or("That item is not for this site")?;
+            vaults.host_set_password(&host.account, rest, vault_id, item_id, &password)?;
+            Ok(json!({ "saved": true, "itemId": item_id }))
+        }
+        None => {
+            let origin = origin_of(&scan.frame.url).ok_or("This page has no web address to save")?;
+            let name = tauri::Url::parse(&origin)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_string))
+                .unwrap_or_else(|| origin.clone());
+            let sign_in = moqui_client::vault::host::NewLogin {
+                name,
+                username,
+                password,
+                origin,
+            };
+            let made = vaults.host_new_login(&host.account, rest, vault_id, &sign_in)?;
+            Ok(json!({ "saved": true, "itemId": made["itemId"] }))
+        }
+    }
+}
+
+/// Generate a password into the form's new-password fields (and its confirmation), typed as input; the user then saves
+/// it with the sign-in (§3.6). The password goes nowhere else.
+pub(crate) fn generate(app: &AppHandle, id: u64) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    if scan.found.fresh == 0 {
+        return Err("The form has no new-password field".to_string());
+    }
+    let devtools = tab_devtools(app, scan.tab)?;
+    checked_again(&devtools, &scan)?;
+    let password = moqui_client::vault::host::generate_password(20);
+    let mut typed = 0;
+    for at in 0..scan.found.fresh.min(2) {
+        if devtools.evaluate(scan.context, &fresh_script(at))? == json!(true) {
+            devtools.call("Input.insertText", json!({ "text": password.as_str() }))?;
+            typed += 1;
+        }
+    }
+    Ok(json!({ "typed": typed }))
+}

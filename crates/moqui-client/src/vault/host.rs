@@ -23,6 +23,7 @@
 //! and opens one item when a value is asked for. Only the personal vaults: an operational item is read through the
 //! server's reveal, which records it (AT4).
 
+use moqui_vault::rng::OsRng;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -38,12 +39,23 @@ pub const HOST_PAGE: &str = "host";
 
 /// The vault REST (`/rest/s1/vault`) of an account's server, as its device key may call it.
 pub trait VaultRest: Send + Sync {
-    /// `method` (`GET`, `POST`, `DELETE`) of `path` under `/rest/s1/vault` (`/vaults`), with a JSON body.
+    /// `method` (`GET`, `POST`, `PUT`, `DELETE`) of `path` under `/rest/s1/vault` (`/vaults`), with a JSON body.
     ///
     /// # Errors
     ///
     /// [`ServerError::Revoked`] when the device key is no longer taken, else why the server did not answer.
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError>;
+
+    /// The same with another resource of the server's REST: `path` under `/rest/s1/` (`moqui/wiki/capture`), for the
+    /// app's other tools (a capture, plans/Autofill-Tools.md §3.10). None by default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::send`]; refused by a transport that has none.
+    fn send_rest(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        let _ = (body, method);
+        Err(ServerError::Refused(format!("no REST request to {path} here")))
+    }
 }
 
 /// The vault REST over HTTP with the account's device key: the client mode's server, or the desktop's sidecar node.
@@ -53,13 +65,13 @@ pub struct HttpVaultRest {
     pub key: Zeroizing<String>,
 }
 
-impl VaultRest for HttpVaultRest {
-    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
-        let url = format!("{}/rest/s1/vault{path}", self.server.trim_end_matches('/'));
+impl HttpVaultRest {
+    fn request(&self, method: &str, url: String, body: Option<&Value>) -> Result<Value, ServerError> {
         let http = client()?;
         let request = match method {
             "GET" => http.get(url),
             "POST" => http.post(url),
+            "PUT" => http.put(url),
             "DELETE" => http.delete(url),
             other => return Err(ServerError::Refused(format!("no vault request {other}"))),
         };
@@ -70,6 +82,25 @@ impl VaultRest for HttpVaultRest {
             None => request,
         };
         send_keyed(request, &self.key)
+    }
+}
+
+impl VaultRest for HttpVaultRest {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        self.request(
+            method,
+            format!("{}/rest/s1/vault{path}", self.server.trim_end_matches('/')),
+            body,
+        )
+    }
+
+    fn send_rest(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        let path = path.trim_start_matches('/');
+        self.request(
+            method,
+            format!("{}/rest/s1/{path}", self.server.trim_end_matches('/')),
+            body,
+        )
     }
 }
 
@@ -142,6 +173,10 @@ struct HeldVault {
     /// `VsPassword` or `VsGenerated`, for a single-secret vault.
     secret_kind: String,
     open: bool,
+    /// Its key's current version, which a new item is sealed at.
+    key_version: i64,
+    /// Someone besides the user holds its key (not a recovery key): its use is recorded (§3.4, D8).
+    shared: bool,
     /// Why it did not open, when it did not.
     error: Option<String>,
 }
@@ -166,8 +201,9 @@ pub struct HostItem {
     pub shown: Value,
     /// It has a one-time code seed.
     pub has_code: bool,
-    /// Its vault is opened with the personal key, and may have other members: its use is recorded (§3.4).
-    pub shared_key: bool,
+    /// Someone besides the user holds its vault: a fill or a copy of it is recorded (§3.4); a vault the user holds
+    /// alone sends nothing (D8).
+    pub shared: bool,
 }
 
 impl HostItem {
@@ -178,7 +214,7 @@ impl HostItem {
             .map(|uri| json!({ "uri": uri.uri, "match": uri.mode.as_str() }))
             .collect();
         json!({ "vaultId": self.vault_id, "itemId": self.item_id, "type": self.item_type, "name": self.name,
-                "uris": uris, "shown": self.shown, "hasCode": self.has_code, "sharedKey": self.shared_key })
+                "uris": uris, "shown": self.shown, "hasCode": self.has_code, "shared": self.shared })
     }
 }
 
@@ -197,9 +233,7 @@ impl HeldItem {
                 json!({})
             },
             has_code: self.summary["otp"].is_object() && self.summary["otp"]["error"].is_null(),
-            shared_key: vaults
-                .iter()
-                .any(|vault| vault.id == self.vault_id && vault.lock == SHARED_KEY),
+            shared: vaults.iter().any(|vault| vault.id == self.vault_id && vault.shared),
         }
     }
 }
@@ -217,6 +251,69 @@ pub fn item_args(vault_id: &str, row: &Value) -> Value {
     };
     json!({ "vault_id": vault_id, "item_id": text("vaultItemId"), "key_version": row["keyVersion"], "label": label,
             "revision": row["revision"], "wrapped_item_key": row["wrappedItemKey"], "sealed_body": row["bodyCipher"] })
+}
+
+/// A website of an item for a site's `origin`: by its site (the default), or for an `http` origin by its origin, the
+/// only mode that fills there.
+fn site_entry(origin: &str) -> Value {
+    if origin.starts_with("http://") {
+        json!({ "uri": origin, "match": "origin" })
+    } else {
+        json!(origin)
+    }
+}
+
+/// A sign-in to save from a form.
+pub struct NewLogin {
+    pub name: String,
+    pub username: String,
+    pub password: Zeroizing<String>,
+    pub origin: String,
+}
+
+/// The characters of a generated password, by class: each class is used at least once.
+const PASSWORD_CLASSES: [&str; 4] = [
+    "abcdefghijkmnopqrstuvwxyz",
+    "ABCDEFGHJKLMNPQRSTUVWXYZ",
+    "23456789",
+    "-_.!@#%^*+=",
+];
+
+/// A password of `length` characters (16 at least) from the OS's random source, with each of [`PASSWORD_CLASSES`]
+/// (letters without the look-alike `l`, `I`, `O`, digits without `0` and `1`, symbols most sites take), every
+/// character drawn without bias (§3.6, the generator on a `new-password` field).
+pub fn generate_password(length: usize) -> Zeroizing<String> {
+    let length = length.max(16);
+    let all: Vec<char> = PASSWORD_CLASSES.concat().chars().collect();
+    let pick = |from: &[char]| -> char {
+        // rejection sampling: no byte past the last whole multiple of the set's size
+        let limit = 256 - 256 % from.len();
+        loop {
+            let mut byte = [0_u8; 1];
+            moqui_vault::rng::Rng::fill(&mut OsRng, &mut byte);
+            if usize::from(byte[0]) < limit {
+                return from[usize::from(byte[0]) % from.len()];
+            }
+        }
+    };
+    loop {
+        let password: String = (0..length).map(|_| pick(&all)).collect();
+        let every = PASSWORD_CLASSES
+            .iter()
+            .all(|class| password.chars().any(|c| class.contains(c)));
+        if every {
+            return Zeroizing::new(password);
+        }
+    }
+}
+
+/// Whether the frame at `frame_url` is the same site as its top document at `top_url` (§3.4: a frame of another site
+/// gets no sign-in).
+pub fn same_site(top_url: &str, frame_url: &str) -> bool {
+    match (fill::site::parse(top_url), fill::site::parse(frame_url)) {
+        (Some((top, _)), Some((frame, _))) => fill::same_site(&top, &frame),
+        _ => false,
+    }
 }
 
 impl Vaults {
@@ -320,14 +417,15 @@ impl Vaults {
     fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>) -> Result<Value, String> {
         let list = rest.send("GET", "/vaults", None).map_err(|err| err.to_string())?;
         let personal = self.is_open(account, HOST_PAGE);
-        let was_open: Vec<String> = moqui_lib::sync::lock(&self.open)
+        // the vaults open before, with whether others hold them
+        let was_open: Vec<(String, bool)> = moqui_lib::sync::lock(&self.open)
             .get(&slot(account, HOST_PAGE))
             .and_then(|entry| entry.host.as_ref())
             .map(|held| {
                 held.vaults
                     .iter()
                     .filter(|vault| vault.open)
-                    .map(|vault| vault.id.clone())
+                    .map(|vault| (vault.id.clone(), vault.shared))
                     .collect()
             })
             .unwrap_or_default();
@@ -339,12 +437,15 @@ impl Vaults {
                 continue;
             }
             let text = |name: &str| row[name].as_str().unwrap_or("").to_string();
+            let before = was_open.iter().find(|(id, _)| *id == text("vaultId"));
             let mut vault = HeldVault {
                 id: text("vaultId"),
                 name: text("vaultName"),
                 lock: text("lockEnumId"),
                 secret_kind: text("secretKindEnumId"),
-                open: was_open.contains(&text("vaultId")) || opened == Some(text("vaultId").as_str()),
+                open: before.is_some() || opened == Some(text("vaultId").as_str()),
+                key_version: row["keyVersion"].as_i64().unwrap_or(1),
+                shared: before.is_some_and(|(_, shared)| *shared),
                 error: None,
             };
             if !vault.open && vault.lock == SHARED_KEY && personal {
@@ -360,7 +461,10 @@ impl Vaults {
                     }
                 };
                 match self.open_shared(account, rest, &vault.id, &checks) {
-                    Ok(()) => vault.open = true,
+                    Ok(shared) => {
+                        vault.open = true;
+                        vault.shared = shared;
+                    }
                     Err(err) => {
                         tracing::info!("The vault {} did not open for the app's tools: {err}", vault.id);
                         vault.error = Some(err);
@@ -400,8 +504,9 @@ impl Vaults {
         Ok(self.host_status(account))
     }
 
-    /// Open a shared-key vault's key of its current version through its chain, as a page does.
-    fn open_shared(&self, account: &str, rest: &dyn VaultRest, vault_id: &str, checks: &Value) -> Result<(), String> {
+    /// Open a shared-key vault's key of its current version through its chain, as a page does. Answers whether
+    /// someone besides the user (not a recovery key) holds it.
+    fn open_shared(&self, account: &str, rest: &dyn VaultRest, vault_id: &str, checks: &Value) -> Result<bool, String> {
         let vault = rest
             .send("GET", &format!("/vaults/{}", segment(vault_id)), None)
             .map_err(|err| err.to_string())?;
@@ -422,7 +527,34 @@ impl Vaults {
             "vault_key_open",
             json!({ "entries": vault["entries"], "key_checks": checks, "wrap": wrap }),
         )?;
-        Ok(())
+        let holders: std::collections::BTreeSet<&str> = vault["memberList"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|member| member["userId"].as_str())
+            .filter(|user| moqui_vault::keyversion::recovery_key_of(user).is_none())
+            .collect();
+        Ok(holders.len() > 1)
+    }
+
+    /// Record a fill or a copy (`VeItemFill`, `VeItemCopy`) of an item whose vault others hold, naming the item's own
+    /// `uri` that matched (`record#VaultItemUse`); nothing is sent for a vault the user holds alone (D8). Answers
+    /// whether it was sent.
+    pub fn host_record_use(
+        &self,
+        rest: &dyn VaultRest,
+        item: &HostItem,
+        use_kind: &str,
+        uri: Option<&str>,
+    ) -> Result<bool, String> {
+        if !item.shared {
+            return Ok(false);
+        }
+        let body = json!({ "useEnumId": use_kind, "uri": uri.unwrap_or("") });
+        rest.send("POST", &format!("/items/{}/use", segment(&item.item_id)), Some(&body))
+            .map_err(|err| err.to_string())?;
+        Ok(true)
     }
 
     /// The items of `account`'s host session, as they are listed.
@@ -478,6 +610,132 @@ impl Vaults {
             })
             .map(|item| item.args.clone())
             .ok_or_else(|| "The vault is locked, or has no such item".to_string())
+    }
+
+    /// The item `item_id` of `vault_id` in `account`'s host session, as the tools show it.
+    pub fn host_item(&self, account: &str, vault_id: &str, item_id: &str) -> Option<HostItem> {
+        self.host_items(account)
+            .into_iter()
+            .find(|item| item.vault_id == vault_id && item.item_id == item_id)
+    }
+
+    /// Add `origin` (a site's `scheme://host[:port]`) to a sign-in's websites, as the user asked in the picker (§3.4:
+    /// a durable, visible change, never a one-time fill): its body opened, the website added (an `http` origin with
+    /// the `origin` mode, the only one that fills there; else as the default, its site), sealed again and sent as the
+    /// item's next revision; the session's items are read again.
+    ///
+    /// # Errors
+    ///
+    /// The session locked, no such item, the module's refusal, or the server's (a revision made elsewhere meanwhile).
+    pub fn host_add_uri(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        item_id: &str,
+        origin: &str,
+    ) -> Result<Value, String> {
+        let entry = site_entry(origin);
+        self.edit_body(account, rest, vault_id, item_id, move |body| {
+            match body["uris"].as_array_mut() {
+                Some(uris) => uris.push(entry),
+                None => body["uris"] = json!([entry]),
+            }
+        })
+    }
+
+    /// A sign-in's password changed to `password`, as the user asked from a form (§3.6: "Update the password"): a new
+    /// revision of the item.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::host_add_uri`].
+    pub fn host_set_password(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        item_id: &str,
+        password: &str,
+    ) -> Result<Value, String> {
+        let password = Zeroizing::new(password.to_string());
+        self.edit_body(account, rest, vault_id, item_id, move |body| {
+            body["fields"]["password"] = json!(password.as_str());
+        })
+    }
+
+    /// A new sign-in in `vault_id` (an open vault of the session), as the user asked from a form (§3.6: "Save this
+    /// sign-in"): named `name`, its username and password, the site's `origin` its website; sealed at the vault's key
+    /// version and made on the server; the session's items are read again.
+    ///
+    /// # Errors
+    ///
+    /// The vault locked or not open here, the module's refusal, or the server's (no right to write in the vault).
+    pub fn host_new_login(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        sign_in: &NewLogin,
+    ) -> Result<Value, String> {
+        let key_version = moqui_lib::sync::lock(&self.open)
+            .get(&slot(account, HOST_PAGE))
+            .and_then(|entry| entry.host.as_ref())
+            .and_then(|held| held.vaults.iter().find(|vault| vault.id == vault_id && vault.open))
+            .map(|vault| vault.key_version)
+            .ok_or("That vault is not open here")?;
+        let mut bytes = [0_u8; 12];
+        moqui_vault::rng::Rng::fill(&mut OsRng, &mut bytes);
+        let item_id = format!("i-{}", moqui_vault::text::hex(&bytes));
+        let body = Zeroizing::new(
+            json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
+                        "username": sign_in.username, "password": sign_in.password.as_str() },
+                    "uris": [site_entry(&sign_in.origin)] })
+            .to_string(),
+        );
+        let sealed = self.call(
+            account,
+            HOST_PAGE,
+            "item_seal",
+            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "body": body.as_str() }),
+        )?;
+        let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
+                             "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
+        rest.send("POST", &format!("/vaults/{}/items", segment(vault_id)), Some(&create))
+            .map_err(|err| err.to_string())?;
+        let mut status = self.load(account, rest, None)?;
+        status["itemId"] = json!(item_id);
+        Ok(status)
+    }
+
+    /// An item's body opened, changed by `change`, sealed again and sent as its next revision; the items read again.
+    fn edit_body(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        item_id: &str,
+        change: impl FnOnce(&mut Value),
+    ) -> Result<Value, String> {
+        let args = self.held_args(account, vault_id, item_id)?;
+        let mut opened = self.call(account, HOST_PAGE, "item_open", args.clone())?;
+        let text = Zeroizing::new(opened["body"].as_str().unwrap_or("").to_string());
+        moqui_vault::ops::shapes::scrub(&mut opened);
+        let mut body: Value = serde_json::from_str(&text).map_err(|_| "the item does not read".to_string())?;
+        change(&mut body);
+        let body = Zeroizing::new(body.to_string());
+        let sealed = self.call(
+            account,
+            HOST_PAGE,
+            "item_seal",
+            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": args["key_version"],
+                    "body": body.as_str() }),
+        )?;
+        let update = json!({ "expectedRevision": args["revision"], "keyVersion": args["key_version"],
+                             "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
+        rest.send("PUT", &format!("/items/{}", segment(item_id)), Some(&update))
+            .map_err(|err| err.to_string())?;
+        self.load(account, rest, None)
     }
 
     /// One field of an item, opened for this one use (a copy, a reveal, a fill); the rest of its body is dropped.

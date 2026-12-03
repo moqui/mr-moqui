@@ -3,8 +3,9 @@
 Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
 capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
 viewer); AT2 built (push-to-talk, the call's state to the desktop app, its mini window and call key); AT3 built (web
-tabs, the patched runtime, the chrome, the side panel), but for the macOS renderer's `window.ipc` (SEC-CLI-132); AT4 to
-AT6 next. The facts of §1 were read from the code on 2026-11-30 and
+tabs, the patched runtime, the chrome, the side panel), but for the macOS renderer's `window.ipc` (SEC-CLI-132); AT4
+built (the fill in a tab, "Add this site", the code, use events for shared vaults; its walk passed on macOS); AT5 built (a page kept in a note as markdown, through the co-editor when the page is
+open, and handed to quick create); AT6 built but for the contacts' fill source and remembered permissions. The facts of §1 were read from the code on 2026-11-30 and
 checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
 [Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
 
@@ -327,9 +328,9 @@ review.
 | AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | Built 2026-12-03: the rules and the session by their tests; the viewer opened and signed in to the node in process on macOS. A sign-in copied from the viewer with another browser in front is a person's check (Testing-Needed) |
 | AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | Built 2026-12-03: push-to-talk in WebrootCall.js (Settings, Calls; Hold to talk in the call, its compact view and the floating call; Space in the call's view; a 300 ms tail; the hint) by the call's client spec; the desktop's `call_state`/`call_status`, the mini window (`tools/call.rs`, `splash/call.html`) and the call key `CmdOrCtrl+Alt+Shift+M` by the app's tests. Talking from another application is a person's check (Testing-Needed). Left: the key is fixed until AT3's settings let the user choose it; the call chip is AT3's chrome; Mute on the phone's call notification is AT7's (the phone has Hold to talk from the web client) |
 | AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). Left: find in page; asking per site for a permission (AT6); the release warning, once Release-Checks has its notice; the tabs of an account signed out keep its profile until closed |
-| AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused |
-| AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images |
-| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site | |
+| AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused. Built 2026-12-03: `src/browser/fill.rs`, the chrome's picker and 🔑 (and `CmdOrCtrl+Alt+Shift+F`), `host_add_uri`, `host_record_use` and `record#VaultItemUse` (`VeItemFill`, `VeItemCopy`), the viewer's copies recorded; the walk (`crates/moqui-desktop/acceptance/tools-walk.mjs`, §9 item 12) passed on macOS. Left: HTTP authentication from the picker (CEF's auth callback is not in the runtime's API: a patch), the viewer listing the tab's site first, a fill from an operational vault (through `reveal#VaultItem`), the code from a text |
+| AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images. Built 2026-12-03: `moqui_lib::html_md`, `capture#WikiPage` (today's note by default, a page named, a new page) and `append#CollabMarkdown`, the chrome's Keep this page and Make from this page (`browser/capture.rs`), quick create's page context (the node's shell, mr-boss `QuickCreate.xml`); the tools walk passed on macOS (§9 item 13). Left: the screenshot and the PDF (to Files), images fetched and attached, a recent page or a search as the place, the client shell's quick create (its own shell), a link shared to a chat room, and Assist: its composer takes files, which the agent reads through a tool, not the page as `<untrusted from="web">` as §3.11 asks |
+| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site. Built 2026-12-03: D10 (the types' fields), the fill of an identity, a contact or a card by tokens (a card only into https), Save this sign-in and Update the password, the generator; the tools walk passed on macOS (§9 item 14). Left: "Fill from a contact" (the `fill-source` provider hook and mr-boss's contacts over `get#ContactRecord`), per-site permission answers remembered, a card in a payment provider's frame of another site (an out-of-process frame, a target of its own) |
 | AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge |
 | AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone |
 | AT9 | **Browser extension** on native messaging, or moved to Future-Plans | |
@@ -471,4 +472,23 @@ The module was not kept; what it proved and what the code says:
     count's tab) and closed after; history kept nothing of a private tab. Found on the way: a command that is not async
     runs on the main thread inside CEF's message pump, where a getter of a webview or a window (its URL, its focus)
     waits on that same thread and the app hangs; every command of the tools and the browser is async now (the viewer's
-    and the call controls' were not), with a test that keeps them so.
+    and the call controls' were not), with a test that keeps them so
+12. **AT4 as built, the walk on macOS** (2026-12-03): `crates/moqui-desktop/acceptance/tools-walk.mjs` serves a sign-in
+    page on two origins (127.0.0.1:8621 and localhost:8622, another site, each with a frame of the other), makes a
+    single-secret vault with one sign-in for the first from the node's page (the page's own vault client), opens it in
+    the quick viewer, and fills from the chrome's commands: the form holds the sign-in, the other site's frame (a target
+    of its own) nothing; the lookalike has no match and refuses a fill until the user adds its site to the item; a page
+    that moved between the pick and the fill gets nothing; the code fills a one-time-code field. 20 checks passed. On the
+    way: `tauri dev` restarts the app when a file of the crate changes, the walk's too (`.taurignore` now keeps
+    `acceptance/` out), and the computer's screen lock locked the host's session mid-walk, as it should.
+13. **AT5 as built** (2026-12-03): the tools walk keeps a test article (an `<article>` with a nav, a script and a
+    footer around it) in today's note and reads the version it made: the article's markdown, no navigation, no script;
+    Make from this page opens the app's quick create with the page's title and address. A capture into a page open in
+    the co-editor is moqui-collab's test (the room's clients get it, the next save keeps it). Found on the way: the
+    host's HTTP transport had no `PUT`, so AT4's "Add this site" would have failed in the client mode and against a
+    sidecar (the walk runs in process); it has it now, and `send_rest` for the tools' other REST.
+14. **AT6 as built** (2026-12-03): the tools walk fills a details form from an identity (a country chosen in a
+    `<select>`), refuses a card on an http page, types a generated password into a sign-up's two new-password fields,
+    saves it as a new sign-in and updates the old sign-in's password from the form, which then fills it; 42 checks.
+    The vault crate keeps a field whose name holds `code` out of an item's summary (`postalCode`), so the fill opens
+    the item for any field its summary does not show..

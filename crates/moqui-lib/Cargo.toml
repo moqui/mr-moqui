@@ -36,6 +36,9 @@ curve25519-dalek = { workspace = true, optional = true }
 pulldown-cmark = { workspace = true }
 # HTML cleaned to the safe set (src/safe_html.rs), for the framework and the client alike.
 ammonia = { workspace = true }
+# HTML to markdown, for a page captured from the web (src/html_md.rs)
+html5ever = { workspace = true }
+url = { workspace = true }
 # The ETL CsvExtractor (src/etl.rs), streamed.
 csv = { workspace = true }
 # The Geo data reader (src/geo/text.rs): one member of a zip read as it inflates, within limits.

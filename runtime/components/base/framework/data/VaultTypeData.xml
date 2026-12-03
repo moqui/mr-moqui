@@ -86,6 +86,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="VeHeaderChanged" enumTypeId="VaultEventType" description="Vault renamed" sequenceNum="32"/>
     <!-- a rotation's new revision of an item, deposited by the manager (plans/archive/Vault-Instances.md §4.7) -->
     <moqui.basic.Enumeration enumId="VeItemRotated" enumTypeId="VaultEventType" description="Item rotated at its source" sequenceNum="33"/>
+    <!-- a member's client filled or copied an item of a vault others share (plans/Autofill-Tools.md §3.4) -->
+    <moqui.basic.Enumeration enumId="VeItemFill" enumTypeId="VaultEventType" description="Item filled into a site" sequenceNum="34"/>
+    <moqui.basic.Enumeration enumId="VeItemCopy" enumTypeId="VaultEventType" description="Item value copied" sequenceNum="35"/>
 
     <moqui.basic.StatusType statusTypeId="VaultRecoverySession" description="Vault recovery"/>
     <moqui.basic.StatusItem statusId="VrsOpen" statusTypeId="VaultRecoverySession" description="Open" sequenceNum="1"/>
@@ -128,25 +131,42 @@ along with this software (see the LICENSE.md file). If not, see
         <fields fieldName="text" label="Text" fieldKindEnumId="VfMultiLine" masked="N" sequenceNum="1"/>
     </moqui.security.vault.VaultItemType>
     <moqui.security.vault.VaultItemType vaultItemTypeId="card" description="Card" sequenceNum="4">
+        <!-- the fields a payment form names by its autocomplete tokens (cc-name, cc-type, cc-number, cc-exp-month,
+            cc-exp-year, cc-csc: plans/Autofill-Tools.md D10) -->
         <fields fieldName="cardholder" label="Name on card" fieldKindEnumId="VfText" masked="N" sequenceNum="1"/>
-        <fields fieldName="number" label="Number" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="2"/>
-        <fields fieldName="expires" label="Expires" fieldKindEnumId="VfText" masked="N" sequenceNum="3"/>
-        <fields fieldName="code" label="Security code" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="4"/>
-        <fields fieldName="pin" label="PIN" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="5"/>
+        <fields fieldName="brand" label="Brand" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
+        <fields fieldName="number" label="Number" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="3"/>
+        <fields fieldName="expMonth" label="Expiry month" fieldKindEnumId="VfText" masked="N" sequenceNum="4"/>
+        <fields fieldName="expYear" label="Expiry year" fieldKindEnumId="VfText" masked="N" sequenceNum="5"/>
+        <fields fieldName="code" label="Security code" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="6"/>
+        <fields fieldName="pin" label="PIN" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="7"/>
     </moqui.security.vault.VaultItemType>
     <moqui.security.vault.VaultItemType vaultItemTypeId="identity" description="Identity" sequenceNum="5">
+        <!-- the address in its parts, which a form's autocomplete tokens name one by one (D10) -->
         <fields fieldName="fullName" label="Full name" fieldKindEnumId="VfText" masked="N" sequenceNum="1"/>
-        <fields fieldName="birthDate" label="Birth date" fieldKindEnumId="VfDate" masked="N" sequenceNum="2"/>
-        <fields fieldName="documentType" label="Document" fieldKindEnumId="VfText" masked="N" sequenceNum="3"/>
-        <fields fieldName="documentNumber" label="Document number" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="4"/>
-        <fields fieldName="address" label="Address" fieldKindEnumId="VfMultiLine" masked="N" sequenceNum="5"/>
+        <fields fieldName="email" label="Email" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
+        <fields fieldName="phone" label="Phone" fieldKindEnumId="VfText" masked="N" sequenceNum="3"/>
+        <fields fieldName="birthDate" label="Birth date" fieldKindEnumId="VfDate" masked="N" sequenceNum="4"/>
+        <fields fieldName="documentType" label="Document" fieldKindEnumId="VfText" masked="N" sequenceNum="5"/>
+        <fields fieldName="documentNumber" label="Document number" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="6"/>
+        <fields fieldName="address1" label="Address" fieldKindEnumId="VfText" masked="N" sequenceNum="7"/>
+        <fields fieldName="address2" label="Address line 2" fieldKindEnumId="VfText" masked="N" sequenceNum="8"/>
+        <fields fieldName="city" label="City" fieldKindEnumId="VfText" masked="N" sequenceNum="9"/>
+        <fields fieldName="region" label="State or region" fieldKindEnumId="VfText" masked="N" sequenceNum="10"/>
+        <fields fieldName="postalCode" label="Postal code" fieldKindEnumId="VfText" masked="N" sequenceNum="11"/>
+        <fields fieldName="country" label="Country" fieldKindEnumId="VfText" masked="N" sequenceNum="12"/>
     </moqui.security.vault.VaultItemType>
     <moqui.security.vault.VaultItemType vaultItemTypeId="contact" description="Private contact" sequenceNum="6">
         <fields fieldName="fullName" label="Name" fieldKindEnumId="VfText" masked="N" sequenceNum="1"/>
         <fields fieldName="organization" label="Organization" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
         <fields fieldName="email" label="Email" fieldKindEnumId="VfText" masked="N" sequenceNum="3"/>
         <fields fieldName="phone" label="Phone" fieldKindEnumId="VfText" masked="N" sequenceNum="4"/>
-        <fields fieldName="address" label="Address" fieldKindEnumId="VfMultiLine" masked="N" sequenceNum="5"/>
+        <fields fieldName="address1" label="Address" fieldKindEnumId="VfText" masked="N" sequenceNum="5"/>
+        <fields fieldName="address2" label="Address line 2" fieldKindEnumId="VfText" masked="N" sequenceNum="6"/>
+        <fields fieldName="city" label="City" fieldKindEnumId="VfText" masked="N" sequenceNum="7"/>
+        <fields fieldName="region" label="State or region" fieldKindEnumId="VfText" masked="N" sequenceNum="8"/>
+        <fields fieldName="postalCode" label="Postal code" fieldKindEnumId="VfText" masked="N" sequenceNum="9"/>
+        <fields fieldName="country" label="Country" fieldKindEnumId="VfText" masked="N" sequenceNum="10"/>
     </moqui.security.vault.VaultItemType>
     <moqui.security.vault.VaultItemType vaultItemTypeId="ssh-key" description="SSH key" sequenceNum="7" rotationDays="365">
         <fields fieldName="privateKey" label="Private key" fieldKindEnumId="VfMultiLine" masked="Y" sequenceNum="1"/>

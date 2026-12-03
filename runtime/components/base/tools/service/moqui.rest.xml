@@ -268,6 +268,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </resource>
             </resource>
         </resource>
+        <!-- a page captured from the web by the desktop app (plans/Autofill-Tools.md §3.10): its markdown kept in a page -->
+        <resource name="capture"><method type="post"><service name="org.moqui.resource.WikiServices.capture#WikiPage"/></method></resource>
     </resource>
 
     <!-- Hosting (docs/interfaces/Git-Hosting.md, REST; plans/Dogfood.md F9): repositories, merge requests by their

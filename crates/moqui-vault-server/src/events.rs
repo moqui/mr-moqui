@@ -27,10 +27,14 @@ use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
-use crate::common::{authz_off, field, find, int, out, text, user, vault_for, Access, Out, Params, EVENT};
+use crate::common::{
+    authz_off, fail, field, find, int, int_field, out, required, text, user, vault_for, Access, Out, Params, EVENT,
+    ITEM, MEMBER, OPERATIONAL, SHARED_KEY,
+};
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, list_vault_events)?;
+    moqui_core::rust_service!(map, record_vault_item_use)?;
     Ok(())
 }
 
@@ -160,4 +164,72 @@ fn list_vault_events(params: &Params, facade: &EntityFacade) -> Out {
             .into_values()
     };
     Ok(out([("eventList", Value::List(rows.iter().map(event_json).collect()))]))
+}
+
+/// The uses a member's client records of an item (plans/Autofill-Tools.md §3.4), with the words of their event.
+const USES: [(&str, &str); 2] = [("VeItemFill", "filled"), ("VeItemCopy", "copied")];
+
+/// The longest URI an event of use keeps, in characters.
+const USE_URI_MAX: usize = 2000;
+
+/// `record#VaultItemUse`: a member's client filled an item into a site, or copied one of its values, from a vault
+/// others share (an operational vault, or a shared-key vault with another member): a `VeItemFill` or `VeItemCopy`
+/// event with the item and the item's own URI that matched (never the page's URL). A vault the user holds alone is
+/// refused: its use is not sent (D8). An operational item's value reaches a client by `reveal#VaultItem`, which writes
+/// its own event; this one says what was done with it.
+fn record_vault_item_use(params: &Params, facade: &EntityFacade) -> Out {
+    let _authz = authz_off();
+    let me = user()?;
+    let item_id = required(params, "vaultItemId")?;
+    let kind = required(params, "useEnumId")?;
+    let Some((kind, verb)) = USES.iter().find(|(use_kind, _)| *use_kind == kind).copied() else {
+        return Err(fail("A use is VeItemFill or VeItemCopy"));
+    };
+    let not_found = || fail(format!("No item {item_id}"));
+    let row = find(facade, ITEM)?
+        .eq("vaultItemId", Value::string(&item_id))
+        .one()?
+        .ok_or_else(not_found)?;
+    let vault_id = field(&row, "vaultId");
+    let vault = vault_for(facade, &vault_id, &me, Access::Read, false).map_err(|_| not_found())?;
+    let shared = field(&vault, "vaultKindEnumId") == OPERATIONAL
+        || (field(&vault, "lockEnumId") == SHARED_KEY
+            && others_hold(facade, &vault_id, int_field(&vault, "keyVersion"), &me)?);
+    if !shared {
+        return Err(fail("The use of a vault only you hold is not recorded"));
+    }
+    let uri: String = text(params, "uri")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(USE_URI_MAX)
+        .collect();
+    let detail = if uri.is_empty() {
+        format!("Item {verb}")
+    } else {
+        format!("Item {verb} for {uri}")
+    };
+    write(
+        facade,
+        Event {
+            kind,
+            vault_id: Some(&vault_id),
+            item_id: Some(&item_id),
+            detail: Some(detail),
+            ..Event::default()
+        },
+    )?;
+    Ok(out([]))
+}
+
+/// Whether a member other than `me` (not a recovery key) holds the vault's current key version.
+fn others_hold(facade: &EntityFacade, vault_id: &str, key_version: i64, me: &str) -> Result<bool, LibError> {
+    let rows = find(facade, MEMBER)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("keyVersion", Value::I64(key_version))
+        .list()?;
+    let other = rows.iter().any(|row| {
+        let user_id = field(row, "userId");
+        user_id != me && moqui_vault::keyversion::recovery_key_of(&user_id).is_none()
+    });
+    Ok(other)
 }

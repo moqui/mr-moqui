@@ -279,6 +279,13 @@ pub(crate) async fn viewer_copy(
             field_value(&host, &vault_id, &item_id, &field)?
         };
         copy_for_a_while(&app, value)?;
+        // a vault others hold records the copy (plans/Autofill-Tools.md §3.4); one the user holds alone sends nothing
+        let item = host.vaults().host_item(&host.account, &vault_id, &item_id);
+        if let (Some(item), Ok(rest)) = (item, host.rest()) {
+            if let Err(err) = host.vaults().host_record_use(rest, &item, "VeItemCopy", None) {
+                tracing::warn!("The copy was not recorded in the vault's events: {err}");
+            }
+        }
         Ok(json!({ "copied": true, "clearsIn": CLIPBOARD_SECONDS }))
     })
     .await

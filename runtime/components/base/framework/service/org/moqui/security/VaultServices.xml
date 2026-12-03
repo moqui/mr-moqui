@@ -720,6 +720,17 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Events (§3.13) -->
 
+    <service verb="record" noun="VaultItemUse" type="rust" location="moqui_vault_server::events::record_vault_item_use">
+        <description>A member's client filled an item into a site, or copied one of its values, from a vault others share
+            (an operational vault, or a shared-key vault with another member): a VeItemFill or VeItemCopy event naming the
+            item and the item's own URI that matched, never the page's URL (plans/Autofill-Tools.md §3.4, D8). A vault the
+            caller holds alone is refused: its use is not sent.</description>
+        <in-parameters>
+            <parameter name="vaultItemId" required="true"/>
+            <parameter name="useEnumId" required="true"><description>VeItemFill or VeItemCopy</description></parameter>
+            <parameter name="uri"><description>The item's own URI that matched the site, at most 2000 characters.</description></parameter>
+        </in-parameters>
+    </service>
     <service verb="list" noun="VaultEvents" type="rust" location="moqui_vault_server::events::list_vault_events">
         <description>A vault's events, newest first, to a member of it; with no vaultId, the events the caller made or that
             were about them.</description>

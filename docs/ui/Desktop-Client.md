@@ -469,6 +469,30 @@ node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans
 `src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
 no tabs and links open in the system browser.
 
+### Filling a sign-in
+
+🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window
+with the sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site),
+and one fills the username and password. An http site is marked not secure. When nothing is for the site, the list
+offers your sign-ins to add the site to: a change you see in the vault, then it fills; there is no fill for a site an
+item does not name. A locked vault opens in Quick access. After a sign-in with a code, 🔢 Code fills the one-time code.
+In a vault you share, a fill or a copy is in the vault's events; in one only you hold, it is not sent.
+
+On a form of your details or a card the same 🔑 offers your identities and private contacts, or your cards: each field
+the form names (name, email, phone, the address's parts, the card's name, number, expiry and code) takes the item's
+value, a country or month in a list chosen. A card fills only an https page. On a form with a password, Save this
+sign-in keeps it as a new sign-in in a vault you choose, or updates the password of the sign-in that matches the site;
+on a sign-up, Generate a password types a new 20-character one into its password fields first.
+
+### Keeping a page
+
+⋯, Keep this page, keeps the selection, the page's article or its link in today's note (a page named by the date in
+your notes space) or a page you name as `SPACE/path`: as markdown the app makes from the page (`moqui_lib::html_md`, no
+HTML of the page, links absolute, the article without the site's navigation), under a heading with the page's title,
+its address and the time (`capture#WikiPage`). A page open in the editor gets it in its next save. Make from this page
+opens quick create in the app with the page: a task or event named by its title, its address and the text you selected
+in its notes. In the app's own node, the first keep asks you to sign in once in Quick access.
+
 ## Quick access
 
 The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small
