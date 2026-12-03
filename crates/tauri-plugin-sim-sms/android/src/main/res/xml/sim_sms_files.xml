@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The files SimFileProvider serves (plans/Comms-Messaging2.md §2): only the MMS PDUs the phone process reads (a send)
+     and writes (a download), in the app's cache under sim-sms/. -->
+<paths>
+    <cache-path name="simsms" path="sim-sms/" />
+</paths>
