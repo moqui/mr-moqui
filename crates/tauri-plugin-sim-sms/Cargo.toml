@@ -24,6 +24,14 @@ path = "src/lib.rs"
 tauri = { version = "=3.0.0-alpha.6", default-features = false }
 serde_json = "1"
 log = "0.4"
+# the crate's state file (src/state.rs), at the mobile app's versions (its committed lock)
+serde = { version = "1", features = ["derive"] }
+# a group thread's room key, the first 32 hex digits of the SHA-256 of its members (src/keys.rs), as the server's
+sha2 = "0.11"
+# a picture of a thread's message for the page, as a data: URL (src/lib.rs)
+base64 = "0.23"
+# the install's id, 128 random bits made once (src/state.rs)
+getrandom = { version = "0.4", features = ["std"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Rust to Kotlin, as the app's own (src/android.rs): the JVM and the application context (the app's Native.init, else
