@@ -23,7 +23,7 @@ need_tauri_cli() {
 ensure_cmake() {
     local script=$ROOT/scripts/cmake.sh dir
     [ -f "$script" ] || die "missing $(rel "$script")"
-    dir=$("$script" ensure | tr -d '\r') || die "could not get CMake"
+    dir=$(bash "$script" ensure | tr -d '\r') || die "could not get CMake"
     [ -n "$dir" ] || return 0
     export PATH="$dir:$PATH"
 }
@@ -33,7 +33,7 @@ ensure_cmake() {
 ensure_ninja() {
     local script=$ROOT/scripts/ninja.sh dir
     [ -f "$script" ] || die "missing $(rel "$script")"
-    dir=$("$script" ensure | tr -d '\r') || die "could not get Ninja"
+    dir=$(bash "$script" ensure | tr -d '\r') || die "could not get Ninja"
     [ -n "$dir" ] || return 0
     export PATH="$dir:$PATH"
 }

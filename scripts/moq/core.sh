@@ -135,7 +135,7 @@ ensure_nasm() {
     moq_on_windows || return 0
     local script=$ROOT/scripts/nasm.sh dir
     [ -f "$script" ] || die "missing $(rel "$script")"
-    dir=$("$script" ensure | tr -d '\r') || die "could not get NASM"
+    dir=$(bash "$script" ensure | tr -d '\r') || die "could not get NASM"
     [ -n "$dir" ] || return 0
     export PATH="$dir:$PATH"
 }

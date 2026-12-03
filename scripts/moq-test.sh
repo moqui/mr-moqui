@@ -1711,5 +1711,9 @@ lacks "image gives moqui no binary or runtime directory" 'chown (-R )?moqui:moqu
     cat "$SRC/podman/Containerfile"
 lacks "entrypoint leaves the runtime directory's owner" 'chown .*"\$runtime"' -- cat "$SRC/podman/entrypoint.sh"
 
+# The Windows tool scripts (cmake.sh, ninja.sh, nasm.sh) are kept without the executable bit, and moq runs them on every
+# OS (they print nothing off Windows): run through bash, never as a command (a macOS desktop build stopped on it).
+lacks "the tool scripts are run through bash" '\$\("\$script" ' -- cat "$SRC/scripts/moq/desktop.sh" "$SRC/scripts/moq/core.sh"
+
 printf '%d passed, %d failed%s (bash %s)\n' "$pass" "$fail" "${skipped:+, skipped:$skipped}" "$BASH_VERSION"
 [ "$fail" -eq 0 ]
