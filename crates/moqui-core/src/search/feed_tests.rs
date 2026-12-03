@@ -283,3 +283,102 @@ fn a_failed_call_takes_back_only_its_own_errors() {
     assert_eq!(ctx.message().errors(), ["earlier"]);
     assert_eq!(ctx.message().messages(), ["kept"]);
 }
+
+/// A document whose primary entity has a timestamp in its key: the feed's pending id and the assembled document's
+/// `_id` are the same text (the timestamp as epoch millis), so the delivery indexes the record and does not also call
+/// the feed's delete service for it, which for search would delete what it just indexed. A row queued with the
+/// timestamp as ISO text, as ids were written before, is the same record.
+#[test]
+fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
+    let facade = crate::testing::open_with(
+        &crate::testing::framework_dir(),
+        crate::testing::Options {
+            entity_eca: false,
+            data_feed: true,
+            tape: None,
+        },
+    );
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    create_row(
+        &facade,
+        "moqui.entity.document.DataDocument",
+        &[
+            ("dataDocumentId", "ALIAS"),
+            ("primaryEntityName", "moqui.screen.ScreenPathAlias"),
+        ],
+    );
+    for (seq, path) in [("01", "aliasPath"), ("02", "fromDate"), ("03", "screenPath")] {
+        create_row(
+            &facade,
+            "moqui.entity.document.DataDocumentField",
+            &[("dataDocumentId", "ALIAS"), ("fieldSeqId", seq), ("fieldPath", path)],
+        );
+    }
+    create_row(
+        &facade,
+        "moqui.entity.feed.DataFeed",
+        &[
+            ("dataFeedId", "ALIAS_FEED"),
+            ("dataFeedTypeEnumId", REALTIME_PUSH),
+            ("feedReceiveServiceName", "moqui.test.Feed.receive#Documents"),
+            ("feedDeleteServiceName", "moqui.test.Feed.delete#Document"),
+        ],
+    );
+    create_row(
+        &facade,
+        "moqui.entity.feed.DataFeedDocument",
+        &[("dataFeedId", "ALIAS_FEED"), ("dataDocumentId", "ALIAS")],
+    );
+    let millis = 1_700_000_000_123_i64;
+    facade.begin("moqui.screen.ScreenPathAlias", None).unwrap();
+    let mut alias = facade.make_value("moqui.screen.ScreenPathAlias").unwrap();
+    alias.set("aliasPath", Value::string("/a"));
+    alias.set(
+        "fromDate",
+        Value::Timestamp(Timestamp::from_millisecond(millis).unwrap()),
+    );
+    alias.set("screenPath", Value::string("apps/a"));
+    alias.create(&facade).unwrap();
+    facade.commit("moqui.screen.ScreenPathAlias").unwrap();
+    let keys: Vec<String> = facade
+        .find(PENDING)
+        .unwrap()
+        .list()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row.get("primaryKey").map(to_plain_string))
+        .collect();
+    assert_eq!(keys, vec![format!("/a::{millis}")]);
+
+    // The feed's link off, so the delivery calls no service and its report alone says what each record was.
+    let mut link = facade.make_value("moqui.entity.feed.DataFeedDocument").unwrap();
+    link.set("dataFeedId", Value::string("ALIAS_FEED"));
+    link.set("dataDocumentId", Value::string("ALIAS"));
+    link.delete(&facade).unwrap();
+    let report = process_pending(None, DEFAULT_STUCK_AFTER).unwrap();
+    assert_eq!(
+        (report.rows_done, report.documents_indexed, report.documents_deleted),
+        (1, 1, 0),
+        "{report:?}"
+    );
+
+    let iso = Timestamp::from_millisecond(millis).unwrap().to_string();
+    create_row(
+        &facade,
+        PENDING,
+        &[
+            ("dataFeedPendingId", "OLD1"),
+            ("dataDocumentId", "ALIAS"),
+            ("primaryKey", &format!("/a::{iso}")),
+            ("operation", "index"),
+        ],
+    );
+    let report = process_pending(None, DEFAULT_STUCK_AFTER).unwrap();
+    assert_eq!(
+        (report.rows_done, report.documents_indexed, report.documents_deleted),
+        (1, 1, 0),
+        "{report:?}"
+    );
+}

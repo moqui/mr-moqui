@@ -28,6 +28,7 @@ use moqui_lib::sync::lock;
 
 use super::{error_chain, with_load_slot, with_load_slot_read, FeedServiceNames};
 use crate::driver::{DbConnection, DbRow};
+use crate::entity::document;
 use crate::entity::facade::EntityFacade;
 use crate::entity::FieldMap;
 use crate::transaction::TransactionManager;
@@ -473,6 +474,7 @@ fn insert_touches(
         let pk_names: Vec<String> = facade.with_entity(entity_name, |entity, _, _| {
             Ok(entity.pk_field_names().into_iter().map(str::to_string).collect())
         })?;
+        let pk_types = document::pk_java_types(facade, entity_name, &pk_names)?;
         for key in keys {
             // The touched row as it is now, for a document it is not the primary entity of: the documents' ids are its
             // primary rows' keys, walked to as for a write with values, not this row's own key.
@@ -483,8 +485,11 @@ fn insert_touches(
                         Some(row) => row.clone(),
                         None => {
                             let mut fields = FieldMap::default();
-                            for (name, part) in pk_names.iter().zip(key.split("::")) {
-                                fields.insert(std::sync::Arc::from(name.as_str()), Value::string(part));
+                            for ((name, java_type), part) in pk_names.iter().zip(&pk_types).zip(key.split("::")) {
+                                fields.insert(
+                                    std::sync::Arc::from(name.as_str()),
+                                    document::id_part_value(part, java_type),
+                                );
                             }
                             let row = reread(facade, conn, entity_name, &fields)?;
                             touched = Some(row.clone());
@@ -593,7 +598,8 @@ fn legacy_origin(touches: &[Touch], entity_name: &str) -> Option<String> {
     origins.all(|origin| origin == Some(first)).then(|| first.to_string())
 }
 
-/// Primary key values joined with `::`, or `None` when one is missing.
+/// Primary key values joined with `::` as a document's `_id` has them ([`document::id_part_text`]: a timestamp is its
+/// epoch millis), or `None` when one is missing.
 fn pk_text(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Option<String> {
     let names = facade
         .with_entity(entity_name, |entity, _, _| {
@@ -606,13 +612,19 @@ fn pk_text(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Optio
         .ok()?;
     let mut parts = Vec::with_capacity(names.len());
     for name in &names {
-        let text = scalar_text(fields.get(name.as_str())?)?;
+        let text = key_part_text(fields.get(name.as_str())?)?;
         if text.is_empty() {
             return None;
         }
         parts.push(text);
     }
     (!parts.is_empty()).then(|| parts.join("::"))
+}
+
+/// One primary key value in a pending row's `primaryKey`: the text of a document's `_id`, so the delivery finds the
+/// document it assembled for the record; `None` for a value that is no key text (null, bytes, a list, a map).
+fn key_part_text(value: &Value) -> Option<String> {
+    scalar_text(value).map(|_| document::id_part_text(value))
 }
 
 /// Every field of the row with these primary key values, read on the enlisted connection.
@@ -1119,7 +1131,10 @@ fn primary_keys(
         let mut parts = Vec::new();
         let mut complete = true;
         for name in &pk_names {
-            match cell_pk(row, name) {
+            match cell_value(row, name)
+                .and_then(key_part_text)
+                .filter(|text| !text.is_empty())
+            {
                 Some(text) => parts.push(text),
                 None => complete = false,
             }
@@ -1305,15 +1320,6 @@ fn cell_string(row: &DbRow, name: &str) -> String {
     match cell_value(row, name) {
         Some(value) => scalar_text(value).unwrap_or_default(),
         None => String::new(),
-    }
-}
-
-fn cell_pk(row: &DbRow, name: &str) -> Option<String> {
-    let text = cell_string(row, name);
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
     }
 }
 
