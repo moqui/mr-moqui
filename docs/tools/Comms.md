@@ -217,6 +217,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   send. Texts the Mac relays from your iPhone stay on your SMS bridge. The room says it is not end-to-end encrypted here:
   the Mac and this server read the messages. An administrator can add a Mac on the server's own network in System, Chat
   Bridges, where its health shows. See [iMessage](../interfaces/iMessage.md).
+- <a id="sim"></a>**SIM texts** (the phone APK; not yet tried on a phone). The phone app can sync its SIM threads to the
+  server as rooms (Texts on the server, off by default for each user; `chat@sim-sync` lets a server offer it): they show
+  on the desktop and the web, and a text written there waits for the phone and goes out on its SIM ("Waiting for your
+  phone"). See [SIM](../interfaces/SIM.md).
 - <a id="mesh"></a>**Mesh** (not yet checked with a radio). When the server has a mesh radio, Settings, Chat, Mesh
   links your own radio: Get a code (shown once), and send its 8 digits from the radio to the server's radio as a
   direct message.

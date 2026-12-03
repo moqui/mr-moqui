@@ -80,6 +80,10 @@ Built 2026-12-02 (Android parts read and checked statically only; their phone ch
   `moqui_client::carddav`. No grant of `create#UserAppPassword` to every user: the transition checks the recent sign-in.
 - **MG8** (§5): the iMessage adapter `bluebubbles` (feature `imessage`, Maximal only), `CoreQuery` webhooks,
   `reply_to_remote_id`, `adapterMap`, Settings › Chat and System › Chat Bridges; not yet tried with a Mac.
+- **MG11** (§2, the server part): `CbtSim`, `SimServices` and the five `/qapps` calls, the `sim` adapter (Wait, the
+  phone's push), `simSend`, the phone's clear, backfill and `sentDate`. Added to the design: the item field `members` (a
+  group's first text) and `ChatRoomBridge.metadataJson`; the server marks an item backfill when its `originDate` is more
+  than 10 minutes old; Delete rooms removes the texts by retention within a day.
 - Row 6 moved to [Future-Plans](Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
   `CryptoFlow`.
 
