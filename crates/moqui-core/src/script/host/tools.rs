@@ -1686,13 +1686,16 @@ fn eeca_rule_texts(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// are checked. The names are checked together; when that fails (a view with a member that is not defined), each is
 /// checked on its own, and a name that fails is logged and listed in `failed` (`{entityName, error}`) while the rest
 /// go on. It runs DDL, so it runs only where raw SQL does, with `DATABASE_ADMIN` for the permission (the
-/// `check#Tables` service's).
+/// `check#Tables` service's), and leaves the audit row that service does ([`crate::extension::TableCheckAudit`]).
 fn check_tables(call: &mut Call<'_>) -> Result<Ret, HostError> {
     held_or_unchecked("DATABASE_ADMIN", "The table check")?;
     let names = call.texts(0).unwrap_or_default().to_vec();
     let groups = call.texts(1);
     let facade = entity_facade()?;
-    let crate::entity::ForcedCheck { ddl, errors, failed } = facade.check_tables_forced(names, groups);
+    let entities = names.len();
+    let check = facade.check_tables_forced(names, groups);
+    crate::extension::table_check_audited(&facade, groups.unwrap_or_default(), entities, &check);
+    let crate::entity::ForcedCheck { ddl, errors, failed } = check;
     let mut map = indexmap::IndexMap::default();
     map.insert(
         "ddl".to_string(),
