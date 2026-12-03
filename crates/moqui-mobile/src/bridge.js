@@ -57,6 +57,8 @@
             value: (nonce) => { if (shellNonce === null) { shellNonce = String(nonce); nonceArrived(); } } });
     }
     const shellAsk = (cmd, args) => nonceReady.then(() => ask(cmd, Object.assign({}, args || {}, { nonce: shellNonce })));
+    // a phone command's arguments: a plain object, else none
+    const simArgs = (args) => (args && typeof args === "object" && !Array.isArray(args) ? args : {});
 
     // fetch with a body, through the host
     const pageFetch = window.fetch.bind(window);
@@ -544,7 +546,27 @@
         // moqui.reauth.ensure(); {state}: on, unavailable, permissionDenied, reauthRequired, refused) and off
         contactsSyncState: (offer) => shellAsk("contacts_sync_state", { offer: offer === true }),
         contactsSyncOn: () => shellAsk("contacts_sync_enable"),
-        contactsSyncOff: () => shellAsk("contacts_sync_disable")
+        contactsSyncOff: () => shellAsk("contacts_sync_disable"),
+        // the phone APK's SIM texts and default phone app (plans/Comms-Messaging2.md §2, §3; the sim-sms and sim-dialer
+        // builds): each takes a plain object of arguments and answers {unavailable: true} in a build without its part.
+        // state: {sms: {built, held, syncAccount, lost}, dialer: {built, held}}; roleRequest("sms" | "dialer"): after
+        // the app's own dialog, Android's; the threads of the SIM, a page of one, a send, a read and a delete; dial: the
+        // Dialer's Call to the host first ({state: placed | goOn}); callLog: the server's page of calls merged with the
+        // phone's. The page hears the host's words as moqui.sim.told(what, json).
+        sim: Object.freeze({
+            state: () => shellAsk("sim_state"),
+            roleRequest: (role) => shellAsk("sim_role_request", { args: { role: String(role || "") } }),
+            syncSet: (args) => shellAsk("sim_sync_set", { args: simArgs(args) }),
+            importAgain: (args) => shellAsk("sim_import", { args: simArgs(args) }),
+            lines: (args) => shellAsk("sim_lines", { args: simArgs(args) }),
+            threads: (args) => shellAsk("sim_threads", { args: simArgs(args) }),
+            thread: (args) => shellAsk("sim_thread", { args: simArgs(args) }),
+            send: (args) => shellAsk("sim_send", { args: simArgs(args) }),
+            read: (args) => shellAsk("sim_read", { args: simArgs(args) }),
+            remove: (args) => shellAsk("sim_delete", { args: simArgs(args) }),
+            dial: (args) => shellAsk("sim_dial", { args: simArgs(args) }),
+            callLog: (args) => shellAsk("sim_call_log", { args: simArgs(args) })
+        })
     });
     console.info("moqui-mobile: the shell's bridge is ready");
 })();

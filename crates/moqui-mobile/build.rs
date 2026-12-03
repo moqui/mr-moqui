@@ -106,6 +106,20 @@ const COMMANDS: &[&str] = &[
     "fullscreen_orientation",
     "opened_links",
     "site_sign_in",
+    // the phone APK's (plans/Comms-Messaging2.md §2, §3), in every build: each answers unavailable without its feature,
+    // so the ACL never names a permission a build lacks
+    "sim_state",
+    "sim_role_request",
+    "sim_sync_set",
+    "sim_import",
+    "sim_lines",
+    "sim_threads",
+    "sim_thread",
+    "sim_send",
+    "sim_read",
+    "sim_delete",
+    "sim_dial",
+    "sim_call_log",
 ];
 
 fn main() {
