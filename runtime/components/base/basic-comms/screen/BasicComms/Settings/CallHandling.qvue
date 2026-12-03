@@ -36,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-btn flat dense no-caps icon="sym_o_block" :label="t('Block')" @click="blockNumber" :disable="!blockEntry"></q-btn>
         </div>
         <q-toggle v-model="s.spamFilter" :label="t('Filter spam texts: texts that look like spam go to Spam & blocked')" @update:model-value="save({spamFilter: s.spamFilter})"></q-toggle>
+        <q-toggle v-model="s.silenceUnknown" class="m-call-silence-unknown" :label="t('On the phone app: calls from numbers not in your contacts ring silently')" @update:model-value="save({silenceUnknown: s.silenceUnknown})"></q-toggle>
     </q-card-section></q-card>
 
     <q-card flat bordered><q-card-section class="column q-gutter-sm">
@@ -120,7 +121,7 @@ module.exports = {
     name: 'CallHandling',
     data() {
         return { loaded: false, phoneActive: false, rules: [], lists: [], blocked: [], schedules: [], groups: [], kinds: [], targets: [],
-            s: { dnd: false, callWaiting: false, hideCallerId: false, ringMobile: false, mobileNumber: '', mobileScheduleId: null, forwardEnabled: false, spamFilter: true },
+            s: { dnd: false, callWaiting: false, hideCallerId: false, ringMobile: false, mobileNumber: '', mobileScheduleId: null, forwardEnabled: false, spamFilter: true, silenceUnknown: false },
             editing: false, busy: false, form: {}, newListName: '', entry: {}, blockEntry: '' };
     },
     computed: {

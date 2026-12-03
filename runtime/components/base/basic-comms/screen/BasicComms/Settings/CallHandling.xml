@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!service) ec.message.addError(ec.l10n.localize('Not a call handling change'))
             else {
                 const parameters = {}
-                for (const name of ['callWaiting', 'mobileNumber', 'ringMobile', 'mobileScheduleId', 'hideCallerId', 'dnd', 'spamFilter', 'callHandlingRuleId', 'kindEnumId',
+                for (const name of ['callWaiting', 'mobileNumber', 'ringMobile', 'mobileScheduleId', 'hideCallerId', 'dnd', 'spamFilter', 'silenceUnknown', 'callHandlingRuleId', 'kindEnumId',
                     'targetTypeEnumId', 'targetId', 'callerListId', 'commsScheduleId', 'scheduleWhen', 'sequenceNum', 'disabled', 'name', 'phoneNumber']) {
                     const value = ec.web.parameters[name]
                     if (value !== undefined && value !== null) parameters[name] = value
