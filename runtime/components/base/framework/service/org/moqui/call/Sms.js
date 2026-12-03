@@ -1007,7 +1007,9 @@ function contactOf(p) {
 /**
  * org.moqui.SmsServices.send#SmsMessage: a text from fromNumber (the system's number, VoicePolicy.smsSystemNumber, when
  * empty) to the contact number, sent by userId when given (their grants and limits; else the system's), straight to the
- * provider and kept in no room. successful, messageId (the provider's), errorMessage and reasonCode; a refusal is also an
+ * provider and kept in no room. rich: a text with buttons or a card (no pictures), checked by normalize#Rich as an app's,
+ * sent as cards on business RCS and as its text form elsewhere, in place of message; rcsOnly as send#BridgeDirect's.
+ * successful, messageId (the provider's), errorMessage and reasonCode; a refusal is also an
  * error. deliveryOutcome, as send#EmailTemplate's, for a caller that keeps its own ledger: retryable (the day's limit, or
  * the provider asked to try later), permanent (refused before the provider, or by it), uncertain (the provider's answer
  * was lost: it may have been sent, so it is never sent again on its own).
@@ -1017,6 +1019,19 @@ function sendMessage(p) {
     ec.message.addError(message)
     return { successful: false, messageId: null, errorMessage: message, reasonCode, deliveryOutcome: deliveryOutcome || 'permanent' }
   }
+  // a rich message (plans/Comms-Messaging2.md §1): checked first, as an app's and with no files, so a bad one counts for
+  // nothing; its text form is the text, which every network but business RCS sends
+  let rich = null
+  if (p.rich != null && typeof p.rich === 'object' && Object.keys(p.rich).length) {
+    const checked = ec.service.sync().name('org.moqui.chat.ChatRichServices.normalize#Rich').parameters({ rich: p.rich, attachmentTypeList: [],
+      allowProviderContent: true }).disableAuthz().call() || {}
+    if (ec.message.hasError()) {
+      const message = ec.message.errorsString
+      ec.message.clearErrors()
+      return fail(checked.reasonCode || 'badRich', message)
+    }
+    rich = checked.rich
+  } else if (blank(p.message)) return fail('empty', ec.l10n.localize('A text needs its words'))
   const fromNumber = blank(p.fromNumber) ? smsPolicy().smsSystemNumber : p.fromNumber
   if (blank(fromNumber)) return fail('noMessaging', ec.l10n.localize('No number to send texts from: set the system number in Voice, Fraud'))
   // the system's own texts never go from a JMP number, a person's (plans/archive/JMP-Chat.md D-J6)
@@ -1028,7 +1043,8 @@ function sendMessage(p) {
   if (ec.message.hasError()) return fail('failed', ec.message.errorsString, 'retryable')
   if (!check.allowed) return fail(check.reasonCode, check.message, check.reasonCode === 'dailyLimit' ? 'retryable' : 'permanent')
   const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.send#BridgeDirect').parameters({ chatBridgeId: check.chatBridgeId,
-    externalRoomId: pairKey(check.ourNumber, check.theirNumber), text: String(p.message || ''), senderUserId: p.userId || null }).disableAuthz().call() || {}
+    externalRoomId: pairKey(check.ourNumber, check.theirNumber), text: String(p.message || ''), rich, senderUserId: p.userId || null,
+    rcsOnly: p.rcsOnly === true || p.rcsOnly === false ? p.rcsOnly : null }).disableAuthz().call() || {}
   if (out.outcome !== 'accepted' && out.outcome !== 'uncertain') {
     ec.service.sync().name('org.moqui.call.SmsServices.release#SmsSend').parameters({ userId: p.userId || null, counterDay: check.counterDay,
       fromNumber: check.ourNumber, isPromotional: p.isPromotional }).requireNewTransaction(true).disableAuthz().call()

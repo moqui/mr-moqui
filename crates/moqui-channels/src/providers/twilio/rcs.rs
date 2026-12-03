@@ -21,15 +21,15 @@
 //! | --- | --- |
 //! | `messagingServiceSid` | The Messaging Service (`MG...`) whose sender pool holds the RCS sender, required: Twilio falls back to SMS or MMS only through one |
 //! | `fallbackFrom` | The bridge's home number (E.164), required: our number of an RCS message that comes in (it names the agent, not a number) |
-//! | `smsFallback` | true (the default): a phone with no RCS gets the message as SMS or MMS from the room's number; false: RCS only |
+//! | `smsFallback` | true (the default): a phone with no RCS gets the message as SMS or MMS from the room's number; false: RCS only; a message's or its room's RCS only wins ([`crate::sms::may_fall_back`]) |
 //! | `contentLanguage` | The language of the contents made for rich messages (`en`) |
 //! | `rcsSenderId` | The RCS agent's id (the `rcs:` address Twilio's inbound `To` names): the typing indicator's `from`; none sends no indicator |
 //! | `typingIndicators` | true (the default): a user typing in a room shows the person the agent is typing; false: none |
 //!
 //! - **Out.** As an SMS: `POST .../Messages.json` with `MessagingServiceSid`, `To` the person's number (`rcs:` before
-//!   it when `smsFallback` is false: Twilio then sends RCS only), `FallbackFrom` the room's number (Twilio's fallback
-//!   goes from it, not from another number of the pool, so a reply comes to the room's number), `Body`, `MediaUrl`,
-//!   `StatusCallback`. No group texts (RBM has none).
+//!   it when the send may not fall back: Twilio then sends RCS only, and a phone without RCS gets nothing),
+//!   `FallbackFrom` the room's number (Twilio's fallback goes from it, not from another number of the pool, so a reply
+//!   comes to the room's number), `Body`, `MediaUrl`, `StatusCallback`. No group texts (RBM has none).
 //! - **In.** An RCS message's `From` is `rcs:` and the person's number, its `To` `rcs:` and the sender's id (Twilio's
 //!   "channel address"): the prefix is taken off their number, and our number is `fallbackFrom` (the message is
 //!   [`Inbound::to_agent`](crate::sms::Inbound::to_agent): `receive#Sms` takes the person's own number of a bridge of
@@ -233,10 +233,16 @@ pub fn content_body(config: &Config, out: &Outgoing<'_>, rich: &Rich) -> Json {
             };
         }
     }
-    // a name of ours for each attempt, so a Content whose answer was lost is found again ([`send_rich`])
+    // a name of ours for each attempt, so a Content whose answer was lost is found again ([`send_rich`]); a direct send
+    // (send#BridgeDirect) has no delivery: its idempotency key, and the sweep deletes it (`moqui-` and no delivery's)
+    let delivery = &out.request.chat_bridge_delivery_id;
     let name = format!(
         "{}-{}",
-        name_of_delivery(&out.request.chat_bridge_delivery_id),
+        name_of_delivery(if delivery.is_empty() {
+            &out.request.idempotency_key
+        } else {
+            delivery
+        }),
         out.request.attempt
     );
     json!({"friendly_name": name, "language": config.content_language, "types": types})
@@ -299,7 +305,13 @@ pub fn send_rich(
                     }
                     match made_content(twilio, client, config, out, rich) {
                         Ok(sid) => {
-                            if let Err(error) = crate::sms::keep_content(bridge, delivery, &sid) {
+                            // a direct send's has no delivery to be kept on: the sweep deletes it
+                            let kept = if delivery.is_empty() {
+                                Ok(())
+                            } else {
+                                crate::sms::keep_content(bridge, delivery, &sid)
+                            };
+                            if let Err(error) = kept {
                                 tracing::warn!(
                                     "RCS bridge {}: content {sid} was not kept on its delivery; the sweep finds it by \
                                      name: {error}",

@@ -645,6 +645,7 @@ fn send_mms(local: &Gate, telnyx: &str, bridge_id: &str, key: &str, attachment: 
             location: None,
             text_form: None,
             poll: None,
+            rcs_only: None,
             attempt: 1,
         };
         moqui_channels::sms::SmsAdapter::new(moqui_channels::providers::telnyx::Telnyx).deliver(&info, &request)

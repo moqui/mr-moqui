@@ -290,6 +290,36 @@ fn a_twilio_reply_goes_out_and_its_status_callbacks_come_back_in_any_order() {
     assert!(row["lastErrorText"].contains("30003"), "{row:?}");
 }
 
+/// A direct send's rich message on an SMS bridge (plans/Comms-Messaging2.md §1): its text form as the body, and RCS only
+/// means nothing there.
+#[test]
+fn a_direct_rich_send_on_an_sms_bridge_goes_as_its_text_form() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    let out = ok(
+        "org.moqui.chat.ChatBridgeServices.send#BridgeDirect",
+        &[
+            ("chatBridgeId", text(BRIDGE)),
+            ("externalRoomId", text(&format!("{OURS}/{THEIRS}"))),
+            ("text", text("ignored: the rich message's text form goes")),
+            ("rcsOnly", Value::Bool(true)),
+            (
+                "rich",
+                moqui_lib::json::from_json(&json!({"kind": "text", "text": "Open till six?",
+                    "suggestions": [{"type": "reply", "text": "Yes"}, {"type": "url", "text": "Hours", "url": "https://example.test/h"}]})),
+            ),
+        ],
+    );
+    assert_eq!(out_text(&out, "outcome"), "accepted", "{out:?}");
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "To"), Some(THEIRS));
+    assert_eq!(
+        value(&pairs, "Body"),
+        Some("Open till six?\n\nHours: https://example.test/h\nReply: Yes")
+    );
+}
+
 /// A bridge with a Messaging Service sends from the service (its sender pool), not `From`.
 #[test]
 fn a_twilio_bridge_with_a_messaging_service_sends_from_it() {

@@ -33,7 +33,10 @@ along with this software (see the LICENSE.md file). If not, see
     none in an encrypted room), and of the feed across rooms Activity (chatView activity with no room: find#ChatActivity,
     the user's mentions, replies and reactions, each opening its room) and Threads (chatView threads: find#ChatThreads,
     one row per thread, the threads the user started or replied in); the media grid, the files by type, voice and
-    reactions are the browser's. -->
+    reactions are the browser's. A room with an RCS bridge (plans/Comms-Messaging2.md §1) says whether it is RCS only, with
+    links to change it for a member who may (set#RoomRcsOnly), and its Send form has the message's own way (RCS only, or
+    SMS allowed). A Card or buttons form sends a rich message (send#Rich): words with reply buttons, or a card of a title
+    and words with up to 4; a picture and link or call buttons are the browser's (the terminal uploads nothing). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-include="false">
 
@@ -54,7 +57,32 @@ along with this software (see the LICENSE.md file). If not, see
                     && ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId || '').condition('encrypted', 'Y').count())
                 ec.message.addError(ec.l10n.localize('This room is end-to-end encrypted: open it in a browser to write in it'))
             else ec.service.sync().name('org.moqui.comms.ChatScreenServices.send#ChatMessage').parameters({chatRoomId: chatRoomId || '',
-                body: text.split(/\n{2,}/).map((part) => '<p>' + part.split('\n').map(escape).join('<br>') + '</p>').join('')}).call()
+                body: text.split(/\n{2,}/).map((part) => '<p>' + part.split('\n').map(escape).join('<br>') + '</p>').join(''),
+                // its own way on the room's RCS bridge (plans/Comms-Messaging2.md §1): empty is the room's
+                rcsOnly: String(rcsOnly || '') === 'true' ? true : String(rcsOnly || '') === 'false' ? false : null}).call()
+        ]]></script></actions>
+        <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
+    </transition>
+    <!-- a rich message (plans/Comms-Messaging2.md §1, ChatRichServices.send#Rich): words with reply buttons (replies, comma
+        separated), or with a card title a card of the title and the words with up to 4 reply buttons -->
+    <transition name="sendRich">
+        <actions><script><![CDATA[
+            const buttons = String(replies || '').split(',').map((part) => part.replace(/\s+/g, ' ').trim()).filter((part) => part)
+                    .map((text) => ({type: 'reply', text}))
+            const words = String(richText || '').replace(/\r\n?/g, '\n').trim()
+            const title = String(cardTitle || '').replace(/\s+/g, ' ').trim()
+            const rich = title ? {kind: 'card', cards: [{title, description: words || null, suggestions: buttons}]}
+                    : {kind: 'text', text: words, suggestions: buttons}
+            ec.service.sync().name('org.moqui.chat.ChatRichServices.send#Rich').parameters({chatRoomId: chatRoomId || '', rich,
+                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || ''),
+                rcsOnly: String(rcsOnly || '') === 'true' ? true : String(rcsOnly || '') === 'false' ? false : null}).call()
+        ]]></script></actions>
+        <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
+    </transition>
+    <!-- RCS only for the room (ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
+    <transition name="setRcsOnly">
+        <actions><script><![CDATA[
+            ec.service.sync().name('org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly').parameters({chatRoomId: chatRoomId || '', rcsOnly: rcsOnly || null}).call()
         ]]></script></actions>
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
     </transition>
@@ -119,6 +147,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (content.action === 'topic') return content.topic ? fill('{by} set the topic: {topic}', {by, topic: content.topic}) : fill('{by} cleared the topic', {by})
                     if (content.action === 'archived') return fill('{by} archived the room', {by})
                     if (content.action === 'unarchived') return fill('{by} took the room out of the archive', {by})
+                    if (content.action === 'rcsOnly') return fill(content.rcsOnly === true ? '{by} made the room RCS only'
+                        : content.rcsOnly === false ? '{by} let the room\'s messages go as SMS when RCS cannot' : '{by} left RCS only to the bridge', {by})
                     return fill('{by} changed the room', {by})
                 }
                 if (event.type === 'pin') return fill(content.pinned ? '{by} pinned a message' : '{by} unpinned a message', {by})
@@ -142,6 +172,10 @@ along with this software (see the LICENSE.md file). If not, see
             unreadTotal = 0
             bridgeText = ''
             notConnected = false
+            rcsBridged = false
+            rcsOnlyText = ''
+            rcsOnlyValue = ''
+            canSetRcsOnly = false
             if (chatRoomId) {
                 const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#RoomView').parameters({chatRoomId: chatRoomId, limit: 30}).call()
                 if (!ec.message.hasError() && out.room) {
@@ -162,6 +196,12 @@ along with this software (see the LICENSE.md file). If not, see
                     const roomBridges = Array.from(room.bridges || [])
                     // business RCS (§16.5): in transit only, its provider named
                     const rcsBridge = roomBridges.find((bridge) => bridge.network === 'rcs' && bridge.outbound !== false)
+                    // RCS only (plans/Comms-Messaging2.md §1): the room's setting, changed by a member of a number's room or a moderator
+                    rcsBridged = !!rcsBridge && !encryptedRoom
+                    rcsOnlyValue = room.rcsOnly === true ? 'Y' : room.rcsOnly === false ? 'N' : ''
+                    rcsOnlyText = ec.l10n.localize(rcsOnlyValue === 'Y' ? 'RCS only: a phone without RCS gets nothing'
+                        : rcsOnlyValue === 'N' ? 'RCS, else SMS or MMS for a phone without RCS' : 'RCS only as the RCS bridge is set')
+                    canSetRcsOnly = rcsBridged && canPost && (canModerate || room.roomTypeEnumId === 'CrtExternal')
                     const elsewhere = roomBridges.some((bridge) => bridge.network !== 'rcs')
                     const sms = room.roomTypeEnumId === 'CrtExternal' || roomBridges.some((bridge) => bridge.network === 'sms')
                     const otherBridge = roomBridges.some((bridge) => bridge.network !== 'sms')
@@ -320,7 +360,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             roomTitle = room ? (room.displayName || room.roomName || chatRoomId) : ''
             roomTopic = room && room.topic ? room.topic : ''
-            chatDraft = {chatRoomId: chatRoomId || '', bodyText: ''}
+            chatDraft = {chatRoomId: chatRoomId || '', bodyText: '', rcsOnly: ''}
+            richDraft = {chatRoomId: chatRoomId || '', richText: '', replies: '', cardTitle: '', rcsOnly: ''}
         ]]></script>
     </actions>
     <widgets>
@@ -380,6 +421,13 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="ChatTuiEncrypted" condition="encryptedRoom"><widgets>
                 <label type="p" text="This room is end-to-end encrypted: open it in a browser to read and write its messages" style="text-caption text-info"/></widgets></section>
             <section name="ChatTuiBridged" condition="bridgeText"><widgets><label type="p" text="${bridgeText}" style="text-caption text-info"/></widgets></section>
+            <section name="ChatTuiRcsOnly" condition="rcsBridged"><widgets>
+                <container style="row items-center">
+                    <label type="p" text="${rcsOnlyText}" style="text-caption text-info q-my-none"/>
+                    <link url="setRcsOnly" link-type="hidden-form-link" text="RCS only" condition="canSetRcsOnly &amp;&amp; rcsOnlyValue !== 'Y'" parameter-map="{chatRoomId:chatRoomId, rcsOnly:'Y'}"/>
+                    <link url="setRcsOnly" link-type="hidden-form-link" text="Allow SMS" condition="canSetRcsOnly &amp;&amp; rcsOnlyValue !== 'N'" parameter-map="{chatRoomId:chatRoomId, rcsOnly:'N'}"/>
+                    <link url="setRcsOnly" link-type="hidden-form-link" text="As the bridge" condition="canSetRcsOnly &amp;&amp; rcsOnlyValue !== ''" parameter-map="{chatRoomId:chatRoomId, rcsOnly:''}"/>
+                </container></widgets></section>
             <section name="ChatTuiNotConnected" condition="notConnected"><widgets>
                 <label type="p" text="Not connected: messages stay here and go out once it is back" style="text-caption text-warning"/></widgets></section>
             <section name="ChatTuiLinks" condition="showLinks"><widgets>
@@ -427,7 +475,20 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="ChatTuiMessage" transition="send" map="chatDraft" focus-field="bodyText">
                         <field name="chatRoomId"><default-field><hidden/></default-field></field>
                         <field name="bodyText"><default-field title="Message"><text-area rows="3" cols="72"/></default-field></field>
+                        <field name="rcsOnly"><conditional-field condition="rcsBridged" title="On RCS"><drop-down no-current-selected-key="">
+                            <option key="" text="As the room is set"/><option key="true" text="RCS only"/><option key="false" text="RCS, else SMS"/></drop-down></conditional-field>
+                            <default-field><hidden/></default-field></field>
                         <field name="sendButton"><default-field title="Send"><submit/></default-field></field>
+                    </form-single>
+                    <form-single name="ChatTuiRich" transition="sendRich" map="richDraft">
+                        <field name="chatRoomId"><default-field><hidden/></default-field></field>
+                        <field name="cardTitle"><default-field title="Card title" tooltip="Empty for words with buttons"><text-line size="60" maxlength="200"/></default-field></field>
+                        <field name="richText"><default-field title="Words"><text-area rows="2" cols="72"/></default-field></field>
+                        <field name="replies"><default-field title="Reply buttons" tooltip="Comma separated, each up to 20 characters: Yes, No"><text-line size="60"/></default-field></field>
+                        <field name="rcsOnly"><conditional-field condition="rcsBridged" title="On RCS"><drop-down no-current-selected-key="">
+                            <option key="" text="As the room is set"/><option key="true" text="RCS only"/><option key="false" text="RCS, else SMS"/></drop-down></conditional-field>
+                            <default-field><hidden/></default-field></field>
+                        <field name="sendRichButton"><default-field title="Send the card or buttons"><submit/></default-field></field>
                     </form-single>
                 </widgets></section>
             </widgets></section>

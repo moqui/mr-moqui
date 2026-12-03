@@ -17,7 +17,8 @@
 //! documentation. A `ChatBridge` of type `CbtRcs` with `adapterName` `rcs-sinch`, on a Conversation API app of its own
 //! with the `RCS` channel (the agent) and the `SMS` channel (and `MMS` for files) set up; its `configJson` has the keys
 //! of an `sms-sinch` bridge, `smsSender` required (the bridge's home number: our number of an RCS message, which names
-//! none), and `smsFallback` (true by default; false sends RCS only).
+//! none), and `smsFallback` (true by default; false sends RCS only; a message's or its room's RCS only wins,
+//! [`crate::sms::may_fall_back`]).
 //!
 //! - **Out.** `messages:send` to the person's `RCS` identity and, with the fallback, their `SMS` identity (`MMS` for a
 //!   file), `channel_priority_order` `["RCS","SMS"]` (or `"MMS"`; `["RCS"]` alone without the fallback), and the

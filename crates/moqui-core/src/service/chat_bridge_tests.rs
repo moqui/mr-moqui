@@ -1574,6 +1574,7 @@ fn a_refused_file_goes_as_the_messages_words() {
         location: None,
         text_form: Some("Sticker 👍".to_string()),
         poll: None,
+        rcs_only: None,
         attempt: 1,
     };
     let refused = |reason: &str| super::DeliveryOutcome::Failed {

@@ -351,6 +351,13 @@ error with its `reasonCode`. Marketing's texts (Mantle) go through it with `isPr
 sending profile's number, and Mantle answers the `sms-consent` hook from its consent records, registered in its
 `MoquiConf.xml` so the system's sends are asked too.
 
+A text of the system may be a rich message (`rich`: words with buttons, or a card, as `ChatRichServices.send#Rich` takes
+it; [RCS, Rich messages](RCS.md#rich-messages)). It is checked first by `normalize#Rich` as an app's (its own postbacks
+and Twilio template) with no files, so no picture and no carousel, and a bad one is refused (`badRich`, `badSuggestion`,
+`badImage`, `tooLong`) before anything is counted. `send#BridgeDirect` checks it again: business RCS sends the cards,
+and every other bridge its text form, in place of `message`. `rcsOnly` (true or false) is the text's own way on an RCS
+bridge, over the bridge's `smsFallback`.
+
 ## Capabilities
 
 | Operation | SMS |

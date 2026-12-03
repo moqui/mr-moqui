@@ -587,6 +587,7 @@ fn a_sinch_bridge_refuses_a_group_room() {
         location: None,
         text_form: None,
         poll: None,
+        rcs_only: None,
         attempt: 1,
     };
     match adapter.deliver(&bridge, &request) {

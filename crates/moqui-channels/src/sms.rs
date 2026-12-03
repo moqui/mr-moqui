@@ -201,8 +201,9 @@ pub struct Outgoing<'a> {
     pub text: Option<&'a str>,
     /// The files' addresses, one per attachment in order, for the provider to fetch.
     pub media_urls: &'a [String],
-    /// An RCS send ([`Channel::Rcs`]) may go as SMS or MMS from our number when the phone takes no RCS: the bridge's
-    /// `smsFallback` (true when not set). Always true for an SMS provider, where it means nothing.
+    /// An RCS send ([`Channel::Rcs`]) may go as SMS or MMS from our number when the phone takes no RCS
+    /// ([`may_fall_back`]: the message's or its room's RCS only, else the bridge's `smsFallback`, true when not set).
+    /// Always true for an SMS provider, where it means nothing.
     pub fallback: bool,
     /// An RCS send's cards and suggestions ([`rich`]), its `text` the fallback; none for an SMS provider, which sends
     /// the fallback and the first picture.
@@ -784,6 +785,18 @@ pub fn sms_fallback(config: &Json) -> bool {
         .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
 }
 
+/// The delivery note of an RCS only send (`ChatBridgeDelivery.deliveryNote`).
+pub const RCS_ONLY_NOTE: &str = "rcsOnly";
+
+/// Whether an RCS send of `request` may fall back to SMS or MMS (plans/Comms-Messaging2.md §1): the message's own
+/// choice, else its room's ([`DeliveryRequest::rcs_only`]), else the bridge's [`sms_fallback`].
+pub fn may_fall_back(request: &DeliveryRequest, config: &Json) -> bool {
+    match request.rcs_only {
+        Some(only) => !only,
+        None => sms_fallback(config),
+    }
+}
+
 /// Whether an HTTP error is one the provider never got: the connection could not be made.
 pub fn never_sent(error: &moqui_lib::error::Error) -> bool {
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
@@ -1289,10 +1302,15 @@ impl<P: SmsProvider> SmsAdapter<P> {
             theirs,
             text: words,
             media_urls: &media_urls,
-            fallback: !rcs || sms_fallback(&bridge.config),
+            fallback: !rcs || may_fall_back(request, &bridge.config),
             rich: rich.as_ref(),
             fallback_image,
         };
+        // an RCS only send says so in its Info, and a failed report of it says why (note#DeliveryReceipt); noted first,
+        // so a note the send makes (richRefused) is the one kept
+        if rcs && !out.fallback {
+            note_delivery(bridge, &request.chat_bridge_delivery_id, RCS_ONLY_NOTE, "");
+        }
         let config = self.provider.config(&bridge.config);
         let outcome = self
             .provider

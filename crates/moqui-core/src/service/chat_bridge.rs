@@ -262,6 +262,10 @@ pub struct DeliveryRequest {
     /// adapter that sends a short stub in place of the poll (the mesh's `[poll: <question>? (3 options)]`,
     /// plans/Chat-Mesh.md CM16); the others send `text` as before.
     pub poll: Option<PollSummary>,
+    /// Whether a message goes as RCS only on an RCS bridge (plans/Comms-Messaging2.md §1): the message's own choice
+    /// (the event's `content.rcsOnly`), else its room's (`ChatRoom.rcsOnly` Y or N); none leaves it to the bridge's
+    /// `smsFallback`. Every other adapter ignores it.
+    pub rcs_only: Option<bool>,
     /// This attempt's number, from 1.
     pub attempt: i64,
 }
@@ -1820,6 +1824,14 @@ fn request_of(
         },
         _ => None,
     };
+    // RCS only: the message's own choice, else its room's (plans/Comms-Messaging2.md §1)
+    let rcs_only = match kind {
+        DeliveryKind::Message => match content.get("rcsOnly").and_then(serde_json::Value::as_bool) {
+            Some(only) => Some(only),
+            None => room_rcs_only(facade, &room_id)?,
+        },
+        _ => None,
+    };
     Ok(Ok(DeliveryRequest {
         chat_bridge_delivery_id: text_of(row, "chatBridgeDeliveryId").unwrap_or_default(),
         idempotency_key: text_of(row, "idempotencyKey").unwrap_or_default(),
@@ -1841,8 +1853,24 @@ fn request_of(
         location,
         text_form,
         poll,
+        rcs_only,
         attempt: 0,
     }))
+}
+
+/// A room's RCS only (`ChatRoom.rcsOnly`): Y true, N false, else none.
+fn room_rcs_only(facade: &EntityFacade, room_id: &str) -> Result<Option<bool>, LibError> {
+    let room = facade
+        .find("moqui.chat.ChatRoom")?
+        .eq("chatRoomId", Value::string(room_id))
+        .select_field("rcsOnly")
+        .disable_authz()
+        .one()?;
+    Ok(match room.and_then(|row| text_of(&row, "rcsOnly")).as_deref() {
+        Some("Y") => Some(true),
+        Some("N") => Some(false),
+        _ => None,
+    })
 }
 
 /// How many options the poll of a message has; none when the message has no poll row.

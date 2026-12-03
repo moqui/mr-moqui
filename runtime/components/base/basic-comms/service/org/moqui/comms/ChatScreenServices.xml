@@ -717,6 +717,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once photo or video (send#Message)</description></parameter>
+            <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge (send#Message):
+                true RCS only, false RCS then SMS, empty the room's</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -733,7 +735,8 @@ along with this software (see the LICENSE.md file). If not, see
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null, chatAttachmentIdList: ids,
                 recordList: records, roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId), clientRef: clientRef || null,
                 forwardOfChatRoomId: forwardOfChatRoomId || null, forwardOfEventSeq: forwardOfEventSeq ?? null,
-                encrypted: encrypted || null, mentionUserIdList: mentionUserIdList || null, viewOnce: !!viewOnce}).call()
+                encrypted: encrypted || null, mentionUserIdList: mentionUserIdList || null, viewOnce: !!viewOnce,
+                rcsOnly: rcsOnly === true || rcsOnly === false ? rcsOnly : null}).call()
             reasonCode = out?.reasonCode || null
             if (ec.message.hasError()) return
             eventSeq = out.eventSeq; event = out.event; clientRef = out.clientRef; duplicate = !!out.duplicate

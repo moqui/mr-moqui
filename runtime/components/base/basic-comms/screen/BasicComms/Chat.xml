@@ -285,7 +285,8 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.send#ChatMessage').parameters({chatRoomId: chatRoomId || '', body: body || null,
                 replyToEventSeq: number(replyToEventSeq), threadRootEventSeq: number(threadRootEventSeq), chatAttachmentIds: chatAttachmentIds || null,
                 clientRef: clientRef || null, forwardOfChatRoomId: forwardOfChatRoomId || null, forwardOfEventSeq: number(forwardOfEventSeq),
-                encrypted: sealed, mentionUserIdList: mentionList, viewOnce: String(viewOnce) === 'true'}).call()
+                encrypted: sealed, mentionUserIdList: mentionList, viewOnce: String(viewOnce) === 'true',
+                rcsOnly: String(rcsOnly) === 'true' ? true : String(rcsOnly) === 'false' ? false : null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out?.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: out.clientRef, duplicate: out.duplicate})
         ]]></script></actions>
         <default-response type="none"/>
@@ -355,7 +356,8 @@ along with this software (see the LICENSE.md file). If not, see
                 optionList: Array.isArray(options) ? options.map((option) => String(option ?? '')) : [], anonymous: String(anonymous) === 'true',
                 multiple: String(multiple) === 'true', closesDate: closesDate ? Number(closesDate) : null,
                 threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call()
+                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || ''),
+                rcsOnly: String(rcsOnly) === 'true' ? true : String(rcsOnly) === 'false' ? false : null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
@@ -895,6 +897,17 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, seconds: out.seconds ?? null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- RCS only for the room (plans/Comms-Messaging2.md §1; ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
+    <transition name="setRoomRcsOnly">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly').parameters({chatRoomId: chatRoomId || '',
+                rcsOnly: rcsOnly || null}).requireNewTransaction(true).call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, rcsOnly: out.rcsOnly ?? null})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

@@ -1725,7 +1725,7 @@
             const delivered = destinations.length ? destinations.map((one) => ({
                 name: repeats(network(one)) && one.bridgeName && one.bridgeName !== network(one) ? network(one) + " · " + one.bridgeName : network(one),
                 state: one.state || "pending", receipt: one.receipt || null, error: one.error || null, path: one.path || null,
-                adapterName: one.adapterName || null, note: one.note || null,
+                adapterName: one.adapterName || null, note: one.note || null, reasonCode: one.reasonCode || null,
                 // a group text's receipts, one a recipient (number to its receipt)
                 recipients: one.recipients && typeof one.recipients === "object" ? one.recipients : null })) : null;
             let readBy = null;
@@ -1810,11 +1810,15 @@
             const PATHS = { rcs: tr("RCS"), sms: tr("SMS: the phone did not take RCS"), mms: tr("MMS: the phone did not take RCS") };
             for (const one of info.delivered || []) {
                 const text = one.state === "accepted" ? (RECEIPTS[one.receipt] || tr("Taken by the network")) : (STATES[one.state] || one.state);
-                lines.push({ key: "delivered", label: one.name || tr("Bridge"), text: text + (one.error && one.state !== "accepted" ? ": " + one.error : ""), state: one.state });
+                // an RCS only message that did not reach the phone says why, also to a reader who does not see the error
+                const why = one.state === "accepted" ? "" : one.error || (one.reasonCode === "rcsOnlyFailed" ? tr("RCS did not reach the phone, and the message was RCS only, so it did not go as SMS") : "");
+                lines.push({ key: "delivered", label: one.name || tr("Bridge"), text: text + (why ? ": " + why : ""), state: one.state });
                 // an RCS bridge's: the way it went (Comms-Messaging §16), RCS or the fallback's SMS or MMS
                 if (PATHS[one.path]) lines.push({ key: "path", label: tr("Sent as"), text: PATHS[one.path], path: one.path });
                 // the provider refused the cards and their text went (§18.3 phase 13)
                 if (one.note === "richRefused") lines.push({ key: "deliveryNote", label: tr("Sent as text"), text: tr("The provider refused the card; its text went instead.") });
+                // sent as RCS only: a phone without RCS gets nothing (plans/Comms-Messaging2.md §1)
+                if (one.note === "rcsOnly") lines.push({ key: "deliveryNote", label: tr("RCS only"), text: tr("Sent with no SMS fallback: a phone without RCS does not get it.") });
                 // an RCS bridge's: what can read it, by the way it went (§16.5)
                 if (one.path || /^rcs-/.test(one.adapterName || "")) lines.push({ key: "encryption", label: tr("Encryption"), text: chat.rcsDetail(one.path, one.adapterName) });
                 // a group text: each recipient's own receipt, a failed one said as such even when the others got it

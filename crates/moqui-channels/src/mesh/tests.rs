@@ -1245,6 +1245,7 @@ fn a_message_is_fitted_in_parts_on_character_boundaries_with_stubs_for_files() {
         location: Some(serde_json::json!({"latitude": 1.0, "longitude": 2.0, "label": "Gate 3"})),
         text_form: None,
         poll: None,
+        rcs_only: None,
         attempt: 1,
     };
     assert_eq!(body_of(&request, false, DIRECT_MAX), "[location, Gate 3] [photo, 2 KB]");

@@ -258,7 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
                 lastMessageSeq: row.lastMessageSeq != null ? Number(row.lastMessageSeq) : null, lastMessageUserId: row.lastMessageUserId ?? null,
                 lastMessageDate: toMillis(row.lastMessageDate), lastMessageSnippet: row.lastMessageSnippet ?? null,
                 callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y',
-                federationEnabled: row.federationEnabled === 'Y'}
+                federationEnabled: row.federationEnabled === 'Y', rcsOnly: row.rcsOnly === 'Y' ? true : row.rcsOnly === 'N' ? false : null}
             if (memberRow) member = {chatRoomId: memberRow.chatRoomId, userId: memberRow.userId, chatActorId: memberRow.chatActorId ?? null,
                 roleEnumId: memberRow.roleEnumId ?? null,
                 agentRef: memberRow.agentRef ?? null, joinedDate: toMillis(memberRow.joinedDate), leftDate: toMillis(memberRow.leftDate),
@@ -2629,6 +2629,9 @@ along with this software (see the LICENSE.md file). If not, see
                 mesh with no server, filed later (MeshServices.file#DirectMessages, plans/Chat-Mesh.md §4.7), kept as
                 content.mesh {senderKey, sentDate (its original time, ms), verified, reportedFrom, reportedFromName} and given by
                 get#Timeline as mesh</description></parameter>
+            <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge, over the room's
+                (ChatRoom.rcsOnly) and the bridge's (smsFallback): true RCS only (a phone without RCS gets nothing), false
+                RCS and then SMS; empty leaves it to them. Kept as content.rcsOnly; ignored in an encrypted room.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -2895,6 +2898,8 @@ along with this software (see the LICENSE.md file). If not, see
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
             if (privateText) content.privateText = true
+            // its own way on an RCS bridge, over the room's and the bridge's (plans/Comms-Messaging2.md §1)
+            if (!ciphertext && (rcsOnly === true || rcsOnly === false)) content.rcsOnly = rcsOnly
             // a message two apps carried by mesh with no server, filed later (MeshServices.file#DirectMessages)
             if (meshOrigin && ec.artifactExecution.authzDisabled()) content.mesh = meshOrigin
             // a forward is found and shown by its text too

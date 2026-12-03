@@ -276,3 +276,85 @@ feature("a read receipt is past delivered, and a final one names the provider's 
         failedRow.statusEnumId == "CdsFailed"
     }
 })
+
+// RCS only (plans/Comms-Messaging2.md §1): a room's setting, set by a user of a number's room (any member there) or a
+// group's moderator, refused to another and in a room with no RCS bridge; a message's own choice kept on it; and a direct
+// send's rich message checked as a room's is, before anything is sent
+feature("RCS only is a room's setting and a message's choice, and a direct send's rich message is checked", {
+    when() {
+        ec.user.internalLoginUser("basic.comms.rich")
+        const RCS = "RICH_SPEC_RCS"
+        const room = (name, members) => sys(() => run(CHAT + ".create#Room", {roomTypeEnumId: "CrtPrivate", roomName: name, memberUserIdList: members})).out.chatRoomId
+        const numberRoom = room("RCS number room", [])
+        const groupRoom = room("RCS group", [READER])
+        sys(() => {
+            ec.entity.makeValue("moqui.chat.ChatBridge").setFields({chatBridgeId: RCS, typeEnumId: "CbtRcs", adapterName: "rcs-twilio", name: "Rich spec RCS",
+                statusId: "CbsDisabled"}, true, null, null).createOrUpdate()
+            for (const [id, chatRoomId] of [["A", numberRoom], ["B", groupRoom]]) {
+                const mapping = ec.entity.makeValue("moqui.chat.ChatRoomBridge")
+                mapping.setFields({chatRoomId, chatBridgeId: RCS, externalRoomId: "+15550001111/+1555000300" + id + chatRoomId, directionEnumId: "CrbBoth",
+                    fromDate: ec.user.nowTimestamp}, true, null, null)
+                mapping.setSequencedIdPrimary()
+                mapping.create()
+            }
+            // a number's room: its users are plain members
+            const row = ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", numberRoom).one()
+            row.set("roomTypeEnumId", "CrtExternal")
+            row.update()
+            ec.entity.find("moqui.chat.ChatRoomMember").condition("chatRoomId", numberRoom).updateAll({roleEnumId: "CmrMember"})
+        })
+        // as the browser sets it (Chat's setRoomRcsOnly): its answer has the refusal's reasonCode and errors
+        const set = (chatRoomId, rcsOnly) => post("setRoomRcsOnly", {chatRoomId, rcsOnly}).out
+        const member = set(numberRoom, "Y")
+        const shown = sys(() => run(CHAT + ".get#Room", {chatRoomId: numberRoom})).out.room.rcsOnly
+        const said = sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", numberRoom).condition("eventTypeEnumId", "CetSystem").list())
+            .map((event) => JSON.parse(String(event.contentJson || "{}"))).find((content) => content.action === "rcsOnly"))
+        const noRcs = set(roomId, "Y")
+        const badValue = set(numberRoom, "maybe")
+        // by the group's owner
+        const owner = set(groupRoom, "N")
+        // a message's own choice, kept on it; none without it
+        const own = post("send", {chatRoomId: numberRoom, body: "<p>SMS this one</p>", rcsOnly: "false"})
+        const plain = post("send", {chatRoomId: numberRoom, body: "<p>As the room</p>"})
+        const contentAt = (seq) => sys(() => JSON.parse(String(ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", numberRoom)
+            .condition("eventSeq", seq).one().contentJson)))
+        const ownContent = contentAt(own.out.eventSeq)
+        const plainContent = contentAt(plain.out.eventSeq)
+        ec.user.internalLoginUser("basic.comms.rich.reader")
+        const notMember = set(numberRoom, "N")
+        const notModerator = set(groupRoom, "Y")
+        ec.user.internalLoginUser("basic.comms.rich")
+        // a direct send: the rich message is checked first (as an app's, with no files)
+        const direct = (rich) => sys(() => run("org.moqui.chat.ChatBridgeServices.send#BridgeDirect", {chatBridgeId: RCS,
+            externalRoomId: "+15550001111/+15550003000", rich})).out
+        const badChip = direct({kind: "text", text: "Hi", suggestions: [{type: "reply", text: "x".repeat(21)}]})
+        const picture = direct({kind: "card", cards: [{title: "Look", description: "here", attachmentSeq: 1}]})
+        const good = direct({kind: "text", text: "Hi", suggestions: [{type: "reply", text: "Yes", postback: "app:yes"}]})
+        const sms = sys(() => run("org.moqui.SmsServices.send#SmsMessage", {contactNumber: "+15550003000", rich: {kind: "text", text: "Hi", suggestions: []}}))
+        const groupValue = sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", groupRoom).one().rcsOnly)
+        return {member, shown, said, noRcs, badValue, owner, own, ownContent, plainContent, notMember, notModerator, badChip, picture, good, sms, groupValue}
+    },
+    then(r) {
+        r.member.errors == null
+        r.member.rcsOnly == "Y"
+        r.shown == true
+        r.said.rcsOnly == true
+        r.noRcs.reasonCode == "notRcs"
+        r.badValue.reasonCode == "badValue"
+        r.owner.errors == null
+        r.owner.rcsOnly == "N"
+        r.groupValue == "N"
+        r.own.errors == ""
+        r.ownContent.rcsOnly == false
+        r.plainContent.rcsOnly == null
+        r.notMember.errors.includes("not found")
+        r.notModerator.reasonCode == "notAllowed"
+        // refused before the bridge is asked (it is disabled: a good one is refused for that)
+        r.badChip.outcome == "failed"
+        r.badChip.reasonCode == "badSuggestion"
+        r.picture.reasonCode == "badImage"
+        r.good.reasonCode == "bridgeDisabled"
+        r.sms.out.successful == false
+        r.sms.out.reasonCode == "badSuggestion"
+    }
+})
