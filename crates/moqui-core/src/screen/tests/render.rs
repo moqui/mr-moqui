@@ -432,6 +432,91 @@ fn a_status_the_actions_set_before_output_is_the_responses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MD5-5: a JSON transition whose service refused (added an error, as a chat send to a room the user was taken out of)
+/// answers 400 with the errors, so a client's outbox shows it not sent; one whose service failed (its body threw) answers
+/// 500, which the outbox tries again. An error thrown with a client kind is a refusal, and so is a throw that restates
+/// the refusals the body recorded; a fault with a refusal is a fault.
+/// A transition that answers by its response URL takes the same status.
+#[test]
+fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-refusal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let services = dir.join("SendServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services>
+    <service verb="refuse" noun="Send" authenticate="false">
+        <actions><script>ec.message.addError('Chat room R1 not found')</script></actions></service>
+    <service verb="fail" noun="Send" authenticate="false">
+        <actions><script>throw new Error('connection reset')</script></actions></service>
+    <service verb="restate" noun="Send" authenticate="false">
+        <actions><script>ec.service.sync().name('refuse#Send').call()
+            if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())</script></actions></service>
+    <service verb="conflict" noun="Send" authenticate="false">
+        <actions><script>const error = new Error('Reload before editing'); error.moquiErrorKind = 'Conflict'; throw error</script></actions></service>
+</services>"#,
+    )
+    .unwrap();
+    let answer = |name: &str, script: &str| {
+        format!(
+            r#"<transition name="{name}" require-session-token="false"><actions><script>{script}
+            ec.web.sendJsonResponse({{done: false}})</script></actions><default-response type="none"/></transition>"#
+        )
+    };
+    let screen = format!(
+        r#"<screen require-authentication="false">
+    {}{}{}{}{}
+    <transition name="refuseByUrl" require-session-token="false">
+        <actions><script>ec.service.sync().name('refuse#Send').call()</script></actions>
+        <default-response url="."/><error-response url="."/></transition>
+    <widgets><label text="the page"/></widgets>
+</screen>"#,
+        answer("refuse", "ec.service.sync().name('refuse#Send').call()"),
+        answer("fail", "ec.service.sync().name('fail#Send').call()"),
+        answer("conflict", "ec.service.sync().name('conflict#Send').call()"),
+        answer("restate", "ec.service.sync().name('restate#Send').call()"),
+        answer(
+            "failThenRefuse",
+            "ec.service.sync().name('fail#Send').call(); ec.message.addError('Not allowed')"
+        ),
+    );
+    std::fs::write(dir.join("Sends.xml"), screen).unwrap();
+    let root = dir.join("Sends.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let post = |path: &str| {
+        let mut post = request("POST", path);
+        post.set_header("accept", "application/json");
+        post.set_header("x-requested-with", "XMLHttpRequest");
+        let answer = serve_at(&world.factory, post, &root);
+        (answer.status, answer.body_text())
+    };
+    let (status, text) = post("/refuse");
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Chat room R1 not found"), "{text}");
+    let (status, text) = post("/fail");
+    assert_eq!(status, 500, "{text}");
+    assert!(text.contains("connection reset"), "{text}");
+    let (status, text) = post("/conflict");
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Reload before editing"), "{text}");
+    // a body that throws on the refusal it recorded (a rethrow of the errors string) refuses too
+    let (status, text) = post("/restate");
+    assert_eq!(status, 400, "{text}");
+    let (status, text) = post("/failThenRefuse");
+    assert_eq!(status, 500, "{text}");
+    let (status, text) = post("/refuseByUrl");
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Chat room R1 not found"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// No execution context: the location is still sanitized and an off-site `http(s)` URL still collapses.
 #[test]
 fn a_redirect_with_no_context_is_still_held_to_this_site() {

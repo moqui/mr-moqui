@@ -25,6 +25,7 @@ pub(super) static MESSAGE: HostClass = HostClass {
     name: "host:Message",
     methods: &[
         method!("ec.message", "addError", [Text], None, leaf, add_error),
+        method!("ec.message", "addFault", [Text], None, leaf, add_fault),
         method!(
             "ec.message",
             "addValidationError",
@@ -36,6 +37,8 @@ pub(super) static MESSAGE: HostClass = HostClass {
         method!("ec.message", "addMessage", [Text, OptText], None, leaf, add_message),
         method!("ec.message", "addPublic", [Text, OptText], None, leaf, add_public),
         method!("ec.message", "hasError", [], None, leaf, has_error),
+        method!("ec.message", "hasFault", [], None, leaf, has_fault),
+        method!("ec.message", "isFault", [OptValue], None, leaf, is_fault),
         method!("ec.message", "clearErrors", [], None, leaf, clear_errors),
         method!("ec.message", "clearAll", [], None, leaf, clear_all),
         method!("ec.message", "pushErrors", [], None, leaf, push_errors),
@@ -60,6 +63,14 @@ pub(super) static MESSAGE: HostClass = HostClass {
 fn add_error(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let message = call.text(0).unwrap_or_default().to_string();
     with_ec(|ec| ec.message().add_error(message))?;
+    Ok(Ret::Undefined)
+}
+
+/// A fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a
+/// 500 that a client tries again (MD5-5).
+fn add_fault(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let message = call.text(0).unwrap_or_default().to_string();
+    with_ec(|ec| ec.message().add_fault(message))?;
     Ok(Ret::Undefined)
 }
 
@@ -99,6 +110,33 @@ fn clear_all(_: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn has_error(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(with_ec(|ec| !ec.message().errors().is_empty())?.into())
+}
+
+fn has_fault(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(with_ec(|ec| ec.message().has_fault())?.into())
+}
+
+/// `isFault(error)`: whether a caught error is a fault (a database error, a timeout), not a refusal: true unless it
+/// carries a refusal's kind (`moquiErrorKind` of a client kind, a sign-in or an authorization refusal) or the refusal
+/// mark `moquiRefusal` (Mantle's `denied()`), so a script records it with `addFault` or `addError` (MD5-5).
+fn is_fault(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let Value::Map(error) = call.value_or_null(0) else {
+        return Ok(true.into());
+    };
+    let text = |name: &str| {
+        error
+            .get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    if text(crate::script::runtime::REFUSAL_PROPERTY) == "true" {
+        return Ok(false.into());
+    }
+    let fault = match crate::script::runtime::carried_kind(&text(crate::script::runtime::KIND_PROPERTY)) {
+        Some(kind) => crate::context::ErrorClass::of(kind) == crate::context::ErrorClass::Fault,
+        None => true,
+    };
+    Ok(fault.into())
 }
 
 fn clear_errors(_: &mut Call<'_>) -> Result<Ret, HostError> {

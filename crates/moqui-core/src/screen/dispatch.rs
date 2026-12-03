@@ -148,7 +148,6 @@ fn service_rest(call: &Call<'_>) -> Result<bool, Error> {
         web::send_json_error(401, error);
         return Ok(true);
     }
-    let before = message_error_count();
     // The overridden method, for the path authorization as well as the method that runs, as Java.
     let verb = effective_verb(call.request);
     query_rest::begin_page_info();
@@ -161,10 +160,9 @@ fn service_rest(call: &Call<'_>) -> Result<bool, Error> {
             let errors = message_errors();
             if !errors.is_empty() {
                 let _ = query_rest::take_page_info();
-                // Errors already recorded before the call predate this service, so keep them 500.
-                // Errors the service added are the caller's input, 400.
-                let status = if before > 0 { 500 } else { 400 };
-                web::send_json_error(status, &errors.join("\n"));
+                // As Java's REST API, errors the service added (a refusal) are 400; a fault (its body threw) is 500, as
+                // in any JSON answer (MD5-5).
+                web::send_json_error(web::error_status(), &errors.join("\n"));
             } else {
                 page_headers();
                 note_runtime(call.started);
@@ -398,10 +396,6 @@ fn text_param(parameters: &BTreeMap<String, Value>, name: &str) -> String {
         .get(name)
         .map(moqui_lib::object::to_plain_string)
         .unwrap_or_default()
-}
-
-fn message_error_count() -> usize {
-    ExecutionContext::with_current(|ec| ec.message().errors().len()).unwrap_or(0)
 }
 
 fn message_errors() -> Vec<String> {

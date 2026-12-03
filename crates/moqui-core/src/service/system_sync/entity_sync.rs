@@ -163,7 +163,7 @@ pub(super) fn run_sync(
     if error_message.is_empty() && follow_up(previous, last_success, split, delay, now_millis()) {
         let again = pairs([("entitySyncId", Value::string(&sync_id))]);
         if let Err(err) = crate::service::async_call(RUN_SYNC, &again) {
-            add_error(err.message());
+            crate::service::util::add_caught(&err);
         }
     }
     Ok(BTreeMap::new())
@@ -495,7 +495,7 @@ fn remote_or_error(
     match call_remote(sync, operation, &parameters, sim) {
         Ok(results) => results,
         Err(err) => {
-            add_error(err.message());
+            crate::service::util::add_caught(&err);
             BTreeMap::new()
         }
     }

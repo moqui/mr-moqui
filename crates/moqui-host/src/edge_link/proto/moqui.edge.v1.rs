@@ -396,6 +396,11 @@ pub struct DelegateReply {
     /// The errors the service added, or why the local node refused the call.
     #[prost(string, repeated, tag = "2")]
     pub errors: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// For each of errors, whether it is a fault (the work failed) rather than a refusal (MD5-5): a web answer with a
+    /// fault is a 500 a client retries. A node that sends none (before MD5-5) has its errors taken as faults, the 500
+    /// they were answered with then.
+    #[prost(bool, repeated, tag = "3")]
+    pub faults: ::prost::alloc::vec::Vec<bool>,
 }
 /// One record of a replicated set.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

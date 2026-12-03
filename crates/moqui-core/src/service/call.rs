@@ -205,13 +205,19 @@ pub fn sync_checked(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ctx| ctx.message().error_mark());
     let results = sync_with(name, parameters, options)?;
-    let errors = mark
-        .and_then(|mark| ExecutionContext::with_current(|ctx| ctx.message().errors_since(mark)))
+    let (errors, refused) = mark
+        .and_then(|mark| {
+            ExecutionContext::with_current(|ctx| {
+                let messages = ctx.message();
+                (messages.errors_since(mark), messages.refusals_since(mark).is_some())
+            })
+        })
         .unwrap_or_default();
     if errors.is_empty() {
         Ok(results)
     } else {
-        Err(if options.throw_on_error {
+        // Unprocessable only when the errors are all refusals: a fault among them stays a general error (MD5-5)
+        Err(if options.throw_on_error && refused {
             Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
         } else {
             Error::new(errors.join("\n"))
@@ -554,7 +560,10 @@ fn sync_input(
             if tx.is_rollback_only() {
                 tracing::warn!(service = %label, "Transaction marked for rollback, not running service {label}");
                 if !options.ignore_previous_error && !has_error() {
-                    add_error(&format!("Transaction marked for rollback, not running service {label}"));
+                    // With no error recorded, what marked it is not known to be a refusal (a deadline, a statement
+                    // error a body caught, a fault taken back): a fault, so a client tries again (MD5-5).
+                    let text = format!("Transaction marked for rollback, not running service {label}");
+                    crate::context::ExecutionContext::with_current(|ctx| ctx.message().add_fault(text));
                 }
                 return Ok(BTreeMap::new());
             }
@@ -733,7 +742,7 @@ fn sync_input(
             } else {
                 call_callbacks(&def.name, &cleaned, Err(err));
             }
-            if record_failure(&def.name, err) && !options.throw_on_error {
+            if record_failure(&def.name, err, mark) && !options.throw_on_error {
                 failure = None;
             }
         }
@@ -858,8 +867,9 @@ pub(crate) fn note_pending(name: &str) {
 /// line or the Rust source location, which the server log has (the diagnostic, logged here). Display already writes the
 /// causes after the message, so a cause is added on its own only when no error so far shows its text. False with no
 /// execution context, where the error would be lost.
-fn record_failure(service: &str, err: &LibError) -> bool {
-    if err.to_string().contains("is not built into this host") {
+fn record_failure(service: &str, err: &LibError, since: Option<crate::context::ErrorMark>) -> bool {
+    let missing_tool = err.to_string().contains("is not built into this host");
+    if missing_tool {
         // a tool this package leaves out (git, imap): its callers are told each time, the log once per service
         static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
             std::sync::OnceLock::new();
@@ -870,7 +880,9 @@ fn record_failure(service: &str, err: &LibError) -> bool {
     } else {
         tracing::error!(service, "Service {service} failed: {}", err.diagnostic());
     }
-    let mut texts = vec![crate::context::client_text(&err.to_string())];
+    // the whole text, its indented lines too, for telling a restatement of refusals; the client gets its client text
+    let thrown = err.to_string();
+    let mut texts = vec![crate::context::client_text(&thrown)];
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {
         let text = crate::context::client_text(&cause.to_string());
@@ -879,13 +891,44 @@ fn record_failure(service: &str, err: &LibError) -> bool {
         }
         source = cause.source();
     }
+    // a tool this package leaves out is a refusal: asking again gets the same answer
+    let kind = if missing_tool {
+        crate::context::ErrorKind::BadRequest
+    } else {
+        crate::context::ErrorKind::of(err)
+    };
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
+        let kind = failure_kind(&messages, since, kind, &thrown);
         for text in texts {
-            messages.add_error(text);
+            messages.add_failure(text, kind);
         }
     })
     .is_some()
+}
+
+/// The kind a failed body is recorded by, given the refusals it recorded since `since` (MD5-5). A rollback-only
+/// transaction is a refusal only after refusals and no fault: otherwise a fault marked it without a word (a deadline, a
+/// statement error the body caught, a fault taken back). A plain throw is a refusal only when it restates those
+/// refusals (`throw new Error(ec.message.errorsString)`): each of them is a whole line of it
+/// ([`crate::context::MessageFacade::restates_refusals_since`]). Any other throw is a fault, also after a refusal.
+fn failure_kind(
+    messages: &crate::context::MessageFacade,
+    since: Option<crate::context::ErrorMark>,
+    kind: crate::context::ErrorKind,
+    text: &str,
+) -> crate::context::ErrorKind {
+    use crate::context::ErrorKind;
+    match kind {
+        ErrorKind::RollbackOnly if since.is_some_and(|mark| messages.refusals_since(mark).is_some()) => {
+            ErrorKind::Conflict
+        }
+        ErrorKind::RollbackOnly => ErrorKind::General,
+        ErrorKind::General if since.is_some_and(|mark| messages.restates_refusals_since(mark, text)) => {
+            ErrorKind::Conflict
+        }
+        other => other,
+    }
 }
 
 /// The message errors set aside by `ignorePreviousError`, put back when dropped (Java's `pushErrors`/`popErrors`).
@@ -2104,7 +2147,12 @@ fn check_status(
             ("lookedUpStatusName", name_of(&old_id)?),
             ("parameterStatusName", name_of(&new_id)?),
         ];
-        return Err(LibError::new(status_transition_message(&values)));
+        // a refusal of the request, not a failure: a web answer with it is a 400 (MD5-5)
+        return Err(crate::context::Error::of_kind(
+            crate::context::ErrorKind::Conflict,
+            status_transition_message(&values),
+        )
+        .into());
     }
     Ok(true)
 }

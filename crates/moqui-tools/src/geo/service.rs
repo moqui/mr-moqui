@@ -41,7 +41,7 @@ use super::{
     in_progress, CANCELLED, COMPLETED, DATA_SET, DOWNLOADING, ERROR_ROOT, FAILED, IMPORT, LOADING, MAX_ERRORS_OUT,
     MIN_ROW_SHARE, PENDING, STALE_AFTER, UNCHANGED, VALIDATING,
 };
-use crate::group_db::{add_error, flag, text, Out};
+use crate::group_db::{add_caught, add_error, flag, text, Out};
 
 const CANCEL_SERVICE: &str = "org.moqui.maps.GeoDataServices.cancel#GeoDataImport";
 const REMOVE_SERVICE: &str = "org.moqui.maps.GeoDataServices.remove#GeoData";
@@ -632,7 +632,7 @@ pub(crate) fn import_geo_data(
             Ok(signed_in) => _job_user = Some(signed_in),
             Err(err) => {
                 tracing::error!(job = %job_name, error = %err, "Refused a Geo data import with no user signed in");
-                add_error(err.to_string());
+                add_caught(err.to_string(), &err);
                 refuse_pending(facade, &text(parameters, "geoDataImportId"), &err.to_string());
                 return Ok(Out::new());
             }

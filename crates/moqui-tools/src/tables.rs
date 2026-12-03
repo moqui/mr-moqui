@@ -24,7 +24,7 @@ use moqui_lib::object::Value;
 
 use moqui_core::entity::EntityFacade;
 
-use crate::group_db::{add_error, cell_number, cell_text, flag, list, text, GroupDb, Out, Server};
+use crate::group_db::{add_caught, add_error, cell_number, cell_text, flag, list, text, GroupDb, Out, Server};
 use crate::schema::Plan;
 
 /// Postgres: each table of the current schema, largest first.
@@ -138,7 +138,7 @@ fn known_table(db: &GroupDb, name: &str) -> Option<String> {
             Ok(rows) if !rows.is_empty() => return Some(cell_text(rows[0].get("table_name"))),
             Ok(_) => {}
             Err(err) => {
-                add_error(format!("Could not look up table {name}: {err}"));
+                add_caught(format!("Could not look up table {name}: {err}"), &err);
                 return None;
             }
         }
@@ -169,7 +169,7 @@ pub(crate) fn count_table_rows(
             out.insert("rowCount".to_string(), Value::I64(count));
             out.insert("tableName".to_string(), Value::string(table));
         }
-        Err(err) => add_error(format!("Could not count the rows of {table}: {err}")),
+        Err(err) => add_caught(format!("Could not count the rows of {table}: {err}"), &err),
     }
     Ok(out)
 }

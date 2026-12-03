@@ -39,7 +39,7 @@ use super::mapping::{
 use super::run::{run, Progress, RunOptions, RunOutcome};
 use super::source::{self, SourceOptions};
 use super::transform::{row_json, row_number_of, ErrorLog, MappingTransformer};
-use crate::group_db::{add_error, flag, list, number, text, Out};
+use crate::group_db::{add_caught, add_error, flag, list, number, text, Out};
 
 pub const RUN: &str = "moqui.etl.EtlRun";
 pub const RUN_ERROR: &str = "moqui.etl.EtlRunError";
@@ -94,7 +94,7 @@ fn may_change(what: &str) -> bool {
 /// source and `GROOVY_SHELL_WEB` for an expression. False with an error added.
 fn mapping_allowed(facade: &EntityFacade, mapping: &Mapping) -> bool {
     if let Err(err) = mapping.validate_with(facade) {
-        add_error(err.to_string());
+        add_caught(err.to_string(), &err);
         return false;
     }
     if mapping.source_kind == SourceKind::Sql && !moqui_core::user::has_permission("SQL_RUNNER_WEB").unwrap_or(false) {
@@ -139,7 +139,7 @@ fn may_change_owned(
         Ok(Some(row)) => row.get(owner_field).map(to_plain_string).unwrap_or_default(),
         Ok(None) => return true,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return false;
         }
     };
@@ -303,7 +303,7 @@ fn mapping_of(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Op
     match read.and_then(|mut mapping| mapping.resolve(facade).map(|()| mapping)) {
         Ok(mapping) => Some(mapping),
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             None
         }
     }
@@ -530,7 +530,7 @@ pub(crate) fn run_etl_mapping(
             Ok(signed_in) => _owner = Some(signed_in),
             Err(err) => {
                 tracing::error!(job = %job_name, mapping = %mapping_id, error = %err, "Refused an ETL run with no user signed in");
-                add_error(err.to_string());
+                add_caught(err.to_string(), &err);
                 return Ok(Out::new());
             }
         }
@@ -546,7 +546,7 @@ pub(crate) fn run_etl_mapping(
     let _user = match access::run_as_user() {
         Ok(user) => user,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -568,7 +568,7 @@ pub(crate) fn run_etl_mapping(
         let created = match create_run(facade, parameters, &mapping, check, PENDING) {
             Ok(run_id) => run_id,
             Err(err) => {
-                add_error(format!("Could not create the ETL run: {err}"));
+                add_caught(format!("Could not create the ETL run: {err}"), &err);
                 return Ok(out);
             }
         };
@@ -578,7 +578,7 @@ pub(crate) fn run_etl_mapping(
         // the worker's call is made with authorization disabled; the run turns it on again, as the user
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         if let Err(err) = moqui_core::service::call::async_call(RUN_SERVICE, &queued) {
-            add_error(format!("Could not start ETL run {created}: {err}"));
+            add_caught(format!("Could not start ETL run {created}: {err}"), &err);
             write_run(
                 facade,
                 &created,
@@ -612,7 +612,7 @@ fn run_waiting(
         run_id = match create_run(facade, parameters, mapping, check, RUNNING) {
             Ok(run_id) => run_id,
             Err(err) => {
-                add_error(format!("Could not create the ETL run: {err}"));
+                add_caught(format!("Could not create the ETL run: {err}"), &err);
                 return out;
             }
         };
@@ -779,7 +779,7 @@ pub(crate) fn check_etl_sample(
     let _user = match access::run_as_user() {
         Ok(user) => user,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -798,7 +798,7 @@ pub(crate) fn check_etl_sample(
     let source = match source::open(facade, &mapping, &options) {
         Ok(source) => source,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -807,7 +807,7 @@ pub(crate) fn check_etl_sample(
     let mut etl = SimpleEtl::from_boxes(source.extractor, Box::new(Collect(std::rc::Rc::clone(&rows))));
     etl.process();
     if let Some(err) = etl.extract_error() {
-        add_error(err.to_string());
+        add_caught(err.to_string(), err);
         return Ok(Out::new());
     }
     let errors = Arc::new(std::sync::Mutex::new(ErrorLog::default()));
@@ -976,7 +976,7 @@ pub(crate) fn match_etl_fields(
     let fields = match target_fields(facade, kind, &text(parameters, "targetName")) {
         Ok(fields) => fields,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -1013,7 +1013,7 @@ pub(crate) fn get_etl_mapping(
         Ok(mapping) => {
             out.insert("mapping".to_string(), mapping.to_value());
         }
-        Err(err) => add_error(err.to_string()),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -1142,7 +1142,7 @@ pub(crate) fn store_etl_mapping(
     let mapping = match mapping {
         Ok(mapping) => mapping,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -1156,7 +1156,7 @@ pub(crate) fn store_etl_mapping(
         Ok(mapping_id) => {
             out.insert("mappingId".to_string(), Value::String(mapping_id));
         }
-        Err(err) => add_error(err.to_string()),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -1177,7 +1177,7 @@ pub(crate) fn copy_etl_mapping(
     let mut mapping = match Mapping::load(facade, &text(parameters, "mappingId")) {
         Ok(mapping) => mapping,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -1196,7 +1196,7 @@ pub(crate) fn copy_etl_mapping(
         Ok(mapping_id) => {
             out.insert("mappingId".to_string(), Value::String(mapping_id));
         }
-        Err(err) => add_error(err.to_string()),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -1228,7 +1228,7 @@ pub(crate) fn delete_etl_mapping(
         })
     });
     if let Err(err) = deleted {
-        add_error(err.to_string());
+        add_caught(err.to_string(), &err);
     }
     Ok(Out::new())
 }
@@ -1333,7 +1333,7 @@ pub(crate) fn store_etl_value_map(
         Ok(id) => {
             out.insert("valueMapId".to_string(), Value::String(id));
         }
-        Err(err) => add_error(err.to_string()),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -1371,7 +1371,7 @@ pub(crate) fn delete_etl_value_map(
         })
     });
     if let Err(err) = deleted {
-        add_error(err.to_string());
+        add_caught(err.to_string(), &err);
     }
     Ok(Out::new())
 }

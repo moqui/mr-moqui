@@ -37,7 +37,7 @@ use moqui_core::entity::exec::{blank_sql, SqlSyntax};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::transaction::TransactionAttribute;
 
-use crate::group_db::{add_error, cell_number, cell_text, flag, number, require_admin, rows_value, text};
+use crate::group_db::{add_caught, add_error, cell_number, cell_text, flag, number, require_admin, rows_value, text};
 use crate::group_db::{GroupDb, Out, Server};
 use crate::schema::PlanStatement;
 
@@ -480,7 +480,7 @@ pub(crate) fn create_plan_job(
             Some(job_id)
         }
         Err(err) => {
-            add_error(format!("Could not store the plan as a database job: {err}"));
+            add_caught(format!("Could not store the plan as a database job: {err}"), &err);
             None
         }
     }
@@ -544,7 +544,7 @@ pub(crate) fn run_database_job(
             Ok(()) => {
                 out.insert("queued".to_string(), Value::Bool(true));
             }
-            Err(err) => add_error(format!("Could not start database job {job_id}: {err}")),
+            Err(err) => add_caught(format!("Could not start database job {job_id}: {err}"), &err),
         }
         return Ok(out);
     }
@@ -581,7 +581,7 @@ fn run_claimed(facade: &EntityFacade, job: &EntityValue, job_id: &str, status: &
     if !matches!(claimed, Ok(1)) {
         lock(live()).remove(job_id);
         match claimed {
-            Err(err) => add_error(format!("Could not start database job {job_id}: {err}")),
+            Err(err) => add_caught(format!("Could not start database job {job_id}: {err}"), &err),
             // another run or a cancel changed the row since it was read
             Ok(_) => add_error(format!("database job {job_id} changed while starting; read it again")),
         }
@@ -991,7 +991,7 @@ pub(crate) fn cancel_database_job(
                 match cancel_job_backend(&db, pid, &started, &statement) {
                     Ok(true) => how = "backend",
                     Ok(false) => tracing::info!(job = %job_id, pid, "The job's session was no longer running"),
-                    Err(err) => add_error(format!("Could not cancel backend {pid}: {err}")),
+                    Err(err) => add_caught(format!("Could not cancel backend {pid}: {err}"), &err),
                 }
             }
         }

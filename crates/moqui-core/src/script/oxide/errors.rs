@@ -76,6 +76,9 @@ fn exception_error<J: Js>(js: &mut J, thrown: &Value) -> Error {
         .and_then(|name| crate::script::runtime::carried_kind(&name))
     {
         err = err.with_kind(kind);
+    } else if text_property(js, &object, crate::script::runtime::REFUSAL_PROPERTY).as_deref() == Some("true") {
+        // a refusal with no kind of its own (MD5-5)
+        err = err.with_kind(crate::context::ErrorKind::Conflict);
     }
     let retry = property(js, &object, crate::script::runtime::RETRY_AFTER_PROPERTY).and_then(|value| value.as_number());
     match retry {

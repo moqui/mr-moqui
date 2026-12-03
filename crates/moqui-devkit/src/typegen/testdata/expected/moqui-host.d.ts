@@ -844,10 +844,17 @@ interface MoquiL10nFacade {
 }
 
 interface MoquiMessageFacade {
+    /** A refusal: the request may not go; a web answer with only refusals is a 400. */
     addError(message: string): void;
+    /** A fault: the work failed (a caught exception, a remote that did not answer); a web answer with one is a 500. */
+    addFault(message: string): void;
     addMessage(message: string, type?: string): void;
     addPublic(message: string, type?: string): void;
     hasError(): boolean;
+    /** Whether an error now held is a fault (addFault, a service body that threw), not a refusal. */
+    hasFault(): boolean;
+    /** Whether a caught error is a fault: true unless it carries a refusal's moquiErrorKind or moquiRefusal: true. */
+    isFault(error: unknown): boolean;
     getErrorsString(): string;
     readonly errorsString: string;
     /** Clear active errors and validation errors, retaining informational messages. */

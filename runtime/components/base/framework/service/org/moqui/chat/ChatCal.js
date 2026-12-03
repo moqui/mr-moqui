@@ -60,7 +60,12 @@ function committed(body) {
       if (ec.message.hasError()) throw new Error(ec.message.errorsString)
     })
   } catch (err) {
-    if (!ec.message.hasError()) ec.message.addError(message(err))
+    // a throw with no error recorded is a fault (a database error, a timeout), not a refusal, unless it carries a
+    // refusal's kind or mark (ec.message.isFault): a web answer with a fault is a 500 that a client tries again (MD5-5)
+    if (!ec.message.hasError()) {
+      if (ec.message.isFault(err)) ec.message.addFault(message(err))
+      else ec.message.addError(message(err))
+    }
     return null
   }
   return out

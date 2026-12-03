@@ -26,7 +26,9 @@ use moqui_lib::object::Value;
 
 use moqui_core::entity::EntityFacade;
 
-use crate::group_db::{add_error, cell_number, cell_text, number, require_admin, rows_value, GroupDb, Out, Server};
+use crate::group_db::{
+    add_caught, add_error, cell_number, cell_text, number, require_admin, rows_value, GroupDb, Out, Server,
+};
 
 /// Postgres: the sessions of this database, with what blocks each.
 pub const POSTGRES_ACTIVITY: &str = "SELECT a.pid, a.usename AS user_name, a.application_name, \
@@ -278,7 +280,7 @@ fn signal_session(
             return Ok(Out::new());
         }
         Err(err) => {
-            add_error(format!("Could not read session {pid}: {err}"));
+            add_caught(format!("Could not read session {pid}: {err}"), &err);
             return Ok(Out::new());
         }
     };
@@ -314,7 +316,7 @@ fn signal_session(
         Ok(signalled) => {
             out.insert("signalled".to_string(), Value::Bool(signalled));
         }
-        Err(err) => add_error(format!("Could not signal session {pid}: {err}")),
+        Err(err) => add_caught(format!("Could not signal session {pid}: {err}"), &err),
     }
     Ok(out)
 }

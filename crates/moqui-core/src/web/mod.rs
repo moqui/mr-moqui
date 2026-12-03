@@ -1242,8 +1242,7 @@ fn head_sent(web: &WebSlot, name: &str) -> bool {
 ///
 /// As Java's `sendJsonResponseInternal`: a string is JSON text already and is sent as it is. Otherwise the messages
 /// are added as `messages` (or make the whole response when there is none), the errors as `errors` unless the map
-/// has its own or is a JSON-RPC answer, and any error makes the status 500, except that errors which are all validation
-/// errors (a service's or a form's checks of the client's input) are 400, the client's mistake (SEC-RTE-90).
+/// has its own or is a JSON-RPC answer, and the status is [`error_status`]'s: 400 for a refusal, 500 for a fault.
 pub(crate) fn send_json_response(value: Value) {
     if let Value::String(text) = value {
         send_bytes(200, "application/json", text.into_bytes());
@@ -1279,11 +1278,7 @@ pub(crate) fn send_json_response(value: Value) {
                 errors.join("; ")
             ),
         }
-        if only_validation_errors() {
-            400
-        } else {
-            500
-        }
+        error_status()
     };
     if value.is_null() {
         send_bytes(status, "application/json", Vec::new());
@@ -1410,11 +1405,12 @@ pub(crate) fn send_text_response_with(text: &str, content_type: Option<&str>, fi
         Some(name) => headers.push(("Content-Disposition".to_string(), attachment_disposition(name))),
         None => headers.push(("Content-Disposition".to_string(), "inline".to_string())),
     }
-    // As Java's `sendTextResponseInternal`: with an error in the message facade the errors go instead, with a 500.
+    // As Java's `sendTextResponseInternal`: with an error in the message facade the errors go instead, with the status
+    // of a JSON answer's errors.
     let errors = message_errors();
     if !errors.is_empty() {
         let body: String = errors.iter().map(|error| format!("{error}\n")).collect();
-        send_bytes_with_headers(500, headers, body.into_bytes());
+        send_bytes_with_headers(error_status(), headers, body.into_bytes());
         return;
     }
     send_bytes_with_headers(200, headers, text.as_bytes().to_vec());
@@ -2252,14 +2248,28 @@ pub fn take_output() -> (u16, Vec<(String, String)>, Vec<u8>, bool) {
     })
 }
 
-/// Whether the message facade's errors are all validation errors: each one a validation error added (which adds its
-/// message to the errors too), none added on its own.
-fn only_validation_errors() -> bool {
+/// The status of an answer sent while the message facade holds errors (MD5-5). Errors that are all refusals (a
+/// service's or a script's `addError`, the validation errors of the client's input) are 400: the request was refused, and
+/// the same request would be refused again, so a client's outbox shows it not sent rather than retrying it (Java answers
+/// 500 here, where its REST API answers the same errors 400; SEC-RTE-90 made validation errors 400 first). Any fault (a
+/// body that threw, a database error, a timeout: `MessageFacade::add_fault`) is 500, which a client tries again. A
+/// sign-in or authorization refusal recorded as an error (a caught error of that kind) is 401 or 403, which a client holds
+/// until a sign-in, never a retried 500.
+pub(crate) fn error_status() -> u16 {
+    use crate::context::ErrorClass;
     ExecutionContext::with_current(|ec| {
-        let message = ec.message();
-        !message.validation_errors().is_empty() && message.errors().len() == message.validation_errors().len()
+        let messages = ec.message();
+        if messages.has_fault() {
+            500
+        } else if messages.has_class(ErrorClass::AuthenticationRequired) {
+            401
+        } else if messages.has_class(ErrorClass::Unauthorized) {
+            403
+        } else {
+            400
+        }
     })
-    .unwrap_or(false)
+    .unwrap_or(500)
 }
 
 fn message_errors() -> Vec<String> {

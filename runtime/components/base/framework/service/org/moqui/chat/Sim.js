@@ -895,13 +895,15 @@ function finishSend(p) {
 
 /**
  * The answer of a /qapps sim transition to the phone: out as JSON without its httpStatus, which is the response's status
- * (else 400 with errors, 200 without); the errors as reason.
+ * (else 500 with a fault, which the phone's outbox tries again, 400 with refusals, 200 without: MD5-5); the errors as
+ * reason.
  */
 function respond(p) {
     const out = Object.assign({}, p.out || {})
     const errors = ec.message.hasError() ? ec.message.errorsString : null
+    const fault = ec.message.hasFault()
     ec.message.clearErrors()
-    const status = Number(out.httpStatus) || (errors ? 400 : 200)
+    const status = Number(out.httpStatus) || (errors ? (fault ? 500 : 400) : 200)
     delete out.httpStatus
     if (errors && !out.reason) out.reason = errors
     if (status !== 200 && !out.reasonCode) out.reasonCode = "refused"

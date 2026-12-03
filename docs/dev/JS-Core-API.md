@@ -199,9 +199,12 @@ transaction ([Services](../logic/Services.md)). The lists are arrays, empty when
 |---|---|
 | `addMessage(message, type)` | A message for the user; the type is `info` (the default), `success`, `warning` or `danger` |
 | `addPublic(message, type)` | A message that a public site or portal may also show; it is in `messages` and `publicMessages` |
-| `addError(message)` | An error |
+| `addError(message)` | An error: a refusal, which a web answer gives the status 400 (a body that throws is a fault, 500: [Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `addValidationError(form, field, serviceName, message)` | An error for one field of a form or service; its message is also in `errors` |
+| `addFault(message)` | An error that is a fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a 500 and a client tries the request again. Use it where a script catches a failure and records it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `hasError()` | Whether there is an error |
+| `hasFault()` | Whether an error now held is a fault (`addFault`, a service body that threw), so a web answer with it is a 500 |
+| `isFault(error)` | Whether a caught error is a fault: true unless it carries a refusal's kind (`moquiErrorKind` of `NotFound`, `Conflict`, `Unprocessable`, `Validation`, `BadRequest`, `MethodNotAllowed`, or a sign-in or authorization refusal) or the refusal mark `moquiRefusal: true`. For `catch (err) { ec.message.isFault(err) ? ec.message.addFault(...) : ec.message.addError(...) }` |
 | `errors` | The error texts, a validation error's message among them |
 | `errorsString`, `getErrorsString()` | The errors as one text, each on a line |
 | `validationErrors` | Each as `{form, field, serviceName, message, formPretty, fieldPretty, serviceNamePretty, stringPretty}` |
@@ -1137,10 +1140,10 @@ empty, and a send needs a request.
 | `getFieldValidationErrors(fieldName)` | The validation errors of one field, of the submit that led here and of this request |
 | `saveScreenLastInfo(path)` | Remembers the current screen path, or the one given, so a login can go back to it |
 | `getScreenHistory()` | The pages the user got in `html`, newest first: `[{name, url, urlNoParams}]` |
-| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists. With errors in the message facade they are added as `errors` and the status is 500, or 400 when every one is a validation error |
+| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists. With errors in the message facade they are added as `errors`, and the status is 400 when the request was refused (errors added with `addError` or `addValidationError`) and 500 when anything failed (a service body that threw, a database error, a timeout) ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `sendJsonError(status, message)` | A JSON error response |
 | `sendError(errorCode, message, throwable)` | An error response as HTML, JSON or plain text, by the request's `Accept` |
-| `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment |
+| `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment. With errors in the message facade the errors go instead, with the status `sendJsonResponse` gives them |
 | `sendResourceResponse(location, inline, filename)` | The bytes at a resource location (`location#versionName` for a version), inline or (the default) as an attachment; 404 when nothing is there |
 | `sendPinnedResourceResponse(location, checksum, size, inline, filename)` | One revision of a file, for a reader that asks for it by range many times (a map archive, a media file): `location#versionName` (a location without one on storage that keeps versions is refused), read by range where the storage can, sent only while it is still the content recorded for it, `checksum` and `size` being the `tag` and `size` of `ec.resource.getContentAddress` (a file on disk, which has none, is checked by size only); else 409. `checksum` is the `ETag`, `Cache-Control: private, max-age=<resource-facade@pinned-max-age>, immutable` (a day) in place of `no-store`, a GET's one `Range`, `If-None-Match` and a strong `If-Range` answered, 405 for a method other than GET and HEAD; it writes nothing, so check access first. The URL must name the revision. True when the content was answered |
 | `sendBytesResponse(bytes, contentType, inline, filename)` | Bytes as the response. With no content type PDF, PNG, GIF and JPEG are told from the first bytes. Null bytes are a 404 |

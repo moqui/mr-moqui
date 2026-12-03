@@ -58,7 +58,9 @@ use std::net::TcpStream;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::implementation::{find_one, force_cache, force_new, note_error, note_message, parse_port, require_host};
+use super::implementation::{
+    find_one, force_cache, force_new, note_error, note_fault, note_message, parse_port, require_host,
+};
 use super::inbound::{
     connect_tcp, folder_kind, is_loopback, name_attribute, plain_allowed, plain_refused, run_stored_ecas, stamp_millis,
     use_tls, wrap_tls, Net, Pop3, StoreSettings, StoredMessage,
@@ -949,7 +951,9 @@ pub(super) fn sync_account_service(
     let report = run_sync(facade, &account_id, &options);
     if options.by_user {
         match report.outcome {
-            "failed" | "authFailed" => note_error(report.message.clone()),
+            // a sync the server or the network failed may go again; one its sign-in refused is the user's to fix
+            "failed" => note_fault(report.message.clone()),
+            "authFailed" => note_error(report.message.clone()),
             "busy" | "paused" | "skipped" => note_message(report.message.clone()),
             _ => {}
         }

@@ -653,8 +653,10 @@ const TEMPLATE_SOURCE_MAX: usize = 4096;
 /// and goes on from does not mark a later failure, and a nested unit does not change the outer one's.
 pub(crate) const KIND_PROPERTY: &str = "moquiErrorKind";
 
-/// The error kinds a thrown error carries across a script (as [`KIND_PROPERTY`]), by name.
-const CARRIED_KINDS: [(ErrorKind, &str); 8] = [
+/// The error kinds a thrown error carries across a script (as [`KIND_PROPERTY`]), by name. A refusal's kinds
+/// (validation, a bad request, a rollback-only transaction) are carried too, so a body that touches an entity after a
+/// refusal marked its transaction is still recorded as that refusal, not a fault (MD5-5).
+const CARRIED_KINDS: [(ErrorKind, &str); 11] = [
     (ErrorKind::AuthenticationRequired, "AuthenticationRequired"),
     (ErrorKind::Unauthorized, "Unauthorized"),
     (ErrorKind::Tarpit, "Tarpit"),
@@ -663,7 +665,15 @@ const CARRIED_KINDS: [(ErrorKind, &str); 8] = [
     (ErrorKind::Unprocessable, "Unprocessable"),
     (ErrorKind::Unavailable, "Unavailable"),
     (ErrorKind::MethodNotAllowed, "MethodNotAllowed"),
+    (ErrorKind::Validation, "Validation"),
+    (ErrorKind::BadRequest, "BadRequest"),
+    (ErrorKind::RollbackOnly, "RollbackOnly"),
 ];
+
+/// The property of a thrown error that marks it a refusal with no kind of its own (`moquiRefusal: true`, as Mantle's
+/// `EntityLib.denied()` throws): a script's own catch maps it by its reason code as before, and when it leaves the script
+/// it is a Conflict, a refusal (MD5-5).
+pub(crate) const REFUSAL_PROPERTY: &str = "moquiRefusal";
 
 /// The property of a thrown error that holds a tarpit's retry seconds, so the `Retry-After` of a tarpit refused under
 /// a script (a screen's render) is still sent.

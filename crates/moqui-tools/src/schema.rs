@@ -28,7 +28,7 @@ use moqui_lib::object::Value;
 
 use moqui_core::entity::{EntityFacade, IndexKind, TableDiff};
 
-use crate::group_db::{add_error, cell_text, list, GroupDb, Out, Server};
+use crate::group_db::{add_caught, add_error, cell_text, list, GroupDb, Out, Server};
 use crate::jobs::takes_strong_lock;
 
 /// What a plan may take on.
@@ -82,7 +82,7 @@ pub(crate) fn compare_schema(
     let diff = match facade.meta().compare(&refs) {
         Ok(diff) => diff,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };
@@ -454,7 +454,7 @@ pub(crate) fn plan_schema_changes(
     let diff = match facade.meta().compare(&refs) {
         Ok(diff) => diff,
         Err(err) => {
-            add_error(err.to_string());
+            add_caught(err.to_string(), &err);
             return Ok(Out::new());
         }
     };

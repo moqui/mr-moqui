@@ -197,7 +197,8 @@ while the window is hidden.
 
 - **WebrootChat's rules:** no answer, 408, 429 and 5xx are tried again after 2, 5, 15 and 60 seconds; 401 and 403 hold
   until a sign-in or a renewed key, and an operation held three times in a row fails; another 4xx fails with the
-  server's message. Operations of one target go in order. A discarded or deleted operation is not sent.
+  server's message. The server answers a refusal (a service's error, such as a room the user was taken out of) 400 and
+  a fault 500 ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). Operations of one target go in order. A discarded or deleted operation is not sent.
 - **Limits:** 50 waiting, 64 KB each; a chat message with files fails after 20 hours. The drafts are capped at 500 and
   16 MB of text, their files and the sends' at a quarter of `store-max-mb`. Files no operation or draft refers to are
   collected.

@@ -1076,6 +1076,8 @@ fn wants_push(user_id: &str, topic_users: &[EntityValue], topic: Option<&EntityV
 struct SavedMessages {
     messages: Vec<String>,
     errors: Vec<String>,
+    /// For each error, its class (a fault, a refusal), so it is put back as it was.
+    classes: Vec<crate::context::ErrorClass>,
 }
 
 fn save_messages() -> SavedMessages {
@@ -1084,11 +1086,13 @@ fn save_messages() -> SavedMessages {
         SavedMessages {
             messages: messages.messages().to_vec(),
             errors: messages.errors().to_vec(),
+            classes: messages.classes().to_vec(),
         }
     })
     .unwrap_or(SavedMessages {
         messages: Vec::new(),
         errors: Vec::new(),
+        classes: Vec::new(),
     })
 }
 
@@ -1120,8 +1124,8 @@ fn restore_messages(saved: SavedMessages) {
         for message in saved.messages {
             messages.add_message(message);
         }
-        for error in saved.errors {
-            messages.add_error(error);
+        for (index, error) in saved.errors.into_iter().enumerate() {
+            messages.add_classed(error, saved.classes.get(index).copied().unwrap_or_default());
         }
     });
 }
