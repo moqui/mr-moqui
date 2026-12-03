@@ -60,16 +60,6 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="DriveDeviceServicesALL" userGroupId="ALL_USERS" artifactGroupId="DriveDeviceServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 
-    <!-- A user's own app password, made by an app for itself (the phone's contacts sync, the /qapps/contactsAppPassword
-        transition; plans/Comms-Messaging2.md §4): called with authorization on, so the service's own check of a sign-in in
-        the last five minutes applies (require_recent_auth passes a caller that turned authorization off). The service
-        makes a password for the current user alone. -->
-    <moqui.security.ArtifactGroup artifactGroupId="UserAppPasswordServices" description="A user's own app passwords"/>
-    <moqui.security.ArtifactGroupMember artifactGroupId="UserAppPasswordServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="N"
-            artifactName="org.moqui.impl.UserServices.create#UserAppPassword"/>
-    <moqui.security.ArtifactAuthz artifactAuthzId="UserAppPasswordServicesALL" userGroupId="ALL_USERS" artifactGroupId="UserAppPasswordServices"
-            authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
-
     <!-- The shell's indicators of the app bar for the signed-in user (ShellServices.get#ShellIndicators, the /shellIndicators
         transition): inheritable so its call#Providers is authorized, which runs each shell-indicator provider as its app by
         the user's own authorization records, so an app the user may not open answers nothing (docs/ui/Qvt-Client.md, Shell

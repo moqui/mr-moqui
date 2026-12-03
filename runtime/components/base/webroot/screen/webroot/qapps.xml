@@ -154,8 +154,11 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                     const devices = ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || []
                     const device = Array.from(devices).find((row) => row.current)?.deviceName || ec.l10n.localize('This device')
+                    // authorization off, as no grant of the service to every user is wanted (it makes ssh, git and other
+                    // passwords too): the sign-in in the last five minutes was checked just above (check#RecentAuth), and
+                    // the password is the current user's own, of the carddav scope, bound to this device key
                     const out = ec.service.sync().name('org.moqui.impl.UserServices.create#UserAppPassword')
-                        .parameters({name: device + ' · ' + ec.l10n.localize('Phone contacts'), scope: 'carddav', forThisDevice: true}).call() || {}
+                        .parameters({name: device + ' · ' + ec.l10n.localize('Phone contacts'), scope: 'carddav', forThisDevice: true}).disableAuthz().call() || {}
                     if (ec.message.hasError() || !out.password) {
                         const reason = ec.message.errorsString
                         ec.message.clearErrors()
