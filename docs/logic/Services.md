@@ -35,6 +35,24 @@ the caller has no error, but its transaction is still rollback-only: each later 
 "Transaction marked for rollback, not running service ...", and what it wrote is rolled back at the end. The same holds
 for a Rust caller that takes the errors back (`service::shell::call_tolerant`).
 
+## The status of an answer with errors
+
+A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a transition's JSON answer by its response URL,
+`sendTextResponse`, a `/rest/s1` service call) tells a refusal from a fault by its status (`web::error_status`, MD5-5):
+
+- **400, a refusal.** Every error was added by a service or script that decided the request may not go (`addError`,
+  `addValidationError`, a parameter that fails validation), or was thrown with a client kind (`moquiErrorKind` of
+  `Validation`, `BadRequest`, `NotFound`, `Conflict`, `Unprocessable`; a rollback-only transaction, whose cause was
+  recorded when it happened). The same request would be refused again, so a client does not retry it: a chat send the
+  outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
+- **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
+  remote service's 5xx (`MessageFacade::add_fault`, which `service/call.rs` `record_failure` uses). A client tries it
+  again. The errors are the message text only, as above.
+
+401 and 403 stay sign-in and authorization: they come from errors of their kind, never from `ec.message`. A transition
+that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for
+any error here, while its REST API answers 400; MR Moqui answers a refusal 400 in both.
+
 ## A probe call
 
 A call whose failure the caller expects and gets past (one item of many, a check the screen only shows, a refresh that

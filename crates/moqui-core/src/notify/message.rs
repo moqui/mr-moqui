@@ -1076,6 +1076,8 @@ fn wants_push(user_id: &str, topic_users: &[EntityValue], topic: Option<&EntityV
 struct SavedMessages {
     messages: Vec<String>,
     errors: Vec<String>,
+    /// For each error, whether it was a fault, so it is put back as one.
+    faults: Vec<bool>,
 }
 
 fn save_messages() -> SavedMessages {
@@ -1084,11 +1086,13 @@ fn save_messages() -> SavedMessages {
         SavedMessages {
             messages: messages.messages().to_vec(),
             errors: messages.errors().to_vec(),
+            faults: messages.fault_marks().to_vec(),
         }
     })
     .unwrap_or(SavedMessages {
         messages: Vec::new(),
         errors: Vec::new(),
+        faults: Vec::new(),
     })
 }
 
@@ -1120,8 +1124,12 @@ fn restore_messages(saved: SavedMessages) {
         for message in saved.messages {
             messages.add_message(message);
         }
-        for error in saved.errors {
-            messages.add_error(error);
+        for (index, error) in saved.errors.into_iter().enumerate() {
+            if saved.faults.get(index) == Some(&true) {
+                messages.add_fault(error);
+            } else {
+                messages.add_error(error);
+            }
         }
     });
 }

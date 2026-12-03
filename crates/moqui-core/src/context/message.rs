@@ -23,10 +23,20 @@ pub struct MessageFacade {
     /// `messages` as well.
     public_messages: Vec<(String, String)>,
     errors: Vec<String>,
+    /// For each entry of `errors`, whether it is a fault ([`Self::add_fault`]) rather than a refusal.
+    faults: Vec<bool>,
     validation_errors: Vec<ValidationError>,
-    error_stack: Vec<(Vec<String>, Vec<ValidationError>)>,
+    error_stack: Vec<SetAside>,
     /// Errors added so far, never taken back, whatever clears or isolates them: see [`Self::errors_added`].
     added: u64,
+}
+
+/// The errors [`MessageFacade::push_errors`] set aside until [`MessageFacade::pop_errors`].
+#[derive(Clone, Debug, Default)]
+struct SetAside {
+    errors: Vec<String>,
+    faults: Vec<bool>,
+    validation_errors: Vec<ValidationError>,
 }
 
 /// How many errors a [`MessageFacade`] had, so the ones added after can be taken back out.
@@ -115,14 +125,37 @@ impl MessageFacade {
         self.message_types.get(index).map_or("info", String::as_str)
     }
 
+    /// A refusal: what a service or script decided the request may not do (`ec.message.addError`). A web answer with
+    /// only refusals is a 400 ([`Self::has_fault`]).
     pub fn add_error(&mut self, error: impl Into<String>) {
-        let error = error.into();
+        self.push_error(error.into(), false);
+    }
+
+    /// A fault: the work failed (an exception, a panic, a database error, a timeout) rather than being refused, so the
+    /// same request may go another time. A service whose body fails adds its error this way; a web answer with one is a
+    /// 500, which clients retry.
+    pub fn add_fault(&mut self, error: impl Into<String>) {
+        self.push_error(error.into(), true);
+    }
+
+    fn push_error(&mut self, error: String, fault: bool) {
         if error.is_empty() {
             return;
         }
         tracing::error!("{error}");
         self.errors.push(error);
+        self.faults.push(fault);
         self.added += 1;
+    }
+
+    /// Whether any error now held is a fault ([`Self::add_fault`]), not a refusal.
+    pub fn has_fault(&self) -> bool {
+        self.faults.contains(&true)
+    }
+
+    /// For each of [`Self::errors`], whether it is a fault, so a caller that puts errors back can keep the mark.
+    pub fn fault_marks(&self) -> &[bool] {
+        &self.faults
     }
 
     pub fn add_validation_error(&mut self, form: &str, field: &str, service: &str, message: &str) {
@@ -132,6 +165,7 @@ impl MessageFacade {
         let text = message.to_string();
         tracing::error!("{text} (field {field})");
         self.errors.push(text);
+        self.faults.push(false);
         self.added += 1;
         self.validation_errors.push(ValidationError {
             form: form.to_string(),
@@ -188,21 +222,24 @@ impl MessageFacade {
     /// Java `clearErrors`: the errors and validation errors, not the messages.
     pub fn clear_errors(&mut self) {
         self.errors.clear();
+        self.faults.clear();
         self.validation_errors.clear();
     }
 
     /// Isolate validation errors without discarding the caller's errors or informational messages.
     pub fn push_errors(&mut self) {
-        self.error_stack.push((
-            std::mem::take(&mut self.errors),
-            std::mem::take(&mut self.validation_errors),
-        ));
+        self.error_stack.push(SetAside {
+            errors: std::mem::take(&mut self.errors),
+            faults: std::mem::take(&mut self.faults),
+            validation_errors: std::mem::take(&mut self.validation_errors),
+        });
     }
 
     pub fn pop_errors(&mut self) {
-        if let Some((errors, validation_errors)) = self.error_stack.pop() {
-            self.errors.extend(errors);
-            self.validation_errors.extend(validation_errors);
+        if let Some(aside) = self.error_stack.pop() {
+            self.errors.extend(aside.errors);
+            self.faults.extend(aside.faults);
+            self.validation_errors.extend(aside.validation_errors);
         }
     }
 
@@ -214,6 +251,7 @@ impl MessageFacade {
         self.public_messages.extend(other.public_messages);
         self.added += other.errors.len() as u64;
         self.errors.extend(other.errors);
+        self.faults.extend(other.faults);
         self.validation_errors.extend(other.validation_errors);
     }
 
@@ -236,6 +274,7 @@ impl MessageFacade {
     /// Removes the errors and validation errors added since `mark` and returns the error texts. The earlier ones stay.
     pub fn take_errors_since(&mut self, mark: ErrorMark) -> Vec<String> {
         self.validation_errors.truncate(mark.validation_errors);
+        self.faults.truncate(mark.errors);
         self.errors.split_off(mark.errors.min(self.errors.len()))
     }
 
@@ -244,6 +283,7 @@ impl MessageFacade {
         self.message_types.clear();
         self.public_messages.clear();
         self.errors.clear();
+        self.faults.clear();
         self.validation_errors.clear();
     }
 }

@@ -879,13 +879,41 @@ fn record_failure(service: &str, err: &LibError) -> bool {
         }
         source = cause.source();
     }
+    let kind = crate::context::ErrorKind::of(err);
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
         for text in texts {
-            messages.add_error(text);
+            add_failure(&mut messages, text, kind);
         }
     })
     .is_some()
+}
+
+/// Adds the text of a call that failed with an error of `kind`: a refusal when the kind says the request was refused
+/// (bad input, not found, a conflict), as an added error is; a fault otherwise, which a web answer makes a 500 that
+/// clients retry (MD5-5).
+pub(crate) fn add_failure(messages: &mut crate::context::MessageFacade, text: String, kind: crate::context::ErrorKind) {
+    if is_refusal_kind(kind) {
+        messages.add_error(text);
+    } else {
+        messages.add_fault(text);
+    }
+}
+
+/// The kinds of error that say the request was refused, not that the work failed: the web answers them 4xx. A
+/// rollback-only transaction is one: what marked it was recorded when it happened.
+fn is_refusal_kind(kind: crate::context::ErrorKind) -> bool {
+    use crate::context::ErrorKind;
+    matches!(
+        kind,
+        ErrorKind::Validation
+            | ErrorKind::BadRequest
+            | ErrorKind::Conflict
+            | ErrorKind::Unprocessable
+            | ErrorKind::NotFound
+            | ErrorKind::MethodNotAllowed
+            | ErrorKind::RollbackOnly
+    )
 }
 
 /// The message errors set aside by `ignorePreviousError`, put back when dropped (Java's `pushErrors`/`popErrors`).

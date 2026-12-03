@@ -433,6 +433,8 @@ mod installed_sender {
             .errors()
             .iter()
             .any(|error| error.contains("Remote service error 503")));
+        // the remote's own failure is a fault here too, so a web answer is a 500 a client retries (MD5-5)
+        assert!(ctx.message().has_fault());
         drop(entered);
         outbound::clear_http_sender();
     }

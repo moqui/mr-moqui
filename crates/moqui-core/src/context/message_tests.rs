@@ -80,3 +80,33 @@ fn take_errors_since_leaves_the_earlier_errors_and_the_messages() {
     facade.clear_errors();
     assert!(facade.take_errors_since(mark).is_empty());
 }
+
+/// A fault (a failed body) is told apart from a refusal (an added error) wherever the errors go: set aside and put back,
+/// taken back out, cleared, or taken in from another context (MD5-5).
+#[test]
+fn a_fault_is_told_apart_from_a_refusal_wherever_the_errors_go() {
+    let mut facade = MessageFacade::new();
+    facade.add_error("Chat room R1 not found");
+    facade.add_validation_error("", "body", "", "Enter a message");
+    assert!(!facade.has_fault());
+    let mark = facade.error_mark();
+    facade.add_fault("postgres: connection reset");
+    assert!(facade.has_fault());
+    assert_eq!(facade.errors().len(), 3);
+    facade.push_errors();
+    assert!(!facade.has_fault(), "set aside");
+    facade.add_error("probe refused");
+    facade.clear_errors();
+    facade.pop_errors();
+    assert!(facade.has_fault(), "put back");
+    assert_eq!(facade.take_errors_since(mark), ["postgres: connection reset"]);
+    assert!(!facade.has_fault());
+    let mut other = MessageFacade::new();
+    other.add_fault("timed out");
+    facade.absorb(other);
+    assert!(facade.has_fault());
+    facade.clear_errors();
+    assert!(!facade.has_fault());
+    facade.add_fault("");
+    assert!(!facade.has_fault(), "an empty error is not added");
+}
