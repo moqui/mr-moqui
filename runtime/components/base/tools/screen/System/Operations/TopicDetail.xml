@@ -69,12 +69,12 @@ along with this software (see the LICENSE.md file). If not, see
             facts = recordFound ? [
                 {label: 'Owner', value: record.ownerText},
                 {label: 'Purpose', value: record.purpose},
-                {label: ec.l10n.localize('Kind'), value: [record.isPrivate ? ec.l10n.localize('Private: for those a notification is sent to, and a user set to receive every message of the topic unless it is sent direct-only') : ec.l10n.localize('Open'), record.inboxText,
+                {label: ec.l10n.localize('Kind'), value: [record.isPrivate ? ec.l10n.localize('Private: for those a notification is sent to, and a user of its audience set to receive every message of the topic unless it is sent direct-only') : ec.l10n.localize('Open'), record.inboxText,
                     record.actionable ? ec.l10n.localize('asks its recipients for a decision') : ''].filter(Boolean).join(' · ')},
                 {label: 'Audience', value: record.audiencePermission ? 'Accounts that hold ' + record.audiencePermission : ''},
                 {label: ec.l10n.localize('Users with a setting'), value: String(record.subscriptionCount)},
                 {label: ec.l10n.localize('Receive every message'), value: record.allNotificationsCount ? record.allNotificationsCount + (found.allNotificationsOutsideCount
-                    ? ', of whom ' + found.allNotificationsOutsideCount + ' outside its audience: an instance administrator reviews those in Tools' : '') : ''}
+                    ? ', of whom ' + found.allNotificationsOutsideCount + (record.isPrivate ? ' outside its audience, who receive none of it' : ' outside its audience') + ': an instance administrator reviews those in Tools' : '') : ''}
             ].filter(row => row.value) : []
             const choice = [{value: 'default', label: ec.l10n.localize('The topic\u2019s default')}, {value: 'Y', label: 'Yes'}, {value: 'N', label: 'No'}]
             choiceOptions = choice

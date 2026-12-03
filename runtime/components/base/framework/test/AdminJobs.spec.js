@@ -579,3 +579,19 @@ feature("a topic's defaults are changed only where registered; nobody is subscri
         has(out.none.error, /ADMIN_OPERATION_VIEW/)
     }
 })
+
+feature("every message of the framework's private error topics reaches only their audience", {
+    when() {
+        const sentTo = topic => {
+            for (const userId of [users.manage, users.none])
+                if (!subscription(topic, userId)) make(TOPIC_USER, {topic, userId, allNotifications: "Y"})
+            const note = ec.makeNotificationMessage().topic(topic).title("Spec error").link("/spec").message({}).persistOnSend(false).send(false)
+            return Array.from(note.getNotifyUserIds())
+        }
+        return {web: sentTo("WebServletError"), job: sentTo("ServiceJobError")}
+    },
+    then(out) {
+        out.web.includes(users.manage) && !out.web.includes(users.none)
+        out.job.includes(users.manage) && !out.job.includes(users.none)
+    }
+})
