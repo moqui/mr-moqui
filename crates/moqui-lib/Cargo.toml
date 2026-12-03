@@ -41,6 +41,8 @@ csv = { workspace = true }
 # The Geo data reader (src/geo/text.rs): one member of a zip read as it inflates, within limits.
 zip = { workspace = true }
 tracing = { workspace = true }
+# The character set of a vCard 2.1 quoted-printable value (src/pim/line.rs). Already in the graph under reqwest.
+encoding_rs = { workspace = true }
 # The container driver's secret files (src/docker): a tar put into a container, and values zeroized when dropped.
 tar = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }

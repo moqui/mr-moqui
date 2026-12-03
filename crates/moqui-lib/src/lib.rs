@@ -49,6 +49,7 @@ pub mod markdown;
 pub mod net;
 pub mod node;
 pub mod object;
+pub mod pim;
 pub mod pmtiles;
 pub mod private_fs;
 pub mod reconnect;
