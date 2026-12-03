@@ -303,6 +303,8 @@ spec({
         ec.entity.find("moqui.server.OperationResult").condition("operationKey", "like", "recovery:spec-aj%").deleteAll()
         all(JOB, "jobName", jobNames)
         all(TOPIC_USER, "topic", Object.values(topics))
+        // the spec users' settings of the framework's topics
+        all(TOPIC_USER, "userId", Object.values(users))
         all("moqui.server.TopicRegistration", "topic", Object.values(topics))
         all(TOPIC, "topic", Object.values(topics))
         all("moqui.security.UserGroupMember", "userGroupId", Object.values(groups))

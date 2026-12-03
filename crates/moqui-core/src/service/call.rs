@@ -1761,22 +1761,53 @@ fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, V
 }
 
 /// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
-/// nested in them (stored, never updated), unless [`posted_stamp_kept`] keeps it.
+/// nested in them (each stored, as [`nest`] runs it), unless [`posted_stamp_kept`] keeps it: as the call would if it
+/// ran here. A nested record's key takes its parent's fields the relationship names, as [`fill_link`] gives them.
 fn drop_posted_stamps(facade: &EntityFacade, verb: &str, noun: &str, parameters: &mut BTreeMap<String, Value>) {
     if !posted_stamp_kept(facade, verb, noun, parameters) {
         parameters.remove("lastUpdatedStamp");
     }
-    parameters.values_mut().for_each(drop_nested_stamps);
-}
-
-fn drop_nested_stamps(value: &mut Value) {
-    match value {
-        Value::Map(map) => {
-            map.shift_remove("lastUpdatedStamp");
-            map.values_mut().for_each(drop_nested_stamps);
+    let parent = parameters.clone();
+    for (key, value) in parameters.iter_mut() {
+        if reserved(key) {
+            continue;
         }
-        Value::List(list) => list.iter_mut().for_each(drop_nested_stamps),
-        _ => {}
+        let Ok(Some(link)) = link_for(facade, noun, key) else {
+            continue;
+        };
+        let children: Vec<&mut Value> = if matches!(value, Value::Map(_)) {
+            vec![value]
+        } else if let Value::List(items) = value {
+            items.iter_mut().filter(|item| matches!(item, Value::Map(_))).collect()
+        } else {
+            continue;
+        };
+        for child in children {
+            let Value::Map(entries) = child else {
+                continue;
+            };
+            let mut record = copy_map(entries.iter());
+            for (source, target) in &link.pairs {
+                if blank(record.get(target)) {
+                    if let Some(value) = parent.get(source).filter(|value| !is_empty(value)) {
+                        record.insert(target.clone(), value.clone());
+                    }
+                }
+            }
+            let had_stamp = record.contains_key("lastUpdatedStamp");
+            drop_posted_stamps(facade, "store", &link.entity, &mut record);
+            if had_stamp && !record.contains_key("lastUpdatedStamp") {
+                entries.shift_remove("lastUpdatedStamp");
+            }
+            // the records nested in it, as dropped there
+            for (name, nested) in entries.iter_mut() {
+                if let Some(dropped) = record.remove(name.as_str()) {
+                    if matches!(nested, Value::Map(_) | Value::List(_)) {
+                        *nested = dropped;
+                    }
+                }
+            }
+        }
     }
 }
 

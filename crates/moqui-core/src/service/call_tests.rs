@@ -1699,6 +1699,9 @@ fn stamp_fixture(tag: &str) -> PathBuf {
             <field name="lockedId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
         </entity><entity entity-name="StampPlain" package="moqui.test">
             <field name="plainId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+            <relationship type="many" related="moqui.test.StampLine" short-alias="lines"><key-map field-name="plainId"/></relationship>
+        </entity><entity entity-name="StampLine" package="moqui.test" optimistic-lock="true">
+            <field name="plainId" type="id" is-pk="true"/><field name="lineId" type="id" is-pk="true"/>
         </entity></entities>"#,
     )
     .unwrap();
@@ -1867,13 +1870,26 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         super::AsyncCall::Run(parameters) => parameters,
         super::AsyncCall::Skip(_) => panic!("not queued"),
     };
-    let nested = Value::List(vec![Value::Map(
-        [("lastUpdatedStamp".to_string(), old.clone())].into_iter().collect(),
-    )]);
+    call(
+        "create#moqui.test.StampLine",
+        &[("plainId", Value::string("QUEUED")), ("lineId", Value::string("1"))],
+    )
+    .unwrap();
+    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new
+    let line = |id: &str| {
+        Value::Map(
+            [
+                ("lineId".to_string(), Value::string(id)),
+                ("lastUpdatedStamp".to_string(), old.clone()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    };
     let given = [
         ("plainId", Value::string("QUEUED")),
         ("lastUpdatedStamp", old.clone()),
-        ("children", nested),
+        ("lines", Value::List(vec![line("1"), line("2")])),
     ];
     assert!(queued(&given).contains_key("lastUpdatedStamp"));
     {
@@ -1893,13 +1909,18 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         )
         .unwrap();
         assert!(fresh(&stamp_of("moqui.test.StampPlain", "plainId", "DECLARED")));
-        // an async call queued from the request goes without the stamp, nested ones too
+        // an async call queued from the request goes without the stamp, a nested new line's too; the existing line's
+        // optimistic-lock version stays, as it would in a call run here
         let parameters = queued(&given);
         assert!(!parameters.contains_key("lastUpdatedStamp"), "{parameters:?}");
-        assert!(
-            !format!("{:?}", parameters.get("children")).contains("Timestamp"),
-            "{parameters:?}"
-        );
+        let Some(Value::List(lines)) = parameters.get("lines") else {
+            panic!("{parameters:?}")
+        };
+        let stamped: Vec<bool> = lines
+            .iter()
+            .map(|line| matches!(line, Value::Map(map) if map.contains_key("lastUpdatedStamp")))
+            .collect();
+        assert_eq!(stamped, [true, false], "{parameters:?}");
         // a store of an optimistic-lock entity's row checks the stamp; a new row's is dropped
         let stale = call(
             "store#moqui.test.StampLocked",
