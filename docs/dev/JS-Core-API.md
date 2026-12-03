@@ -204,6 +204,7 @@ transaction ([Services](../logic/Services.md)). The lists are arrays, empty when
 | `addFault(message)` | An error that is a fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a 500 and a client tries the request again. Use it where a script catches a failure and records it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `hasError()` | Whether there is an error |
 | `hasFault()` | Whether an error now held is a fault (`addFault`, a service body that threw), so a web answer with it is a 500 |
+| `isFault(error)` | Whether a caught error is a fault: true unless it carries a refusal's kind (`moquiErrorKind` of `NotFound`, `Conflict`, `Unprocessable`, `Validation`, `BadRequest`, `MethodNotAllowed`, or a sign-in or authorization refusal) or the refusal mark `moquiRefusal: true`. For `catch (err) { ec.message.isFault(err) ? ec.message.addFault(...) : ec.message.addError(...) }` |
 | `errors` | The error texts, a validation error's message among them |
 | `errorsString`, `getErrorsString()` | The errors as one text, each on a line |
 | `validationErrors` | Each as `{form, field, serviceName, message, formPretty, fieldPretty, serviceNamePretty, stringPretty}` |

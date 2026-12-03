@@ -23,8 +23,9 @@ pub struct MessageFacade {
     /// `messages` as well.
     public_messages: Vec<(String, String)>,
     errors: Vec<String>,
-    /// For each entry of `errors`, whether it is a fault ([`Self::add_fault`]) rather than a refusal.
-    faults: Vec<bool>,
+    /// For each entry of `errors`, what it is: a refusal, a fault ([`Self::add_fault`]), or a sign-in or authorization
+    /// refusal ([`ErrorClass`]).
+    classes: Vec<ErrorClass>,
     validation_errors: Vec<ValidationError>,
     error_stack: Vec<SetAside>,
     /// Errors added so far, never taken back, whatever clears or isolates them: see [`Self::errors_added`].
@@ -35,8 +36,35 @@ pub struct MessageFacade {
 #[derive(Clone, Debug, Default)]
 struct SetAside {
     errors: Vec<String>,
-    faults: Vec<bool>,
+    classes: Vec<ErrorClass>,
     validation_errors: Vec<ValidationError>,
+}
+
+/// What an error in the message facade is, for the status of a web answer with it (MD5-5, `web::error_status`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ErrorClass {
+    /// The request may not go, and the same request would be refused again: a 400.
+    #[default]
+    Refusal,
+    /// The work failed (an exception, a database error, a timeout), so the request may go another time: a 500.
+    Fault,
+    /// The request needs a signed-in user: a 401, which a client holds until a sign-in.
+    AuthenticationRequired,
+    /// The user may not do this: a 403.
+    Unauthorized,
+}
+
+impl ErrorClass {
+    /// The class of an error of `kind`: a refusal for a client kind ([`is_refusal_kind`]), its own for a sign-in or an
+    /// authorization refusal, a fault otherwise.
+    pub fn of(kind: super::ErrorKind) -> Self {
+        match kind {
+            super::ErrorKind::AuthenticationRequired => Self::AuthenticationRequired,
+            super::ErrorKind::Unauthorized => Self::Unauthorized,
+            kind if is_refusal_kind(kind) => Self::Refusal,
+            _ => Self::Fault,
+        }
+    }
 }
 
 /// How many errors a [`MessageFacade`] had, so the ones added after can be taken back out.
@@ -128,36 +156,46 @@ impl MessageFacade {
     /// A refusal: what a service or script decided the request may not do (`ec.message.addError`). A web answer with
     /// only refusals is a 400 ([`Self::has_fault`]).
     pub fn add_error(&mut self, error: impl Into<String>) {
-        self.push_error(error.into(), false);
+        self.push_error(error.into(), ErrorClass::Refusal);
     }
 
     /// A fault: the work failed (an exception, a panic, a database error, a timeout) rather than being refused, so the
     /// same request may go another time. A service whose body fails adds its error this way; a web answer with one is a
     /// 500, which clients retry.
     pub fn add_fault(&mut self, error: impl Into<String>) {
-        self.push_error(error.into(), true);
+        self.push_error(error.into(), ErrorClass::Fault);
     }
 
-    fn push_error(&mut self, error: String, fault: bool) {
+    /// An error of the given class.
+    pub fn add_classed(&mut self, error: impl Into<String>, class: ErrorClass) {
+        self.push_error(error.into(), class);
+    }
+
+    fn push_error(&mut self, error: String, class: ErrorClass) {
         if error.is_empty() {
             return;
         }
         tracing::error!("{error}");
         self.errors.push(error);
-        self.faults.push(fault);
+        self.classes.push(class);
         self.added += 1;
     }
 
     /// Whether any error now held is a fault ([`Self::add_fault`]), not a refusal.
     pub fn has_fault(&self) -> bool {
-        self.faults.contains(&true)
+        self.classes.contains(&ErrorClass::Fault)
     }
 
-    /// An error a call failed with, by its `kind`: a refusal ([`Self::add_error`]) when the kind says the request was
-    /// refused ([`is_refusal_kind`]), a fault ([`Self::add_fault`]) otherwise. For an error a caller caught and records:
-    /// a database error, a timeout or an I/O failure stays a fault, so a client tries the request again (MD5-5).
+    /// Whether an error now held is of `class`.
+    pub fn has_class(&self, class: ErrorClass) -> bool {
+        self.classes.contains(&class)
+    }
+
+    /// An error a call failed with, by its `kind` ([`ErrorClass::of`]): a refusal when the kind says the request was
+    /// refused, a sign-in or authorization refusal as itself, a fault otherwise. For an error a caller caught and
+    /// records: a database error, a timeout or an I/O failure stays a fault, so a client tries the request again (MD5-5).
     pub fn add_failure(&mut self, error: impl Into<String>, kind: super::ErrorKind) {
-        self.push_error(error.into(), !is_refusal_kind(kind));
+        self.push_error(error.into(), ErrorClass::of(kind));
     }
 
     /// [`Self::add_failure`] of a caught error: its text for the client ([`super::client_text`], no script stack or
@@ -166,20 +204,57 @@ impl MessageFacade {
         self.add_failure(super::client_text(&error.to_string()), super::ErrorKind::of(error));
     }
 
-    /// The errors added since `mark` when there are some and every one is a refusal, else `None`. A body that throws
-    /// on those refusals (`throw new Error(ec.message.errorsString)`) refuses too, and a rollback-only transaction after
-    /// them is theirs (MD5-5).
+    /// The errors added since `mark` when there are some and none is a fault, else `None`. A rollback-only transaction
+    /// after them is theirs (MD5-5).
     pub fn refusals_since(&self, mark: ErrorMark) -> Option<&[String]> {
-        let added = self.faults.get(mark.errors..).filter(|added| !added.is_empty())?;
-        if added.contains(&true) {
+        let added = self.classes.get(mark.errors..).filter(|added| !added.is_empty())?;
+        if added.contains(&ErrorClass::Fault) {
             return None;
         }
         self.errors.get(mark.errors..)
     }
 
-    /// For each of [`Self::errors`], whether it is a fault, so a caller that puts errors back can keep the mark.
-    pub fn fault_marks(&self) -> &[bool] {
-        &self.faults
+    /// Whether `thrown` restates the refusals added since `mark` (there are some and none is a fault): each of them is
+    /// a whole line of it, or whole consecutive lines for one of several lines, compared with their whitespace
+    /// collapsed, a validation error also as `errorsString` writes it. So `throw new Error(ec.message.errorsString)`
+    /// after refusals refuses too, while a later throw of another failure does not, nor does a blank refusal match.
+    pub fn restates_refusals_since(&self, mark: ErrorMark, thrown: &str) -> bool {
+        let Some(refusals) = self.refusals_since(mark) else {
+            return false;
+        };
+        let lines: Vec<String> = thrown.lines().map(normalized_line).collect();
+        let validation = self.validation_errors.get(mark.validation_errors..).unwrap_or_default();
+        refusals.iter().all(|refusal| {
+            let mut forms = vec![refusal.clone()];
+            forms.extend(
+                validation
+                    .iter()
+                    .filter(|error| &error.message == refusal)
+                    .map(ValidationError::to_string_pretty),
+            );
+            forms.iter().any(|form| holds_lines(&lines, form))
+        })
+    }
+
+    /// The kind that stands for the errors added since `mark` taken as one error, so a caller that records it again
+    /// records it as they were: a general error (a fault) with a fault among them, else a sign-in or an authorization
+    /// refusal's kind with one, else a Conflict (a refusal); `None` with none.
+    pub fn kind_since(&self, mark: ErrorMark) -> Option<super::ErrorKind> {
+        let added = self.classes.get(mark.errors..).filter(|added| !added.is_empty())?;
+        Some(if added.contains(&ErrorClass::Fault) {
+            super::ErrorKind::General
+        } else if added.contains(&ErrorClass::AuthenticationRequired) {
+            super::ErrorKind::AuthenticationRequired
+        } else if added.contains(&ErrorClass::Unauthorized) {
+            super::ErrorKind::Unauthorized
+        } else {
+            super::ErrorKind::Conflict
+        })
+    }
+
+    /// For each of [`Self::errors`], its class, so a caller that puts errors back can keep it.
+    pub fn classes(&self) -> &[ErrorClass] {
+        &self.classes
     }
 
     pub fn add_validation_error(&mut self, form: &str, field: &str, service: &str, message: &str) {
@@ -189,7 +264,7 @@ impl MessageFacade {
         let text = message.to_string();
         tracing::error!("{text} (field {field})");
         self.errors.push(text);
-        self.faults.push(false);
+        self.classes.push(ErrorClass::Refusal);
         self.added += 1;
         self.validation_errors.push(ValidationError {
             form: form.to_string(),
@@ -246,7 +321,7 @@ impl MessageFacade {
     /// Java `clearErrors`: the errors and validation errors, not the messages.
     pub fn clear_errors(&mut self) {
         self.errors.clear();
-        self.faults.clear();
+        self.classes.clear();
         self.validation_errors.clear();
     }
 
@@ -254,7 +329,7 @@ impl MessageFacade {
     pub fn push_errors(&mut self) {
         self.error_stack.push(SetAside {
             errors: std::mem::take(&mut self.errors),
-            faults: std::mem::take(&mut self.faults),
+            classes: std::mem::take(&mut self.classes),
             validation_errors: std::mem::take(&mut self.validation_errors),
         });
     }
@@ -262,7 +337,7 @@ impl MessageFacade {
     pub fn pop_errors(&mut self) {
         if let Some(aside) = self.error_stack.pop() {
             self.errors.extend(aside.errors);
-            self.faults.extend(aside.faults);
+            self.classes.extend(aside.classes);
             self.validation_errors.extend(aside.validation_errors);
         }
     }
@@ -275,7 +350,7 @@ impl MessageFacade {
         self.public_messages.extend(other.public_messages);
         self.added += other.errors.len() as u64;
         self.errors.extend(other.errors);
-        self.faults.extend(other.faults);
+        self.classes.extend(other.classes);
         self.validation_errors.extend(other.validation_errors);
     }
 
@@ -298,7 +373,7 @@ impl MessageFacade {
     /// Removes the errors and validation errors added since `mark` and returns the error texts. The earlier ones stay.
     pub fn take_errors_since(&mut self, mark: ErrorMark) -> Vec<String> {
         self.validation_errors.truncate(mark.validation_errors);
-        self.faults.truncate(mark.errors);
+        self.classes.truncate(mark.errors);
         self.errors.split_off(mark.errors.min(self.errors.len()))
     }
 
@@ -307,9 +382,29 @@ impl MessageFacade {
         self.message_types.clear();
         self.public_messages.clear();
         self.errors.clear();
-        self.faults.clear();
+        self.classes.clear();
         self.validation_errors.clear();
     }
+}
+
+/// A line of a thrown text, compared: its whitespace collapsed, and a leading `Error: ` (a script's throw) left out.
+fn normalized_line(line: &str) -> String {
+    let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut rest = collapsed.as_str();
+    while let Some(after) = rest.strip_prefix("Error: ") {
+        rest = after;
+    }
+    rest.to_string()
+}
+
+/// Whether `text`'s lines, normalized, are whole consecutive lines of `lines`. A blank text holds nowhere.
+fn holds_lines(lines: &[String], text: &str) -> bool {
+    let wanted: Vec<String> = text
+        .lines()
+        .map(normalized_line)
+        .filter(|line| !line.is_empty())
+        .collect();
+    !wanted.is_empty() && lines.windows(wanted.len()).any(|window| window == wanted.as_slice())
 }
 
 /// The kinds of error that say the request was refused, not that the work failed: a web answer with only these is a

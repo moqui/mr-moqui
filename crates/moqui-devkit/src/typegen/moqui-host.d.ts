@@ -852,6 +852,8 @@ interface MoquiMessageFacade {
     hasError(): boolean;
     /** Whether an error now held is a fault (addFault, a service body that threw), not a refusal. */
     hasFault(): boolean;
+    /** Whether a caught error is a fault: true unless it carries a refusal's moquiErrorKind or moquiRefusal: true. */
+    isFault(error: unknown): boolean;
     getErrorsString(): string;
     readonly errorsString: string;
     /** Clear active errors and validation errors, retaining informational messages. */

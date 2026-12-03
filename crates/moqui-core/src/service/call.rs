@@ -205,13 +205,19 @@ pub fn sync_checked(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ctx| ctx.message().error_mark());
     let results = sync_with(name, parameters, options)?;
-    let errors = mark
-        .and_then(|mark| ExecutionContext::with_current(|ctx| ctx.message().errors_since(mark)))
+    let (errors, refused) = mark
+        .and_then(|mark| {
+            ExecutionContext::with_current(|ctx| {
+                let messages = ctx.message();
+                (messages.errors_since(mark), messages.refusals_since(mark).is_some())
+            })
+        })
         .unwrap_or_default();
     if errors.is_empty() {
         Ok(results)
     } else {
-        Err(if options.throw_on_error {
+        // Unprocessable only when the errors are all refusals: a fault among them stays a general error (MD5-5)
+        Err(if options.throw_on_error && refused {
             Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
         } else {
             Error::new(errors.join("\n"))
@@ -874,7 +880,9 @@ fn record_failure(service: &str, err: &LibError, since: Option<crate::context::E
     } else {
         tracing::error!(service, "Service {service} failed: {}", err.diagnostic());
     }
-    let mut texts = vec![crate::context::client_text(&err.to_string())];
+    // the whole text, its indented lines too, for telling a restatement of refusals; the client gets its client text
+    let thrown = err.to_string();
+    let mut texts = vec![crate::context::client_text(&thrown)];
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {
         let text = crate::context::client_text(&cause.to_string());
@@ -891,7 +899,7 @@ fn record_failure(service: &str, err: &LibError, since: Option<crate::context::E
     };
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
-        let kind = failure_kind(&messages, since, kind, &texts[0]);
+        let kind = failure_kind(&messages, since, kind, &thrown);
         for text in texts {
             messages.add_failure(text, kind);
         }
@@ -902,8 +910,8 @@ fn record_failure(service: &str, err: &LibError, since: Option<crate::context::E
 /// The kind a failed body is recorded by, given the refusals it recorded since `since` (MD5-5). A rollback-only
 /// transaction is a refusal only after refusals and no fault: otherwise a fault marked it without a word (a deadline, a
 /// statement error the body caught, a fault taken back). A plain throw is a refusal only when it restates those
-/// refusals (`throw new Error(ec.message.errorsString)`): its text holds each of them. Any other throw is a fault, also
-/// after a refusal.
+/// refusals (`throw new Error(ec.message.errorsString)`): each of them is a whole line of it
+/// ([`crate::context::MessageFacade::restates_refusals_since`]). Any other throw is a fault, also after a refusal.
 fn failure_kind(
     messages: &crate::context::MessageFacade,
     since: Option<crate::context::ErrorMark>,
@@ -911,13 +919,12 @@ fn failure_kind(
     text: &str,
 ) -> crate::context::ErrorKind {
     use crate::context::ErrorKind;
-    let refusals = since.and_then(|mark| messages.refusals_since(mark));
     match kind {
-        ErrorKind::RollbackOnly if refusals.is_some() => ErrorKind::Conflict,
+        ErrorKind::RollbackOnly if since.is_some_and(|mark| messages.refusals_since(mark).is_some()) => {
+            ErrorKind::Conflict
+        }
         ErrorKind::RollbackOnly => ErrorKind::General,
-        ErrorKind::General
-            if refusals.is_some_and(|refusals| refusals.iter().all(|refusal| text.contains(refusal.as_str()))) =>
-        {
+        ErrorKind::General if since.is_some_and(|mark| messages.restates_refusals_since(mark, text)) => {
             ErrorKind::Conflict
         }
         other => other,

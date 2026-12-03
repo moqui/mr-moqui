@@ -714,6 +714,48 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
                     <actions><script>ec.message.addError('Item 2 is not in stock')
                         throw new Error(ec.message.errorsString)</script></actions>
                 </service>
+                <service verb="refuse" noun="Inner">
+                    <actions><script>ec.message.addError('Item 3 is on hold')</script></actions>
+                </service>
+                <service verb="refuse" noun="ThenTouch">
+                    <actions><script>ec.service.sync().name('refuse#Inner').call()
+                        ec.entity.find('moqui.test.TestEntity').list()</script></actions>
+                </service>
+                <service verb="refuse" noun="Twice">
+                    <actions><script>ec.message.addError('Item 1 is not in stock')
+                        ec.message.addError('Item 2 is not in stock')
+                        throw new Error(ec.message.errorsString)</script></actions>
+                </service>
+                <service verb="refuse" noun="TwiceRestateOne">
+                    <actions><script>ec.message.addError('Item 1 is not in stock')
+                        ec.message.addError('Item 2 is not in stock')
+                        throw new Error('Item 1 is not in stock')</script></actions>
+                </service>
+                <service verb="refuse" noun="Indented">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw new Error('Could not place the order:\n    Item 2  is not in stock  ')</script></actions>
+                </service>
+                <service verb="refuse" noun="Short">
+                    <actions><script>ec.message.addError('a')
+                        throw new Error('deadlock detected: a lock was not granted')</script></actions>
+                </service>
+                <service verb="deny" noun="Marked">
+                    <actions><script>throw Object.assign(new Error('NAME_REQUIRED: Give it a name'), {reason: 'NAME_REQUIRED', moquiRefusal: true})</script></actions>
+                </service>
+                <service verb="clear" noun="ThenThrow">
+                    <actions><script>ec.service.sync().name('refuse#Inner').call()
+                        const errors = ec.message.errorsString
+                        const refused = !ec.message.hasFault()
+                        ec.message.clearErrors()
+                        throw Object.assign(new Error(errors), refused ? {moquiRefusal: true} : {})</script></actions>
+                </service>
+                <service verb="fault" noun="Recorded">
+                    <actions><script>ec.message.addFault('The mail server did not answer')</script></actions>
+                </service>
+                <service verb="validate" noun="ThenRestate">
+                    <actions><script>ec.message.addValidationError(null, 'quantity', null, 'Enter a quantity', null)
+                        throw new Error(ec.message.errorsString)</script></actions>
+                </service>
             </services>"#,
     );
     let facade = crate::testing::open();
@@ -768,6 +810,55 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     assert!(!fault, "a throw that restates the refusal is one: {errors}");
     let (fault, errors) = fault_of("missing#Tool");
     assert!(!fault, "a tool not built in is a refusal: {errors}");
+    // a script body whose inner service refused (marking the transaction) and then touches an entity: the rollback-only
+    // error crosses the script with its kind, and is the refusal's
+    let (fault, errors) = fault_of("refuse#ThenTouch");
+    assert!(
+        errors.contains("rollback-only"),
+        "the body met the rollback-only transaction: {errors}"
+    );
+    assert!(
+        !fault,
+        "rollback-only in a script after a refusal is the refusal's: {errors}"
+    );
+    let (fault, errors) = fault_of("refuse#Twice");
+    assert!(!fault, "a throw restating several refusals: {errors}");
+    let (fault, errors) = fault_of("refuse#TwiceRestateOne");
+    assert!(fault, "a throw restating only one of two refusals: {errors}");
+    let (fault, errors) = fault_of("refuse#Indented");
+    assert!(
+        !fault,
+        "a restating line is compared with its whitespace collapsed: {errors}"
+    );
+    let (fault, errors) = fault_of("refuse#Short");
+    assert!(
+        fault,
+        "a short refusal matches a whole line only, not a part of one: {errors}"
+    );
+    let (fault, errors) = fault_of("validate#ThenRestate");
+    assert!(
+        !fault,
+        "a throw restating a validation error as errorsString writes it: {errors}"
+    );
+    // a throw marked a refusal with no kind of its own (Mantle's denied(), a helper that cleared refusals it throws)
+    let (fault, errors) = fault_of("deny#Marked");
+    assert!(!fault, "a throw marked moquiRefusal is a refusal: {errors}");
+    let (fault, errors) = fault_of("clear#ThenThrow");
+    assert!(!fault, "refusals cleared and thrown marked: {errors}");
+    // a checked call that throws its recorded errors: Unprocessable only when they are all refusals
+    let checked = |name: &str| {
+        let options = super::CallOptions {
+            throw_on_error: true,
+            ..Default::default()
+        };
+        let kind = super::sync_checked(name, &BTreeMap::new(), &options)
+            .expect_err(name)
+            .kind();
+        ctx.message().clear_errors();
+        kind
+    };
+    assert_eq!(checked("refuse#Inner"), crate::context::ErrorKind::Unprocessable);
+    assert_eq!(checked("fault#Recorded"), crate::context::ErrorKind::General);
     // a tolerant call takes the errors back and keeps what they were, so a caller that records its error again (a
     // shell provider's mutation) records a fault as a fault
     let tolerant = |name: &str| {

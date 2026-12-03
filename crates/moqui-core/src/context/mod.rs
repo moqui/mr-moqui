@@ -53,7 +53,7 @@ pub use factory::{
 };
 pub use identity::secret_parameter;
 pub use locate::{framework_dir, locate};
-pub use message::{is_refusal_kind, ErrorMark, MessageFacade, ValidationError};
+pub use message::{is_refusal_kind, ErrorClass, ErrorMark, MessageFacade, ValidationError};
 pub use moqui_entity::error::{client_text, DeniedArtifact, Error, ErrorKind};
 pub use resource::millis_of;
 pub use resource::version_author;

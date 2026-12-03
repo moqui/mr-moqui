@@ -133,4 +133,18 @@ fn a_caught_error_is_recorded_by_its_kind() {
     facade.clear_errors();
     facade.add_failure("transaction is rollback-only", ErrorKind::RollbackOnly);
     assert!(facade.has_fault(), "rollback-only alone is not a refusal");
+    // a sign-in or an authorization refusal keeps its class, never a fault
+    facade.clear_errors();
+    facade.add_caught(&Error::of_kind(ErrorKind::Unauthorized, "Not allowed"));
+    facade.add_failure("Sign in first", ErrorKind::AuthenticationRequired);
+    assert!(!facade.has_fault());
+    assert!(facade.has_class(crate::context::ErrorClass::Unauthorized));
+    assert!(facade.has_class(crate::context::ErrorClass::AuthenticationRequired));
+    let mark = facade.error_mark();
+    facade.add_error("refused");
+    assert_eq!(facade.kind_since(mark), Some(ErrorKind::Conflict));
+    facade.add_failure("Sign in first", ErrorKind::AuthenticationRequired);
+    assert_eq!(facade.kind_since(mark), Some(ErrorKind::AuthenticationRequired));
+    facade.add_fault("failed");
+    assert_eq!(facade.kind_since(mark), Some(ErrorKind::General));
 }

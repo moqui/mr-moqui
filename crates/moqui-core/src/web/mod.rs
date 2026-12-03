@@ -2252,15 +2252,24 @@ pub fn take_output() -> (u16, Vec<(String, String)>, Vec<u8>, bool) {
 /// service's or a script's `addError`, the validation errors of the client's input) are 400: the request was refused, and
 /// the same request would be refused again, so a client's outbox shows it not sent rather than retrying it (Java answers
 /// 500 here, where its REST API answers the same errors 400; SEC-RTE-90 made validation errors 400 first). Any fault (a
-/// body that threw, a database error, a timeout: `MessageFacade::add_fault`) is 500, which a client tries again. 401 and
-/// 403 stay sign-in and authorization, which come as errors of their kind, not as messages.
+/// body that threw, a database error, a timeout: `MessageFacade::add_fault`) is 500, which a client tries again. A
+/// sign-in or authorization refusal recorded as an error (a caught error of that kind) is 401 or 403, which a client holds
+/// until a sign-in, never a retried 500.
 pub(crate) fn error_status() -> u16 {
-    let fault = ExecutionContext::with_current(|ec| ec.message().has_fault()).unwrap_or(true);
-    if fault {
-        500
-    } else {
-        400
-    }
+    use crate::context::ErrorClass;
+    ExecutionContext::with_current(|ec| {
+        let messages = ec.message();
+        if messages.has_fault() {
+            500
+        } else if messages.has_class(ErrorClass::AuthenticationRequired) {
+            401
+        } else if messages.has_class(ErrorClass::Unauthorized) {
+            403
+        } else {
+            400
+        }
+    })
+    .unwrap_or(500)
 }
 
 fn message_errors() -> Vec<String> {

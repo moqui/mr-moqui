@@ -84,22 +84,19 @@ pub(crate) fn call_tolerant_with(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
     let result = super::call::sync_with(name, parameters, options);
-    // the errors taken back keep what they were: refusals only are a Conflict, a fault among them a general error, so a
-    // caller that records the error again records it as the same (MD5-5)
-    let (errors, refused): (Vec<String>, bool) = mark
-        .and_then(|mark| {
-            ExecutionContext::with_current(|ec| {
-                let mut messages = ec.message();
-                let refused = messages.refusals_since(mark).is_some();
-                (messages.take_errors_since(mark), refused)
-            })
+    // the errors taken back keep what they were (MessageFacade::kind_since: refusals only a Conflict, a fault among them
+    // a general error), so a caller that records the error again records it as the same (MD5-5)
+    let taken: Option<(Vec<String>, Option<ErrorKind>)> = mark.and_then(|mark| {
+        ExecutionContext::with_current(|ec| {
+            let mut messages = ec.message();
+            let kind = messages.kind_since(mark);
+            (messages.take_errors_since(mark), kind)
         })
-        .unwrap_or_default();
-    match result {
-        Err(err) => Err(err),
-        Ok(_) if !errors.is_empty() && refused => Err(Error::of_kind(ErrorKind::Conflict, errors.join("; "))),
-        Ok(_) if !errors.is_empty() => Err(Error::new(errors.join("; "))),
-        Ok(results) => Ok(results),
+    });
+    match (result, taken) {
+        (Err(err), _) => Err(err),
+        (Ok(_), Some((errors, Some(kind)))) if !errors.is_empty() => Err(Error::of_kind(kind, errors.join("; "))),
+        (Ok(results), _) => Ok(results),
     }
 }
 

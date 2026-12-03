@@ -774,9 +774,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (ec.message.hasError()) failedList.push({fileName: name, error: ec.message.errorsString, fault: ec.message.hasFault()})
                     else uploadList.push({chatAttachmentId: out.chatAttachmentId, fileName: out.fileName, contentType: out.contentType, fileSize: out.fileSize})
                 } catch (err) {
-                    // a throw (the store failed) is a fault unless it carries a refusal's kind (MD5-5)
-                    const refused = ['NotFound', 'Conflict', 'Unprocessable', 'MethodNotAllowed'].includes(err && err.moquiErrorKind)
-                    failedList.push({fileName: name, error: err && err.message ? err.message : String(err), fault: !refused})
+                    // a throw (the store failed) is a fault unless it carries a refusal's kind or mark (MD5-5)
+                    failedList.push({fileName: name, error: err && err.message ? err.message : String(err), fault: ec.message.isFault(err)})
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
             }
             for (const failed of failedList) ec.logger.warn(`Chat: file ${failed.fileName} not stored in room ${chatRoomId}: ${failed.error}`)

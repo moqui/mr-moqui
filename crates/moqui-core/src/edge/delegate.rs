@@ -128,7 +128,8 @@ pub(crate) fn send(
 }
 
 /// The errors of the local node's answer, added to this context's messages: a fault there stays one here (MD5-5), so a
-/// web answer with it is a 500 a client retries; an error with no mark (a node from before) is a refusal, as it was.
+/// web answer with it is a 500 a client retries; an error with no mark (a node from before MD5-5) is a fault, the 500 it
+/// was answered with then.
 fn record_errors(answer: &DelegateAnswer) {
     if answer.errors.is_empty() {
         return;
@@ -136,10 +137,10 @@ fn record_errors(answer: &DelegateAnswer) {
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
         for (index, error) in answer.errors.iter().enumerate() {
-            if answer.faults.get(index) == Some(&true) {
-                messages.add_fault(error.clone());
-            } else {
+            if answer.faults.get(index) == Some(&false) {
                 messages.add_error(error.clone());
+            } else {
+                messages.add_fault(error.clone());
             }
         }
     });
@@ -286,7 +287,12 @@ fn answer_of(called: Result<BTreeMap<String, Value>, Error>) -> DelegateAnswer {
         Ok(result) => {
             let (errors, faults) = ExecutionContext::with_current(|ctx| {
                 let messages = ctx.message();
-                (messages.errors().to_vec(), messages.fault_marks().to_vec())
+                let faults = messages
+                    .classes()
+                    .iter()
+                    .map(|class| *class == crate::context::ErrorClass::Fault)
+                    .collect();
+                (messages.errors().to_vec(), faults)
             })
             .unwrap_or_default();
             let object: serde_json::Map<String, serde_json::Value> = result
@@ -308,7 +314,7 @@ fn failed(err: &Error) -> DelegateAnswer {
     DelegateAnswer {
         result: serde_json::Value::Null,
         errors: vec![err.message().to_string()],
-        faults: vec![!crate::context::is_refusal_kind(err.kind())],
+        faults: vec![crate::context::ErrorClass::of(err.kind()) == crate::context::ErrorClass::Fault],
     }
 }
 

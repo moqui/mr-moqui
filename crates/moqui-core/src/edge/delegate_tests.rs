@@ -135,7 +135,7 @@ fn a_delegated_call_past_its_deadline_is_not_run() {
 }
 
 /// MD5-5: the local node's errors keep what they were on the edge node, a fault a fault (a 500 a client retries) and a
-/// refusal a refusal; an error with no mark, from a node before MD5-5, is a refusal as it was.
+/// refusal a refusal; an error with no mark, from a node before MD5-5, is a fault, the 500 it was then.
 #[test]
 fn the_local_node_s_faults_stay_faults_on_the_edge_node() {
     let ctx = ExecutionContextFactory::test_context();
@@ -152,8 +152,11 @@ fn the_local_node_s_faults_stay_faults_on_the_edge_node() {
     assert_eq!(ctx.message().errors().len(), 2);
     assert!(ctx.message().has_fault());
     ctx.message().clear_errors();
+    record_errors(&answer(vec![false, false]));
+    assert!(!ctx.message().has_fault(), "refusals");
+    ctx.message().clear_errors();
     record_errors(&answer(Vec::new()));
-    assert!(!ctx.message().has_fault(), "no marks: refusals");
+    assert!(ctx.message().has_fault(), "no marks: faults");
 }
 
 /// E12: an all-in-one node delegates a listed service only for a paired node's item, to that node; the server's own
