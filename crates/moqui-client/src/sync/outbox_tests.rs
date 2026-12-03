@@ -430,6 +430,37 @@ fn a_sim_in_is_one_room_within_the_outboxs_limits() {
     assert!(refused(&|bad| bad["files"][0]["file"] = json!("other.jpg"), &files).contains("not its own"));
     assert!(refused(&|bad| bad["items"][0]["files"] = json!([0]), &files[..1]).contains("needs its name"));
     assert!(refused(&|bad| bad["items"][0]["files"] = json!(vec![0; 11]), &files).contains("at most 10"));
+    // the server's rules, so it takes what is queued: a file is one item's, an item has a text or a file, a group's
+    // members, the ids' and keys' shapes, the owner's own text with no sender
+    assert!(refused(&|bad| bad["items"][1]["files"] = json!([1]), &files).contains("one item's"));
+    assert!(refused(&|bad| bad["items"][0]["files"] = json!([0, 0]), &files).contains("one item's"));
+    assert!(refused(
+        &|bad| {
+            bad["items"][1]["text"] = json!(" ");
+        },
+        &files
+    )
+    .contains("a text or a file"));
+    assert!(refused(&|bad| bad["items"][0]["externalEventId"] = json!("s:12"), &files).contains("provider row"));
+    assert!(refused(&|bad| bad["items"][0]["externalEventId"] = json!("s:1:2:345"), &files).contains("provider row"));
+    assert!(refused(&|bad| bad["items"][0]["members"] = json!(["+15550001111"]), &files).contains("members"));
+    assert!(refused(&|bad| bad["items"][0]["subId"] = json!(1.5), &files).contains("subId"));
+    let mut members = payload.clone();
+    members["items"][0]["members"] = json!(["+15550001111", "x:amazon"]);
+    members["items"][1]["ownerEcho"] = json!(true);
+    members["items"][1]["externalUserId"] = json!("");
+    assert!(check_host(SIM_IN, &members, &files, NOW, &server).is_ok());
+    let mut pair =
+        json!({ "installId": INSTALL, "files": [], "items": [sim_item("+15551234567", "s:1:2", json!([]))] });
+    pair["items"][0]["externalUserId"] = json!("+15559998888");
+    assert!(check_host(SIM_IN, &pair, &[], NOW, &server)
+        .unwrap_err()
+        .contains("sender"));
+    pair["items"][0]["members"] = json!(["+15550001111", "+15550002222"]);
+    pair["items"][0]["externalUserId"] = json!("+15551234567");
+    assert!(check_host(SIM_IN, &pair, &[], NOW, &server)
+        .unwrap_err()
+        .contains("members"));
     let many: Vec<Value> = (0..51)
         .map(|at| sim_item("+15551234567", &format!("s:{at}:1"), json!([])))
         .collect();
@@ -475,9 +506,18 @@ fn a_sim_room_key_is_a_number_a_sender_or_a_group() {
         "+447700900123",
         "x:amazon",
         "x:72345",
+        "x:dr. who & co",
+        "+12345",
         "g:0123456789abcdef0123456789abcdef",
     ] {
         assert!(sim_key(key), "{key}");
+    }
+    assert!(!sim_person("g:0123456789abcdef0123456789abcdef"));
+    for id in ["s:1:2", "m:12345:1700000000000", "m:7:1700:2"] {
+        assert!(sim_event_id(id), "{id}");
+    }
+    for id in ["s:1", "x:1:2", "s:a:2", "s:1:2:345", "s:12345678901234567890:1", ""] {
+        assert!(!sim_event_id(id), "{id}");
     }
     for key in [
         "15551234567",
@@ -486,6 +526,10 @@ fn a_sim_room_key_is_a_number_a_sender_or_a_group() {
         "+1234567890123456",
         "x:",
         "x:AMAZON",
+        "x: leading",
+        "x:café",
+        "+1234",
+        &*format!("x:{}", "a".repeat(51)),
         "g:0123",
         "g:0123456789ABCDEF0123456789ABCDEF",
         "",

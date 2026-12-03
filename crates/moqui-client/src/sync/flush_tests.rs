@@ -1327,7 +1327,11 @@ fn the_phones_sim_texts_and_a_sends_answer_are_posted_with_their_files() {
     let server = Server::default();
     server.answer(
         "/qapps/simIn",
-        ok(json!({ "outcomeList": [{ "externalEventId": "m:7:1700", "outcome": "added" }] })),
+        // one item taken and one rejected by the server: the operation is done all the same (the rejected one logged)
+        ok(
+            json!({ "outcomeList": [{ "externalEventId": "m:7:1700", "outcome": "accepted" },
+            { "externalEventId": "s:8:1701", "outcome": "rejected", "reasonCode": "badSender" }] }),
+        ),
     );
     server.answer("/qapps/simSent", ok(json!({ "outcome": "failed" })));
     let clock = move || NOW + 10;
