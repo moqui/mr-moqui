@@ -88,6 +88,10 @@
     public static java.lang.String prepare(android.content.Context, java.lang.String, java.lang.String);
     public static void keepInBackground(android.content.Context, boolean);
 }
+# ... and multicast held open for the LAN path's DNS-SD browse (src/android.rs lan_multicast; plans/Chat-Mesh.md §4.8)
+-keep class org.moqui.mobile.LanMulticast {
+    public static boolean hold(android.content.Context, boolean);
+}
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }
 # The sign-in to a known web site, called only through JNI (src/android.rs site_sign_in, SiteSignIn.kt).

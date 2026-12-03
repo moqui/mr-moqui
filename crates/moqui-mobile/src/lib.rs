@@ -289,6 +289,11 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
         let early = Arc::clone(&host);
         std::thread::spawn(move || open_compose(&early, &compose));
     }
+    // the LAN path's DNS-SD browse (plans/Chat-Mesh.md §4.8): Android delivers multicast only under a multicast lock
+    #[cfg(target_os = "android")]
+    if !moqui_client::lan::set_multicast_hold(Box::new(android::lan_multicast_hold)) {
+        log::debug!("LAN: the multicast hold was set already");
+    }
     core.warm();
     shell_webview(app, &host)?;
     moqui_client::vault::start(&core);

@@ -597,6 +597,35 @@ fn discovery_finds_the_server_by_its_fingerprint() {
     let _ = daemon.shutdown();
 }
 
+/// The host's multicast hold (Android's `WifiManager.MulticastLock`) is taken for a browse and given back when it ends,
+/// whether or not DNS-SD finds anything; it is the process's only one, set once. Counted for this thread, where the
+/// browse runs, so another test's browse does not count.
+#[test]
+fn a_browse_holds_multicast_open_until_it_ends() {
+    static TAKEN: Mutex<Vec<std::thread::ThreadId>> = Mutex::new(Vec::new());
+    static HELD: Mutex<Vec<std::thread::ThreadId>> = Mutex::new(Vec::new());
+    struct Hold(std::thread::ThreadId);
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            let mut held = lock(&HELD);
+            if let Some(at) = held.iter().position(|id| *id == self.0) {
+                held.remove(at);
+            }
+        }
+    }
+    assert!(super::set_multicast_hold(Box::new(|| {
+        let me = std::thread::current().id();
+        lock(&TAKEN).push(me);
+        lock(&HELD).push(me);
+        Some(Box::new(Hold(me)))
+    })));
+    assert!(!super::set_multicast_hold(Box::new(|| None)), "set once");
+    let _ = super::discover(&[[1; 32]], Duration::from_millis(50));
+    let me = std::thread::current().id();
+    assert_eq!(lock(&TAKEN).iter().filter(|id| **id == me).count(), 1);
+    assert!(!lock(&HELD).contains(&me), "given back");
+}
+
 /// A scan that panics (here in its discovery) still lets its waiters and the next failing request go on.
 #[test]
 fn a_scan_that_panics_does_not_hold_up_the_requests_after_it() {

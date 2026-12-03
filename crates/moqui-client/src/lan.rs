@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
@@ -870,11 +870,26 @@ pub fn addresses_of(account: &Account) -> serde_json::Value {
     })
 }
 
+/// What keeps the device taking multicast while a DNS-SD browse runs, set by the host where the platform drops it
+/// otherwise ([`set_multicast_hold`]): the hold it gives is dropped when the browse ends.
+pub type MulticastHold = Box<dyn Fn() -> Option<Box<dyn Send>> + Send + Sync>;
+
+static MULTICAST_HOLD: OnceLock<MulticastHold> = OnceLock::new();
+
+/// Set what holds multicast open for [`discover`], once for the process: Android delivers multicast to an app only
+/// while it holds a `WifiManager.MulticastLock` (plans/Chat-Mesh.md §4.8). False when one was set already. With none
+/// (the desktop) a browse takes nothing.
+pub fn set_multicast_hold(hold: MulticastHold) -> bool {
+    MULTICAST_HOLD.set(hold).is_ok()
+}
+
 /// The addresses DNS-SD finds within `wait` for a server whose key is one of `pins`: each `_moqui._tcp` answer whose
 /// TXT fingerprint is a pin, with its port, IPv4 first, at most [`DISCOVERED`]. None when the responder cannot start
 /// (logged at debug).
 #[must_use]
 pub fn discover(pins: &[[u8; 32]], wait: Duration) -> Vec<SocketAddr> {
+    // held to the end of the browse
+    let _multicast = MULTICAST_HOLD.get().and_then(|hold| hold());
     let daemon = match mdns_sd::ServiceDaemon::new() {
         Ok(daemon) => daemon,
         Err(err) => {
