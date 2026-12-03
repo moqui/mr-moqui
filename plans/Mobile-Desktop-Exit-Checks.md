@@ -306,7 +306,8 @@ says "as on desktop", run that check of MD4 or MD5 on the phone and record it th
 ## Results
 
 The runs of the MD1 to MD6 checks above, a line each: the milestone and check, the date, the OS (or phone, Android and
-WebView) and its version, the app version, and pass or what failed. None has run yet.
+WebView) and its version, the app version, and pass or what failed. The first ran on a Mac in a development run on
+2026-12-03 (the checks an agent can drive); the installed bundles on clean machines have not run yet.
 
 | Check | Date | Platform | App version | Result |
 |---|---|---|---|---|
