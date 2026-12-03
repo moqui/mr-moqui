@@ -1240,6 +1240,7 @@ fn a_message_is_fitted_in_parts_on_character_boundaries_with_stubs_for_files() {
             file_size: Some(1_536),
         }],
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich: None,
         location: Some(serde_json::json!({"latitude": 1.0, "longitude": 2.0, "label": "Gate 3"})),

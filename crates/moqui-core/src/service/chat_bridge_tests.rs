@@ -65,6 +65,8 @@ struct Sent {
     label: Option<String>,
     /// The origin mark it carried.
     mark: Option<String>,
+    /// The network's id of the message it replies to.
+    reply: Option<String>,
 }
 
 #[derive(Default)]
@@ -204,6 +206,7 @@ impl ChatBridgeAdapter for TestAdapter {
                     poll: request.poll.clone(),
                     label: request.sender_label(0),
                     mark: request.relay_mark.clone(),
+                    reply: request.reply_to_remote_id.clone(),
                 });
                 id
             }
@@ -1360,6 +1363,91 @@ fn a_local_message_names_no_source_bridge() {
     assert_eq!(bed.deliveries_of(seq), 2);
 }
 
+/// A reply names the network's id of what it replies to (plans/Comms-Messaging2.md §5): a message this server sent there
+/// (its accepted delivery's id) or one that came from there (its external mapping); a reply to a message the network
+/// never had names none, and goes as a plain message.
+#[test]
+fn a_reply_names_its_targets_id_on_the_network_when_it_has_one() {
+    let bed = bed("reply", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let first = bed.send("<p>first</p>");
+    bed.round(0);
+    let ingested = bed.ingest(
+        "BB",
+        "token-b",
+        "reply-1",
+        json!([{"itemId": "m1", "type": "message", "externalRoomId": "+1555000B", "externalEventId": "ext-1",
+            "externalUserId": "+15550001", "text": "from outside"}]),
+    );
+    assert_eq!(outcomes(&ingested)[0].1, "accepted", "{ingested:?}");
+    let outside = bed
+        .timeline()
+        .iter()
+        .map(|event| field(event, "eventSeq"))
+        .filter_map(|seq| seq.parse::<i64>().ok())
+        .max()
+        .unwrap();
+    let reply = |to: i64, body: &str| {
+        login("alice");
+        ok(
+            &format!("{CHAT}.send#Message"),
+            &[
+                ("chatRoomId", text(&bed.room)),
+                ("body", text(body)),
+                ("replyToEventSeq", Value::I64(to)),
+            ],
+        );
+        bed.round(0);
+        bed.b.sent().last().unwrap().clone()
+    };
+    let mine = bed.delivery(first, "MB").3;
+    assert_eq!(reply(first, "<p>to mine</p>").reply.as_deref(), Some(mine.as_str()));
+    assert_eq!(reply(outside, "<p>to theirs</p>").reply.as_deref(), Some("ext-1"));
+    // a message that never reached network a (its delivery failed): the reply goes there plain
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatBridgeDelivery")
+            .unwrap()
+            .eq("chatRoomId", text(&bed.room))
+            .eq("eventSeq", Value::I64(first))
+            .eq("chatRoomBridgeId", text("MA"))
+            .update_all(vec![("statusEnumId".to_string(), text("CdsFailed"))])
+            .unwrap();
+        bed.facade
+            .find("moqui.chat.ChatEventExternal")
+            .unwrap()
+            .eq("chatRoomId", text(&bed.room))
+            .eq("eventSeq", Value::I64(first))
+            .eq("chatBridgeId", text("BA"))
+            .delete_all()
+            .unwrap();
+    }
+    reply(first, "<p>again</p>");
+    let plain = bed.a.sent().last().unwrap().clone();
+    assert_eq!((plain.text.as_deref(), plain.reply), (Some("again"), None));
+}
+
+/// `get#BridgeCapabilities` answers whether this build has each adapter asked for by name (Settings › Chat's iMessage).
+#[test]
+fn bridge_capabilities_say_which_adapters_this_build_has() {
+    let bed = bed("built", true);
+    let _entered = bed.ctx.enter();
+    let out = ok(
+        &format!("{CHAT}.get#BridgeCapabilities"),
+        &[(
+            "adapterNameList",
+            Value::List(vec![text("built-a"), text("bluebubbles-not-here")]),
+        )],
+    );
+    let Some(Value::Map(adapters)) = out.get("adapterMap") else {
+        panic!("no adapterMap: {out:?}");
+    };
+    assert_eq!(adapters.get("built-a"), Some(&Value::Bool(true)));
+    assert_eq!(adapters.get("bluebubbles-not-here"), Some(&Value::Bool(false)));
+}
+
 #[test]
 fn a_webhooks_replay_window_is_at_most_half_the_time_its_signature_is_held() {
     // a timestamp up to the window ahead of now is taken until the window past it, so the replay cache must hold a
@@ -1569,6 +1657,7 @@ fn a_refused_file_goes_as_the_messages_words() {
             file_size: Some(900_000),
         }],
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich: None,
         location: None,

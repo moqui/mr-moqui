@@ -264,6 +264,8 @@ const DEFERRED_HEADER: &str = "x-test-signature";
 struct TestAdapter {
     name: &'static str,
     edge: bool,
+    /// A network that posts to a URL with its secret in the query (`secret`, [`WebhookVerification::CoreQuery`]).
+    query: bool,
     checks: std::sync::Mutex<u32>,
     applied: std::sync::Mutex<Vec<String>>,
 }
@@ -273,6 +275,17 @@ impl TestAdapter {
         std::sync::Arc::new(Self {
             name,
             edge,
+            query: false,
+            checks: std::sync::Mutex::new(0),
+            applied: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn query(name: &'static str) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            name,
+            edge: false,
+            query: true,
             checks: std::sync::Mutex::new(0),
             applied: std::sync::Mutex::new(Vec::new()),
         })
@@ -299,7 +312,9 @@ impl crate::service::chat_bridge::ChatBridgeAdapter for TestAdapter {
     }
 
     fn webhook_verification(&self) -> WebhookVerification {
-        if self.edge {
+        if self.query {
+            WebhookVerification::CoreQuery { parameter: "secret" }
+        } else if self.edge {
             WebhookVerification::Edge
         } else {
             WebhookVerification::Core {
@@ -318,6 +333,10 @@ impl crate::service::chat_bridge::ChatBridgeAdapter for TestAdapter {
     fn verify_webhook(&self, bridge: &BridgeInfo, request: &WebhookRequest) -> Option<WebhookResponse> {
         *self.checks.lock().unwrap() += 1;
         let secret = bridge.config["secret"].as_str().unwrap_or_default();
+        if self.query {
+            return (secret.is_empty() || request.query("secret").as_deref() != Some(secret))
+                .then(WebhookResponse::not_signed);
+        }
         let url = crate::service::chat_bridge::webhook_public_url(bridge, request).unwrap_or_default();
         let expected = format!("{secret} {url}");
         (secret.is_empty() || request.header(DEFERRED_HEADER) != Some(expected.as_str()))
@@ -386,7 +405,9 @@ fn an_edge_node_queues_an_unverifiable_webhook_only_after_its_cheap_checks() {
     let rates = EdgeRates::default();
     let now = 1_700_000_000_000;
     let limits = limits(10);
-    let check = |request: &WebhookRequest, key: &str| deferred_checks(&rates, key, request, DEFERRED_HEADER, &limits);
+    let check = |request: &WebhookRequest, key: &str| {
+        deferred_checks(&rates, key, request, request.header(DEFERRED_HEADER), &limits)
+    };
     let from = |ip: &str, at: i64| {
         let mut request = deferred_request(Some("wrong"), "a", at);
         request.client_ip = ip.to_string();
@@ -499,6 +520,73 @@ fn an_edge_node_queues_an_unverified_webhook_without_checking_it() {
         &limits(10),
     );
     assert_eq!(answer, WebhookResponse::not_signed());
+}
+
+/// A network that posts its secret in the URL's query (BlueBubbles, `CoreQuery`): the edge node checks only that the
+/// parameter is there, then queues the request with its URL, keyed by the secret's hash, never checking it; the local
+/// node compares it. A secret written with `+` or `%XX` is read decoded.
+#[test]
+fn an_edge_node_queues_a_webhook_whose_secret_is_in_its_query_only_when_the_secret_is_there() {
+    let ctx = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><edge><queue-kind name="chatWebhook" service="org.moqui.chat.ChatBridgeServices.apply#EdgeWebhook"/></edge></moqui-conf>"#,
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let adapter = TestAdapter::query("query-edge-test");
+    crate::service::chat_bridge::register_adapter(ctx.factory(), adapter.clone());
+    let node = queue::local_node_id(ctx.factory());
+    let fields =
+        serde_json::json!({"typeEnumId": "CbtIMessage", "adapterName": "query-edge-test", "statusId": "CbsConnected"});
+    let now = now_millis();
+    let post = |url: &str, body: &str| {
+        let mut request = deferred_request(None, body, now);
+        request.url = url.to_string();
+        paired_webhook_within(ctx.factory(), &facade, "BB1", &request, &node, &fields, &limits(10))
+    };
+    assert_eq!(post("/channels/BB1/webhook", "ev-1"), WebhookResponse::not_signed());
+    assert_eq!(
+        post("/channels/BB1/webhook?secret=", "ev-1"),
+        WebhookResponse::not_signed()
+    );
+    assert_eq!(
+        post("/channels/BB1/webhook?other=1", "ev-1"),
+        WebhookResponse::not_signed()
+    );
+    assert_eq!(post("/channels/BB1/webhook?secret=forged", "ev-1").status, 200);
+    assert_eq!(*adapter.checks.lock().unwrap(), 0, "never checked on the edge node");
+    let items = facade
+        .find(queue::QUEUE_ITEM)
+        .unwrap()
+        .eq("kind", Value::string(KIND_WEBHOOK))
+        .disable_authz()
+        .list()
+        .unwrap();
+    let items = items.values();
+    assert_eq!(items.len(), 1);
+    let key = text_of(&items[0], "idempotencyKey").unwrap();
+    assert!(key.starts_with("chatWebhook:BB1:ev-1:sig:"), "{key}");
+    let payload: serde_json::Value = serde_json::from_str(&text_of(&items[0], "payload").unwrap()).unwrap();
+    assert_eq!(payload["url"], "/channels/BB1/webhook?secret=forged");
+
+    // the local node's compare, on the decoded value
+    let info = BridgeInfo {
+        chat_bridge_id: "BB1".to_string(),
+        type_enum_id: "CbtIMessage".to_string(),
+        adapter_name: "query-edge-test".to_string(),
+        name: String::new(),
+        config: serde_json::json!({"secret": "a b/c"}),
+    };
+    let mut request = deferred_request(None, "ev-1", now);
+    request.url = "/channels/BB1/webhook?x=1&secret=a+b%2Fc".to_string();
+    assert_eq!(request.query("secret").as_deref(), Some("a b/c"));
+    use crate::service::chat_bridge::ChatBridgeAdapter as _;
+    assert_eq!(adapter.verify_webhook(&info, &request), None);
+    request.url = "/channels/BB1/webhook?secret=a+b".to_string();
+    assert_eq!(
+        adapter.verify_webhook(&info, &request),
+        Some(WebhookResponse::not_signed())
+    );
 }
 
 /// The local node checks every queued request's signature with the bridge's whole configuration, over the URL the

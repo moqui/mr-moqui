@@ -117,6 +117,16 @@ impl WebhookRequest {
             .find(|(known, _)| known == name)
             .map(|(_, value)| value.as_str())
     }
+
+    /// A query parameter's first value of the URL it came to, decoded ([`crate::web::form_pairs`]).
+    pub fn query(&self, name: &str) -> Option<String> {
+        let (_, query) = self.url.split_once('?')?;
+        let query = query.split('#').next().unwrap_or_default();
+        crate::web::form_pairs(query)
+            .into_iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
 }
 
 /// What the route answers. `auth_failure` counts the request for the host's web protection, as a refused login does.
@@ -846,6 +856,7 @@ fn send_bridge_direct(
         relay_mark: None,
         attachments: Vec::new(),
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich,
         location: None,

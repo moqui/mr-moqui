@@ -34,7 +34,9 @@
 //! - **Verified on the local node only.** A network that signs with a secret (Twilio's auth token, Sinch's webhook
 //!   secret) cannot be checked on the edge node, which never holds one ([`WebhookVerification::Core`]). For its adapter
 //!   the edge node checks only the method, the size (`channels/edge-limits@unverified-max-bytes`, 32 KiB), that the signature
-//!   header is there, a rate a client address (`channels/edge-limits@webhooks-per-client-minute`, 120) and a bridge
+//!   header is there (for a network that posts to a URL with a secret in its query, BlueBubbles',
+//!   [`WebhookVerification::CoreQuery`]: that the query parameter is there), a rate a client address
+//!   (`channels/edge-limits@webhooks-per-client-minute`, 120) and a bridge
 //!   (`channels/edge-limits@webhooks-per-minute`, 600; token buckets on each edge node), and how many of the bridge's items
 //!   wait (`channels/edge-limits@unverified-waiting`, 500, so at most 16 MiB), then reads the event key from the unverified
 //!   body and queues the request, its idempotency key including a hash of the signature so a forged item cannot take a
@@ -381,15 +383,21 @@ pub(super) fn paired_webhook_within(
                 Err(_) => return WebhookResponse::not_signed(),
             }
         }
-        WebhookVerification::Core { signature_header } => {
+        verification @ (WebhookVerification::Core { .. } | WebhookVerification::CoreQuery { .. }) => {
             // nothing here proves the sender, so a disabled bridge is answered as one that does not exist, before it
             // spends a rate or tells that it exists (SEC-COM-89)
             if field(fields, "statusId") == "CbsDisabled" {
                 return WebhookResponse::not_signed();
             }
+            // what the local node checks: the signature header, or the secret in the URL's query
+            let credential = match verification {
+                WebhookVerification::CoreQuery { parameter } => request.query(parameter),
+                WebhookVerification::Core { signature_header } => request.header(signature_header).map(str::to_string),
+                WebhookVerification::Edge => None,
+            };
             let rates = factory.extension(|_| EdgeRates::default());
             let key = format!("{node}:{bridge_id}");
-            if let Some(refused) = deferred_checks(&rates, &key, request, signature_header, limits) {
+            if let Some(refused) = deferred_checks(&rates, &key, request, credential.as_deref(), limits) {
                 return shaped(adapter.as_ref(), &info, refused);
             }
             match unverified_waiting(facade, node, bridge_id) {
@@ -410,7 +418,7 @@ pub(super) fn paired_webhook_within(
                     return WebhookResponse::text(503, "try again later");
                 }
             }
-            request.header(signature_header)
+            credential
         }
     };
     if field(fields, "statusId") == "CbsDisabled" {
@@ -420,7 +428,7 @@ pub(super) fn paired_webhook_within(
     let Ok(Some(key)) = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.webhook_event_id(&info, request))) else {
         return WebhookResponse::text(400, "the request names no event");
     };
-    let item = webhook_item(bridge_id, &key, request, signed_by);
+    let item = webhook_item(bridge_id, &key, request, signed_by.as_deref());
     match queue::enqueue(factory, facade, Some(node), &item) {
         Ok(queued) => {
             let outcome = if queued.created { "queued" } else { "duplicate" };
@@ -573,15 +581,16 @@ struct Rate<'a> {
 }
 
 /// What an edge node checks of a webhook it cannot verify (the network signs with a secret only the local node holds,
-/// [`WebhookVerification::Core`]), before it queues it: the size bound (413), the signature header there (else the
-/// answer of an unsigned request, counted by web protection), and the rates: the bridge's (`key`, its node and id) and
+/// [`WebhookVerification::Core`], or posts it in the URL's query, [`WebhookVerification::CoreQuery`]), before it queues
+/// it: the size bound (413), the signature or secret (`credential`) there (else the answer of an unsigned request,
+/// counted by web protection), and the rates: the bridge's (`key`, its node and id) and
 /// the client address's share of it, both or neither, so one address cannot spend the bridge's (429, so the network
 /// tries again). None when it may be queued. The local node verifies it before applying.
 pub(super) fn deferred_checks(
     rates: &EdgeRates,
     key: &str,
     request: &WebhookRequest,
-    signature_header: &str,
+    credential: Option<&str>,
     limits: &UnverifiedLimits,
 ) -> Option<WebhookResponse> {
     if request.body.len() > limits.max_bytes {
@@ -590,10 +599,7 @@ pub(super) fn deferred_checks(
             &format!("the request is over {} bytes", limits.max_bytes),
         ));
     }
-    if request
-        .header(signature_header)
-        .is_none_or(|value| value.trim().is_empty())
-    {
+    if credential.is_none_or(|value| value.trim().is_empty()) {
         return Some(WebhookResponse::not_signed());
     }
     let now = request.now_millis;

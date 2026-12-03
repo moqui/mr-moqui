@@ -162,6 +162,11 @@ pub enum WebhookVerification {
     /// and against its URL ([`webhook_public_url`]), and keeps no replay state: a queued item is verified again on each
     /// try, and the queue dedupes by the event id.
     Core { signature_header: &'static str },
+    /// As [`WebhookVerification::Core`], for a network that sends no signature but posts to a URL with a secret in its
+    /// query (BlueBubbles' webhooks, which the adapter registers as `...?secret=<webhookSecret>`): the edge node checks
+    /// only that the query parameter `parameter` is there, the size and the rate caps, and queues the request with its
+    /// URL; the local node's [`ChatBridgeAdapter::verify_webhook`] compares it.
+    CoreQuery { parameter: &'static str },
 }
 
 /// A network's encryption, as its adapter knows it. A bridged room is never end-to-end encrypted on this server: the
@@ -247,6 +252,10 @@ pub struct DeliveryRequest {
     /// The network's id of the message an edit, reaction or delete is about (of the reaction a reaction delete takes
     /// back).
     pub target_remote_id: Option<String>,
+    /// The network's id of the message a message replies to (the event's `replyToEventSeq`), when it reached or came
+    /// from this bridge; none otherwise, and the reply then goes as a plain message (iMessage's inline reply through the
+    /// Private API, plans/Comms-Messaging2.md §5).
+    pub reply_to_remote_id: Option<String>,
     pub reaction_key: Option<String>,
     /// A rich message's cards and suggestions (the event's `content.rich`, plans/archive/Comms-Messaging.md §18.3 phase 13), for
     /// an adapter that sends them (business RCS); `text` and `html` are its fallback, which every other adapter sends.
@@ -815,7 +824,9 @@ fn check_bridge_token(
 
 /// `get#BridgeCapabilities`: for each bridge of `chatBridgeIdList`, `{edit, delete, reaction, idempotent, encryption,
 /// groupTexts, groupMax, adapter}` (`adapter` false when this build has no adapter for it: then nothing is supported,
-/// and its encryption is `None`; `groupMax` 0 and `groupTexts` false for a network without group texts).
+/// and its encryption is `None`; `groupMax` 0 and `groupTexts` false for a network without group texts); and
+/// `adapterMap`, each name of `adapterNameList` to whether this build has that adapter (Settings › Chat's iMessage,
+/// plans/Comms-Messaging2.md §5).
 fn get_bridge_capabilities(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -856,7 +867,18 @@ fn get_bridge_capabilities(
         .collect();
         map.insert(id, Value::Map(entry));
     }
-    Ok(BTreeMap::from([("capabilityMap".to_string(), Value::Map(map))]))
+    let names = super::shell::user_ids(parameters.get("adapterNameList"));
+    let adapters: moqui_lib::object::ValueMap = names
+        .into_iter()
+        .map(|name| {
+            let built = adapter_named(&factory, &name).is_some();
+            (name, Value::Bool(built))
+        })
+        .collect();
+    Ok(BTreeMap::from([
+        ("capabilityMap".to_string(), Value::Map(map)),
+        ("adapterMap".to_string(), Value::Map(adapters)),
+    ]))
 }
 
 /// `lookup#BridgeNumber`: what the provider of bridge `chatBridgeId` knows of `phoneNumber` (its adapter's
@@ -1758,6 +1780,11 @@ fn request_of(
             )));
         }
     }
+    // a reply's target on this network, when it has one there: never a refusal, the reply goes as a plain message
+    let reply_to_remote_id = match (kind, int_of(event, "replyToEventSeq")) {
+        (DeliveryKind::Message, Some(target)) => sent_or_external_id(facade, &room_id, target, bridge_id)?,
+        _ => None,
+    };
     let html = match kind {
         DeliveryKind::Message | DeliveryKind::Edit => content
             .get("body")
@@ -1848,6 +1875,7 @@ fn request_of(
         relay_mark: origin.mark,
         attachments,
         target_remote_id,
+        reply_to_remote_id,
         reaction_key,
         rich,
         location,
@@ -1933,6 +1961,43 @@ fn remote_id_of(
                 return Ok(text_of(&dependency, "remoteEventId"));
             }
         }
+    }
+    Ok(facade
+        .find(EXTERNAL_EVENT)?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(target))
+        .eq("chatBridgeId", Value::string(bridge_id))
+        .order_by("createdDate", false)
+        .limit(1)
+        .disable_authz()
+        .list()?
+        .values()
+        .first()
+        .and_then(|row| text_of(row, "externalEventId")))
+}
+
+/// The network's id of event `target` of room `room_id` on bridge `bridge_id`, for a reply: its accepted delivery's
+/// remote id (the first part of a message the network took in several), else its external mapping on the bridge (an
+/// event that came from it). None when it never reached the network.
+fn sent_or_external_id(
+    facade: &EntityFacade,
+    room_id: &str,
+    target: i64,
+    bridge_id: &str,
+) -> Result<Option<String>, LibError> {
+    let sent = facade
+        .find(DELIVERY)?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(target))
+        .eq("chatBridgeId", Value::string(bridge_id))
+        .eq("statusEnumId", Value::string(ACCEPTED))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .find_map(|row| text_of(row, "remoteEventId"));
+    if sent.is_some() {
+        return Ok(sent);
     }
     Ok(facade
         .find(EXTERNAL_EVENT)?

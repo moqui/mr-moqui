@@ -1292,9 +1292,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: what the adapter of each bridge of chatBridgeIdList carries: capabilityMap chatBridgeId to {edit,
             delete, reaction, idempotent, encryption, groupTexts, groupMax, adapter} (adapter false: this build has no adapter for
             it, and it carries nothing; groupMax the most outside numbers of a group text, 0 and groupTexts false when the
-            network carries none).</description>
-        <in-parameters><parameter name="chatBridgeIdList" type="List" required="true"/></in-parameters>
-        <out-parameters><parameter name="capabilityMap" type="Map"/></out-parameters>
+            network carries none); and adapterMap, each adapter name of adapterNameList to whether this build has it (an
+            adapter behind a build feature, such as bluebubbles under imessage).</description>
+        <in-parameters>
+            <parameter name="chatBridgeIdList" type="List"/>
+            <parameter name="adapterNameList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="capabilityMap" type="Map"/>
+            <parameter name="adapterMap" type="Map"/>
+        </out-parameters>
     </service>
 
     <service verb="wake" noun="BridgeDelivery" type="rust" location="moqui_core::service::chat_bridge::wake_bridge_delivery"
@@ -3354,7 +3361,9 @@ along with this software (see the LICENSE.md file). If not, see
             'reaction', messageSeq, key}). A member of a room that is not archived. A message that went to a bridge whose
             adapter cannot carry reactions takes none (reasonCode bridgeUnsupported). senderActorId (authorization disabled
             only) is an external actor reacting from its network, with mode add or remove (not toggle), sourceChatBridgeId the
-            bridge it came from. In an encrypted room (C7) the key is encrypted: encrypted, the Megolm ciphertext of {key}, adds a
+            bridge it came from; with ownerEcho (authorization disabled only), the current user is the bridge owner reacting
+            from another app of theirs (an iMessage tapback from their iPhone), which came in on sourceChatBridgeId and does
+            not go back to it. In an encrypted room (C7) the key is encrypted: encrypted, the Megolm ciphertext of {key}, adds a
             reaction (the server cannot tell two keys apart, so the browser toggles), and reactionEventSeq takes back one of the
             user's own reactions to the message (a redaction event, content {target: 'reaction', messageSeq}); a plain key
             there is refused (reasonCode encryptedRoom), and encrypted in a plain room (notEncrypted).</description>
@@ -3365,6 +3374,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mode" default-value="toggle"><description>toggle, add or remove</description></parameter>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="reactionEventSeq" type="Integer"/>
         </in-parameters>
@@ -3395,8 +3405,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
             const me = externalActor ? null : ec.user.userId
-            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            const ownEcho = ownerEcho === true && ec.artifactExecution.authzDisabled() && !externalActor && !!me && !!sourceChatBridgeId
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 const roomRow = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
@@ -3422,8 +3434,8 @@ along with this software (see the LICENSE.md file). If not, see
             else if (!reactionKey || Array.from(reactionKey).length > 32 || /[<>]/.test(reactionKey)) { ec.message.addError(ec.l10n.localize('A reaction is an emoji or a short word')); return }
             const target = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).one()
             if (!target || target.eventTypeEnumId !== 'CetMessage' || target.redactedDate) { ec.message.addError(`Message ${eventSeq} not found in the room`); return }
-            // a bridge that cannot carry the change refuses it before it is made
-            if (!externalActor) {
+            // a bridge that cannot carry the change refuses it before it is made (not one that came from it)
+            if (!externalActor && !ownEcho) {
                 const support = ec.service.sync().name('org.moqui.chat.ChatServices.check#BridgeSupport').parameters({chatRoomId: chatRoomId,
                     eventSeq: eventSeq, operation: 'reaction'}).call()
                 if (support && support.supported === false) { reasonCode = support.reasonCode
