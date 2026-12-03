@@ -242,7 +242,7 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             frames.enter_screen(def, false)?;
             if index >= 1 {
                 if let Some(actions) = &def.always_actions {
-                    // an error they add is logged, not answered: it would make the menu data a 500
+                    // an error they add is logged, not answered: it would make the menu data an error answer
                     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
                     // a proposed screen's actions run with authorization required (SEC-AI-102)
                     let _required = super::render::require_if_proposed(def);

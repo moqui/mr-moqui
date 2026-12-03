@@ -771,14 +771,16 @@ along with this software (see the LICENSE.md file). If not, see
                     const out = ec.service.sync().name('org.moqui.chat.ChatServices.upload#Attachment').parameters(item.uploadId
                         ? {chatRoomId: chatRoomId, uploadId: item.uploadId} : {chatRoomId: chatRoomId, file: item})
                             .requireNewTransaction(true).call()
-                    if (ec.message.hasError()) failedList.push({fileName: name, error: ec.message.errorsString})
+                    if (ec.message.hasError()) failedList.push({fileName: name, error: ec.message.errorsString, errorClass: ec.message.errorClass()})
                     else uploadList.push({chatAttachmentId: out.chatAttachmentId, fileName: out.fileName, contentType: out.contentType, fileSize: out.fileSize})
                 } catch (err) {
-                    failedList.push({fileName: name, error: err && err.message ? err.message : String(err)})
+                    // a throw (the store failed) is a fault unless it carries a refusal's kind or mark (MD5-5)
+                    failedList.push({fileName: name, error: err && err.message ? err.message : String(err), errorClass: ec.message.errorClass(err)})
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
             }
             for (const failed of failedList) ec.logger.warn(`Chat: file ${failed.fileName} not stored in room ${chatRoomId}: ${failed.error}`)
-            if (!uploadList.length && failedList.length) ec.message.addError(failedList[0].error)
+            // none stored: the first failure's error, of its class, so the client retries a fault and holds a sign-in (MD5-5)
+            if (!uploadList.length && failedList.length) ec.message.addError(failedList[0].error, failedList[0].errorClass)
         ]]></script></actions>
     </service>
 

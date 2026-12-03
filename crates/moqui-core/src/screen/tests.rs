@@ -887,46 +887,90 @@ fn script_send_json_response_writes_the_web_slot() {
     assert!(text.contains("loggedIn"), "{text}");
 }
 
-/// SEC-RTE-90: a JSON response whose errors are all validation errors (the client's input) is a 400, with the errors in
-/// it; one with any other error is a 500.
+/// SEC-RTE-90 and MD5-5: a JSON response whose request was refused (errors a script or service added, validation errors
+/// among them) is a 400 with the errors in it; one with a fault (a failure, not a refusal) is a 500, which a client's
+/// outbox tries again. A text response's errors take the same status.
 #[test]
-fn a_json_response_with_only_validation_errors_is_a_400() {
+fn a_json_response_is_a_400_for_a_refusal_and_a_500_for_a_fault() {
     let context = ExecutionContextFactory::test_context();
     let _entered = context.enter();
-    let send = |script: &str| {
+    let send = |fault: bool, script: &str| {
         let _web = crate::web::install(BTreeMap::new());
+        if fault {
+            context.message().add_fault("The database is down");
+        }
         crate::script::run_script(script).unwrap();
         let (status, _headers, body, _sent) = crate::web::take_output();
         crate::context::ExecutionContext::with_current(|ec| ec.message().clear_errors());
         (status, String::from_utf8(body).unwrap())
     };
     let (status, body) = send(
+        false,
         "ec.message.addValidationError(null, 'newPasswordVerify', 'update#Password', 'Field is required'); \
          ec.web.sendJsonResponse({done:false})",
     );
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("Field is required"), "{body}");
     let (status, body) = send(
-        "ec.message.addValidationError(null, 'f', 's', 'Field is required'); ec.message.addError('The database is down'); \
+        false,
+        "ec.message.addError('No such order'); ec.web.sendJsonResponse({done:false})",
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("No such order"), "{body}");
+    let (status, body) = send(
+        false,
+        "ec.message.addValidationError(null, 'f', 's', 'Field is required'); ec.message.addError('No such order'); \
          ec.web.sendJsonResponse({done:false})",
     );
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = send(
+        true,
+        "ec.message.addError('No such order'); ec.web.sendJsonResponse({done:false})",
+    );
+    assert_eq!(status, 500, "a fault with a refusal: {body}");
+    assert!(body.contains("The database is down"), "{body}");
+    let (status, body) = send(
+        false,
+        "ec.message.addError('No such order'); ec.web.sendTextResponse('all good')",
+    );
+    assert_eq!((status, body.as_str()), (400, "No such order\n"));
+    let (status, _) = send(true, "ec.web.sendTextResponse('all good')");
+    assert_eq!(status, 500);
+    // a script records a caught failure as a fault with addFault, and reads it with hasFault
+    let (status, body) = send(
+        false,
+        "ec.message.addFault('The mail server did not answer'); \
+         ec.web.sendJsonResponse({fault: ec.message.hasFault()})",
+    );
     assert_eq!(status, 500, "{body}");
-    let (status, _) = send("ec.message.addError('No such order'); ec.web.sendJsonResponse({done:false})");
-    assert_eq!(status, 500);
-}
-
-/// As Java's `sendTextResponseInternal`: a text response sent while the message facade has an error is the errors,
-/// with a 500.
-#[test]
-fn script_send_text_response_with_an_error_sends_the_errors() {
-    let context = ExecutionContextFactory::test_context();
-    let _entered = context.enter();
-    let _web = crate::web::install(BTreeMap::new());
-    crate::script::run_script("ec.message.addError('No such order'); ec.web.sendTextResponse('all good')").unwrap();
-    let (status, _headers, body, sent) = crate::web::take_output();
-    assert!(sent);
-    assert_eq!(status, 500);
-    assert_eq!(String::from_utf8(body).unwrap(), "No such order\n");
+    assert!(body.contains("\"fault\" : true"), "{body}"); // a caught sign-in or authorization refusal keeps its status, never a retried 500
+    for (kind, expected) in [
+        (crate::context::ErrorKind::AuthenticationRequired, 401),
+        (crate::context::ErrorKind::Unauthorized, 403),
+    ] {
+        let _web = crate::web::install(BTreeMap::new());
+        context.message().add_failure("Not for you", kind);
+        crate::script::run_script("ec.web.sendJsonResponse({done: false})").unwrap();
+        let (status, _headers, _body, _sent) = crate::web::take_output();
+        context.message().clear_errors();
+        assert_eq!(status, expected, "{kind:?}");
+    }
+    // which class decides: a fault over a sign-in refusal, a sign-in refusal over an authorization refusal
+    use crate::context::ErrorKind;
+    for (kinds, expected) in [
+        ([ErrorKind::AuthenticationRequired, ErrorKind::General], 500),
+        ([ErrorKind::Unauthorized, ErrorKind::AuthenticationRequired], 401),
+        ([ErrorKind::Conflict, ErrorKind::Unauthorized], 403),
+    ] {
+        let _web = crate::web::install(BTreeMap::new());
+        for kind in kinds {
+            context.message().add_failure("Not now", kind);
+        }
+        crate::script::run_script("ec.web.sendJsonResponse({done: false})").unwrap();
+        let (status, _headers, _body, _sent) = crate::web::take_output();
+        context.message().clear_errors();
+        assert_eq!(status, expected, "{kinds:?}");
+    }
 }
 
 /// P8-08: in a request a path-only link is empty, and a full URL is the conf webapp's, never the request's `Host`.

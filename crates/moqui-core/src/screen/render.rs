@@ -2714,7 +2714,8 @@ fn same_origin(url: &str) -> bool {
 }
 
 /// Java's `sendJsonRedirect`: `screenUrl` (the path with its parameters), `screenPathList` and `screenParameters` for a screen, else
-/// `redirectUrl`, with the messages and the current parameters. The errors make it a 500, as for any JSON answer.
+/// `redirectUrl`, with the messages and the current parameters. The errors give it their status, as for any JSON answer
+/// (`web::error_status`: 400 for a refusal, 500 for a fault).
 fn send_json_redirect(screen_path: Option<Vec<String>>, location: &str, parameters: &BTreeMap<String, String>) {
     use moqui_lib::object::Value as V;
     let mut map = indexmap::IndexMap::default();

@@ -90,6 +90,24 @@ test("the other person's video coming or going in a call of two is a prompt, not
     }
 });
 
+// Found on the Android emulator (Testing-Needed, Comms on a phone): on the phone's full-screen call, a banner (the other
+// side's video, the call on hold) pushed the call's stage into a second column off the screen (Quasar's column wraps),
+// and its white text showed on a white banner.
+test("the full-screen call keeps one column, and its tonal banners are a tint of the dark screen", async () => {
+    const js = await (await fetch("/js/WebrootCall.js")).text();
+    assert.ok(js.includes("'<div class=\"m-call column no-wrap\" data-call-keys"), "the call's root is a column that does not wrap");
+    const css = await (await fetch("/css/WebrootVue.qvt.css")).text();
+    assert.ok(/\.m-call-full \.q-banner\.m-tonal\s*\{[^}]*background:rgba\(255,255,255,\.12\)/.test(css), "the full-screen call's tonal banners");
+    assert.ok(/\.m-call-full > \.q-banner\s*\{[^}]*flex-shrink:0/.test(css), "a banner keeps its height in the column that does not wrap");
+    // in the light theme too: its text colors are the dark theme's (a light theme's warning or negative is about 2:1 on
+    // the dark tint), and the compact view (the stage and the hang-up bar) gives up the screen's min-height to the banners
+    const full = (css.match(/\.m-call-full\s*\{([^}]*)\}/) || [])[1] || "";
+    for (const name of ["--m-warning-text", "--m-negative-text", "--m-positive-text", "--m-link", "--m-text"]) {
+        assert.ok(new RegExp(name + ":").test(full), "the full-screen call sets " + name);
+    }
+    assert.ok(/\.m-call-full > \.m-call-compact\s*\{[^}]*flex:1 1 auto;[^}]*min-height:0 !important/.test(css), "the compact view fits the screen");
+});
+
 test("a call shows in the side panel on a desktop's width and on the call screen on a phone's", () => {
     reset();
     const opened = [];
@@ -260,6 +278,78 @@ test("call waiting: a refused hold keeps the call and answers nothing; a held le
     } finally {
         moqui.request = request;
         call.answer = answer;
+    }
+});
+
+// MD6 check 7 on the emulator: the m-call screen's own load and watcher, with what its template and computed values give
+test("the phone's Answer: the call's screen answers the call the app hands it, the next one answered while the same screen shows, and a late answer of the call before takes nothing", async () => {
+    reset();
+    const host = window.moquiDesktop;
+    const saved = { request: call.request, answer: call.answer, loadRecording: call.loadRecording };
+    const answered = [];
+    const told = [];
+    const taken = new Set();
+    // the app's one answer for each call it rang (`call_take_answer`)
+    const heldTakes = {};
+    window.moquiDesktop = { takeAnswer: (id) => heldTakes[id] ? new Promise((resolve) => { heldTakes[id] = () => resolve(!taken.has(id) && taken.add(id) && true); })
+        : Promise.resolve(!taken.has(id) && taken.add(id) && true),
+        callState: (id, what) => { told.push(id + ":" + what); return Promise.resolve(); } };
+    // callState answers at once, but for a call whose answer is held until let go
+    const held = {};
+    const views = { B1: view("B1", { status: "ended", myLegStatus: "left" }) };
+    call.request = (name, params) => {
+        const id = params.callSessionId;
+        const answer = () => ({ call: views[id] || view(id, { status: "ringing", myLegStatus: "offered" }) });
+        if (name === "callState" && held[id]) return new Promise((resolve) => { held[id] = () => resolve(answer()); });
+        return Promise.resolve(name === "callState" ? answer() : {});
+    };
+    call.answer = (id) => { answered.push(id); return Promise.resolve({ callLegId: "L-" + id }); };
+    call.loadRecording = () => {};
+    const screen = moqui.qvtComponents["m-call"];
+    const vm = Object.assign(screen.data.call({ $root: { currentParameters: {} } }), { callSessionId: "A1", $root: { currentParameters: { answer: "true" } },
+        e2eeUnsupported: false, offline: false, keysInShell: false, inThis: false, startPreview() {} });
+    Object.keys(screen.methods).filter((name) => !["startPreview"].includes(name)).forEach((name) => { vm[name] = screen.methods[name].bind(vm); });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const open = (id) => { vm.callSessionId = id; screen.watch.callSessionId.call(vm); };
+    try {
+        vm.load();
+        await settle();
+        assert.deepEqual(answered, ["A1"], "the call answered on the phone is answered here");
+        // left, its screen still showing: the phone answers the next call, which opens on the same screen
+        open("A2");
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2"], "the next call answered on the phone is answered too");
+        vm.load();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2"], "a load again answers nothing twice");
+        // a call left (its screen's load after the leave, its answer slow), and the next call answered on the phone opens
+        // the screen before that answer comes: the late answer of the call left takes nothing of the next one
+        open("B1");
+        await settle();
+        held.B1 = true;
+        held.B2 = true;
+        vm.load();
+        open("B2");
+        held.B1();
+        await settle();
+        held.B2();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2", "B2"], "the next call is answered, not told left by the late answer");
+        assert.ok(!told.includes("B2:left"), "the app is not told the next call was left: " + told.join(", "));
+        // the app's answer for a call comes after the screen moved on to the next call: that call is not answered from
+        // the next one's view, and the app is told it was left
+        heldTakes.C1 = true;
+        open("C1");
+        await settle();
+        open("C2");
+        await settle();
+        heldTakes.C1();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2", "B2", "C2"], "C1 not answered from C2's view");
+        assert.ok(told.includes("C1:left"), "the app is told C1 was left: " + told.join(", "));
+    } finally {
+        window.moquiDesktop = host;
+        Object.assign(call, saved);
     }
 });
 

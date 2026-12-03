@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
                                                          its linkPreviews, its poll (push#Update; the same for everyone)
     A user's room list changes go on chatUser:<userId>, each with changeSeq, its number in the user's changes feed:
       {kind: 'room', action: 'joined' | 'left' | 'changed' | 'role' | 'settings', chatRoomId, changeSeq}
-      {kind: 'read', chatRoomId, lastReadEventSeq, changeSeq} and {kind: 'read', all: true, changeSeq}   read in another tab or device
+      {kind: 'read', chatRoomId, lastReadEventSeq, changeSeq (markUnread true when marked unread)} and {kind: 'read', all: true, changeSeq}   read in another tab or device
     Presence goes on userStatus to the user's room co-members (and the user's own tabs, with self true):
       {userId, presence (online, away, dnd, offline), statusText, emoji, clearAtDate, inCall}
     The users whose unread counts change get their shell counts (ShellServices.publish#ShellCounts); an app's counts
@@ -3616,7 +3616,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.update()
             lastReadEventSeq = next
             ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameters({userIdList: [me], changeKind: 'read', chatRoomId: chatRoomId,
-                change: {lastReadEventSeq: next}, pushMessage: {kind: 'read', chatRoomId: chatRoomId, lastReadEventSeq: next}}).call()
+                change: {lastReadEventSeq: next}, pushMessage: Object.assign({kind: 'read', chatRoomId: chatRoomId, lastReadEventSeq: next}, markUnread ? {markUnread: true} : {})}).call()
             // the user's other devices remove the room's notification; a push not yet sent is not sent (§7.2 rule 3). In a
             // transaction of its own and logged: a failure there never fails the read
             if (!markUnread) {

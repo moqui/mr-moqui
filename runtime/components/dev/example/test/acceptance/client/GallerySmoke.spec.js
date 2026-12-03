@@ -216,10 +216,10 @@ const activities = {
         page.locator("#WizardCustomer_customerName").fill("")
         page.locator(".m-wizard-next").click()
         page.waitFor(() => document.body.innerText.includes("Enter the customer name"))
-        // The screen's deliberate validation response currently has status 500. Consume only that expected failure;
-        // later saves still fail the feature if they produce a response or console problem.
+        // The screen's deliberate validation response is a refusal, status 400 (SEC-RTE-90, MD5-5). Consume only that
+        // expected failure; later saves still fail the feature if they produce a response or console problem.
         const invalidProblems = page.takeProblems()
-        assert(invalidProblems.length === 1 && /^response: 500 .*\/apps\/gallery\/Wizard\/Customer\/saveCustomer$/.test(invalidProblems[0]),
+        assert(invalidProblems.length === 1 && /^response: 400 .*\/apps\/gallery\/Wizard\/Customer\/saveCustomer$/.test(invalidProblems[0]),
             "Only the deliberate empty-customer validation request fails: " + JSON.stringify(invalidProblems))
         assert(page.locator(".m-wizard").attribute("data-step") === "Customer", "Invalid input stays on the step")
         page.locator("#WizardCustomer_customerName").fill(customer)

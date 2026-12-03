@@ -18,6 +18,7 @@ import android.util.Log
  *   adb shell am broadcast -n org.moqui.mobile/.DebugRingReceiver --es kind token --es token debug-token-1
  *   adb shell am broadcast -n org.moqui.mobile/.DebugRingReceiver --es kind debugChat \
  *       --es payload '{"kind":"message","account":"a1","chatRoomId":"100","eventSeq":5,"senderName":"Ann","snippet":"Hi"}'
+ *   adb shell am broadcast -n org.moqui.mobile/.DebugRingReceiver --es kind debugChats --es payloads '[{...}, {...}]'
  *
  * `pushId` is the account's registration (`subscriptionId` in the app's `client/push.json`); a ring that is no
  * account's here is dropped. `ringSeconds` is the time it rings, as the server sends it.
@@ -36,6 +37,12 @@ class DebugRingReceiver : BroadcastReceiver() {
         } else if (data["kind"] == "debugChat") {
             // an opened chat payload, as Rust gives it (with its account): shown with no server or Firebase
             data["payload"]?.let { ChatNotifications.show(context, org.json.JSONObject(it)) }
+        } else if (data["kind"] == "debugChats") {
+            // several opened payloads (a JSON array) shown back to back, as a burst of pushes comes
+            data["payloads"]?.let { list ->
+                val all = org.json.JSONArray(list)
+                for (i in 0 until all.length()) ChatNotifications.show(context, all.getJSONObject(i))
+            }
         } else {
             Push.onMessage(context, data)
         }

@@ -372,6 +372,11 @@ test("the outbox: at most 50 items of 64 KB, by room and thread, files that wait
     assert.equal(chat.outboxFor(items, "R1", null, now)[1].expired, true);
     assert.deepEqual([0, 408, 429, 500, 503].map(chat.classify), ["retry", "retry", "retry", "retry", "retry"]);
     assert.deepEqual([401, 403].map(chat.classify), ["hold", "hold"]);
+    // a 403 with the application's reason is a permission refusal: a sign-in does not change it (MD5-5)
+    assert.equal(chat.classify(403, { errors: "You may not post in this room" }), "fail");
+    assert.equal(chat.classify(403, {}), "hold");
+    assert.equal(chat.classify(403, { errors: "  " }), "hold", "an empty reason is none");
+    assert.equal(chat.classify(403, { errors: ["", " "] }), "hold");
     assert.deepEqual([400, 404, 200].map(chat.classify), ["fail", "fail", "fail"]);
     assert.deepEqual([1, 2, 3, 4, 9].map(chat.backoff), [2000, 5000, 15000, 60000, 60000]);
 });
@@ -946,7 +951,7 @@ test("the app notifies a message by the room's level, not its own, not on do not
     const before = { me: chat.me, host: window.moquiDesktop };
     chat.me = "ann";
     window.moquiDesktop = { storageScope: "acct1", notify: (shown) => { calls.push(["notify", shown.tag]); return Promise.resolve(); },
-        notifyClear: (tag) => { calls.push(["clear", tag]); return Promise.resolve(); } };
+        notifyClear: (tag, upTo) => { calls.push(upTo === undefined ? ["clear", tag] : ["clear", tag, upTo]); return Promise.resolve(); } };
     try {
         try { localStorage.removeItem(chat.shownKey(window.moquiDesktop)); } catch (err) { /* no storage */ }
         chat.notifyApp({ kind: "event", chatRoomId: "R7", event: event({ chatRoomId: "R7", senderName: "Bob", bodyText: "hi" }) });
@@ -961,6 +966,15 @@ test("the app notifies a message by the room's level, not its own, not on do not
         chat.notifyApp({ kind: "event", chatRoomId: "R8", event: event({ chatRoomId: "R8", bodyText: "hi" }) });
         // Mark all read: every room's notification of the account (chat-*), then the rooms this page showed
         assert.deepEqual(calls, [["notify", "chat-R7"], ["clear", "chat-*"], ["clear", "chat-R7"], ["notify", "chat-missed"]]);
+        // a room read here or on another device up to a message: the app hears how far, so a phone keeps a newer
+        // message's notification (and shows none at or below it again); marked unread: nothing is cleared
+        calls.length = 0;
+        const read = chat.reduce(freshState(), push("chatUser:ann", { kind: "read", chatRoomId: "R9", lastReadEventSeq: 12 }), "ann", 1);
+        chat.notifyApp(read);
+        const unread = chat.reduce(freshState(), push("chatUser:ann", { kind: "read", chatRoomId: "R9", lastReadEventSeq: 8, markUnread: true }), "ann", 1);
+        assert.ok(unread.unread, "a mark unread says so");
+        chat.notifyApp(unread);
+        assert.deepEqual(calls, [["clear", "chat-R9", 12]]);
     } finally {
         try { localStorage.removeItem(chat.shownKey(window.moquiDesktop)); } catch (err) { /* no storage */ }
         chat.me = before.me;

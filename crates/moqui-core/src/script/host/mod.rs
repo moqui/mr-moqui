@@ -342,7 +342,10 @@ pub fn carried_kind_name(kind: crate::context::ErrorKind) -> Option<&'static str
         ErrorKind::Unprocessable => "Unprocessable",
         ErrorKind::Unavailable => "Unavailable",
         ErrorKind::MethodNotAllowed => "MethodNotAllowed",
-        _ => return None,
+        ErrorKind::Validation => "Validation",
+        ErrorKind::BadRequest => "BadRequest",
+        ErrorKind::RollbackOnly => "RollbackOnly",
+        ErrorKind::General => return None,
     })
 }
 

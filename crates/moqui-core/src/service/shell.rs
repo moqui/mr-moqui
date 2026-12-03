@@ -29,7 +29,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_lib::sync::{lock, wait_timeout};
 
-use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
+use crate::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::screen::sri::{
     inherited_theme_id, theme_resource_values, user_theme_id, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE,
@@ -84,13 +84,19 @@ pub(crate) fn call_tolerant_with(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
     let result = super::call::sync_with(name, parameters, options);
-    let errors: Vec<String> = mark
-        .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
-        .unwrap_or_default();
-    match result {
-        Err(err) => Err(err),
-        Ok(_) if !errors.is_empty() => Err(Error::new(errors.join("; "))),
-        Ok(results) => Ok(results),
+    // the errors taken back keep what they were (MessageFacade::kind_since: refusals only a Conflict, a fault among them
+    // a general error), so a caller that records the error again records it as the same (MD5-5)
+    let taken: Option<(Vec<String>, Option<ErrorKind>)> = mark.and_then(|mark| {
+        ExecutionContext::with_current(|ec| {
+            let mut messages = ec.message();
+            let kind = messages.kind_since(mark);
+            (messages.take_errors_since(mark), kind)
+        })
+    });
+    match (result, taken) {
+        (Err(err), _) => Err(err),
+        (Ok(_), Some((errors, Some(kind)))) if !errors.is_empty() => Err(Error::of_kind(kind, errors.join("; "))),
+        (Ok(results), _) => Ok(results),
     }
 }
 
@@ -222,7 +228,7 @@ fn call_providers(
             }
             Err(err) if mutation => {
                 tracing::error!("{hook} provider {name} ({}) failed: {err}", provider.service);
-                ExecutionContext::with_current(|ec| ec.message().add_error(err.to_string()));
+                ExecutionContext::with_current(|ec| ec.message().add_caught(&err));
                 break;
             }
             Err(err) => {

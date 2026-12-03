@@ -842,11 +842,27 @@ interface MoquiL10nFacade {
     formatValue(value: unknown, pattern?: string | null): string;
 }
 
+/** The class of an error in the message facade (MD5-5): what a web answer with it is, 400, 500, 401 or 403. */
+type MoquiErrorClass = "refusal" | "fault" | "authenticationRequired" | "unauthorized";
+
 interface MoquiMessageFacade {
-    addError(message: string): void;
+    /** A refusal: the request may not go; a web answer with only refusals is a 400. With an errorClass, one of it. */
+    addError(message: string, errorClass?: MoquiErrorClass | null): void;
+    /** A fault: the work failed (a caught exception, a remote that did not answer); a web answer with one is a 500. */
+    addFault(message: string): void;
     addMessage(message: string, type?: string): void;
     addPublic(message: string, type?: string): void;
     hasError(): boolean;
+    /** Whether an error now held is a fault (addFault, a service body that threw), not a refusal. */
+    hasFault(): boolean;
+    /** Whether a caught error is a fault: true unless it carries a refusal's moquiErrorKind or moquiRefusal: true. */
+    isFault(error: unknown): boolean;
+    /** The class of a caught error, or with none the class deciding the errors now held (null with none). */
+    errorClass(error?: unknown): MoquiErrorClass | null;
+    /** The marks for a thrown error of the class, or of the errors now held: {moquiRefusal} for any refusal, {} a fault. */
+    errorMark(errorClass?: MoquiErrorClass | null): { moquiRefusal?: true };
+    /** The status a web answer with the errors now held gets: 500, 401, 403 or 400; 200 with none. */
+    errorStatus(): number;
     getErrorsString(): string;
     readonly errorsString: string;
     /** Clear active errors and validation errors, retaining informational messages. */

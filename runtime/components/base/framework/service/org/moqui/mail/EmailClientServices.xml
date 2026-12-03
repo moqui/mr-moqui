@@ -4190,7 +4190,7 @@ along with this software (see the LICENSE.md file). If not, see
                         if (!ec.message.hasError()) wokenCount++
                     }
                 } catch (err) {
-                    ec.message.addError(String(err.message || err))
+                    ec.message.addFault(String(err.message || err))
                 }
                 if (ec.message.hasError()) ec.logger.log('error', `Could not bring back snoozed email thread ${threadId}: ${ec.message.errorsString}`)
                 ec.message.clearErrors()
@@ -5715,7 +5715,7 @@ along with this software (see the LICENSE.md file). If not, see
                     replied.add(sender)
                     sentCount++
                 } catch (err) {
-                    ec.message.addError(String(err.message || err))
+                    ec.message.addFault(String(err.message || err))
                 }
                 if (ec.message.hasError()) ec.logger.log('error', `The automatic reply of email account ${emailAccountId} to message ${message.emailMessageId} failed: ${ec.message.errorsString}`)
                 ec.message.clearErrors()

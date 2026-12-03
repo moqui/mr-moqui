@@ -142,6 +142,22 @@ pub(crate) fn activity_ended_for_good() -> bool {
     })
 }
 
+/// The process ended at once, as the activity ended for good (`Process.killProcess` of its own pid): no C or C++
+/// static destructors run, as they did in an `exit` while the WebView's render threads (libhwui's pool, its
+/// RenderThread) still used what they destroy; a swipe from the recent apps then ended in a native crash about one
+/// time in three (SIGABRT "pthread_mutex_lock called on a destroyed mutex", or SIGSEGV), Mobile-Desktop-Exit-Checks
+/// MD6 on the emulator. What is unsent is in the store already (`shut_down`). Returns only when it fails.
+pub(crate) fn end_process() -> Result<(), String> {
+    with_context(|env, _app| {
+        let process = env.find_class(jni_str!("android/os/Process"))?;
+        let pid = env
+            .call_static_method(&process, jni_str!("myPid"), jni_sig!("()I"), &[])?
+            .i()?;
+        env.call_static_method(&process, jni_str!("killProcess"), jni_sig!("(I)V"), &[JValue::Int(pid)])?;
+        Ok(())
+    })
+}
+
 /// Whether the native code has a call or a decline under way (`CallManager.busyNow`); not when it cannot be asked.
 pub(crate) fn call_busy() -> bool {
     with_context(|env, app| {
@@ -437,16 +453,22 @@ pub(crate) fn dial_account(on: bool) -> Result<bool, String> {
     })
 }
 
-/// A room of `account` read in the app: its notification from a push goes (`ChatNotifications.clearRoom`).
-pub(crate) fn chat_clear(account: &str, room: &str) -> Result<(), String> {
+/// A room of `account` read in the app or on another device, up to `up_to` (0: not known): its notification from a
+/// push goes unless it shows a newer message (`ChatNotifications.clearRoom`).
+pub(crate) fn chat_clear(account: &str, room: &str, up_to: i64) -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.ChatNotifications"))?;
         let (account, room) = (env.new_string(account)?, env.new_string(room)?);
         env.call_static_method(
             &class,
             jni_str!("clearRoom"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-            &[JValue::Object(app), JValue::Object(&account), JValue::Object(&room)],
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&account),
+                JValue::Object(&room),
+                JValue::Long(up_to),
+            ],
         )?;
         Ok(())
     })
@@ -713,6 +735,16 @@ pub(crate) fn package_worker_cancel(package_id: Option<&str>, account: &str) -> 
                 )?;
             }
         }
+        Ok(())
+    })
+}
+
+/// An account signed in: what calls need (notifications, the microphone) asked now in the app's activity
+/// (`CallManager.accountSignedIn`), once, rather than at its next resume.
+pub(crate) fn ask_for_calls() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.CallManager"))?;
+        env.call_static_method(&class, jni_str!("accountSignedIn"), jni_sig!("()V"), &[])?;
         Ok(())
     })
 }

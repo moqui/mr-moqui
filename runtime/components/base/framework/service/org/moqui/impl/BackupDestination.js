@@ -38,7 +38,7 @@ function parameter(operation, jobName, parameterName, parameterValue, original) 
     // from the conf's database-backup@dir only (plans/archive/Sealed-Secrets.md §3.7)
     if (text(parameterName) === "backupDir" && operation !== "delete" && !isName(text(parameterValue))) {
         const refused = new Error("A backup job's backupDir is a name under db/backup, not a path: " + text(parameterValue))
-        refused.moquiErrorKind = "BadParameter"
+        refused.moquiErrorKind = "BadRequest"
         throw refused
     }
     const found = guarded()

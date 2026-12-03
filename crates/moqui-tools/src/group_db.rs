@@ -303,6 +303,15 @@ pub(crate) fn add_error(message: impl Into<String>) {
     ExecutionContext::with_current(|ec| ec.message().add_error(message));
 }
 
+/// A caught error, recorded by its kind: a fault (a database error, a failed connection, a job that did not start)
+/// unless its kind is a refusal's, so a web answer with it is a 500 a client retries (mr-moqui MD5-5). A refusal these
+/// services decide themselves stays [`add_error`].
+pub(crate) fn add_caught(message: impl Into<String>, err: &(dyn std::error::Error + 'static)) {
+    let message = message.into();
+    let kind = moqui_core::context::ErrorKind::of(err);
+    ExecutionContext::with_current(|ec| ec.message().add_failure(message, kind));
+}
+
 /// Whether the user has `DATABASE_ADMIN`; when not, an error naming `what` is added.
 pub(crate) fn require_admin(what: &str) -> bool {
     if moqui_core::user::has_permission("DATABASE_ADMIN").unwrap_or(false) {

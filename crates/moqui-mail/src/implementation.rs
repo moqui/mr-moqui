@@ -2928,6 +2928,13 @@ pub(super) fn note_error(text: impl std::fmt::Display) {
     ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
 }
 
+/// A failure, not a refusal: the mail server did not answer or the store failed, so a web answer with it is a 500 that
+/// a client tries again (mr-moqui MD5-5).
+pub(super) fn note_fault(text: impl std::fmt::Display) {
+    let text = text.to_string();
+    ExecutionContext::with_current(|ctx| ctx.message().add_fault(text));
+}
+
 pub(super) fn note_message(text: impl Into<String>) {
     let text = text.into();
     ExecutionContext::with_current(|ctx| ctx.message().add_message(text));

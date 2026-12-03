@@ -95,8 +95,17 @@ pub fn run_remote_rest(
         tracing::warn!(service = service_name, status, url = %shown, body = %clip(&response.body), "remote REST error");
         let message = format!("Remote service error {status}: {}", outbound::reason_phrase(status));
         // As Java's `RemoteRestServiceRunner`, the error is a message and the call returns no results; with no context
-        // to hold the message, it is the error.
-        if ExecutionContext::with_current(|ctx| ctx.message().add_error(message.clone())).is_some() {
+        // to hold the message, it is the error. The remote's refusal (a 4xx) is a refusal here too, so a web answer carries
+        // it on as a 400 (MD5-5); its failure (5xx), a wait (408, 429) and a refusal of this server's own credentials
+        // (401, 403: not the client's doing) are faults, which a client tries again.
+        let added = ExecutionContext::with_current(|ctx| {
+            if status >= 500 || matches!(status, 401 | 403 | 408 | 429) {
+                ctx.message().add_fault(message.clone());
+            } else {
+                ctx.message().add_error(message.clone());
+            }
+        });
+        if added.is_some() {
             return Ok(BTreeMap::new());
         }
         return Err(Error::new(message));

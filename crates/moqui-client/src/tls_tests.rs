@@ -237,6 +237,19 @@ fn the_clients_requests_refuse_a_certificate_no_trusted_authority_signed_or_for_
     assert!(heads[1].starts_with("GET /proof HTTP/1.1\r\n"), "{heads:?}");
 }
 
+/// A sign-in to a server whose certificate this device does not trust says so (`UNTRUSTED`), not that the server
+/// could not be reached: reqwest counts the TLS handshake as connecting (MD6 check 2's review).
+#[test]
+fn a_sign_in_to_an_untrusted_certificate_says_so() {
+    let (port, _heads) = serve(self_signed(), Answer::Ok);
+    let err = crate::login::sign_in(&format!("https://localhost:{port}"), "ann", "secret", "", "a phone").unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::UNTRUSTED),
+        "{}",
+        err.message()
+    );
+}
+
 /// The security proof of OWASP MASVS v2.1.0 MASVS-NETWORK-1 (docs/security/proofs/clients/README.md), in-process, for
 /// the client's sockets: a page's `/notws` held by the host (`socket::open`, rustls with
 /// `with_safe_default_protocol_versions`, `with_platform_verifier` and the server's name) to a server whose

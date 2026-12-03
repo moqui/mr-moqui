@@ -895,16 +895,19 @@ function finishSend(p) {
 
 /**
  * The answer of a /qapps sim transition to the phone: out as JSON without its httpStatus, which is the response's status
- * (else 400 with errors, 200 without); the errors as reason.
+ * (else the status of the errors, ec.message.errorStatus: 500 with a fault, which the phone's outbox tries again, 401 or
+ * 403, which it holds until a sign-in, 400 with refusals, 200 without: MD5-5); the errors as reason, and the reasonCode
+ * failed for a fault, refused otherwise.
  */
 function respond(p) {
     const out = Object.assign({}, p.out || {})
     const errors = ec.message.hasError() ? ec.message.errorsString : null
+    const errorStatus = ec.message.errorStatus()
     ec.message.clearErrors()
-    const status = Number(out.httpStatus) || (errors ? 400 : 200)
+    const status = Number(out.httpStatus) || (errors ? errorStatus : 200)
     delete out.httpStatus
     if (errors && !out.reason) out.reason = errors
-    if (status !== 200 && !out.reasonCode) out.reasonCode = "refused"
+    if (status !== 200 && !out.reasonCode) out.reasonCode = status === 500 ? "failed" : "refused"
     // written as it is: sendJsonResponse answers 200 whatever the status set
     ec.web.response.setStatus(status)
     ec.web.response.setContentType("application/json")

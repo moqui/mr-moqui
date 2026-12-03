@@ -347,9 +347,12 @@ pub(crate) fn notify(
 }
 
 /// Remove the notification of `tag` of the current account (a room read: its notification goes, §7.2 rule 3), where
-/// the platform can.
+/// the platform can. `up_to`, the message the room was read up to, is the phone's (it keeps a newer message's
+/// notification from a push); the desktop's notifications are the page's own, shown from its socket, and the page
+/// clears them as it reads (a mark unread clears nothing).
 #[tauri::command]
-pub(crate) fn notify_clear(app: AppHandle, tag: String) -> Result<(), String> {
+pub(crate) fn notify_clear(app: AppHandle, tag: String, up_to: Option<i64>) -> Result<(), String> {
+    let _ = up_to;
     match tag_id(notify_account(&app).as_deref(), Some(&tag)) {
         Some(id) => app
             .notification()

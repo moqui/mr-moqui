@@ -20,11 +20,13 @@
 use moqui_lib::object::{Value, ValueMap};
 
 use super::{method, with_ec, Call, HostClass, HostError, Ret};
+use crate::context::ErrorClass;
 
 pub(super) static MESSAGE: HostClass = HostClass {
     name: "host:Message",
     methods: &[
-        method!("ec.message", "addError", [Text], None, leaf, add_error),
+        method!("ec.message", "addError", [Text, OptText], None, leaf, add_error),
+        method!("ec.message", "addFault", [Text], None, leaf, add_fault),
         method!(
             "ec.message",
             "addValidationError",
@@ -36,6 +38,11 @@ pub(super) static MESSAGE: HostClass = HostClass {
         method!("ec.message", "addMessage", [Text, OptText], None, leaf, add_message),
         method!("ec.message", "addPublic", [Text, OptText], None, leaf, add_public),
         method!("ec.message", "hasError", [], None, leaf, has_error),
+        method!("ec.message", "hasFault", [], None, leaf, has_fault),
+        method!("ec.message", "isFault", [OptValue], None, leaf, is_fault),
+        method!("ec.message", "errorClass", [OptValue], None, leaf, error_class),
+        method!("ec.message", "errorMark", [OptText], None, leaf, error_mark),
+        method!("ec.message", "errorStatus", [], None, leaf, error_status),
         method!("ec.message", "clearErrors", [], None, leaf, clear_errors),
         method!("ec.message", "clearAll", [], None, leaf, clear_all),
         method!("ec.message", "pushErrors", [], None, leaf, push_errors),
@@ -57,9 +64,26 @@ pub(super) static MESSAGE: HostClass = HostClass {
     shim_members: &[],
 };
 
+/// `addError(message, errorClass)`: a refusal, or an error of the class named (`fault`, `authenticationRequired`,
+/// `unauthorized`, as [`error_class`] gives it), so a script that records what it caught keeps its class (MD5-5).
 fn add_error(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let message = call.text(0).unwrap_or_default().to_string();
-    with_ec(|ec| ec.message().add_error(message))?;
+    let class = match call.opt_text(1).filter(|name| !name.is_empty()) {
+        None => ErrorClass::Refusal,
+        Some(name) => class_named(&name).unwrap_or_else(|| {
+            tracing::warn!("ec.message.addError: no error class {name}; added as a refusal");
+            ErrorClass::Refusal
+        }),
+    };
+    with_ec(|ec| ec.message().add_classed(message, class))?;
+    Ok(Ret::Undefined)
+}
+
+/// A fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a
+/// 500 that a client tries again (MD5-5).
+fn add_fault(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let message = call.text(0).unwrap_or_default().to_string();
+    with_ec(|ec| ec.message().add_fault(message))?;
     Ok(Ret::Undefined)
 }
 
@@ -99,6 +123,80 @@ fn clear_all(_: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn has_error(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(with_ec(|ec| !ec.message().errors().is_empty())?.into())
+}
+
+fn has_fault(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(with_ec(|ec| ec.message().has_fault())?.into())
+}
+
+/// An error class by its name (`refusal`, `fault`, `authenticationRequired`, `unauthorized`), or by a kind's as
+/// `moquiErrorKind` and [`error_mark`] write it (`Unauthorized`, `AuthenticationRequired`, `Conflict`, `Unavailable`...).
+fn class_named(name: &str) -> Option<ErrorClass> {
+    ErrorClass::from_name(name).or_else(|| crate::script::runtime::carried_kind(name).map(ErrorClass::of))
+}
+
+/// The class of a caught error (MD5-5): by its `moquiErrorKind` when it carries a kind, a fault kind winning over the
+/// refusal mark as the engine reads a thrown error (`oxide/errors.rs`); else a refusal for the mark `moquiRefusal`; else
+/// a fault (any other throw, or a value that is not an error).
+fn class_of(error: &Value) -> ErrorClass {
+    let Value::Map(error) = error else {
+        return ErrorClass::Fault;
+    };
+    let text = |name: &str| {
+        error
+            .get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    if let Some(kind) = crate::script::runtime::carried_kind(&text(crate::script::runtime::KIND_PROPERTY)) {
+        return ErrorClass::of(kind);
+    }
+    if text(crate::script::runtime::REFUSAL_PROPERTY) == "true" {
+        return ErrorClass::Refusal;
+    }
+    ErrorClass::Fault
+}
+
+/// `isFault(error)`: whether a caught error is a fault (a database error, a timeout), not a refusal of any class.
+fn is_fault(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok((class_of(&call.value_or_null(0)) == ErrorClass::Fault).into())
+}
+
+/// `errorClass(error)`: the class of a caught error, or with no argument of the errors now held (the one that decides
+/// their answer, null with none): `refusal`, `fault`, `authenticationRequired` or `unauthorized` (MD5-5).
+fn error_class(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let class = match call.value(0) {
+        Some(Value::Null) | None => with_ec(|ec| ec.message().class_since(crate::context::ErrorMark::default()))?,
+        Some(error) => Some(class_of(error)),
+    };
+    Ok(Ret::Value(
+        class.map_or(Value::Null, |class| Value::string(class.name())),
+    ))
+}
+
+/// `errorMark(errorClass)`: the marks for an error a script throws of that class, or of the errors now held, so a helper
+/// that clears the errors before its throw keeps them a refusal: `{moquiRefusal: true}` for refusals (no kind of its own,
+/// so a catch that maps a refusal by its reason code still does), nothing for a fault. A sign-in or an authorization
+/// refusal is marked a refusal too: thrown with its own kind it would be taken for the framework's authorization failure,
+/// which rolls back the caller's transaction and passes a caller's ignore-error (MD5-5); errors a throw restates while
+/// they are still held keep their class. `throw Object.assign(new Error(ec.message.errorsString), ec.message.errorMark())`.
+fn error_mark(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let class = match call.opt_text(0).filter(|name| !name.is_empty()) {
+        Some(name) => class_named(&name),
+        None => with_ec(|ec| ec.message().class_since(crate::context::ErrorMark::default()))?,
+    };
+    let mut mark = moqui_lib::object::ValueMap::default();
+    if class.is_some_and(|class| class != ErrorClass::Fault) {
+        mark.insert(crate::script::runtime::REFUSAL_PROPERTY.to_string(), Value::Bool(true));
+    }
+    Ok(Ret::Value(Value::Map(mark)))
+}
+
+/// `errorStatus()`: the status a web answer with the errors now held gets (`web::error_status`: 400 a refusal, 401, 403,
+/// 500 a fault), 200 with none.
+fn error_status(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    let class = with_ec(|ec| ec.message().class_since(crate::context::ErrorMark::default()))?;
+    Ok(Ret::Value(Value::I64(i64::from(class.map_or(200, ErrorClass::status)))))
 }
 
 fn clear_errors(_: &mut Call<'_>) -> Result<Ret, HostError> {

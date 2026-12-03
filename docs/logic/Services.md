@@ -32,8 +32,44 @@ ec.message.popErrors()
 ```
 
 the caller has no error, but its transaction is still rollback-only: each later service call in it is refused with
-"Transaction marked for rollback, not running service ...", and what it wrote is rolled back at the end. The same holds
+"Transaction marked for rollback, not running service ...", recorded as a fault (a web answer of 500: what marked
+it is not known), and what it wrote is rolled back at the end. The same holds
 for a Rust caller that takes the errors back (`service::shell::call_tolerant`).
+
+## The status of an answer with errors
+
+A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a transition's JSON answer by its response URL,
+`sendTextResponse`, a `/rest/s1` service call) tells a refusal from a fault by its status (`web::error_status`, MD5-5):
+
+- **400, a refusal.** Every error was added by a service or script that decided the request may not go (`addError`,
+  `addValidationError`, a parameter that fails validation), or was thrown with a client kind (`moquiErrorKind` of
+  `NotFound`, `Conflict`, `Unprocessable`, `Validation`, `BadRequest`, `MethodNotAllowed`), or with the refusal mark
+  `moquiRefusal: true` and no kind of its own (Mantle's `EntityLib.denied()`, so a portal's catch that maps a refusal
+  without a kind by its reason code still does; a helper that clears the errors it throws marks its throw with
+  `ec.message.errorMark()`, taken before the clear, which keeps their class); an entity-auto status change the status flow does not allow; a tool this package leaves out). A body
+  that throws after it recorded refusals is refusing only when its throw restates them: each of them is a whole line
+  of it, its whitespace collapsed, a validation error also as `errorsString` writes it (`if (ec.message.hasError())
+  throw new Error(ec.message.errorsString)`). A rollback-only transaction is a refusal only when the body recorded
+  refusals and no fault before it. The same request would be refused again, so a client does not retry it: a
+  chat send the outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
+- **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
+  transaction marked rollback-only with no refusal recorded (the deadline, a statement error the body caught, a fault
+  taken back), a throw after a refusal that does not restate it, a remote service's 5xx, 408, 429, 401 or 403 (this
+  server's own credentials, not the client's). `service/call.rs` `record_failure` records these with
+  `MessageFacade::add_fault`; code that catches an error and records it uses `add_caught` (`service::util::add_caught`),
+  which keeps a client kind a refusal and anything else a fault, and a script `ec.message.addError(text,
+  ec.message.errorClass(err))` (or `addFault`, `isFault`). A client tries it again. The errors are the message text only, as above.
+- **401 or 403.** A caught sign-in or authorization refusal recorded as an error keeps its class
+  (`ErrorClass::AuthenticationRequired`, `Unauthorized`), so the answer is 401 or 403, never a retried 500. An outbox
+  holds a 401 (the session) until a sign-in, and fails a 403 that carries the application's reason (no permission,
+  which a sign-in does not change). A delegated call's sign-in or authorization refusal is the local node's `_EDGE_`'s,
+  its configuration: a fault on the edge node (`edge::delegate::as_edge`). `sync_checked` with `throwOnError` keeps a
+  sign-in or a permission refusal as its kind. A screen request with no user that is refused authorization is a 401, as
+  a REST path's is; a shared device refused for now (its address, its display account) a 503 with `Retry-After`.
+
+Otherwise 401 and 403 are sign-in and authorization errors of their kind, as before. A transition
+that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for
+any error here, while its REST API answers 400; MR Moqui answers a refusal 400 in both.
 
 ## A probe call
 

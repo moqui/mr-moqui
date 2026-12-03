@@ -17,9 +17,10 @@
 //! order per target) and sends them through the proxy with the account's key, so they go while no window shows them,
 //! and for an account that is not the current one.
 //!
-//! WebrootChat.js's rules: no answer, 408, 429 or 5xx is tried again after 2, 5, 15, then 60 seconds; 401 or 403 is held
-//! until the user signs in again or the key is renewed (`Store::outbox_release_held`); another 4xx fails with the
-//! server's message, for the user to retry or discard. A chat send answered is acknowledged and kept for its pushed
+//! WebrootChat.js's rules: no answer, 408, 429 or 5xx is tried again after 2, 5, 15, then 60 seconds; 401, or a 403
+//! with no reason (a proxy's, not the application's), is held until the user signs in again or the key is renewed
+//! (`Store::outbox_release_held`); a 403 with the application's reason (no permission: permanent) and another 4xx fail
+//! with the server's message, for the user to retry or discard. A chat send answered is acknowledged and kept for its pushed
 //! echo (`push::echo_ref`), which removes it; a mark-read, a mail send and a mail state change answered are removed. A
 //! mail send is three steps, each taken once by its `clientRef` (stage 2), so a retry runs them all again: the draft
 //! saved, each of its files uploaded, and sent (an answer with `duplicate` is a send that went before). An operation
@@ -215,7 +216,18 @@ enum Outcome {
     Conflict { current: Value, payload: Option<Value> },
     /// No longer in the outbox (discarded, its echo came, its account's data deleted): nothing to change.
     Gone,
+    /// Done in part: what failed on the server (a fault, not a refusal: a lock timeout, a deadlock) is sent again after
+    /// the backoff, as `payload`, a mail state change narrowed to those threads under a request ref of its own (MD5-5).
+    Partly { payload: Value, message: Option<String> },
+    /// What failed on the server every time, [`FAULT_ROUNDS`] times: not changed, as `payload` (narrowed to those
+    /// threads), its rows put back and the reason kept for the user, Retry or Discard; it holds up nothing after it.
+    GaveUp { payload: Value, message: String },
 }
+
+/// The sends in all of a mail state change's threads that failed on the server (the first and four again) before they
+/// are taken as not changed (MD5-5):
+/// a lock timeout clears in a send or two, a thread that fails every time must not hold up the account's later changes.
+pub(crate) const FAULT_ROUNDS: u64 = 5;
 
 /// Send what is due of one account, claim by claim, until nothing is due.
 pub(crate) fn flush(job: &Job<'_>) -> Flushed {
@@ -259,10 +271,14 @@ pub(crate) fn flush(job: &Job<'_>) -> Flushed {
                 other => (other, false),
             };
             // a refused one does not hold up its target (the store's order rule); one to retry or held does
-            if let Outcome::NotSent(status, _) = &outcome {
-                if classify(*status) != Next::Fail && !meshed {
-                    stopped.insert(order);
-                }
+            // and a part sent again (MD5-5) holds it up as a retry does
+            let holds = match &outcome {
+                Outcome::NotSent(status, _) => classify(*status) != Next::Fail && !meshed,
+                Outcome::Partly { .. } => true,
+                _ => false,
+            };
+            if holds {
+                stopped.insert(order);
             }
             settle(job, &op, outcome, &mut flushed);
         }
@@ -328,6 +344,43 @@ fn settle(job: &Job<'_>, op: &OutboxOp, outcome: Outcome, flushed: &mut Flushed)
             with(job.store, |store| store.outbox_remove(&op.id).map(|_| ()))
         }
         Outcome::Gone => return,
+        Outcome::Partly { payload, message } => {
+            tracing::info!("Outbox {} ({}): done in part, the rest tried again", op.id, op.kind);
+            with(job.store, |store| {
+                store.atomic(|store| {
+                    store.outbox_set_payload(&op.id, &payload.to_string())?;
+                    store
+                        .outbox_update(
+                            &op.id,
+                            &update(OutboxState::Retry, now + backoff_ms(op.attempts), message),
+                        )
+                        .map(|_| ())
+                })
+            })
+        }
+        Outcome::GaveUp { payload, message } => {
+            tracing::info!(
+                "Outbox {} ({}): failed on the server every time, not changed",
+                op.id,
+                op.kind
+            );
+            with(job.store, |store| {
+                store.atomic(|store| {
+                    // the threads' rows as they were, read again; the undo then goes, as a conflict's does
+                    if let Err(err) = outbox::undo_mail_state(store, &payload, None) {
+                        tracing::warn!("Outbox {}: the threads' rows were not put back: {err}", op.id);
+                    }
+                    let mut kept = payload.clone();
+                    if let Some(map) = kept.as_object_mut() {
+                        map.remove("undo");
+                    }
+                    store.outbox_set_payload(&op.id, &kept.to_string())?;
+                    store
+                        .outbox_settle(&op.id, &update(OutboxState::Failed, now, Some(message)), 0, None)
+                        .map(|_| ())
+                })
+            })
+        }
         Outcome::Paused => {
             put_back(job, op);
             return;
@@ -736,7 +789,7 @@ fn file_heard(job: &Job<'_>, flushed: &mut Flushed) {
 /// Maps' save of a place (`store#Place`), once by its `clientRef` (plans/archive/Maps-Offline.md §2.5): done when it was
 /// applied (or a duplicate of one that was), not sent with the server's reason when it was refused. A 403 with the
 /// server's JSON (the user may not use Maps) fails with its reason rather than waiting for a sign-in, so it holds up no
-/// later place; a 403 without one (a key the server no longer takes) is held as any other.
+/// later place; a 403 without one (a proxy's) is held as any other.
 fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
     if !job.server.place_queue() {
         return Outcome::NotSent(400, Some("A place saved offline needs a newer server".to_string()));
@@ -915,17 +968,22 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
         .filter(|entry| entry["reason"].as_str() == Some("conflict"))
         .cloned()
         .collect();
-    if failed.len() > conflicts.len() {
+    // a target that failed on the server rather than was refused (a lock timeout, a deadlock) is not lost (MD5-5)
+    let faults: Vec<Value> = failed
+        .iter()
+        .filter(|entry| entry["fault"].as_bool() == Some(true))
+        .cloned()
+        .collect();
+    if failed.len() > conflicts.len() + faults.len() {
         tracing::warn!(
             "Outbox {}: some threads were not changed: {}",
             op.id,
             json["failedList"]
         );
     }
-    if conflicts.is_empty() {
+    if conflicts.is_empty() && faults.is_empty() {
         return Outcome::Done(None);
     }
-    // the operation keeps the threads that conflict, for the user to see, retry or discard
     let key_of = |target: &Value| {
         let id = target["emailMessageId"]
             .as_str()
@@ -934,20 +992,90 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             .unwrap_or("");
         format!("{}:{id}", target["store"].as_str().unwrap_or("email"))
     };
-    let mut narrowed = payload.clone();
-    let kept: Vec<Value> = payload["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|target| {
-            let key = key_of(target);
-            conflicts
-                .iter()
-                .any(|entry| entry["key"].as_str() == Some(key.as_str()))
-        })
-        .cloned()
-        .collect();
-    narrowed["targets"] = Value::Array(kept);
+    // the payload narrowed to the threads of `entries`, its undo rows to theirs (the others are the server's now)
+    let narrowed_to = |entries: &[Value]| {
+        let keys: Vec<String> = payload["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(key_of)
+            .filter(|key| entries.iter().any(|entry| entry["key"].as_str() == Some(key.as_str())))
+            .collect();
+        let mut narrowed = payload.clone();
+        let kept: Vec<Value> = payload["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| keys.contains(&key_of(target)))
+            .cloned()
+            .collect();
+        // the undo rows of the kept targets, by the targets' own row keys
+        let rows: Vec<String> = kept.iter().filter_map(outbox::target_key).collect();
+        narrowed["targets"] = Value::Array(kept);
+        if payload["undo"].is_array() {
+            let undo: Vec<Value> = payload["undo"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| {
+                    row["threadId"]
+                        .as_str()
+                        .is_some_and(|id| rows.iter().any(|key| key == id))
+                })
+                .cloned()
+                .collect();
+            narrowed["undo"] = Value::Array(undo);
+        }
+        narrowed
+    };
+    if !faults.is_empty() {
+        let message = faults
+            .iter()
+            .filter_map(|entry| entry["message"].as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let rounds = payload["faultRounds"].as_u64().unwrap_or(0) + 1;
+        if rounds >= FAULT_ROUNDS {
+            // failed every time: not changed, and the threads that conflict shown with them
+            if !conflicts.is_empty() {
+                let mut both: Vec<Value> = faults.clone();
+                both.extend(conflicts.iter().cloned());
+                return Outcome::Conflict {
+                    current: json!({ "conflicts": conflicts, "failed": faults }),
+                    payload: Some(narrowed_to(&both)),
+                };
+            }
+            let narrowed = narrowed_to(&faults);
+            if narrowed["targets"].as_array().is_none_or(Vec::is_empty) {
+                return Outcome::NotSent(400, Some(format!("Not made: {message}")));
+            }
+            return Outcome::GaveUp {
+                payload: narrowed,
+                message: format!("Could not be changed: {message}"),
+            };
+        }
+        // the threads that failed, with those that conflict (they come back as a conflict once the rest went), sent again
+        // under a new request ref: the request's own ref answers what it answered the first time
+        let mut again: Vec<Value> = faults.clone();
+        again.extend(conflicts.iter().cloned());
+        let mut narrowed = narrowed_to(&again);
+        if narrowed["targets"].as_array().is_none_or(Vec::is_empty) {
+            // no thread of the operation is named: nothing of it to send again, so it is not made: its rows are put back,
+            // as for a refusal
+            return Outcome::NotSent(400, Some(format!("Not made: {message}")));
+        }
+        let Ok(reference) = crate::store::new_client_ref() else {
+            return Outcome::NotSent(0, Some("No random source for a request ref".to_string()));
+        };
+        narrowed["requestRef"] = json!(reference);
+        narrowed["faultRounds"] = json!(rounds);
+        return Outcome::Partly {
+            payload: narrowed,
+            message: (!message.is_empty()).then_some(message),
+        };
+    }
+    // the operation keeps the threads that conflict, for the user to see, retry or discard
+    let narrowed = narrowed_to(&conflicts);
     Outcome::Conflict {
         current: json!({ "conflicts": conflicts }),
         payload: Some(narrowed),
@@ -1310,21 +1438,32 @@ fn is_ok(sent: &Sent) -> bool {
 
 /// An answer that is not a success, with the server's message.
 fn not_sent(sent: &Sent) -> Outcome {
-    Outcome::NotSent(sent.status(), errors_of(&sent.json()))
+    let errors = errors_of(&sent.json());
+    // a 403 the application answered with its reason is a permission refusal, permanent: not sent, shown, holding up
+    // nothing (MD5-5); a 403 with no reason (a proxy's, not the application's) is held for a sign-in, as a 401 is (a key
+    // the server no longer takes, a request with no user); a device refused for now is a 503, tried again
+    if sent.status() == 403 {
+        if let Some(why) = errors {
+            return Outcome::NotSent(400, Some(format!("Not sent: not allowed: {why}")));
+        }
+    }
+    Outcome::NotSent(sent.status(), errors)
 }
 
 /// The server's message in an answer's JSON (`errors`, text or a list), if any.
 fn errors_of(json: &Value) -> Option<String> {
-    match &json["errors"] {
-        Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
-        Value::Array(list) if !list.is_empty() => Some(
-            list.iter()
-                .map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string))
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        _ => None,
-    }
+    // as WebrootChat.js reads it: the text, or a list's texts joined, trimmed; none when that is empty
+    let text = match &json["errors"] {
+        Value::String(text) => text.clone(),
+        Value::Array(list) => list
+            .iter()
+            .map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// `POST` a form to `path`.

@@ -99,6 +99,18 @@ pub(crate) fn chat_room_of(tag: &str) -> Option<&str> {
     tag.trim().strip_prefix("chat-").and_then(crate::calls::call_id)
 }
 
+/// What a read clears of the native code's chat notifications (`ChatNotifications.clearRoom`): every room of the account
+/// (`*`, Mark all read: each up to its newest), or one room up to `up_to`, the message it was read up to (0: not known,
+/// up to its newest), so a newer message's notification stays and nothing at or below it shows again. None for a tag
+/// that is no room's.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn chat_clear_of(tag: &str, up_to: Option<i64>) -> Option<(&str, i64)> {
+    if tag.trim() == CHAT_ALL_TAG {
+        return Some(("*", 0));
+    }
+    chat_room_of(tag).map(|room| (room, up_to.filter(|seq| *seq > 0).unwrap_or(0)))
+}
+
 /// The title of a page's notification (SEC-CLI-119), which shows as the app's own: the shell's (`from_shell`, by its
 /// page and nonce) as it gave it; any other page's after the host of the server its pages were opened for (`server`),
 /// so a page of one account's server cannot speak as the app or as another server.
@@ -178,21 +190,21 @@ fn link_key(app: &AppHandle) -> Option<Vec<u8>> {
     crate::native::link_key(&state.core)
 }
 
-/// Remove the notification of `tag` of the account signed in (a room read here: its notification goes, §7.2 rule 3):
-/// the page's own, and a room's the native code shows from a push (`ChatNotifications.clear`; the server sends no
-/// clear to the device that read).
+/// Remove the notification of `tag` of the account signed in (a room read here or on another device, up to `up_to`,
+/// the message read: its notification goes, §7.2 rule 3): the page's own, and a room's the native code shows from a
+/// push (`ChatNotifications.clear`, which keeps a newer message's; the server sends no clear to the device that read).
 #[tauri::command(async)]
-pub(crate) fn notify_clear(app: AppHandle, tag: String) -> Result<(), String> {
+pub(crate) fn notify_clear(app: AppHandle, tag: String, up_to: Option<i64>) -> Result<(), String> {
     let account = host(&app).ok().and_then(|host| host.signed_in());
     #[cfg(target_os = "android")]
     if let Some(account) = account.as_deref() {
-        // every room of the account (Mark all read), or one room
-        if tag.trim() == CHAT_ALL_TAG {
-            crate::android::chat_clear(account, "*")?;
-        } else if let Some(room) = chat_room_of(&tag) {
-            crate::android::chat_clear(account, room)?;
+        // every room of the account (Mark all read), or one room up to the message read
+        if let Some((room, seq)) = chat_clear_of(&tag, up_to) {
+            crate::android::chat_clear(account, room, seq)?;
         }
     }
+    #[cfg(not(target_os = "android"))]
+    let _ = up_to;
     let Some(id) = tag_id(account.as_deref(), Some(&tag)) else {
         return Ok(());
     };

@@ -67,6 +67,13 @@ object PushCheck {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0L
         return try {
             val manager = context.getSystemService(ActivityManager::class.java) ?: return 0L
+            // a swipe from the recent apps is a user's request too (its subreason, not public, tells them apart) and
+            // leaves pushes working; Android 15+ says whether this process started after a force stop
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                manager.getHistoricalProcessStartReasons(1).firstOrNull()?.wasForceStopped() != true
+            ) {
+                return 0L
+            }
             manager.getHistoricalProcessExitReasons(context.packageName, 0, 5)
                 .firstOrNull { it.reason == ApplicationExitInfo.REASON_USER_REQUESTED }?.timestamp ?: 0L
         } catch (err: Exception) {

@@ -4011,7 +4011,9 @@
             callKeys() { return moqui.callKeys ? moqui.callKeys.state : null; }
         },
         watch: {
-            callSessionId() { this.load(); },
+            // another call on the same screen (the phone's Answer of the next call while this one shows): its own answer,
+            // once; answered stayed true from the call before, and the phone's next Answer joined nothing
+            callSessionId() { this.answered = false; this.load(); },
             // the desktop client's connection back: the call as it is now
             offline(off) { if (!off) this.load(); }
         },
@@ -4030,8 +4032,12 @@
             t,
             load() {
                 if (!this.callSessionId) return;
+                // the call this load is for: a late answer of the call before (a leave's load as the next call's screen
+                // opens) is dropped, or it would take the next call's Answer and tell the app that call was left
+                const asked = this.callSessionId;
                 this.loading = true;
-                moqui.call.request("callState", { callSessionId: this.callSessionId }, "GET").then((json) => {
+                moqui.call.request("callState", { callSessionId: asked }, "GET").then((json) => {
+                    if (this.callSessionId !== asked) return;
                     this.view = json.call || null;
                     this.loading = false;
                     // answered on the mobile app's call screen (answer=true, and the host's one answer for it): answered and
@@ -4043,6 +4049,9 @@
                         const id = this.callSessionId;
                         moqui.call.takeHostAnswer(id).then((taken) => {
                             if (!taken) return;
+                            // the screen moved on to another call meanwhile: its view is that call's, so this one is not
+                            // answered from it, and the app is told at once rather than waiting for a join
+                            if (this.callSessionId !== id) { moqui.call.hostCallState(id, "left"); return; }
                             const v = this.view;
                             if (v && v.myLegStatus === "offered" && !this.e2eeUnsupported && !this.offline && !this.keysInShell) {
                                 // call waiting answered on the phone: the call this page is in goes on hold first
@@ -4061,7 +4070,7 @@
                     if (this.view && this.view.kind === "phone") this.video = false;
                     if (this.view && !this.inThis && this.view.status !== "ended" && !this.keysInShell) this.startPreview();
                     if (this.view && this.inThis) moqui.call.loadCaptions(this.callSessionId);
-                }, () => (this.loading = false));
+                }, () => { if (this.callSessionId === asked) this.loading = false; });
             },
             listDevices() {
                 const media = root.navigator && root.navigator.mediaDevices;
@@ -4151,7 +4160,7 @@
             }
         },
         template:
-            '<div class="m-call column" data-call-keys :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
+            '<div class="m-call column no-wrap" data-call-keys :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
             '<div v-if="!(inThis && compactLayout)" class="row items-center"><q-btn v-if="panel" flat round dense icon="sym_o_close" class="q-mr-xs" :aria-label="t(\'Close the panel\')" @click="moquiCall().closePanel()"></q-btn><div class="text-h6 q-mr-md">{{known ? (known.participants || []).filter(p => p.userId !== moquiCallMe()).map(p => p.displayName).join(\', \') || t(\'Call\') : t(\'Call\')}}</div>' +
             '<q-chip dense square :color="known && known.status === \'ended\' ? \'grey-6\' : \'positive\'" text-color="white">{{stateText}}</q-chip>' +
             '<q-chip v-if="recording" dense square :color="recording.state === \'recording\' ? \'negative\' : \'warning\'" text-color="white" icon="sym_o_fiber_manual_record" class="m-call-recording">{{recordingText}}</q-chip>' +

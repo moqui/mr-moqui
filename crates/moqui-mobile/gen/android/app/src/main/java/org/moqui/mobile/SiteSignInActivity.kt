@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -83,6 +84,16 @@ class SiteSignInActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) = check()
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = check()
+
+            // the app's WebViews share one renderer: its end, unhandled here, would end the app's whole process
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w("SiteSignIn", "The renderer is gone: the ${known.title} sign-in closes")
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                if (web === view) web = null
+                answer("")
+                return true
+            }
         }
 
         val root = LinearLayout(this).apply {

@@ -271,7 +271,8 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameters({shareId: String(shareId ?? ''), latitude: value('latitude'), longitude: value('longitude'), accuracy: value('accuracy'),
                         heading: value('heading'), speed: value('speed'), audienceVersion: value('audienceVersion'), observedDate: value('observedDate') && Number.isFinite(observed) ? new Date(observed) : null})
                     .call() || {}
-                answer = {statusCode: Number(out.statusCode) || (ec.message.hasError() ? 400 : 200), reasonCode: out.reasonCode || null,
+                // the errors' status (MD5-5): a fault 500, tried again; 401 or 403 a sign-in; a refusal 400, passed over
+                answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
                     retryAfterSeconds: out.retryAfterSeconds == null ? null : Number(out.retryAfterSeconds)}
             } catch (err) {
                 // the failure's text may hold what was posted: it is not logged or answered

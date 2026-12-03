@@ -1439,7 +1439,7 @@ pub(crate) fn run_job(job: JobRun) {
         Ok(results) => results,
         Err(err) => {
             tracing::error!(job = %job.job_name, error = %err, "error in service job call");
-            context.message().add_error(err.to_string());
+            context.message().add_caught(&err);
             BTreeMap::new()
         }
     };

@@ -28,6 +28,8 @@ class ChatActionReceiver : BroadcastReceiver() {
             REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY_TEXT)?.toString()?.trim()
                 if (text.isNullOrEmpty()) return
+                // now: signed out while the reply is queued, its text is not shown again
+                val stamp = ChatNotifications.receivedAt()
                 val pending = goAsync()
                 Native.work {
                     var sent = false
@@ -37,20 +39,33 @@ class ChatActionReceiver : BroadcastReceiver() {
                         else { sent = true; FlushWorker.background(app) }
                     } finally {
                         // queued: the room's notification goes; not: it says so, with the text kept to send from the app
-                        if (sent) ChatNotifications.clear(app, account, room) else ChatNotifications.replyFailed(app, account, room, text)
+                        // the room's notification is posted again (or goes) either way: Android spins its reply until then
+                        if (sent) {
+                            if (!ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })) ChatNotifications.repost(app, account, room)
+                        } else {
+                            ChatNotifications.replyFailed(app, account, room, text, stamp)
+                            ChatNotifications.repost(app, account, room)
+                        }
                         pending.finish()
                     }
                 }
             }
             READ -> {
+                val stamp = ChatNotifications.receivedAt()
                 val pending = goAsync()
                 Native.work {
                     try {
                         val why = outbox.read(app, account, room, eventSeq)
-                        if (why != null) Log.w(ChatNotifications.TAG, "The read was not queued: $why")
-                        else FlushWorker.background(app)
+                        if (why != null) {
+                            // not queued: the notification stays, to mark read again or open, and a notice says so
+                            Log.w(ChatNotifications.TAG, "The read was not queued: $why")
+                            ChatNotifications.readFailed(app, account, room, stamp)
+                        } else {
+                            FlushWorker.background(app)
+                            // read up to the message it showed: a newer one that came meanwhile stays
+                            ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })
+                        }
                     } finally {
-                        ChatNotifications.clear(app, account, room)
                         pending.finish()
                     }
                 }

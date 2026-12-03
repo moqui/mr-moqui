@@ -275,13 +275,21 @@
                 && (threadRoot == null ? item.threadRootEventSeq == null : Number(item.threadRootEventSeq) === Number(threadRoot)))
                 .map((item) => (chat.outboxExpired(item, now) ? Object.assign({}, item, { status: "failed", expired: true }) : item));
         },
-        // What a send that did not go does next, by its HTTP status: retry (0 no answer, 408, 429, 5xx), hold (401 and 403,
-        // until the user is signed in again) or fail (another 4xx, or an answer with no message).
-        classify(status) {
+        // What a send that did not go does next, by its HTTP status: retry (0 no answer, 408, 429, 5xx), hold (401, and a
+        // 403 with no reason: until the user is signed in again) or fail (a 403 with the application's reason, a permission
+        // refusal that signing in again does not change; another 4xx; an answer with no message). As moqui-client's.
+        classify(status, json) {
             const code = Number(status) || 0;
             if (code === 0 || code === 408 || code === 429 || code >= 500) return "retry";
+            if (code === 403 && chat.errorsText(json)) return "fail";
             if (code === 401 || code === 403) return "hold";
             return "fail";
+        },
+        // The server's message in an answer's errors (a text, or a list's texts joined), trimmed; "" for none. As moqui-client's.
+        errorsText(json) {
+            const errors = json && json.errors;
+            if (errors == null) return "";
+            return (Array.isArray(errors) ? errors.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(" ") : String(errors)).trim();
         },
         // the wait before try number attempts + 1: 2, 5, 15, then 60 seconds
         backoff(attempts) { return BACKOFF[Math.min(Math.max(Number(attempts) || 1, 1), BACKOFF.length) - 1]; },
@@ -359,7 +367,8 @@
                 if (message.kind === "read") {
                     if (message.all) Object.keys(state.unread).forEach((roomId) => { state.unread[roomId] = { unread: 0, mentions: 0 }; });
                     else if (message.chatRoomId) state.unread[message.chatRoomId] = { unread: 0, mentions: 0 };
-                    return { kind: "read", chatRoomId: message.chatRoomId || null, userId: me, all: !!message.all, lastReadEventSeq: message.lastReadEventSeq };
+                    return Object.assign({ kind: "read", chatRoomId: message.chatRoomId || null, userId: me, all: !!message.all, lastReadEventSeq: message.lastReadEventSeq },
+                        message.markUnread ? { unread: true } : {});
                 }
                 if (message.kind === "room") {
                     if (message.action === "left") delete state.unread[message.chatRoomId];
@@ -745,8 +754,12 @@
             const host = chat.notifyHost();
             if (!host) return;
             if (done.kind === "read" && done.userId === chat.me) {
-                // read here or on another device: the room's notification goes (rule 3)
+                // marked unread from a message (here or on another device): nothing is read, no notification goes
+                if (done.unread) return;
+                // read here or on another device: the room's notification goes (rule 3), up to the message read (a phone
+                // keeps a newer message's notification, and shows nothing at or below it again)
                 const rooms = done.all ? Object.keys(chat.notifiedRooms) : done.chatRoomId ? [done.chatRoomId] : [];
+                const upTo = !done.all && Number(done.lastReadEventSeq) > 0 ? Number(done.lastReadEventSeq) : undefined;
                 // every room read (Mark all read): the app's notifications of the account all go, a phone's from its
                 // pushes too, which this page never showed
                 if (done.all && host.notifyClear) Promise.resolve(host.notifyClear("chat-*")).catch(() => null);
@@ -754,7 +767,7 @@
                 rooms.forEach((roomId) => {
                     delete chat.notifiedRooms[roomId];
                     delete shown[roomId];
-                    if (host.notifyClear) Promise.resolve(host.notifyClear("chat-" + roomId)).catch(() => null);
+                    if (host.notifyClear) Promise.resolve(host.notifyClear("chat-" + roomId, upTo)).catch(() => null);
                 });
                 chat.writeShown(host, shown);
                 return;
@@ -1255,7 +1268,7 @@
         inFlight: {},
         // a send that did not go: tried again later, held, or failed with the server's message
         notSent(item, status, json) {
-            const next = chat.classify(status);
+            const next = chat.classify(status, json);
             const attempts = Number(item.attempts || 0) + 1;
             const errors = json && json.errors ? (Array.isArray(json.errors) ? json.errors.join(" ") : String(json.errors)) : null;
             if (next === "retry") {

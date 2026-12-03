@@ -119,4 +119,163 @@ class ChatRulesTest {
         assertEquals("$a:Gina", ChatRules.personKey(a, null, "Gina"))
         assertEquals("$a:Gina", ChatRules.personKey(a, "null", "Gina"))
     }
+
+    private class Clock(var now: Long = 1_000_000L) {
+        fun order(keep: Int = 500) = ChatRules.RoomOrder({ now }, keep)
+    }
+
+    private val none: () -> Pair<Long, Long>? = { null }
+    private val showing = { true }
+    private val gone = { false }
+
+    @Test
+    fun anEarlierMessageNeverReplacesTheShownNewerOne() {
+        val clock = Clock()
+        val order = clock.order()
+        assertTrue(order.take("r", 30, none, showing))
+        // straight after (the newest in memory, not Android's lagging list) and long after, while it shows
+        assertFalse(order.take("r", 28, none, showing))
+        clock.now += 10 * 60_000
+        assertFalse("a push delayed for minutes, the newer one still shown", order.take("r", 28, none, showing))
+        assertTrue("the same message (shown again)", order.take("r", 30, none, showing))
+        assertTrue(order.take("r", 31, none, showing))
+        assertTrue("another room is its own", order.take("other", 5, none, showing))
+    }
+
+    @Test
+    fun notShownAnEarlierMessageIsDroppedOnlyWhileTheListMayLag() {
+        val clock = Clock()
+        val order = clock.order()
+        assertTrue(order.take("r", 5_000, none, gone))
+        assertFalse("in the window Android's list may not show it yet", order.take("r", 3, none, gone))
+        clock.now += ChatRules.ORDER_WINDOW_MS
+        assertFalse("shown: still dropped", order.take("r", 3, none, showing))
+        assertTrue("dismissed: a server whose seqs started again shows", order.take("r", 3, none, gone))
+        assertTrue(order.take("r", 4, none, showing))
+    }
+
+    @Test
+    fun aReadRoomShowsNoMessageAtOrBelowWhereItWasReadAndANewerOneStays() {
+        val clock = Clock()
+        val order = clock.order()
+        assertTrue(order.take("r", 40, none, showing))
+        assertTrue(order.take("r", 41, none, showing))
+        // read up to 41 on the desktop (the server's clear), or by Mark read on 41: the notification goes
+        assertTrue(order.read("r", 41) { 41L })
+        assertFalse("40's late push: read already", order.take("r", 40, none, gone))
+        clock.now += 10 * ChatRules.ORDER_WINDOW_MS
+        assertFalse("long after, the notification gone: still read", order.take("r", 40, none, gone))
+        assertTrue("42 came after the read: it shows", order.take("r", 42, none, gone))
+        // 43 opened just before a Mark read of 42: the read keeps it
+        assertTrue(order.take("r", 43, none, showing))
+        assertFalse("the newer message stays", order.read("r", 42) { 43L })
+        assertEquals(42L, order.readUpTo("r"))
+        assertTrue(order.take("r", 43, none, showing))
+    }
+
+    @Test
+    fun aReadGoesByWhatTheNotificationShowsAndAFreshProcessReadsIt() {
+        val order = Clock().order()
+        // a process started for the read: nothing taken, the notification shows 12 (its extras)
+        assertFalse("read up to 8 while 12 shows: it stays", order.read("r", 8) { 12L })
+        assertFalse("12 is the room's newest now: 11 does not show", order.take("r", 11, none, showing))
+        assertTrue("read up to 12: it goes", order.read("r", 12) { 12L })
+        // 13 taken but not posted yet, 12 shows: a read up to 12 cancels 12, and 13 (above the floor) is still posted
+        assertTrue(order.take("r", 13, none, showing))
+        assertTrue(order.read("r", 12) { 12L })
+        assertEquals(12L, order.readUpTo("r"))
+        assertTrue("nothing shows: goes", order.read("r", 12) { null })
+    }
+
+    @Test
+    fun aReadWithNoSeqIsUpToTheRoomsNewest() {
+        val order = Clock().order()
+        assertTrue("nothing taken: goes", order.read("empty", null))
+        order.take("r", 30, none, showing)
+        assertTrue("the room shown in the app: up to 30", order.read("r", null) { 30L })
+        assertFalse(order.take("r", 29, none, gone))
+        assertTrue(order.take("r", 31, none, gone))
+        assertTrue("a read never lowers the floor", order.read("r", 10).let { order.readUpTo("r") == 30L })
+    }
+
+    @Test
+    fun aPushWithNoSeqShowsAndChangesNothing() {
+        val order = Clock().order()
+        assertTrue(order.take("r", 30, none, showing))
+        assertTrue(order.take("r", 0, none, showing))
+        assertFalse("the newest is still 30", order.take("r", 29, none, showing))
+    }
+
+    @Test
+    fun theNotificationShownOrdersAProcessThatTookNone() {
+        val clock = Clock()
+        val order = clock.order()
+        var asked = 0
+        val shown: () -> Pair<Long, Long>? = { asked++; Pair(30L, clock.now - 1_000) }
+        assertFalse(order.take("r", 28, shown, showing))
+        assertTrue(order.take("r", 31, shown, showing))
+        assertEquals("read once, then kept", 1, asked)
+    }
+
+    @Test
+    fun aSignOutGatesWhatWasReceivedBeforeItAndForgetsTheAccountsRooms() {
+        val order = Clock().order()
+        order.take("chat-a/1", 30, none, showing)
+        order.read("chat-a/1", 30)
+        order.take("chat-b/1", 30, none, showing)
+        val received = order.now()
+        assertFalse(order.signedOutSince("a", received))
+        order.signedOut("chat-a/", "a")
+        assertTrue("received before the sign-out: not shown", order.signedOutSince("a", received))
+        assertFalse("another account", order.signedOutSince("b", received))
+        assertFalse("received after it", order.signedOutSince("a", order.now()))
+        assertTrue("its rooms forgotten (signed in again)", order.take("chat-a/1", 12, none, showing))
+        assertFalse("another account's room is kept", order.take("chat-b/1", 12, none, showing))
+    }
+
+    @Test
+    fun onlyTheRoomsKeptAreRememberedAndWhereTheyWereRead() {
+        val order = Clock().order(keep = 2)
+        order.take("r1", 30, none, showing)
+        order.read("r1", 30)
+        order.take("r2", 30, none, showing)
+        order.take("r3", 30, none, showing)
+        assertEquals("the oldest room went, how far it was read too", 0L, order.readUpTo("r1"))
+        assertTrue("and its newest", order.take("r1", 12, none, showing))
+        // a fresh process's read keeps what shows as the room's newest, and lets the oldest go as a push does
+        val fresh = Clock().order(keep = 1)
+        fresh.take("old", 30, none, showing)
+        fresh.read("new", 5) { 7L }
+        assertTrue("the oldest room let go", fresh.take("old", 12, none, showing))
+    }
+
+    @Test
+    fun aPostWithNoneForAMomentGoesAtOnceTheNextWaits() {
+        val clock = Clock()
+        val order = clock.order()
+        assertEquals(0L, order.postDelay())
+        order.posted()
+        assertEquals(ChatRules.POST_DELAY_MS, order.postDelay())
+        clock.now += 150
+        assertEquals(ChatRules.POST_DELAY_MS - 150, order.postDelay())
+        clock.now += ChatRules.POST_DELAY_MS
+        assertEquals(0L, order.postDelay())
+        assertTrue("posts stay under Android's five a second", ChatRules.POST_DELAY_MS >= 250 && ChatRules.POSTS_PER_BATCH <= 4)
+    }
+
+    @Test
+    fun theSummaryCountsTheRoomsShownAndJustPostedAndPostsAChangeOrAGoneOne() {
+        val order = Clock().order()
+        var asked = 0
+        val shown = { asked++; true }
+        // Android's list lags: the room just posted is not in it yet
+        assertEquals(2, order.summaryCount("a", listOf("chat-a/1"), listOf("chat-a/2"), shown))
+        assertEquals("a new count asks nothing", 0, asked)
+        assertNull("the same count, shown: not posted again", order.summaryCount("a", listOf("chat-a/1", "chat-a/2"), listOf("chat-a/2"), shown))
+        assertEquals("the same count, swiped or tapped away: posted again", 2,
+            order.summaryCount("a", listOf("chat-a/1", "chat-a/2"), listOf("chat-a/2"), { false }))
+        assertEquals(3, order.summaryCount("a", listOf("chat-a/1", "chat-a/2"), listOf("chat-a/3"), shown))
+        order.summaryGone("a")
+        assertEquals(3, order.summaryCount("a", listOf("chat-a/1", "chat-a/2", "chat-a/3"), emptyList(), shown))
+    }
 }

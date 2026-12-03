@@ -457,6 +457,9 @@ pub struct DelegateCall {
 pub struct DelegateAnswer {
     pub result: serde_json::Value,
     pub errors: Vec<String>,
+    /// For each of `errors`, its class (MD5-5): a refusal, a fault, a sign-in or an authorization refusal; one with no
+    /// class is a fault. The link carries it as `classes`, and as `faults` for a node of the first MD5-5 round.
+    pub classes: Vec<crate::context::ErrorClass>,
 }
 
 /// The edge link of this process, installed by the host.

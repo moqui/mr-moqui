@@ -1136,8 +1136,10 @@ its send transition, `params` its other parameters, `text` what its pending row 
 it (in the desktop client the host's outbox keeps and sends it instead: below, In the desktop app); the server answers a clientRef it has seen with the first message (`duplicate`), so a message is posted once however often it is tried.
 `send` resolves `{sent: true, json}` when answered now, `{queued: true}` when it waits, `{failed: true, error}` when refused, and rejects when
 the outbox cannot keep it (50 items, 64 KB each). A send that did not go is classified by its status (`classify`): no answer, 408, 429 and
-5xx try again after `backoff` (2, 5, 15, then 60 seconds); 401 and 403 hold until the next flush that sends all; another 4xx, or an answer
-with no message, fails with the server's message (the row's Retry and Delete). `flush` sends what is due, oldest first and one at a time:
+5xx try again after `backoff` (2, 5, 15, then 60 seconds); 401, and a 403 with no reason, hold until the next flush that sends all; a 403
+with the application's reason (no permission) fails; another 4xx, or an answer
+with no message, fails with the server's message (the row's Retry and Delete); the server answers a refusal (a room the user is no
+longer in) 400 and a fault 500 ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). `flush` sends what is due, oldest first and one at a time:
 every 2 seconds, and all of it when the store starts, when the browser is back online and when the socket opens. Offline nothing is asked:
 the items wait. An item with files fails after 20 hours, before `clean#PendingAttachments` removes its files. A pushed event of the user
 with the item's clientRef takes it out (sent from another tab, or its answer lost). The pure parts are `outboxAdd`, `outboxRemove`,
