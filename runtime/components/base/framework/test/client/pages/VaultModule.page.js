@@ -108,3 +108,31 @@ test("in the desktop or mobile app the client calls the app's native vault and l
         window.fetch = pageFetch;
     }
 });
+
+test("in the app, a vault page the app no longer lets call (it left for another screen and came back) loads itself again, once", async () => {
+    // a desktop run, 2026-12-03: back on the Vault page by the app's menu, the key's passphrase was answered with the app's
+    // refusal and nothing more; the app lets a vault screen call again only as a new document
+    const refusal = "Only the vault's own screens may use the vault";
+    let refused = true;
+    window.moquiDesktop = { vault: {
+        call: async (op) => { if (refused) throw new Error(refusal); return { op }; },
+        memory: async (action) => { if (refused) throw new Error(refusal); return { action, available: true }; },
+    } };
+    const reloads = [];
+    sessionStorage.removeItem("moqui.vault.reloadedAt");
+    try {
+        const app = new window.MoquiVaultClient({ reload: () => reloads.push(Date.now()) });
+        await assert.rejects(app.deviceMemory(), /vault's own screens/);
+        assert.equal(reloads.length, 1, "the page loads itself again");
+        await assert.rejects(app.call("status"), /vault's own screens/);
+        assert.equal(reloads.length, 1, "not again at once: a page refused as a new document does not loop");
+        // another refusal or error is the caller's to show
+        refused = false;
+        window.moquiDesktop.vault.call = async () => { throw new Error("No account is signed in"); };
+        await assert.rejects(app.call("status"), /No account/);
+        assert.equal(reloads.length, 1);
+    } finally {
+        delete window.moquiDesktop;
+        sessionStorage.removeItem("moqui.vault.reloadedAt");
+    }
+});
