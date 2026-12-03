@@ -2552,6 +2552,7 @@ fn a_member_mappings_room_id_reads_as_its_pair_and_its_text_names_its_sender() {
             },
         ],
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich: None,
         location: None,

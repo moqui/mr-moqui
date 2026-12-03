@@ -105,6 +105,8 @@ pub fn artifacts_changed(factory: &ExecutionContextFactory) {
 const LOCATIONS: &[(&str, &str)] = &[
     ("moqui_git::", "git"),
     ("moqui_collab::", "collab"),
+    // the iMessage adapter's check of a Mac (crates/moqui-channels src/bluebubbles), the host's imessage feature
+    ("moqui_channels::bluebubbles::", "imessage"),
     // a JMP number's stanzas (crates/moqui-channels), the host's channels feature
     ("moqui_channels::", "channels"),
     ("moqui_tools::", "tools"),

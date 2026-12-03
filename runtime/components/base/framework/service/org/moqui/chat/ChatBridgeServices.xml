@@ -1191,7 +1191,8 @@ along with this software (see the LICENSE.md file). If not, see
             statusId, statusText, lastErrorText, lastErrorDate, lastStatusDate, sendsPerMinute, hasToken, roomCount (active
             mappings), pendingCount, failedCount, uncertainCount, adapter (this build has one), refusedWebhookCount and
             refusedWebhookSince (the queued webhooks refused as not the network's and kept, ChatBridgeWebhookRefused, and
-            the first one's date)}; and the latest 50 deliveries
+            the first one's date), healthJson (what the adapter last read of the bridge's own server: an iMessage bridge's
+            Mac)}; and the latest 50 deliveries
             that failed or are uncertain (problemList: {chatBridgeDeliveryId, chatBridgeId, bridgeName, chatRoomId, roomName,
             eventSeq, state, reasonCode, error, attemptCount, lastAttemptDate}). The configuration is never returned.</description>
         <out-parameters>
@@ -1225,6 +1226,7 @@ along with this software (see the LICENSE.md file). If not, see
                     pendingCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsPending'}),
                     failedCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsFailed'}),
                     uncertainCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsUncertain'}),
+                    healthJson: row.healthJson ?? null,
                     refusedWebhookCount: count('moqui.chat.ChatBridgeWebhookRefused', {chatBridgeId: id}),
                     refusedWebhookSince: toMillis(Array.from(ec.entity.find('moqui.chat.ChatBridgeWebhookRefused').condition('chatBridgeId', id)
                         .orderBy('refusedDate').limit(1).disableAuthz().list())[0]?.refusedDate)})
@@ -1302,7 +1304,8 @@ along with this software (see the LICENSE.md file). If not, see
             configJson (JSON; its secrets are kept encrypted; empty keeps the old; its publicKey is also kept as
             webhookPublicKey, its webhookToleranceSeconds as webhookToleranceSeconds), inboundToken (its hash is kept; empty keeps the
             old), sendsPerMinute, disabled (Y stops its deliveries and input; N lets the worker start it). The worker is woken.
-            The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...), and an RCS bridge's home number
+            The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...; CbtIMessage: bluebubbles, checked by
+            IMessageServices.check#Bridge, which asks the Mac when the configuration is new or changed), and an RCS bridge's home number
             (fallbackFrom or smsSender) is one of its numbers when it has any, never the system's (plans/archive/Comms-Messaging.md
             §16; several numbers: plans/Comms-Messaging2.md §1).
             On an all-in-one node a new bridge's id skips the ids its paired node's bridges have, and a bridge a paired node
@@ -1367,6 +1370,17 @@ along with this software (see the LICENSE.md file). If not, see
                 if (check.reasonCode) { ec.message.addError(check.message || check.reasonCode); return }
                 // the owner kept plain, so their own bridge is found without reading every configuration
                 row.set('ownerUserId', check.ownerUserId)
+            }
+            // an iMessage bridge (plans/Comms-Messaging2.md §5): one person's Apple ID through their Mac; its Mac asked only
+            // when the configuration is new or changed (not to enable or disable it)
+            if (row.typeEnumId === 'CbtIMessage') {
+                const check = ec.service.sync().name('org.moqui.chat.IMessageServices.check#Bridge').parameters({chatBridgeId: created ? null : row.chatBridgeId,
+                    adapterName: adapter, configJson: row.configJson, checkServer: created || !!configJson}).disableAuthz().call() || {}
+                if (check.reasonCode) { ec.message.addError(check.message || check.reasonCode); return }
+                row.set('ownerUserId', check.ownerUserId)
+                row.set('adapterName', check.adapterName)
+                // with its webhook's secret
+                row.set('configJson', check.configJson)
             }
             // a JMP number's bridge (plans/archive/JMP-Chat.md D-J6, D-J7): never the system's number, nor a number with rooms' text members
             if (row.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(row.adapterName || '')) && !created) {
