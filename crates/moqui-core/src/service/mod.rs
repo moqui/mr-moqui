@@ -65,6 +65,7 @@ pub mod info;
 mod inline_tests;
 mod job_lease;
 mod jobs;
+pub mod keys;
 mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
@@ -82,6 +83,7 @@ mod schedule;
 #[cfg(test)]
 mod script_ports_tests;
 mod seca;
+pub mod secret_access;
 mod security_checks;
 pub(crate) mod semaphore;
 pub mod shell;
@@ -96,8 +98,6 @@ pub mod spreadsheet;
 mod sso;
 mod sso_app;
 mod system_sync;
-pub mod keys;
-pub mod secret_access;
 mod tools;
 mod user_keys;
 pub mod util;
@@ -124,7 +124,7 @@ pub use email_eca::{email_rule_count, run_email_rule, run_email_rules};
 pub use jobs::job_time_zone;
 #[cfg(test)]
 pub(crate) use jobs::send_job_error_notification;
-pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, PassReport};
+pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
 pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;

@@ -145,9 +145,12 @@ with an `artifact` override and the receiver limits written out:
   telemetry mapping is refused, so history is never dropped.
 - **Capacity:** `queue-records` (8192), `queue-bytes` (33554432), `tail-traces` (1024) and `tail-trace-spans` (512)
   on `<telemetry>`. A sixteenth of the queue is kept for request and job roots. `tail-trace-spans` is the spans one
-  trace holds while its root decides, on the thread under an open root and in the export's buffer; past it a span is
-  dropped and counted, and in both a failed or slow span takes the place of the latest ordinary one, so a long trace
-  that ends in a failure keeps it. A kept root records the spans of its trace dropped there, and the children the
+  trace holds while its root decides, on the thread under an open root and in the export's buffer. Spans end children
+  first, so a full buffer holds leaves when a long run's parents (its service frame, its transactions) end. Full, a
+  span that is the parent of a held span, or one that failed or was slow, takes the place of a held leaf (a span no
+  held span names as its parent), ordinary leaves before failed or slow ones, oldest first; any other span is dropped
+  and counted. So a long trace keeps its frames' parents, with no orphan spans, and one that ends in a failure keeps
+  it. A kept root records the spans of its trace dropped there, and the children the
   full export queue refused with it, as `moqui.trace.dropped_spans`, and Trace Detail then shows "At least N spans of
   this trace were dropped when it was recorded". The count is a lower bound: a span of a new trace past
   `tail-traces`, a buffer expired after 120 seconds, a span that ended after its root was decided and a span the queue
@@ -186,8 +189,9 @@ The dedicated port uses TLS when the HTTPS listener has certificates, otherwise 
   sends, and belongs to a user who must keep the `MONITOR_INGEST` permission. Keys expire (90 days by default) and
   can be revoked. They cannot sign in.
 - Limits per `telemetry/receiver`: body size (4 MiB), requests per minute per key (600) and concurrent requests (8).
-  Redaction runs before indexing, with one rule for sensitive names (`context/identity.rs`) for parameters, URL
-  queries and attributes.
+  A server with no store for telemetry (search is not installed, or did not start) answers 503 with the reason, and
+  logs a warning once, rather than taking records it would never write. Redaction runs before indexing, with one rule
+  for sensitive names (`context/identity.rs`) for parameters, URL queries and attributes.
 - Cumulative metrics (Prometheus style) become deltas through a bounded cache of the last point per series; a lower
   value or a new start time is a reset. Exponential histograms become deltas the same way, and are merged (scaled down
   to common buckets) for the hour and day rollups.
@@ -531,9 +535,13 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   Contact points, silences and mute timings are set in the rule or shared as their own definitions (Dashboards ›
   Alerts), which rules name in `contactPointRefs`, `silenceRefs` and `muteTimingRefs`. A shared silence with matchers
   also mutes every rule whose owner may read it (the owner's own, or one shared with their group) and whose series
-  labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is recorded as
-  sent just before it goes out, so a retry after a failed state write does not send the same state again (a failed
-  send is put back for retry). A rule's query and deliveries
+  labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is sent at
+  least once: the group's send is claimed (`sendingSince`, on the wall clock whatever the effective time) before it
+  goes out and recorded as sent after, each committed on its own, so a retry after a failed state write does not send
+  the same state again. A failed send gives its claim back for retry. A claim younger than five minutes is another
+  evaluator sending: the group is not sent beside it, and the rule's state write leaves its row to that sender; an
+  older one was left by an evaluator that stopped mid-send, and the group is sent
+  again, so a stop at the wrong moment can send one twice but never loses one. A rule's query and deliveries
   run outside its lock, with rules evaluated on `alert-workers` threads (`<report>`, default 4). Relative ranges use
   the evaluator's effective time. State changes are written as annotations. mr-mantle ships a "Daily sales below
   floor" rule template.

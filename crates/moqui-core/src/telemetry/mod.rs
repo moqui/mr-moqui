@@ -695,6 +695,8 @@ struct Shared {
     drained: AtomicBool,
     warned_legacy: AtomicBool,
     gauges_registered: AtomicBool,
+    /// An exporter was handed to the worker: what is queued is stored, not only held.
+    exporter_set: AtomicBool,
     /// The running statistics of each artifact, in shards by its key so threads popping different artifacts do not
     /// wait on one lock (plans/Profiling3.md W6).
     slow: [Mutex<HashMap<u64, RunningStats>>; SLOW_SHARDS],
@@ -726,6 +728,7 @@ impl Telemetry {
             drained: AtomicBool::new(false),
             warned_legacy: AtomicBool::new(false),
             gauges_registered: AtomicBool::new(false),
+            exporter_set: AtomicBool::new(false),
             slow: Default::default(),
             received: Mutex::default(),
             operations: operation::Registry::default(),
@@ -815,9 +818,15 @@ impl Telemetry {
         }
     }
     pub fn set_exporter(&self, exporter: Arc<dyn Exporter>) {
-        if self.shared.config.enabled {
-            let _ = self.shared.sender.send(Command::Install(exporter));
+        if self.shared.config.enabled && self.shared.sender.send(Command::Install(exporter)).is_ok() {
+            self.shared.exporter_set.store(true, Ordering::Release);
         }
+    }
+
+    /// Whether an exporter was installed ([`Self::set_exporter`]), so records queued now are stored. With none (search
+    /// is not installed) they wait in the queue and are never written.
+    pub fn has_exporter(&self) -> bool {
+        self.shared.exporter_set.load(Ordering::Acquire)
     }
 
     pub fn start_span(&self, name: &str, kind: SpanKind, parent: Option<TraceContext>) -> Span {
@@ -1749,8 +1758,17 @@ fn admit_ready(
 /// A span the export buffers is important as one in a thread's tail is (sdk.rs `PendingSpan::close`): it failed, or
 /// it was a slow artifact hit.
 impl tail::Waiting for Document {
+    type Id = String;
     fn important(&self) -> bool {
         has_exception(self) || (true_field(self, "moqui.artifact.slow") && number(self, "duration_nano") > 1e9)
+    }
+    fn span_id(&self) -> String {
+        string_field(self, "span_id").to_string()
+    }
+    fn parent_id(&self) -> Option<String> {
+        Some(string_field(self, "parent_span_id"))
+            .filter(|parent| !parent.is_empty())
+            .map(str::to_string)
     }
 }
 
@@ -1897,10 +1915,12 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                     let now = Instant::now();
                     traces.retain(|_, (started, buffer)| {
                         if now.duration_since(*started) > Duration::from_secs(120) {
-                            let spans = buffer.spans();
-                            tail_count = tail_count.saturating_sub(spans.len());
-                            tail_bytes = tail_bytes.saturating_sub(spans.iter().map(document_bytes).sum::<usize>());
-                            shared.counters.dropped.fetch_add(spans.len() as u64, Ordering::Relaxed);
+                            tail_count = tail_count.saturating_sub(buffer.len());
+                            tail_bytes = tail_bytes.saturating_sub(buffer.spans().map(document_bytes).sum::<usize>());
+                            shared
+                                .counters
+                                .dropped
+                                .fetch_add(buffer.len() as u64, Ordering::Relaxed);
                             false
                         } else {
                             true
@@ -1925,9 +1945,9 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                 || traces.get(trace).is_some_and(|(_, buffer)| buffer.has_important());
                             let trace = trace.to_string();
                             if let Some((_, buffer)) = traces.remove(&trace) {
-                                let spans = buffer.spans();
-                                tail_count = tail_count.saturating_sub(spans.len());
-                                tail_bytes = tail_bytes.saturating_sub(spans.iter().map(document_bytes).sum::<usize>());
+                                tail_count = tail_count.saturating_sub(buffer.len());
+                                tail_bytes =
+                                    tail_bytes.saturating_sub(buffer.spans().map(document_bytes).sum::<usize>());
                                 if keep {
                                     // the kept root says how many spans of its trace were dropped here (MON-UI-003)
                                     add_dropped_spans(&mut document, buffer.dropped());
@@ -1959,11 +1979,12 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                 let room = buffer.len() < capacity.tail_trace_spans
                                     && tail_count < capacity.queue_records
                                     && tail_bytes.saturating_add(bytes) <= capacity.queue_bytes;
-                                // full, a failed or slow span takes the place of the latest ordinary one, as in a
-                                // thread's tail, when the bytes still fit (tail.rs, MON-UI-003)
+                                // full, a parent of held spans or a failed or slow span takes the place of held
+                                // leaves, as in a thread's tail, as many as its bytes need (tail.rs, MON-UI-003)
+                                let mut freed = 0usize;
                                 let fits = |held: &Document| {
-                                    tail_bytes.saturating_sub(document_bytes(held)).saturating_add(bytes)
-                                        <= capacity.queue_bytes
+                                    freed += document_bytes(held);
+                                    tail_bytes.saturating_sub(freed).saturating_add(bytes) <= capacity.queue_bytes
                                 };
                                 match buffer.add(document, room, fits) {
                                     tail::Added::Held => {
@@ -1973,10 +1994,11 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                     tail::Added::Dropped => {
                                         shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
                                     }
-                                    tail::Added::Replaced(held) => {
-                                        tail_bytes =
-                                            tail_bytes.saturating_sub(document_bytes(&held)).saturating_add(bytes);
-                                        shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
+                                    tail::Added::Replaced(gone) => {
+                                        let freed = gone.iter().map(document_bytes).sum::<usize>();
+                                        tail_bytes = tail_bytes.saturating_sub(freed).saturating_add(bytes);
+                                        tail_count = (tail_count + 1).saturating_sub(gone.len());
+                                        shared.counters.dropped.fetch_add(gone.len() as u64, Ordering::Relaxed);
                                     }
                                 }
                             } else {
