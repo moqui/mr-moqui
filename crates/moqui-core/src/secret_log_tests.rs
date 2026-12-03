@@ -107,6 +107,22 @@ fn a_decrypt_writes_one_line_with_no_value() {
     }
 }
 
+/// Each read the log writes a line for adds one to the decrypt counter by reader, which the decrypt-rate alert watches;
+/// a hot-path read adds nothing to it (§3.12, S15).
+#[test]
+fn a_decrypt_adds_to_the_decrypt_counter_and_a_hot_path_read_does_not() {
+    use crate::security_events::{DECRYPTS, NOTED};
+    let (facade, log) = logged();
+    NOTED.with(|noted| noted.borrow_mut().clear());
+    assert_eq!(read(&facade, "loggedText"), "logged");
+    for _ in 0..3 {
+        assert_eq!(read(&facade, "countedText"), "counted");
+    }
+    log.flush();
+    let noted = NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut()));
+    assert_eq!(noted, vec![(DECRYPTS, "(none)".to_string())], "{noted:?}");
+}
+
 /// A field read on a hot path is counted per minute and caller, not a line each; a use of a secret handle is counted
 /// the same way (§4 S13).
 #[test]

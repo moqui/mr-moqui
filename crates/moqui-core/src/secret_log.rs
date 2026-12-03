@@ -86,6 +86,15 @@ impl Caller {
             artifact,
         }
     }
+
+    /// Who read, for the decrypt counter: the user, else the job, else `(none)`.
+    fn reader(&self) -> String {
+        match (&self.user_id, &self.job_name) {
+            (Some(user_id), _) => user_id.clone(),
+            (None, Some(job_name)) => format!("job:{job_name}"),
+            (None, None) => "(none)".to_string(),
+        }
+    }
 }
 
 /// One line to write.
@@ -386,10 +395,12 @@ impl DecryptLog for SecretLog {
             self.count("decrypt-count", read.entity, read.field);
             return Ok(());
         }
+        let caller = Caller::current();
+        crate::security_events::note_decrypt(&caller.reader());
         let line = Line {
             at: now_millis(),
             kind: "decrypt",
-            caller: Caller::current(),
+            caller,
             entity: read.entity.to_string(),
             field: read.field.to_string(),
             pk: read.pk.join(", "),

@@ -262,6 +262,9 @@ design of each is in the plan's section named.
   life), a dynamic view's rows opened at field read, the keyring's data keys `mlock`ed beside the root key.
 - **The audit HMAC key as a keyring purpose** (S13, §3.10): it is derived from the field key's active version today, so
   a field-key rotation changes the HMAC of a value.
+- **Drop the Moqui Java field formats?** (S1, §3.2): decide after the first release whether to stop reading the
+  `:`, `<iv>:`, hex and DES forms, which are decrypt-only today and moved to `v2` by `rewrap#EncryptedFields`; until a
+  rewrap marks an entity v2 only they are read with no MAC (the `known_gap_des_…` test and V11.3 in the proofs).
 
 ## Vaults and managed instances
 

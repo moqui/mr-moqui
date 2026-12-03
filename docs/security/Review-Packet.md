@@ -17,8 +17,10 @@ What an outside reviewer of MR Moqui's stored-secret protection reads, in order,
 3. **The primitives** (`crates/moqui-vault/src/`): AES-256-GCM with length-prefixed associated data (`aead.rs`), HKDF
    and Argon2id (`kdf.rs`), key types that zero on drop (`keys.rs`). The seal uses these; the vaults use them too
    ([Vaults](Vaults.md)).
-4. **Field encryption** (`crates/moqui-entity/src/entity/crypto.rs`, `field_rw.rs`): today's format and its known gaps;
-   the `v2` format, the keyring and the blind index of Sealed-Secrets S1 replace it as they are built.
+4. **Field encryption** (`crates/moqui-entity/src/entity/crypto.rs`, `field_rw.rs`, `rewrap.rs`; the keyring in
+   `crates/moqui-core/src/seal/keyring.rs`): the `v2` format (AES-256-GCM with the entity, field and primary key as
+   associated data, a key for each field by HKDF), the blind index of a field found by value, the rewrap that moves
+   Moqui Java values to `v2` and marks an entity v2 only, and the Java formats still read until then.
 5. **Constant-time compares and the sign-in gate** (`crates/moqui-core/src/user/login.rs`, `System.secretEquals` in
    `script/host/globals.rs`): what Sealed-Secrets §3.6 asks and S7 builds.
 

@@ -57,7 +57,8 @@ use crate::transaction::TransactionAttribute;
 
 /// The entity of the stored secrets.
 pub const ENTITY: &str = "moqui.security.SecretValue";
-/// The field key's pass, a bootstrap secret until S1's keyring.
+/// The field key's pass from before the keyring, a bootstrap secret: without a seal the field key is derived from it,
+/// and with one it still decrypts what was written under it.
 pub const CRYPT_PASS: &str = "entity-facade@crypt-pass";
 /// The decrypt-only alternate pass.
 pub const CRYPT_PASS_OLD: &str = "entity-facade@crypt-pass-old";

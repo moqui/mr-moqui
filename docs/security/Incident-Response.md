@@ -20,12 +20,16 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
    - `security-events`: any security event in the last five minutes, by kind
      (`moqui.security.events`, `crates/moqui-core/src/security_events.rs`);
    - `security-signin-failures`: failed sign-ins of one account, by any path that counts one, above ten in five
-     minutes (`moqui.security.signin_failures`).
+     minutes (`moqui.security.signin_failures`);
+   - `security-decrypt-rate`: reads of encrypted fields by one reader (a user, or a job with no user) above 500 in
+     five minutes (`moqui.security.decrypts`, by `moqui.security.reader`). Each read the decrypt log writes a line for
+     counts; a hot-path field it only counts per minute (`audit="count"`) does not. Set the threshold above this
+     server's normal, which System › Access › Secret access shows.
 
    The events counted are a membership written in a privileged group, a component deploy or update, a
-   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, and failed sign-ins; a
-   decrypt-log rate above normal waits for the decrypt log ([Sealed-Secrets](../../plans/Sealed-Secrets.md) S13). The counters need telemetry on; without
-   it each event is still a warning on the `moqui::security::event` log target.
+   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, failed sign-ins, and reads of
+   encrypted fields. The counters need telemetry on; without it each security event is still a warning on the
+   `moqui::security::event` log target, and each read a line of the decrypt log.
 
 ## During an incident
 

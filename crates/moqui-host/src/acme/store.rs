@@ -16,8 +16,9 @@
 //! member writes from them. Each function runs in a transaction of its own with authorization off: the screen's
 //! services have checked their caller, and the rest is the order's own bookkeeping.
 //!
-//! The files of a name are `runtime/cert/<name>/fullchain.pem` and `privkey.pem`, certbot's layout, with a marker file
-//! ([`MARKER`]) that says they are this module's. A directory with no marker is another tool's (certbot itself, say):
+//! The file of a name is `runtime/cert/<name>/fullchain.pem`, certbot's layout, with a marker file ([`MARKER`]) that
+//! says it is this module's; the private key is served from its encrypted row and never written, and a `privkey.pem`
+//! an earlier build wrote is removed. A directory with no marker is another tool's (certbot itself, say):
 //! it is never written or removed here, and a name whose directory is one is refused at set up.
 
 use std::collections::{HashMap, HashSet};

@@ -13,7 +13,7 @@
  */
 
 //! The recovery bundle (plans/Sealed-Secrets.md §3.3, Backup of the seal): `seal.json`, which holds only wrapped
-//! values, with the database's identity and the keyring id (a placeholder until S1 builds the keyring). A database
+//! values, with the database's identity and the id of the keyring its keys wrap. A database
 //! backup is useless without it, so it goes with the offline backups, made again after each `rekey`, `rotate-root` and
 //! bootstrap-secret change. A restore on a clean host (`moqui operator init --from`) puts the bundle's seal in place;
 //! the recovery shares then unseal it, without the old host's TPM, and `rekey` wraps it under the new host's method.

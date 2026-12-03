@@ -487,6 +487,55 @@ fn a_rotated_field_key_writes_under_the_new_version_and_reads_the_old() {
     assert_eq!(read_secret(&facade, "F2").as_deref(), Some("under field.2"));
 }
 
+/// A field found by value after a rotation of the field key (S1, §3.2): a lookup computes the blind index under each
+/// version held, so a row indexed under the version before and one indexed under the new one are both found, by equals
+/// and by `in`, and still are once the rewrap has moved the older row to the new version.
+#[test]
+fn a_blind_index_finds_rows_under_the_previous_and_current_field_key() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let put = |id: &str| {
+        let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+        held.set("fooId", Value::string(id));
+        held.set("lookupToken", Value::string("same token"));
+        held.create(&facade).unwrap();
+    };
+    let found = |condition: &str| -> Vec<String> {
+        let find = facade.find("moqui.test.TestSecret").unwrap().use_cache(false);
+        let find = if condition == "in" {
+            find.condition(moqui_db::sql::Condition::In(
+                "lookupToken".into(),
+                vec![Value::string("same token"), Value::string("another")],
+            ))
+        } else {
+            find.eq("lookupToken", Value::string("same token"))
+        };
+        let mut ids: Vec<String> = find
+            .list()
+            .unwrap()
+            .into_values()
+            .iter()
+            .map(|row| to_plain_string(row.get("fooId").unwrap()))
+            .collect();
+        ids.sort();
+        ids
+    };
+    put("B1");
+    rotate(&keeper, &facade, FIELD, false).unwrap();
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+    put("B2");
+    let both = vec!["B1".to_string(), "B2".to_string()];
+    assert_eq!(found("eq"), both, "under field.1 and field.2");
+    assert_eq!(found("in"), both);
+
+    let report = moqui_entity::entity::rewrap::rewrap_entity(&facade, "moqui.test.TestSecret").unwrap();
+    assert_eq!(report.rewrapped, 1, "only the row under field.1 moves");
+    assert_eq!(found("eq"), both, "after the rewrap");
+    assert_eq!(found("in"), both);
+}
+
 /// A signing purpose's keys (S2): signed under the active version with its generation; after a rotation the version
 /// before still verifies for the purpose's lifetime, and after an emergency rotation it verifies nothing. A key from
 /// before the keyring (`legacy`) verifies while the first version does.

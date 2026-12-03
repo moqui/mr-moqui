@@ -573,9 +573,11 @@
         <metric name="moqui.instance.unseals" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.new_address"/>
         <metric name="moqui.instance.deploys_failed" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
         <!-- Security events for alerts outside the server (plans/Sealed-Secrets.md §3.12), which the shipped security alert
-             rules read (tools/report/security-*.json): each event by kind, and failed sign-ins by account -->
+             rules read (tools/report/security-*.json): each event by kind, failed sign-ins by account, and reads of
+             encrypted fields by reader -->
         <metric name="moqui.security.events" attributes="moqui.security.event"/>
         <metric name="moqui.security.signin_failures" attributes="moqui.user.id"/>
+        <metric name="moqui.security.decrypts" attributes="moqui.security.reader"/>
         <metric name="moqui.instance.machine_access" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
         <!-- A node's mesh radios (plans/archive/Chat-Mesh.md §4.12, CM16), one series per radio by its meshRadioId (at most 16, the
              rest as one "(other)": crates/moqui-channels/src/mesh/health.rs) -->
