@@ -1,7 +1,8 @@
 // The direct path in two browsers (plans/archive/Comms-Messaging.md §8.3 item 15, phase 5; docs/interfaces/WebRTC.md "The direct
 // path"): john.doe calls calls.client.b one to one, and the two pages connect peer to peer, signaled with rtc peer frames
 // through the call's media node, with media both ways. Ringing calls.client.c in moves the call to the media server: both
-// pages join it there and the media flows again. A page that moves on its own takes the other along, and a page that
+// pages join it there and the media flows again. Move to this device keeps the call peer to peer: the caller's page
+// connects to the callee's new page before the old one leaves. A page that moves on its own takes the other along, and a page that
 // joins again after a move goes to the media server. An encrypted call stays SFrame-encrypted on both paths. With Always
 // relay my calls (Settings, Calls) set by the callee, the next call goes through the media server from the start. Both pages are in one Chromium, so their direct path is the
 // machine's own: this checks the flow, not a network (the network profiles are CallNetwork's). Needs a binary with the rtc
@@ -121,6 +122,45 @@ feature("a one-to-one call goes peer to peer, and ringing a third person moves i
         third == "added"
         relay.every(ok => ok)
         onRelay.every(p => p.path == "relay" && p.audio > 20 && p.video > 5)
+    }
+})
+
+// Move to this device on the direct path (plans/Comms-Messaging2.md §1): the callee takes the call to a second page of
+// theirs; it connects to the caller's page peer to peer while the first page's connection goes on, the first page's leg
+// leaves once the new one's media is connected, and the call never goes to the media server.
+feature("moving a direct call to another device keeps it on the direct path", {
+    when() {
+        const id = callAndAnswer()
+        const direct = [caller, callee].map(page => { try { return connectedOn(page, "direct") } catch (err) { return false } })
+        const second = browser.newPage({user: CALLEE, password: PASSWORD, timeout: 30})
+        second.allowProblems(/userPhoto\?userId=/)
+        second.goto("/qapps/BasicComms/Home")
+        second.waitFor(id => !!window.moqui.call.state.calls[id], {arg: id, timeout: 15})
+        const moved = second.evaluate(id => window.moqui.call.moveHere(id, {video: true}).then(json => json.callLegId || json.reasonCode || null), id)
+        let onSecond = false
+        try { onSecond = connectedOn(second, "direct") } catch (err) { onSecond = false }
+        // the caller's page talks to the new leg now, peer to peer, and hears it
+        let followed = false
+        try {
+            caller.waitFor(leg => !!window.moqui.call.direct && window.moqui.call.direct.peer === leg && !window.moqui.call.directOld, {arg: moved, timeout: 15})
+            followed = connectedOn(caller, "direct")
+        } catch (err) { followed = false }
+        const first = callee.waitFor(() => window.moqui.call.state.current === null, {timeout: 15})
+        const view = caller.evaluate(id => window.moqui.call.state.calls[id] && window.moqui.call.state.calls[id].direct, id)
+        const paths = [pathOf(caller), pathOf(second)]
+        caller.evaluate(() => window.moqui.call.endForAll())
+        second.waitFor(() => window.moqui.call.state.current === null, {timeout: 15})
+        return {id, direct, moved, onSecond, followed, first, view, paths}
+    },
+    then({id, direct, moved, onSecond, followed, first, view, paths}) {
+        id != null
+        direct.every(ok => ok)
+        moved != null && !["offline", "notInCall"].includes(moved)
+        onSecond == true
+        followed == true
+        first == true
+        view == true
+        paths.every(p => p.path == "direct" && p.audio > 20 && p.video > 5)
     }
 })
 

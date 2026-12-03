@@ -242,6 +242,14 @@ function directPath(session, legs, participants) {
   if (open.some((leg) => leg.statusId === 'ClsAnswered' && leg.legTypeEnumId !== 'CltWeb')) return false
   const people = participants.filter((p) => open.some((leg) => leg.callParticipantId === p.callParticipantId))
   if (people.length > 2 || people.some((p) => p.identityKindEnumId !== 'CikLocal' || !p.userId)) return false
+  // each person one page in the call, or two while they move it to another device (move#Call: the new leg and the leg it
+  // moves from, until finishMove closes that one), so a move stays on the direct path (plans/Comms-Messaging2.md §1)
+  const pages = open.filter((leg) => leg.statusId === 'ClsAnswered' && isTabLeg(leg))
+  for (const p of people) {
+    const own = pages.filter((leg) => leg.callParticipantId === p.callParticipantId)
+    if (own.length > 2) return false
+    if (own.length === 2 && !own.some((leg) => leg.movedFromLegId && own.some((other) => other.callLegId === leg.movedFromLegId))) return false
+  }
   if (people.some((p) => alwaysRelays(p.userId))) return false
   if (find('moqui.call.CallRecording').condition('callSessionId', session.callSessionId)
     .condition('statusId', 'in', ['CrsRecording', 'CrsPaused']).count() > 0) return false
@@ -1456,7 +1464,9 @@ function end(p) {
  * tab, takes it to this one. A new browser leg of the same participant joins the call, answered, and names the leg it
  * moves from; that leg (and any other of the user's) leaves only once the new one's media is connected (note#MediaEvent
  * connected, finishMove), so the others hear no gap. An encrypted call is taken only by a browser that can take part, as
- * for join#Call; the new leg gets its own key index, and the roster's change rotates the keys.
+ * for join#Call; the new leg gets its own key index, and the roster's change rotates the keys. A call on the direct path
+ * stays there (directPath allows the new leg beside the one it moves from): the new leg binds direct, the other page
+ * connects to it while its connection to the old leg goes on, and the new leg's `connected` peer frame is its media event.
  */
 function move(p) {
   const me = currentUser()

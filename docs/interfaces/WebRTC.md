@@ -105,8 +105,11 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
   side's connection is untouched: it gets the new leg's tracks before the old ones go. A move that never connects is
   left (`leave#Call` with its `callLegId`), and the call goes on with the first leg. One move at a time: a new
   `move#Call` closes a move that has not connected (`CerCanceled`). A direct call ends when its person has no leg in it
-  that connected or a socket holds: a move that never bound keeps nothing going. A call on the direct path first moves to the media server (the new leg binds there),
-  so there the other side has the short gap of that move.
+  that connected or a socket holds: a move that never bound keeps nothing going. A call on the direct path stays on it
+  (`directPath` allows a person two pages while one moves from the other, and no more): the new page binds direct and
+  says `hello` to the other side's page, which makes a second connection to it while its first, to the old leg, goes
+  on; the new leg's `connected` peer frame is its media event, the old leg closes, and the first connection goes. When
+  the two do not connect (8 s, a failure), the call goes to the media server as any direct call does.
 - **Call waiting.** A call that rings while the page is in one offers Hold and answer, End and answer, Decline and
   Decline with a message. Hold (`hold#OwnLeg`, the push `held`) puts the page's own leg on hold; only once the server
   has it on hold does the page send a `mute` frame and stop its media (a refused hold keeps the call, says so, and
@@ -537,11 +540,11 @@ between the edge node and a local media node is later work.
 - `./moq test-client basic-comms --serve`: a call in two Chromium pages with fake media (`CallFlow`), and a guest by
   link let in from the lobby (`CallGuestFlow`). It needs `rtc` in the binary.
 - `./moq test framework --spec Calls`: the direct path's rule (a call of two, refused for Always relay and once a third
-  person is rung) and the minute a leg is kept. `cargo test -p moqui-host --lib rtc::tests`: what a `peer` frame carries
+  person is rung, kept through a move, refused for a person's second page that is no move) and the minute a leg is kept. `cargo test -p moqui-host --lib rtc::tests`: what a `peer` frame carries
   to the other page. `./moq accept basic-comms --spec CallDirect` (acceptance): a one-to-one call peer to peer in two
-  pages, moved to the media server when a third person is rung; one page's move taking the other along and a page that
+  pages, moved to the media server when a third person is rung; Move to this device staying peer to peer; one page's move taking the other along and a page that
   joins again after it going to the media server; an encrypted call SFrame-decrypted on the direct path and again after
-  its move; and on the media server from the start with Always relay. About 16 seconds.
+  its move; and on the media server from the start with Always relay. About 19 seconds.
 
 ### The network tests
 

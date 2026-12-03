@@ -163,8 +163,10 @@
         nextId: 1,
         captureEpoch: 0,
         // the direct path's connection and its signaling state (connectDirect), and the calls this page keeps on the
-        // media server once one moved there (toRelay)
+        // media server once one moved there (toRelay); while the other person moves the call to another device of theirs,
+        // the first connection, to the leg it moves from (directMoveTo)
         direct: null,
+        directOld: null,
         relayOnly: {},
 
         // ---- the Comms app's call transitions ----
@@ -728,13 +730,14 @@
             return legs.some((leg) => leg.status === "answered" && leg.live);
         },
         // A new leg here (move#Call); the other device's leaves once this one's media is connected, so the other side
-        // hears no gap. The move goes through the media server: the direct path pairs two legs, and a move makes three.
+        // hears no gap. A call on the direct path stays on it: this page connects to the other person's page, which keeps
+        // its connection to the old leg until this one's media is connected (directMoveTo); if they do not connect, the
+        // call goes to the media server (toRelay).
         moveHere(callSessionId, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
             if (call.inAppWindow()) return call.toShell(callSessionId);
             const view = state.calls[callSessionId];
             const video = options && options.video != null ? options.video : !!(view && view.video);
-            call.relayOnly[callSessionId] = true;
             state.movedAway = null;
             return call.requestWithDevice("moveCall", { callSessionId }, !!(view && view.e2ee), callSessionId).then((json) => {
                 if (!json.callLegId) return json;
@@ -2651,6 +2654,14 @@
                 try { call.pc.close(); } catch (e) { /* closed */ }
             }
             call.endDirect();
+            call.directPc(id, stream, iceServers);
+            call.joinId = call.nextId++;
+            call.send({ rtc: "join", direct: true, callSessionId: id, callLegId: legId, id: call.joinId });
+            return Promise.resolve();
+        },
+        // The direct path's connection to the other page (call.direct, call.pc): this page's tracks to send, and the
+        // handlers of its candidates, negotiation and state. Its peer is the other page's leg, once it is heard from.
+        directPc(id, stream, iceServers) {
             const pc = new root.RTCPeerConnection({ bundlePolicy: "max-bundle", iceServers: call.stunOnly(iceServers) });
             call.pc = pc;
             call.chain = Promise.resolve();
@@ -2704,9 +2715,7 @@
                 }
             };
             call.watch(pc);
-            call.joinId = call.nextId++;
-            call.send({ rtc: "join", direct: true, callSessionId: id, callLegId: legId, id: call.joinId });
-            return Promise.resolve();
+            return pc;
         },
         // The direct path's wait: armed once the other page is in the call (it answered, or said hello), so a page whose
         // other has gone to the media server (an older page, another device, a reload there) does not wait for ever.
@@ -2742,10 +2751,54 @@
                 if (view.status !== "ended") call.toRelay("view");
                 return;
             }
+            // a move of the other person's: the first connection goes once its leg left (finishMove), and a new leg's hello
+            // that came before the view named it as a move is taken now
+            const old = call.directOld;
+            if (old && old.peer && !call.legAnswered(view, old.peer)) call.closeDirectOld();
+            if (d.movingHello && d.peer && call.movesFrom(view, d.movingHello) === d.peer) {
+                const from = d.movingHello;
+                d.movingHello = null;
+                call.onPeer({ kind: "hello", from, callLegId: state.legId });
+                return;
+            }
             const other = call.otherLeg(view);
             if (d.joined && !d.peer && other && other !== d.helloTo) {
                 d.helloTo = other;
                 call.hello(other);
+            }
+        },
+        // the leg a leg of the call moves from (move#Call), by the call's view
+        movesFrom(view, legId) {
+            const leg = ((view && view.participants) || []).flatMap((p) => p.legs || []).find((l) => l.callLegId === legId);
+            return (leg && leg.status === "answered" && leg.movedFromLegId) || null;
+        },
+        legAnswered(view, legId) {
+            return ((view && view.participants) || []).flatMap((p) => p.legs || []).some((l) => l.callLegId === legId && l.status === "answered");
+        },
+        // The other person moves the call to another device of theirs on the direct path (move#Call; plans/Comms-Messaging2.md
+        // §1): this page makes a second connection, to the new leg, while the first goes on (directOld), so neither side
+        // hears a gap. The new leg's media connected, the server closes the old leg (finishMove) and the first connection
+        // goes (directViewChanged). When the two do not connect (DIRECT_WAIT_MS, a failure), the call goes to the media
+        // server as on any direct call (toRelay).
+        directMoveTo(legId) {
+            const old = call.direct;
+            if (!old || !state.current) return;
+            if (old.timer) { clearTimeout(old.timer); old.timer = null; }
+            call.closeDirectOld();
+            call.directOld = old;
+            call.directPc(state.current, state.localStream, old.iceServers);
+            call.direct.joined = true;
+            call.direct.helloTo = legId;
+        },
+        // the first connection of a move: closed, and its leg's tiles gone (a closed connection's tracks end with no event)
+        closeDirectOld() {
+            const old = call.directOld;
+            call.directOld = null;
+            if (!old) return;
+            try { old.pc.close(); } catch (e) { /* closed */ }
+            if (old.peer && !(call.direct && call.direct.peer === old.peer)) {
+                delete state.remotes[old.peer];
+                delete call.tracks[old.peer];
             }
         },
         // the first page to hear from the other takes it as its peer; a different leg (the other's other tab) is ignored
@@ -2765,8 +2818,15 @@
             return call.directOffer();
         },
         onPeer(frame) {
-            const d = call.direct;
+            let d = call.direct;
             if (!d || !frame.from || frame.callLegId !== state.legId) return null;
+            // the other person's new leg, moving the call to another device of theirs (move#Call), says hello: this page
+            // connects to it too (directMoveTo). Before the call's view names it as a move, it waits for that view.
+            if (frame.kind === "hello" && d.peer && frame.from !== d.peer) {
+                if (call.movesFrom(state.calls[state.current], frame.from) !== d.peer) { d.movingHello = frame.from; return null; }
+                call.directMoveTo(frame.from);
+                d = call.direct;
+            }
             const pc = d.pc;
             switch (frame.kind) {
                 case "hello":
@@ -2842,6 +2902,7 @@
             return call.connectWith(state.localStream, d.iceServers).catch((err) => (state.error = String((err && err.message) || err)));
         },
         endDirect() {
+            call.closeDirectOld();
             const d = call.direct;
             if (!d) return;
             if (d.timer) clearTimeout(d.timer);
