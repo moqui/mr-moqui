@@ -580,6 +580,12 @@ fn on_event(app: &AppHandle, event: RunEvent) {
                     log::info!("moqui-mobile: the activity ended during a call; the process stays for it");
                 } else if activity_ended_for_good() {
                     shut_down(app, "the activity ended");
+                    // ended at once, with no C or C++ static destructors run: an exit ran them while the WebView's
+                    // render threads still used them, and a swipe from the recent apps ended in a native crash
+                    #[cfg(target_os = "android")]
+                    if let Err(err) = android::end_process() {
+                        log::warn!("moqui-mobile: the process was not ended at once ({err}); it exits");
+                    }
                     app.exit(0);
                 } else {
                     log::info!("moqui-mobile: the activity is made again; the client goes on");
