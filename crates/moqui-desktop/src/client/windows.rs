@@ -642,9 +642,9 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
     };
     client.core.sockets().close_for(label);
     moqui_lib::sync::lock(&client.windows).retain(|(window, _)| window != label);
-    client.core.vault().lock_label(label);
-    if let Some(state) = app.try_state::<moqui_client_tauri::ClientState>() {
-        moqui_lib::sync::lock(&state.vault_pages).remove(label);
+    match app.try_state::<moqui_client_tauri::ClientState>() {
+        Some(state) => moqui_client_tauri::vault::page_closed(&state, label),
+        None => client.core.vault().page_closed(label),
     }
 }
 

@@ -365,7 +365,9 @@ impl Vaults {
 
     /// Lock one page's session: its keys are dropped, which zeroes them.
     pub fn lock_page(&self, account: &str, page: &str) {
-        moqui_lib::sync::lock(&self.open).remove(&slot(account, page));
+        // the lock count moves with the session, under the open sessions' lock: a restore checks it there
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.remove(&slot(account, page));
         moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
         self.locked(account);
     }
@@ -373,7 +375,8 @@ impl Vaults {
     /// Lock the sessions of the page `page` of any account (the page left the vault screens, or closed).
     pub fn lock_label(&self, page: &str) {
         let mut accounts = Vec::new();
-        moqui_lib::sync::lock(&self.open).retain(|(account, label), _| {
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.retain(|(account, label), _| {
             let gone = label == page;
             if gone {
                 accounts.push(account.clone());
@@ -386,10 +389,19 @@ impl Vaults {
         }
     }
 
+    /// The page `page` (a window's webview) is gone: its sessions lock, and what the app kept of it (its idle time,
+    /// its marks of a lock by the app) goes with it.
+    pub fn page_closed(&self, page: &str) {
+        self.lock_label(page);
+        moqui_lib::sync::lock(&self.locked_by_app).retain(|(_, label)| label != page);
+        moqui_lib::sync::lock(&self.idle).retain(|(_, label), _| label != page);
+    }
+
     /// Lock every session of `account`.
     pub fn lock(&self, account: &str) {
         let mut gone = Vec::new();
-        moqui_lib::sync::lock(&self.open).retain(|slot, _| {
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.retain(|slot, _| {
             let keep = slot.0 != account;
             if !keep {
                 gone.push(slot.clone());
@@ -402,12 +414,9 @@ impl Vaults {
 
     /// Lock every session (the device locked or slept, the app's pages left the screen).
     pub fn lock_all(&self) {
-        let accounts: Vec<String> = {
-            let mut open = moqui_lib::sync::lock(&self.open);
-            let accounts = open.keys().map(|(account, _)| account.clone()).collect();
-            self.locked_by_app(open.drain().map(|(slot, _)| slot));
-            accounts
-        };
+        let mut open = moqui_lib::sync::lock(&self.open);
+        let accounts: Vec<String> = open.keys().map(|(account, _)| account.clone()).collect();
+        self.locked_by_app(open.drain().map(|(slot, _)| slot));
         let mut locks = moqui_lib::sync::lock(&self.locks);
         for account in accounts {
             *locks.entry(account).or_insert(0) += 1;
@@ -419,17 +428,14 @@ impl Vaults {
 
     /// Lock every session but `account`'s (another account became current).
     pub fn lock_others(&self, account: &str) {
-        let others: Vec<String> = {
-            let mut open = moqui_lib::sync::lock(&self.open);
-            let others = open
-                .keys()
-                .filter(|(id, _)| id != account)
-                .map(|(id, _)| id.clone())
-                .collect();
-            self.locked_by_app(open.keys().filter(|(id, _)| id != account).cloned().collect::<Vec<_>>());
-            open.retain(|(id, _), _| id == account);
-            others
-        };
+        let mut open = moqui_lib::sync::lock(&self.open);
+        let others: Vec<String> = open
+            .keys()
+            .filter(|(id, _)| id != account)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.locked_by_app(open.keys().filter(|(id, _)| id != account).cloned().collect::<Vec<_>>());
+        open.retain(|(id, _), _| id == account);
         for other in others {
             self.locked(&other);
         }
@@ -447,6 +453,8 @@ impl Vaults {
     pub fn signed_out(&self, account: &str) -> Option<String> {
         self.lock(account);
         moqui_lib::sync::lock(&self.idle).retain(|(id, _), _| id != account);
+        // signed out, the account's pages know: no mark of the app's lock is kept for them
+        moqui_lib::sync::lock(&self.locked_by_app).retain(|(id, _)| id != account);
         self.forget(account)
     }
 
@@ -502,7 +510,8 @@ impl Vaults {
         }
         let idle = moqui_lib::sync::lock(&self.idle).clone();
         let mut ended = Vec::new();
-        moqui_lib::sync::lock(&self.open).retain(|slot, open| {
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.retain(|slot, open| {
             let limit = idle.get(slot).copied().unwrap_or(DEFAULT_IDLE_MINUTES * 60_000);
             let keep =
                 open.used.saturating_add(limit) > now && open.memory.as_ref().is_none_or(|(_, until)| *until > now);
@@ -532,16 +541,19 @@ impl Vaults {
     /// The server said `account`'s memory `memory_id` is no longer live: the sessions opened from it lock, and it is
     /// forgotten here (when it is still the one kept).
     pub fn memory_ended(&self, account: &str, memory_id: &str) {
-        let mut gone = Vec::new();
-        moqui_lib::sync::lock(&self.open).retain(|slot, open| {
-            let keep = slot.0 != account || open.memory.as_ref().is_none_or(|(memory, _)| memory != memory_id);
-            if !keep {
-                gone.push(slot.clone());
-            }
-            keep
-        });
-        self.locked_by_app(gone);
-        self.locked(account);
+        {
+            let mut gone = Vec::new();
+            let mut open = moqui_lib::sync::lock(&self.open);
+            open.retain(|slot, open| {
+                let keep = slot.0 != account || open.memory.as_ref().is_none_or(|(memory, _)| memory != memory_id);
+                if !keep {
+                    gone.push(slot.clone());
+                }
+                keep
+            });
+            self.locked_by_app(gone);
+            self.locked(account);
+        }
         let held = self.memory_lock(account);
         let _held = moqui_lib::sync::lock(&held);
         if memory::load(&self.dir, account).is_some_and(|record| record.memory_id == memory_id) {
@@ -726,12 +738,15 @@ impl Vaults {
         });
         match opened {
             Ok((session, mut answer)) => {
+                // the check and the insert under the open sessions' lock, which every lock holds while it counts: a
+                // lock between them would leave a session open after it
+                let mut open = moqui_lib::sync::lock(&self.open);
                 if self.lock_count(account) != locks_before {
                     return Restore::Unconfirmed("the vault was locked while the key opened".to_string());
                 }
                 answer["until"] = json!(record.until);
                 moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
-                moqui_lib::sync::lock(&self.open).insert(
+                open.insert(
                     slot(account, page),
                     Open {
                         session,

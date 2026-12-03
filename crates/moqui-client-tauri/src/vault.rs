@@ -108,6 +108,13 @@ fn header(headers: &HeaderMap, name: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The page `label`'s webview is gone (its window closed): its vault sessions lock, and its right to call the vault and
+/// what the app kept of it (its idle time, its marks of a lock by the app) go with it.
+pub fn page_closed(state: &ClientState, label: &str) {
+    moqui_lib::sync::lock(&state.vault_pages).remove(label);
+    state.core.vault().page_closed(label);
+}
+
 /// A request of the page `label` for `path` (no query), as the scheme answers it: a top-level document decides whether
 /// the page may call the vault (a vault screen) and always starts it locked; a frame's document or a screen the page
 /// loads into itself (WebrootVue's component load) that is not a vault screen ends the page's right and locks it, but

@@ -637,3 +637,96 @@ fn a_session_the_app_locked_says_so_at_the_pages_next_call() {
     let reopened = vaults.call_at(ACCOUNT, PAGE, "item_open", item, T0).unwrap_err();
     assert_eq!(reopened, "refused: the vault is locked");
 }
+
+/// The marks of a lock by the app, by each way the app locks: another account becoming current marks the other's
+/// pages only; a memory that ended marks the pages opened from it; a restore from memory clears the page's mark. A
+/// window that closed takes its marks and its idle time with it, and an account signed out keeps none.
+#[test]
+fn the_apps_locks_mark_their_pages_and_a_closed_page_or_a_signed_out_account_drops_them() {
+    let (client, keys) = dirs("marks");
+    let server = FakeServer::default();
+    let vaults = vaults(&client, &keys, KIND_OS);
+    let marked = |account: &str, page: &str| {
+        moqui_lib::sync::lock(&vaults.locked_by_app).contains(&(account.to_string(), page.to_string()))
+    };
+    let other = "example.org-ba9876543210";
+    make_key(&vaults);
+    vaults
+        .call_at(
+            other,
+            PAGE,
+            "personal_make",
+            json!({ "personal_key_id": "pk-bob", "user_id": "bob", "passphrase": "pass phrase" }),
+            T0,
+        )
+        .unwrap();
+    vaults.lock_others(ACCOUNT);
+    assert!(
+        marked(other, PAGE),
+        "another account became current: its page is marked"
+    );
+    assert!(
+        !marked(ACCOUNT, PAGE) && vaults.is_open(ACCOUNT, PAGE),
+        "the current account's page goes on"
+    );
+
+    // a session opened from memory, then the memory ends on the server: marked; a restore clears it
+    vaults
+        .remember_at(ACCOUNT, PAGE, 30, "Alice's laptop", &server, T0)
+        .unwrap();
+    vaults.lock_page(ACCOUNT, PAGE);
+    assert!(opened(
+        &vaults.restore_at(ACCOUNT, PAGE, true, &server, T0, &|| Some(T0))
+    ));
+    let memory_id = vaults.memories_in_use()[0].1.clone();
+    vaults.memory_ended(ACCOUNT, &memory_id);
+    assert!(
+        marked(ACCOUNT, PAGE),
+        "a memory that ended marks the page opened from it"
+    );
+    vaults
+        .remember_at(ACCOUNT, PAGE, 30, "Alice's laptop", &server, T0)
+        .unwrap_err();
+    make_key(&vaults);
+    vaults
+        .remember_at(ACCOUNT, PAGE, 30, "Alice's laptop", &server, T0)
+        .unwrap();
+    vaults.lock_all();
+    assert!(marked(ACCOUNT, PAGE));
+    assert!(opened(
+        &vaults.restore_at(ACCOUNT, PAGE, true, &server, T0, &|| Some(T0))
+    ));
+    assert!(!marked(ACCOUNT, PAGE), "opened again from memory: the mark goes");
+
+    // a closed window: its marks and idle time go, another page's stay
+    vaults
+        .call_at(ACCOUNT, "remote-2", "configure", json!({ "idle_minutes": 5 }), T0)
+        .unwrap();
+    vaults.lock_all();
+    assert!(marked(ACCOUNT, PAGE) && marked(other, PAGE));
+    vaults.page_closed("remote-2");
+    assert!(!moqui_lib::sync::lock(&vaults.idle)
+        .keys()
+        .any(|(_, page)| page == "remote-2"));
+    vaults.page_closed(PAGE);
+    assert!(
+        !marked(ACCOUNT, PAGE) && !marked(other, PAGE),
+        "the closed window's marks go"
+    );
+
+    // an account signed out keeps none; another account's stay
+    make_key(&vaults);
+    vaults
+        .call_at(
+            other,
+            "remote-3",
+            "personal_make",
+            json!({ "personal_key_id": "pk-bob", "user_id": "bob", "passphrase": "pass phrase" }),
+            T0,
+        )
+        .unwrap();
+    vaults.lock_all();
+    vaults.signed_out(ACCOUNT);
+    assert!(!marked(ACCOUNT, PAGE));
+    assert!(marked(other, "remote-3"));
+}
