@@ -17,7 +17,8 @@ invoke key and could call the app's commands as the page, with the account's dev
   (`WebViewCompat.addWebMessageListener`) for those origins that drops a message from any frame but the main one,
   instead of `addJavascriptInterface`, which every frame gets. A WebView without web message listeners gets no IPC.
 - `src/android/kotlin/RustWebViewClient.kt`: a frame's own navigation is not handed to the app's navigation handler,
-  which decides the main frame's.
+  which decides the main frame's. The renderer gone (`onRenderProcessGone`) makes the activity again with a new WebView
+  rather than ending the app's process (a second within a minute ends the activity).
 - `src/android/kotlin/proguard-wry.pro`: keeps `Ipc.attach`, which Rust calls.
 - `src/android/kotlin/RustWebView.kt`: `javaScriptCanOpenWindowsAutomatically` is off (wry turns it on), so a page
   opens no window, and so sends the phone nowhere, without the user's gesture.

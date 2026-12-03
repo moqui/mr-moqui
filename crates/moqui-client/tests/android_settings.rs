@@ -2901,3 +2901,18 @@ fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
         );
     }
 }
+
+/// The WebView's renderer gone (a crash, or Android ending it for memory) mid-call: unhandled, the WebView ends the
+/// app's whole process (on the emulator, Android 16: "Force finishing activity", the call's other party left hearing
+/// nothing). The patched WebView client handles it (`onRenderProcessGone` answers true) and makes the activity again.
+#[test]
+fn the_apps_webview_client_survives_its_renderer_gone() {
+    let client = read(&root().join("crates/moqui-mobile/patches/wry/src/android/kotlin/RustWebViewClient.kt"));
+    let at = client
+        .find("override fun onRenderProcessGone(")
+        .expect("the WebView client does not handle onRenderProcessGone: the renderer's end ends the app");
+    let body = &client[at..];
+    let body = &body[..body.find("\n    }\n").expect("onRenderProcessGone's end")];
+    assert!(body.contains("return true"), "onRenderProcessGone does not answer true: {body}");
+    assert!(body.contains(".recreate()"), "onRenderProcessGone does not make the activity again: {body}");
+}

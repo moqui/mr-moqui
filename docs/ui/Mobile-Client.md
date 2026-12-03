@@ -269,6 +269,10 @@ and at the start screen Back leaves the app.
   does this (`isFinishing` and not `isChangingConfigurations`, `ActivityEnd` read through JNI): the activity handles
   every configuration change itself (`configChanges`: orientation, size, density, font scale and weight, locale,
   layout direction, colour mode, keyboard, navigation, touchscreen, mcc and mnc), and one made again keeps the client.
+- **The renderer gone** (a crash, or Android ending it for memory): the patched WebView client makes the activity again
+  with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
+  here as at any new document (the other party's server hears of it when the page's socket goes). A second within a
+  minute ends the activity. Unhandled, the WebView ended the app's whole process.
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
