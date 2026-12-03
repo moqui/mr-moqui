@@ -2681,3 +2681,25 @@ fn the_app_and_the_phone_apks_plugin_libraries_build_without_each_other() {
         );
     }
 }
+
+/// UnifiedPush on a phone without Firebase (`UnifiedPushes.kt`): the connector saves the phone's default distributor
+/// unacknowledged, and a distributor acknowledges only a registration, so `registerAll` goes by the distributor saved
+/// (`getSavedDistributor`), not the acknowledged one (`getAckDistributor`), or no account ever registers with it (seen
+/// on the emulator with ntfy: the distributor saved with no ack and no registration, at every start).
+#[test]
+fn unifiedpush_registers_with_the_distributor_saved_not_only_one_that_answered() {
+    let source = read(&android().join("app/src/main/java/org/moqui/mobile/UnifiedPushes.kt"));
+    let body = &source[source
+        .find("fun registerAll(")
+        .expect("UnifiedPushes has no registerAll")..];
+    let guard = &body[..body.find("Native.work").expect("registerAll registers on Native.work")];
+    assert!(
+        guard.contains("chosen(app) == null") && !guard.contains("distributor(app)"),
+        "registerAll is guarded by the acknowledged distributor, which no registration has made yet: {guard}"
+    );
+    let chosen = &source[source.find("private fun chosen(").expect("UnifiedPushes has no chosen")..];
+    assert!(
+        chosen[..chosen.find('}').unwrap()].contains("UnifiedPush.getSavedDistributor(context)"),
+        "chosen is not the connector's saved distributor"
+    );
+}

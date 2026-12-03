@@ -35,6 +35,16 @@ object UnifiedPushes {
         null
     }
 
+    /**
+     * The distributor chosen (the phone's default taken, or the user's pick), whether or not it has answered yet: it
+     * answers only a registration, so [registerAll] goes by this one, not [distributor].
+     */
+    private fun chosen(context: Context): String? = try {
+        UnifiedPush.getSavedDistributor(context)
+    } catch (err: Throwable) {
+        null
+    }
+
     /** At the app's start: register with the distributor in use, or, with no Firebase, the phone's default one. */
     fun start(context: Context) {
         val app = context.applicationContext
@@ -108,7 +118,7 @@ object UnifiedPushes {
     @JvmStatic
     fun registerAll(context: Context) {
         val app = context.applicationContext
-        if (distributor(app) == null) return
+        if (chosen(app) == null) return
         Native.work {
             val accounts = Native.accounts(app)
             val dir = Native.dataDir(app)
