@@ -5,8 +5,9 @@
 // own time, stores the owner's echo as the owner's and drops a repeat, and keeps the phone's files itself; a text from
 // the desktop waits for the phone (Waiting for your phone), is listed by simOutbox with its file (simFile), and ends by
 // simSent as accepted, failed, uncertain or delivered; past chat@sim-sync-wait-hours it fails phoneUnreachable, which a
-// late send corrects. The adapter's push, its status and the phone's place in the push worker are cargo tests
-// (moqui-channels sim, moqui-core chat_push).
+// late send corrects. A SIM room's bridge (get#RoomBridges) says when its phone was last seen and whether it is signed
+// out, for Chat's line, and no other text of the bridge. The adapter's push, its status and the phone's place in the push
+// worker are cargo tests (moqui-channels sim, moqui-core chat_push).
 // Run: ./moq test basic-comms --spec BasicCommsSim
 const WEBROOT = "component://webroot/screen/webroot.xml"
 const LOGIN_KEY = "moqui.security.UserLoginKey"
@@ -432,3 +433,31 @@ feature(
         }
     }
 )
+
+feature("a SIM room's bridge says when its phone was last seen and whether it is signed out, for the room's line; no other text of the bridge", {
+    when() {
+        const seen = new Date(Date.now() - 5 * 60000)
+        const bridgesOf = () =>
+            sys(() =>
+                ec.service
+                    .sync()
+                    .name(CHAT + ".get#RoomBridges")
+                    .parameter("chatRoomIdList", [anaRoom])
+                    .call()
+            ).bridgeMap[anaRoom].find(bridge => bridge.chatBridgeId == bridgeId)
+        const state = fields => sys(() => ec.entity.find(BRIDGE).condition("chatBridgeId", bridgeId).updateAll(fields))
+        state({statusId: "CbsNotConnected", lastErrorText: "Waiting for your phone", lastStatusDate: seen})
+        const waiting = bridgesOf()
+        state({lastErrorText: "Your phone is signed out of this account"})
+        const out = bridgesOf()
+        state({statusId: "CbsConnected", lastErrorText: null})
+        return {seen: seen.getTime(), waiting, out}
+    },
+    then({seen, waiting, out}) {
+        waiting.network == "sim" && waiting.connected == false
+        waiting.phone.lastSeenDate == seen
+        waiting.phone.signedOut == false
+        out.phone.signedOut == true
+        waiting.lastErrorText == null
+    }
+})
