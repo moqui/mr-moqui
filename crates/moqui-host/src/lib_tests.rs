@@ -384,12 +384,15 @@ fn the_main_stack_declared_is_the_limit_less_what_is_above_main() {
 /// The sources of the crates the server binary links (the workspace crates less the browser, desktop and mobile
 /// clients, and the dev components), not counting tests: the repository root and each file.
 fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    const CLIENTS: [&str; 5] = [
+    const CLIENTS: [&str; 7] = [
         "moqui-browser",
         "moqui-client",
         "moqui-client-tauri",
         "moqui-desktop",
         "moqui-mobile",
+        // the phone APK's plugin crates, members of moqui-mobile's workspace (Comms-Messaging2 §2, §3)
+        "tauri-plugin-sim-dialer",
+        "tauri-plugin-sim-sms",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = Vec::new();
@@ -520,8 +523,12 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),
-        // names of secrets, not their values
+        // names of secrets, not their values; a header's name (the CoreQuery digest header dropped from a request)
         ("crates/moqui-host/src/manage_link/commands.rs", 2),
+        ("crates/moqui-core/src/service/chat_bridge_edge.rs", 1),
+        ("crates/moqui-core/src/service/chat_bridge_web.rs", 1),
+        // a secret's URL-encoded form, to scrub it from an error text too (the iMessage bridge's password)
+        ("crates/moqui-channels/src/bluebubbles/mod.rs", 1),
         ("crates/moqui-instance/src/provision.rs", 1),
         ("crates/moqui-instance/src/rotate/mod.rs", 1),
         ("crates/moqui-lib/src/docker/spec.rs", 4),

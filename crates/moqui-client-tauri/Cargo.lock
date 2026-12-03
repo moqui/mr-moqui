@@ -2070,6 +2070,7 @@ dependencies = [
  "bytes",
  "csv",
  "datamatrix",
+ "encoding_rs",
  "foldhash",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
@@ -2088,6 +2089,7 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
  "zip",
 ]
