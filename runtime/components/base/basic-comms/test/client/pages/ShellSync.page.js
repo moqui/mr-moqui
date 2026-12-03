@@ -1820,6 +1820,49 @@ test("the palette's Recent and Saved finds: the screens opened in app windows, f
     }
 });
 
+// plans/Comms-Messaging2.md §1: another person's request to verify while no encrypted room shows it: the shell asks in its own
+// dialog where no screen shows it (Accept takes it and opens My devices; Not now cancels it), and leaves it to Chat, which
+// shows it outside an encrypted room too; never in two dialogs
+test("another person's request to verify: the shell's dialog where nothing shows it, Chat's outside an encrypted room, never both", async () => {
+    const crypto = moqui.crypto;
+    const kept = { verification: crypto.verification, list: crypto.state.verifications };
+    const steps = [];
+    crypto.verification = (flowId, action) => { steps.push(flowId + ":" + action); return Promise.resolve(); };
+    answers["/apps/BasicComms/Settings/Devices/peerNames"] = () => ({ nameMap: { bob: "Bob" } });
+    answers["/apps/BasicComms/Settings/Devices/devices"] = () => ({ deviceList: [] });
+    answers["/apps/BasicComms/Settings/Devices/keySettings"] = () => ({ verifiedDevicesOnly: false });
+    const flow = (flowId, extra) => Object.assign({ flowId, otherUserId: "bob", otherDeviceId: "BOBDEV", weStarted: false, phase: "requested", ready: false,
+        done: false, cancelled: false }, extra || {});
+    const asking = () => document.querySelector(".m-shell-verify-ask");
+    try {
+        await open("/qapps/BasicComms/Inbox", "mail");
+        crypto.state.verifications = [flow("V1")];
+        await until(() => asking() && asking().textContent.includes("Bob asks to verify this device"), "the shell's dialog, with their name");
+        button(asking(), "Not now").click();
+        await until(() => !asking(), "Not now closes it");
+        assert.deepEqual(steps, ["V1:cancel"], "and cancels the request");
+        crypto.state.verifications = [flow("V1", { cancelled: true }), flow("V2")];
+        await until(() => asking(), "the next request");
+        // Chat shows it itself, in a room that is not encrypted: the shell's dialog closes unanswered
+        await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
+        await until(() => !asking(), "the shell leaves it to Chat");
+        await until(() => document.querySelector(".m-chat-other-request[data-flow='V2']"), "Chat's dialog");
+        assert.deepEqual(steps, ["V1:cancel"], "nothing answered by the shell");
+        // Chat gone, the request still open: asked here again; Accept takes it and opens My devices, where it goes on
+        await open("/qapps/BasicComms/Inbox", "mail");
+        await until(() => asking(), "asked again once Chat is gone");
+        button(asking(), "Accept").click();
+        await until(() => root.view === "devices", "My devices");
+        assert.deepEqual(steps, ["V1:cancel", "V2:accept"]);
+        await until(() => !asking(), "not asked again on My devices");
+    } finally {
+        crypto.state.verifications = kept.list || [];
+        crypto.verification = kept.verification;
+        ["peerNames", "devices", "keySettings"].forEach((name) => { delete answers["/apps/BasicComms/Settings/Devices/" + name]; });
+        root.goHome();
+    }
+});
+
 // plans/archive/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
 // in and the user presses Call (nothing a link brings is called by itself); when several accounts can call and the
 // current one cannot, the user picks which; a leading *67 is Hide my number

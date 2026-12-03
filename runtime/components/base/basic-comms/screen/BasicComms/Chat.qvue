@@ -317,6 +317,10 @@ along with this software (see the LICENSE.md file). If not, see
         <div class="text-body2 q-mb-sm">{{t('Another of your devices asks to be verified, to read your encrypted messages. Accept only if you are setting it up now.')}}</div>
         <m-chat-verification v-for="flow in ownRequests" :key="flow.flowId" :flow="flow" :who="ownWho(flow)" class="q-mb-sm m-chat-own-request"></m-chat-verification>
     </m-dialog>
+    <!-- another person asks to verify with this device while no encrypted room shows it (an encrypted room shows it itself) -->
+    <m-dialog :model-value="otherRequests.length > 0" :title="t('Verify')" width="520" @update:model-value="(open) => { if (!open) dismissOther(); }">
+        <m-chat-verification v-for="flow in otherRequests" :key="flow.flowId" :flow="flow" :who="otherWho(flow)" class="q-mb-sm m-chat-other-request"></m-chat-verification>
+    </m-dialog>
     <!-- NewRoom: name, topic, private or public, members -->
     <m-dialog v-model="newRoom.open" :title="t('New room')" width="560">
         <q-btn-toggle v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
@@ -3339,6 +3343,9 @@ const chatRoom = {
             this.loadEncryptDefault();
             this.loadPerson();
         },
+        // an encrypted room shows another person's request to verify (its dialog below): told to the page, so the Chat app's
+        // and the shell's own dialog leave it to the room (moqui.chat.showsVerify)
+        sealed: { immediate: true, handler(on) { if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, !!on); } },
         // a verification with someone of this room done: their check, and the room's
         verifications(list) {
             if (!this.sealed) return;
@@ -5982,6 +5989,7 @@ const chatRoom = {
         window.removeEventListener('resize', this.onViewport);
         this.unwatchScroller();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
+        if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, false);
         this.typingStop();
     },
     updated() { this.watchScroller(); },
@@ -6005,7 +6013,10 @@ module.exports = {
             firstMessage: null,
             // my other devices' requests to verify with this one (a new device being set up, §6.5), dismissed here, and those
             // devices by deviceId (their names and when they were added)
-            dismissedOwn: {}, ownDevices: {}
+            dismissedOwn: {}, ownDevices: {},
+            // another person's requests to verify shown here (otherRequests): dismissed, seen open, and ended ones that stay
+            // a moment with their end shown
+            dismissedOther: {}, seenOther: {}, lingerOther: {}
         };
     },
     computed: {
@@ -6027,6 +6038,17 @@ module.exports = {
             const me = this.me && this.me.userId;
             const list = (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || [];
             return me ? list.filter((flow) => !flow.weStarted && flow.otherUserId === me && !flow.cancelled && !this.dismissedOwn[flow.flowId]) : [];
+        },
+        // another person asks to verify with this device (plans/Comms-Messaging2.md §1): shown here whatever room is open,
+        // unless an encrypted room shows it in its own dialog (moqui.chat.verifyShownBy)
+        otherFlows() {
+            const me = this.me && this.me.userId;
+            const list = (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || [];
+            return me ? list.filter((flow) => !flow.weStarted && flow.otherUserId && flow.otherUserId !== me && !this.dismissedOther[flow.flowId]) : [];
+        },
+        otherRequests() {
+            if (!moqui.chat || (moqui.chat.verifyShownBy && moqui.chat.verifyShownBy('room:'))) return [];
+            return this.otherFlows.filter((flow) => (!flow.done && !flow.cancelled) || this.lingerOther[flow.flowId]);
         },
         // below 1024 px the rail and the room are one pane (style-guide §3.8)
         stacked() { return this.$q.screen.lt.md; },
@@ -6120,6 +6142,18 @@ module.exports = {
     // it follows its parameters (the watch below), so the shell keeps it mounted when only they change
     mqFollowsParameters: true,
     watch: {
+        // another person's request that ended (accepted and verified, or cancelled) after it was open stays a moment
+        otherFlows(list) {
+            const seen = Object.assign({}, this.seenOther);
+            (list || []).forEach((flow) => {
+                if (!flow.done && !flow.cancelled) { seen[flow.flowId] = true; return; }
+                if (seen[flow.flowId] && !this.lingerOther[flow.flowId]) {
+                    this.lingerOther = Object.assign({}, this.lingerOther, { [flow.flowId]: true });
+                    setTimeout(() => { this.dismissedOther = Object.assign({}, this.dismissedOther, { [flow.flowId]: true }); }, 2500);
+                }
+            });
+            this.seenOther = seen;
+        },
         // a request from another of my devices: its name and when it was added, read once (moqui.crypto.setupStatus)
         ownRequests(list) {
             if (!(list || []).some((flow) => flow.otherDeviceId && !this.ownDevices[flow.otherDeviceId]) || !moqui.crypto || !moqui.crypto.setupStatus) return;
@@ -6584,6 +6618,22 @@ module.exports = {
             }, () => null);
         },
         dismissOwn(flow) { this.dismissedOwn = Object.assign({}, this.dismissedOwn, { [flow.flowId]: true }); },
+        // another person's request closed: an open one is cancelled (they see it end), as an encrypted room's dialog does
+        dismissOther() {
+            const dismissed = Object.assign({}, this.dismissedOther);
+            this.otherRequests.forEach((flow) => {
+                dismissed[flow.flowId] = true;
+                if (!flow.done && !flow.cancelled && moqui.crypto) moqui.crypto.verification(flow.flowId, 'cancel').catch(() => null);
+            });
+            this.dismissedOther = dismissed;
+        },
+        // who asks: the name of my direct chat with them, else someone I have no direct chat with
+        otherWho(flow) {
+            const me = this.me && this.me.userId;
+            const room = this.rooms.find((one) => one.roomTypeEnumId === 'CrtDirect' && one.otherUserId === flow.otherUserId
+                && Array.from(one.otherUserIdList || [one.otherUserId]).filter((id) => id && id !== me).length === 1);
+            return room && room.displayName ? room.displayName : t('someone you have no direct chat with');
+        },
         // whom an own request is from: the device's name and when it was added, not its id
         ownWho(flow) {
             const device = this.ownDevices[flow.otherDeviceId];
@@ -6687,6 +6737,8 @@ module.exports = {
             // a room's last message disappeared (phase 16): the list reads its rooms again
             this.unsubscribe.push(moqui.chat.on('expired', (payload) => { if (payload && this.rooms.some((room) => room.chatRoomId === payload.chatRoomId)) this.scheduleRooms(); }));
         }
+        // this app shows another person's requests to verify (otherRequests): the shell's own dialog leaves them to it
+        if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, true);
         this.registerKeys();
         this.roomsReady = this.loadRooms();
         this.roomsReady.then(() => this.$nextTick(() => this.measure()));
@@ -6703,6 +6755,7 @@ module.exports = {
     },
     beforeUnmount() {
         this.setSingleChrome(false);
+        if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, false);
         window.removeEventListener('resize', this.onResize);
         window.removeEventListener('boss-chat-draft', this.onDraft);
         (this.unsubscribe || []).forEach((off) => off());

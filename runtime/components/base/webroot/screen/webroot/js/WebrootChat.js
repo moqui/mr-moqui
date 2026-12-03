@@ -403,7 +403,7 @@
         // ---- the store of the page ----
 
         state: reactive({ me: null, presence: {}, unread: {}, levels: {}, roomNames: {}, typing: {}, reads: {}, openRooms: {}, statusDialog: false, outbox: [], sending: {},
-            online: true, connected: null, changes: [], hostKinds: [], meshIn: [], mesh: null }),
+            online: true, connected: null, changes: [], hostKinds: [], meshIn: [], mesh: null, verifyShown: {} }),
         listeners: {},
         vm: null,
         started: false,
@@ -411,6 +411,15 @@
         pendingUsers: [],
         lastInput: Date.now(),
         lastBeatIdle: 0,
+
+        // The views of the page that show another person's request to verify (plans/Comms-Messaging2.md §1): an encrypted
+        // room (key room:<id>) and the Chat app (chat:<id>), each while it is shown, so that a request shows in one dialog
+        // only: the Chat app's where no room shows it, the desktop and mobile shell's where neither does.
+        showsVerify(key, on) {
+            if (on) chat.state.verifyShown[key] = true;
+            else delete chat.state.verifyShown[key];
+        },
+        verifyShownBy(prefix) { return Object.keys(chat.state.verifyShown).some((key) => !prefix || key.indexOf(prefix) === 0); },
 
         // The page's store starts once the shell is mounted: its socket listener, the user's status, the counts, the idle
         // tracking and the heartbeat. Without a signed in user it does nothing.

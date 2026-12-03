@@ -424,6 +424,8 @@ module.exports = {
             paletteOpen: false, assistOn: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
             recentScreens: readRecent(), recentReadAt: 0,
+            // another person's request to verify, asked here (askVerify): the flow asked now and those answered
+            verifyAsk: { flowId: null, answered: {} },
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
@@ -487,6 +489,16 @@ module.exports = {
             return status.commandKey ? t('Linked to your account') : t('Linked to your account; server commands from it need a command key: link it again after a sign-in with your second factor');
         },
         // the host answers the notification check (the desktop and mobile apps: pushCheck)
+        // another person's requests to verify with this device (plans/Comms-Messaging2.md §1) that nothing shown here shows:
+        // not an encrypted room's dialog nor the Chat app's (moqui.chat.verifyShownBy), nor My devices, which lists them all
+        shellVerifyFlows() {
+            const crypto = moqui.crypto;
+            if (!crypto || !crypto.state || !moqui.chat || !moqui.chat.verifyShownBy || this.view === 'devices') return [];
+            if (moqui.chat.verifyShownBy()) return [];
+            const me = this.userId;
+            return (crypto.state.verifications || []).filter((flow) => !flow.weStarted && flow.otherUserId && flow.otherUserId !== me
+                && !flow.done && !flow.cancelled && !this.verifyAsk.answered[flow.flowId]);
+        },
         pushCheckable() { return !!(host() && host().pushCheck); },
         pushFixable() { return !!(host() && host().pushCheckFix); },
         // the check's items, as the host's state has them: each {key, ok, label, caption, fix}
@@ -693,6 +705,13 @@ module.exports = {
         }
     },
     watch: {
+        // another person's request to verify that nothing here shows: asked in the shell's dialog; one asked that ended or
+        // that a screen shows now (Chat, an encrypted room on the home, My devices) leaves the dialog to it
+        shellVerifyFlows(list) {
+            const asked = this.verifyAsk.flowId;
+            if (asked && !list.some((flow) => flow.flowId === asked)) { this.closeVerifyAsk(); return; }
+            if (!asked && list.length) this.askVerify(list[0]);
+        },
         // each count as a number for the tray and the badge, as m-qapps-root hands them
         shellCounts: {
             handler(counts) {
@@ -995,6 +1014,44 @@ module.exports = {
                 desktop.dialAccount(!!json.phoneActive && Array.isArray(json.callerIdList) && json.callerIdList.length > 0);
             }, () => null);
         },
+        // Another person asks to verify with this device and no screen shown here shows it (shellVerifyFlows): Accept takes
+        // it and opens My devices, where its emoji are compared (the shared m-chat-verification card); Not now, Esc or a
+        // click outside cancels it, so they see it end, as Chat's dialog does. Their name comes from My devices' peerNames.
+        askVerify(flow) {
+            const flowId = flow.flowId;
+            const text = (name) => fill(t('{name} asks to verify this device, so each of you knows the other’s encrypted messages are really theirs. Accept only if you are doing it with them now.'),
+                { name: name || t('Someone') });
+            this.verifyAsk = Object.assign({}, this.verifyAsk, { flowId });
+            this.verifyDialog = this.$q.dialog({ title: t('Verify'), message: text(null), class: 'm-shell-verify-ask',
+                ok: { label: t('Accept'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Not now'), flat: true, noCaps: true } })
+                .onOk(() => this.answerVerify(flowId, true))
+                // (a dialog the shell closed, closeVerifyAsk, is no longer the one asked: its cancel answers nothing)
+                .onCancel(() => { if (this.verifyAsk.flowId === flowId) this.answerVerify(flowId, false); });
+            moqui.request(this.basePath + '/' + this.commsRel + '/Settings/Devices/peerNames', { params: { userIds: flow.otherUserId } }).then((result) => {
+                const name = result.json && result.json.nameMap ? result.json.nameMap[flow.otherUserId] : null;
+                if (name && this.verifyDialog && this.verifyAsk.flowId === flowId) this.verifyDialog.update({ message: text(name) });
+            }, () => null);
+        },
+        answerVerify(flowId, accept) {
+            this.verifyAsk = { flowId: null, answered: Object.assign({}, this.verifyAsk.answered, { [flowId]: true }) };
+            this.verifyDialog = null;
+            if (moqui.crypto && moqui.crypto.verification) {
+                const step = moqui.crypto.verification(flowId, accept ? 'accept' : 'cancel');
+                if (accept) step.catch((err) => moqui.notifyMessages([], (err && err.errors) || t('The verification step failed')));
+                else step.catch(() => null);
+            }
+            if (accept) this.setUrl(this.commsLink + (this.componentOf('devices') ? '/Settings/Devices' : '/Chat'));
+            this.$nextTick(() => this.askNextVerify());
+        },
+        // the dialog closed by the shell (the request ended, or a screen shows it now): nothing is answered
+        closeVerifyAsk() {
+            this.verifyAsk = Object.assign({}, this.verifyAsk, { flowId: null });
+            const dialog = this.verifyDialog;
+            this.verifyDialog = null;
+            if (dialog) dialog.hide();
+            this.$nextTick(() => this.askNextVerify());
+        },
+        askNextVerify() { if (!this.verifyAsk.flowId && this.shellVerifyFlows.length) this.askVerify(this.shellVerifyFlows[0]); },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
         // the account's mesh radio (moquiDesktop.mesh, plans/Chat-Mesh.md §4.7): its status now and then
