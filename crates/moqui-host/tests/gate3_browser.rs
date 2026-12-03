@@ -1316,7 +1316,8 @@ fn the_split_stacks_and_the_wizard_steps_in_chromium() {
         WAIT,
     );
     let answer = fetched(&mut browser, "the step post", "/saveCustomer");
-    assert_eq!(answer["status"], 500, "{answer}");
+    // a refusal (validation errors) is a 400, not a fault (SEC-RTE-90, MD5-5)
+    assert_eq!(answer["status"], 400, "{answer}");
     assert_eq!(
         browser.eval("/\\/gallery\\/Wizard(\\/Customer)?$/.test(location.pathname)"),
         true,
@@ -1324,8 +1325,8 @@ fn the_split_stacks_and_the_wizard_steps_in_chromium() {
     );
     let problems = browser.take_problems();
     assert!(
-        problems.iter().all(|problem| format!("{problem:?}").contains("500")),
-        "only the 500 of the answer: {problems:#?}"
+        problems.iter().all(|problem| format!("{problem:?}").contains("400")),
+        "only the 400 of the answer: {problems:#?}"
     );
     // a name: Next goes to Options, the step in the URL
     browser.click(
@@ -1894,11 +1895,11 @@ fn qapps_widgets(browser: &mut Browser, base: &str) {
 }
 
 /// A background submit whose transition leaves a validation error for `code`: the error shows by the field (`shown` finds it) and is
-/// not also a toast (`toast` finds one). The 500 of the answer is the only problem on the console.
+/// not also a toast (`toast` finds one). The 400 of the answer (a refusal, MD5-5) is the only problem on the console.
 fn field_error_by_its_field(browser: &mut Browser, submit: &str, shown: &str, toast: &str) {
     browser.click("the check button", submit);
     let answer = fetched(browser, "the check post", "/checkCode");
-    assert_eq!(answer["status"], 500, "{answer}");
+    assert_eq!(answer["status"], 400, "{answer}");
     let body: serde_json::Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
     assert_eq!(body["validationErrors"][0]["field"], "code", "{answer}");
     assert_eq!(body["validationErrors"][0]["fieldPretty"], "Code", "{answer}");
@@ -1911,8 +1912,8 @@ fn field_error_by_its_field(browser: &mut Browser, submit: &str, shown: &str, to
     );
     let problems = browser.take_problems();
     assert!(
-        problems.iter().all(|problem| format!("{problem:?}").contains("500")),
-        "only the 500 of the answer: {problems:#?}"
+        problems.iter().all(|problem| format!("{problem:?}").contains("400")),
+        "only the 400 of the answer: {problems:#?}"
     );
 }
 
@@ -2902,7 +2903,7 @@ fn the_form_list_board_and_calendar_move_cards_and_events_in_chromium() {
     assert!(
         problems.iter().all(|problem| {
             let text = format!("{problem:?}");
-            text.contains("500") || text.contains("request failed")
+            text.contains("400") || text.contains("request failed")
         }),
         "only the refusal's answer: {problems:#?}"
     );
@@ -3528,14 +3529,14 @@ mod assist {
             true,
             "the ring goes with the hand-off"
         );
-        // the refused save is answered 500 with its validation errors, as every refused transition is
+        // the refused save is answered 400 with its validation errors, as every refused transition is (MD5-5)
         let problems = browser.take_problems();
         assert!(
             problems.iter().all(
-                |problem| problem.text.contains("500") && problem.text.contains("saveContact")
-                    || problem.text == "request failed, status 500 Internal Server Error"
+                |problem| problem.text.contains("400") && problem.text.contains("saveContact")
+                    || problem.text == "request failed, status 400 Bad Request"
             ),
-            "only the 500 of the refused save: {problems:#?}"
+            "only the 400 of the refused save: {problems:#?}"
         );
     }
 

@@ -42,8 +42,9 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
 
 - **400, a refusal.** Every error was added by a service or script that decided the request may not go (`addError`,
   `addValidationError`, a parameter that fails validation), or was thrown with a client kind (`moquiErrorKind` of
-  `Validation`, `BadRequest`, `NotFound`, `Conflict`, `Unprocessable`; a rollback-only transaction, whose cause was
-  recorded when it happened). The same request would be refused again, so a client does not retry it: a chat send the
+  `NotFound`, `Conflict`, `Unprocessable`, as Mantle's `EntityLib.denied()` throws `Conflict`; an entity-auto status
+  change the status flow does not allow; a rollback-only transaction, whose cause was recorded when it happened), or a
+  body threw after it recorded only refusals (`if (ec.message.hasError()) throw new Error(ec.message.errorsString)`). The same request would be refused again, so a client does not retry it: a chat send the
   outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
 - **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
   remote service's 5xx (`MessageFacade::add_fault`, which `service/call.rs` `record_failure` uses). A client tries it

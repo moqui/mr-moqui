@@ -434,7 +434,8 @@ fn a_status_the_actions_set_before_output_is_the_responses() {
 
 /// MD5-5: a JSON transition whose service refused (added an error, as a chat send to a room the user was taken out of)
 /// answers 400 with the errors, so a client's outbox shows it not sent; one whose service failed (its body threw) answers
-/// 500, which the outbox tries again. An error thrown with a client kind is a refusal; a fault with a refusal is a fault.
+/// 500, which the outbox tries again. An error thrown with a client kind is a refusal, and so is a throw that restates
+/// the refusals the body recorded; a fault with a refusal is a fault.
 /// A transition that answers by its response URL takes the same status.
 #[test]
 fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
@@ -449,6 +450,9 @@ fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
         <actions><script>ec.message.addError('Chat room R1 not found')</script></actions></service>
     <service verb="fail" noun="Send" authenticate="false">
         <actions><script>throw new Error('connection reset')</script></actions></service>
+    <service verb="restate" noun="Send" authenticate="false">
+        <actions><script>ec.service.sync().name('refuse#Send').call()
+            if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())</script></actions></service>
     <service verb="conflict" noun="Send" authenticate="false">
         <actions><script>const error = new Error('Reload before editing'); error.moquiErrorKind = 'Conflict'; throw error</script></actions></service>
 </services>"#,
@@ -462,7 +466,7 @@ fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
     };
     let screen = format!(
         r#"<screen require-authentication="false">
-    {}{}{}{}
+    {}{}{}{}{}
     <transition name="refuseByUrl" require-session-token="false">
         <actions><script>ec.service.sync().name('refuse#Send').call()</script></actions>
         <default-response url="."/><error-response url="."/></transition>
@@ -471,6 +475,7 @@ fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
         answer("refuse", "ec.service.sync().name('refuse#Send').call()"),
         answer("fail", "ec.service.sync().name('fail#Send').call()"),
         answer("conflict", "ec.service.sync().name('conflict#Send').call()"),
+        answer("restate", "ec.service.sync().name('restate#Send').call()"),
         answer(
             "failThenRefuse",
             "ec.service.sync().name('fail#Send').call(); ec.message.addError('Not allowed')"
@@ -501,6 +506,9 @@ fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
     let (status, text) = post("/conflict");
     assert_eq!(status, 400, "{text}");
     assert!(text.contains("Reload before editing"), "{text}");
+    // a body that throws on the refusal it recorded (a rethrow of the errors string) refuses too
+    let (status, text) = post("/restate");
+    assert_eq!(status, 400, "{text}");
     let (status, text) = post("/failThenRefuse");
     assert_eq!(status, 500, "{text}");
     let (status, text) = post("/refuseByUrl");

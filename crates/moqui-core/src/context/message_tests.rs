@@ -109,4 +109,11 @@ fn a_fault_is_told_apart_from_a_refusal_wherever_the_errors_go() {
     assert!(!facade.has_fault());
     facade.add_fault("");
     assert!(!facade.has_fault(), "an empty error is not added");
+    // refused since a mark: errors were added after it, and none is a fault
+    let mark = facade.error_mark();
+    assert!(!facade.refused_since(mark), "nothing added");
+    facade.add_error("refused");
+    assert!(facade.refused_since(mark));
+    facade.add_fault("failed");
+    assert!(!facade.refused_since(mark));
 }

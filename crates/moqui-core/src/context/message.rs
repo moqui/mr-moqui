@@ -153,6 +153,15 @@ impl MessageFacade {
         self.faults.contains(&true)
     }
 
+    /// Whether errors were added since `mark` and every one of them is a refusal: a body that then throws (`throw new
+    /// Error(ec.message.errorsString)`) stops on those refusals, and its throw is one too.
+    pub fn refused_since(&self, mark: ErrorMark) -> bool {
+        match self.faults.get(mark.errors..) {
+            Some(added) if !added.is_empty() => !added.contains(&true),
+            _ => false,
+        }
+    }
+
     /// For each of [`Self::errors`], whether it is a fault, so a caller that puts errors back can keep the mark.
     pub fn fault_marks(&self) -> &[bool] {
         &self.faults

@@ -733,7 +733,7 @@ fn sync_input(
             } else {
                 call_callbacks(&def.name, &cleaned, Err(err));
             }
-            if record_failure(&def.name, err) && !options.throw_on_error {
+            if record_failure(&def.name, err, mark) && !options.throw_on_error {
                 failure = None;
             }
         }
@@ -858,7 +858,7 @@ pub(crate) fn note_pending(name: &str) {
 /// line or the Rust source location, which the server log has (the diagnostic, logged here). Display already writes the
 /// causes after the message, so a cause is added on its own only when no error so far shows its text. False with no
 /// execution context, where the error would be lost.
-fn record_failure(service: &str, err: &LibError) -> bool {
+fn record_failure(service: &str, err: &LibError, since: Option<crate::context::ErrorMark>) -> bool {
     if err.to_string().contains("is not built into this host") {
         // a tool this package leaves out (git, imap): its callers are told each time, the log once per service
         static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
@@ -882,6 +882,13 @@ fn record_failure(service: &str, err: &LibError) -> bool {
     let kind = crate::context::ErrorKind::of(err);
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
+        // a body that throws on the refusals it recorded (a rethrow of the errors string) refuses, it does not fail
+        let restated = since.is_some_and(|mark| messages.refused_since(mark));
+        let kind = if restated && kind == crate::context::ErrorKind::General {
+            crate::context::ErrorKind::Conflict
+        } else {
+            kind
+        };
         for text in texts {
             add_failure(&mut messages, text, kind);
         }
@@ -2132,7 +2139,12 @@ fn check_status(
             ("lookedUpStatusName", name_of(&old_id)?),
             ("parameterStatusName", name_of(&new_id)?),
         ];
-        return Err(LibError::new(status_transition_message(&values)));
+        // a refusal of the request, not a failure: a web answer with it is a 400 (MD5-5)
+        return Err(crate::context::Error::of_kind(
+            crate::context::ErrorKind::Conflict,
+            status_transition_message(&values),
+        )
+        .into());
     }
     Ok(true)
 }
