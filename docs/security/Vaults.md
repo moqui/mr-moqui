@@ -527,7 +527,13 @@ process.
   session bus (GNOME, KDE); on Windows `WTS_SESSION_LOCK` and `PBT_APMSUSPEND` to a hidden window of the app's. Where a
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
-  front).
+  front). A page hears of a lock the app made on its own (any of these but its own Lock: the idle time, the
+  device's lock or sleep, the app leaving the screen, sign-out, another account, a memory that ended, or the page left
+  the vault screens) at its next call that needs a key: the app adds "(the vault was locked by the app)" to the
+  module's refusal (`moqui_client::vault` `LOCKED_BY_APP`, until the page locks or opens its personal key again; a
+  window that closed, and an account signed out, keep no such mark), and the vault screens then forget what they show
+  (and offer Open from this device where the device remembers the key). A refusal for a vault key the page never
+  opened says nothing of the kind.
 - **Rollback memory** (decision (d) of §9). The app keeps, per account and vault, the highest key version and revision
   it accepted with the hash of that member list (`vault/<account>.seen.json` in the client's directory, owner-only),
   and hands it to `chain_verify`, `vault_key_open`, `key_version_next`, `vault_rotate`, `recovery_open_vault` and
@@ -564,8 +570,10 @@ process.
   (`memorySecret`, an encrypted field), which `check#VaultDeviceMemory` hands only to a device's key and only while the
   record is live. The device's key store is the desktop's OS key store (Keychain, Credential Manager, Secret Service),
   opened by the computer's sign-in, or on Android a Keystore key the user authorizes at each use with a strong
-  biometric or the lock screen (BiometricPrompt with the cipher), only while the phone is unlocked, and which a new
-  biometric enrolled invalidates (Android 11 and later, with a secure lock screen). Where the keys are in a plain file
+  biometric or the lock screen (BiometricPrompt with the cipher), only while the phone is unlocked (Android 11 and
+  later, with a secure lock screen). A fingerprint enrolled later opens it too: Android invalidates on enrollment only a
+  key bound to biometrics alone, and this one takes the lock screen as well, so whoever can enroll a finger can open it
+  with the PIN anyway; removing the lock screen invalidates it. Where the keys are in a plain file
   (a desktop with no key store, a development run), no device memory is offered. The user's Vault key settings list
   the devices that remember the key (`list#VaultDeviceMemories`) and can take one off (`forget#VaultDeviceMemory`).
 - **When it ends.** At its time (the memory, its key and the sessions opened from it go), on the page's Lock with

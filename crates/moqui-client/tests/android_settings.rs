@@ -2135,6 +2135,11 @@ fn the_contacts_sync_services_are_declared_with_the_apps_account_type_and_upload
         gradle.contains("resValue(\"string\", \"account_type\", \"$appId.account\")"),
         "the account type is not <applicationId>.account"
     );
+    // AGP 9 fails the build's configuration on a resValue unless the feature is on
+    assert!(
+        gradle.contains("resValues = true"),
+        "buildFeatures has no resValues = true, which the account type's resValue needs"
+    );
     assert!(
         string_resource(&read(&main.join("res/values/strings.xml")), "account_type").is_none(),
         "strings.xml has account_type too (a duplicate of the resValue)"
@@ -2675,4 +2680,60 @@ fn the_app_and_the_phone_apks_plugin_libraries_build_without_each_other() {
             "{name} is not an optional dependency and a workspace member of moqui-mobile"
         );
     }
+}
+
+/// UnifiedPush on a phone without Firebase (`UnifiedPushes.kt`): the connector saves the phone's default distributor
+/// unacknowledged, and a distributor acknowledges only a registration, so `registerAll` goes by the distributor saved
+/// (`getSavedDistributor`), not the acknowledged one (`getAckDistributor`), or no account ever registers with it (seen
+/// on the emulator with ntfy: the distributor saved with no ack and no registration, at every start).
+#[test]
+fn unifiedpush_registers_with_the_distributor_saved_not_only_one_that_answered() {
+    let source = read(&android().join("app/src/main/java/org/moqui/mobile/UnifiedPushes.kt"));
+    let body = &source[source
+        .find("fun registerAll(")
+        .expect("UnifiedPushes has no registerAll")..];
+    let guard = &body[..body.find("Native.work").expect("registerAll registers on Native.work")];
+    assert!(
+        guard.contains("chosen(app) == null") && !guard.contains("distributor(app)"),
+        "registerAll is guarded by the acknowledged distributor, which no registration has made yet: {guard}"
+    );
+    // and the app's start keeps a distributor picked but not yet answered, not the default in its place
+    let start = &source[source.find("fun start(").expect("UnifiedPushes has no start")..];
+    let start = &start[..start
+        .find("tryUseDefaultDistributor")
+        .expect("start takes the default distributor")];
+    assert!(
+        start.contains("chosen(app) != null") && !start.contains("distributor(app)"),
+        "start goes by the acknowledged distributor, so one picked but not yet answered is replaced: {start}"
+    );
+    let chosen = &source[source.find("private fun chosen(").expect("UnifiedPushes has no chosen")..];
+    assert!(
+        chosen[..chosen.find('}').unwrap()].contains("UnifiedPush.getSavedDistributor(context)"),
+        "chosen is not the connector's saved distributor"
+    );
+}
+
+/// The vault's device memory key is used through BiometricPrompt (`KeyVault.kt`), whose `authenticate` throws a
+/// SecurityException for an app that does not declare `USE_BIOMETRIC`: each Remember and Open from this device failed
+/// before any prompt showed (seen on the emulator, Android 16).
+#[test]
+fn an_app_that_shows_a_biometric_prompt_declares_use_biometric() {
+    let main = android().join("app/src/main");
+    let prompts = std::fs::read_dir(main.join("java/org/moqui/mobile"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "kt"))
+        .filter(|path| read(path).contains("BiometricPrompt.Builder("))
+        .count();
+    assert!(
+        prompts > 0,
+        "no Kotlin source shows a BiometricPrompt any more: drop this check"
+    );
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    assert!(
+        start_tags(&manifest, "uses-permission")
+            .iter()
+            .any(|tag| tag.contains("\"android.permission.USE_BIOMETRIC\"")),
+        "USE_BIOMETRIC is not declared"
+    );
 }

@@ -581,3 +581,152 @@ fn a_sleep_is_the_wall_clock_running_ahead_of_the_monotonic_one() {
     assert!(super::slept(Some(s(3600)), s(30)));
     assert!(!super::slept(None, s(30)), "the clock set back");
 }
+
+/// A page whose session the app locked on its own (the phone locked, the app left the screen, the idle sweep) hears so
+/// at its next call that needs a key: the module's refusal says the vault was locked by the app, so the page forgets
+/// what it shows (the Android emulator, 2026-12-03: after the power button the page still showed the key open). A
+/// refusal for a vault key the page never opened, or after the page's own Lock, is the module's alone: the page's
+/// personal key may still be open there.
+#[test]
+fn a_session_the_app_locked_says_so_at_the_pages_next_call() {
+    let (client, keys) = dirs("by-app");
+    let vaults = vaults(&client, &keys, KIND_OS);
+    make_key(&vaults);
+    let item = json!({ "vault_id": "v", "item_id": "i1", "key_version": 1,
+                       "wrapped_item_key": "00", "sealed_body": "00" });
+    let never_opened = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0)
+        .unwrap_err();
+    assert_eq!(
+        never_opened, "refused: the vault is locked",
+        "a vault this page never opened"
+    );
+    vaults.lock_all();
+    let after = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0)
+        .unwrap_err();
+    assert_eq!(after, format!("refused: the vault is locked {}", super::LOCKED_BY_APP));
+    let personal = vaults
+        .call_at(
+            ACCOUNT,
+            PAGE,
+            "personal_rewrap",
+            json!({ "passphrase": "another pass phrase" }),
+            T0,
+        )
+        .unwrap_err();
+    assert_eq!(
+        personal,
+        format!("refused: the personal key is locked {}", super::LOCKED_BY_APP)
+    );
+    // the page's own Lock: the page knows, so the refusals are the module's again
+    vaults.call_at(ACCOUNT, PAGE, "lock", json!({}), T0).unwrap();
+    let own = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0)
+        .unwrap_err();
+    assert_eq!(own, "refused: the vault is locked");
+    // the key open again, then the idle sweep: said again; the key opened again, no longer
+    make_key(&vaults);
+    vaults.sweep_at(T0 + 16 * MINUTE);
+    let idle = vaults
+        .call_at(ACCOUNT, PAGE, "item_open", item.clone(), T0 + 16 * MINUTE)
+        .unwrap_err();
+    assert!(idle.ends_with(super::LOCKED_BY_APP), "{idle}");
+    // (made at T0, so asked at T0: at T0 + 16 minutes the sweep would lock it again)
+    make_key(&vaults);
+    let reopened = vaults.call_at(ACCOUNT, PAGE, "item_open", item, T0).unwrap_err();
+    assert_eq!(reopened, "refused: the vault is locked");
+}
+
+/// The marks of a lock by the app, by each way the app locks: another account becoming current marks the other's
+/// pages only; a memory that ended marks the pages opened from it; a restore from memory clears the page's mark. A
+/// window that closed takes its marks and its idle time with it, and an account signed out keeps none.
+#[test]
+fn the_apps_locks_mark_their_pages_and_a_closed_page_or_a_signed_out_account_drops_them() {
+    let (client, keys) = dirs("marks");
+    let server = FakeServer::default();
+    let vaults = vaults(&client, &keys, KIND_OS);
+    let marked = |account: &str, page: &str| {
+        moqui_lib::sync::lock(&vaults.locked_by_app).contains(&(account.to_string(), page.to_string()))
+    };
+    let other = "example.org-ba9876543210";
+    make_key(&vaults);
+    vaults
+        .call_at(
+            other,
+            PAGE,
+            "personal_make",
+            json!({ "personal_key_id": "pk-bob", "user_id": "bob", "passphrase": "pass phrase" }),
+            T0,
+        )
+        .unwrap();
+    vaults.lock_others(ACCOUNT);
+    assert!(
+        marked(other, PAGE),
+        "another account became current: its page is marked"
+    );
+    assert!(
+        !marked(ACCOUNT, PAGE) && vaults.is_open(ACCOUNT, PAGE),
+        "the current account's page goes on"
+    );
+
+    // a session opened from memory, then the memory ends on the server: marked; a restore clears it
+    vaults
+        .remember_at(ACCOUNT, PAGE, 30, "Alice's laptop", &server, T0)
+        .unwrap();
+    vaults.lock_page(ACCOUNT, PAGE);
+    assert!(opened(
+        &vaults.restore_at(ACCOUNT, PAGE, true, &server, T0, &|| Some(T0))
+    ));
+    let memory_id = vaults.memories_in_use()[0].1.clone();
+    vaults.memory_ended(ACCOUNT, &memory_id);
+    assert!(
+        marked(ACCOUNT, PAGE),
+        "a memory that ended marks the page opened from it"
+    );
+    vaults
+        .remember_at(ACCOUNT, PAGE, 30, "Alice's laptop", &server, T0)
+        .unwrap_err();
+    make_key(&vaults);
+    vaults
+        .remember_at(ACCOUNT, PAGE, 30, "Alice's laptop", &server, T0)
+        .unwrap();
+    vaults.lock_all();
+    assert!(marked(ACCOUNT, PAGE));
+    assert!(opened(
+        &vaults.restore_at(ACCOUNT, PAGE, true, &server, T0, &|| Some(T0))
+    ));
+    assert!(!marked(ACCOUNT, PAGE), "opened again from memory: the mark goes");
+
+    // a closed window: its marks and idle time go, another page's stay
+    vaults
+        .call_at(ACCOUNT, "remote-2", "configure", json!({ "idle_minutes": 5 }), T0)
+        .unwrap();
+    vaults.lock_all();
+    assert!(marked(ACCOUNT, PAGE) && marked(other, PAGE));
+    vaults.page_closed("remote-2");
+    assert!(!moqui_lib::sync::lock(&vaults.idle)
+        .keys()
+        .any(|(_, page)| page == "remote-2"));
+    vaults.page_closed(PAGE);
+    assert!(
+        !marked(ACCOUNT, PAGE) && !marked(other, PAGE),
+        "the closed window's marks go"
+    );
+
+    // an account signed out keeps none; another account's stay
+    make_key(&vaults);
+    vaults
+        .call_at(
+            other,
+            "remote-3",
+            "personal_make",
+            json!({ "personal_key_id": "pk-bob", "user_id": "bob", "passphrase": "pass phrase" }),
+            T0,
+        )
+        .unwrap();
+    vaults.lock_all();
+    vaults.signed_out(ACCOUNT);
+    assert!(!marked(ACCOUNT, PAGE));
+    assert!(marked(other, "remote-3"));
+}
