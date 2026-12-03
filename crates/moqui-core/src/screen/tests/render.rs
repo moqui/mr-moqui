@@ -3172,6 +3172,49 @@ fn raw_sql_in_a_screen_needs_the_sql_runners_permission() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `ec.entity.checkTables` runs DDL: in a render it runs only for a holder of DATABASE_ADMIN.
+#[test]
+fn the_table_check_in_a_screen_needs_the_database_admins_permission() {
+    let world = World::open_in_framework("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-check-tables-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let location = dir.join("Check.xml");
+    std::fs::write(
+        &location,
+        r#"<screen require-authentication="false"><actions><script>
+            try { ec.entity.checkTables(['moqui.basic.Enumeration']); out = 'RAN' } catch (e) { out = 'REFUSED ' + e.message }
+            ec.message.clearErrors()
+        </script></actions><widgets><label text="MARK ${out}"/></widgets></screen>"#,
+    )
+    .unwrap();
+    world.user("plain", None);
+    world.user("dba", Some("DBA"));
+    let mut grant = world.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    grant.set("userGroupId", Value::string("DBA"));
+    grant.set("userPermissionId", Value::string("DATABASE_ADMIN"));
+    grant.set("fromDate", super::stamp());
+    grant.create(&world.facade).unwrap();
+    let root = location.to_string_lossy().into_owned();
+    let mark = |user: Option<&str>| {
+        let mut get = request("GET", "/");
+        if let Some(user) = user {
+            get.set_header("authorization", super::basic(user));
+        }
+        serve_at(&world.factory, get, &root).body_text()
+    };
+    let anonymous = mark(None);
+    assert!(
+        anonymous.contains("MARK REFUSED The table check runs only"),
+        "{anonymous}"
+    );
+    let plain = mark(Some("plain"));
+    assert!(plain.contains("MARK REFUSED The table check runs only"), "{plain}");
+    let dba = mark(Some("dba"));
+    assert!(dba.contains("MARK RAN"), "{dba}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// SEC-RTE-92: in an ordinary render a widget expression's `disableAuthz()` ends with the expression, so the widgets
 /// after it are checked.
 #[test]

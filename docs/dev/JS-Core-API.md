@@ -841,7 +841,7 @@ These serve the Tools screens and generic services.
 | `getDatasourceGroupNames()` | The entity group names |
 | `clearEntityDefinitionFromCache(entityName)` | The definitions built from rows (data views) are read again on their next use |
 | `createAllAutoReverseManyRelationships()` | Nothing: the reverse relationships load with the definitions |
-| `checkTables(entityNames, groups)` | Checks, and creates or extends, the tables of the entities (of the groups, when given): `{ddl, errors, failed: [{entityName, error}]}` |
+| `checkTables(entityNames, groups)` | Checks, and creates or extends, the tables of the entities (of the groups, when given): `{ddl, errors, failed: [{entityName, error}]}`. It runs DDL, so it runs only where `runSqlStatement` does, with `DATABASE_ADMIN` for the permission |
 | `getEecaRuleCount()`, `eecaRulesByEntityName.get(entityName)` | How many entity ECA rules there are; the rules of an entity |
 | `getQueryStatsList(orderByField, entityFilter, sqlFilter)` | The statement statistics of this server, when `entity-facade@query-stats` is on |
 | `clearQueryStats()` | Clears them |
