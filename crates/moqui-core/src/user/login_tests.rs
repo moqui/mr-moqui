@@ -835,6 +835,36 @@ fn a_login_once_the_account_is_known_leaves_one_history_row_a_minute() {
     session::reset_session();
 }
 
+/// SEC-WEB-85: the history's key is only the user and `fromDate`, so a failure and a success of one user in the same
+/// millisecond take one after the other and both rows are kept (the success's starts the new-device notice).
+#[test]
+fn a_failure_and_a_success_in_one_millisecond_leave_two_history_rows() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "tick", "Secret1!", |_| {});
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
+    ctx.set_effective_time(Some(now));
+    assert_eq!(login_user("tick", "wrong").unwrap_err().to_string(), INVALID_LOGIN);
+    login_user("tick", "Secret1!").unwrap();
+    ctx.set_effective_time(None);
+    let rows = facade
+        .find(USER_LOGIN_HISTORY)
+        .unwrap()
+        .eq("userId", Value::string("tick"))
+        .list()
+        .unwrap();
+    let mut kinds: Vec<String> = rows.iter().map(|row| text(row, "successfulLogin")).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["N", "Y"]);
+    // the key: the test database does not refuse a second row with one, a real one does
+    let keys: Vec<Option<Value>> = rows.iter().map(|row| row.get("fromDate").cloned()).collect();
+    assert_ne!(keys[0], keys[1], "{keys:?}");
+    logout().unwrap();
+    session::reset_session();
+}
+
 #[test]
 fn a_socket_key_check_is_read_only_and_observes_expiry_revocation_and_user_changes() {
     let (ctx, facade) = open_ctx();
