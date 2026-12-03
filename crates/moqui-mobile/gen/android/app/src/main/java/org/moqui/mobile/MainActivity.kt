@@ -400,7 +400,7 @@ class MainActivity : TauriActivity() {
    * only after a dialog that says why (SEC-CLI-120): the microphone's reason, answering a call on a locked phone, and
    * the notifications' when those are missing too.
    */
-  private fun askForCallsOnce() {
+  internal fun askForCallsOnce() {
     val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
     if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
     val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }

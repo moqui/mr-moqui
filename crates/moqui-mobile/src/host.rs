@@ -960,6 +960,11 @@ impl ShellHost for MobileHost {
 
     fn account_signed_in(&self, account: &str) {
         crate::native::account_back(account);
+        // the notifications' and the microphone's question after the first sign-in, not at the app's next resume
+        #[cfg(target_os = "android")]
+        if let Err(err) = crate::android::ask_for_calls() {
+            log::warn!("What calls need was not asked after the sign-in: {err}");
+        }
         let (Some(core), true) = (self.core(), self.network_ready()) else {
             return;
         };

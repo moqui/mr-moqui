@@ -2785,3 +2785,29 @@ fn a_swipe_from_the_recent_apps_is_not_told_as_a_force_stop() {
         "the start's force stop is asked after the exit reasons are taken: {body}"
     );
 }
+
+/// What calls need (notifications, the microphone) is asked after each sign-in from Rust (`account_signed_in`,
+/// `android::ask_for_calls`, `CallManager.accountSignedIn`), not only at the activity's next resume, which a first
+/// sign-in in the app in front does not bring (Mobile-Desktop-Exit-Checks MD6 check 3).
+#[test]
+fn what_calls_need_is_asked_after_a_sign_in() {
+    let host = read(&root().join("crates/moqui-mobile/src/host.rs"));
+    let signed = &host[host
+        .find("fn account_signed_in(")
+        .expect("host.rs has no account_signed_in")..];
+    let guard = &signed[..signed
+        .find("network_ready()")
+        .expect("account_signed_in has its network guard")];
+    assert!(
+        guard.contains("android::ask_for_calls()"),
+        "the sign-in asks nothing before its network guard: {guard}"
+    );
+    let manager = read(&android().join("app/src/main/java/org/moqui/mobile/CallManager.kt"));
+    let asked = &manager[manager
+        .find("fun accountSignedIn(")
+        .expect("CallManager has no accountSignedIn")..];
+    assert!(
+        asked[..asked.find("\n    }\n").unwrap()].contains("askForCallsOnce()"),
+        "accountSignedIn asks nothing"
+    );
+}

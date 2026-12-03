@@ -733,6 +733,16 @@ pub(crate) fn package_worker_cancel(package_id: Option<&str>, account: &str) -> 
     })
 }
 
+/// An account signed in: what calls need (notifications, the microphone) asked now in the app's activity
+/// (`CallManager.accountSignedIn`), once, rather than at its next resume.
+pub(crate) fn ask_for_calls() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.CallManager"))?;
+        env.call_static_method(&class, jni_str!("accountSignedIn"), jni_sig!("()V"), &[])?;
+        Ok(())
+    })
+}
+
 /// The UnifiedPush instances registered for the accounts signed in here (`UnifiedPushes.registerAll`).
 pub(crate) fn unified_register_all() -> Result<(), String> {
     with_context(|env, app| {
