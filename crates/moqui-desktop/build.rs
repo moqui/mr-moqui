@@ -68,6 +68,7 @@ fn main() {
         "outbox_unsent",
         "outbox_mesh",
         "client_mesh",
+        "client_lan",
         "draft_get",
         "draft_list",
         "draft_put",

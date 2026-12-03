@@ -118,8 +118,8 @@ own `/qapps`), never both:
 As on the desktop ([Desktop-Client](Desktop-Client.md#reaching-the-server-on-the-lan)): with the server's name out of
 reach and the phone on the server's network (its Wi-Fi, or a routed site network), requests and sockets go to a local
 address whose key matches a pin the account learned over the name, tried in the order remembered, entered,
-announced, then DNS-SD; the shell says "On the local network". The connection is moqui-client's own, so Android's
-network security config is not asked. DNS-SD needs multicast, which Android filters while no app holds a
+announced, then DNS-SD; the shell says "On the local network", and its account menu's Local network addresses keeps
+the entered ones. The connection is moqui-client's own, so Android's network security config is not asked. DNS-SD needs multicast, which Android filters while no app holds a
 `WifiManager.MulticastLock`; the app takes none yet, so on the phone the remembered and announced addresses are what
 finds the server.
 

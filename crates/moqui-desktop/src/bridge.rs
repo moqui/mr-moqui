@@ -127,6 +127,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::outbox_unsent,
             moqui_client_tauri::outbox_mesh,
             moqui_client_tauri::client_mesh,
+            moqui_client_tauri::client_lan,
             moqui_client_tauri::draft_get,
             moqui_client_tauri::draft_list,
             moqui_client_tauri::draft_put,

@@ -1302,7 +1302,10 @@ module.exports = {
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
             meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
-                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' }
+                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
+            // the account's local addresses (plans/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
+            lanStatus: null,
+            lanBox: { open: false, entered: '', busy: false, result: '' }
         };
     },
     computed: {
@@ -1322,6 +1325,8 @@ module.exports = {
         accounts() { return (this.state && this.state.accounts) || []; },
         // the host has mesh radios (a build with them)
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
+        // a host that keeps local addresses, with an account signed in
+        lanOffered() { const desktop = host(); return !!(desktop && typeof desktop.lan === 'function' && this.state && this.state.signedIn); },
         // the radio linked and connected: offline, what is sent goes by it
         meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
         meshTip() {
@@ -2153,6 +2158,23 @@ module.exports = {
                 else this.meshBox.result = t('Linked.');
             }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
         },
+        // the account's local addresses (moquiDesktop.lan): read as the dialog opens, saved as one a line
+        openLan() {
+            Object.assign(this.lanBox, { open: true, busy: true, result: '' });
+            return this.lanAction('status');
+        },
+        saveLan() {
+            const addresses = String(this.lanBox.entered || '').split(/[\s,]+/).map((address) => address.trim()).filter(Boolean);
+            return this.lanAction('set', addresses, t('Saved.'));
+        },
+        lanAction(action, addresses, said) {
+            this.lanBox.busy = true;
+            return host().lan(action, addresses).then((answer) => {
+                this.lanStatus = answer || null;
+                this.lanBox.entered = ((answer && answer.entered) || []).join('\n');
+                this.lanBox.result = said || '';
+            }, (err) => { this.lanBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.lanBox.busy = false; });
+        },
         openDevices() {
             this.devicesOpen = true;
             this.devicesLoaded = false;
@@ -2741,6 +2763,32 @@ module.exports = {
                                                   _createVNode(_component_q_item_section, null, {
                                                     default: _withCtx(() => [
                                                       _createTextVNode(_toDisplayString(_ctx.t('Mesh radio')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              }, 8, ["onClick"])), [
+                                                [_directive_close_popup]
+                                              ])
+                                            : _createCommentVNode("", true),
+                                          (_ctx.lanOffered)
+                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                key: 5,
+                                                clickable: "",
+                                                class: "m-shell-lan-addresses",
+                                                onClick: _ctx.openLan
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_icon, { name: "sym_o_lan" })
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_section, null, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Local network addresses')), 1)
                                                     ]),
                                                     _: 1
                                                   })
@@ -3343,6 +3391,138 @@ module.exports = {
                                     label: _ctx.t('Save'),
                                     loading: _ctx.meshBox.busy,
                                     onClick: _ctx.saveMesh
+                                  }, null, 8, ["label", "loading", "onClick"]),
+                                  _withDirectives(_createVNode(_component_q_btn, {
+                                    flat: "",
+                                    "no-caps": "",
+                                    label: _ctx.t('Close')
+                                  }, null, 8, ["label"]), [
+                                    [_directive_close_popup]
+                                  ])
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["modelValue", "onUpdate:modelValue"]),
+                      _createVNode(_component_q_dialog, {
+                        modelValue: _ctx.lanBox.open,
+                        "onUpdate:modelValue": $event => ((_ctx.lanBox.open) = $event)
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_card, {
+                            class: "m-shell-lan-box",
+                            style: {"min-width":"320px","max-width":"480px"}
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_card_section, { class: "text-h6" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Local network addresses')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_section, { class: "q-pt-none text-body2 m-muted" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('When the server cannot be reached by its name, the app tries it on the local network. Add its addresses here for a network that does not find it by itself, such as another building or a site link. The app connects only to the server whose key it learned over its name.')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_section, { class: "q-pt-none q-gutter-sm" }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_input, {
+                                    modelValue: _ctx.lanBox.entered,
+                                    "onUpdate:modelValue": $event => ((_ctx.lanBox.entered) = $event),
+                                    type: "textarea",
+                                    autogrow: "",
+                                    dense: "",
+                                    outlined: "",
+                                    class: "m-shell-lan-entered",
+                                    label: _ctx.t('Addresses, one a line (host:port or host)')
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  (_ctx.lanStatus && !_ctx.lanStatus.pinned)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "text-caption text-warning m-shell-lan-unpinned"
+                                      }, _toDisplayString(_ctx.t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')), 1))
+                                    : _createCommentVNode("", true)
+                                ]),
+                                _: 1
+                              }),
+                              (_ctx.lanStatus && (_ctx.lanStatus.announced.length || _ctx.lanStatus.remembered.length))
+                                ? (_openBlock(), _createBlock(_component_q_list, {
+                                    key: 0,
+                                    dense: "",
+                                    class: "m-shell-lan-known"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      (_ctx.lanStatus.announced.length)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 0 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Announced by the server')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createTextVNode(_toDisplayString(_ctx.lanStatus.announced.join(', ')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.lanStatus.remembered.length)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 1 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Answered before')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createTextVNode(_toDisplayString(_ctx.lanStatus.remembered.join(', ')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              (_ctx.lanBox.result)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 1,
+                                    class: "text-body2 m-shell-lan-result"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.lanBox.result), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              _createVNode(_component_q_card_actions, {
+                                align: "right",
+                                class: "q-gutter-xs"
+                              }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_btn, {
+                                    unelevated: "",
+                                    "no-caps": "",
+                                    color: "primary",
+                                    label: _ctx.t('Save'),
+                                    loading: _ctx.lanBox.busy,
+                                    onClick: _ctx.saveLan
                                   }, null, 8, ["label", "loading", "onClick"]),
                                   _withDirectives(_createVNode(_component_q_btn, {
                                     flat: "",

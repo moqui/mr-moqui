@@ -42,7 +42,7 @@ use moqui_lib::error::Error;
 use moqui_lib::sync::lock;
 use moqui_lib::tls_pin::{hex, parse_hex};
 
-use crate::account::Accounts;
+use crate::account::{Account, Accounts};
 
 /// Seconds to connect to a local address: a LAN answers at once, and each one tried holds up the request.
 pub(crate) const LAN_CONNECT: Duration = Duration::from_secs(3);
@@ -656,6 +656,14 @@ impl Routes {
         taken
     }
 
+    /// The user changed the local addresses entered for `base`: the next request scans them at once, not after the
+    /// wait that follows a scan that found nothing.
+    pub fn addresses_changed(&self, base: &str) {
+        if let Some(state) = lock(&self.state).get_mut(base) {
+            state.failed = None;
+        }
+    }
+
     /// The HTTP client of a local address whose key is one of `pins`, with `timeout` for a whole request: made once.
     ///
     /// # Errors
@@ -846,6 +854,20 @@ pub(crate) fn host_of(base: &str) -> String {
             Some(url.port().map_or_else(|| host.clone(), |port| format!("{host}:{port}")))
         })
         .unwrap_or_default()
+}
+
+/// The local addresses of `account` as the shell shows them (plans/Chat-Mesh.md §4.8): `entered` by the user (for a
+/// routed network with no multicast), `announced` by its server (over its name, or over the mesh), `remembered` (those
+/// that answered with the pinned key, the last first) and `pinned`, false until the account learned a pin over the
+/// public name: with none it never uses a local address.
+#[must_use]
+pub fn addresses_of(account: &Account) -> serde_json::Value {
+    serde_json::json!({
+        "entered": account.local_addresses,
+        "announced": account.server_local,
+        "remembered": account.remembered_local,
+        "pinned": account.pins.iter().any(|pin| parse_hex(pin).is_some()),
+    })
 }
 
 /// The addresses DNS-SD finds within `wait` for a server whose key is one of `pins`: each `_moqui._tcp` answer whose

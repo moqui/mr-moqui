@@ -475,6 +475,9 @@
         // link, keepKey, restoreKey or devices ({kind}: the USB devices, or the Bluetooth radios a scan finds); answers
         // {status, linked, devices}
         mesh: (action, setting) => shellAsk("client_mesh", { action: String(action || "status"), setting: setting === undefined ? null : setting }),
+        // the current account's local addresses for a routed network (plans/Chat-Mesh.md §4.8): action status, or set
+        // with addresses (host:port or host); answers {entered, announced, remembered, pinned}
+        lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),

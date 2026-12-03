@@ -353,11 +353,26 @@ impl Client {
     ///
     /// Returns an error for an account not here, or when the accounts cannot be saved.
     pub fn set_local_addresses(&self, id: &str, addresses: &[String]) -> Result<(), String> {
-        let mut accounts = moqui_lib::sync::lock(&self.accounts);
-        if !accounts.set_local_addresses(id, addresses) {
-            return Err("The account is not on this device".to_string());
-        }
-        accounts.save().map_err(|err| err.to_string())
+        let server = {
+            let mut accounts = moqui_lib::sync::lock(&self.accounts);
+            if !accounts.set_local_addresses(id, addresses) {
+                return Err("The account is not on this device".to_string());
+            }
+            accounts.save().map_err(|err| err.to_string())?;
+            accounts
+                .get(id)
+                .map(|account| account.server.clone())
+                .unwrap_or_default()
+        };
+        self.proxy.routes().addresses_changed(&server);
+        Ok(())
+    }
+
+    /// The local addresses of the account `id` ([`crate::lan::addresses_of`]); none for an account not here.
+    pub fn local_addresses(&self, id: &str) -> Option<Value> {
+        moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(crate::lan::addresses_of)
     }
 
     /// Read the conf and the current account's comms app on a thread of their own, so neither is first read on the
