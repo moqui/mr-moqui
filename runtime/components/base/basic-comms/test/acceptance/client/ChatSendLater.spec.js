@@ -202,17 +202,14 @@ feature("the bar opens the scheduled list: a message's text is edited in place, 
 })
 
 feature("Send now in the scheduled list sends the message into the room, and the bar goes", {
-    // run#AsSender (crates/moqui-core/src/service/chat_schedule.rs) checks every screen of the request that scheduled it with
-    // authorization required, apps.xml too (require-authentication false, no grant for a user who is not an admin), so a
-    // user who is not an admin is refused "You no longer have the app" (noAccess) and the send fails (500)
-    ignore: "a scheduled message of a user who is not an admin is refused noAccess by run#AsSender (reported in MG6)",
     when() {
         a.locator(".m-chat-scheduled-bar").click()
         const list = a.locator(".m-chat-scheduled")
         const row = list.locator("[data-scheduled='" + room.scheduled + "']")
         row.waitFor()
         row.getByRole("button", {name: "Send now"}).click()
-        list.getByText("Nothing is scheduled in this room").waitFor()
+        // the empty list's words are beside the list, in its dialog
+        a.locator(".q-dialog").getByText("Nothing is scheduled in this room").waitFor()
         a.keyboard.press("Escape")
         list.waitFor({state: "hidden"})
         a.locator(".m-chat-scheduled-bar").waitFor({state: "hidden"})

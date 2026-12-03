@@ -336,8 +336,9 @@ feature("the app's screens at its time: a sender who lost the app's grant sends 
     when() {
         as(A, CHAT + "add#Member", {chatRoomId: shared.team, userIdList: [D]})
         const screens = JSON.stringify([APP_SCREEN])
-        // a real request's stack, root first: webroot and qapps need no sign-in and grant nothing, as a render takes them
-        const stack = JSON.stringify(["component://webroot/screen/webroot.xml", "component://webroot/screen/webroot/qapps.xml", APP_SCREEN])
+        // a real request's stack, root first, as a transition of the qvt client records it (/apps/...: webroot, apps, the app):
+        // webroot and apps need no sign-in and grant nothing, as a render takes them
+        const stack = JSON.stringify(["component://webroot/screen/webroot.xml", "component://webroot/screen/webroot/apps.xml", APP_SCREEN])
         const due = new Date(clock - MINUTE)
         make("moqui.chat.ChatScheduledMessage", {chatScheduledMessageId: "CSM_SPEC_D", chatRoomId: shared.team, senderUserId: D, statusEnumId: "CsmScheduled",
             sendDate: due, body: "<p>from D</p>", bodyText: "from D", attemptCount: 0, screenPathJson: screens})
