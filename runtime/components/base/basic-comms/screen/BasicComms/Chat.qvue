@@ -71,7 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
     cache, with the Android app's FLAG_SECURE while it is open. The room's call shows in the shell (Calls/Call, bundled). On
     the phone APK as the default texting app, the SIM's threads are rows too, by their last message (sim:<threadId>, opened
     in chat-sim-thread from the phone's own store, moqui.chat.sim), but for a thread a synced room shows; a synced SIM room
-    says when its phone is waiting or signed out, and its waiting texts so (plans/Comms-Messaging2.md §2). Brand
+    says when its phone is waiting or signed out, and its waiting texts so; a compose from the phone (simTo, simText) opens
+    the thread of its numbers, a synced room's draft, or a new thread (plans/Comms-Messaging2.md §2). Brand
     color names and Quasar classes only (style-guide §4.8, §5); the m-* inputs for what is typed. -->
 <template><div class="m-chat-root" :class="single ? 'm-chat-single-room' : ''"><div class="m-chat row no-wrap" :style="{height: height + 'px'}">
     <!-- the rail (none in the single-room mode) -->
@@ -261,8 +262,8 @@ along with this software (see the LICENSE.md file). If not, see
                 :can-go-back="stacked && !single" :link-base="linkBase" :rooms="rooms" :first-message="firstMessage && firstMessage.roomId === roomId ? firstMessage.body : ''"
                 @back="closeRoom" @thread="setThread" @changed="scheduleRooms" @left="onLeft" @read="onRoomRead" @first-sent="firstMessage = null"></chat-room>
         <!-- a SIM thread on the phone (sim:<threadId>, plans/Comms-Messaging2.md §2): its messages from the phone, never the server -->
-        <chat-sim-thread v-else-if="roomId && loaded && simOpen" :key="'thread:' + roomId" :room-id="roomId" :room="rooms.find((room) => room.chatRoomId === roomId) || null"
-                :ready="simLoaded" :can-go-back="stacked && !single" @back="closeRoom" @changed="loadSimRooms" @read="onRoomRead" @deleted="onLeft"></chat-sim-thread>
+        <chat-sim-thread v-else-if="roomId && loaded && simOpen" :key="'thread:' + roomId" :room-id="roomId" :room="simRoom" :draft="simDraft && simDraft.roomId === roomId ? simDraft.text : ''"
+                :ready="simLoaded" :can-go-back="stacked && !single" @back="closeRoom" @changed="loadSimRooms" @read="onRoomRead" @deleted="onLeft" @created="onSimCreated"></chat-sim-thread>
         <!-- a dm link to people with no direct chat (the palette's People to message): an unsaved message; the direct chat is
             made with its first send, so a link followed by mistake makes nothing the other person sees -->
         <div v-else-if="pendingDirect" class="col column no-wrap m-chat-pending-direct">
@@ -6097,8 +6098,8 @@ const chatRoom = {
 };
 
 // ---- a SIM thread on the phone (plans/Comms-Messaging2.md §2): the room sim:<threadId> with the sync off, its messages read
-// from the phone's own store through the host (moqui.chat.sim: simThread, simSend, simRead, simDelete) and never sent to the
-// server. Text only from here (pictures that came show; the phone's own texting app sends them); a group names each sender
+// from the phone's own store through the app (moqui.chat.sim over moquiDesktop.sim: thread, send, read, remove) and never
+// sent to the server; a compose's new thread (sim:new) is made by its first send. Text only from here (pictures that came show; the phone's own texting app sends them); a group names each sender
 // from the phone's contacts. Read when opened, when the phone says its texts changed and when the page is back in front. ----
 const simThreadTemplate = `
 <div class="column no-wrap m-chat-phone m-chat-sim-thread" style="height:100%;min-height:0" :data-sim-thread="roomId">
@@ -6112,7 +6113,7 @@ const simThreadTemplate = `
             </div>
             <div class="text-caption m-muted ellipsis">{{t('Texts on this phone')}}</div>
         </div>
-        <q-btn v-if="room" flat round dense icon="sym_o_more_vert" :aria-label="t('Conversation menu')">
+        <q-btn v-if="room && !room.simNew" flat round dense icon="sym_o_more_vert" :aria-label="t('Conversation menu')">
             <q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:200px">
                 <q-item clickable v-close-popup class="m-chat-sim-delete" @click="remove"><q-item-section avatar><q-icon name="sym_o_delete" color="negative"></q-icon></q-item-section>
                     <q-item-section>{{t('Delete the conversation')}}</q-item-section></q-item>
@@ -6160,9 +6161,9 @@ const simThreadTemplate = `
 
 const chatSimThread = {
     name: 'ChatSimThread',
-    props: { roomId: String, room: Object, ready: Boolean, canGoBack: Boolean },
-    emits: ['back', 'changed', 'read', 'deleted'],
-    data() { return { messages: [], more: false, loading: false, unavailable: false, text: '', sending: false }; },
+    props: { roomId: String, room: Object, ready: Boolean, canGoBack: Boolean, draft: String },
+    emits: ['back', 'changed', 'read', 'deleted', 'created'],
+    data() { return { messages: [], more: false, loading: false, unavailable: false, text: this.draft || '', sending: false }; },
     computed: {
         threadId() { return moqui.chat.sim.isRoomId(this.roomId) ? String(this.roomId).slice(moqui.chat.sim.PREFIX.length) : ''; },
         title() { return this.room ? this.room.displayName || this.room.roomName || '' : t('Texts on this phone'); },
@@ -6193,6 +6194,8 @@ const chatSimThread = {
         toBottom() { this.$nextTick(() => { const el = this.$refs.scroller; if (el) el.scrollTop = el.scrollHeight; }); },
         // the newest page; the thread then read on the phone
         load() {
+            // a new thread (a compose's) has none until its first send
+            if (this.room && this.room.simNew) { this.loading = false; return Promise.resolve(); }
             if (!this.ready || !this.room || !this.threadId) return Promise.resolve();
             this.loading = true;
             return moqui.chat.sim.messages(this.threadId, null).then((page) => {
@@ -6237,6 +6240,7 @@ const chatSimThread = {
                     return;
                 }
                 local.status = 'sent';
+                if (this.room.simNew) { this.$emit('created', out); return; }
                 this.$emit('changed');
                 setTimeout(() => this.load(), 1500);
             });
@@ -6272,8 +6276,9 @@ module.exports = {
     components: { 'chat-room': chatRoom, 'chat-sim-thread': chatSimThread },
     data() {
         return {
-            // the phone's SIM threads, read once the rooms are (simLoaded), merged into rooms as sim:<threadId> rows
-            simLoaded: false,
+            // the phone's SIM threads, read once the rooms are (simLoaded), merged into rooms as sim:<threadId> rows; a compose
+            // from the phone (simTo, simText): a new thread to its numbers (sim:new) and the text it starts with
+            simLoaded: false, simNew: null, simDraft: null,
             loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
@@ -6296,6 +6301,11 @@ module.exports = {
         params() { return this.$root.currentParameters || {}; },
         // the room open is a SIM thread on the phone
         simOpen() { return !!(moqui.chat && moqui.chat.sim && moqui.chat.sim.isRoomId(this.roomId)); },
+        // the SIM thread open: its row, or the new thread of a compose
+        simRoom() {
+            if (this.roomId === 'sim:new') return this.simNew;
+            return this.rooms.find((room) => room.chatRoomId === this.roomId) || null;
+        },
         // the single-room mode (single=true in the URL, for example a client's start-path): one room full screen, with no
         // rail and no app chrome (the body's m-chat-single class hides the page's header, drawer and footer); the room is
         // chatRoomId, else the first of the user's rooms
@@ -6663,10 +6673,47 @@ module.exports = {
             if (!p.dm) this.pendingDirect = null;
             if (p.dm) { this.openDirectLink(String(p.dm).split(','), p.dmName ? String(p.dmName) : ''); return; }
             if (p.recordEntity && p.recordId) { this.openRecordRoom(p.recordEntity, p.recordId); return; }
+            if (p.simTo) { this.openSimCompose(String(p.simTo).split(','), p.simText ? String(p.simText) : ''); return; }
             this.roomId = p.chatRoomId || null;
             this.seq = p.eventSeq ? Number(p.eventSeq) : null;
             this.thread = p.thread ? Number(p.thread) : null;
             if (this.single && !this.roomId) this.openFirstRoom();
+        },
+        // A compose from the phone (Android's sms: links and Share, Chat?simTo=<numbers>&simText=<text>, moqui-mobile sim.rs):
+        // the SIM thread of those numbers with the text in its composer, a synced room's with it as the room's draft, else a
+        // new thread that its first send makes on the phone; in place of the link in the history
+        openSimCompose(numbers, text) {
+            const list = numbers.map((number) => String(number).trim()).filter((number) => number).slice(0, 20);
+            if (!list.length || !moqui.chat || !moqui.chat.sim) { this.replaceRoom(null); return; }
+            (this.roomsReady || Promise.resolve()).then(() => this.simReady || Promise.resolve()).then(() => {
+                if (String(this.params.simTo || '') !== numbers.join(',')) return;
+                const found = moqui.chat.sim.roomFor(this.rooms, list);
+                if (found && !found.simThreadId) {
+                    // a synced room: the text as its draft, never sent by itself
+                    if (text) {
+                        const key = draftPrefix() + found.chatRoomId;
+                        const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+                        this.readDrafts();
+                    }
+                    this.replaceRoom(found.chatRoomId);
+                    return;
+                }
+                const id = found ? found.chatRoomId : 'sim:new';
+                if (!found) this.simNew = moqui.chat.sim.newRoom(list);
+                this.simDraft = text ? { roomId: id, text } : null;
+                this.replaceRoom(id);
+            });
+        },
+        // a new SIM thread's first text went: its thread, once the phone lists it, in place of the new one
+        onSimCreated(out) {
+            const numbers = this.simNew ? this.simNew.simNumbers : [];
+            this.loadSimRooms().then(() => {
+                const made = (out && out.threadId && this.rooms.find((room) => room.simThreadId === out.threadId)) || moqui.chat.sim.roomFor(this.rooms, numbers);
+                if (this.roomId !== 'sim:new') return;
+                this.simNew = null;
+                if (made) this.replaceRoom(made.chatRoomId); else this.closeRoom();
+            });
         },
         // the single-room mode with no chatRoomId: the first room of the user's (their order: pinned, then the latest)
         openFirstRoom() {
@@ -6770,7 +6817,7 @@ module.exports = {
         loadSimRooms() {
             if (!moqui.chat || !moqui.chat.sim || !moqui.chat.sim.host()) { this.simLoaded = true; return Promise.resolve(); }
             const seq = this.simSeq = (this.simSeq || 0) + 1;
-            return moqui.chat.sim.loadRooms(this.rooms.filter((room) => !room.simThreadId), this.me.userId).then((list) => {
+            return this.simReady = moqui.chat.sim.loadRooms(this.rooms.filter((room) => !room.simThreadId), this.me.userId).then((list) => {
                 if (seq !== this.simSeq) return;
                 const server = this.rooms.filter((room) => !room.simThreadId);
                 list.forEach((room) => { if (room.chatRoomId !== this.roomId) moqui.chat.state.unread[room.chatRoomId] = { unread: room.unreadCount || 0, mentions: 0 }; });

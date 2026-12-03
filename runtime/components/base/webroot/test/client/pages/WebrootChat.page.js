@@ -2125,15 +2125,18 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
     try {
         window.moquiDesktop = undefined;
         assert.deepEqual(await sim.loadRooms([], "ann"), []);
-        window.moquiDesktop = { simState: () => Promise.resolve({ unavailable: true }), simThreads: () => Promise.resolve({ unavailable: true }) };
+        window.moquiDesktop = { sim: { state: () => Promise.resolve({ unavailable: true }), threads: () => Promise.resolve({ unavailable: true }) } };
         assert.deepEqual(await sim.loadRooms([], "ann"), []);
-        window.moquiDesktop = { simState: () => Promise.resolve({ sms: { built: true, held: false } }), simThreads: () => Promise.resolve({ threads }) };
+        // the app's stubs: the state built and held, the threads not yet
+        window.moquiDesktop = { sim: { state: () => Promise.resolve({ sms: { built: true, held: true } }), threads: () => Promise.resolve({ unavailable: true }) } };
+        assert.deepEqual(await sim.loadRooms([], "ann"), []);
+        window.moquiDesktop = { sim: { state: () => Promise.resolve({ sms: { built: true, held: false } }), threads: () => Promise.resolve({ threads }) } };
         assert.deepEqual(await sim.loadRooms([], "ann"), [], "not the default texting app");
-        window.moquiDesktop = {
-            simState: () => Promise.resolve({ sms: { built: true, held: true, syncAccount: null }, dialer: { built: true, held: false } }),
-            simThreads: (args) => { asked.push(["threads", args]); return Promise.resolve({ threads }); },
-            simSend: (args) => { asked.push(["send", args]); return Promise.resolve({ id: "s:99:5000" }); }
-        };
+        window.moquiDesktop = { sim: {
+            state: () => Promise.resolve({ sms: { built: true, held: true, syncAccount: null, lost: false }, dialer: { built: true, held: false } }),
+            threads: (args) => { asked.push(["threads", args]); return Promise.resolve({ threads }); },
+            send: (args) => { asked.push(["send", args]); return Promise.resolve({ id: "s:99:5000" }); }
+        } };
         // a synced room of thread 14's number (a CrtExternal room whose bridge is the SIM) leaves that thread out
         const server = [{ chatRoomId: "S1", roomTypeEnumId: "CrtExternal", roomName: "+15553331004", bridgeNetworks: [{ network: "sim" }] },
             { chatRoomId: "S2", roomTypeEnumId: "CrtExternal", roomName: "+15553331001", bridgeNetworks: [{ network: "sms" }] }];
@@ -2148,7 +2151,7 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
         assert.equal(chat.roomSnippet(rows[2], "ann"), "You: Hi all");
         assert.equal(sim.thread({ key: "+15553331001" }), null, "a thread with no id is none");
         // a text goes on the thread's SIM, to its numbers
-        assert.deepEqual(await sim.send(rows[0], "  On my way "), { sent: true, id: "s:99:5000" });
+        assert.deepEqual(await sim.send(rows[0], "  On my way "), { sent: true, id: "s:99:5000", threadId: null });
         assert.deepEqual(asked.find((call) => call[0] === "send")[1], { threadId: "11", numbers: ["+15553331001"], text: "On my way", subId: 1 });
         assert.deepEqual(await sim.send(rows[0], " "), { reasonCode: "empty" });
         // a message: a picture only as data, never an address
@@ -2156,6 +2159,27 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
             { contentType: "image/png", dataUrl: "https://example.com/x.png" }] });
         assert.deepEqual(message.files.map((file) => file.dataUrl), ["data:image/jpeg;base64,AAAA", null]);
         assert.equal(message.status, "received");
+        // a compose from the phone (Chat?simTo=): the synced room of its number, the thread on the phone of a group's, else a new thread
+        const all = server.concat(rows);
+        assert.equal(sim.roomFor(all, ["+15553331004"]).chatRoomId, "S1");
+        assert.equal(sim.roomFor(all, [" +15553331003", "+15553331002"]).chatRoomId, "sim:13");
+        assert.equal(sim.roomFor(all, ["+15553331009"]), null);
+        const fresh = sim.newRoom(["+15553331009"]);
+        assert.deepEqual([fresh.chatRoomId, fresh.simThreadId, fresh.simNew, fresh.simNumbers], ["sim:new", null, true, ["+15553331009"]]);
+        assert.ok(chat.e2eeLabel(fresh).banner.includes("stay on this phone"));
+        // the app's words: a thread's change reads the threads again; a word nothing knows is left
+        const heard = [];
+        const off = chat.on("simChanged", (json) => heard.push(json));
+        const call = [];
+        const stop = moqui.sim.on("simCall", (json) => call.push(json));
+        moqui.sim.told("thread", { threadId: "11" });
+        moqui.sim.told("threads", {});
+        moqui.sim.told("simCall", { state: "active" });
+        moqui.sim.told("other", {});
+        off();
+        stop();
+        assert.deepEqual(heard, [{ threadId: "11" }, {}]);
+        assert.deepEqual(call, [{ state: "active" }]);
     } finally {
         window.moquiDesktop = host;
     }

@@ -164,20 +164,25 @@ phone takes to mark the thread read.
 On the phone APK, with the app the default texting app, Chat lists the SIM's threads among the rooms, by their last
 message, as rooms `sim:<threadId>`. They are read from the phone and never sent to the server. A thread is left out when
 a synced room of its key is in the list, so with the sync on the server's rooms replace the threads the import has
-reached. The page calls the app's `window.moquiDesktop` (`bridge.js`, the `sim_*` commands); each answers
+reached. The page calls the app's `window.moquiDesktop.sim` (`bridge.js`, the `sim_*` commands); each answers
 `{unavailable: true}` in a build without SIM texts, and the page then shows none:
 
 | Call | Argument | Answer |
 |---|---|---|
-| `simState()` | | `{sms: {built, held, syncAccount}, dialer: {built, held}}`; threads show only with `sms.built` and `sms.held` |
-| `simThreads({limit})` | `limit` 200 | `{threads: [{threadId, key, numbers, snippet, date, unreadCount, subId, outgoing}]}`: `key` the room key above, `numbers` the other members' keys, `date` epoch ms, `outgoing` the last message is the user's |
-| `simThread({threadId, before, limit})` | `before` epoch ms or null, `limit` 50 | `{messages: [{id, date, text, outgoing, status, sender, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed; `sender` a group member's key; a picture only as a `data:image/...;base64,` URL |
-| `simSend({threadId, numbers, text, subId})` | | `{id}`, or `{reasonCode}` |
-| `simRead({threadId})` | | anything |
-| `simDelete({threadId})` | | `{deleted: true}` |
+| `state()` | | `{sms: {built, held, syncAccount, lost}, dialer: {built, held}}`; threads show only with `sms.built` and `sms.held` |
+| `threads({limit})` | `limit` 200 | `{threads: [{threadId, key, numbers, snippet, date, unreadCount, subId, outgoing}]}`: `key` the room key above, `numbers` the other members' keys, `date` epoch ms, `outgoing` the last message is the user's |
+| `thread({threadId, before, limit})` | `before` epoch ms or null, `limit` 50 | `{messages: [{id, date, text, outgoing, status, sender, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed; `sender` a group member's key; a picture only as a `data:image/...;base64,` URL |
+| `send({threadId, numbers, text, subId})` | `threadId` null for a new thread | `{id, threadId}`, or `{reasonCode}` |
+| `read({threadId})` | | anything |
+| `remove({threadId})` | | `{deleted: true}` |
 
-The app may call `moqui.chat.sim.changed()` when a text comes or goes; the page also reads the threads again when it
-comes to the front.
+The app tells the page `moqui.sim.told(what, json)`: `threads`, `thread` or `simChanged` reads the threads again (a
+word it does not know goes only to `moqui.sim.on(what, fn)` listeners). The page also reads them when it comes to the
+front.
+
+A compose from Android (an `sms:` link, Share) opens `<root>/Chat?simTo=<numbers, by commas>&simText=<text>`: the SIM
+thread of those numbers with the text in its composer; a synced room of them with the text as its draft (never sent by
+itself); else a new thread, `sim:new`, which its first send makes on the phone.
 
 ## Not confirmed
 
