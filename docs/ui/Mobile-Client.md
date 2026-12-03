@@ -536,6 +536,17 @@ and `contact_names`.
   room the composer's network button opens their ways as a sheet from the bottom, and the People tab's card fills the
   details pane, its Add a full-screen dialog.
 
+## The contacts sync
+
+The Android app syncs the user's CardDAV address books into an Android account "MR Moqui" (plans/Comms-Messaging2.md
+§4; the server side in [Sync](../interfaces/Sync.md#the-phones-contacts-sync)). The network part and the sync plan are
+Rust (`moqui_client::carddav`, `sync_account(keys, account, localJson)`); Kotlin reads and writes ContactsContract. The
+app password comes from `/qapps/contactsAppPassword` (a device key's request, after `moqui.reauth`), is kept as
+`<account>.carddav` in the key store, ends with the device key, and is revoked by `/qapps/revokeContactsAppPassword` when
+the sync is turned off. It is offered only when clientConfig has `server.features.contacts` (`ServerSync.contacts_url`).
+A `contactsChanged` push (FCM or UnifiedPush) requests an expedited sync. Calls carry `callerNumber` and texts
+`senderAddress` (sealed) for names and photos from the phone's contacts.
+
 ## Chat notifications
 
 The chat's pushes are shown by Kotlin with no WebView, also when the push started the process
