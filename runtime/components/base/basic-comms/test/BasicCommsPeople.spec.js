@@ -10,8 +10,9 @@
 // §4.13, CM14): the mesh is a user's last way and never their best, whatever their presence; a radio's name and
 // fingerprint show only with allowPeer and a shared direct room, a key never; a radio is told of only where it follows the
 // room or allows radio to radio, and its way is usable only where it follows; a JID is a person of its own until the
-// viewer merges it. A GroupMe direct conversation is its GroupMe user's person (ext:), the room its best way. Nothing is
-// sent, and no follow is made for anyone.
+// viewer merges it. A GroupMe direct conversation is its GroupMe user's person (ext:), the room its best way. A synced SIM
+// thread of one number is that number's person (tel:) beside its SMS room, two ways; a sender that is no number is none.
+// Nothing is sent, and no follow is made for anyone.
 // Run: ./moq test basic-comms --spec BasicCommsPeople
 const A = "CHAT_PEOPLE_SPEC_A"
 const B = "CHAT_PEOPLE_SPEC_B"
@@ -150,6 +151,7 @@ spec({
         ec.message.clearErrors()
         clearMesh()
         clearGroupMe()
+        clearSim()
     }
 })
 
@@ -695,3 +697,41 @@ feature(
         }
     }
 )
+
+// ---- A synced SIM thread (plans/Comms-Messaging2.md §2, ChatPeople.js roomsOf): the room Sim.js makes, mapped by the other
+// number alone in E.164, is that number's person (tel:), with the provider's SMS room of the same number a second way; a
+// sender that is no number (x:) is no person ----
+const SIM = "CHAT_PEOPLE_SPEC_SIM"
+function clearSim() {
+    sys(() => {
+        const mapped = Array.from(ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", SIM).list()).map(row => row.chatRoomId)
+        if (mapped.length)
+            ec.entity.find("moqui.chat.ChatRoomMember").condition("chatRoomId", "in", mapped).updateAll({leftDate: new Date()})
+        ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", SIM).deleteAll()
+        ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", SIM).deleteAll()
+    })
+}
+const simRoom = externalRoomId =>
+    sys(() => ec.service.sync().name("org.moqui.chat.SimServices.ensure#Room").parameters({chatBridgeId: SIM, externalRoomId}).call()) || {}
+
+feature("a synced SIM thread of one number is that number's person beside its SMS room, two ways; a sender that is no number is no person", {
+    when() {
+        clearSim()
+        store("moqui.chat.ChatBridge", {chatBridgeId: SIM, typeEnumId: "CbtSim", adapterName: "sim", name: "People spec phone", statusId: "CbsConnected",
+            ownerUserId: A, deviceInstallId: "0123456789abcdef0123456789abcdef"})
+        const thread = simRoom(JANE)
+        const sender = simRoom("x:amazon")
+        return {thread, sender, out: people(A)}
+    },
+    then({thread, sender, out}) {
+        thread.created && sender.created
+        const jane = personOf(out, thread.chatRoomId)
+        jane != null
+        jane.personKey == personOf(out, rooms.jane).personKey
+        keys(jane).includes("tel:" + JANE)
+        // two ways: the SIM thread, with no number of ours, and the provider's SMS room from OURS
+        jane.ways.some((way) => way.kind == "room" && way.network == "sim" && way.chatRoomId == thread.chatRoomId && way.number == JANE && way.fromNumber == null)
+        jane.ways.some((way) => way.kind == "room" && way.network == "sms" && way.chatRoomId == rooms.jane && way.fromNumber == OURS)
+        personOf(out, sender.chatRoomId) == null
+    }
+})
