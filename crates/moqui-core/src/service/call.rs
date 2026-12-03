@@ -554,7 +554,10 @@ fn sync_input(
             if tx.is_rollback_only() {
                 tracing::warn!(service = %label, "Transaction marked for rollback, not running service {label}");
                 if !options.ignore_previous_error && !has_error() {
-                    add_error(&format!("Transaction marked for rollback, not running service {label}"));
+                    // With no error recorded, what marked it is not known to be a refusal (a deadline, a statement
+                    // error a body caught, a fault taken back): a fault, so a client tries again (MD5-5).
+                    let text = format!("Transaction marked for rollback, not running service {label}");
+                    crate::context::ExecutionContext::with_current(|ctx| ctx.message().add_fault(text));
                 }
                 return Ok(BTreeMap::new());
             }
@@ -859,7 +862,8 @@ pub(crate) fn note_pending(name: &str) {
 /// causes after the message, so a cause is added on its own only when no error so far shows its text. False with no
 /// execution context, where the error would be lost.
 fn record_failure(service: &str, err: &LibError, since: Option<crate::context::ErrorMark>) -> bool {
-    if err.to_string().contains("is not built into this host") {
+    let missing_tool = err.to_string().contains("is not built into this host");
+    if missing_tool {
         // a tool this package leaves out (git, imap): its callers are told each time, the log once per service
         static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
             std::sync::OnceLock::new();
@@ -879,48 +883,45 @@ fn record_failure(service: &str, err: &LibError, since: Option<crate::context::E
         }
         source = cause.source();
     }
-    let kind = crate::context::ErrorKind::of(err);
+    // a tool this package leaves out is a refusal: asking again gets the same answer
+    let kind = if missing_tool {
+        crate::context::ErrorKind::BadRequest
+    } else {
+        crate::context::ErrorKind::of(err)
+    };
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
-        // a body that throws on the refusals it recorded (a rethrow of the errors string) refuses, it does not fail
-        let restated = since.is_some_and(|mark| messages.refused_since(mark));
-        let kind = if restated && kind == crate::context::ErrorKind::General {
-            crate::context::ErrorKind::Conflict
-        } else {
-            kind
-        };
+        let kind = failure_kind(&messages, since, kind, &texts[0]);
         for text in texts {
-            add_failure(&mut messages, text, kind);
+            messages.add_failure(text, kind);
         }
     })
     .is_some()
 }
 
-/// Adds the text of a call that failed with an error of `kind`: a refusal when the kind says the request was refused
-/// (bad input, not found, a conflict), as an added error is; a fault otherwise, which a web answer makes a 500 that
-/// clients retry (MD5-5).
-pub(crate) fn add_failure(messages: &mut crate::context::MessageFacade, text: String, kind: crate::context::ErrorKind) {
-    if is_refusal_kind(kind) {
-        messages.add_error(text);
-    } else {
-        messages.add_fault(text);
-    }
-}
-
-/// The kinds of error that say the request was refused, not that the work failed: the web answers them 4xx. A
-/// rollback-only transaction is one: what marked it was recorded when it happened.
-fn is_refusal_kind(kind: crate::context::ErrorKind) -> bool {
+/// The kind a failed body is recorded by, given the refusals it recorded since `since` (MD5-5). A rollback-only
+/// transaction is a refusal only after refusals and no fault: otherwise a fault marked it without a word (a deadline, a
+/// statement error the body caught, a fault taken back). A plain throw is a refusal only when it restates those
+/// refusals (`throw new Error(ec.message.errorsString)`): its text holds each of them. Any other throw is a fault, also
+/// after a refusal.
+fn failure_kind(
+    messages: &crate::context::MessageFacade,
+    since: Option<crate::context::ErrorMark>,
+    kind: crate::context::ErrorKind,
+    text: &str,
+) -> crate::context::ErrorKind {
     use crate::context::ErrorKind;
-    matches!(
-        kind,
-        ErrorKind::Validation
-            | ErrorKind::BadRequest
-            | ErrorKind::Conflict
-            | ErrorKind::Unprocessable
-            | ErrorKind::NotFound
-            | ErrorKind::MethodNotAllowed
-            | ErrorKind::RollbackOnly
-    )
+    let refusals = since.and_then(|mark| messages.refusals_since(mark));
+    match kind {
+        ErrorKind::RollbackOnly if refusals.is_some() => ErrorKind::Conflict,
+        ErrorKind::RollbackOnly => ErrorKind::General,
+        ErrorKind::General
+            if refusals.is_some_and(|refusals| refusals.iter().all(|refusal| text.contains(refusal.as_str()))) =>
+        {
+            ErrorKind::Conflict
+        }
+        other => other,
+    }
 }
 
 /// The message errors set aside by `ignorePreviousError`, put back when dropped (Java's `pushErrors`/`popErrors`).

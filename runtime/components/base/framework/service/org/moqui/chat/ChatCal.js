@@ -52,6 +52,9 @@ function refuse(reasonCode, text) {
  * the calendar providers (each in a transaction of its own) read what it wrote; rolled back on an error message or a
  * throw. Returns what body returns, or null when it failed.
  */
+// the moquiErrorKind values of a thrown refusal
+const REFUSAL_KINDS = ['NotFound', 'Conflict', 'Unprocessable', 'MethodNotAllowed']
+
 function committed(body) {
   let out = null
   try {
@@ -60,7 +63,12 @@ function committed(body) {
       if (ec.message.hasError()) throw new Error(ec.message.errorsString)
     })
   } catch (err) {
-    if (!ec.message.hasError()) ec.message.addError(message(err))
+    // a throw with no error recorded is a fault (a database error, a timeout), not a refusal, unless it carries a
+    // refusal's kind: a web answer with a fault is a 500 that a client tries again (MD5-5)
+    if (!ec.message.hasError()) {
+      if (REFUSAL_KINDS.includes(err && err.moquiErrorKind)) ec.message.addError(message(err))
+      else ec.message.addFault(message(err))
+    }
     return null
   }
   return out

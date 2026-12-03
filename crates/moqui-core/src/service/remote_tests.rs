@@ -433,8 +433,34 @@ mod installed_sender {
             .errors()
             .iter()
             .any(|error| error.contains("Remote service error 503")));
-        // the remote's own failure is a fault here too, so a web answer is a 500 a client retries (MD5-5)
+        // the remote's own failure is a fault here too, so a web answer is a 500 a client retries (MD5-5); so are a wait
+        // and a refusal of this server's credentials, while the remote's refusal of the request is one here too
         assert!(ctx.message().has_fault());
+        for (code, fault) in [
+            (408, true),
+            (429, true),
+            (401, true),
+            (403, true),
+            (404, false),
+            (409, false),
+        ] {
+            ctx.message().clear_errors();
+            install(Ok(Response {
+                status: code,
+                body: String::new(),
+                ..Default::default()
+            }));
+            let empty = run_remote_rest(
+                "example.get#Item",
+                "http://example.test/a",
+                None,
+                "get",
+                &BTreeMap::new(),
+                false,
+            );
+            assert!(empty.unwrap().is_empty());
+            assert_eq!(ctx.message().has_fault(), fault, "{code}");
+        }
         drop(entered);
         outbound::clear_http_sender();
     }

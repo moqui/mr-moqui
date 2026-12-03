@@ -936,6 +936,14 @@ fn a_json_response_is_a_400_for_a_refusal_and_a_500_for_a_fault() {
     assert_eq!((status, body.as_str()), (400, "No such order\n"));
     let (status, _) = send(true, "ec.web.sendTextResponse('all good')");
     assert_eq!(status, 500);
+    // a script records a caught failure as a fault with addFault, and reads it with hasFault
+    let (status, body) = send(
+        false,
+        "ec.message.addFault('The mail server did not answer'); \
+         ec.web.sendJsonResponse({fault: ec.message.hasFault()})",
+    );
+    assert_eq!(status, 500, "{body}");
+    assert!(body.contains("\"fault\" : true"), "{body}");
 }
 
 /// P8-08: in a request a path-only link is empty, and a full URL is the conf webapp's, never the request's `Host`.

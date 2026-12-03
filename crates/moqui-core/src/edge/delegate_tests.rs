@@ -52,6 +52,7 @@ fn a_local_node_refuses_a_service_its_own_conf_does_not_list() {
         answer.errors,
         ["org.moqui.edge.EdgeServices.echo#Delegate is not a delegated service on this node"]
     );
+    assert_eq!(answer.faults, [false], "this node's refusal");
 }
 
 #[test]
@@ -126,6 +127,33 @@ fn a_delegated_call_past_its_deadline_is_not_run() {
         "{:?}",
         answer.errors
     );
+    assert_eq!(
+        answer.faults,
+        [true],
+        "a wait that ran out is a fault: the call may go again"
+    );
+}
+
+/// MD5-5: the local node's errors keep what they were on the edge node, a fault a fault (a 500 a client retries) and a
+/// refusal a refusal; an error with no mark, from a node before MD5-5, is a refusal as it was.
+#[test]
+fn the_local_node_s_faults_stay_faults_on_the_edge_node() {
+    let ctx = ExecutionContextFactory::test_context();
+    let _entered = ctx.enter();
+    let answer = |faults: Vec<bool>| DelegateAnswer {
+        result: serde_json::Value::Null,
+        errors: vec![
+            "Chat room R1 not found".to_string(),
+            "postgres: connection reset".to_string(),
+        ],
+        faults,
+    };
+    record_errors(&answer(vec![false, true]));
+    assert_eq!(ctx.message().errors().len(), 2);
+    assert!(ctx.message().has_fault());
+    ctx.message().clear_errors();
+    record_errors(&answer(Vec::new()));
+    assert!(!ctx.message().has_fault(), "no marks: refusals");
 }
 
 /// E12: an all-in-one node delegates a listed service only for a paired node's item, to that node; the server's own

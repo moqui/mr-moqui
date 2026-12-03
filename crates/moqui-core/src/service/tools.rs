@@ -249,7 +249,8 @@ fn print_screen_document(
     let output = match rendered {
         Ok(output) => output,
         Err(err) => {
-            add_error(format!("Could not render screen at [{location}]: {}", err.message()));
+            let text = format!("Could not render screen at [{location}]: {}", err.message());
+            ExecutionContext::with_current(|ctx| ctx.message().add_failure(text, err.kind()));
             return Ok(BTreeMap::new());
         }
     };
@@ -263,7 +264,7 @@ fn print_screen_document(
     let bytes = match crate::screen::PdfRenderer::render(&output.body_text()) {
         Ok(bytes) => bytes,
         Err(err) => {
-            add_error(err.message());
+            crate::service::util::add_caught(&err);
             return Ok(BTreeMap::new());
         }
     };

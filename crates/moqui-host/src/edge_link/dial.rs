@@ -585,6 +585,7 @@ impl LocalLink for LocalService {
                 answer.result.to_string()
             },
             errors: answer.errors,
+            faults: answer.faults,
         }))
     }
 }

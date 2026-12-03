@@ -153,13 +153,28 @@ impl MessageFacade {
         self.faults.contains(&true)
     }
 
-    /// Whether errors were added since `mark` and every one of them is a refusal: a body that then throws (`throw new
-    /// Error(ec.message.errorsString)`) stops on those refusals, and its throw is one too.
-    pub fn refused_since(&self, mark: ErrorMark) -> bool {
-        match self.faults.get(mark.errors..) {
-            Some(added) if !added.is_empty() => !added.contains(&true),
-            _ => false,
+    /// An error a call failed with, by its `kind`: a refusal ([`Self::add_error`]) when the kind says the request was
+    /// refused ([`is_refusal_kind`]), a fault ([`Self::add_fault`]) otherwise. For an error a caller caught and records:
+    /// a database error, a timeout or an I/O failure stays a fault, so a client tries the request again (MD5-5).
+    pub fn add_failure(&mut self, error: impl Into<String>, kind: super::ErrorKind) {
+        self.push_error(error.into(), !is_refusal_kind(kind));
+    }
+
+    /// [`Self::add_failure`] of a caught error: its text for the client ([`super::client_text`], no script stack or
+    /// source location), by the kind of the first framework error in its chain.
+    pub fn add_caught(&mut self, error: &(dyn std::error::Error + 'static)) {
+        self.add_failure(super::client_text(&error.to_string()), super::ErrorKind::of(error));
+    }
+
+    /// The errors added since `mark` when there are some and every one is a refusal, else `None`. A body that throws
+    /// on those refusals (`throw new Error(ec.message.errorsString)`) refuses too, and a rollback-only transaction after
+    /// them is theirs (MD5-5).
+    pub fn refusals_since(&self, mark: ErrorMark) -> Option<&[String]> {
+        let added = self.faults.get(mark.errors..).filter(|added| !added.is_empty())?;
+        if added.contains(&true) {
+            return None;
         }
+        self.errors.get(mark.errors..)
     }
 
     /// For each of [`Self::errors`], whether it is a fault, so a caller that puts errors back can keep the mark.
@@ -295,6 +310,21 @@ impl MessageFacade {
         self.faults.clear();
         self.validation_errors.clear();
     }
+}
+
+/// The kinds of error that say the request was refused, not that the work failed: a web answer with only these is a
+/// 400 (MD5-5). A rollback-only transaction is not one by itself: its cause decides (`service::call` `record_failure`).
+pub fn is_refusal_kind(kind: super::ErrorKind) -> bool {
+    use super::ErrorKind;
+    matches!(
+        kind,
+        ErrorKind::Validation
+            | ErrorKind::BadRequest
+            | ErrorKind::Conflict
+            | ErrorKind::Unprocessable
+            | ErrorKind::NotFound
+            | ErrorKind::MethodNotAllowed
+    )
 }
 
 #[cfg(test)]

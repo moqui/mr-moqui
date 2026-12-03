@@ -109,11 +109,28 @@ fn a_fault_is_told_apart_from_a_refusal_wherever_the_errors_go() {
     assert!(!facade.has_fault());
     facade.add_fault("");
     assert!(!facade.has_fault(), "an empty error is not added");
-    // refused since a mark: errors were added after it, and none is a fault
+    // the refusals since a mark: errors were added after it, and none is a fault
     let mark = facade.error_mark();
-    assert!(!facade.refused_since(mark), "nothing added");
+    assert_eq!(facade.refusals_since(mark), None, "nothing added");
     facade.add_error("refused");
-    assert!(facade.refused_since(mark));
+    assert_eq!(facade.refusals_since(mark), Some(&["refused".to_string()][..]));
     facade.add_fault("failed");
-    assert!(!facade.refused_since(mark));
+    assert_eq!(facade.refusals_since(mark), None);
+}
+
+/// A caught error is recorded by its kind: a client kind is a refusal, anything else a fault (MD5-5).
+#[test]
+fn a_caught_error_is_recorded_by_its_kind() {
+    use crate::context::{Error, ErrorKind};
+    let mut facade = MessageFacade::new();
+    facade.add_caught(&Error::of_kind(ErrorKind::Conflict, "Changed by another user"));
+    assert!(!facade.has_fault());
+    let wrapped: moqui_lib::error::Error = Error::of_kind(ErrorKind::NotFound, "No such thing").into();
+    facade.add_caught(&wrapped);
+    assert!(!facade.has_fault(), "the kind is found in the chain");
+    facade.add_caught(&moqui_lib::error::Error::new("postgres: connection reset"));
+    assert!(facade.has_fault());
+    facade.clear_errors();
+    facade.add_failure("transaction is rollback-only", ErrorKind::RollbackOnly);
+    assert!(facade.has_fault(), "rollback-only alone is not a refusal");
 }

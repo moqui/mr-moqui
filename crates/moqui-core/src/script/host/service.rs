@@ -361,7 +361,7 @@ fn call_future(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Ok(future) => Ok(Ret::Object(HostObject::new(Mutex::new(future)), &SERVICE_FUTURE)),
         Err(err) => {
             let (message, kind) = (err.message().to_string(), err.kind());
-            with_ec(|ec| crate::service::call::add_failure(&mut ec.message(), message, kind))?;
+            with_ec(|ec| ec.message().add_failure(message, kind))?;
             Ok(Ret::Value(Value::Null))
         }
     }
@@ -385,7 +385,7 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
     if state.is_async {
         if let Err(err) = crate::service::call::async_call(&state.name, &state.parameters) {
             let (message, kind) = (err.message().to_string(), err.kind());
-            with_ec(|ec| crate::service::call::add_failure(&mut ec.message(), message, kind))?;
+            with_ec(|ec| ec.message().add_failure(message, kind))?;
         }
         return Ok(Ret::Value(Value::Null));
     }
@@ -405,7 +405,7 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
             // the client sees the message; the server log has where it came from
             tracing::error!(target: "moqui_core::script::runtime::services", "Service {} failed: {}", state.name, err.diagnostic());
             let message = crate::context::client_text(&err.to_string());
-            with_ec(|ec| crate::service::call::add_failure(&mut ec.message(), message, err.kind()))?;
+            with_ec(|ec| ec.message().add_failure(message, err.kind()))?;
             Ok(Ret::Value(Value::Null))
         }
     }
@@ -489,7 +489,7 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Err(err) => {
             tracing::error!(target: "moqui_core::script::runtime::services", "Service {name} failed: {}", err.diagnostic());
             let message = crate::context::client_text(&err.to_string());
-            with_ec(|ec| crate::service::call::add_failure(&mut ec.message(), message, err.kind()))?;
+            with_ec(|ec| ec.message().add_failure(message, err.kind()))?;
             Ok(Ret::Value(Value::Null))
         }
     }
@@ -556,7 +556,7 @@ fn run_job(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Err(err) => {
             tracing::error!(target: "moqui_core::script::runtime::services", "Service job {} did not start: {}", run.job_name, err.diagnostic());
             let message = crate::context::client_text(&err.to_string());
-            with_ec(|ec| crate::service::call::add_failure(&mut ec.message(), message, err.kind()))?;
+            with_ec(|ec| ec.message().add_failure(message, err.kind()))?;
             Ok(Ret::Value(Value::Null))
         }
     }

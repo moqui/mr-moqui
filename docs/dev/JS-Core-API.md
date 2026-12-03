@@ -201,7 +201,9 @@ transaction ([Services](../logic/Services.md)). The lists are arrays, empty when
 | `addPublic(message, type)` | A message that a public site or portal may also show; it is in `messages` and `publicMessages` |
 | `addError(message)` | An error: a refusal, which a web answer gives the status 400 (a body that throws is a fault, 500: [Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `addValidationError(form, field, serviceName, message)` | An error for one field of a form or service; its message is also in `errors` |
+| `addFault(message)` | An error that is a fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a 500 and a client tries the request again. Use it where a script catches a failure and records it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `hasError()` | Whether there is an error |
+| `hasFault()` | Whether an error now held is a fault (`addFault`, a service body that threw), so a web answer with it is a 500 |
 | `errors` | The error texts, a validation error's message among them |
 | `errorsString`, `getErrorsString()` | The errors as one text, each on a line |
 | `validationErrors` | Each as `{form, field, serviceName, message, formPretty, fieldPretty, serviceNamePretty, stringPretty}` |

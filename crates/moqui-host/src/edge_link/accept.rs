@@ -2286,6 +2286,7 @@ impl EdgeServer {
         Ok(DelegateAnswer {
             result,
             errors: reply.errors,
+            faults: reply.faults,
         })
     }
 

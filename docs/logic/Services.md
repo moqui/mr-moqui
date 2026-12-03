@@ -32,7 +32,8 @@ ec.message.popErrors()
 ```
 
 the caller has no error, but its transaction is still rollback-only: each later service call in it is refused with
-"Transaction marked for rollback, not running service ...", and what it wrote is rolled back at the end. The same holds
+"Transaction marked for rollback, not running service ...", recorded as a fault (a web answer of 500: what marked
+it is not known), and what it wrote is rolled back at the end. The same holds
 for a Rust caller that takes the errors back (`service::shell::call_tolerant`).
 
 ## The status of an answer with errors
@@ -43,11 +44,17 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
 - **400, a refusal.** Every error was added by a service or script that decided the request may not go (`addError`,
   `addValidationError`, a parameter that fails validation), or was thrown with a client kind (`moquiErrorKind` of
   `NotFound`, `Conflict`, `Unprocessable`, as Mantle's `EntityLib.denied()` throws `Conflict`; an entity-auto status
-  change the status flow does not allow; a rollback-only transaction, whose cause was recorded when it happened), or a
-  body threw after it recorded only refusals (`if (ec.message.hasError()) throw new Error(ec.message.errorsString)`). The same request would be refused again, so a client does not retry it: a chat send the
-  outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
+  change the status flow does not allow; a tool this package leaves out). A body that throws after it recorded
+  refusals is refusing only when its throw restates them (its text holds each of them, as `if (ec.message.hasError())
+  throw new Error(ec.message.errorsString)` does); a rollback-only transaction is a refusal only when the body
+  recorded refusals and no fault before it. The same request would be refused again, so a client does not retry it: a
+  chat send the outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
 - **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
-  remote service's 5xx (`MessageFacade::add_fault`, which `service/call.rs` `record_failure` uses). A client tries it
+  transaction marked rollback-only with no refusal recorded (the deadline, a statement error the body caught, a fault
+  taken back), a throw after a refusal that does not restate it, a remote service's 5xx, 408, 429, 401 or 403 (this
+  server's own credentials, not the client's). `service/call.rs` `record_failure` records these with
+  `MessageFacade::add_fault`; code that catches an error and records it uses `add_caught` (`service::util::add_caught`),
+  which keeps a client kind a refusal and anything else a fault, and a script `ec.message.addFault`. A client tries it
   again. The errors are the message text only, as above.
 
 401 and 403 stay sign-in and authorization: they come from errors of their kind, never from `ec.message`. A transition

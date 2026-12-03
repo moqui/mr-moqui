@@ -694,6 +694,94 @@ fn a_commit_failure_is_recorded_and_returns_the_results() {
     assert!(row.is_none(), "the write was rolled back");
 }
 
+/// MD5-5: how a failed body is recorded, a fault (a web answer of 500, which a client retries) or a refusal (400). A
+/// transaction marked rollback-only without a word (a deadline, a statement error the body caught) is a fault; a
+/// rollback-only error after the body's refusals is theirs. A throw after a refusal is a fault unless it restates the
+/// refusal. A tool this package leaves out is a refusal.
+#[test]
+fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
+    let path = write_fixture(
+        "md5-5-kinds",
+        r#"<services>
+                <service verb="mark" noun="Silently" type="rust" location="test::mark_silently"/>
+                <service verb="refuse" noun="ThenRollbackOnly" type="rust" location="test::refuse_then_rollback_only"/>
+                <service verb="missing" noun="Tool" type="rust" location="test::missing_tool"/>
+                <service verb="refuse" noun="ThenFail">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw new Error('deadlock detected')</script></actions>
+                </service>
+                <service verb="refuse" noun="ThenRestate">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw new Error(ec.message.errorsString)</script></actions>
+                </service>
+            </services>"#,
+    );
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory()
+        .register_service("test::mark_silently", |ec, _info, _parameters| {
+            let facade = ec.factory().entity().expect("an entity facade");
+            // as the deadline timer and a caught statement error do: marked, nothing recorded
+            facade
+                .transactions_for("moqui.test.TestEntity")?
+                .set_rollback_only("transaction deadline exceeded")?;
+            Ok(BTreeMap::new())
+        })
+        .unwrap();
+    ctx.factory()
+        .register_service("test::refuse_then_rollback_only", |ec, _info, _parameters| {
+            ec.message().add_error("Item 2 is not in stock");
+            Err(
+                crate::context::Error::of_kind(crate::context::ErrorKind::RollbackOnly, "transaction is rollback-only")
+                    .into(),
+            )
+        })
+        .unwrap();
+    ctx.factory()
+        .register_service("test::missing_tool", |_ec, _info, _parameters| {
+            Err(moqui_lib::error::Error::new("git is not built into this host"))
+        })
+        .unwrap();
+    ctx.factory().set_entity(facade);
+    let _entered = ctx.enter();
+    let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let _authz = ctx.disable_authz();
+    let fault_of = |name: &str| {
+        sync(name, &BTreeMap::new()).expect("recorded, not returned");
+        let errors = ctx.message().errors().join("\n");
+        assert!(!errors.is_empty(), "{name} recorded nothing");
+        let fault = ctx.message().has_fault();
+        ctx.message().clear_errors();
+        (fault, errors)
+    };
+    let (fault, errors) = fault_of("mark#Silently");
+    assert!(fault, "a silent rollback-only is a fault: {errors}");
+    let (fault, errors) = fault_of("refuse#ThenRollbackOnly");
+    assert!(!fault, "rollback-only after a refusal is the refusal's: {errors}");
+    let (fault, errors) = fault_of("refuse#ThenFail");
+    assert!(
+        fault,
+        "a throw after a refusal that does not restate it is a fault: {errors}"
+    );
+    let (fault, errors) = fault_of("refuse#ThenRestate");
+    assert!(!fault, "a throw that restates the refusal is one: {errors}");
+    let (fault, errors) = fault_of("missing#Tool");
+    assert!(!fault, "a tool not built in is a refusal: {errors}");
+    // a tolerant call takes the errors back and keeps what they were, so a caller that records its error again (a
+    // shell provider's mutation) records a fault as a fault
+    let tolerant = |name: &str| {
+        let err = crate::service::shell::call_tolerant(name, &BTreeMap::new()).expect_err(name);
+        assert!(ctx.message().errors().is_empty(), "{name}: taken back");
+        ctx.message().add_caught(&err);
+        let fault = ctx.message().has_fault();
+        ctx.message().clear_errors();
+        fault
+    };
+    assert!(!tolerant("refuse#ThenRestate"), "refusals stay a refusal");
+    assert!(tolerant("refuse#ThenFail"), "a fault stays a fault");
+}
+
 /// An interface cannot be run: as Java, an error before the call's transaction, so no post-commit rule runs.
 #[test]
 fn an_interface_service_is_an_error_before_it_runs() {

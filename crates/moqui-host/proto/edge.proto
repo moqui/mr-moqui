@@ -294,6 +294,9 @@ message DelegateReply {
   string result_json = 1;
   // The errors the service added, or why the local node refused the call.
   repeated string errors = 2;
+  // For each of errors, whether it is a fault (the work failed) rather than a refusal (MD5-5): a web answer with a
+  // fault is a 500 a client retries. A node that sends none (before MD5-5) has its errors taken as refusals.
+  repeated bool faults = 3;
 }
 
 // One record of a replicated set.

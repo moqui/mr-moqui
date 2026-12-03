@@ -28,8 +28,8 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{basic_convert, to_plain_string, Value};
 
 use super::implementation::{
-    extra_ca_certificates, fail, find_one, force_new, note_error, parse_port, private_network_denied, require_host,
-    TestStep, SERVER,
+    extra_ca_certificates, fail, find_one, force_new, note_error, note_fault, parse_port, private_network_denied,
+    require_host, TestStep, SERVER,
 };
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -116,13 +116,20 @@ pub(super) fn poll_server(
         deny_internal: private_network_denied(&server),
         session_deadline: None,
     };
+    // the mail server not reached or failing is a fault, not a refusal (MD5-5)
     let mut store = match open_store(&settings) {
         Ok(store) => store,
-        Err(text) => return fail(text),
+        Err(text) => {
+            note_fault(text);
+            return Ok(BTreeMap::new());
+        }
     };
     let ids = match store.list_ids() {
         Ok(ids) => ids,
-        Err(text) => return fail(text),
+        Err(text) => {
+            note_fault(text);
+            return Ok(BTreeMap::new());
+        }
     };
     // One message at a time, as Java's poll: fetched, run through the rules, then marked or deleted. Each message's
     // rules run in their own transaction, and the message is marked or deleted only once that has committed, so a later
@@ -181,7 +188,7 @@ pub(super) fn poll_server(
         errors.push(err.to_string());
     }
     for text in errors {
-        note_error(text);
+        note_fault(text);
     }
     Ok(BTreeMap::new())
 }

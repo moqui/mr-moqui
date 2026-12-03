@@ -122,16 +122,27 @@ pub(crate) fn send(
     };
     let link = super::link().map_err(|_| Error::new(format!("{OFFLINE}: this host has no edge link")))?;
     let answer = link.delegate(&call).map_err(Error::from)?;
-    if !answer.errors.is_empty() {
-        ExecutionContext::with_current(|ctx| {
-            let mut messages = ctx.message();
-            for error in &answer.errors {
-                messages.add_error(error.clone());
-            }
-        });
-    }
+    record_errors(&answer);
     // with its errors the result is what the service returned beside them (a refusal's reasonCode), as on this node
     Ok(result_map(&answer.result))
+}
+
+/// The errors of the local node's answer, added to this context's messages: a fault there stays one here (MD5-5), so a
+/// web answer with it is a 500 a client retries; an error with no mark (a node from before) is a refusal, as it was.
+fn record_errors(answer: &DelegateAnswer) {
+    if answer.errors.is_empty() {
+        return;
+    }
+    ExecutionContext::with_current(|ctx| {
+        let mut messages = ctx.message();
+        for (index, error) in answer.errors.iter().enumerate() {
+            if answer.faults.get(index) == Some(&true) {
+                messages.add_fault(error.clone());
+            } else {
+                messages.add_error(error.clone());
+            }
+        }
+    });
 }
 
 /// The parameters as a JSON object, without credentials, a caller, or `_` names.
@@ -173,13 +184,21 @@ pub fn result_map(json: &serde_json::Value) -> BTreeMap<String, Value> {
 /// on a node that takes links (the edge end runs none), unless this node's conf lists the service, and run with
 /// authorization, so `_EDGE_`'s grants must cover it too.
 pub fn run(factory: &ExecutionContextFactory, call: &DelegateCall) -> DelegateAnswer {
+    // why the call did not run or failed: a fault (the node or its wait failed, so the call may go again), unless
+    // `refusal` says this node will not run it
     let refused = |message: String| DelegateAnswer {
         result: serde_json::Value::Null,
         errors: vec![message],
+        faults: vec![true],
+    };
+    let refusal = |message: String| DelegateAnswer {
+        result: serde_json::Value::Null,
+        errors: vec![message],
+        faults: vec![false],
     };
     let settings = super::settings(factory);
     if settings.takes_links() {
-        return refused("this node is an edge node; it runs no delegated calls".to_string());
+        return refusal("this node is an edge node; it runs no delegated calls".to_string());
     }
     let service = crate::service::call::canonical(&call.service);
     if !settings.delegates(&service) {
@@ -188,7 +207,7 @@ pub fn run(factory: &ExecutionContextFactory, call: &DelegateCall) -> DelegateAn
             call.service,
             call.operation_id
         );
-        return refused(format!("{} is not a delegated service on this node", call.service));
+        return refusal(format!("{} is not a delegated service on this node", call.service));
     }
     // the edge node waits only so long (E8: routing a call while it rings): no work starts past that, and work that
     // ran past it is rolled back below, so a call the edge node gave up on leaves nothing behind (a ringing session, a
@@ -215,7 +234,7 @@ pub fn run(factory: &ExecutionContextFactory, call: &DelegateCall) -> DelegateAn
         call.operation_id
     );
     let Some(budget) = call.timeout else {
-        return answer_of(crate::service::sync(&service, &parameters), &refused);
+        return answer_of(crate::service::sync(&service, &parameters));
     };
     let Some(facade) = factory.entity() else {
         return refused("this node has no entity facade".to_string());
@@ -248,10 +267,10 @@ pub fn run(factory: &ExecutionContextFactory, call: &DelegateCall) -> DelegateAn
         return refused(format!("{OFFLINE}: the edge node stopped waiting for {}", call.service));
     }
     match (outcome, ran) {
-        (Some(called), Ok(())) => answer_of(called, &refused),
+        (Some(called), Ok(())) => answer_of(called),
         // its errors rolled it back, and go back as they are
-        (Some(called @ Ok(_)), Err(_)) => answer_of(called, &refused),
-        (Some(Err(err)), Err(_)) => refused(err.message().to_string()),
+        (Some(called @ Ok(_)), Err(_)) => answer_of(called),
+        (Some(Err(err)), Err(_)) => failed(&err),
         (None, Err(err)) => refused(err.to_string()),
         (None, Ok(())) => refused("the delegated call did not run".to_string()),
     }
@@ -262,13 +281,14 @@ const DEADLINE_MARGIN: std::time::Duration = std::time::Duration::from_millis(50
 
 /// A service's answer to the edge node: its result with the errors it added (a refusal's reasonCode beside its
 /// error, E8, which a caller such as the SIP engine tells apart), or why it failed.
-fn answer_of(
-    called: Result<BTreeMap<String, Value>, Error>,
-    refused: &dyn Fn(String) -> DelegateAnswer,
-) -> DelegateAnswer {
+fn answer_of(called: Result<BTreeMap<String, Value>, Error>) -> DelegateAnswer {
     match called {
         Ok(result) => {
-            let errors = ExecutionContext::with_current(|ctx| ctx.message().errors().to_vec()).unwrap_or_default();
+            let (errors, faults) = ExecutionContext::with_current(|ctx| {
+                let messages = ctx.message();
+                (messages.errors().to_vec(), messages.fault_marks().to_vec())
+            })
+            .unwrap_or_default();
             let object: serde_json::Map<String, serde_json::Value> = result
                 .iter()
                 .map(|(name, value)| (name.clone(), to_json(value)))
@@ -276,9 +296,19 @@ fn answer_of(
             DelegateAnswer {
                 result: serde_json::Value::Object(object),
                 errors,
+                faults,
             }
         }
-        Err(err) => refused(err.message().to_string()),
+        Err(err) => failed(&err),
+    }
+}
+
+/// The answer of a call that failed with `err`: a refusal when its kind is one, else a fault (MD5-5).
+fn failed(err: &Error) -> DelegateAnswer {
+    DelegateAnswer {
+        result: serde_json::Value::Null,
+        errors: vec![err.message().to_string()],
+        faults: vec![!crate::context::is_refusal_kind(err.kind())],
     }
 }
 

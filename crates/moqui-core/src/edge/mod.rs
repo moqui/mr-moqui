@@ -457,6 +457,8 @@ pub struct DelegateCall {
 pub struct DelegateAnswer {
     pub result: serde_json::Value,
     pub errors: Vec<String>,
+    /// For each of `errors`, whether it is a fault rather than a refusal (MD5-5); one with no mark is a refusal.
+    pub faults: Vec<bool>,
 }
 
 /// The edge link of this process, installed by the host.
