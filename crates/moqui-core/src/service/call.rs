@@ -418,6 +418,13 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     if let Some(Err(err)) = checked {
         return Err(err);
     }
+    // queued from a request, an entity-auto call goes without a stamp it was given, as it would run here: the worker has
+    // no request to tell it so
+    if def.kind == ServiceKind::EntityAuto && from_request() {
+        if let Some(facade) = &facade {
+            drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned);
+        }
+    }
     let username = crate::user::current_username().ok().flatten();
     cleaned.insert("authUsername".to_string(), username.map_or(Value::Null, Value::String));
     // The retry flag is not a declared parameter: it goes with the call to the worker's call, which takes it out.
@@ -1527,7 +1534,7 @@ fn execute(
         ServiceKind::EntityAuto => {
             let call = AutoCall {
                 generic,
-                from_request: def.service_type == "entity-implicit" && crate::web::current_request().is_some(),
+                from_request: from_request(),
             };
             run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
         }
@@ -1702,20 +1709,75 @@ struct AutoCall {
     /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
     /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
     generic: bool,
-    /// An implicit entity-auto call made while a web request runs: a `lastUpdatedStamp` it was given is not written
+    /// An entity-auto call made from a request ([`from_request`]): a `lastUpdatedStamp` it was given is not written
     /// ([`posted_stamp_kept`]).
     from_request: bool,
 }
 
-/// Whether a `lastUpdatedStamp` given to an entity-auto `verb` of `noun` from a web request is kept: only for an update
-/// of an entity with optimistic locking, where it is the version the caller read, checked and never written. Elsewhere
-/// the write takes the transaction's stamp, so a request cannot backdate a row (a deliberate difference from Java's
-/// `setFields`, plans/Parity-Diffs.md).
-pub(crate) fn posted_stamp_kept(facade: &EntityFacade, verb: &str, noun: &str) -> bool {
-    verb == "update"
-        && facade
-            .with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))
-            .unwrap_or(false)
+/// Whether the current call comes from outside: a web request runs, or a screen render does (a transition or an action
+/// of one, an agent's canvas write, which renders with no HTTP request), the services it calls included. An entity-auto
+/// write made here takes no `lastUpdatedStamp` it was given ([`posted_stamp_kept`]); an async call queued here is queued
+/// without one ([`prepare_async`]).
+pub(crate) fn from_request() -> bool {
+    crate::web::current_request().is_some() || crate::screen::active_depth() > 0
+}
+
+/// Whether a `lastUpdatedStamp` given to an entity-auto `verb` of `noun` from a request is kept: only for an update of
+/// an entity with optimistic locking, or a store of such an entity's existing row, where it is the version the caller
+/// read, checked and never written. Elsewhere the write takes the transaction's stamp, so a request cannot backdate a
+/// row (a deliberate difference from Java's `setFields`, plans/Parity-Diffs.md).
+pub(crate) fn posted_stamp_kept(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> bool {
+    let optimistic = facade
+        .with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))
+        .unwrap_or(false);
+    match verb {
+        "update" => optimistic,
+        "store" => optimistic && row_exists(facade, noun, parameters),
+        _ => false,
+    }
+}
+
+/// Whether the row of `noun` that `parameters` name by their primary key is there; false when a key field is missing.
+fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, Value>) -> bool {
+    let found = || -> Result<bool, LibError> {
+        let mut find = facade.find(noun)?;
+        for name in crate::entity::cache::pk_field_names(facade, noun)?.iter() {
+            match parameters
+                .get(name)
+                .filter(|value| !value.is_null() && !is_empty(value))
+            {
+                Some(value) => find = find.eq(name, value.clone()),
+                None => return Ok(false),
+            }
+        }
+        Ok(find.use_cache(false).count()? > 0)
+    };
+    found().unwrap_or(false)
+}
+
+/// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
+/// nested in them (stored, never updated), unless [`posted_stamp_kept`] keeps it.
+fn drop_posted_stamps(facade: &EntityFacade, verb: &str, noun: &str, parameters: &mut BTreeMap<String, Value>) {
+    if !posted_stamp_kept(facade, verb, noun, parameters) {
+        parameters.remove("lastUpdatedStamp");
+    }
+    parameters.values_mut().for_each(drop_nested_stamps);
+}
+
+fn drop_nested_stamps(value: &mut Value) {
+    match value {
+        Value::Map(map) => {
+            map.shift_remove("lastUpdatedStamp");
+            map.values_mut().for_each(drop_nested_stamps);
+        }
+        Value::List(list) => list.iter_mut().for_each(drop_nested_stamps),
+        _ => {}
+    }
 }
 
 /// An entity-auto write of `noun` and the records nested in it.
@@ -1749,8 +1811,9 @@ fn run_entity(
         )));
     }
     // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came, but
-    // for a `lastUpdatedStamp` posted to it from a web request, which is not written ([`posted_stamp_kept`]).
-    let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun);
+    // for a `lastUpdatedStamp` given to it from a request, which is not written ([`posted_stamp_kept`]). A nested record
+    // is stored, so its given stamp is kept only for an optimistic-lock entity's existing row.
+    let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
         !reserved(key)
             && entity.has_field(key)

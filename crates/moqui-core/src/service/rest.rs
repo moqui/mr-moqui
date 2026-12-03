@@ -975,7 +975,7 @@ fn run_entity(
                 sensitive::remove_user_account_identity(&mut parms);
             }
             // a posted `lastUpdatedStamp` is not written: the write takes the transaction's (call::posted_stamp_kept)
-            if !call::posted_stamp_kept(&facade, operation, name) {
+            if !call::posted_stamp_kept(&facade, operation, name, &parms) {
                 parms.remove("lastUpdatedStamp");
             }
             let service = format!("{operation}#{name}");

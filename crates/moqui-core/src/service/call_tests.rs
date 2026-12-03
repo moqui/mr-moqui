@@ -1673,12 +1673,10 @@ fn checked_calls_preserve_conflicts_while_legacy_calls_record_them() {
     assert_eq!(error.kind(), crate::context::ErrorKind::Conflict);
 }
 
-/// A `lastUpdatedStamp` posted to an implicit entity-auto create or update from a web request is not written: the row
-/// takes the transaction's stamp, so a request cannot backdate it. An update of an entity with optimistic locking still
-/// checks it, and a call outside a request keeps a given stamp as before.
-#[test]
-fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
-    let dir = std::env::temp_dir().join(format!("moqui-svc-posted-stamp-{}", std::process::id()));
+/// A framework directory whose entities are the framework's and two of the stamp tests': `moqui.test.StampLocked`,
+/// with optimistic locking, and `moqui.test.StampPlain`, without.
+fn stamp_fixture(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("moqui-svc-stamp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for name in ["entity", "conf"] {
         std::fs::create_dir_all(dir.join(name)).unwrap();
@@ -1699,9 +1697,20 @@ fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
         dir.join("entity/StampEntities.xml"),
         r#"<entities><entity entity-name="StampLocked" package="moqui.test" optimistic-lock="true">
             <field name="lockedId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+        </entity><entity entity-name="StampPlain" package="moqui.test">
+            <field name="plainId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
         </entity></entities>"#,
     )
     .unwrap();
+    dir
+}
+
+/// A `lastUpdatedStamp` posted to an implicit entity-auto create or update from a web request is not written: the row
+/// takes the transaction's stamp, so a request cannot backdate it. An update of an entity with optimistic locking still
+/// checks it, and a call outside a request keeps a given stamp as before.
+#[test]
+fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
+    let dir = stamp_fixture("posted");
     let facade = crate::testing::open_at(&dir);
     let ctx = ExecutionContextFactory::test_context();
     ctx.factory().set_entity(facade.clone());
@@ -1773,5 +1782,143 @@ fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
     )
     .unwrap();
     assert_eq!(stamp_of("moqui.test.TestEntity", "testId", "SCRIPTED"), old);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stamp is dropped wherever a request's parameters reach an entity-auto write: a declared entity-auto service, a
+/// screen render with no HTTP request (an agent's canvas write), an async call queued from a request (queued without
+/// it) and a store; a store of an optimistic-lock entity's existing row still checks it.
+#[test]
+fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
+    let dir = stamp_fixture("gaps");
+    let services = write_fixture(
+        "stamp-declared",
+        r#"<services><service verb="update" noun="moqui.test.StampPlain" type="entity-auto">
+            <in-parameters><auto-parameters include="all"/></in-parameters>
+        </service></services>"#,
+    );
+    let screen = std::env::temp_dir().join(format!("moqui-svc-stamp-screen-{}.xml", std::process::id()));
+    std::fs::write(
+        &screen,
+        r#"<screen require-authentication="false"><actions><script>
+            ec.service.sync().name('create#moqui.test.StampPlain').parameters({plainId: 'RENDERED', lastUpdatedStamp: 1000000})
+                .disableAuthz().call()
+        </script></actions><widgets><label text="done"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_at(&dir);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    assert!(crate::service::lint(std::slice::from_ref(&services))
+        .unwrap()
+        .is_empty());
+    let old = basic_convert(&Value::I64(1_000_000), "Timestamp").value;
+    let params = |fields: &[(&str, Value)]| -> BTreeMap<String, Value> {
+        fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect()
+    };
+    let call = |service: &str, fields: &[(&str, Value)]| {
+        super::sync_checked(service, &params(fields), &super::CallOptions::default())
+    };
+    let stamp_of = |entity: &str, pk: &str, id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq(pk, Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the row")
+            .get("lastUpdatedStamp")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let fresh = |stamp: &Value| !stamp.is_null() && *stamp != old;
+    // a render with no HTTP request, and the service its action calls
+    crate::screen::make_render(ctx.factory())
+        .root_screen(screen.to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("text")
+        .render()
+        .unwrap();
+    assert!(
+        fresh(&stamp_of("moqui.test.StampPlain", "plainId", "RENDERED")),
+        "{:?}",
+        stamp_of("moqui.test.StampPlain", "plainId", "RENDERED")
+    );
+    call(
+        "create#moqui.test.StampPlain",
+        &[("plainId", Value::string("DECLARED"))],
+    )
+    .unwrap();
+    call(
+        "create#moqui.test.StampLocked",
+        &[("lockedId", Value::string("STORED"))],
+    )
+    .unwrap();
+    // outside a request an async call is queued with its stamp
+    let queued = |fields: &[(&str, Value)]| match super::prepare_async("create#moqui.test.StampPlain", &params(fields))
+        .unwrap()
+    {
+        super::AsyncCall::Run(parameters) => parameters,
+        super::AsyncCall::Skip(_) => panic!("not queued"),
+    };
+    let nested = Value::List(vec![Value::Map(
+        [("lastUpdatedStamp".to_string(), old.clone())].into_iter().collect(),
+    )]);
+    let given = [
+        ("plainId", Value::string("QUEUED")),
+        ("lastUpdatedStamp", old.clone()),
+        ("children", nested),
+    ];
+    assert!(queued(&given).contains_key("lastUpdatedStamp"));
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Uom")),
+            bytes::Bytes::new(),
+        );
+        // a declared entity-auto service
+        call(
+            "update#moqui.test.StampPlain",
+            &[
+                ("plainId", Value::string("DECLARED")),
+                ("note", Value::string("changed")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        )
+        .unwrap();
+        assert!(fresh(&stamp_of("moqui.test.StampPlain", "plainId", "DECLARED")));
+        // an async call queued from the request goes without the stamp, nested ones too
+        let parameters = queued(&given);
+        assert!(!parameters.contains_key("lastUpdatedStamp"), "{parameters:?}");
+        assert!(
+            !format!("{:?}", parameters.get("children")).contains("Timestamp"),
+            "{parameters:?}"
+        );
+        // a store of an optimistic-lock entity's row checks the stamp; a new row's is dropped
+        let stale = call(
+            "store#moqui.test.StampLocked",
+            &[
+                ("lockedId", Value::string("STORED")),
+                ("note", Value::string("stale")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        );
+        let text = stale.expect_err("a stale stamp is refused").message().to_string();
+        assert!(text.contains("updated by someone else"), "{text}");
+        ctx.message().clear_errors();
+        call(
+            "store#moqui.test.StampLocked",
+            &[("lockedId", Value::string("NEW")), ("lastUpdatedStamp", old.clone())],
+        )
+        .unwrap();
+        assert!(fresh(&stamp_of("moqui.test.StampLocked", "lockedId", "NEW")));
+    }
+    let _ = std::fs::remove_file(&screen);
     let _ = std::fs::remove_dir_all(&dir);
 }
