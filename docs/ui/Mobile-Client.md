@@ -629,11 +629,18 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   the newest came (`ORDER_WINDOW_MS`) one is dropped even when Android's list, which lags a post, does not show it yet;
   after that, with the notification gone, an earlier message shows. So a server whose seqs started again (its data
   loaded again, a development server) shows nothing new of a room until its notification is dismissed. The newest is
-  kept in memory and, in a process started for a push, read once from the notification's extras. A read (the server's
-  `clear`), Mark all read and a sign-out forget the newest; one that comes while a room's notification waits or is being
-  posted leaves nothing posted (each room's and account's clears are counted under the lock the post holds, and a push
-  is stamped with them as it is opened, before it waits for the main thread). The account's summary is posted again
-  when its count changed or it was swiped or tapped away.
+  kept in memory and, in a process started for a push, read once from the notification's extras. A sign-out forgets
+  the account's rooms; a read or a sign-out that comes while a room's notification waits or is being posted (in the
+  lock the posts hold) leaves nothing of it posted. A read raises the room's floor, how far it was read:
+  the server's `clear` up to its `lastReadEventSeq`, Mark read and a reply up to their message, a read with no seq (the
+  room shown in the app, the page's read, a mute) up to the room's newest here; no message at or below the floor shows
+  again (a late push of one read on the desktop), the notification goes only when what it shows is at or below it, and
+  a message above it (one that came meanwhile) still shows. Floors are in memory, so below one a server whose seqs
+  started again shows nothing until the app's process starts again. A sign-out is counted, and a push is stamped with
+  the count as it is received, before it is opened: one received before a sign-out shows nothing of the account after
+  it, and nor does a test, a reminder or a failed reply's notice. At most four rooms are posted at once, the rest at the
+  next post. The account's summary is posted again when its count changed or it was swiped or tapped away; a read leaves
+  it while another room of the account shows, by Android's list or the rooms posted here.
 - **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
   `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
   the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct

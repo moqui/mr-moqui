@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 import time
 
@@ -126,6 +127,9 @@ def context():
         return
     rooms = browser.evaluate("moqui.request('/apps/BasicComms/Chat/chatData').then((r) => r.json.roomList.map((x) => [x.roomName, x.chatRoomId]))")
     state["rooms"] = dict(rooms)
+    # the debug injector's rooms: ids no server room has, so its seqs and read marks touch no real room's (the app keeps
+    # each room's newest and how far it was read)
+    state["rooms"].update({"Debug Third": "990001", "Debug Second": "990002", "Debug Plain": "990003"})
     state["phone_user"] = desktop.evaluate("moqui.webrootVue.userId")
     state["peer_user"] = browser.evaluate("moqui.webrootVue.userId")
     state["third_user"] = third.evaluate("moqui.webrootVue.userId")
@@ -519,8 +523,9 @@ def wait_text(room, text, timeout):
 
 
 def debug_base():
-    """A base for a debug step's seqs (and its sentDates) above any earlier step's: the app keeps each room's newest
-    message, so a step's pushes must be newer than the last step's, and the step clears its rooms at its end."""
+    """A base for a debug step's seqs above any earlier step's (the time in milliseconds, times 100): the app keeps each
+    room's newest message and how far it was read, so a step's pushes, in the debug rooms, must be newer than the last
+    step's; the step reads its rooms up to its last seq at its end ([debug_clear])."""
     return int(time.time() * 1000) * 100
 
 
@@ -531,20 +536,21 @@ def debug_payload(room, text, seq, sent=None):
 
 def debug_chat(room, text, seq, sent=None):
     adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChat", "--es", "payload",
-        "'" + json.dumps(debug_payload(room, text, seq, sent)).replace("'", "") + "'")
+        shlex.quote(json.dumps(debug_payload(room, text, seq, sent))))
 
 
-def debug_clear(rooms):
-    """Each room's notification and newest message forgotten (as the server's clear for a read), so the steps after use
-    their own seqs: a debug step ends with it for every room it touched."""
-    payloads = [{"kind": "clear", "account": state["account"], "chatRoomId": str(state["rooms"][room])} for room in rooms]
+def debug_clear(rooms, upto=None):
+    """Each room read (as the server's clear for a read on another device), up to `upto` (its lastReadEventSeq), else up
+    to the room's newest on the phone: its notification goes. A debug step ends with it for every room it touched."""
+    payloads = [dict({"kind": "clear", "account": state["account"], "chatRoomId": str(state["rooms"][room])},
+                     **({"lastReadEventSeq": upto} if upto else {})) for room in rooms]
     adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChats", "--es", "payloads",
-        "'" + json.dumps(payloads).replace("'", "") + "'")
+        shlex.quote(json.dumps(payloads)))
     time.sleep(1)
 
 
 def soak(case, count, gap):
-    """`count` messages from a3.peer to A3 Second (UnifiedPush through ntfy.sh) and as many debug pushes to A3 Third
+    """`count` messages from a3.peer to A3 Second (UnifiedPush through ntfy.sh) and as many debug pushes to Debug Third
     (DebugRingReceiver's debugChat), `gap` seconds apart: each one's seconds from its send to its notification."""
     times = {"ntfy": [], "debug": []}
     base = debug_base()
@@ -555,10 +561,10 @@ def soak(case, count, gap):
             send_as(browser, "A3 Second", text)
             times["ntfy"].append(wait_text("A3 Second", text, 30))
         dtext = f"Debug {case} {i + 1} {int(time.time()) % 100000}"
-        debug_chat("A3 Third", dtext, base + i * 100)
-        times["debug"].append(wait_text("A3 Third", dtext, 15))
+        debug_chat("Debug Third", dtext, base + i * 100)
+        times["debug"].append(wait_text("Debug Third", dtext, 15))
         time.sleep(max(0.0, gap - (time.time() - sent)))
-    debug_clear(["A3 Third"])
+    debug_clear(["Debug Third"])
     return times
 
 
@@ -694,11 +700,11 @@ def notify_order():
     seen = {}
     base = debug_base()
     for seq, text in ((30, f"Order thirty {stamp}"), (28, f"Order twenty-eight {stamp}"), (31, f"Order thirty-one {stamp}")):
-        debug_chat("A3 Third", text, base + seq * 100)  # each one's sentDate in its seq's order
+        debug_chat("Debug Third", text, base + seq * 100)  # each one's sentDate in its seq's order
         time.sleep(2)
-        n = room_notification("A3 Third")
+        n = room_notification("Debug Third")
         seen[seq] = (n or {}).get("text")
-    debug_clear(["A3 Third"])
+    debug_clear(["Debug Third"])
     ok = seen[30] and "thirty" in seen[30] and seen[28] == seen[30] and "thirty-one" in (seen[31] or "")
     (passed if ok else differs)("notify-order", json.dumps(seen))
 
@@ -721,21 +727,21 @@ def notify_burst_debug():
     random.Random(stamp).shuffle(seqs)
     seqs.remove(30)
     seqs.insert(len(seqs) // 2, 30)
-    payloads = [debug_payload("A3 Third", f"Burst {seq} {stamp}", base + seq * 100) for seq in seqs]
+    payloads = [debug_payload("Debug Third", f"Burst {seq} {stamp}", base + seq * 100) for seq in seqs]
     # then 30 in order, each newer than the last, alternating two rooms (each post with the account's summary), as a
     # burst from the server comes: every one is posted, over Android's rate
     for seq in range(31, 61):
-        room = "A3 Second" if seq % 2 else "A3 Plain"
+        room = "Debug Second" if seq % 2 else "Debug Plain"
         payloads.append(debug_payload(room, f"Burst {seq} {stamp}", base + seq * 100))
     adb("shell", "am", "broadcast", "-f", "32", "-n", f"{APP}/.DebugRingReceiver", "--es", "kind", "debugChats", "--es", "payloads",
-        "'" + json.dumps(payloads).replace("'", "") + "'")
+        shlex.quote(json.dumps(payloads)))
     time.sleep(5)
-    finals = {room: (room_notification(room) or {}).get("text") for room in ("A3 Third", "A3 Second", "A3 Plain")}
+    finals = {room: (room_notification(room) or {}).get("text") for room in ("Debug Third", "Debug Second", "Debug Plain")}
     log = adb("logcat", "-d", check=False)
     shed = [line for line in log.splitlines() if "Shedding" in line and APP in line]
     seen = {"order": seqs, "final": finals, "shedding": len(shed), "shed_lines": shed[:3]}
-    ok = finals == {"A3 Third": f"Burst 30 {stamp}", "A3 Second": f"Burst 59 {stamp}", "A3 Plain": f"Burst 60 {stamp}"}
-    debug_clear(["A3 Third", "A3 Second", "A3 Plain"])
+    ok = finals == {"Debug Third": f"Burst 30 {stamp}", "Debug Second": f"Burst 59 {stamp}", "Debug Plain": f"Burst 60 {stamp}"}
+    debug_clear(["Debug Third", "Debug Second", "Debug Plain"])
     (passed if ok else differs)("notify-burst-debug", json.dumps(seen))
 
 
@@ -750,8 +756,8 @@ def notify_read():
         text = f"Read elsewhere {i + 1} {int(time.time()) % 100000}"
         seq = send_as(browser, "A3 Plain", text)
         if not PUSH:
-            # no push service: the message's push by the debug injector, with its real (small) seq, as a step after the
-            # injector's own seqs must still show it; the read's clear comes by the push service, so it is not seen
+            # no push service: the message's push by the debug injector, with its real seq in its real room (the debug
+            # steps use rooms of their own); the read's clear comes by the push service, so it is not seen
             debug_chat("A3 Plain", text, int(seq) if str(seq).isdigit() else debug_base(), int(time.time() * 1000))
         shown = wait_text("A3 Plain", text, 30)
         read_at = time.time()
@@ -1755,12 +1761,13 @@ def faces():
     else:  # no push service: the same opened payload by DebugRingReceiver
         if "account" not in state:
             state["account"] = (w.shell_state() or {}).get("current")
-        debug_chat("A3 Third", text, debug_base())
-    wait_text("A3 Third", text, 30)
+        debug_chat("Debug Third", text, debug_base())
+    face_room = "A3 Third" if PUSH else "Debug Third"
+    wait_text(face_room, text, 30)
     dump = adb("shell", "dumpsys", "notification", "--noredact", check=False)
     block = next((b for b in dump.split("NotificationRecord(") if text in b), "")
     shortcuts = adb("shell", "dumpsys", "shortcut", check=False)
-    room_id = state["rooms"]["A3 Third"]
+    room_id = state["rooms"][face_room]
     sc = re.search(r"id=chat-[^\n]*-" + str(room_id) + r"[^\n]*\n(?:[^\n]*\n){0,30}", shortcuts)
     faces_dir = adb("shell", "run-as", APP, "ls", "-R", "cache", check=False)
     seen = {"person_icon": "icon=" in block and ("Icon(typ=BITMAP" in block or "Icon(typ=ADAPTIVE_BITMAP" in block or "android.messagingUser" in block),
@@ -1769,7 +1776,7 @@ def faces():
     ok = bool(sc) and ("hasIcon" in (sc.group(0) if sc else "") or "icon" in (sc.group(0) if sc else "").lower())
     (passed if ok else differs)("faces", json.dumps(seen), {"notifications.txt": dump})
     if not PUSH:
-        debug_clear(["A3 Third"])
+        debug_clear(["Debug Third"])
 
 
 @step("calling-account")
