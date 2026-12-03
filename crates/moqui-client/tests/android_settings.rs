@@ -2832,3 +2832,72 @@ fn what_calls_need_is_asked_once_when_a_resume_and_a_sign_in_both_ask() {
         .expect("the post does not set askedForCalls");
     assert!(read_at < set_at, "the post sets askedForCalls before it reads it");
 }
+
+/// A page's `navigator.vibrate` (Chat's swipe to reply, Send later's long press, the message sheet) answers true in
+/// the WebView and vibrates nothing unless the app declares `VIBRATE` (Chromium's VibrationManagerImpl checks it): seen
+/// on the emulator (Android 16, WebView 157), where only the WebView's own long-press haptic came.
+#[test]
+fn an_app_whose_pages_vibrate_declares_vibrate() {
+    let comms = root().join("runtime/components/base/basic-comms/screen/BasicComms");
+    let vibrating = files_under(&comms, &|name: &str| name.ends_with(".qvue") || name.ends_with(".js"))
+        .into_iter()
+        .filter(|path| read(path).contains("navigator.vibrate("))
+        .count();
+    assert!(
+        vibrating > 0,
+        "no Comms screen calls navigator.vibrate any more: drop this check"
+    );
+    let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
+    assert!(
+        start_tags(&manifest, "uses-permission")
+            .iter()
+            .any(|tag| tag.contains("\"android.permission.VIBRATE\"")),
+        "VIBRATE is not declared"
+    );
+}
+
+/// The intents the app and its patched WebView client find an app for with `resolveActivity` (a page's file input with
+/// `capture`: the camera's IMAGE_CAPTURE and VIDEO_CAPTURE) are named in the manifest's `<queries>`: Android 11 and later
+/// hide the other apps from this one otherwise, so `resolveActivity` found no camera and Chat's Attach › Camera opened
+/// the photo picker (seen on the emulator, Android 16: "AppsFilter … com.android.camera2 BLOCKED").
+#[test]
+fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
+    let actions = [
+        ("MediaStore.ACTION_IMAGE_CAPTURE", "android.media.action.IMAGE_CAPTURE"),
+        ("MediaStore.ACTION_VIDEO_CAPTURE", "android.media.action.VIDEO_CAPTURE"),
+    ];
+    let sources: Vec<PathBuf> = [
+        android().join("app/src/main/java/org/moqui/mobile"),
+        root().join("crates/moqui-mobile/patches/wry/src/android/kotlin"),
+    ]
+    .iter()
+    .flat_map(|dir| files_under(dir, &|name: &str| name.ends_with(".kt")))
+    .filter(|path| !path.to_string_lossy().contains("/generated/"))
+    .collect();
+    let mut resolved = Vec::new();
+    for path in &sources {
+        let text = read(path);
+        for (at, _) in text.match_indices(".resolveActivity(") {
+            let before = &text[..at];
+            let intent = before.rfind("Intent(").expect("resolveActivity with no Intent before it");
+            let made = &before[intent..];
+            let (_, action) = actions
+                .iter()
+                .find(|(constant, _)| made.starts_with(&format!("Intent({constant})")))
+                .unwrap_or_else(|| panic!("{}: an intent resolved that this check does not know: {}", path.display(), &made[..made.len().min(80)]));
+            resolved.push(*action);
+        }
+    }
+    assert!(!resolved.is_empty(), "no Kotlin source resolves an intent any more: drop this check");
+    let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
+    let queries = manifest
+        .find("<queries>")
+        .map(|start| &manifest[start..manifest[start..].find("</queries>").map_or(manifest.len(), |end| start + end)])
+        .unwrap_or("");
+    for action in resolved {
+        assert!(
+            queries.contains(&format!("android:name=\"{action}\"")),
+            "{action} is resolved but not in the manifest's <queries>"
+        );
+    }
+}
