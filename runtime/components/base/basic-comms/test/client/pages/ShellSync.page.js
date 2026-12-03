@@ -1799,6 +1799,27 @@ test("the notification check shows the device's state, a fix for each item that 
     }
 });
 
+// plans/Comms-Messaging2.md §1: the palette's Recent and Saved finds in the shell are the server's screens it opened in app
+// windows, titled and with their saved finds from their menu data (as the web's), kept in the account's storage
+test("the palette's Recent and Saved finds: the screens opened in app windows, from their menu data, kept for the account", async () => {
+    await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
+    answers["/qapps/menuData/Orders/FindOrder"] = () => [{ title: "Orders", pathWithParams: "/qapps/Orders", savedFinds: [] },
+        { title: "Find Order", pathWithParams: "/qapps/Orders/FindOrder", savedFinds: [{ title: "Open orders", pathWithParams: "/qapps/Orders/FindOrder?formListFindId=F1" }] }];
+    try {
+        root.setUrl("/qapps/Orders/FindOrder?statusId=open");
+        await until(() => root.paletteSavedFinds.length, "the screen's saved finds");
+        assert.deepEqual(root.paletteRecent[0], { title: "Orders - Find Order", url: "/qapps/Orders/FindOrder?statusId=open" });
+        assert.deepEqual(root.paletteSavedFinds[0], { title: "Open orders", subtitle: "Find Order", icon: "sym_o_saved_search",
+            url: "/qapps/Orders/FindOrder?formListFindId=F1" });
+        assert.equal(root.view, "chat", "the shell's own screen stays; the comms screens are not Recent");
+        assert.ok(String(localStorage.getItem(moqui.scopedKey("moqui.shell.recent"))).includes("formListFindId=F1"), "kept for the account");
+    } finally {
+        delete answers["/qapps/menuData/Orders/FindOrder"];
+        root.recentScreens = [];
+        localStorage.removeItem(moqui.scopedKey("moqui.shell.recent"));
+    }
+});
+
 // plans/archive/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
 // in and the user presses Call (nothing a link brings is called by itself); when several accounts can call and the
 // current one cannot, the user picks which; a leading *67 is Hide my number

@@ -345,6 +345,27 @@ const MAPS_OFFLINE = 'Shell/MapsOffline';
 const MAPS_OFFLINE_PATH = 'maps/Offline';
 const MAPS_BROWSE = '/qapps/maps/Browse';
 const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps(?:\/|$)/.test(String((app && app.path) || ''));
+// The palette's Recent and Saved finds (as m-qapps-root's from its history and menu data): the server's screens this
+// account opened in app windows, newest first, each {url, title, finds: [{title, subtitle, url}]}, at most RECENT_MAX,
+// kept in this account's browser storage (moqui.scopedKey, cleared with the account's data). A screen's title and saved
+// finds come from its menu data (/qapps/menuData, as the web reads it), asked when it opens and again as the palette opens.
+const RECENT_KEY = 'moqui.shell.recent';
+const RECENT_MAX = 25;
+const FINDS_MAX = 20;
+const readRecent = () => {
+    try {
+        const list = JSON.parse(window.localStorage.getItem(moqui.scopedKey(RECENT_KEY)) || '[]');
+        return Array.isArray(list) ? list.filter((entry) => entry && typeof entry.url === 'string' && entry.url).slice(0, RECENT_MAX) : [];
+    } catch (err) { return []; }
+};
+const writeRecent = (list) => {
+    try { window.localStorage.setItem(moqui.scopedKey(RECENT_KEY), JSON.stringify(list)); } catch (err) { /* no storage: kept for this load only */ }
+};
+// a screen's title before its menu data answers: its last path name in words (OrderDetail: Order Detail)
+const titleOfPath = (url) => {
+    const name = String(url).split('?')[0].replace(/\/+$/, '').split('/').pop() || '';
+    return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+};
 // what waits unsent, as the sign-out lists it (moquiDesktop.outbox.unsent: the outbox's operations and the drafts)
 const unsentItems = (found) => {
     const ops = (found && Array.isArray(found.operations)) ? found.operations : [];
@@ -401,6 +422,8 @@ module.exports = {
             quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false,
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false, assistOn: false,
+            // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
+            recentScreens: readRecent(), recentReadAt: 0,
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
@@ -603,8 +626,8 @@ module.exports = {
         },
         // ---- the palette, as m-qapps-root gives it (WebrootVue.qvt.js moqui.shellPalette): the apps' screens and actions,
         // which open in app windows here, and the shellSearch groups; the comms app is the current one in this shell, so its
-        // Chat rooms come first with no prefix (Comms-Messaging §3). No Recent or Saved finds: the shell keeps no titles
-        // of the screens it showed, and has no menu data.
+        // Chat rooms come first with no prefix (Comms-Messaging §3). Recent and Saved finds are of the screens opened in app
+        // windows (recentScreens).
         labels() {
             const out = {};
             const given = (moqui.qvt && moqui.qvt.shellLabels) || {};
@@ -631,8 +654,18 @@ module.exports = {
             }));
             return out.concat(moqui.shellPalette ? moqui.shellPalette.clientActions() : []);
         },
-        paletteSavedFinds() { return []; },
-        paletteRecent() { return []; },
+        // the saved finds of the screens opened lately, newest screen first
+        paletteSavedFinds() {
+            const seen = {};
+            const out = [];
+            this.recentScreens.forEach((entry) => (Array.isArray(entry.finds) ? entry.finds : []).forEach((find) => {
+                if (!find || !find.url || seen[find.url]) return;
+                seen[find.url] = true;
+                out.push({ title: find.title, subtitle: find.subtitle, icon: 'sym_o_saved_search', url: find.url });
+            }));
+            return out;
+        },
+        paletteRecent() { return this.recentScreens.map((entry) => ({ title: entry.title || titleOfPath(entry.url), url: entry.url })); },
         paletteKeyHint() { return moqui.keymap && moqui.keymap.isMac ? '⌘K' : 'Ctrl K'; },
         currentId() { return this.state && this.state.current; },
         keyStore() { return this.state && this.state.keyStore; },
@@ -719,7 +752,7 @@ module.exports = {
         setUrl(url, bodyParameters, onComplete, pushState = true) {
             if (!url) return;
             const target = this.route(url);
-            if (!target) { host().openRemote(this.getLinkPath(String(url))).catch((err) => this.failed(err)); return; }
+            if (!target) { this.openWindow(this.getLinkPath(String(url))); return; }
             if (target.view === 'chat' && this.singleChat && !target.parameters.single) target.parameters = Object.assign({}, target.parameters, { single: 'true' });
             const before = this.view ? this.currentLinkUrl : null;
             // another screen: its containers register again (the same screen keeps them, a compose dock stays)
@@ -733,13 +766,20 @@ module.exports = {
             if (onComplete) onComplete({ name: this.currentPathList[this.currentPathList.length - 1], path: this.currentPath, query: this.currentParameters,
                 params: this.bodyParameters || {}, fullPath: this.currentLinkUrl, meta: {}, hash: '', matched: [{ path: this.currentPath }] });
         },
-        openPalette() { this.paletteOpen = true; },
+        // the palette, with the saved finds of the three screens opened last read again (at most once a minute), so a find
+        // saved in an app window since shows
+        openPalette() {
+            this.paletteOpen = true;
+            if (Date.now() - this.recentReadAt < 60000) return;
+            this.recentReadAt = Date.now();
+            this.recentScreens.slice(0, 3).forEach((entry) => this.readScreenMenu(entry.url));
+        },
         // Maps (plans/archive/Maps-Offline.md §2.5): Browse, the server's page, when the server answers; the offline screen with the
         // device's packages when it does not (moqui.connection: the host's unreachable answer, or none)
         openMaps() {
             if (!this.mapsApp) return;
             if (this.isOffline) { this.setUrl('/qapps/maps/Offline'); return; }
-            host().openRemote(MAPS_BROWSE).catch((err) => this.failed(err));
+            this.openWindow(MAPS_BROWSE);
         },
         // an app of the drawer: its page in an app window; Maps offline is the offline screen
         openApp(app) {
@@ -747,7 +787,41 @@ module.exports = {
             this.setUrl(app.path);
         },
         // the palette's Ctrl+Enter (a new tab on the web): the server's page in an app window
-        openNewTab(url) { host().openRemote(this.getLinkPath(String(url || ''))).catch((err) => this.failed(err)); },
+        openNewTab(url) { this.openWindow(this.getLinkPath(String(url || ''))); },
+        // the server's page in an app window, remembered for the palette's Recent and Saved finds
+        openWindow(path) {
+            host().openRemote(path).catch((err) => this.failed(err));
+            this.rememberScreen(path);
+        },
+        rememberScreen(path) {
+            const url = String(path || '');
+            if (!/^\/qapps\/[^?]/.test(url)) return;
+            const before = this.recentScreens.find((entry) => entry.url === url);
+            this.recentScreens = [{ url, title: before ? before.title : '', finds: before ? before.finds : [] }]
+                .concat(this.recentScreens.filter((entry) => entry.url !== url)).slice(0, RECENT_MAX);
+            writeRecent(this.recentScreens);
+            this.readScreenMenu(url);
+        },
+        // a screen's title (its parent's and its own, as m-qapps-root titles its history) and the saved finds of the screens
+        // on its path, from its menu data; an answer that did not come changes nothing
+        readScreenMenu(url) {
+            if (this.isOffline) return Promise.resolve();
+            return moqui.request('/qapps/menuData' + url.slice('/qapps'.length)).then((result) => {
+                const list = Array.isArray(result.json) ? result.json : null;
+                if (!list || !list.length) return;
+                const current = list[list.length - 1] || {};
+                const parent = list.length > 1 ? list[list.length - 2] : null;
+                const title = (parent && parent.title ? parent.title + ' - ' : '') + (current.title || titleOfPath(url));
+                const finds = [];
+                list.forEach((item) => (Array.isArray(item.savedFinds) ? item.savedFinds : []).forEach((find) => {
+                    if (find && find.pathWithParams && finds.length < FINDS_MAX) finds.push({ title: String(find.title || ''), subtitle: String(item.title || ''), url: String(find.pathWithParams) });
+                }));
+                const at = this.recentScreens.findIndex((entry) => entry.url === url);
+                if (at < 0) return;
+                this.recentScreens = this.recentScreens.map((entry, index) => (index === at ? { url, title, finds } : entry));
+                writeRecent(this.recentScreens);
+            }, () => null);
+        },
         // the link of a dm or record room in place of the link itself (Chat.qvue replaceRoom)
         replaceUrl(url) {
             const atStart = this.atStart;
