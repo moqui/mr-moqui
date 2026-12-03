@@ -170,3 +170,20 @@ fn a_package_download_is_tried_again_only_when_it_may_go_on() {
         assert_eq!(package_outcome(&ended), PACKAGE_DONE, "{ended:?}");
     }
 }
+
+/// A distributor's endpoint: https always; plain http only to this phone itself and only in a debug build (a local ntfy
+/// server through `adb reverse`, for the emulator's checks); never another host's plain http.
+#[test]
+fn a_unifiedpush_endpoint_is_https_or_in_a_debug_build_the_phones_own_loopback() {
+    for debug in [false, true] {
+        assert!(endpoint_taken("https://ntfy.sh/upAbc?up=1", debug));
+        assert!(!endpoint_taken("http://ntfy.example.com/upAbc?up=1", debug));
+        assert!(!endpoint_taken("http://10.0.2.2:18680/upAbc?up=1", debug));
+        assert!(!endpoint_taken("http://localhost.evil.example/upAbc", debug));
+        assert!(!endpoint_taken("ftp://localhost/upAbc", debug));
+    }
+    assert!(endpoint_taken("http://localhost:18680/upAbc?up=1", true));
+    assert!(endpoint_taken("http://127.0.0.1:18680/upAbc?up=1", true));
+    assert!(!endpoint_taken("http://localhost:18680/upAbc?up=1", false));
+    assert!(!endpoint_taken("http://127.0.0.1:18680/upAbc?up=1", false));
+}

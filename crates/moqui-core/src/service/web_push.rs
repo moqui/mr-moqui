@@ -64,6 +64,10 @@ const SEND_SERVICE: &str = "org.moqui.ui.NotificationServices.send#WebPush";
 const KEY_PROPERTY: &str = "push/web@vapid-key";
 const SUBJECT_PROPERTY: &str = "push/web@subject";
 const MAX_SUBSCRIPTIONS_PROPERTY: &str = "push/web@max-subscriptions";
+/// Whether a push may go to a service on this host itself (`localhost`, `127.0.0.1`, `[::1]`): false, as every internal
+/// address is refused; true only for a test or development run with a local push service (a local ntfy server).
+#[cfg_attr(not(feature = "web-push"), allow(dead_code))]
+const ALLOW_LOOPBACK_PROPERTY: &str = "push/web@allow-loopback";
 const DEFAULT_MAX_SUBSCRIPTIONS: usize = 10;
 /// A subscription is disabled after this many failed pushes in a row.
 pub(crate) const MAX_FAILURES: i64 = 5;
@@ -1235,12 +1239,18 @@ pub(crate) fn post(
     crate::entity::fence::check_effect(crate::entity::fence::Effect::RemoteCall, "a Web Push")
         .map_err(|err| err.message().to_string())?;
     static CLIENT: OnceLock<moqui_lib::http::RestClient> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| {
-        moqui_lib::http::RestClient::new()
-            .deny_internal_addresses(true)
-            .timeout(TIMEOUT)
-            .redirects(0, false)
-    });
+    static LOOPBACK: OnceLock<moqui_lib::http::RestClient> = OnceLock::new();
+    let client = if loopback_allowed(endpoint, &crate::context::conf_env::setting(ALLOW_LOOPBACK_PROPERTY)) {
+        // a push service on this host itself (a local ntfy server for a test run), allowed by push/web@allow-loopback
+        LOOPBACK.get_or_init(|| moqui_lib::http::RestClient::new().timeout(TIMEOUT).redirects(0, false))
+    } else {
+        CLIENT.get_or_init(|| {
+            moqui_lib::http::RestClient::new()
+                .deny_internal_addresses(true)
+                .timeout(TIMEOUT)
+                .redirects(0, false)
+        })
+    };
     let mut headers = vec![
         ("content-type".to_string(), "application/octet-stream".to_string()),
         ("content-encoding".to_string(), "aes128gcm".to_string()),
@@ -1285,6 +1295,24 @@ pub(crate) fn post(
     _delivery: &Delivery,
 ) -> Result<(u16, Option<i64>), String> {
     Err("Web Push is not built into this host".to_string())
+}
+
+/// Whether a push to `endpoint` skips the internal-address refusal: only when `setting` (`push/web@allow-loopback`) is
+/// true and the endpoint's host is this host's loopback name or address. Any other internal address stays refused.
+#[cfg_attr(not(feature = "web-push"), allow(dead_code))]
+pub(crate) fn loopback_allowed(endpoint: &str, setting: &str) -> bool {
+    if !setting.trim().eq_ignore_ascii_case("true") {
+        return false;
+    }
+    let Some((_, rest)) = endpoint.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = authority.rsplit_once(':').map_or(authority, |(host, _)| host);
+    host == "localhost" || host == "127.0.0.1" || host == "[::1]"
 }
 
 /// The server's VAPID key and subject, for a push to a Web Push endpoint: None while `push/web@vapid-key` is not set.

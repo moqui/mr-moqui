@@ -41,3 +41,28 @@ fn an_endpoint_is_keyed_by_its_sha256() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+/// push/web@allow-loopback lets a push go to a push service on this host only (a local ntfy server for a test run): off
+/// by default, and with it on another internal address, a name that only starts like localhost and a URL with a user
+/// are still refused.
+#[test]
+fn a_push_to_this_hosts_own_push_service_only_with_allow_loopback() {
+    for endpoint in [
+        "http://localhost:18680/upAbc?up=1",
+        "http://127.0.0.1:18680/upAbc",
+        "http://[::1]:18680/upAbc",
+    ] {
+        assert!(loopback_allowed(endpoint, "true"), "{endpoint}");
+        assert!(!loopback_allowed(endpoint, "false"), "{endpoint}");
+        assert!(!loopback_allowed(endpoint, ""), "{endpoint}");
+    }
+    for endpoint in [
+        "http://10.0.2.2:18680/upAbc",
+        "http://192.168.1.5/upAbc",
+        "http://localhost.evil.example/upAbc",
+        "http://user@localhost/upAbc",
+        "https://ntfy.sh/upAbc",
+    ] {
+        assert!(!loopback_allowed(endpoint, "true"), "{endpoint}");
+    }
+}

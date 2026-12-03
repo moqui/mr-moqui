@@ -400,7 +400,7 @@ pub(crate) fn unified_endpoint(dir: &Path, account: &str, endpoint: Option<&str>
         return;
     };
     let endpoint = endpoint.map(str::trim).filter(|endpoint| !endpoint.is_empty());
-    if endpoint.is_some_and(|endpoint| endpoint.len() > 4096 || !endpoint.starts_with("https://")) {
+    if endpoint.is_some_and(|endpoint| endpoint.len() > 4096 || !endpoint_taken(endpoint, cfg!(debug_assertions))) {
         log::warn!("Push: a UnifiedPush endpoint that is not https was passed over");
         return;
     }
@@ -412,6 +412,21 @@ pub(crate) fn unified_endpoint(dir: &Path, account: &str, endpoint: Option<&str>
         record.set_endpoint(account, endpoint)
     });
     register_pending(dir);
+}
+
+/// Whether a distributor's endpoint is taken: https, or in a debug build plain http to this phone itself (`localhost` or
+/// `127.0.0.1`, as a local ntfy server reached through `adb reverse` gives it, which the server pushes to only with
+/// `push/web@allow-loopback`). A release build takes https only.
+pub(crate) fn endpoint_taken(endpoint: &str, debug: bool) -> bool {
+    if endpoint.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once(':').map_or(authority, |(host, _)| host);
+    debug && (host == "localhost" || host == "127.0.0.1")
 }
 
 /// `account`'s UnifiedPush instance (`Native.instanceOf`, `UnifiedPushes.registerAll`), made and kept in `push.json`
