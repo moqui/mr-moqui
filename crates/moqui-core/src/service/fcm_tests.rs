@@ -288,6 +288,12 @@ fn every_kind() -> Vec<Notice> {
         },
         Notice {
             kind: Kind::ContactsChanged,
+            ..base.clone()
+        },
+        Notice {
+            kind: Kind::SimSend {
+                chat_bridge_id: "SIM1".to_string(),
+            },
             ..base
         },
     ]

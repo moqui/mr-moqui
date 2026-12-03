@@ -284,10 +284,17 @@ pub(crate) enum Kind {
     /// A contact book the device syncs changed: the app's sync adapter syncs (plans/Comms-Messaging2.md §4). FCM and
     /// UnifiedPush only, normal priority, an hour to live, one collapse key per device; nothing but `kind` and `pushId`.
     ContactsChanged,
+    /// A text waits for the phone of a SIM bridge to send it (plans/Comms-Messaging2.md §2): the phone's SIM texts
+    /// crate takes the bridge's outbox. FCM and UnifiedPush only, to the bridge's device key alone, high priority, 10
+    /// minutes to live, one collapse key a bridge; `kind`, `pushId` and the bridge's `chatBridgeId`, sealed as a
+    /// notification is.
+    SimSend { chat_bridge_id: String },
 }
 
 /// The collapse key of a contacts change: the device's pushes of it collapse into one.
 const CONTACTS_COLLAPSE_KEY: &str = "contactsChanged";
+/// The collapse key of a SIM bridge's sends, before its id: a bridge's pushes collapse into one.
+const SIM_SEND_COLLAPSE_PREFIX: &str = "simSend:";
 
 /// What a push says: what Web Push carries (title, link, topic, tag; never a message's body), and a ring's call.
 #[derive(Debug, Default, Clone)]
@@ -357,6 +364,7 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
         Kind::Ring(_) => "ring",
         Kind::RingEnded { .. } => "ringEnded",
         Kind::ContactsChanged => "contactsChanged",
+        Kind::SimSend { .. } => "simSend",
     };
     put("kind", kind, MAX_FIELD_BYTES);
     put("topic", &notice.topic, MAX_FIELD_BYTES);
@@ -374,6 +382,7 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
             put("link", &notice.link, MAX_LINK_BYTES);
         }
         Kind::ContactsChanged => {}
+        Kind::SimSend { chat_bridge_id } => put("chatBridgeId", chat_bridge_id, MAX_FIELD_BYTES),
     }
     if let Kind::Ring(ring) = &notice.kind {
         put("callSessionId", &ring.call_session_id, MAX_FIELD_BYTES);
@@ -401,6 +410,9 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
     });
     if matches!(notice.kind, Kind::ContactsChanged) {
         android["collapse_key"] = CONTACTS_COLLAPSE_KEY.into();
+    } else if let Kind::SimSend { chat_bridge_id } = &notice.kind {
+        let key = format!("{SIM_SEND_COLLAPSE_PREFIX}{chat_bridge_id}");
+        android["collapse_key"] = cut_bytes(&key, MAX_FIELD_BYTES).into();
     } else if !notice.tag.is_empty() {
         android["collapse_key"] = cut_bytes(&notice.tag, MAX_FIELD_BYTES).into();
     }

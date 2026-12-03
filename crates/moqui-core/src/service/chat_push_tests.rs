@@ -621,6 +621,55 @@ fn a_read_on_another_device_sends_no_push_and_a_clear() {
     assert_eq!(number(&out, "droppedCount"), 1);
 }
 
+/// A SIM room (plans/Comms-Messaging2.md §2): the phone of its `CbtSim` bridge (the bridge's `deviceLoginKey`) gets
+/// none of the room's message pushes, since it notified from the SIM already, but a clear of its owner's read, which it
+/// was never sent a push of; the owner's other devices as before.
+#[test]
+fn a_sim_rooms_phone_gets_no_message_push_but_the_clear() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.chat.ChatBridge",
+        &[
+            ("chatBridgeId", text("SIM1")),
+            ("typeEnumId", text("CbtSim")),
+            ("adapterName", text("sim")),
+            ("ownerUserId", text("bob")),
+            ("deviceInstallId", text("0123456789abcdef0123456789abcdef")),
+            ("deviceLoginKey", text("key-BOB-PHONE")),
+            ("statusId", text("CbsConnected")),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomBridge",
+        &[
+            ("chatRoomBridgeId", text("SIMMAP1")),
+            ("chatRoomId", text(&bed.room)),
+            ("chatBridgeId", text("SIM1")),
+            ("externalRoomId", text("+18015550142")),
+            ("directionEnumId", text("CrbBoth")),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
+    login("alice");
+    send(&bed.room, "<p>Hello</p>", &[]);
+    run(bed.now);
+    assert_eq!(devices(&bed.net.take()), set(["BOB-WEB", "DAVE-UP"]));
+    login("bob");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 1_000);
+    let clears = bed.net.take();
+    assert_eq!(devices(&clears), set(["BOB-PHONE", "BOB-WEB"]));
+    assert!(clears.iter().all(|post| payload(post)["kind"] == "clear"));
+    // another user's read sends the phone nothing
+    login("dave");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 2_000);
+    assert!(!devices(&bed.net.take()).contains("BOB-PHONE"));
+}
+
 /// Rule 4: on do not disturb the pushes are held, and go as one summary per room and device when it ends.
 #[test]
 fn do_not_disturb_holds_the_pushes_and_sends_one_summary() {
@@ -2067,6 +2116,40 @@ fn a_contacts_change_is_a_quiet_sealed_message() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from(["kind", "pushId", "tag", "topic"])
     );
+}
+
+/// A SIM bridge's send (plans/Comms-Messaging2.md §2) is a high-priority data message of its kind, registration and
+/// bridge, sealed as a notification is, with one collapse key a bridge; never a title or a link.
+#[test]
+fn a_sim_send_is_an_urgent_sealed_message_of_its_bridge() {
+    let notice = super::super::fcm::Notice {
+        kind: super::super::fcm::Kind::SimSend {
+            chat_bridge_id: "SIM1".to_string(),
+        },
+        high: true,
+        ttl: 600,
+        ..super::super::fcm::Notice::default()
+    };
+    let body = super::super::fcm::device_message("t", "D1", Some((UA_PUBLIC, AUTH)), &notice, 1_800_000_000);
+    let data = body["message"]["data"].as_object().unwrap();
+    assert_eq!(
+        data.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from(["enc", "kind", "pushId"])
+    );
+    assert_eq!(data["kind"], "simSend");
+    let opened = decrypt(&push_crypto::decode_b64(data["enc"].as_str().unwrap()).unwrap());
+    assert_eq!(opened["chatBridgeId"], "SIM1");
+    assert!(
+        opened.get("title").is_none() && opened.get("link").is_none(),
+        "{opened}"
+    );
+    assert_eq!(
+        body["message"]["android"],
+        serde_json::json!({"priority": "HIGH", "ttl": "600s", "collapse_key": "simSend:SIM1"})
+    );
+    let unified = super::super::fcm::device_data("D1", &notice, 1_800_000_000);
+    assert_eq!(unified["chatBridgeId"], "SIM1");
+    assert_eq!(unified["kind"], "simSend");
 }
 
 /// A disappearing message merged into a push that waits for an ordinary one: the push lasts as long as the ordinary
