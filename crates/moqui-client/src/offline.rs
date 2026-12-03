@@ -624,7 +624,7 @@ fn timeline_json(store: &Store, params: &Params) -> Option<Value> {
         return None;
     }
     let meta = room_meta(store, room);
-    Some(page_json(&slice, &meta))
+    Some(page_json(&slice, &meta, store.chat_head(room, None)))
 }
 
 /// A room view from the store, as `roomView` answers it (`{room, member, access, memberList, timeline}`), the timeline
@@ -647,21 +647,22 @@ fn room_view_json(store: &Store, params: &Params) -> Option<Value> {
     let slice = store.chat_events(room, &latest);
     let field = |name: &str| meta.get(name).cloned().unwrap_or(Value::Null);
     Some(json!({
-        "room": room_up_to(field("room"), &slice),
+        "room": room_up_to(field("room"), &slice, store.chat_head(room, None)),
         "member": field("member"),
         "access": field("access"),
         "memberList": meta.get("memberList").cloned().unwrap_or_else(|| json!([])),
-        "timeline": page_json(&slice, &meta),
+        "timeline": page_json(&slice, &meta, store.chat_head(room, None)),
         "offline": true,
     }))
 }
 
 /// The room's kept fields (those of the last `roomView` or page read) with its `lastEventSeq` raised to the latest
-/// event of `slice`: a message kept since (a push, the feed) is newer than the fields, and Chat reads the room up to
-/// its `lastEventSeq`, so read offline it was marked read one message short (Mobile-Desktop-Exit-Checks MD6, MD4
-/// check 3 on the phone).
-fn room_up_to(mut room: Value, slice: &EventSlice) -> Value {
-    let latest = slice.events.iter().map(|event| event.event_seq).max();
+/// event of `slice`, and to `head`, the top of its timeline's head range (the newest event the pushes kept up with, a
+/// thread reply among them, which counts in the server's `lastEventSeq` but is not a row of the main page): an event
+/// kept since (a push, the feed) is newer than the fields, and Chat reads the room up to its `lastEventSeq`, so read
+/// offline it was marked read one message short (Mobile-Desktop-Exit-Checks MD6, MD4 check 3 on the phone).
+fn room_up_to(mut room: Value, slice: &EventSlice, head: Option<i64>) -> Value {
+    let latest = slice.events.iter().map(|event| event.event_seq).chain(head).max();
     if let (Some(fields), Some(latest)) = (room.as_object_mut(), latest) {
         if fields.get("lastEventSeq").and_then(number).unwrap_or(0) < latest {
             fields.insert("lastEventSeq".to_string(), json!(latest));
@@ -670,7 +671,7 @@ fn room_up_to(mut room: Value, slice: &EventSlice) -> Value {
     room
 }
 
-fn page_json(slice: &EventSlice, meta: &Map<String, Value>) -> Value {
+fn page_json(slice: &EventSlice, meta: &Map<String, Value>, head: Option<i64>) -> Value {
     let events: Vec<Value> = slice
         .events
         .iter()
@@ -678,7 +679,7 @@ fn page_json(slice: &EventSlice, meta: &Map<String, Value>) -> Value {
         .collect();
     let field = |name: &str| meta.get(name).cloned().unwrap_or(Value::Null);
     json!({
-        "room": room_up_to(field("room"), slice),
+        "room": room_up_to(field("room"), slice, head),
         "access": field("access"),
         "eventList": events,
         "hasMoreBefore": slice.has_more_before,
