@@ -125,7 +125,8 @@ Switch to the client from the tray ("Use as a client of a server").
 8. **Capability boundaries.** In an app window (a server page), from the DevTools of a development run only, check that
    `window.moquiDesktop` has only `socket` and `storageScope`, and that calling another command (`client_state`) is
    refused. In the shell, check that a server page or script cannot load on the shell's origin (it opens in an app
-   window).
+   window). Since MD3 an app window's `moquiDesktop` also has the members of later milestones, each with its own check:
+   `outbox` and `drafts` (MD4), `vault` (V5, vault screens only), `openInShell`, and the screen share's `capture*`.
 9. **Camera and microphone.** Start a call from the main window (a room's Call, the Dialer): it is granted (and the OS
    asks once); a page of another origin is never shown in the app, so there is nothing else to grant.
 10. **Calls in the main window.** The main window owns the account's calls.
@@ -309,6 +310,12 @@ WebView) and its version, the app version, and pass or what failed. None has run
 
 | Check | Date | Platform | App version | Result |
 |---|---|---|---|---|
+| MD3-1 No network (the server stopped, the app quit and opened) | 2026-12-03 | macOS 27.2.1, dev run (client mode, `./moq desktop`) against a local server | 0.1.0 at `843b2563d` | Pass: the shell opened with the last apps, rooms and counts, "Offline: showing what was last seen" and "Reconnecting"; it reloaded once the server answered. The computer's own network was not turned off |
+| MD3-6 Account switching (two users of one server) | 2026-12-03 | macOS 27.2.1, dev run (client mode, `./moq desktop`) against a local server | 0.1.0 at `843b2563d` | Pass in part: each account its own apps, its app windows closed on a switch, its own browser storage (another account's `localStorage` not seen). A second server not tried |
+| MD3-8 Capability boundaries | 2026-12-03 | macOS 27.2.1, dev run (client mode, `./moq desktop`) against a local server | 0.1.0 at `843b2563d` | Pass: `client_state` refused in an app window ("not allowed on window remote-3"); on the shell's origin a server script is refused and a server page loads no document. The window's members are those listed above |
+| SEC-CLI-81 Per-account profiles | 2026-12-03 | macOS 27.2.1, dev run (client mode, `./moq desktop`) against a local server | 0.1.0 at `843b2563d` | Pass: each account's windows have their own Chromium profile (`cef/accounts/<id>`), and one account's `localStorage` is not seen by the other's |
+| V5-2 Locking (in part: the screen lock) | 2026-12-03 | macOS 27.2.1, dev run (client mode, `./moq desktop`) against a local server | 0.1.0 at `843b2563d` | Pass in part: at each of two real screen locks the app logged "The screen locked or the computer is going to sleep: the vault sessions are locked" (`client::screen_lock`); no vault was open, and the idle time, ⌃⌘Q, sleep and the vault reopening were not checked |
+| SEC-CLI-102 A subframe's request | 2026-12-03 | macOS 27.2.1, dev run (client mode, `./moq desktop`) against a local server | 0.1.0 at `843b2563d` | Pass: a writing GET from an image in a foreign (data:) frame of an app window is refused 403 ("another site"); the same GET from the main frame passes that check |
 
 ## The browser terminal: the apps and the edge node
 

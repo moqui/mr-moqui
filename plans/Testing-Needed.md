@@ -203,7 +203,6 @@ The parts of the security review's last findings that need a device, a build or 
 
 | Item | Source |
 |---|---|
-| On a built CEF desktop app: the per-account Chromium profiles keep accounts apart, and a subframe's request carries no origin of the window (SEC-CLI-81, SEC-CLI-102) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | On a machine with the Android toolchain: Gradle dependency verification (`verification-metadata.xml`, from an Android build of the Tauri settings files) and the desktop's lock (SEC-CLI-104) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | With cargo-deny installed: a run over the whole graph (`--all-features`, no target filter), to see whether the licenses check passes on the feature-gated crates (SEC-DAT-13) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | Real UDP phones and a PBX against the dialog-aware SIP target, once it is built (SEC-COM-84, [Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |

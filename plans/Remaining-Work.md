@@ -113,6 +113,7 @@ left open and its next phases are under [Edge node and deployment topologies](#e
 
 | Item | Source |
 |---|---|
+| A request to verify another user's device does not reach it: in a desktop run (2026-12-03), Bob (a browser) asked John's desktop device (`moqui.crypto.verifyDevice`, after `sendToDevices` had reached both of John's devices) and his request stayed `created`; John's shell listed no verification, also after `moqui.crypto.sync()`, so neither Chat's nor the shell's dialog (Comms-Messaging2 §1 row 11) could be checked. Find whether the request leaves the sender, reaches the server's to-device queue, and is read by the receiving store (the in-room request of the SDK may be the one another user's verification needs) | [Comms-Messaging2](Comms-Messaging2.md) §1 row 11; [Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md#results) |
 | A link preview's picture, through an image proxy so no reader's address leaks (previews are text only, `service/chat_link.rs`) | mr-boss `plan/impl-drawers-commons.md` §5 M10 |
 
 ## Edge node and deployment topologies
