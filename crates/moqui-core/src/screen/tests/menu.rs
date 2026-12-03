@@ -1063,3 +1063,71 @@ fn a_screen_condition_leaves_the_screen_out_where_it_is_not_offered() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A screen on the path has the group of its own entry among its parent's subscreens, so the drawer, which draws that
+/// path entry in its entry's place, keeps it in the run of its group: the item's menu-group over the target's
+/// default-menu-group, for the path's screens and the last one alike; a screen in no group has no group.
+#[test]
+fn a_screen_on_the_path_keeps_the_group_of_its_menu_entry() {
+    let dir = std::env::temp_dir().join(format!("moqui-menu-group-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/App/Section")).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text.replace("{dir}", &base)).unwrap();
+    write("Root.xml", ROOT);
+    write(
+        "Root/App.xml",
+        r#"<screen require-authentication="false" default-menu-title="The App">
+            <subscreens default-item="Plain">
+                <subscreens-item name="Section" menu-title="Section" menu-group="Work" location="{dir}/Root/App/Section.xml"/>
+                <subscreens-item name="Plain" menu-title="Plain" location="{dir}/Root/App/Plain.xml"/>
+            </subscreens>
+            <widgets><subscreens-active/></widgets>
+        </screen>"#,
+    );
+    write(
+        "Root/App/Section.xml",
+        r#"<screen require-authentication="false" default-menu-title="Section" default-menu-group="Other">
+            <subscreens default-item="Leaf">
+                <subscreens-item name="Leaf" menu-title="Leaf" location="{dir}/Root/App/Section/Leaf.xml"/>
+            </subscreens>
+            <widgets><subscreens-active/></widgets>
+        </screen>"#,
+    );
+    write(
+        "Root/App/Section/Leaf.xml",
+        r#"<screen require-authentication="false" default-menu-group="Leaves"><widgets/></screen>"#,
+    );
+    write(
+        "Root/App/Plain.xml",
+        r#"<screen require-authentication="false"><widgets/></screen>"#,
+    );
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    world.user("plain", None);
+    let sibling = |entry: &serde_json::Value, name: &str| -> serde_json::Value {
+        entry["subscreens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == name)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let (status, menu) = get_menu(&world, &root, Some("plain"), "/menuData/App/Section/Leaf");
+    assert_eq!(status, 200, "{menu}");
+    assert_eq!(sibling(&menu[0], "Section")["group"], "Work", "{menu}");
+    assert_eq!(menu[1]["name"], "Section", "{menu}");
+    assert_eq!(menu[1]["group"], "Work", "{menu}");
+    assert_eq!(sibling(&menu[1], "Leaf")["group"], "Leaves", "{menu}");
+    assert_eq!(menu[2]["name"], "Leaf", "{menu}");
+    assert_eq!(menu[2]["group"], "Leaves", "{menu}");
+
+    let (status, menu) = get_menu(&world, &root, Some("plain"), "/menuData/App/Plain");
+    assert_eq!(status, 200, "{menu}");
+    assert_eq!(menu[1]["name"], "Plain", "{menu}");
+    assert!(menu[1].get("group").is_none(), "{menu}");
+    assert!(sibling(&menu[0], "Plain").get("group").is_none(), "{menu}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

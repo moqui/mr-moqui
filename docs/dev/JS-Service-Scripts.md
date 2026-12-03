@@ -132,7 +132,8 @@ returns a map, which `putAll` sets in the context so that the declared out-param
 - A `let`, a `var`, a loop or any other call at the top level keeps the file out: it is evaluated again on each
   `ec.resource.script` call. So module-level state never lasts past the run, and a per-call cache belongs in the call.
 - The `resource-facade@script-module-cache` property set to `false` turns the keeping off.
-- A file's text is read again when the file changes (checked every two seconds; never in production).
+- A file's text is read again when the file changes (checked every two seconds; in production only with
+  `resource-facade@script-recheck="true"`).
 
 `<script location="..."/>` in actions runs a file the same way and discards its value.
 

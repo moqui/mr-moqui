@@ -366,6 +366,10 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         entry.insert("renderModes".into(), render_modes(&cur_screen.render_modes));
         entry.insert("image".into(), image);
         entry.insert("imageType".into(), image_type);
+        // the path item's group, as its entry among the parent's subscreens has it: the drawer keeps it in its run
+        if !ssi.menu_group.is_empty() {
+            entry.insert("group".into(), text(&l10n::localize(&ssi.menu_group)?));
+        }
         insert_density(&mut entry, &cur_screen);
         out.push(Value::Map(entry));
     }
@@ -413,6 +417,9 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
     entry.insert("pathWithParams".into(), text(&current_path));
     entry.insert("image".into(), image);
     entry.insert("imageType".into(), image_type);
+    if let Some(item) = last_ssi.filter(|item| !item.menu_group.is_empty()) {
+        entry.insert("group".into(), text(&l10n::localize(&item.menu_group)?));
+    }
     entry.insert("extraPathList".into(), Value::List(extra_encoded));
     entry.insert(
         "screenDocList".into(),

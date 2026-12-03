@@ -1021,9 +1021,10 @@ test("Compose keeps unsaved changes open without an identity or after storage fa
     }
 });
 
-test("a revoked key holds what waits, each saying to sign in again; a held item stops no other", async () => {
+test("a revoked key holds what waits, each saying to sign in again; a held item stops no other; a stuck one says why", async () => {
     server.online = true;
-    ops.push({ id: "h1", kind: "chat-send", state: "held", attempts: 1, createdMs: Date.now(), payload: { chatRoomId: "R1", text: "held for the key", threadRootEventSeq: null } },
+    ops.push({ id: "s1", kind: "chat-send", state: "retry", attempts: 2, error: "Server busy", createdMs: Date.now(), payload: { chatRoomId: "R1", text: "tried twice", threadRootEventSeq: null } },
+        { id: "h1", kind: "chat-send", state: "held", attempts: 1, createdMs: Date.now(), payload: { chatRoomId: "R1", text: "held for the key", threadRootEventSeq: null } },
         { id: "h2", kind: "chat-edit", state: "held", attempts: 1, createdMs: Date.now(), payload: { chatRoomId: "R1", eventSeq: 5, body: "<p>x</p>" } },
         { id: "w1", kind: "chat-send", state: "queued", attempts: 0, createdMs: Date.now() + 1, payload: { chatRoomId: "R1", text: "after it", threadRootEventSeq: null } },
         { id: "h3", kind: "mail-send", state: "held", attempts: 1, createdMs: Date.now(), payload: { clientRef: "h3", fields: { subject: "Held mail", fromValue: "acct1" } } });
@@ -1034,6 +1035,11 @@ test("a revoked key holds what waits, each saying to sign in again; a held item 
     assert.ok((await until(() => change("chat-edit", "held"), "the held edit")).textContent.includes("Edit: waiting, sign in again to send it"));
     const after = await until(() => document.querySelector(".m-chat-pending[data-client-ref='w1']"), "the next message");
     assert.equal(after.getAttribute("data-pending"), "waiting");
+    // after two tries a waiting message says why and offers Retry and Delete, never a silent "Waiting to send"
+    const stuck = await until(() => document.querySelector(".m-chat-pending[data-client-ref='s1'][data-pending='waiting']"), "the stuck message");
+    assert.ok(stuck.textContent.includes("Not sent yet: Server busy · trying again"), stuck.textContent);
+    assert.ok(stuck.textContent.includes("Retry") && stuck.textContent.includes("Delete"), stuck.textContent);
+    assert.ok(!after.textContent.includes("Retry"), after.textContent);
     await open("/qapps/BasicComms/Inbox", "mail");
     const mail = await until(() => Array.from(document.querySelectorAll(".m-inbox-outbox-item")).find((item) => item.textContent.includes("Held mail")), "the held mail");
     assert.ok(mail.textContent.includes("Waiting: sign in again to send it"));
