@@ -96,8 +96,11 @@ object KeyVault {
     /**
      * The vault's device memory key (plans/archive/Vault-Instances.md §3.5, V5): authentication for each use (no time window), by
      * a strong biometric or the lock screen through BiometricPrompt with the cipher as its CryptoObject, only while the
-     * phone is unlocked; a new biometric enrolled invalidates it. Android 11 and later, which takes the lock screen for
-     * such a key; a phone with no secure lock screen cannot make it, and the app then offers no device memory.
+     * phone is unlocked. A biometric enrolled later opens it too: Android invalidates on enrollment only a key bound to
+     * biometrics alone, and this one takes the lock screen, whose holder could enroll a finger anyway
+     * (docs/security/Vaults.md); removing the lock screen invalidates it. Android 11 and later, which takes the lock
+     * screen for such a key; a phone with no secure lock screen cannot make it, and the app then offers no device
+     * memory.
      */
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authKey(): SecretKey {
@@ -151,7 +154,7 @@ object KeyVault {
 
     /**
      * `sealed` opened by the device memory key, after the user confirms ([authenticated]): null when they do not, and
-     * an empty array when the Keystore invalidated the key (a new biometric, the lock screen removed), whose memories
+     * an empty array when the Keystore invalidated the key (the lock screen removed), whose memories
      * no longer open.
      */
     @RequiresApi(Build.VERSION_CODES.R)

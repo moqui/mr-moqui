@@ -568,8 +568,10 @@ process.
   (`memorySecret`, an encrypted field), which `check#VaultDeviceMemory` hands only to a device's key and only while the
   record is live. The device's key store is the desktop's OS key store (Keychain, Credential Manager, Secret Service),
   opened by the computer's sign-in, or on Android a Keystore key the user authorizes at each use with a strong
-  biometric or the lock screen (BiometricPrompt with the cipher), only while the phone is unlocked, and which a new
-  biometric enrolled invalidates (Android 11 and later, with a secure lock screen). Where the keys are in a plain file
+  biometric or the lock screen (BiometricPrompt with the cipher), only while the phone is unlocked (Android 11 and
+  later, with a secure lock screen). A fingerprint enrolled later opens it too: Android invalidates on enrollment only a
+  key bound to biometrics alone, and this one takes the lock screen as well, so whoever can enroll a finger can open it
+  with the PIN anyway; removing the lock screen invalidates it. Where the keys are in a plain file
   (a desktop with no key store, a development run), no device memory is offered. The user's Vault key settings list
   the devices that remember the key (`list#VaultDeviceMemories`) and can take one off (`forget#VaultDeviceMemory`).
 - **When it ends.** At its time (the memory, its key and the sessions opened from it go), on the page's Lock with

@@ -14,8 +14,8 @@ cleared, not started:
   Remember was enabled at the first read is kept), Remember, the BiometricPrompt answered by the finger; Home and back
   locks it; Open from this device: the dialog, Open, the prompt, the finger, and the key, the vault and the item open
   with no passphrase; again answered by the PIN; Not now refused on the page, a second ask within 30 s refused with no
-  dialog, the dialog again after 30 s, left unanswered a minute is a no; the prompt cancelled leaves it locked; a second
-  fingerprint enrolled invalidates the key: the passphrase is asked;
+  dialog, the dialog again after 30 s, left unanswered a minute is a no; the prompt cancelled leaves it locked, saying it was
+  not confirmed; a second fingerprint enrolled opens it too (the key takes the PIN as well, so it is not invalidated);
 - V5-2: the vault open, the power button, the PIN: the vault is locked at its next call;
 - V5-7: the page's Lock forgets the memory; sign-out forgets it, and signed in again the passphrase is asked;
 - V5-6: with memory set and the app stopped, the device revoked by the user (the server's REST, as a browser does): the
@@ -716,8 +716,8 @@ try:
     wait_prompt(30)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     state = restore_done(150)
-    if state["unlocked"]:
-        fail(f"the prompt cancelled leaves the key locked (state {state})")
+    if state["unlocked"] or not any("lock or a biometric was not confirmed" in n for n in state["notes"]):
+        fail(f"the prompt cancelled leaves the key locked, and the page says it was not confirmed (state {state})")
     passed("v5-5-prompt-cancelled", f"the BiometricPrompt cancelled (Back; it has no Cancel button with the PIN allowed): locked, the page shows {state['notes']}")
 
     # ---- V5-2: the power button ----
@@ -740,7 +740,7 @@ try:
         fail(f"the vault locked with the phone (power button), and the page shows it locked at its next call ({after_power}, state {state})")
     passed("v5-2-power-button", f"after the power button and the PIN, the page's next call: {after_power.get('error')!r}; the page shows it locked: state {state}")
 
-    # ---- a second fingerprint: the key invalidated, the passphrase asked ----
+    # ---- a second fingerprint: the key takes the PIN as well, so it is not invalidated: the new finger opens it ----
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     enroll_fingerprint(2)
     keep("second-fingerprint", "fingerprint 2 enrolled in Settings")
@@ -749,18 +749,14 @@ try:
     vault_page_ready()
     restore()
     answer_dialog("Open your vault with the key this phone remembers?", "Open")
-    prompted = not no_dialog_for(5)
-    if prompted:
-        # the Keystore key was not invalidated: the new finger answers the prompt
-        keep("new-fingerprint-prompt", "after fingerprint 2, Open from this device showed the BiometricPrompt: answered with finger 2")
-        finger(2)
+    wait_prompt(30)
+    keep("new-fingerprint-prompt", "after fingerprint 2, Open from this device shows the BiometricPrompt: answered with finger 2")
+    finger(2)
     state = restore_done(60)
-    files = memory_files()
-    if state["unlocked"] or (state["memory"] and state["memory"]["until"]) or any(f.endswith(".memory.json") for f in files):
-        differs("v5-5-new-fingerprint", f"after fingerprint 2 the key was not invalidated: Open showed the BiometricPrompt ({prompted}), finger 2 answered it, and the key opened ({state['unlocked']}); memory {state['memory']}; files {files}")
-        lock_page(False)
-    else:
-        passed("v5-5-new-fingerprint", f"after fingerprint 2: Open asked no prompt ({not prompted}), opened nothing; the page shows {state['notes']}; memory {state['memory']}; files {files}; the passphrase is what opens it")
+    if not state["unlocked"]:
+        fail(f"a fingerprint enrolled later opens the key, which takes the PIN as well (state {state})")
+    lock_page(False)
+    passed("v5-5-new-fingerprint", "after fingerprint 2: Open from this device showed the BiometricPrompt and finger 2 opened the key (not invalidated: it takes the PIN as well, as Vaults.md says)")
 
     # ---- V5-7: the page's Lock (with forget) ----
     unlock_with_passphrase()
