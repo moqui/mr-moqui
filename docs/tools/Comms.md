@@ -225,7 +225,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   administrator allows them. See [SMS](../interfaces/SMS.md). A number on an RCS bridge texts as the brand's RCS
   agent, with SMS from the number when the phone has no RCS; each message's caption and Info say when it went as SMS
   or MMS ([RCS](../interfaces/RCS.md)). Its header says "RCS Business - not end-to-end encrypted" and its banner who can
-  read it; a message the phone read says "Read on RCS"; the person sees the agent typing while you type.
+  read it; a message the phone read says "Read on RCS"; the person sees the agent typing while you type. Settings,
+  Chat, Read receipts to RCS (off by default) lets the person see that you read their message, where the provider
+  allows it (Sinch; not Twilio). An RCS bridge can have several numbers: each person's messages come to the room on the
+  number they last texted with, and a STOP to any of them stops them all.
 - <a id="cards"></a>**Cards and buttons.** The composer's Card (beside Poll, not in an encrypted room) sends a card: a
   title, words, a picture and up to 4 buttons, each a reply, a link or a call; with no title and no picture it is a
   message with buttons under it. The dialog shows the text a phone without RCS gets. Apps send cards and carousels too

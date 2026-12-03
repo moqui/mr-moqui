@@ -1,6 +1,6 @@
 # Comms Messaging 2
 
-Status 2026-11-30: plan; nothing here is built. The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
+Status 2026-12-02: being built in phases MG1 to MG12 (§1 status below; §2 to §5 designed, then built, in that order of batches). The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
 archived with its phases 0 to 22 built (2026-11-16 to 18): the phone layout, notifications, E2EE labels and E2EE by
 default, calls, reactions and details, the user's own number, business RCS and its rich features, block and spam,
 GroupMe, scheduled send, disappearing messages, invite links, text members of a room, events, stickers and location,
@@ -49,6 +49,27 @@ client and server part.
 | The SDK forwarding room keys to a verified device that has no key backup | `basic-comms/test/client/CryptoFlow.spec.js` | phase 12 |
 | A GroupMe direct conversation's person (`ext:`) has no server spec of its own | `basic-comms/test/BasicCommsPeople.spec.js` | phase 22 |
 | Browser walks of what has none: Send later, its bar and list, Remind me and Activity's reminders (not added to `ShellSync`: the basic-comms client suite was at 11.4 s of 12 s); the invite dialogs and the join page; Add by phone number; the spam rail's chip, banner and menus. They go in acceptance (§7) | `basic-comms/test/acceptance/client/` | phases 11, 15, 17, 18 |
+
+### Status
+
+Built 2026-12-02 (Android parts read and checked statically only; their phone checks are in
+[Testing-Needed](Testing-Needed.md#comms-on-a-phone)):
+- **MG1**, row 1: several numbers on one RCS bridge; a person's RCS messages go to the room on the number they last
+  texted with (no stored home number: the newest pair room wins, else the home number); a STOP, START or HELP to any
+  number of the bridge is written for all of them. Row 3: our read receipts out for Sinch (`read_message_event`), behind
+  the per-user Read receipts to RCS (off by default) and a bridge's `readReceipts`; Twilio documents none
+  ([RCS](../docs/interfaces/RCS.md)).
+- **MG2**, row 5: a reminder shows its body and opens the room at the message. Row 7: a push carries `senderUserId` and
+  an outside sender's https avatar link; the phone draws initials and fetches an outside avatar. A local user's picture
+  waits for the server to keep one. Row 12: the calling account's on or off read where Telecom allows it (Android 8 to
+  11 and 15 on; 12 to 14 with `READ_PHONE_NUMBERS`, asked from the check after a reason), the new `disabled` row.
+- **MG3**, row 8: Move to this device stays on the direct path (a second peer connection, the media server only when it
+  fails within 8 s). Row 9: the shell palette's Recent and Saved finds. Row 10: the mail line asks per person; a
+  message with no reply stays no thread, since Reply in thread stores nothing until the first reply. Row 11: another
+  person's request to verify shows in Chat in any room and in the shell where no screen shows it. T2 built, with the fix
+  it found (a GroupMe person's best way).
+- Row 6 moved to [Future-Plans](Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
+  `CryptoFlow`.
 
 ## 2. The phone's SIM texts (`sim-sms`)
 
