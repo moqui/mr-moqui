@@ -3,7 +3,7 @@
 Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
 capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
 viewer); AT2 built (push-to-talk, the call's state to the desktop app, its mini window and call key); AT3 built (web
-tabs, the patched runtime, the chrome, the side panel), but for the macOS renderer's `window.ipc` (SEC-CLI-132); AT4
+tabs, the patched runtime, the chrome, the side panel; on macOS the app's own CEF helper, SEC-CLI-132); AT4
 built (the fill in a tab, "Add this site", the code, use events for shared vaults; its walk passed on macOS); AT5 built (a page kept in a note as markdown, through the co-editor when the page is
 open, and handed to quick create); AT6 built but for the contacts' fill source and remembered permissions. The facts of §1 were read from the code on 2026-11-30 and
 checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
@@ -467,8 +467,12 @@ The module was not kept; what it proved and what the code says:
     `moqui-node.localhost` and `tauri.localhost` failed while a developer's `localhost` server answered, and its profile
     `web-node` was made beside the app's. `window.ipc` was still an object in the tab, its isolated world and its
     cross-site frame: on macOS the render processes are the bundler's own helper (`tauri-cli`'s `cef-helper`), which the
-    runtime patch does not reach; the browser process drops the messages (no IPC handler), so it is inert, and closing it
-    is SEC-CLI-132. The side panel made the app's page 400 px wide, `visible` throughout, its tray opened on Today (or a
+    runtime patch does not reach; the browser process drops the messages (no IPC handler), so it was inert. SEC-CLI-132,
+    fixed the same day: the helper apps' executable is the app's own (`crates/moqui-desktop/cef-helper`, the bundler's
+    with the runtime's web-content handler), which the bundler builds in its own place through `CARGO`
+    (`scripts/cef-helper-cargo.sh`), in a dev run and a build. Checked again with it: `window.ipc` undefined in a tab,
+    its isolated world and its cross-site frame, still an object in the node's page and the chrome, whose commands
+    answered. The side panel made the app's page 400 px wide, `visible` throughout, its tray opened on Today (or a
     count's tab) and closed after; history kept nothing of a private tab. Found on the way: a command that is not async
     runs on the main thread inside CEF's message pump, where a getter of a webview or a window (its URL, its focus)
     waits on that same thread and the app hangs; every command of the tools and the browser is async now (the viewer's

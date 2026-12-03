@@ -7,7 +7,7 @@ TAURI_CLI_VERSION=3.0.0-alpha.6
 # Where the AppImage step gets the helper sources quick-sharun.sh compiles in (task_desktop).
 ANYLINUX_APPIMAGES_LIB=https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/df9cd3246ccbcf61eb22fc321a52277351047b4b/useful-tools/lib
 
-# cargo, and the Tauri CLI of TAURI_CLI_VERSION.
+# cargo, and the Tauri CLI of TAURI_CLI_VERSION (on macOS run as cargo-tauri, tauri_cli).
 need_tauri_cli() {
     need_cargo
     local version
@@ -15,6 +15,38 @@ need_tauri_cli() {
         || die "the Tauri CLI is not installed: cargo install tauri-cli --version $TAURI_CLI_VERSION --locked"
     [ "${version##* }" = "$TAURI_CLI_VERSION" ] \
         || die "the Tauri CLI is ${version##* }, the app needs $TAURI_CLI_VERSION: cargo install tauri-cli --version $TAURI_CLI_VERSION --locked"
+    if [ "$(uname -s)" = Darwin ]; then
+        version=$(cargo-tauri tauri --version 2>/dev/null) || die "no cargo-tauri on PATH, the Tauri CLI cargo tauri runs"
+        [ "${version##* }" = "$TAURI_CLI_VERSION" ] \
+            || die "the cargo-tauri on PATH is ${version##* }, the app needs $TAURI_CLI_VERSION"
+    fi
+}
+
+# cargo tauri "$@". On macOS the CLI is run as cargo-tauri with CARGO naming scripts/cef-helper-cargo.sh: the bundler
+# builds the executable of the CEF helper apps with $CARGO, and that script builds the app's own
+# (crates/moqui-desktop/cef-helper) in its place, which gives a web tab's render processes no window.ipc (SEC-CLI-132).
+# A dev run bundles the app to launch it, so it gets the helper too. Through cargo tauri, cargo would set CARGO to
+# itself.
+tauri_cli() {
+    if [ "$(uname -s)" = Darwin ]; then
+        run_cmd env CARGO="$ROOT/scripts/cef-helper-cargo.sh" cargo-tauri tauri "$@"
+    else
+        run_cmd cargo tauri "$@"
+    fi
+}
+
+# Each CEF helper executable of the macOS app bundles in $1 is the app's own (crates/moqui-desktop/cef-helper, which
+# carries the web content key), not the bundler's (SEC-CLI-132).
+check_desktop_cef_helpers() {
+    local dir=$1 exe found=
+    dry_run && return 0
+    for exe in "$dir"/*.app/Contents/Frameworks/*" Helper"*.app/Contents/MacOS/*; do
+        [ -f "$exe" ] || continue
+        found=1
+        LC_ALL=C grep -q -a 'mr-moqui:web-content' "$exe" \
+            || die "$(rel "$exe") is the Tauri bundler's CEF helper, not the app's (crates/moqui-desktop/cef-helper)"
+    done
+    [ -n "$found" ] || die "no CEF helper in an app bundle in $(rel "$dir")"
 }
 
 # cef-dll-sys runs cmake with the Ninja generator. On Windows, download a pinned CMake once
@@ -123,9 +155,26 @@ task_desktop() {
         check_cef_archives "$app/Cargo.lock"
         return
     fi
-    (cd "$app" && run_cmd cargo tauri "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
+    (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
+    if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
+        check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
+    fi
     check_cef_archives "$app/Cargo.lock"
+}
+
+# The bundle directory of a release build with the cargo arguments given: target/release/bundle, or
+# target/<triple>/release/bundle for a --target.
+desktop_bundle_dir() {
+    local triple=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --target) triple=${2:-} && shift ;;
+            --target=*) triple=${1#--target=} ;;
+        esac
+        shift
+    done
+    printf '%s\n' "$ROOT/target${triple:+/$triple}/release/bundle"
 }
 
 # The SHA-256 of each CEF archive the desktop app was built from, by its file name (plans/archive/Security-Review.md

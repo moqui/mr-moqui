@@ -1,2 +1,4 @@
 # Files `cargo tauri dev` does not watch: the acceptance walks, which drive the running app (acceptance/tools-walk.mjs)
 acceptance/
+# The macOS CEF helper, which the bundle step builds on each launch (scripts/cef-helper-cargo.sh), not the app's build
+cef-helper/
