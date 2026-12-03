@@ -98,7 +98,6 @@ A disk-backed archive in filesystem git waits on the [LFS placement item](#git-a
 | Offline packages | The account's Devices list shows each device's packages (`MapPackageDownload` records each download's device and revision; nothing shows it yet) | [Maps-Offline §4](archive/Maps-Offline.md#4-licensing-and-privacy) |
 | Live location | Monitor shows counts of live shares (the plan's rule "Monitor shows counts only"; nothing in Monitor reads them yet) | [Location-Sharing §1](archive/Location-Sharing.md#1-rules) |
 | Live location | XMPP: a contact whose client connects after a share's last position gets no last `geoloc` item until the next report | `crates/moqui-xmpp/src/session/pep.rs`, `LocationShares.js` |
-| Privacy | `NotificationCapture` (configured in every deployment) has no gate on `enable()`: any server script can capture pushes in transit, live location ones included | `MoquiDefaultConf.xml`, [Location-Sharing](archive/Location-Sharing.md) |
 
 ## Chat and presence
 

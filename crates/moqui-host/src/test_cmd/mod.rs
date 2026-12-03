@@ -843,6 +843,8 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     moqui_core::service::http_fixtures::allow();
     // and keep sent mail in memory (docs/dev/JS-Testkit.md, "Mail"), only in a test run
     moqui_core::service::mail_capture::allow();
+    // and keep sent notifications in memory (docs/dev/JS-Testkit.md, "Notifications"), only in a test run
+    moqui_core::notify::capture::allow();
     let mode = database_mode(&args, &components)?;
     let started = Instant::now();
     #[cfg(feature = "embedded-postgres")]
