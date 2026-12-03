@@ -39,12 +39,14 @@ moqui_core::extension::submit! {
 
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, start_presenter_session)?;
+    moqui_core::rust_service!(map, claim_presenter_session)?;
     moqui_core::rust_service!(map, end_presenter_session)?;
     moqui_core::rust_service!(map, pause_presenter_session)?;
     moqui_core::rust_service!(map, resume_presenter_session)?;
     moqui_core::rust_service!(map, request_presenter)?;
     moqui_core::rust_service!(map, get_presenter_profiles)?;
     moqui_core::rust_service!(map, get_presenter_sessions)?;
+    moqui_core::rust_service!(map, get_presenter_panel)?;
     moqui_core::rust_service!(map, end_all_presenter_sessions)?;
     moqui_core::rust_service!(map, sign_in_presenter)?;
     Ok(())
@@ -226,16 +228,7 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
         }
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let live = facade
-        .find(SESSION)?
-        .eq("callSessionId", Value::string(&call_id))
-        .condition(moqui_core::entity::Condition::not_equals(
-            "statusId",
-            Value::string("AgpnEnded"),
-        ))
-        .use_cache(false)
-        .count()?;
-    if live > 0 {
+    if live_session_count(facade, &call_id)? > 0 {
         return refuse("exists", "This call already has a presenter");
     }
     // no worker: none connected (or no presenter in this process, as under `moqui test`), or none with room
@@ -247,9 +240,7 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
         return refuse("busy", &format!("No browser worker can take a presenter now: {why}"));
     };
     let size_code = format!("{}x{}x{}", size.width, size.height, size.scale);
-    let mut row = facade.make_value(SESSION)?;
-    row.set_sequenced_id_primary(facade)?;
-    let session_id = text(&row, "presenterSessionId");
+    let mut fields = BTreeMap::new();
     for (field, value) in [
         ("callSessionId", call_id.as_str()),
         ("agentId", &text(&profile, "agentId")),
@@ -265,16 +256,29 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
             if flag(parameters, "agentMayResize") { "Y" } else { "N" },
         ),
     ] {
-        row.set(field, Value::string(value));
+        fields.insert(field.to_string(), Value::string(value));
     }
-    row.set(
-        "capTokens",
-        profile.get("sessionMaxTokens").cloned().unwrap_or(Value::Null),
-    );
-    row.set("capCost", profile.get("sessionMaxCost").cloned().unwrap_or(Value::Null));
-    row.set("startDate", now());
-    row.set("lastHostDate", now());
-    row.create(facade)?;
+    for (field, from) in [("capTokens", "sessionMaxTokens"), ("capCost", "sessionMaxCost")] {
+        fields.insert(field.to_string(), profile.get(from).cloned().unwrap_or(Value::Null));
+    }
+    // the row is made in a transaction of its own that locks the call's row, so two hosts starting at once make one
+    // session; the worker's start below holds no lock on the call
+    let claimed = moqui_core::service::call::sync_with_owned(
+        "org.moqui.agent.PresenterServices.claim#PresenterSession",
+        BTreeMap::from([("fields".to_string(), Value::Map(fields.into_iter().collect()))]),
+        &moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            require_new_transaction: Some(true),
+            ..moqui_core::service::call::CallOptions::default()
+        },
+    )?;
+    let session_id = claimed
+        .get("presenterSessionId")
+        .map(to_plain_string)
+        .unwrap_or_default();
+    if session_id.is_empty() {
+        return refuse("exists", "This call already has a presenter");
+    }
     let key = moqui_core::user::make_presenter_key(&text(&profile, "runAsUserId"), &format!("content:{session_id}"))?;
     let settings = Settings::read();
     let home = Some(text(&profile, "startPath"))
@@ -350,6 +354,51 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
     ]))
 }
 
+/// How many presenter sessions of the call are not ended.
+fn live_session_count(facade: &EntityFacade, call_id: &str) -> Result<i64, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    Ok(facade
+        .find(SESSION)?
+        .eq("callSessionId", Value::string(call_id))
+        .condition(moqui_core::entity::Condition::not_equals(
+            "statusId",
+            Value::string("AgpnEnded"),
+        ))
+        .use_cache(false)
+        .count()?)
+}
+
+/// `claim#PresenterSession` (internal, in a transaction of its own): with the call's row locked, the session's row
+/// is made from `fields` when the call has no presenter not ended. Out: `presenterSessionId`, empty when it had one.
+fn claim_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(Value::Map(fields)) = parameters.get("fields") else {
+        return Err(LibError::new("claim#PresenterSession needs fields"));
+    };
+    let call_id = fields.get("callSessionId").map(to_plain_string).unwrap_or_default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let call = facade
+        .find("moqui.call.CallSession")?
+        .eq("callSessionId", Value::string(&call_id))
+        .for_update(true)
+        .use_cache(false)
+        .one()?;
+    if call.is_none() || live_session_count(facade, &call_id)? > 0 {
+        return Ok(BTreeMap::new());
+    }
+    let mut row = facade.make_value(SESSION)?;
+    row.set_sequenced_id_primary(facade)?;
+    for (field, value) in fields {
+        row.set(field, value.clone());
+    }
+    row.set("startDate", now());
+    row.set("lastHostDate", now());
+    row.create(facade)?;
+    Ok(BTreeMap::from([(
+        "presenterSessionId".to_string(),
+        Value::string(text(&row, "presenterSessionId")),
+    )]))
+}
+
 /// Mark the session ended with `reason` (its running request cancelled, its queue dropped), when it is not already.
 pub(crate) fn end_row(facade: &EntityFacade, session_id: &str, reason: &str) -> Result<bool, LibError> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -368,7 +417,7 @@ pub(crate) fn end_row(facade: &EntityFacade, session_id: &str, reason: &str) -> 
     }
     // its call tab leaves the call, and every leg hears it ended (the leg gone by itself ends it too: legLeft)
     super::call::notify(facade, &row);
-    if !matches!(reason, "legLeft" | "removed") {
+    if !matches!(reason, "legLeft" | "removed" | "merged") {
         super::call::leave(&text(&row, "callLegId"), reason);
     }
     if let Some(visit) = Some(text(&row, "contentVisitId")).filter(|visit| !visit.is_empty()) {
@@ -437,9 +486,9 @@ pub(crate) fn cancel_running(facade: &EntityFacade, session_id: &str) -> Result<
     Ok(())
 }
 
-/// The panel's parts of the notice: the requests not ended, oldest first, with the asks (`queue`), the directors and
-/// the act log.
-pub(crate) fn add_queue_to_notice(facade: &EntityFacade, session_id: &str, notice: &mut Json) {
+/// The panel's data (`get#PresenterPanel`): the requests not ended, oldest first, with the asks (`queue`), the
+/// directors and the act log. Never in the notice, which every leg of the call gets, guests too.
+pub(crate) fn panel_of(facade: &EntityFacade, session_id: &str) -> Json {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let rows = facade
         .find(REQUEST)
@@ -481,9 +530,28 @@ pub(crate) fn add_queue_to_notice(facade: &EntityFacade, session_id: &str, notic
                 "text": moqui_llm::tools::format::cut(&text(row, "requestText"), 200), "status": status })
         })
         .collect();
-    notice["queue"] = Json::Array(queue);
-    notice["directors"] = json!(super::direct::directors(facade, session_id));
-    notice["acts"] = Json::Array(super::direct::acts(facade, session_id));
+    json!({
+        "queue": queue,
+        "directors": super::direct::directors(facade, session_id),
+        "acts": super::direct::acts(facade, session_id),
+    })
+}
+
+/// `get#PresenterPanel`: the panel's data, for the call's hosts, the session's directors and an AgentAdmin.
+fn get_presenter_panel(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let id = param(parameters, "presenterSessionId");
+    let Some(session) = one(facade, SESSION, "presenterSessionId", &id)? else {
+        return refuse("notFound", "Presenter not found");
+    };
+    let user = me();
+    if !controls(facade, &session, &user)? && !super::direct::may_direct(facade, &session, &user)? {
+        return refuse("notFound", "Presenter not found");
+    }
+    let panel = panel_of(facade, &id);
+    Ok(["queue", "directors", "acts"]
+        .into_iter()
+        .map(|field| (field.to_string(), moqui_lib::json::from_json(&panel[field])))
+        .collect())
 }
 
 /// Tell the worker to end the session (failure tolerant: the worker ends it anyway when the link drops).
@@ -547,7 +615,11 @@ fn set_status(parameters: &Parameters, facade: &EntityFacade, from: &str, to: &s
     let Some(mut session) = one(facade, SESSION, "presenterSessionId", &id)? else {
         return refuse("notFound", "Presenter not found");
     };
-    if !controls(facade, &session, &me())? {
+    // any director pauses (§2.11); a host resumes
+    let user = me();
+    let allowed = controls(facade, &session, &user)?
+        || (to == "AgpnPaused" && super::direct::may_direct(facade, &session, &user)?);
+    if !allowed {
         return refuse("notFound", "Presenter not found");
     }
     if text(&session, "statusId") != from {
@@ -590,12 +662,9 @@ fn set_status(parameters: &Parameters, facade: &EntityFacade, from: &str, to: &s
     Ok(BTreeMap::from([("statusId".to_string(), Value::string(to))]))
 }
 
-/// `pause#PresenterSession`.
+/// `pause#PresenterSession`: by a host or a director, with the reason `paused` (the automatic pauses set their own).
 fn pause_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let reason = Some(param(parameters, "reason"))
-        .filter(|reason| !reason.is_empty())
-        .unwrap_or("paused".into());
-    set_status(parameters, facade, "AgpnLive", "AgpnPaused", &reason)
+    set_status(parameters, facade, "AgpnLive", "AgpnPaused", "paused")
 }
 
 /// `resume#PresenterSession`.
@@ -603,8 +672,7 @@ fn resume_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> O
     set_status(parameters, facade, "AgpnPaused", "AgpnLive", "")
 }
 
-/// `request#Presenter`: a request of the caller to a live session, queued; the queue's first starts now. The call's
-/// hosts may ask; AP3 adds the directors and the room's mentions.
+/// `request#Presenter`: a request of a host or a director to a live session, queued; the queue's first starts now.
 fn request_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let id = param(parameters, "presenterSessionId");
     let request_text = param(parameters, "requestText");

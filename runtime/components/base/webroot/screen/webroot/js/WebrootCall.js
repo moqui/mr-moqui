@@ -3177,7 +3177,9 @@
         props: { view: Object },
         data() {
             return { call: state, profiles: [], agentId: null, size: "1440", guestsView: false, agentMayResize: false,
-                busy: false, refusal: "", requestText: "", askText: "", directorId: null };
+                busy: false, refusal: "", requestText: "", askText: "", directorId: null,
+                // the panel's data (get#PresenterPanel), fetched on each notice: never in the notice every leg gets
+                panelData: { queue: [], acts: [] } };
         },
         computed: {
             p() { return this.call.presenter; },
@@ -3189,9 +3191,9 @@
             // Ask the presenter: a signed-in member who does not direct it; guests and phones never direct or ask
             canAsk() { return !!this.p && !this.panel && !moqui.call.guest && this.p.state !== "ended"; },
             paused() { return !!this.p && this.p.state === "paused"; },
-            queue() { return ((this.p && this.p.queue) || []).filter((r) => ["queued", "running"].includes(r.status)); },
-            asks() { return ((this.p && this.p.queue) || []).filter((r) => r.status === "asked"); },
-            acts() { return ((this.p && this.p.acts) || []).slice(-20); },
+            queue() { return (this.panelData.queue || []).filter((r) => ["queued", "running"].includes(r.status)); },
+            asks() { return (this.panelData.queue || []).filter((r) => r.status === "asked"); },
+            acts() { return (this.panelData.acts || []).slice(-20); },
             directors() { return (this.p && this.p.directors) || []; },
             // the signed-in people in the call a host may name: not hosts, not agents or the presenter, not directors yet
             candidates() {
@@ -3200,6 +3202,8 @@
             },
             onStage() { return this.call.stage.kind === "browser"; },
             sizeOptions() { return PRESENTER_SIZES.map((value) => ({ value, label: value.replace("-tall", " " + t("tall")) })); },
+            // the notice's revision while this person sees the panel
+            panelRev() { return this.panel ? this.p.presenterSessionId + ":" + this.p.rev : null; },
             pauseText() {
                 const why = this.p && this.p.pauseReason;
                 return why === "sessionCap" ? t("Paused: the presenter reached its limit for this call")
@@ -3207,13 +3211,20 @@
             }
         },
         watch: {
-            "call.presenterDialog"(open) { if (open) this.loadProfiles(); }
+            "call.presenterDialog"(open) { if (open) this.loadProfiles(); },
+            panelRev: { handler() { this.loadPanel(); }, immediate: true }
         },
         methods: {
             t,
             nameOf(userId) {
                 const found = ((this.view && this.view.participants) || []).find((x) => x.userId === userId);
                 return found ? found.displayName : userId;
+            },
+            loadPanel() {
+                if (!this.panelRev) { this.panelData = { queue: [], acts: [] }; return; }
+                const rev = this.panelRev;
+                moqui.call.request("presenterPanel", { callSessionId: this.call.current, presenterSessionId: this.p.presenterSessionId }, "GET", true)
+                    .then((json) => { if (rev === this.panelRev && !json.reasonCode) this.panelData = { queue: json.queue || [], acts: json.acts || [] }; }, () => {});
             },
             loadProfiles() {
                 this.refusal = "";
@@ -3292,10 +3303,10 @@
             '<q-btn unelevated no-caps color="primary" type="submit" :disable="!requestText.trim()" :label="t(\'Send\')"></q-btn></form>' +
             '<q-list v-if="queue.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Requests\')}}</q-item-label>' +
             '<q-item v-for="r in queue" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label>' +
-            '<q-item-label caption>{{r.requestedBy}} · {{r.status === \'running\' ? t(\'running\') : t(\'waiting\')}}</q-item-label></q-item-section>' +
+            '<q-item-label caption>{{r.requestedByName || r.requestedBy}} · {{r.status === \'running\' ? t(\'running\') : t(\'waiting\')}}</q-item-label></q-item-section>' +
             '<q-item-section v-if="host" side><q-btn flat dense no-caps :label="r.status === \'running\' ? t(\'Cancel\') : t(\'Drop\')" @click="act(r.status === \'running\' ? \'cancelPresenterRequest\' : \'dropPresenterRequest\', {presenterRequestId: r.presenterRequestId})"></q-btn></q-item-section></q-item></q-list>' +
             '<q-list v-if="host && asks.length" dense class="q-mt-xs"><q-item-label header>{{t(\'Asks\')}}</q-item-label>' +
-            '<q-item v-for="r in asks" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label><q-item-label caption>{{r.requestedBy}}</q-item-label></q-item-section>' +
+            '<q-item v-for="r in asks" :key="r.presenterRequestId"><q-item-section><q-item-label>{{r.text}}</q-item-label><q-item-label caption>{{r.requestedByName || r.requestedBy}}</q-item-label></q-item-section>' +
             '<q-item-section side class="row no-wrap"><q-btn flat dense no-caps :label="t(\'Approve once\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'once\'})"></q-btn>' +
             '<q-btn flat dense no-caps :label="t(\'Approve and make director\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'director\'})"></q-btn>' +
             '<q-btn flat dense no-caps color="negative" :label="t(\'Decline\')" @click="act(\'decidePresenterAsk\', {presenterRequestId: r.presenterRequestId, decision: \'decline\'})"></q-btn></q-item-section></q-item></q-list>' +
@@ -3305,7 +3316,7 @@
             '<q-btn v-if="directorId" flat dense no-caps :label="t(\'Add\')" @click="grant"></q-btn></div>' +
             '<q-expansion-item v-if="acts.length" dense :label="t(\'What it did\')" class="q-mt-xs"><q-list dense>' +
             '<q-item v-for="(a, i) in acts" :key="i"><q-item-section><q-item-label class="text-caption">{{a.summary || (a.tool + \' \' + (a.action || \'\'))}}</q-item-label>' +
-            '<q-item-label caption>{{a.by ? a.by + \' · \' : \'\'}}{{a.url}}</q-item-label></q-item-section></q-item></q-list></q-expansion-item>' +
+            '<q-item-label caption>{{a.by ? nameOf(a.by) + \' · \' : \'\'}}{{a.url}}</q-item-label></q-item-section></q-item></q-list></q-expansion-item>' +
             '<div v-if="refusal" role="alert" class="text-negative text-caption">{{refusal}}</div></q-card>' +
             // Ask the presenter (§2.6): a host approves it in the panel
             '<form v-if="canAsk" class="m-call-presenter-ask row q-gutter-xs q-mb-sm" @submit.prevent="sendAsk">' +

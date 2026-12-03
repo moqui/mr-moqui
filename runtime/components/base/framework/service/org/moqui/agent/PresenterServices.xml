@@ -52,10 +52,10 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="pause" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::pause_presenter_session">
-        <description>The presenter stops acting at once: its running request is cancelled; the picture stays.</description>
+        <description>A host of the call or a director pauses the presenter: it stops acting at once, its running request
+            is cancelled, and the picture stays. Only a host resumes it.</description>
         <in-parameters>
             <parameter name="presenterSessionId" required="true"/>
-            <parameter name="reason"/>
         </in-parameters>
         <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
     </service>
@@ -121,6 +121,19 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="profiles" type="List"/></out-parameters>
     </service>
 
+    <service verb="get" noun="PresenterPanel" type="rust" location="moqui_host::presenter::services::get_presenter_panel">
+        <description>The panel's data for the call's hosts, the presenter's directors and an AgentAdmin (notFound to
+            anyone else): the requests not ended with the asks, the directors and the act log. The notice every leg gets
+            carries none of it.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="queue" type="List"/>
+            <parameter name="directors" type="List"/>
+            <parameter name="acts" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
     <service verb="get" noun="PresenterSessions" type="rust" location="moqui_host::presenter::services::get_presenter_sessions">
         <description>The presenters not ended, on every node (AgentAdmin; System › LLM › Presenters).</description>
         <out-parameters><parameter name="sessions" type="List"/><parameter name="reasonCode"/></out-parameters>
@@ -129,6 +142,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="endAll" noun="PresenterSessions" type="rust" location="moqui_host::presenter::services::end_all_presenter_sessions">
         <description>End every presenter (AgentAdmin).</description>
         <out-parameters><parameter name="ended" type="Long"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="claim" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::claim_presenter_session"
+            authenticate="false" allow-remote="false">
+        <description>From start#PresenterSession, in a transaction of its own: with the call's row locked, the session's
+            row is made from fields when the call has no presenter not ended, so two hosts starting at once make one.</description>
+        <in-parameters><parameter name="fields" type="Map" required="true"/></in-parameters>
+        <out-parameters><parameter name="presenterSessionId"/></out-parameters>
     </service>
 
     <service verb="stageLost" noun="Presenter" type="rust" location="moqui_host::presenter::call::stage_lost"

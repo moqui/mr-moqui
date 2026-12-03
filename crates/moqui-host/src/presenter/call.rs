@@ -267,7 +267,8 @@ pub(crate) fn notify(facade: &EntityFacade, session: &EntityValue) {
     }
 }
 
-/// The notice's fields (the call client's banner and panel).
+/// The notice's fields (the call client's banner, and whether the panel shows): every leg of the call gets them,
+/// guests included, so they say nothing of the requests, the acts or the content tab's page.
 pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
     let state = match text(session, "statusId").as_str() {
         "AgpnLive" => "live",
@@ -302,7 +303,7 @@ pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
         })
         .unwrap_or_default();
     let session_id = text(session, "presenterSessionId");
-    let mut notice = json!({
+    json!({
         "presenterSessionId": session_id,
         "state": state,
         "agentName": profile.as_ref().map(|p| text(p, "agentName")).unwrap_or_default(),
@@ -314,11 +315,11 @@ pub(crate) fn notice_of(facade: &EntityFacade, session: &EntityValue) -> Json {
         "size": text(session, "size"),
         "pauseReason": text(session, "pauseReason"),
         "callLegId": text(session, "callLegId"),
-        "url": text(session, "currentUrl"),
-        "title": text(session, "currentTitle"),
-    });
-    super::services::add_queue_to_notice(facade, &session_id, &mut notice);
-    notice
+        // who sees the panel; the panel's data is get#PresenterPanel's, so a guest never gets the requests or the acts
+        "directors": super::direct::directors(facade, &session_id),
+        // a change the panel fetches again for (each notice is one: a request, an ask, a director, a page, a pause)
+        "rev": moqui_core::user::now_millis(),
+    })
 }
 
 /// `stageLost#Presenter` (internal, from CallStage after the commit): the presenter's stage was stopped or taken; the
@@ -351,7 +352,7 @@ pub(crate) fn stage_lost(parameters: &BTreeMap<String, Value>, facade: &EntityFa
 }
 
 /// `legLeft#Presenter` (internal, from Calls.js after the commit): the call tab's leg left (a host removed it, its
-/// socket was lost, the call ended); the session ends.
+/// socket was lost, the call ended, the call was merged into another); the session ends.
 pub(crate) fn leg_left(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> super::services::Out {
     let leg = parameters
         .get("callLegId")
@@ -363,7 +364,11 @@ pub(crate) fn leg_left(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
         .unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     if let Some(session) = one(facade, SESSION, "callLegId", &leg)? {
-        let why = if reason == "CerRemoved" { "removed" } else { "legLeft" };
+        let why = match reason.as_str() {
+            "CerRemoved" => "removed",
+            "CerMerged" => "merged",
+            _ => "legLeft",
+        };
         if end_row(facade, &text(&session, "presenterSessionId"), why)? {
             super::services::end_on_worker(&session);
         }

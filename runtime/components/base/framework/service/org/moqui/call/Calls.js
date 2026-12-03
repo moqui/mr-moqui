@@ -3081,6 +3081,11 @@ function mergeInto(p) {
   if (isE2ee(target) || isE2ee(source)) return { reasonCode: 'encrypted' }
   const now = ec.user.nowTimestamp
   const moved = []
+  // the source call's Assist presenter does not move: its call tab leaves, and its session ends after the commit
+  // (plans/Assist-Presenter.md §2.1: one session per call, ended with it)
+  for (const leg of rows(LEG, { callSessionId: source.callSessionId, statusId: 'ClsAnswered' }).filter(isBrowserLeg)) {
+    leaveLeg(source, leg, 'CerMerged', null)
+  }
   for (const participant of participantsOf(source.callSessionId)) {
     const open = rows(LEG, { callParticipantId: participant.callParticipantId }).filter((leg) => OPEN_LEG.includes(leg.statusId))
     if (participant.userId && participant.userId === me) {

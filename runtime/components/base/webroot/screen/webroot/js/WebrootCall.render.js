@@ -3881,7 +3881,7 @@
               ]))
             }
         } },
-        "m-call-presenter": { hash: "217341f8", make: function (Vue) {
+        "m-call-presenter": { hash: "bdb14db1", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createBlock: _createBlock, withModifiers: _withModifiers, renderList: _renderList, Fragment: _Fragment } = Vue
 
             return function render(_ctx, _cache) {
@@ -4138,7 +4138,7 @@
                                           }, 1024),
                                           _createVNode(_component_q_item_label, { caption: "" }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(r.requestedBy) + " · " + _toDisplayString(r.status === 'running' ? _ctx.t('running') : _ctx.t('waiting')), 1)
+                                              _createTextVNode(_toDisplayString(r.requestedByName || r.requestedBy) + " · " + _toDisplayString(r.status === 'running' ? _ctx.t('running') : _ctx.t('waiting')), 1)
                                             ]),
                                             _: 2
                                           }, 1024)
@@ -4198,7 +4198,7 @@
                                           }, 1024),
                                           _createVNode(_component_q_item_label, { caption: "" }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(r.requestedBy), 1)
+                                              _createTextVNode(_toDisplayString(r.requestedByName || r.requestedBy), 1)
                                             ]),
                                             _: 2
                                           }, 1024)
@@ -4311,7 +4311,7 @@
                                               }, 1024),
                                               _createVNode(_component_q_item_label, { caption: "" }, {
                                                 default: _withCtx(() => [
-                                                  _createTextVNode(_toDisplayString(a.by ? a.by + ' · ' : '') + _toDisplayString(a.url), 1)
+                                                  _createTextVNode(_toDisplayString(a.by ? _ctx.nameOf(a.by) + ' · ' : '') + _toDisplayString(a.url), 1)
                                                 ]),
                                                 _: 2
                                               }, 1024)
