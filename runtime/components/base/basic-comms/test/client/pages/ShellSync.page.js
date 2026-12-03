@@ -94,10 +94,14 @@ moqui.request = (url, options) => {
     const json = answer ? answer(params) : {};
     // how many events the answer has, for a check of how often a page decrypts them
     request.events = ((json.eventList || (json.timeline && json.timeline.eventList)) || []).length;
-    // a draft's save answered after server.saveDelay ms, when a test sets it; answeredAt is when, for a check of order
-    if (path === "/apps/BasicComms/Inbox/Compose/saveDraft" && server.saveDelay) {
+    // a draft's save answered after server.saveDelay ms, a send after server.sendDelay, and a composeData of a subject after
+    // server.composeDelay[subject], when a test sets them; answeredAt is when, for a check of order
+    const delay = path === "/apps/BasicComms/Inbox/Compose/saveDraft" ? server.saveDelay
+        : path === "/apps/BasicComms/Inbox/Compose/send" ? server.sendDelay
+        : path === "/apps/BasicComms/Inbox/Compose/composeData" && server.composeDelay ? server.composeDelay[params.subject] : 0;
+    if (delay) {
         return new Promise((resolve) => setTimeout(() => { request.answeredAt = performance.now(); resolve({ ok: true, status: 200, headers, json, text: "" }); },
-            server.saveDelay));
+            delay));
     }
     request.answeredAt = performance.now();
     return Promise.resolve({ ok: true, status: 200, headers, json, text: "" });
@@ -855,6 +859,59 @@ test("Compose: an email draft saved online is read once as it is left, by Close 
     } finally {
         server.draftId = null;
         server.saveDelay = 0;
+    }
+});
+
+test("Compose left with a send under way makes no draft beside it; left for another query it shows loading while it saves; a late composeData of an earlier start is dropped", async () => {
+    server.online = true;
+    server.compose = null;
+    const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+    const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 400));
+    const composeAnswer = answers["/apps/BasicComms/Inbox/Compose/composeData"];
+    const write = async (subject) => {
+        await open("/qapps/BasicComms/Inbox/Compose?subject=" + encodeURIComponent(subject), "compose");
+        const ready = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+        ready.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        ready.draft.subject = subject + " offline";
+        await Vue.nextTick();
+        return ready;
+    };
+    try {
+        // a new message sent within the timed save's wait, left while its send is under way: the send makes the message,
+        // and no saveDraft makes a second one beside it
+        server.sendDelay = 300;
+        const sending = await write("Sending");
+        sending.send();
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await settle(600);
+        assert.equal(saves("Sending offline").length, 0, "no draft saved beside the send");
+        assert.equal(asked("/apps/BasicComms/Inbox/Compose/send", "POST").filter((request) => request.params.subject === "Sending offline").length, 1, "sent once");
+        server.sendDelay = 0;
+
+        // left for another Compose query with a save that takes a while: the old draft shows loading at once, not editable
+        // under the new URL, and the page starts on the new query once the save ends
+        server.saveDelay = 300;
+        const loading = await write("Loading");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Next", "compose");
+        assert.equal(loading.state, "loading", "the old draft shows loading while it is saved");
+        assert.equal(saves("Loading offline").length, 1, "its edit saved");
+        await until(() => loading.state === "ready" && loading.query.subject === "Next", "the page started on the new query");
+        server.saveDelay = 0;
+
+        // two quick starts, the first one's composeData answered last: dropped, the page is the second's
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = (params) => Object.assign(composeAnswer(params), { compose: Object.assign(composeAnswer(params).compose,
+            { subject: params.subject || "" }) });
+        server.composeDelay = { First: 300 };
+        await open("/qapps/BasicComms/Inbox/Compose?subject=First", "compose");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Second", "compose");
+        const page = await until(() => { const current = root.$refs.view; return current && current.state === "ready" && current.draft.subject === "Second" && current; }, "the second start");
+        await settle(500);
+        assert.equal(page.draft.subject, "Second", "the first start's late answer did not replace the second's draft");
+    } finally {
+        server.sendDelay = 0;
+        server.saveDelay = 0;
+        server.composeDelay = null;
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = composeAnswer;
     }
 });
 

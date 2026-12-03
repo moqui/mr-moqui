@@ -266,7 +266,7 @@ module.exports = {
             queued: [], clientRef: null, offlineDraft: false, localEmailKey: null, offlineNote: null, refreshingIdentities: false, identityError: null,
             // MD5: the server's draftStamp of the draft as this composer last saw it (a queued send's baseStamp), whether the
             // app's outbox takes an internal message's send (its kinds().internalSend), and the conflict this copy was kept from
-            draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null, saveUrl: null, leaving: null, unmounted: false,
+            draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null, saveUrl: null, composeBase: null, startSeq: 0, leaving: null, unmounted: false,
             picker: { open: false, drives: [], driveId: null, path: '', crumbs: [], rows: [], loading: false, text: '', searching: false, chosen: {}, saving: false }
         };
     },
@@ -346,11 +346,20 @@ module.exports = {
         title(value) { if (this.mComposeHost && this.dockKey) this.mComposeHost.retitle(this.dockKey, value); },
         'draft.fromValue'(value, old) { if (this.state === 'ready' && !this.refreshingIdentities && old && value !== old) this.swapSignature(old, value); },
         // the page: a new query is a new message
-        // another query (a link, Back): the draft on the server kept for offline first, as Close keeps it
-        // another query (a link, Back): what was written is saved and kept for offline (leave) before the page starts on it
+        // another query (a link, Back): what was written is saved and kept for offline (leave) before the page starts on it,
+        // the old draft shown loading meanwhile, so it is not edited under the new URL; and started again only while the
+        // screen is still Compose (on the web the leave may end before the view goes)
         'mScreen.parameters': { handler() {
             if (this.layout !== 'page' || !this.loadedOnce || !this.queryChanged()) return;
-            this.leave().then(() => { if (!this.unmounted && this.queryChanged()) this.start(); });
+            const leaving = this.leave();
+            const wasReady = this.state === 'ready';
+            if (wasReady) this.state = 'loading';
+            leaving.then(() => {
+                if (this.unmounted) return;
+                if (this.queryChanged() && this.base() === this.composeBase) this.start();
+                // the query back to this draft's before the save ended (Forward after Back): the same draft again
+                else if (!this.queryChanged() && wasReady && this.state === 'loading') this.state = 'ready';
+            });
         }, deep: true }
     },
     methods: {
@@ -416,9 +425,13 @@ module.exports = {
                 'bcc', 'subject', 'body', 'recordEntity', 'recordId'].forEach((name) => { if (q[name] != null && q[name] !== '') params[name] = q[name]; });
             // the screen's own composeData and saveDraft, kept for a save and keepForOffline as the page is left: the
             // screen's path is then already the next one's
+            this.composeBase = this.base();
             this.composeUrl = this.url('composeData');
             this.saveUrl = this.url('saveDraft');
+            // the answer of this start only: one of an earlier start that comes last (two quick restarts) is dropped
+            const seq = ++this.startSeq;
             moqui.request(this.composeUrl, { params }).then((result) => {
+                if (seq !== this.startSeq) return;
                 const json = result.json || {};
                 if (!json.compose) { this.state = 'failed'; return; }
                 // the desktop client's answer from its store (offline.rs compose_json): the message answered is not kept there,
@@ -429,6 +442,7 @@ module.exports = {
                     .replace('{count}', String(hint.forwardFilesMissing));
                 this.startWith(json.compose);
             }, (err) => {
+                if (seq !== this.startSeq) return;
                 // the desktop client with its server out of reach and nothing kept to start from: a new email, which waits in
                 // the outbox; still a reply or forward of the message, so it threads. A draft, an internal reply and a mailbox
                 // post need the server. Never on the web.
@@ -1161,11 +1175,12 @@ module.exports = {
         // kept for offline. One at a time; start() waits for it, so the old draft's save never lands on the next draft.
         leave() {
             if (this.leaving) return this.leaving;
-            if (this.sent || this.state !== 'ready') return Promise.resolve();
+            // sent, or a send under way (its own POST makes the message): no save, which would make a second draft
+            if (this.sent || this.sending || this.state !== 'ready') return Promise.resolve();
             let saved = this.saving ? this.savePromise : null;
             if (this.saveTimer || (this.dirty && !this.saving)) saved = this.save();
-            this.leaving = Promise.resolve(saved).then((ok) => { if (ok !== false) this.keepForOffline(); }, () => {})
-                .then(() => { this.leaving = null; });
+            this.leaving = Promise.resolve(saved).then((ok) => { if (ok !== false) this.keepForOffline(); })
+                .catch(() => {}).finally(() => { this.leaving = null; });
             return this.leaving;
         },
         close() {
