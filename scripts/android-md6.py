@@ -40,6 +40,13 @@ import xml.etree.ElementTree as ElementTree
 
 import websocket
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import android_walk as w  # noqa: E402
+from android_walk import (Failed, adb, browser, call_stats, default_network, differs, fail, focus_window,  # noqa: E402,F401
+                          foreground_app, keep, kill_app, lock_phone, locked, node_with, passed, phone, push_json,
+                          restart, results, ring_gone, ring_screen, say, screen_nodes, shell_go, shell_state, start_app,
+                          swipe_away, switch_to, tap, to_shell, unlock_phone, vm, wait_node, app_pid)
+
 args = argparse.ArgumentParser()
 args.add_argument("--serial", required=True)
 args.add_argument("--adb", required=True)
@@ -56,12 +63,10 @@ args.add_argument("--server-log", default="", help="the first server's log, for 
 args.add_argument("--keep-going", action="store_true")
 args.add_argument("--codes-used", default="0,0", help="the single-use codes each server's md6.droid has used already")
 opts = args.parse_args()
-# as android-md6.sh: the walk clears the app's data, turns the network off and on, sets a screen lock and forces Doze
-if not opts.serial.startswith("emulator-") and os.environ.get("MOQUI_MD6_ANY_DEVICE") != "1":
-    sys.exit(f"{opts.serial} is not an emulator: the walk turns the network off and on, sets and clears a screen lock "
-             "and forces Doze; MOQUI_MD6_ANY_DEVICE=1 runs it there all the same")
+w.setup(opts.adb, opts.serial, opts.evidence, "/sdcard/md6-walk-ui.xml")
+phone.port = opts.devtools
+browser.port = opts.browser_devtools
 
-started = time.time()
 APP = "org.moqui.mobile"
 PASSWORD = "Md6Droid1!!"
 PHONE_USER = "md6.droid"
@@ -71,217 +76,11 @@ SERVER1 = f"http://localhost:{opts.relay}"
 SERVER2 = f"http://localhost:{opts.server2}"
 HOST1 = f"http://127.0.0.1:{opts.server}"
 CODES = [str(70610001 + i) for i in range(12)]
-UI_DUMP = "/sdcard/md6-walk-ui.xml"
 CHAT = "/apps/Comms/Chat/"
 MAIL = "/apps/Comms/Inbox/Mail/"
-results = []
 T = time.strftime("%H%M%S")
 SERVER_LOG = opts.server_log
 codes_used = dict(zip((1, 2), (int(n) for n in opts.codes_used.split(","))))
-
-
-class Failed(Exception):
-    pass
-
-
-def say(text):
-    print(f"[{time.time() - started:7.1f}s] {text}", flush=True)
-
-
-def fail(text):
-    raise Failed(text)
-
-
-def adb(*command, check=True, timeout=90):
-    done = subprocess.run([opts.adb, "-s", opts.serial, *command], capture_output=True, text=True, timeout=timeout)
-    if check and done.returncode != 0:
-        fail(f"adb {' '.join(command)}: {done.stderr.strip() or done.stdout.strip()}")
-    return done.stdout
-
-
-step_no = len(os.listdir(opts.evidence)) if os.path.isdir(opts.evidence) else 0
-
-
-def keep(label, note):
-    """The step's evidence: the screen, the logcat since the last step, and what the step saw."""
-    global step_no
-    step_no += 1
-    folder = os.path.join(opts.evidence, f"{step_no:02d}-{label}")
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, "screen.png"), "wb") as out:
-        out.write(subprocess.run([opts.adb, "-s", opts.serial, "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
-    with open(os.path.join(folder, "logcat.txt"), "w") as out:
-        out.write(adb("logcat", "-d", "-v", "threadtime", check=False))
-    adb("logcat", "-c", check=False)
-    with open(os.path.join(folder, "note.txt"), "w") as out:
-        out.write(f"time: {time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n{note}\n")
-    return folder
-
-
-def passed(label, note):
-    results.append((label, "pass", note))
-    say(f"PASS {label}: {note}")
-    keep(label, "PASS: " + note)
-
-
-def differs(label, note):
-    """A check whose result differs from what the exit check says: kept and reported; the walk goes on and ends failed."""
-    results.append((label, "differs", note))
-    say(f"DIFFERS {label}: {note}")
-    keep(label, "DIFFERS: " + note)
-
-
-# ---- DevTools: the app's page and the browser's ----
-
-
-class Page:
-    """A page over a DevTools socket: the app's WebView (adb forward to its socket) or the host Chromium."""
-
-    def __init__(self, port, phone):
-        self.port, self.phone, self.ws, self.next_id = port, phone, None, 0
-
-    def connect(self):
-        deadline = time.time() + 30
-        if self.phone:
-            pid = ""
-            while time.time() < deadline and not pid:
-                pid = adb("shell", "pidof", APP, check=False).strip().split(" ")[0]
-                if not pid:
-                    time.sleep(0.5)
-            if not pid:
-                fail("the app is not running")
-            adb("forward", f"tcp:{self.port}", f"localabstract:webview_devtools_remote_{pid}")
-        page = None
-        while time.time() < deadline and page is None:
-            try:
-                pages = json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json", timeout=5))
-                page = next((p for p in pages if p.get("type") == "page"), None)
-            except OSError:
-                page = None
-            if page is None:
-                time.sleep(0.5)
-        if page is None:
-            fail(f"no page on DevTools port {self.port}")
-        if self.ws is not None:
-            try:
-                self.ws.close()
-            except Exception:  # noqa: BLE001 - gone already
-                pass
-        self.ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=60, suppress_origin=True)
-
-    def cdp(self, method, **params):
-        if self.ws is None:
-            self.connect()
-        self.next_id += 1
-        self.ws.send(json.dumps({"id": self.next_id, "method": method, "params": params}))
-        while True:
-            message = json.loads(self.ws.recv())
-            if message.get("id") == self.next_id:
-                return message
-
-    def evaluate(self, expression, retry=True):
-        try:
-            answer = self.cdp("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
-        except (websocket.WebSocketException, OSError, ConnectionError):
-            if not retry:
-                raise
-            time.sleep(1)
-            self.connect()
-            return self.evaluate(expression, False)
-        result = answer.get("result", {})
-        if "exceptionDetails" in result:
-            details = result["exceptionDetails"]
-            return {"__error": (details.get("exception") or {}).get("description") or details.get("text")}
-        return result.get("result", {}).get("value")
-
-    def insert(self, selector, text):
-        """Text typed into the element (focused first), as the keyboard does."""
-        focused = self.evaluate(f"(() => {{ const el = document.querySelector({json.dumps(selector)}); if (!el) return false; el.focus(); return true; }})()")
-        if not focused:
-            fail(f"no {selector} to type into")
-        self.cdp("Input.insertText", text=text)
-
-    def wait(self, what, check, timeout):
-        """check (an expression, or a function) until truthy; its value. Fails naming what did not happen."""
-        deadline = time.time() + timeout
-        value = None
-        while time.time() < deadline:
-            try:
-                value = check() if callable(check) else self.evaluate(check)
-            except (websocket.WebSocketException, OSError, ConnectionError) as err:
-                value = {"__error": str(err)}
-                try:
-                    self.connect()
-                except Failed:
-                    pass
-            if value and not (isinstance(value, dict) and "__error" in value):
-                return value
-            time.sleep(0.5)
-        fail(f"{what} (in {timeout} s; last: {json.dumps(value)[:400]})")
-
-
-phone = Page(opts.devtools, True)
-browser = Page(opts.browser_devtools, False)
-
-
-def vm(name):
-    """The expression of the first Vue component named `name` in the page (its proxy), or null."""
-    return f"""(() => {{ const find = (vnode) => {{ if (!vnode) return null; const c = vnode.component;
-        if (c && c.type && c.type.name === {json.dumps(name)}) return c.proxy;
-        if (c) return find(c.subTree);
-        if (vnode.suspense) return find(vnode.suspense.activeBranch);
-        return Array.isArray(vnode.children) ? vnode.children.map(find).find(Boolean) || null : null; }};
-        return window.moqui && moqui.webrootVue ? find(moqui.webrootVue.$.subTree) : null; }})()"""
-
-
-# ---- Android's own UI ----
-
-
-def screen_nodes():
-    adb("shell", "uiautomator", "dump", UI_DUMP, check=False)
-    raw = adb("exec-out", "cat", UI_DUMP, check=False)
-    try:
-        root = ElementTree.fromstring(raw[raw.index("<"):] if "<" in raw else "<hierarchy/>")
-    except ElementTree.ParseError:
-        return []
-    nodes = []
-    for node in root.iter("node"):
-        bounds = re.findall(r"\d+", node.get("bounds", ""))
-        if len(bounds) != 4:
-            continue
-        x1, y1, x2, y2 = (int(b) for b in bounds)
-        nodes.append({"text": node.get("text", ""), "desc": node.get("content-desc", ""), "id": node.get("resource-id", ""),
-                      "package": node.get("package", ""), "enabled": node.get("enabled") == "true",
-                      "x": (x1 + x2) // 2, "y": (y1 + y2) // 2})
-    return nodes
-
-
-def node_with(nodes, pattern, **match):
-    regex = re.compile(pattern, re.I)
-    for node in nodes:
-        if (regex.search(node["text"]) or regex.search(node["desc"])) and all(node.get(k) == v for k, v in match.items()):
-            return node
-    return None
-
-
-def tap(node):
-    adb("shell", "input", "tap", str(node["x"]), str(node["y"]))
-
-
-def wait_node(what, pattern, timeout, **match):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        node = node_with(screen_nodes(), pattern, **match)
-        if node:
-            return node
-        time.sleep(0.5)
-    fail(f"{what}: no {pattern!r} on the screen in {timeout} s")
-
-
-def foreground_app():
-    focus = adb("shell", "dumpsys", "window", check=False)
-    found = re.search(r"mCurrentFocus=Window\{[^ ]+ [^ ]+ ([^/ }]+)", focus)
-    return found.group(1) if found else ""
 
 
 # ---- the network, the app's process ----
@@ -290,12 +89,6 @@ def foreground_app():
 def relay(mode):
     with open(opts.relay_mode, "w") as out:
         out.write(mode)
-
-
-def default_network():
-    active = adb("shell", "dumpsys", "connectivity", check=False)
-    line = next((line for line in active.splitlines() if "Active default network" in line), "")
-    return line.split(":", 1)[-1].strip() or "?"
 
 
 def network(on):
@@ -318,61 +111,7 @@ def network(on):
     return default_network()
 
 
-def app_pid():
-    return adb("shell", "pidof", APP, check=False).strip()
-
-
-def swipe_away():
-    """The app swiped away from the recent apps, as a person ends it; its process waited for (Android ends it with the
-    task when no foreground service keeps it)."""
-    adb("shell", "input", "keyevent", "KEYCODE_APP_SWITCH")
-    time.sleep(1.5)
-    adb("shell", "input", "swipe", "540", "1300", "540", "150", "200")
-    time.sleep(1)
-    adb("shell", "input", "keyevent", "KEYCODE_HOME")
-    deadline = time.time() + 15
-    while time.time() < deadline and app_pid():
-        time.sleep(0.5)
-    return not app_pid()
-
-
-def start_app():
-    out = adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
-    time.sleep(2)
-    phone.connect()
-    return out
-
-
-def restart(what):
-    """Swiped away and opened again: the shell's document ready."""
-    gone = swipe_away()
-    if not gone:
-        say(f"{what}: the process was still there after the swipe; ended with kill -9")
-        pid = app_pid()
-        if pid:
-            adb("shell", "run-as", APP, "kill", "-9", pid, check=False)
-        time.sleep(1)
-    start_app()
-    phone.wait("the shell after the restart", "!!(window.moquiDesktop && moqui.webrootVue && document.querySelector('.q-layout'))", 60)
-    return gone
-
-
 # ---- the shell's screens ----
-
-
-def to_shell():
-    """Back to the shell when a server page shows (its button back to the app)."""
-    if phone.evaluate("location.origin") != "http://moqui-shell.localhost":
-        phone.evaluate("moquiDesktop.backToShell().then(() => true, () => false)")
-        time.sleep(2)
-        phone.connect()
-        phone.wait("the shell again", "location.origin === 'http://moqui-shell.localhost' && !!(window.moqui && moqui.webrootVue)", 30)
-
-
-def shell_go(path):
-    to_shell()
-    phone.evaluate(f"moqui.webrootVue.setUrl({json.dumps(path)})")
-    time.sleep(1.5)
 
 
 def is_offline():
@@ -1109,16 +848,6 @@ def md5_6():
         passed("md5-6", f"online the send conflicted: {card.strip()[:160]!r}; the copy has the phone's version; the browser's draft {drafts_now}; Retry sent the phone's version once; Drafts after {drafts_after}")
 
 
-def kill_app():
-    pid = app_pid()
-    if pid:
-        adb("shell", "run-as", APP, "kill", "-9", pid, check=False)
-    deadline = time.time() + 10
-    while time.time() < deadline and app_pid() == pid and pid:
-        time.sleep(0.3)
-    return pid
-
-
 def md6_5():
     """MD6-5: offline, a chat message, a reaction and a mail with a file over 1 MB queued; online, the process ended
     (kill -9) while they send (the relay holding the answers of the POSTs); opened again: each sent once. Then one
@@ -1188,20 +917,6 @@ def md6_5():
         passed("md6-5", f"killed mid-send ({seen['sending']}): opened again each was made once (message, reaction, mail with its 1.2 MB file); a message queued offline went with the app swiped away and not opened: {ran[0].split('moqui-mobile: ')[-1] if ran else ''}")
 
 
-def shell_state():
-    return phone.evaluate("moquiDesktop.state().then((s) => ({ current: s.current, accounts: (s.accounts || []).map((a) => ({ id: a.id, server: a.server, signedIn: a.signedIn !== false })) }))")
-
-
-def switch_to(account_id):
-    """The shell's account switch (a server page shows the shell first: its button back to the app, as the account
-    menu is the shell's; one webview on Android)."""
-    to_shell()
-    phone.evaluate(f"moquiDesktop.switchAccount({json.dumps(account_id)}).then(() => true, (e) => 'error: ' + String(e && (e.message || e)))")
-    time.sleep(3)
-    phone.connect()
-    phone.wait("the shell of the account switched to", f"location.origin === 'http://moqui-shell.localhost' && !!(window.moqui && moqui.webrootVue) && moquiDesktop.state().then((s) => s.current === {json.dumps(account_id)})", 60)
-
-
 def md6_6():
     """MD6-6: a second account on the second server; switched each way with a server page open: each its own chat and
     mail, the server page closed at a switch, a chat draft in one not in the other."""
@@ -1269,14 +984,6 @@ def md6_6():
         differs("md6-6", "; ".join(problems))
     else:
         passed("md6-6", f"accounts {[a['id'] for a in after['accounts']]} on two servers: each its own rooms and messages; the server page closed at the switch; account one's chat draft only in account one")
-
-
-def push_json():
-    raw = adb("shell", "run-as", APP, "cat", "client/push.json", check=False)
-    try:
-        return json.loads(raw)
-    except ValueError:
-        return {"__raw": raw[:300]}
 
 
 def md6_11():
@@ -1384,52 +1091,6 @@ def md6_12():
 PIN = "1111"
 
 
-def locked():
-    return "isKeyguardShowing=true" in adb("shell", "dumpsys", "window", check=False)
-
-
-def focus_window():
-    found = re.search(r"mCurrentFocus=Window\{[^ ]+ [^ ]+ ([^ }]+)", adb("shell", "dumpsys", "window", check=False))
-    return found.group(1) if found else ""
-
-
-def lock_phone():
-    adb("shell", "input", "keyevent", "KEYCODE_HOME")
-    time.sleep(1)
-    adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
-    time.sleep(3)
-
-
-def unlock_phone():
-    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
-    time.sleep(1)
-    adb("shell", "wm", "dismiss-keyguard", check=False)
-    time.sleep(1.5)
-    adb("shell", "input", "text", PIN)
-    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
-    time.sleep(2)
-
-
-def ring_screen(timeout):
-    """The ring's Answer and Decline on the screen (IncomingCallActivity, or the call notification): seconds waited."""
-    start = time.time()
-    while time.time() - start < timeout:
-        nodes = screen_nodes()
-        if node_with(nodes, r"^Answer$", package=APP) and node_with(nodes, r"^Decline$", package=APP):
-            return time.time() - start, nodes
-        time.sleep(0.3)
-    return None, []
-
-
-def ring_gone(timeout):
-    start = time.time()
-    while time.time() - start < timeout:
-        if not node_with(screen_nodes(), r"^Answer$", package=APP):
-            return time.time() - start
-        time.sleep(0.5)
-    return None
-
-
 def browser_call(video=False, e2ee=False):
     got = browser.evaluate(f"""moqui.call.startCall({{ calleeUserIdList: {json.dumps(state['phone_user'])}, video: {json.dumps(video)}, requireE2ee: {json.dumps(e2ee)} }})
         .then((s) => ({{ id: s.callSessionId, mode: s.call && s.call.encryptionMode, reason: s.reasonCode, errors: s.errors }}), (e) => ({{ error: String(e && (e.message || e)) }}))""")
@@ -1443,25 +1104,9 @@ def browser_call_state(call_id):
         current: moqui.call.state.current, status: c.statusId || c.status || null, legs: (c.legList || c.legs || []).map((l) => [l.userId, l.statusId || l.status]) }}; }})()""")
 
 
-def call_stats(page):
-    return page.evaluate("""(async () => { const pcs = [moqui.call.pc].filter(Boolean); const out = { phase: moqui.call.state.phase, in: {}, out: {},
-        e2ee: !!(moqui.callKeys && moqui.callKeys.state && moqui.callKeys.state.active),
-        mode: (moqui.call.state.calls[moqui.call.state.current] || {}).encryptionMode || null,
-        noDecrypt: /frames do not decrypt/i.test(document.body.innerText) };
-        for (const pc of pcs) { (await pc.getStats()).forEach((s) => {
-            if (s.type === 'inbound-rtp') out.in[s.kind] = (out.in[s.kind] || 0) + (s.bytesReceived || 0);
-            if (s.type === 'outbound-rtp') out.out[s.kind] = (out.out[s.kind] || 0) + (s.bytesSent || 0); }); }
-        return out; })()""")
-
-
 def flow(seconds=3):
     """Each side's bytes in and out over `seconds`."""
-    a = {"phone": call_stats(phone), "browser": call_stats(browser)}
-    time.sleep(seconds)
-    b = {"phone": call_stats(phone), "browser": call_stats(browser)}
-    return {side: {"phase": b[side]["phase"], "e2ee": b[side]["e2ee"], "mode": b[side]["mode"], "noDecrypt": b[side]["noDecrypt"],
-                   "in": {k: v - a[side]["in"].get(k, 0) for k, v in b[side]["in"].items()},
-                   "out": {k: v - a[side]["out"].get(k, 0) for k, v in b[side]["out"].items()}} for side in a}
+    return w.flow({"phone": phone, "browser": browser}, seconds)
 
 
 def browser_to_calls():
@@ -1619,23 +1264,6 @@ STEPS["md6-12"] = md6_12
 STEPS["md6-7"] = md6_7
 
 
-def run_step(name, fn):
-    adb("logcat", "-c", check=False)
-    say(f"== {name}")
-    try:
-        fn()
-    except Failed as err:
-        results.append((name, "FAILED", str(err)))
-        say(f"FAILED {name}: {err}")
-        try:
-            keep(f"{name}-failed", f"FAILED: {err}")
-        except Exception:  # noqa: BLE001 - the evidence is best effort here
-            pass
-        if not opts.keep_going:
-            raise
-
-
-
 def main():
     wanted = [s for s in opts.steps.split(",") if s] or list(STEPS)
     os.makedirs(opts.evidence, exist_ok=True)
@@ -1644,14 +1272,12 @@ def main():
         for name in wanted:
             if name not in STEPS:
                 fail(f"no step {name} (the steps: {', '.join(STEPS)})")
-            run_step(name, STEPS[name])
+            w.run_step(name, STEPS[name], opts.keep_going)
     except Failed:
         pass
     finally:
-        adb("shell", "rm", "-f", UI_DUMP, check=False)
-        for label, result, note in results:
-            print(f"  {result.upper():7} {label}: {note[:300]}")
-    bad = [label for label, result, _ in results if result != "pass"]
+        adb("shell", "rm", "-f", w.config.ui_dump, check=False)
+        bad = w.summary()
     sys.exit(1 if bad else 0)
 
 

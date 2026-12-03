@@ -1047,6 +1047,24 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   a screenshot, the logcat and its note in `target/android-checks/<date>-md6/`. Needs ntfy installed and opened once and
   the internet (ntfy.sh), mr-boss and mr-mantle in `runtime/components/addon`, a `./moq build` binary and python3's
   websocket-client.
+- `scripts/android-comms.sh` (+ `.py`; the helpers it shares with the MD6 walk are `scripts/android_walk.py`): the
+  Comms checks of plans/Testing-Needed.md on the emulator, when asked (not in `./moq test-all` or `accept-all`). It
+  serves mr-boss's acceptance spec `CommsAndroidFixtures` (a3.droid, a3.peer, a3.third and a3.other, their plain and
+  encrypted rooms) on `127.0.0.1:18501` with call media on, behind the MD6 walk's relay (`:18511`, through `adb
+  reverse`); installs the debug APK with its data cleared; signs three Chromiums in (a3.peer, a3.droid as the desktop,
+  a3.third); and walks, by step (`MOQUI_COMMS_STEPS`, or `hold` to start everything and run steps by hand): the phone
+  layout (the composer above the keyboard, a long press's vibration and the page's own, Back's order, Attach › Camera
+  and the photo picker), notifications by UnifiedPush and DebugRingReceiver open, in the background, swiped away, in
+  Doze and after a reboot (each one's time to the screen), a burst, out of order, read on the desktop, offline, an
+  encrypted room, Reply and Mark read in the shade, calls with a browser (voice to video and back, encrypted,
+  picture-in-picture, the screen off, a server page, the renderer killed, a second call held and swapped, Wi-Fi off
+  and on), and the messaging steps (a voice note, Send later, view-once, events, photos and their EXIF, faces, invite
+  links, location, screen security). Each step keeps a screenshot, the logcat and its note in
+  `target/android-checks/<date>-comms/`. ntfy.sh takes 250 messages a day from one address: the notification steps
+  send about 260 at their default counts (`MOQUI_COMMS_SOAK`, `MOQUI_COMMS_BURST`); `MOQUI_COMMS_PUSH=0` and
+  `MOQUI_COMMS_RING_LOCKED=0` run what can go without a push service. Needs ntfy installed and opened once, mr-boss
+  and mr-mantle in `runtime/components/addon`, a `./moq build --debug` binary and python3's websocket-client and
+  Pillow.
 - `VaultConfirmTest` (instrumented, as above): the vault's device memory dialog (`VaultConfirm.kt`) over the app's
   activity: its words are the app's strings with the time and the account line, Remember is not enabled at first,
   Open is yes, Not now and no answer are no, and an action it does not know asks nothing. One test, last of the run
