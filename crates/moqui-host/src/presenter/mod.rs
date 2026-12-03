@@ -20,6 +20,7 @@
 pub(crate) mod call;
 pub(crate) mod direct;
 pub(crate) mod link;
+pub(crate) mod route;
 pub(crate) mod services;
 
 use std::sync::{Arc, OnceLock, Weak};
@@ -148,6 +149,7 @@ pub fn install(factory: &Arc<ExecutionContextFactory>) {
     if on {
         link::start(factory, &presenter);
         call::start_checks(factory);
+        route::listen(factory);
     }
 }
 
@@ -199,8 +201,8 @@ impl BrowserSessions for Provider {
                 ));
             }
         }
-        if services::text(&session, "ownerInstanceId") != own_node(&factory) {
-            // AP2 sends it to the node that holds the worker's link
+        if !route::is_owner(&factory, &session) {
+            // a safety net: the session's runs start and resume at the node of its browser (route)
             return Err(BrowserError::Failed(
                 "the presenter's browser is on another node".into(),
             ));

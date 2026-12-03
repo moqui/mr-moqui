@@ -357,7 +357,7 @@ fn start_presenter_session(parameters: &Parameters, facade: &EntityFacade) -> Ou
 /// How many presenter sessions of the call are not ended.
 fn live_session_count(facade: &EntityFacade, call_id: &str) -> Result<i64, LibError> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    Ok(facade
+    facade
         .find(SESSION)?
         .eq("callSessionId", Value::string(call_id))
         .condition(moqui_core::entity::Condition::not_equals(
@@ -365,7 +365,7 @@ fn live_session_count(facade: &EntityFacade, call_id: &str) -> Result<i64, LibEr
             Value::string("AgpnEnded"),
         ))
         .use_cache(false)
-        .count()?)
+        .count()
 }
 
 /// `claim#PresenterSession` (internal, in a transaction of its own): with the call's row locked, the session's row
@@ -554,11 +554,20 @@ fn get_presenter_panel(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .collect())
 }
 
-/// Tell the worker to end the session (failure tolerant: the worker ends it anyway when the link drops).
+/// Tell the worker to end the session, from the node of its browser: another node asks that one ([`super::route`];
+/// failure tolerant: the worker ends it anyway when the link drops, and the owner's minute check closes it).
 pub(crate) fn end_on_worker(session: &EntityValue) {
     let Some(presenter) = presenter() else {
         return;
     };
+    if let Some(factory) = presenter.factory() {
+        if !super::route::is_owner(&factory, session) {
+            if let Some(facade) = factory.entity() {
+                super::route::ask_owner(&facade, session, "end", None);
+            }
+            return;
+        }
+    }
     let message = json!({ "type": "end", "session": text(session, "presenterSessionId"), "reason": "ended" });
     if let Err(err) = presenter.request(&text(session, "workerId"), message, std::time::Duration::from_secs(10)) {
         tracing::debug!(
@@ -713,9 +722,14 @@ fn request_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// Start the first queued request of a live session when none runs (failure tolerant: a request that cannot start
-/// fails and the next is tried).
+/// The queue of a session moves on, at the node of its browser ([`super::route`]).
 pub(crate) fn start_next(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
+    super::route::next(factory, facade, session_id);
+}
+
+/// Start the first queued request of a live session when none runs, on this node, its owner (failure tolerant: a
+/// request that cannot start fails and the next is tried).
+pub(crate) fn start_next_here(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, session_id: &str) {
     loop {
         let started = (|| -> Result<bool, LibError> {
             let Some(session) = one(facade, SESSION, "presenterSessionId", session_id)? else {
@@ -982,6 +996,32 @@ impl moqui_llm::presenter::PresenterHooks for Hooks {
         request: &moqui_llm::presenter::RoomRequest,
     ) -> moqui_llm::presenter::Routed {
         super::direct::room_request(factory, request)
+    }
+
+    fn resume_elsewhere(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str) -> bool {
+        let Some(facade) = factory.entity() else {
+            return false;
+        };
+        let session = one(&facade, REQUEST, "agentRunId", run_id).and_then(|request| match request {
+            Some(request) => one(
+                &facade,
+                SESSION,
+                "presenterSessionId",
+                &text(&request, "presenterSessionId"),
+            ),
+            None => Ok(None),
+        });
+        match session {
+            Ok(Some(session)) if !super::route::is_owner(factory, &session) => {
+                super::route::ask_owner(&facade, &session, "resume", Some(run_id));
+                true
+            }
+            Ok(_) => false,
+            Err(err) => {
+                tracing::error!("Assist presenter: the session of run {run_id} could not be read: {err}");
+                false
+            }
+        }
     }
 
     fn observe(&self, factory: &Arc<ExecutionContextFactory>, batch: &RunEvents) {

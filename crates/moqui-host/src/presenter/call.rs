@@ -477,6 +477,19 @@ fn check(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> Resul
             notify(facade, &row);
         }
     }
+    // the sessions ended lately, here or on another node whose ask did not come: their browsers close (the worker
+    // answers an ended one as not found)
+    let since = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 2 * CHECK_EVERY.as_millis() as i64);
+    let ended = facade
+        .find(SESSION)?
+        .eq("ownerInstanceId", Value::string(&node))
+        .eq("statusId", Value::string("AgpnEnded"))
+        .condition(moqui_core::entity::Condition::greater("endDate", since))
+        .use_cache(false)
+        .list()?;
+    for session in ended.values() {
+        super::services::end_on_worker(session);
+    }
     Ok(())
 }
 
