@@ -5,9 +5,9 @@
 // groups and the mail line, ChatDesktop; offline: server: false). ChatPalette is the palette's walk on the web. CallDirect
 // is the direct path (peer to peer); CallNetwork, the calls on shaped networks, runs only under sudo
 // scripts/call-network.sh and skips here, saying why. Chat's walks on the web with the users and number of
-// test/acceptance/ChatWalkFixtures: the invite links and the join page (ChatInvites), Add by phone number and a new chat
-// with a number (ChatPhoneNumbers), and Spam & blocked (ChatSpam).
+// test/acceptance/ChatWalkFixtures: Send later and Remind me (ChatSendLater), the invite links and the join page
+// (ChatInvites), Add by phone number and a new chat with a number (ChatPhoneNumbers), and Spam & blocked (ChatSpam).
 suite(["CallFlow", "CallGuestFlow", "MeetingBoards", "ChatLabels", "EncryptedCallFlow", "EncryptedChatFlow", "PhoneChat", "PhoneReactions", "ChatDetails", "ChatDesktop",
-    "ChatPalette", "ChatInvites", "ChatPhoneNumbers", "ChatSpam", "CallDirect", "CallNetwork"], {
+    "ChatPalette", "ChatSendLater", "ChatInvites", "ChatPhoneNumbers", "ChatSpam", "CallDirect", "CallNetwork"], {
     server: { components: ["basic-comms"], specs: ["CallClientFixtures", "CryptoClientFixtures", "ChatWalkFixtures"] },
 })

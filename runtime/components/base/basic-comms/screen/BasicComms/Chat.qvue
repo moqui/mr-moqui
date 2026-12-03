@@ -3685,7 +3685,8 @@ const chatRoom = {
         nameOf(userId, fallback) {
             if (!userId) return fallback || t('Someone');
             if (this.names[userId]) return this.names[userId];
-            const person = this.members.find((item) => item.userId === userId);
+            // a text member or another outside actor: by its actor id (a membership line's chatActorId)
+            const person = this.members.find((item) => item.userId === userId || (item.chatActorId && item.chatActorId === userId));
             return (person && person.name) || fallback || userId;
         },
         mergeNames(map) { if (map) Object.keys(map).forEach((id) => { if (map[id]) this.names[id] = map[id]; }); },

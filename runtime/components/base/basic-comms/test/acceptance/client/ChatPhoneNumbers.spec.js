@@ -2,7 +2,8 @@
 // chat.walk.a, the owner of a plain private room, adds an outside number in the members pane's Add by phone number, with
 // the person's name and their consent (Add waits for it), on chat.walk.a's number for room texts; the member is listed by
 // name, number and the number they get texts from, with the welcome text not sent (the walk's SMS bridge is disabled), the
-// composer says each message also goes as a text, and the room has the line of the add. Take out of the room removes them.
+// composer says each message also goes as a text, and the room's line of the add names them as the room does, both as it
+// comes and when the room is opened again. Take out of the room removes them.
 // Then a new direct message to a phone number: the picker offers to text the typed number, Start opens that number's text
 // room, with the SMS banner and Text message in its composer. The user and the number are ChatWalkFixtures'. An acceptance
 // test (a walk against the suite's server):
@@ -103,8 +104,8 @@ feature(
             return {before, memberText, lineLive, lineOpened, left: (after.memberList || []).length}
         },
         then({before, memberText, lineLive, lineOpened, left}) {
-            lineLive.startsWith("Chat Walk A added ") && lineLive.endsWith(" by text")
-            lineOpened.startsWith("Chat Walk A added ") && lineOpened.endsWith(" by text")
+            lineLive == "Chat Walk A added Pat Walker by text"
+            lineOpened == "Chat Walk A added Pat Walker by text"
             !before.addEnabled
             before.cost.includes("With 1 text members, one message is 1 texts")
             memberText.includes("Pat Walker")
