@@ -32,11 +32,20 @@ RCS labels ([Rich messages](#rich-messages) and below).
 
 ## How it works
 
-- **The bridge and its number.** An RCS bridge is a chat bridge of network RCS whose adapter is `rcs-twilio` or
-  `rcs-sinch`. It has exactly one number, its home number (below), given it in System, Voice, Numbers (Texts through)
-  as an SMS bridge is. A second number is refused (`rcsOneNumber`), and so is a number that is not the bridge's home
-  number (`notHomeNumber`). Several numbers on one RCS bridge are later work: they need each person's replies and
-  opt-out followed across the bridge's numbers, since the agent's thread is one for all of them.
+- **The bridge and its numbers.** An RCS bridge is a chat bridge of network RCS whose adapter is `rcs-twilio` or
+  `rcs-sinch`. Its numbers are given it in System, Voice, Numbers (Texts through) as an SMS bridge's are. Its first
+  number is its home number (below): another is refused until the home number is the bridge's (`notHomeNumber`), and
+  the home number cannot leave the bridge, or be deleted, while the bridge has others (`homeNumberInUse`). After that
+  it takes any number of ours ([plan](../../plans/Comms-Messaging2.md#1-follow-ups)). The person has one thread with
+  the agent for all of them, so:
+  - **Each person's own number.** An RCS message names the agent, not a number. It comes to the room of the bridge's
+    number the person's latest conversation on the bridge was on (the room whose last event, theirs or ours, is the
+    newest: `Sms.js` `agentNumberOf`); a person with none comes to the home number's room. A reply from a room goes
+    from its number, and so does its SMS fallback, so the person keeps the number they know.
+  - **The opt-out across them.** A STOP to any of the bridge's numbers, or on RCS, opts the person out of all of them;
+    a START on any opts them back in to all; a HELP is kept on all. A send is refused while any number of the bridge
+    has the person's STOP, so a number given to the bridge after a STOP holds it too. Typing and read receipts follow
+    the same rule.
 - **The room.** One room for each outside number, `ours/theirs`, as for SMS. It is named after their number, and its
   topic says "RCS and texts".
   - The person's RCS replies come into it.
@@ -54,14 +63,16 @@ RCS labels ([Rich messages](#rich-messages) and below).
   (System, Voice, Fraud). Two refusals keep it on an SMS bridge, both with reason `systemNumber`:
   - Numbers refuses to give the system's number an RCS bridge.
   - Fraud refuses to make a number of an RCS bridge the system's number.
-- **The home number.** An RCS message that comes in names the agent, not a number. It goes to the room of the
+- **The home number.** An RCS message from a person with no conversation on the bridge goes to the room of the
   bridge's home number:
   - Twilio's `fallbackFrom`;
   - Sinch's `smsSender`.
 
   Set it in the bridge's configuration first, then give that number the bridge in Numbers. Until the number has the
-  bridge, the RCS messages are left (`unknownNumber`). Chat Bridges refuses a home number that is not the bridge's
-  number, and refuses to make a bridge RCS while it has several numbers or the system's.
+  bridge, those RCS messages are left (`unknownNumber`). Chat Bridges refuses a home number that is not one of the
+  bridge's numbers, and refuses to make a bridge RCS while it has the system's number. The adapters mark an RCS
+  message as to the agent (`toAgent` of `receive#Sms`), with the home number as its number; `receive#Sms` then takes
+  the person's own number of the bridge.
 - **The fallback.** `smsFallback` is true by default: a phone with no RCS gets the message as SMS, or as MMS for a
   file, from the room's number. Set it false to send RCS only; a phone with no RCS then gets nothing, and the
   delivery fails. RCS-only is a setting of the whole bridge. A switch for one room or one message is later work
@@ -239,7 +250,7 @@ Twilio's RCS is generally available since 2025-08-26 ([send RCS](https://www.twi
 
 **In.**
 - An RCS message's `From` is `rcs:+1…` and its `To` is the agent's `rcs:` address. The prefix is taken off, and our
-  number is `fallbackFrom`. A sender that is not in E.164 (a short code) is taken as `sms-twilio` takes it: a room of
+  number is `fallbackFrom`, or the person's own number of a bridge of several (above). A sender that is not in E.164 (a short code) is taken as `sms-twilio` takes it: a room of
   its own.
 - An SMS reply to a number is read as for `sms-twilio`.
 - A place: `Latitude`, `Longitude`, `Label`, `Address`.
@@ -292,8 +303,9 @@ number.
 - `location_message`: a place;
 - `choice_response_message`: a tapped suggestion, its `postback_data`.
 
-An RCS message's `sender_id` is not read, since it is the agent's and not a number: our number is `smsSender`. An
-`OPT_OUT` or `OPT_IN` on the `RCS` channel is a STOP or START, as an SMS one is. An `sms-sinch` bridge still leaves
+An RCS message's `sender_id` is not read, since it is the agent's and not a number: our number is `smsSender`, or the
+person's own number of a bridge of several (above). An `OPT_OUT` or `OPT_IN` on the `RCS` channel is a STOP or START, as
+an SMS one is, for every number of the bridge. An `sms-sinch` bridge still leaves
 every RCS message.
 
 **The path.** A delivery report's `channel_identity.channel` gives it: `RCS`, `SMS` or `MMS`. `SWITCHING_CHANNEL`
@@ -351,7 +363,11 @@ second:
 - a reply to a fallback text, to the RCS room and to a same-provider, same-account SMS bridge's room (Twilio and
   Sinch); left for another provider's, another account's and a disabled bridge's, and outside the bridge's webhook;
   the webhook mark put back after an error;
-- one number per RCS bridge, its home number; the network and adapter agreeing in Chat Bridges; a short-code sender;
+- an RCS bridge's numbers: its home number first, then any, the home number kept while there are others; the network
+  and adapter agreeing in Chat Bridges, the home number one of the bridge's; a short-code sender;
+- several numbers (Twilio and Sinch): an RCS message to the person's own number, a new person's to the home number,
+  the fallback from the room's number; a STOP or an RCS opt-out on one number for all, START for all, a number given
+  later held by the STOP;
 - the RCS opt-out;
 - the system's number kept on SMS;
 - rich messages: Twilio's content and send (a card, a text with buttons without the fallback, a carousel), its delete

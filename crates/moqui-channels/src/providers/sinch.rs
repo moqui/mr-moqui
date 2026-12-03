@@ -822,6 +822,7 @@ fn receipt(event: &Json, report: &Json, rcs: bool) -> Result<SmsEvent, WebhookRe
             return Ok(SmsEvent::Path {
                 remote_event_id: id.to_string(),
                 path: Path::Fallback,
+        to_agent: on_rcs,
             })
         }
         // QUEUED_ON_CHANNEL (taken by the SMS channel: the text was accepted already), SWITCHING_CHANNEL (a fallback)

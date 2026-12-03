@@ -143,6 +143,10 @@ pub(crate) fn received(bridge: &BridgeInfo, settings: &Settings, text: &Inbound)
     if let Some(words) = &text.text {
         parameters.insert("text".to_string(), Value::string(words));
     }
+    // an RCS message to the agent: the person's own number of the bridge, not the home number, is ours
+    if text.to_agent {
+        parameters.insert("toAgent".to_string(), Value::Bool(true));
+    }
     if text.owner_echo {
         parameters.insert("ownerEcho".to_string(), Value::Bool(true));
     }

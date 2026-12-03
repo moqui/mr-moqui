@@ -25,7 +25,9 @@
 //!   a file, a card for words and a file), which Sinch renders for each channel.
 //! - **In.** The `RCS` channel's `MESSAGE_INBOUND` too: `text_message`, `media_message`, `location_message` (a place)
 //!   and `choice_response_message` (a tapped suggestion: its `postback_data`). Its `sender_id` is not read (it is no
-//!   number): our number is `smsSender`. An `OPT_OUT` on the `RCS` channel is a STOP.
+//!   number): our number is `smsSender`, and the message is [`Inbound::to_agent`](crate::sms::Inbound::to_agent)
+//!   (`receive#Sms` takes the person's own number of a bridge of several). An `OPT_OUT` on the `RCS` channel is a STOP,
+//!   for every number of the bridge.
 //! - **The path.** A delivery report's `channel_identity.channel` (`RCS`, `SMS`, `MMS`); `SWITCHING_CHANNEL` (RCS
 //!   failed, the next channel is tried) is the fallback's.
 //! - **Rich messages** (plans/archive/Comms-Messaging.md §18.3 phase 13, [`rich_message`]): a text with chips is a

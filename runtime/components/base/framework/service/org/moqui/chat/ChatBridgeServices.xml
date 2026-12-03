@@ -1223,8 +1223,9 @@ along with this software (see the LICENSE.md file). If not, see
             configJson (JSON; its secrets are kept encrypted; empty keeps the old; its publicKey is also kept as
             webhookPublicKey, its webhookToleranceSeconds as webhookToleranceSeconds), inboundToken (its hash is kept; empty keeps the
             old), sendsPerMinute, disabled (Y stops its deliveries and input; N lets the worker start it). The worker is woken.
-            The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...), and an RCS bridge has one number,
-            its home number (fallbackFrom or smsSender), never the system's (plans/archive/Comms-Messaging.md §16).
+            The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...), and an RCS bridge's home number
+            (fallbackFrom or smsSender) is one of its numbers when it has any, never the system's (plans/archive/Comms-Messaging.md
+            §16; several numbers: plans/Comms-Messaging2.md §1).
             On an all-in-one node a new bridge's id skips the ids its paired node's bridges have, and a bridge a paired node
             holds is refused (EdgeClaims.secas.xml, plans/archive/Edge-Node.md §10).</description>
         <in-parameters>
@@ -1297,19 +1298,19 @@ along with this software (see the LICENSE.md file). If not, see
                 if (numbers.some((number) => number.roomTextsEnabled === 'Y')) {
                     ec.message.addError(ec.l10n.localize('A number on this bridge carries rooms\' text members, and a JMP number takes no automated texts: turn them off first')); return }
             }
-            // an RCS bridge (plans/archive/Comms-Messaging.md §16, phase 10): one number, its home number, never the system's
+            // an RCS bridge (plans/archive/Comms-Messaging.md §16, phase 10; Comms-Messaging2 §1): its home number one of its
+            // numbers, never the system's
             if (row.typeEnumId === 'CbtRcs' && !created) {
                 const numbers = Array.from(ec.entity.find('moqui.call.PhoneNumber').condition('messagingBridgeId', row.chatBridgeId).disableAuthz().list())
                         .map((number) => number.phoneNumber)
                 const system = (ec.entity.find('moqui.call.VoicePolicy').condition('voicePolicyId', 'DEFAULT').disableAuthz().one() || {}).smsSystemNumber
-                if (numbers.length > 1) { ec.message.addError(ec.l10n.localize('An RCS bridge has one number, its home number: move the others to an SMS bridge first')); return }
                 if (system && numbers.includes(system)) {
                     ec.message.addError(ec.l10n.localize('The system\'s number is on this bridge, and the system texts stay on an SMS bridge: choose another system number first')); return }
                 let config = {}
                 try { config = JSON.parse(String(row.configJson || '{}')) || {} } catch (err) { config = {} }
                 const home = String(config.fallbackFrom || config.smsSender || '').trim()
-                if (numbers.length === 1 && home !== numbers[0]) {
-                    ec.message.addError(ec.l10n.localize('An RCS bridge\'s home number (fallbackFrom on Twilio, smsSender on Sinch) is its number') + ': ' + numbers[0]); return }
+                if (numbers.length && !numbers.includes(home)) {
+                    ec.message.addError(ec.l10n.localize('An RCS bridge\'s home number (fallbackFrom on Twilio, smsSender on Sinch) is one of its numbers') + ': ' + numbers.sort().join(', ')); return }
             }
             if (created) row.create(); else row.update()
             chatBridgeId = row.chatBridgeId

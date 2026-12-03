@@ -500,8 +500,10 @@ function checkSend(p) {
   }
   const classRefusal = destinationRefusal(dest, userId)
   if (classRefusal) return no(classRefusal.reasonCode, classRefusal.text)
-  const optOut = one(OPT_OUT, { phoneNumber: from, otherNumber: dest.number })
-  if (optOut && optOut.optedOut === 'Y') return no('optedOut', 'This person replied STOP; texts to them are not sent until they reply START')
+  // a STOP to any number of an RCS bridge holds for all of them (optOutNumbers)
+  const optedOut = find(OPT_OUT).condition('phoneNumber', 'in', optOutNumbers(from)).condition('otherNumber', dest.number)
+    .condition('optedOut', 'Y').count() > 0
+  if (optedOut) return no('optedOut', 'This person replied STOP; texts to them are not sent until they reply START')
   const promotional = isTrue(p.isPromotional)
   if (promotional) {
     if (!consented(from, dest.number)) return no('consentRequired', 'A promotional text needs the person\'s consent, and none is recorded')
@@ -591,33 +593,51 @@ function keywordOf(text) {
 }
 
 /**
- * Internal: keep a pair's opt-out after a keyword (in a transaction of its own). With messageMillis (the provider's
- * time of the message, which its signature covers) a STOP or START older than the message of the last STOP or START
- * applied by its time (keywordDate) is stale and changes nothing, so an old signed request posted again cannot undo a
- * later keyword (SEC-COM-90). Only a STOP or START with its message time sets keywordDate: a HELP, or a STOP the
- * provider refused a send for, which have no time of the person's, never make a later keyword stale. changedDate is
- * when this server changed the row. outcome noted or stale.
+ * The numbers of ours a person's keyword to ours covers: ours, and on an RCS bridge every number of the bridge
+ * (Comms-Messaging2 §1): the person writes to one agent for all of them, and a fallback text may come from any, so a
+ * STOP to one stops them all and a START starts them all again. Sorted, so rows are locked in one order.
+ */
+function optOutNumbers(ours) {
+  const number = blank(ours) ? null : one(NUMBER, { phoneNumber: ours })
+  const bridge = number && !blank(number.messagingBridgeId) ? one(BRIDGE, { chatBridgeId: number.messagingBridgeId }) : null
+  if (!bridge || bridge.typeEnumId !== 'CbtRcs') return [ours]
+  const all = new Set(rows(NUMBER, { messagingBridgeId: bridge.chatBridgeId }).map((row) => row.phoneNumber))
+  all.add(ours)
+  return Array.from(all).sort()
+}
+
+/**
+ * Internal: keep a pair's opt-out after a keyword (in a transaction of its own), for each of optOutNumbers(ourNumber).
+ * With messageMillis (the provider's time of the message, which its signature covers) a STOP or START older than the
+ * message of the last STOP or START applied by its time (keywordDate) is stale and changes nothing, so an old signed
+ * request posted again cannot undo a later keyword (SEC-COM-90). Only a STOP or START with its message time sets
+ * keywordDate: a HELP, or a STOP the provider refused a send for, which have no time of the person's, never make a later
+ * keyword stale. changedDate is when this server changed the row. outcome noted, or stale when no row changed.
  */
 function noteKeyword(p) {
   const keyword = p.keyword
   if (!['STOP', 'START', 'HELP'].includes(keyword)) return {}
-  const row = find(OPT_OUT).condition({ phoneNumber: p.ourNumber, otherNumber: p.theirNumber }).forUpdate(true).one()
   const at = p.messageMillis != null && !Number.isNaN(Number(p.messageMillis)) ? Number(p.messageMillis) : null
-  const fields = { lastKeyword: keyword, changedDate: ec.user.nowTimestamp }
-  if (keyword !== 'HELP') {
-    if (row && at != null && row.keywordDate != null && at < Number(row.keywordDate)) return { outcome: 'stale' }
-    fields.optedOut = keyword === 'STOP' ? 'Y' : 'N'
-    if (at != null) fields.keywordDate = new Date(at)
+  let noted = false
+  for (const ours of optOutNumbers(p.ourNumber)) {
+    const row = find(OPT_OUT).condition({ phoneNumber: ours, otherNumber: p.theirNumber }).forUpdate(true).one()
+    const fields = { lastKeyword: keyword, changedDate: ec.user.nowTimestamp }
+    if (keyword !== 'HELP') {
+      if (row && at != null && row.keywordDate != null && at < Number(row.keywordDate)) continue
+      fields.optedOut = keyword === 'STOP' ? 'Y' : 'N'
+      if (at != null) fields.keywordDate = new Date(at)
+    }
+    if (row) {
+      row.setFields(fields, true, null, null)
+      row.update()
+    } else {
+      const created = ec.entity.makeValue(OPT_OUT)
+      created.setFields(Object.assign({ phoneNumber: ours, otherNumber: p.theirNumber, optedOut: 'N' }, fields), true, null, null)
+      created.create()
+    }
+    noted = true
   }
-  if (row) {
-    row.setFields(fields, true, null, null)
-    row.update()
-  } else {
-    const created = ec.entity.makeValue(OPT_OUT)
-    created.setFields(Object.assign({ phoneNumber: p.ourNumber, otherNumber: p.theirNumber, optedOut: 'N' }, fields), true, null, null)
-    created.create()
-  }
-  return { outcome: 'noted' }
+  return { outcome: noted ? 'noted' : 'stale' }
 }
 
 /**
@@ -684,6 +704,30 @@ function placeText(place) {
 }
 
 /**
+ * The number of ours an RCS message from theirs to the agent of bridge chatBridgeId comes to (it names none): of the
+ * bridge's numbers, the one of the person's latest conversation on the bridge (its room's last event, theirs or ours),
+ * so a bridge of several numbers answers each person from the number they know; null when they have none (the bridge's
+ * home number, the adapter's ourNumber, then takes it).
+ */
+function agentNumberOf(chatBridgeId, theirs) {
+  const bridge = one(BRIDGE, { chatBridgeId })
+  if (!bridge || bridge.typeEnumId !== 'CbtRcs' || !isE164(theirs)) return null
+  const numbers = rows(NUMBER, { messagingBridgeId: chatBridgeId }).map((row) => row.phoneNumber).sort()
+  if (!numbers.length) return null
+  const mappings = Array.from(find(MAPPING).condition('chatBridgeId', chatBridgeId).condition('externalRoomId', 'in', numbers.map((ours) => pairKey(ours, theirs)))
+    .condition('thruDate', null).list())
+  let best = null
+  let bestAt = -1
+  for (const mapping of mappings) {
+    const room = one(ROOM, { chatRoomId: mapping.chatRoomId })
+    const at = room ? ms(room.lastEventDate) || 0 : 0
+    const ours = String(mapping.externalRoomId).split('/')[0]
+    if (at > bestAt || (at === bestAt && best != null && ours < best)) { best = ours; bestAt = at }
+  }
+  return best
+}
+
+/**
  * Internal (the adapter's webhook, after it checked the provider's signature): a text from theirNumber to ourNumber.
  * ourNumber must have messaging through chatBridgeId (else outcome ignored, reasonCode unknownNumber). A STOP, START or HELP
  * keeps the pair's opt-out (STOP and START once for the message). The pair room is found or made, then the text goes through ingest#Event as the provider's
@@ -693,6 +737,11 @@ function receive(p) {
   let ours = voice('toE164', { phoneNumber: p.ourNumber }).number
   const theirs = voice('toE164', { phoneNumber: p.theirNumber }).number || String(p.theirNumber || '').replace(/[^0-9+]/g, '').slice(0, 20)
   let number = ours ? one(NUMBER, { phoneNumber: ours }) : null
+  // an RCS message to the agent (toAgent: ourNumber is the bridge's home number): the person's own number of the bridge
+  if (isTrue(p.toAgent)) {
+    const own = agentNumberOf(p.chatBridgeId, theirs)
+    if (own && own !== ours) { ours = own; number = one(NUMBER, { phoneNumber: own }) }
+  }
   // a group text (recipientList: every number it went to): our number is the one of them on this bridge
   const recipients = numberSet(p.recipientList)
   if ((!number || number.messagingBridgeId !== p.chatBridgeId) && recipients.length) {

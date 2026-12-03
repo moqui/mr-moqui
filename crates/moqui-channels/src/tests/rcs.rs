@@ -604,7 +604,7 @@ fn the_webhook_mark_is_put_back_after_a_hand_over_also_when_it_fails() {
 }
 
 #[test]
-fn an_rcs_bridge_has_one_number_its_home_number_never_the_systems() {
+fn an_rcs_bridge_takes_more_numbers_after_its_home_number_never_the_systems() {
     let bed = twilio_bed();
     let _entered = bed.ctx.enter();
     admin(&bed, "VoiceAdmin");
@@ -619,10 +619,9 @@ fn an_rcs_bridge_has_one_number_its_home_number_never_the_systems() {
     let (reason, error) = store(OURS, BRIDGE);
     assert_eq!(reason, "systemNumber");
     assert!(error.contains("sign-in codes"), "{error}");
-    // a second number on the RCS bridge: refused, its replies and STOPs would come to the home number's pair
+    // a second number on the RCS bridge, its home number already there (Comms-Messaging2 §1)
     let (reason, error) = store(OTHER, BRIDGE);
-    assert_eq!(reason, "rcsOneNumber");
-    assert!(error.contains("one number"), "{error}");
+    assert!(reason.is_empty() && error.is_empty(), "{reason} {error}");
     // a number of an RCS bridge never becomes the system's
     let out = call(
         "org.moqui.call.VoiceServices.update#VoicePolicy",
@@ -653,10 +652,26 @@ fn an_rcs_bridge_has_one_number_its_home_number_never_the_systems() {
     assert!(error.contains("fallbackFrom"), "{error}");
     let (reason, error) = store(home, "RCS2");
     assert!(reason.is_empty() && error.is_empty(), "{reason} {error}");
+    // then any number
+    let (reason, error) = store("+15550007000", "RCS2");
+    assert!(reason.is_empty() && error.is_empty(), "{reason} {error}");
+    // the home number stays while the bridge has others: a new person's RCS messages come to it
+    let (reason, _) = store(home, "");
+    assert_eq!(reason, "homeNumberInUse");
+    let out = call(
+        "org.moqui.call.VoiceServices.delete#PhoneNumber",
+        &[("phoneNumber", text(home))],
+    );
+    assert_eq!(out_text(&out, "reasonCode"), "homeNumberInUse");
+    assert!(!errors().is_empty());
+    assert_eq!(
+        bed.one("moqui.call.PhoneNumber", &[("phoneNumber", text(home))])["messagingBridgeId"],
+        "RCS2"
+    );
 }
 
 #[test]
-fn a_bridges_network_and_adapter_agree_and_an_rcs_bridge_keeps_one_number() {
+fn a_bridges_network_and_adapter_agree_and_an_rcs_bridges_home_number_is_one_of_its_numbers() {
     let bed = twilio_bed();
     let _entered = bed.ctx.enter();
     admin(&bed, "ChatBridgeAdmin");
@@ -711,7 +726,7 @@ fn a_bridges_network_and_adapter_agree_and_an_rcs_bridge_keeps_one_number() {
         ])
     };
     assert!(to_rcs("SMS4", FOURTH).contains("system"));
-    // SMS3 with two numbers: not made an RCS bridge
+    // SMS3 with two numbers: an RCS bridge only with one of them its home number
     row(
         &bed.facade,
         "moqui.call.PhoneNumber",
@@ -722,7 +737,12 @@ fn a_bridges_network_and_adapter_agree_and_an_rcs_bridge_keeps_one_number() {
             ("routeId", text("alice")),
         ],
     );
-    assert!(to_rcs("SMS3", THIRD).contains("one number"));
+    assert!(to_rcs("SMS3", "+15550001234").contains(THIRD));
+    assert_eq!(
+        to_rcs("SMS3", THIRD),
+        "",
+        "several numbers, the home number one of them"
+    );
     // SMS2 with its one number: only with it as the home number
     assert!(to_rcs("SMS2", "+15550009000").contains(OTHER));
     assert_eq!(to_rcs("SMS2", OTHER), "");
@@ -849,6 +869,117 @@ fn a_sinch_reply_to_a_fallback_text_goes_to_a_same_account_sms_bridges_room() {
     // SMS4 is another app's: left
     bed.sinch_event(&sms_in("01S3", FOURTH, "Another app"));
     assert_eq!(bed.rooms_with("SMS4", FOURTH), 0);
+}
+
+// ---- several numbers on one RCS bridge (plans/Comms-Messaging2.md §1) ----
+
+impl Bed {
+    /// Give `number` (one of the bed's, routed to alice) to the RCS bridge, granted to alice.
+    fn give_number(&self, number: &str) {
+        {
+            let _authz = self.ctx.disable_authz();
+            let mut row = self
+                .facade
+                .find("moqui.call.PhoneNumber")
+                .unwrap()
+                .eq("phoneNumber", text(number))
+                .one()
+                .unwrap()
+                .unwrap();
+            row.set("messagingBridgeId", text(BRIDGE));
+            row.update(&self.facade).unwrap();
+        }
+        row(
+            &self.facade,
+            "moqui.call.PhoneNumberUser",
+            &[
+                ("phoneNumber", text(number)),
+                ("userId", text("alice")),
+                ("fromDate", Value::I64(now() - 60_000)),
+            ],
+        );
+    }
+
+    /// The opt-out of THEIRS from `ours`: its `optedOut`, or empty with none.
+    fn opted(&self, ours: &str) -> String {
+        let key = [("phoneNumber", text(ours)), ("otherNumber", text(THEIRS))];
+        if self.count("moqui.call.SmsOptOut", &key) == 0 {
+            return String::new();
+        }
+        self.one("moqui.call.SmsOptOut", &key)["optedOut"].clone()
+    }
+
+    /// `check#SmsSend` of a text from `ours` to THEIRS: its reasonCode, empty when it may go.
+    fn may_text(&self, ours: &str) -> String {
+        let _authz = self.ctx.disable_authz();
+        let out = ok(
+            "org.moqui.call.SmsServices.check#SmsSend",
+            &[("fromNumber", text(ours)), ("toNumber", text(THEIRS))],
+        );
+        out_text(&out, "reasonCode")
+    }
+}
+
+#[test]
+fn an_rcs_message_comes_to_the_persons_own_number_and_a_stop_holds_for_every_number_of_the_bridge() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    bed.give_number(OTHER);
+    // the person texts our second number (a reply to its fallback): its room, on this bridge
+    let response = bed.rcs_in(THEIRS, OTHER, &[("Body", "Hi on the other number")]);
+    assert_eq!(status(&response), 200, "{:?}", String::from_utf8_lossy(&response.body));
+    let other = bed.room_on(BRIDGE, OTHER, THEIRS).expect("the second number's room");
+    // their RCS message names no number: it comes to that room, their number of the bridge, not the home number's
+    bed.rcs_in(&format!("rcs:{THEIRS}"), AGENT, &[("Body", "Via RCS")]);
+    assert_eq!(bed.messages(&other).last().unwrap().1, "Via RCS");
+    assert!(bed.room(THEIRS).is_none(), "no room on the home number");
+    // a new person's comes to the home number
+    let new = "+15557770000";
+    bed.rcs_in(&format!("rcs:{new}"), AGENT, &[("Body", "Hello")]);
+    assert!(bed.room(new).is_some(), "the home number's room");
+    // the reply from the second number's room falls back from it
+    bed.send(&other, "Thanks", &[]);
+    bed.round(0);
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "FallbackFrom"), Some(OTHER));
+    // their latest conversation is on the home number now: their RCS comes there
+    bed.rcs_in(THEIRS, OURS, &[("Body", "To the home number")]);
+    let home = bed.room(THEIRS).expect("the home number's room");
+    bed.rcs_in(&format!("rcs:{THEIRS}"), AGENT, &[("Body", "Via RCS again")]);
+    assert_eq!(bed.messages(&home).last().unwrap().1, "Via RCS again");
+
+    // a STOP to one number stops every number of the bridge, and a START on RCS starts them all again
+    bed.rcs_in(THEIRS, OTHER, &[("Body", "STOP")]);
+    assert_eq!((bed.opted(OURS), bed.opted(OTHER)), ("Y".to_string(), "Y".to_string()));
+    assert_eq!(bed.may_text(OURS), "optedOut");
+    bed.rcs_in(&format!("rcs:{THEIRS}"), AGENT, &[("Body", "START")]);
+    assert_eq!((bed.opted(OURS), bed.opted(OTHER)), ("N".to_string(), "N".to_string()));
+    assert_eq!(bed.may_text(OURS), "");
+    // a number given to the bridge after a STOP is held by it too
+    bed.rcs_in(THEIRS, OURS, &[("Body", "STOP")]);
+    bed.give_number(FOURTH);
+    assert_eq!(bed.may_text(FOURTH), "optedOut");
+}
+
+#[test]
+fn a_sinch_rcs_message_comes_to_the_persons_own_number_and_an_rcs_opt_out_holds_for_every_number() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.give_number(OTHER);
+    let sms_in = json!({"app_id": "app-1", "project_id": "proj-1", "accepted_time": "2026-11-01T12:00:00Z",
+        "message": {"id": "01M1", "direction": "TO_APP", "contact_message": {"text_message": {"text": "Hi"}},
+            "channel_identity": {"channel": "SMS", "identity": digits(THEIRS), "app_id": "app-1"},
+            "sender_id": digits(OTHER), "accept_time": "2026-11-01T12:00:00Z"}});
+    assert_eq!(status(&bed.sinch_event(&sms_in)), 200);
+    let other = bed.room_on(BRIDGE, OTHER, THEIRS).expect("the second number's room");
+    bed.sinch_event(&sinch_rcs_in("01M2", json!({"text_message": {"text": "Via RCS"}})));
+    assert_eq!(bed.messages(&other).last().unwrap().1, "Via RCS");
+    assert!(bed.room(THEIRS).is_none(), "no room on the home number");
+    // an opt-out on the RCS channel (to smsSender, the home number) holds for both
+    bed.sinch_event(&json!({"app_id": "app-1", "project_id": "proj-1",
+        "opt_out_notification": {"request_id": "opt-2", "channel": "RCS", "identity": digits(THEIRS),
+            "status": "OPT_OUT_SUCCEEDED"}}));
+    assert_eq!((bed.opted(OURS), bed.opted(OTHER)), ("Y".to_string(), "Y".to_string()));
 }
 
 // ---- rich messages, read receipts and typing (§18.3 phase 13) ----

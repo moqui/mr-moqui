@@ -1373,13 +1373,18 @@ function storeNumber(p) {
     if (pol.smsSystemNumber === phoneNumber) {
       return refuse('systemNumber', 'This number sends the system\'s own texts (sign-in codes), which stay on an SMS bridge; choose another number for RCS, or another system number first')
     }
-    // phase 1: an RCS bridge has one number, its home number (several need routing and opt-out per person across them)
-    const others = find(NUMBER).condition('messagingBridgeId', bridge.chatBridgeId).condition('phoneNumber', 'not-equals', phoneNumber).count()
-    if (others > 0) return refuse('rcsOneNumber', 'An RCS bridge has one number, its home number, and this bridge has one already')
-    if (rcsHomeNumber(bridge) !== phoneNumber) {
-      return refuse('notHomeNumber', 'An RCS bridge\'s number is its home number: set the bridge\'s fallbackFrom (Twilio) or smsSender (Sinch) to this number first')
+    // several numbers (Comms-Messaging2 §1): each person's RCS messages come to the number of their latest conversation
+    // on the bridge (Sms.js agentNumberOf) and a STOP holds for all its numbers; a new person's come to the home number,
+    // so it is the bridge's first number
+    const home = rcsHomeNumber(bridge)
+    const homeRow = home && home !== phoneNumber ? one(NUMBER, { phoneNumber: home }) : null
+    if (home !== phoneNumber && (!homeRow || homeRow.messagingBridgeId !== bridge.chatBridgeId)) {
+      return refuse('notHomeNumber', 'An RCS bridge\'s first number is its home number: set the bridge\'s fallbackFrom (Twilio) or smsSender (Sinch) to this number, or give the bridge its home number first')
     }
   }
+  // the home number of an RCS bridge with other numbers stays on it: a new person's RCS messages come to it
+  const homeRefusal = homeStillNeeded(phoneNumber, p.messagingBridgeId === undefined ? undefined : (blank(p.messagingBridgeId) ? null : p.messagingBridgeId))
+  if (homeRefusal) return homeRefusal
   const fields = { voiceTrunkId: p.voiceTrunkId || null, routeTypeEnumId, routeId: p.routeId || null,
     emergencyLocationId: p.emergencyLocationId || null, description: p.description || null }
   // left as it is when not given (a caller from before C4-SMS)
@@ -1412,11 +1417,28 @@ function storeNumber(p) {
   return { phoneNumber }
 }
 
+/**
+ * The refusal (homeNumberInUse) of moving phoneNumber to bridge nextBridgeId (null: none; undefined: not changing) when it is
+ * the home number of the RCS bridge it is on and that bridge has other numbers; else null.
+ */
+function homeStillNeeded(phoneNumber, nextBridgeId) {
+  if (nextBridgeId === undefined) return null
+  const row = one(NUMBER, { phoneNumber })
+  if (!row || blank(row.messagingBridgeId) || row.messagingBridgeId === nextBridgeId) return null
+  const bridge = one('moqui.chat.ChatBridge', { chatBridgeId: row.messagingBridgeId })
+  if (!bridge || bridge.typeEnumId !== 'CbtRcs' || rcsHomeNumber(bridge) !== phoneNumber) return null
+  const others = find(NUMBER).condition('messagingBridgeId', bridge.chatBridgeId).condition('phoneNumber', 'not-equals', phoneNumber).count()
+  if (!others) return null
+  return refuse('homeNumberInUse', 'This is the home number of an RCS bridge with other numbers: a new person\'s RCS messages come to it. Move the others first, or make another of them the home number')
+}
+
 function deleteNumber(p) {
   const denied = notAdmin()
   if (denied) return denied
   const row = one(NUMBER, { phoneNumber: p.phoneNumber })
   if (!row) return refuse('notFound', 'Number not found')
+  const homeRefusal = homeStillNeeded(row.phoneNumber, null)
+  if (homeRefusal) return homeRefusal
   find(GRANT).condition('phoneNumber', row.phoneNumber).deleteAll()
   syncPairRooms(row.phoneNumber, true)
   row.delete()
