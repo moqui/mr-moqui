@@ -11,6 +11,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
+import android.util.Log
 import androidx.annotation.RequiresApi
 import java.security.KeyStore
 import java.util.concurrent.CountDownLatch
@@ -37,6 +38,7 @@ object KeyVault {
     private const val ALIAS = "org.moqui.mobile.device-keys"
     private const val UNLOCKED_ALIAS = "org.moqui.mobile.unlocked-keys"
     private const val TAG_BITS = 128
+    private const val TAG = "moqui-keyvault"
     private const val AUTH_ALIAS = "org.moqui.mobile.vault-memory"
 
     private fun key(alias: String = ALIAS): SecretKey {
@@ -177,7 +179,10 @@ object KeyVault {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authenticated(cipher: Cipher): Cipher? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
-        val activity = CallManager.appActivity() ?: return null
+        val activity = CallManager.appActivity() ?: run {
+            Log.i(TAG, "No prompt for the vault key: the app's screen is not shown")
+            return null
+        }
         val answered = CountDownLatch(1)
         var confirmed: Cipher? = null
         val cancel = CancellationSignal()
@@ -201,11 +206,13 @@ object KeyVault {
                             }
 
                             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                Log.i(TAG, "The vault key's prompt ended unconfirmed: $errorCode $errString")
                                 answered.countDown()
                             }
                         },
                     )
             } catch (err: RuntimeException) {
+                Log.w(TAG, "The vault key's prompt did not show", err)
                 answered.countDown()
             }
         }
