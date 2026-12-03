@@ -230,9 +230,10 @@ pub struct ClientState {
     /// The token of the shell's last load by the host with a query ([`Self::load_shell`]), which the shell's
     /// `client_state` answers once: the shell takes its query (signIn, failed, server) only from such a load.
     pub load_token: Mutex<Option<String>>,
-    /// Which pages (by webview label) may call the vault: those whose top-level document is a vault screen's and that
-    /// loaded no other screen or frame since ([`vault::note_request`]).
-    pub vault_pages: Mutex<HashMap<String, bool>>,
+    /// Which pages (by webview label) may call the vault, each with its top-level document's path: those whose document
+    /// is a vault screen's and that loaded no other screen or frame since but that document's own ([`vault::note_request`]);
+    /// `None` for a page that may not.
+    pub vault_pages: Mutex<HashMap<String, Option<String>>>,
 }
 
 impl ClientState {

@@ -21,7 +21,8 @@
 //! **Only a vault screen calls.** Every screen of every app shares the app origin, so a script injected into any of them
 //! could otherwise call the vault. The scheme sees each page's documents and screen loads ([`note_request`]): a page
 //! may call only while its window's top-level document was loaded at a vault screen ([`is_vault_screen`]) and it has
-//! loaded no other screen or frame since, and its current URL is still a vault screen. Anything else locks that page's
+//! loaded no other app screen or frame since but that document's own (the screens above it on its path, which WebrootVue
+//! loads with it; the header's components are no app's screens), and its current URL is still a vault screen. Anything else locks that page's
 //! session; a new document always starts a fresh one, as a browser's worker goes with its page. The app's init scripts
 //! run in the main frame only (Tauri's `for_main_frame_only`), and a same-origin frame could reach its parent's adapter,
 //! so loading any frame that is not a vault screen ends the page's right too.
@@ -51,16 +52,44 @@ use crate::{state, ClientState, APP_ORIGIN};
 /// is one of these.
 pub const VAULT_SCREENS: [&str; 5] = ["Vault", "Vaults", "VaultKey", "VaultContacts", "RecoveryKeys"];
 
-/// Whether `path` (no query) is a vault screen's: under the apps (`/qapps/`, `/apps/`) with one of [`VAULT_SCREENS`] among
-/// its names, the path given as the browser sends it (no `.` or `..` names, no percent-encoding of them).
-pub fn is_vault_screen(path: &str) -> bool {
+/// The file extensions of a screen's component as WebrootVue loads it into a page (`moqui.urlExtensions`).
+const SCREEN_EXTENSIONS: [&str; 3] = [".qvt", ".qvue", ".qjs"];
+
+/// The names of a screen's path under the apps (`/qapps/`, `/apps/`), after that first name and with a component file's
+/// extension taken off the last ([`SCREEN_EXTENSIONS`]); none for another path, or one given otherwise than as the
+/// browser sends it (a `.` or `..` name, a percent-encoded one).
+fn screen_names(path: &str) -> Option<Vec<&str>> {
     let bare = path.split(['?', '#']).next().unwrap_or("");
-    let names: Vec<&str> = bare.split('/').filter(|name| !name.is_empty()).collect();
+    let mut names: Vec<&str> = bare.split('/').filter(|name| !name.is_empty()).collect();
+    if let Some(last) = names.last_mut() {
+        if let Some(stem) = SCREEN_EXTENSIONS
+            .iter()
+            .find_map(|extension| last.strip_suffix(extension))
+        {
+            *last = stem;
+        }
+    }
     let under_apps = matches!(names.first(), Some(&"qapps") | Some(&"apps"));
     let plain = names
         .iter()
-        .all(|name| *name != "." && *name != ".." && !name.contains('%'));
-    under_apps && plain && names.iter().skip(1).any(|name| VAULT_SCREENS.contains(name))
+        .all(|name| !name.is_empty() && *name != "." && *name != ".." && !name.contains('%'));
+    (under_apps && plain).then(|| names.split_off(1))
+}
+
+/// Whether `path` (no query) is a vault screen's: under the apps (`/qapps/`, `/apps/`) with one of [`VAULT_SCREENS`] among
+/// its names, the path given as the browser sends it (no `.` or `..` names, no percent-encoding of them), a screen's
+/// component file by its name ([`SCREEN_EXTENSIONS`]).
+pub fn is_vault_screen(path: &str) -> bool {
+    screen_names(path).is_some_and(|names| names.iter().any(|name| VAULT_SCREENS.contains(name)))
+}
+
+/// Whether the screen `path` is above the page's `document` on its path: WebrootVue loads each screen down a page's
+/// path, the app's root first (`/apps/Commons.qvt` for `/qapps/Commons/Vault`), and those are the page's own.
+fn is_ancestor(path: &str, document: &str) -> bool {
+    match (screen_names(path), screen_names(document)) {
+        (Some(above), Some(page)) => above.len() < page.len() && page.starts_with(&above),
+        _ => false,
+    }
 }
 
 fn header(headers: &HeaderMap, name: &str) -> String {
@@ -74,7 +103,9 @@ fn header(headers: &HeaderMap, name: &str) -> String {
 
 /// A request of the page `label` for `path` (no query), as the scheme answers it: a top-level document decides whether
 /// the page may call the vault (a vault screen) and always starts it locked; a frame's document or a screen the page
-/// loads into itself (WebrootVue's component load) that is not a vault screen ends the page's right and locks it.
+/// loads into itself (WebrootVue's component load) that is not a vault screen ends the page's right and locks it, but
+/// for a screen above the vault document on its path ([`is_ancestor`]), which is that page's own, and a component that
+/// is no app's screen (the header's, under `/ssstatic/`), which every page loads.
 pub fn note_request(state: &ClientState, label: &str, path: &str, headers: &HeaderMap) {
     let dest = header(headers, "sec-fetch-dest");
     let accept = header(headers, "accept");
@@ -84,16 +115,28 @@ pub fn note_request(state: &ClientState, label: &str, path: &str, headers: &Head
     if !(top || frame || screen) {
         return;
     }
-    let vault = is_vault_screen(path);
-    {
-        let mut pages = moqui_lib::sync::lock(&state.vault_pages);
-        if top {
-            pages.insert(label.to_string(), vault);
-        } else if !vault {
-            pages.insert(label.to_string(), false);
-        }
+    // a component that is no app's screen (the header's, `/ssstatic/lib/*.qvue`, on every page) is the page's chrome,
+    // not a move to another screen; a frame is always another document
+    if screen && !frame && screen_names(path).is_none() {
+        return;
     }
-    if top || !vault {
+    let vault = is_vault_screen(path);
+    let own = {
+        let mut pages = moqui_lib::sync::lock(&state.vault_pages);
+        let own = screen
+            && !frame
+            && pages
+                .get(label)
+                .and_then(Option::as_deref)
+                .is_some_and(|document| is_ancestor(path, document));
+        if top {
+            pages.insert(label.to_string(), vault.then(|| path.to_string()));
+        } else if !vault && !own {
+            pages.insert(label.to_string(), None);
+        }
+        own
+    };
+    if top || (!vault && !own) {
         state.core.vault().lock_label(label);
     }
 }
@@ -106,9 +149,11 @@ fn caller(state: &ClientState, webview: &Webview) -> Result<String, String> {
         return Err("Not a page of the app".to_string());
     }
     let label = webview.label();
-    let allowed = moqui_lib::sync::lock(&state.vault_pages).get(label).copied() == Some(true);
+    let allowed = moqui_lib::sync::lock(&state.vault_pages)
+        .get(label)
+        .is_some_and(Option::is_some);
     if !allowed || !is_vault_screen(url.path()) {
-        moqui_lib::sync::lock(&state.vault_pages).insert(label.to_string(), false);
+        moqui_lib::sync::lock(&state.vault_pages).insert(label.to_string(), None);
         state.core.vault().lock_label(label);
         return Err("Only the vault's own screens may use the vault".to_string());
     }
