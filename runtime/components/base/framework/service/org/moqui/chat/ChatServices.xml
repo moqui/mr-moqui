@@ -427,7 +427,8 @@ along with this software (see the LICENSE.md file). If not, see
                 the room only (send#Message privateText): the room's last message snippet is a fixed text</description></parameter>
             <parameter name="sentDate" type="Long"><description>When the event was sent, epoch milliseconds, where not now (a
                 bridge's message kept at its network's time, send#Message sentDate); never later than now. A message older
-                than the room's last message does not become it</description></parameter>
+                than the room's last message does not become it, and it dates the room (lastEventDate) only up to itself,
+                never back past a newer event; the room's lastChangeDate is now, so the clients' heads see it</description></parameter>
             <parameter name="noDevicePush" type="Boolean" default="false"><description>No push to the members' devices (a
                 bridge's backfilled message, send#Message backfill): the socket's push and the feeds as usual</description></parameter>
         </in-parameters>
@@ -471,7 +472,12 @@ along with this software (see the LICENSE.md file). If not, see
             row.create()
             if (expiry.expireDate != null) ec.service.sync().name('org.moqui.chat.ChatExpiryServices.wake#ChatExpiry').parameter('dueMillis', String(expiry.expireDate)).disableAuthz().call()
             room.set('lastEventSeq', eventSeq)
-            room.set('lastEventDate', now)
+            // a bridge's old message (backfill) dates the room by itself, never past a newer event, so an import does not put its
+            // rooms above the others; the room's change date tells the clients' heads (get#UserChanges headsSince) of it now
+            if (sentAt !== now) {
+                if (room.lastEventDate == null || Number(room.lastEventDate) < Number(sentAt)) room.set('lastEventDate', sentAt)
+                room.set('lastChangeDate', now)
+            } else room.set('lastEventDate', now)
             // a message older than the room's last one (a bridge's backfill reaching a room after a newer message) is not its last
             const older = sentAt !== now && room.lastMessageDate != null && Number(sentAt) < Number(room.lastMessageDate)
             if (eventTypeEnumId === 'CetMessage' && threadRootEventSeq == null && !older) {
@@ -508,6 +514,8 @@ along with this software (see the LICENSE.md file). If not, see
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
                 editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null,
                 expireDate: expiry.expireDate ?? null, viewOnce: null}
+            // a bridge's old message (send#Message backfill): the clients neither chime for it nor take it as the room's newest
+            if (noDevicePush && sentAt !== now) event.backfill = true
             // a view-once message's file is had only through open#ViewOnce
             if (expiry.viewOnce) { const type = String(((event.attachments || [])[0] || {}).contentType || ''); event.attachments = []
                 event.viewOnce = {kind: /^video\//i.test(type) ? 'video' : /^image\//i.test(type) ? 'photo' : null, openedByMe: false, gone: false} }
@@ -2662,7 +2670,8 @@ along with this software (see the LICENSE.md file). If not, see
                 event's sentDate (never later than now; a SIM text keeps its phone's time, plans/Comms-Messaging2.md §2)</description></parameter>
             <parameter name="backfill" type="Boolean" default="false"><description>Authorization disabled, with
                 sourceChatBridgeId only: an old message a bridge brings in (a SIM import, a text the phone held): it
-                notifies nobody (no device push, no mention notification)</description></parameter>
+                notifies nobody (no device push, no mention notification), and a member who had read every message before
+                it has read it too</description></parameter>
             <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge, over the room's
                 (ChatRoom.rcsOnly) and the bridge's (smsFallback): true RCS only (a phone without RCS gets nothing), false
                 RCS and then SMS; empty leaves it to them. Kept as content.rcsOnly; ignored in an encrypted room.</description></parameter>
@@ -2974,6 +2983,16 @@ along with this software (see the LICENSE.md file). If not, see
             // the sender has read it; in a direct room the members who left are back
             const senderRow = memberRows.find((row) => row.chatActorId === senderActor)
             if (senderRow) { senderRow.set('lastReadEventSeq', eventSeq); senderRow.set('lastReadDate', now); senderRow.update() }
+            // an old message a bridge brings in (backfill) is read by each member who had read every message before it: an
+            // import adds no unread texts
+            if (quiet) for (const row of memberRows) {
+                if (!row.userId || row.leftDate || row === senderRow) continue
+                const lastRead = Number(row.lastReadEventSeq || 0)
+                if (lastRead >= eventSeq || ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetMessage')
+                        .condition('eventSeq', 'greater', lastRead).condition('eventSeq', 'less', eventSeq).count() > 0) continue
+                row.set('lastReadEventSeq', eventSeq)
+                row.update()
+            }
             const backIn = []
             if (isDirect) for (const row of memberRows) {
                 if (!row.leftDate) continue
