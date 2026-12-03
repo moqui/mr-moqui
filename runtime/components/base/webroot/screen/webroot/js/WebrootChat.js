@@ -2247,6 +2247,10 @@
             const word = String(what || "");
             if (word === "threads" || word === "thread" || word === "simChanged") chat.sim.changed(json);
             (simHeard[word] || []).slice().forEach((fn) => { try { fn(json); } catch (err) { console.error("A listener of the phone's " + word + " failed", err); } });
+            // the shell's call bar (Root.qvue) hears every word as a window event, simCall among them
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+                window.dispatchEvent(new CustomEvent("moqui-sim-told", { detail: { what: word, json } }));
+            }
         }
     });
 

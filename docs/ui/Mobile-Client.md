@@ -883,6 +883,16 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - `openExternal` opens any app's own scheme a server page names, with no gesture or confirmation, as a link to that
   scheme would in a browser that asks no question.
 
+## The default phone app (phone APK)
+
+`crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/Comms-Messaging2.md)): `SimInCallService` (managed
+calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring); `SimCalls.place`
+checks `isEmergencyNumber` first and places an emergency number with no account handle; `SimScreeningService` reads the
+Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
+`moqui-screening`); `SimDialActivity` hands DIAL to the shell's Dialer through `/dial?nonce=` with an account, else
+shows its own keypad; the role after the app's dialog. The Dialer's lines and Recents are `sim_lines` and
+`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`).
+
 ## The phone APK
 
 A second build, a direct download: `./moq android build --phone` (cargo feature `phone` = `sim-sms` + `sim-dialer`,
