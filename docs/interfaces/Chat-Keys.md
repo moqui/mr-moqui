@@ -488,8 +488,8 @@ policy sets none.
 - **Server, encrypted rooms:** `./moq test basic-comms --spec BasicCommsEncrypted` (8 features). Every refusal above with
   the parameters that pass in a plain room; no plaintext in `bodyText`, the snippet, search, the ChatMention notification
   or the stored content; the timeline's ciphertext of an edit and its reactions; the terminal.
-- **Browser, encrypted rooms:** `./moq test-client basic-comms --serve --spec EncryptedChatFlow` (three users, three
-  pages; about 19 seconds with the server):
+- **Browser, encrypted rooms:** the acceptance walk `./moq accept basic-comms --spec EncryptedChatFlow` (three users,
+  their pages and their new devices' pages):
   - an encrypted message and an encrypted image both ways, the image shown from a decrypted blob; nothing posted, and
     nothing in localStorage, holds the plaintext;
   - a member who leaves cannot decrypt the next message, which is in a new session;
@@ -499,7 +499,10 @@ policy sets none.
   - only verified devices: with the sender's setting, or the room's (set by its owner, refused to a non-member), an
     unverified device cannot read the next message;
   - a store re-made under another key is refused `storeUnreadable` and kept, again on the next try; "Start over" makes
-    a new device and drops the old one.
+    a new device and drops the old one;
+  - key forwarding with no key backup: a user's new device, verified by emoji from their first device, reads a message
+    sent before it existed: its failed decrypt asks the user's devices for the room key (`m.room_key_request`) and the
+    verified first device forwards it (`m.forwarded_room_key`).
 - **Browser, the chat store:** `./moq test-client webroot --offline --spec WebrootChat`: a closed room's decrypted files
   revoked, another room's kept, and a file decrypted again when opened again.
 - **Browser, encrypted calls:** `EncryptedCallFlow` also checks the warning of unverified devices on the roster.
