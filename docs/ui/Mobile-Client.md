@@ -503,9 +503,12 @@ and `contact_names`.
   as it loads for an account (`Root.qvue` `tellDialAccount`) and tells the host (`call_dial_account`), which keeps the
   accounts that can call (`client/dial.json`) and takes the account away when none can (a sign-out too). Android lists
   it under Calling accounts, where only the user turns it on; the notification check has a row for it, which opens that
-  screen. Telecom tells the app whether it is on only with `READ_PHONE_NUMBERS`, which the app does not ask, so the row
-  (read again at each open of the check) says it is on once a number came through it, and not known again after a
-  number Telecom did not let through or a new registration. An account whose key was revoked elsewhere leaves the
+  screen. Telecom tells an app whether its own account is on with no permission before Android 12 (`getPhoneAccount`)
+  and from Android 15 (`getRegisteredPhoneAccounts`), and on 12 to 14 only with `READ_PHONE_NUMBERS` (declared for
+  those versions alone, `maxSdkVersion` 34). The row, read again at each open of the check, says `on`, `disabled`
+  (registered, not turned on) or, on 12 to 14 without the permission, `registered` (not known, and on once a number
+  came through it). There the row's Calling accounts first asks for the permission, after a dialog that says why (the
+  app reads no phone number with it), whose other button opens Calling accounts. An account whose key was revoked elsewhere leaves the
   list at the next start.
 - **A number dialed with it** (the phone's dialer, a contact's Call) reaches `CallConnectionService` as an outgoing
   call of that account: `DialAccount.dialed` hands the number to Rust (`Native.dialLink`, a nonce for it, two minutes,
@@ -572,6 +575,15 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   account, with a conversation shortcut (Android's conversation section). An encrypted room's push has no text ("open
   the app to read it"), and previews off on the server leave it out too. The room the app shows in front (the page
   tells: `chat_room_shown`) shows none.
+- **The sender's face.** A message push carries `senderUserId` (a local sender) and, for an outside sender,
+  `senderAvatarUrl` (`ChatExternalUser.avatarUrl`, https, at most 512 bytes, left out of a payload over 2800 bytes so
+  the sealed push stays under 4096), and neither when it names no sender. The notification's person, and a direct
+  room's conversation shortcut, show the sender's initials on a color of the name as the web draws them
+  (`moqui.avatar`), always and offline; an outside sender's avatar is fetched in the background (`Avatars`: https on
+  port 443 to a public host name, no redirect or cookie, 256 KB, 5 s, kept a day per account, a failure not asked
+  again for an hour), and the notification is shown again with it, silently, while it still shows that message. The
+  server keeps no image of a local user (a theme's `STRT_AVATAR_URL` is a template the browser fills in), so a local
+  sender shows initials. A sign-out removes the account's faces.
 - **Actions.** Reply (inline) and Mark read go to the account's outbox in Rust (`chat-send`, `chat-read`) and
   `FlushWorker` sends them, so they wait for the network; a reply that cannot be queued (the account is gone) shows
   "not sent" with its text and a tap to the room. An encrypted room's Reply opens the room, since the page encrypts.
@@ -603,12 +615,13 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   maker's task killer is not detected), the full-screen intent, the push service (Firebase, or the UnifiedPush
   distributor, with a Fix to pick one), whether the account's server has this device's registration, the last push
   received, a stop since, the calling account for the phone's dialer and the contacts; each item that is off has a Fix that opens its system setting (battery optimization
-  asks in place). "Send a test notification" asks the server for one (`/qapps/testClientPush`, `send#TestPush`, once a
+  asks in place; the calling account's Fix asks for the phone numbers permission first on Android 12 to 14). "Send a test notification" asks the server for one (`/qapps/testClientPush`, `send#TestPush`, once a
   device in 10 seconds) and shows the time its own push took to arrive (its ack id among the recent ones).
 - **Reminders** (plans/archive/Comms-Messaging.md phase 15). A message reminder comes as a `notification` push (topic
-  `ChatReminder`, its own tag `chat-reminder-<id>`): this app shows its title ("Reminder: Ann in Team") in the Other
-  channel and a tap opens the app, not the message. Its body (the message's start, in a plain room) and the link to the
-  message wait for the app's next change.
+  `ChatReminder`, its own tag `chat-reminder-<id>`): the app shows its title ("Reminder: Ann in Team") and its body (the
+  message's start in a plain room, else the server's words) in the Other channel, and a tap opens the room at the
+  message through a room link the app signs (`ChatRules.notificationRoom`), never the push's web `link`; a notification
+  push that names no room opens the app.
 - **Send later.** A long press on Send opens Send later, with a short vibration. In an encrypted room the app holds the
   message and sends it at its time only while its WebView runs; closed, it sends it when it next opens Chat (the
   message is then marked sent late for the sender).
@@ -824,10 +837,9 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
 What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#android-track-md6)).
 
 - The counts and presence (`setCounts`, `setPresence`) do nothing.
-- A message reminder shows its title only and opens the app, not the message (above, Reminders).
 - UnifiedPush is not checked with a distributor: the emulator has none, and its opening (the account's keys) is the
-  Rust tests'. A real distributor (ntfy) delivering to a phone is not tried yet. A chat push has no sender avatar (a
-  picture would need a fetch the push path does not make).
+  Rust tests'. A real distributor (ntfy) delivering to a phone is not tried yet. A local sender's notification shows initials
+  only: the server keeps no user image (above, The sender's face).
 - Downloads and attachments a server page opens are not saved by the host, and an event stream is answered 503.
 - A form posted by navigation is refused with 405 (above), not sent without its body; the bridge's `fetch` covers the
   webroot's requests.
