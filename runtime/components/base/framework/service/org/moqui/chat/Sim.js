@@ -580,7 +580,8 @@ function receiveItems(p) {
                 .parameters({
                     chatBridgeId,
                     externalRoomId: key,
-                    members: item.members || null,
+                    // a group's members from any item of the room, so a first item refused leaves the rest a room
+                    members: item.members || (work.find((other) => other.externalRoomId === key && other.members) || {}).members || null,
                     subId: item.subId ?? null,
                     originDate: Math.min(Number(item.originDate), nowMs())
                 })
