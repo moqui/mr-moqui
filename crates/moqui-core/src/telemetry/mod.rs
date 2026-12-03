@@ -1915,10 +1915,12 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                     let now = Instant::now();
                     traces.retain(|_, (started, buffer)| {
                         if now.duration_since(*started) > Duration::from_secs(120) {
-                            let spans = buffer.spans();
-                            tail_count = tail_count.saturating_sub(spans.len());
-                            tail_bytes = tail_bytes.saturating_sub(spans.iter().map(document_bytes).sum::<usize>());
-                            shared.counters.dropped.fetch_add(spans.len() as u64, Ordering::Relaxed);
+                            tail_count = tail_count.saturating_sub(buffer.len());
+                            tail_bytes = tail_bytes.saturating_sub(buffer.spans().map(document_bytes).sum::<usize>());
+                            shared
+                                .counters
+                                .dropped
+                                .fetch_add(buffer.len() as u64, Ordering::Relaxed);
                             false
                         } else {
                             true
@@ -1943,9 +1945,9 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                                 || traces.get(trace).is_some_and(|(_, buffer)| buffer.has_important());
                             let trace = trace.to_string();
                             if let Some((_, buffer)) = traces.remove(&trace) {
-                                let spans = buffer.spans();
-                                tail_count = tail_count.saturating_sub(spans.len());
-                                tail_bytes = tail_bytes.saturating_sub(spans.iter().map(document_bytes).sum::<usize>());
+                                tail_count = tail_count.saturating_sub(buffer.len());
+                                tail_bytes =
+                                    tail_bytes.saturating_sub(buffer.spans().map(document_bytes).sum::<usize>());
                                 if keep {
                                     // the kept root says how many spans of its trace were dropped here (MON-UI-003)
                                     add_dropped_spans(&mut document, buffer.dropped());

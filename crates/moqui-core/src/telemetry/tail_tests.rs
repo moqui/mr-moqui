@@ -58,7 +58,7 @@ fn add(buffer: &mut TraceBuffer<Span>, limit: usize, span: Span) -> Added<Span> 
 }
 
 fn ids(buffer: &TraceBuffer<Span>) -> Vec<u32> {
-    buffer.spans().iter().map(|span| span.id).collect()
+    buffer.spans().map(|span| span.id).collect()
 }
 
 /// Every held span's parent is held too, or is the trace's root (`root`, which the buffer never holds).
@@ -101,8 +101,8 @@ fn a_full_buffer_of_leaves_admits_their_parent_and_its_parent() {
     assert_eq!(buffer.dropped(), 9);
 }
 
-/// An important span still takes an ordinary leaf's place, and an ordinary newcomer never takes an important one's,
-/// even as a parent: then the newcomer is dropped.
+/// An important span takes an ordinary leaf's place and never an important one's unless it is a parent. A parent of
+/// held spans takes an important leaf's place when every leaf is important, since keeping the tree beats a leaf.
 #[test]
 fn important_spans_outrank_ordinary_ones() {
     let mut buffer = TraceBuffer::default();
@@ -118,13 +118,49 @@ fn important_spans_outrank_ordinary_ones() {
     // another important leaf: the one ordinary leaf left goes
     assert!(matches!(add(&mut buffer, 3, failed(14, Some(6))), Added::Replaced(_)));
     assert_eq!(ids(&buffer), [12, 13, 14]);
-    // all important now: an ordinary parent is dropped, an important leaf too
-    assert!(matches!(add(&mut buffer, 3, span(6, Some(1))), Added::Dropped));
-    assert!(matches!(add(&mut buffer, 3, failed(15, Some(6))), Added::Dropped));
-    // an important parent takes the oldest important leaf's place
-    assert!(matches!(add(&mut buffer, 3, failed(5, Some(1))), Added::Replaced(_)));
-    assert_eq!(ids(&buffer), [13, 14, 5]);
-    assert_eq!(buffer.dropped(), 5);
+    // all important now: an important leaf is dropped
+    assert!(matches!(add(&mut buffer, 3, failed(15, Some(7))), Added::Dropped));
+    // an ordinary parent of 13 and 14 takes the place of 12, not one of its children
+    match add(&mut buffer, 3, span(6, Some(1))) {
+        Added::Replaced(gone) => assert_eq!(gone[0].id, 12),
+        _ => panic!("the parent of held failures was not admitted"),
+    }
+    assert_eq!(ids(&buffer), [13, 14, 6]);
+    assert_no_orphan(&buffer, 1);
+    assert_eq!(buffer.dropped(), 4);
+}
+
+/// An arriving parent does not take the place of its only held child: another leaf goes.
+#[test]
+fn a_parent_never_takes_its_only_childs_place() {
+    let mut buffer = TraceBuffer::default();
+    add(&mut buffer, 2, span(10, Some(3)));
+    add(&mut buffer, 2, span(20, Some(1)));
+    match add(&mut buffer, 2, span(3, Some(1))) {
+        Added::Replaced(gone) => assert_eq!(gone[0].id, 20),
+        _ => panic!("the parent was not admitted"),
+    }
+    assert_eq!(ids(&buffer), [10, 3]);
+    // with its only child and nothing else to give up, a parent is dropped
+    let mut alone = TraceBuffer::default();
+    add(&mut alone, 1, span(10, Some(3)));
+    assert!(matches!(add(&mut alone, 1, span(3, Some(1))), Added::Dropped));
+    assert_eq!(ids(&alone), [10]);
+}
+
+/// An ordinary parent never takes the place of the last important span held, which is what keeps the trace.
+#[test]
+fn an_ordinary_parent_leaves_the_last_important_span() {
+    let mut buffer = TraceBuffer::default();
+    add(&mut buffer, 2, failed(12, Some(5)));
+    add(&mut buffer, 2, span(10, Some(3)));
+    assert!(matches!(add(&mut buffer, 2, span(3, Some(1))), Added::Dropped));
+    assert_eq!(ids(&buffer), [12, 10]);
+    assert!(buffer.has_important());
+    // an important parent may: the trace is kept by it then
+    assert!(matches!(add(&mut buffer, 2, failed(3, Some(1))), Added::Replaced(_)));
+    assert_eq!(ids(&buffer), [10, 3]);
+    assert!(buffer.has_important());
 }
 
 /// With a byte budget, leaves go until the newcomer fits; when no set of leaves makes room, nothing held goes.
