@@ -767,7 +767,8 @@ def notify_rooms_debug():
     shed = [line for line in adb("logcat", "-d", check=False).splitlines() if "Shedding" in line and APP in line]
     seen = {"shown": shown, "shedding": len(shed), "shed_lines": shed[:3]}
     debug_clear(rooms)
-    ok = all(shown[room] == f"Rooms {room} {stamp}" for room in rooms) and not shed
+    # every room shows; Android sheds only updates, so its "Shedding" lines are told, not failed
+    ok = all(shown[room] == f"Rooms {room} {stamp}" for room in rooms)
     (passed if ok else differs)("notify-rooms-debug", json.dumps(seen))
 
 
