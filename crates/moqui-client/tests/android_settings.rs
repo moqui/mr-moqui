@@ -2763,3 +2763,25 @@ fn the_apps_own_end_kills_the_process_before_any_exit() {
         "end_process does not kill the process"
     );
 }
+
+/// A swipe from the recent apps is `REASON_USER_REQUESTED` as a force stop is, so on Android 15+ the "app was stopped"
+/// notice goes by whether this process started after a force stop (`ApplicationStartInfo.wasForceStopped`): on the
+/// emulator (API 36) a swipe alone showed it, though pushes still came (Mobile-Desktop-Exit-Checks MD6).
+#[test]
+fn a_swipe_from_the_recent_apps_is_not_told_as_a_force_stop() {
+    let source = read(&android().join("app/src/main/java/org/moqui/mobile/PushCheck.kt"));
+    let body = &source[source
+        .find("fun forceStoppedDate(")
+        .expect("PushCheck has no forceStoppedDate")..];
+    let body = &body[..body.find("\n    }\n").unwrap()];
+    let started = body
+        .find("wasForceStopped()")
+        .expect("forceStoppedDate does not ask whether the start followed a force stop");
+    let exited = body
+        .find("getHistoricalProcessExitReasons")
+        .expect("forceStoppedDate reads no exit reasons");
+    assert!(
+        started < exited,
+        "the start's force stop is asked after the exit reasons are taken: {body}"
+    );
+}
