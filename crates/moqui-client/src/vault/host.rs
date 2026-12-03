@@ -38,12 +38,23 @@ pub const HOST_PAGE: &str = "host";
 
 /// The vault REST (`/rest/s1/vault`) of an account's server, as its device key may call it.
 pub trait VaultRest: Send + Sync {
-    /// `method` (`GET`, `POST`, `DELETE`) of `path` under `/rest/s1/vault` (`/vaults`), with a JSON body.
+    /// `method` (`GET`, `POST`, `PUT`, `DELETE`) of `path` under `/rest/s1/vault` (`/vaults`), with a JSON body.
     ///
     /// # Errors
     ///
     /// [`ServerError::Revoked`] when the device key is no longer taken, else why the server did not answer.
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError>;
+
+    /// The same with another resource of the server's REST: `path` under `/rest/s1/` (`moqui/wiki/capture`), for the
+    /// app's other tools (a capture, plans/Autofill-Tools.md §3.10). None by default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::send`]; refused by a transport that has none.
+    fn send_rest(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        let _ = (body, method);
+        Err(ServerError::Refused(format!("no REST request to {path} here")))
+    }
 }
 
 /// The vault REST over HTTP with the account's device key: the client mode's server, or the desktop's sidecar node.
@@ -53,13 +64,13 @@ pub struct HttpVaultRest {
     pub key: Zeroizing<String>,
 }
 
-impl VaultRest for HttpVaultRest {
-    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
-        let url = format!("{}/rest/s1/vault{path}", self.server.trim_end_matches('/'));
+impl HttpVaultRest {
+    fn request(&self, method: &str, url: String, body: Option<&Value>) -> Result<Value, ServerError> {
         let http = client()?;
         let request = match method {
             "GET" => http.get(url),
             "POST" => http.post(url),
+            "PUT" => http.put(url),
             "DELETE" => http.delete(url),
             other => return Err(ServerError::Refused(format!("no vault request {other}"))),
         };
@@ -70,6 +81,25 @@ impl VaultRest for HttpVaultRest {
             None => request,
         };
         send_keyed(request, &self.key)
+    }
+}
+
+impl VaultRest for HttpVaultRest {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        self.request(
+            method,
+            format!("{}/rest/s1/vault{path}", self.server.trim_end_matches('/')),
+            body,
+        )
+    }
+
+    fn send_rest(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        let path = path.trim_start_matches('/');
+        self.request(
+            method,
+            format!("{}/rest/s1/{path}", self.server.trim_end_matches('/')),
+            body,
+        )
     }
 }
 
