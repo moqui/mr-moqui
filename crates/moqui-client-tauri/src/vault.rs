@@ -108,6 +108,13 @@ fn header(headers: &HeaderMap, name: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The page `label`'s webview is gone (its window closed): its vault sessions lock, and its right to call the vault and
+/// what the app kept of it (its idle time, its marks of a lock by the app) go with it.
+pub fn page_closed(state: &ClientState, label: &str) {
+    moqui_lib::sync::lock(&state.vault_pages).remove(label);
+    state.core.vault().page_closed(label);
+}
+
 /// A request of the page `label` for `path` (no query), as the scheme answers it: a top-level document decides whether
 /// the page may call the vault (a vault screen) and always starts it locked; a frame's document or a screen the page
 /// loads into itself (WebrootVue's component load) that is not a vault screen ends the page's right and locks it, but
@@ -267,6 +274,11 @@ pub fn duration_text(minutes: u32) -> String {
 /// How long after the person declines the app asks nothing more about the account's device memory, so a page cannot
 /// put the dialog up again and again until a tired person says yes.
 pub const DECLINE_PAUSE: Duration = Duration::from_secs(30);
+
+/// A restore the device's own prompt did not confirm (the phone's BiometricPrompt cancelled or failed): the key stays
+/// shut, and the memory is kept.
+pub const NOT_CONFIRMED_ON_DEVICE: &str =
+    "The key was not opened from this device: the device's lock or a biometric was not confirmed";
 
 /// The app's dialog of the vault's device memory, kept on the client's state: whether one is showing (one at a time,
 /// so a page cannot pile them up), and when the person last declined, by account ([`DECLINE_PAUSE`], on the monotonic
@@ -436,6 +448,9 @@ impl MemoryCall<'_> {
             Restore::Declined => Err(refused
                 .take()
                 .unwrap_or_else(|| "The key was not opened from this device".to_string())),
+            // the device's own prompt (the phone's lock or a biometric) answered no, or was cancelled: said as that,
+            // not as a device to unlock, which is what the page shows for the reason "unlock"
+            Restore::NeedsUnlock => Err(NOT_CONFIRMED_ON_DEVICE.to_string()),
             other => Ok(other.to_json()),
         }
     }

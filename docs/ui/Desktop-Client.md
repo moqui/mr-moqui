@@ -42,7 +42,8 @@ Each request carries the key in the `login_key` header; the pages hold no creden
 
 **Commands.** The main window has the shell's commands, the page bridge's, the sockets, the outbox and the drafts; an
 app window has the sockets, the outbox and the drafts of its own account, and `open_in_shell`. Tauri counts the app's
-scheme pages as local, so the capabilities name the windows. Each window's navigation stays on its origin: the web
+scheme pages as local, so the capabilities name the windows' own webviews (by webview label, so a child webview of a
+window, a web tab, has none of its commands). Each window's navigation stays on its origin: the web
 opens in the system browser, a server page from the shell in an app window.
 
 **Sockets.** A page's `/notws`, `/callws` or the terminal's `/termws` (`moquiDesktop.socket`, which `moqui.openSocket`

@@ -1,8 +1,9 @@
 # Autofill and browsing tools
 
-Status 2026-11-30: plan, first pass; nothing built. The facts of §1 were read from the code and guides on this date.
-The platform facts of §2 and the items marked "to check" are from memory and are checked in AT0 before anything
-depends on them.
+Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
+capabilities re-scoped to webview labels); AT1 to AT6 next. The facts of §1 were read from the code on 2026-11-30 and
+checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
+[Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
 
 The goal: browse the web inside the MR Moqui app with the Moqui tools around the page. The app's own Chromium shows a
 site in a tab; the vault fills its sign-in after checking the site's name, a one-time code follows, a call goes on
@@ -26,7 +27,7 @@ Sections: [1 what is there](#1-what-is-there) · [2 environments](#2-environment
 [3.11 Assist](#311-assist), [3.12 Android](#312-android), [3.13 passkeys](#313-passkeys),
 [3.14 extension](#314-the-browser-extension)) · [4 phases](#4-phases) ·
 [5 tests](#5-tests) · [6 decisions](#6-decisions) · [7 open points](#7-open-points) ·
-[8 later and not in scope](#8-later-and-not-in-scope)
+[8 later and not in scope](#8-later-and-not-in-scope) · [9 AT0 findings](#9-at0-findings)
 
 ## 1. What is there
 
@@ -88,12 +89,17 @@ Every other tab is a web page in a child webview of the window.
 A web tab holds content nobody chose to trust. The rules, each a check of AT0 or a test of AT3:
 
 1. **A profile of its own.** Web tabs use a Chromium profile apart from the app's pages and from each account's app
-   windows; in the client, one per account. Cookies, storage and caches of the web never share a store with the app's
+   windows; in the client, one per account. Its folder is a direct child of the runtime's cache folder (`web-<id>`):
+   Chromium refuses a nested one and quietly gives the tab a context that keeps nothing (§9 item 4). Cookies, storage and caches of the web never share a store with the app's
    origin.
 2. **No bridge.** A web tab's label is in no capability, gets no initialization script and no IPC, in any frame. The
-   mobile app patched wry for this; AT0 proves it on CEF and patches the runtime if it does not hold.
+   mobile app patched wry for this. On CEF it does not hold by itself (§9 items 1 and 2): the capabilities now name
+   webviews, so a `web-<n>` label resolves to no command, and AT3 patches the runtime so a web tab's browser gets
+   neither Tauri's scripts nor `window.ipc` nor an IPC handler.
 3. **The app's origins are out of reach.** A web tab cannot load or ask `moqui-node`, `moqui-shell` or `moqui-app`, nor
-   the sidecar node's loopback port: the host's request handler refuses them for the web profile.
+   the sidecar node's loopback port: the web profile's request context has none of the app's scheme handlers (the
+   runtime registers them on every context today, §9 item 3), and the host's request handler refuses the loopback
+   port for it.
 4. **The host drives, the page does not ask.** Everything the tools do to a page is done by the host over the DevTools
    Protocol, on the user's act. A page has no way to start a fill, a capture or a call action.
 5. **No tabs without Chromium's sandbox.** Where the app runs with `--no-sandbox`, web tabs are off and the app says
@@ -121,7 +127,10 @@ shell already lays out as a phone, with the tray at full width, quick create and
   the mobile app needs too.
 
 The other design, a second webview on the app's origin for the panel, costs a second page and leaves the calls and the
-crypto device in the first. AT0 compares the two on a call in progress and decides (D3).
+crypto device in the first. AT0 decided for the app's own webview (D3, §9 item 6). "Hidden" means covered by the web
+tab, never the webview's `hide()`: a hidden webview's page is `hidden` and its timers drop to once a second, while a
+covered one stays `visible` at full rate. `moqui.call.show()` chooses its 380 px panel only when it opens
+(`WebrootCall.js` `wide()`), so the column needs a resize rule for a call already open.
 
 ### 3.4 The fill core and its rules
 
@@ -132,8 +141,9 @@ be filled there, in order.
 
 - **URI match modes.** Each URI of an item has a mode: `domain` (the registrable domain by the Public Suffix List, the
   default), `host` (the exact host), `origin` (scheme, host and port), `prefix`, `never`. An IP address or a
-  single-label host matches only by `host` or `origin`. AT1 reads how `uris` is stored today and adds the mode; a URI
-  with none reads as `domain`.
+  single-label host matches only by `host` or `origin`. `uris` is a JSON array of strings in the item's sealed body,
+  edited and imported by mr-boss's `Commons/Vault.qvue`; AT1 lets an entry be `{"uri", "match"}`, every reader takes
+  a bare string as `domain`, and the Bitwarden import keeps its `match`.
 - **https only**, but for an item whose own URI is `http` with the `origin` mode (a router, a device on the LAN), with
   a warning in the picker.
 - **The frame decides.** The values go to the frame that holds the field, and that frame's origin must match the item.
@@ -161,10 +171,17 @@ page can reach:
 - The vault's rules hold as for a page's session: the idle lock (15 minutes by default, at most 60), the lock on the
   OS's lock and sleep, on sign-out, on revocation and when another account becomes current, rollback memory, and
   device memory with its server record. `item_otp` stays passive.
-- **In the node modes** the host has no account and no device key today. The proposal (D9): the app is a client of its
-  own node for the vault, with a device key the signed-in page asks the node for through the bridge, the transport in
-  process or the sidecar's loopback. Then `moqui_client::vault` runs unchanged, and device memory and rollback memory
-  work. The node's vault screens may later use the native session too; they are not changed here.
+- **In the node modes** the host has no account and no device key today. D9 (decided in AT0): the app is a client of
+  its own node for the vault, with a device key the signed-in page asks the node for through the bridge. The vault
+  client reads the server through a transport trait: HTTP for the client mode and the sidecar's loopback,
+  `moqui_host::in_process::InProcess::request` for the node in process, which has no port. Device memory and rollback
+  memory then work as in the client. The node's vault screens may later use the native session too; they are not
+  changed here.
+- **Its ciphertext.** A page's session is handed the item ciphertexts by its page; the host's session reads them
+  itself (`list#VaultItems` with the device key). An operational item has no body in that list: it is read through
+  `reveal#VaultItem`, which records the use.
+- **Consent.** Remembering or opening the key from device memory asks in the app's own dialog
+  (`client/vault_confirm.rs`), never on a flag a page sends.
 - Kept ciphertext for a fill with no network is a later step, in the client's store.
 
 ### 3.6 Fill in a tab
@@ -202,9 +219,10 @@ generator on a `new-password` field. Watching forms to offer a save unasked come
   name (name, organization, email, tel, the address parts, the `cc-` fields). `address` is one multi-line field today:
   the types get the address parts as fields of their own (D10; the stored data may break before 0.1.0).
 - **From contacts:** "Fill from a contact" picks the user's own profile or any contact they may view and fills the
-  same tokens. The framework knows no data model, so an app root names the source as a shell provider (`fillSources`,
-  beside `todaySources`), a service that answers one record's name, organization, email, phone and address. mr-boss
-  gives Commons' contacts.
+  same tokens. The framework knows no data model, so an app root names the source as a provider hook (`fill-source`,
+  called on the server by `ShellServices.call#Providers` as the declaring app, with an interface in
+  `ProviderInterfaces.xml`), a service that answers one record's name, organization, email, phone and address. Not as
+  `todaySources` does, whose service name the client is sent. mr-boss gives Commons' contacts.
 - These are on the user's act as a sign-in is. A card goes only to an https frame, with the two sites named.
 
 ### 3.9 Calls: the mini controls and push-to-talk
@@ -293,7 +311,7 @@ review.
 
 | Phase | What | Done when |
 |---|---|---|
-| AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | D3 and D9 decided; a list of runtime patches needed; the plan corrected |
+| AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | Done 2026-12-03 on macOS: D3 and D9 decided, the patches listed and the plan corrected (§9); Linux in Testing-Needed |
 | AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | A sign-in is found by site name and copied from the viewer with any browser in front, in each node mode |
 | AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | A call is muted and talked into from another application |
 | AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page |
@@ -325,19 +343,19 @@ web tabs are in a release only after the project's watch of Chromium and the app
 
 ## 6. Decisions
 
-Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30.
+Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30; D3 and D9 were decided by AT0 on 2026-12-03.
 
 | | Decision | Why |
 |---|---|---|
 | D1 | The app first (desktop, then Android), the extension last and perhaps future | The walled garden is more useful and safer; the pieces exist |
 | D2 | The browser's chrome, the picker and the viewer are the app's own bundled page, not a server page and not in the page | A page cannot cover or script it; a server's code never shows vault values |
-| D3 | The side panel is the app's own webview shown as a column (to prove in AT0 against a second webview) | One session, one call, one crypto device; the phone layout exists |
+| D3 | The side panel is the app's own webview shown as a column; hidden by covering it, not by `hide()` | One session, one call, one crypto device; the phone layout exists; a covered page keeps its timers (§9 item 6) |
 | D4 | A fill is the user's act in the app's UI, never on load | Hidden fields and scripts must not draw values out |
 | D5 | The default match is the registrable domain, with modes per URI | What people expect, with exact matching where it matters |
 | D6 | No one-time fill on a site that does not match: the site is added to the item first | The exception is visible and lasting, not a habit |
 | D7 | No web tabs where Chromium's sandbox is off | A browser without a sandbox is not offered |
 | D8 | Browsing data stays on the computer; a URL leaves it only with a tool's act; a personal vault's use is not reported | Privacy, and no browsing record on a server |
-| D9 | In the node modes the app is a vault client of its own node, with a device key | One native vault path for every mode |
+| D9 | In the node modes the app is a vault client of its own node, with a device key, over HTTP or in process | One native vault path for every mode; the node in process is reached without a port (§9 item 8) |
 | D10 | Address parts as fields of the `identity` and `contact` types | A multi-line address cannot fill a form; breaking stored data is acceptable before 0.1.0 |
 | D11 | Web tabs exist in the node modes as in the client mode | |
 | D12 | Android uses the OS's autofill and share; an in-app browser only as a fallback or when wanted for other things | |
@@ -348,15 +366,19 @@ Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30.
 
 1. **Chromium updates:** how soon an app release follows a Chromium security release is
    [Release-Checks](Release-Checks.md)' to set. This is the cost of having a browser at all.
-2. **macOS Alloy style:** what web tabs lack there (permission prompts, pickers, perhaps the PDF viewer), and whether
-   the runtime's forced style for a child can change.
+2. **macOS Alloy style:** the runtime forces it for every child view; web tabs lack Chromium's pickers and prompts
+   there, which the chrome draws anyway (§9 item 5). Whether the PDF viewer works in an Alloy child is AT3's to see.
 3. **Sites that refuse embedded browsers**, and Widevine: say so in the guide, with "Open in the system browser".
 4. **Safe Browsing** is off in the app today ([Privacy](../docs/Privacy.md)). Whether web tabs turn it on (it asks
    Google), use another blocklist, or have none.
-5. **The global key on Wayland:** the desktop portal's global shortcuts, and what holds where it is missing.
+5. **The global key on Wayland:** `tauri-plugin-global-shortcut` 3.0.0-alpha.3 registers on macOS (§9 item 7); on
+   Wayland it needs the desktop portal's global shortcuts, and where that is missing the keys are the app's own only.
 6. **Vault events and privacy:** D8 reports use only for shared and operational vaults. Whether an organization may
    ask for more, and whether a user sees their own use on the device.
-7. **The Notes space and co-editing:** how an append reaches a page that is open in the editor.
+7. **The Notes space and co-editing:** a write outside the co-editor is overwritten by the next co-edit save
+   (`moqui-collab`), so `capture#WikiPage` appends through the collaboration document when the page has one; AT5
+   adds that append to `moqui-collab`. There is no daily note yet: "today's note" is a page named by the date in the
+   user's Notes space.
 8. **The fill key** and the other keys: defaults that no site and no OS takes.
 9. **Record recognition** (the site's domain matched to a CRM account) sends a domain to the server: an opt-in, in §8
    until asked for.
@@ -371,3 +393,59 @@ Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30.
 - Sharing a tab into a call directly, and "Save to Files" for downloads and uploads from Files.
 - Opening a managed instance's admin page with an operational vault's lease, the password never shown.
 - A share target and capture for the installed web app (PWA), and a bookmarklet.
+
+## 9. AT0 findings
+
+The spike ran on macOS 27.2.1 on 2026-12-03 (`./moq desktop dev`, the node in process, a throwaway module that put a
+child webview `web-1` in the main window on a local page with a cross-site frame, and a probe over the DevTools port).
+The module was not kept; what it proved and what the code says:
+
+1. **Capabilities matched windows.** Tauri grants a command when the window's label or the webview's matches
+   (`tauri` `ipc/authority.rs` `resolve_access`), and the app's capabilities named the windows `main` and
+   `remote-*`, so a child webview in them was covered and only the origin check kept a page out. They now name the
+   webviews, and a test resolves each against the built ACL with `web-1` (`bridge_tests.rs`
+   `a_child_webview_of_an_app_window_resolves_to_no_command`, SEC-CLI-130). In the spike the web tab's `invoke("set_counts")` and
+   `invoke("plugin:webview|get_all_webviews")` were refused.
+2. **Every frame has IPC.** Tauri adds its scripts, the invoke key among them, to every webview's main frame, and the
+   CEF runtime's render process gives every V8 context `window.ipc.postMessage` (`cef_impl/ipc.rs`
+   `on_context_created`): the web tab's main world had `__TAURI_INTERNALS__` with the key, and its isolated world and
+   the cross-site frame (an out-of-process frame) had `window.ipc`. The ACL is then the only guard. **Patch (AT3):** a
+   CEF attribute for a web tab that drops the initialization scripts and the IPC handler, and a flag in the browser's
+   `extra_info` that the render process reads so it installs no `window.ipc` in that browser's contexts. SEC-CLI-131. The URL the
+   browser takes for an IPC message is the frame's own, read in the render process, not the page's.
+3. **App schemes in every context.** The runtime registers the handlers of all the app's schemes (`moqui-node`,
+   `moqui-shell`, `moqui-app`) on every request context it makes (`cef_impl/request_context.rs`). **Patch (AT3):** none
+   for the web profile's context; the host still refuses the sidecar's loopback port there.
+4. **Profile folders must be direct children.** With `data_directory("web/spike")` Chromium logged "Cannot create
+   profile at path …/cef/web/spike" and the tab ran in a context of its own that keeps nothing; `web-spike` made a
+   full profile. The client's per-account profiles are `accounts/<id>` (`client/windows.rs` `profile_dir`), nested in
+   the same way: Remaining-Work has the check and the fix.
+5. **Child views on macOS are Alloy style** (the runtime forces it, `webview.rs`): no Chromium pickers or prompts, and
+   its accelerators are swallowed. The chrome page owns permission prompts and the save dialog (`rfd`) anyway.
+6. **D3.** The app's webview shrank to a 400 px column beside the tab, a second app webview stacked over the tab's top
+   edge, and both kept their bounds. With the column's webview `hide()`n for 20 s its page went `hidden` and a 100 ms
+   interval ran once a second; covered by the tab at full width for 20 s it stayed `visible` at full rate. So the
+   panel is the app's own webview, and hiding it is covering it.
+7. **DevTools Protocol on a child** works as `pdf.rs` uses it: frame events for the main and the cross-site frame
+   (`WebviewBuilderCefExt::on_frame_event`, with the runtime's `unstable` feature, now on), `Page.getFrameTree` with
+   each frame's security origin, `Page.createIsolatedWorld` (its world does not see the page's globals),
+   `Input.insertText` into a field focused from that world, `Page.captureScreenshot`, and the cross-site frame as a
+   target of its own by `Target.setAutoAttach`. A global key: `tauri-plugin-global-shortcut` 3.0.0-alpha.3 builds
+   and registers `CmdOrCtrl+Shift+Y`; its press and release were not seen, since nothing here may send a key to the
+   OS (a person checks it, Testing-Needed). A key taken before the page: the runtime's `on_pre_key_event` sees every
+   key of a browser (`cef_impl/client/keyboard.rs`), to be used in AT2.
+8. **D9.** The host can call the node in process with `InProcess::request` (as `node/scheme.rs` serves the window),
+   so the vault client gets a transport trait; the device key comes from the signed-in page, which asks its node for
+   one key for this app.
+9. **Facts §1 to §3 missed.** `uris` are plain strings (§3.4 now says so); an operational item has no body in its
+   list; no service records a client's fill or copy (AT4 adds `record#VaultItemUse` and the event types); `identity`
+   has no email or phone and `card` one `expires` text (AT6); the desktop has two shells, the node's
+   (`WebrootVue.qvt.js`) and the client's (`shell/screens/Root.qvue`), and the browse, call state and counts hooks go
+   into both; WebrootCall.js has no key handling and the desktop bridge no call state (mobile's `callState` and its
+   `tell_script` are the pattern); there is no HTML to markdown converter (AT5 puts one in `moqui-lib`); one-time
+   codes are found on the server (`ChatOtp.js`) and reach the shell in a message's `content.otp`; Assist takes page
+   text as `untrusted from="web"`, as the presenter does.
+10. **The "to check" items** were not settled by the spike, which used local pages: Google's sign-in refusing an
+    embedded browser and the lack of Widevine (CEF's standard builds carry no Widevine module) are AT3's to see on
+    the live sites; that a browser extension's keys (`chrome.commands`) fire only on key down, so it has no
+    hold-to-talk key, is from Chrome's documentation and is AT9's to confirm.

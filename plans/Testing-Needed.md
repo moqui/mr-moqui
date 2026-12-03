@@ -176,7 +176,9 @@ person, a Heltec V3 or V4 Wi-Fi companion. The screens' walk is the acceptance t
 ### Desktop and mobile apps, for v0.1.0
 
 The exit checks of MD1 to MD6 (the archived [Mobile-Desktop](archive/Mobile-Desktop.md)), run by hand on installed apps
-and a phone; none has run yet. Each check, its setup and what to record is in
+and a phone. On 2026-12-03 a development run on a Mac (client mode, against a local server) ran the checks an agent can
+drive, with the fixes they found; each still needs the installed bundle on a clean machine, and the rows say what is
+left. Each check, its setup and what to record is in
 [Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md), where the results are recorded. Guides
 [Desktop-Client](../docs/ui/Desktop-Client.md), [Mobile-Client](../docs/ui/Mobile-Client.md); open work in
 [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps).
@@ -184,8 +186,8 @@ and a phone; none has run yet. Each check, its setup and what to record is in
 | Area | Item | Source |
 |---|---|---|
 | Desktop, the node (MD1, MD2) | On a clean macOS and Linux machine, from the bundles, in process and as the sidecar: first run, no port, pairing with an edge node and with an all-in-one node, mail across a sleep, a call with media on the edge, mail and call links, a large download, PDF on the app's CEF, backup and restore, an upgrade that keeps the data, quit and crash, startup and memory; then Linux from the `.deb` and the AppImage (14 checks) | [Exit-Checks, MD1 and MD2](Mobile-Desktop-Exit-Checks.md#md1-and-md2-the-node-on-this-computer) |
-| Desktop, the client (MD3) | Against a remote server with BOSS: the shell offline, a second factor and SSO, revocation, key renewal, a newer server, account switching, links and downloads, capability boundaries, camera and microphone, calls in the main window (10 checks) | [Exit-Checks, MD3](Mobile-Desktop-Exit-Checks.md#md3-the-client-of-a-remote-server) |
-| Desktop, offline data (MD4) | Personal and shared sign-in, an offline restart, queued sends, a reopened draft, Discard, sign-out by mode, the outbox moved from an MD3 build, an encrypted room offline, the mirror's bounds, the store cap (10 checks) | [Exit-Checks, MD4](Mobile-Desktop-Exit-Checks.md#md4-offline-data-and-bundled-comms) |
+| Desktop, the client (MD3) | Against a remote server with BOSS: the shell offline, a second factor and SSO, revocation, key renewal, a newer server, account switching, links and downloads, capability boundaries, camera and microphone, calls in the main window (10 checks). The Mac dev run passed MD3-1, MD3-2 without SSO, MD3-3, MD3-6 for two users of one server, MD3-7 and MD3-8; left: SSO, key renewal, a newer server, a second server, camera and microphone, calls | [Exit-Checks, MD3](Mobile-Desktop-Exit-Checks.md#md3-the-client-of-a-remote-server) |
+| Desktop, offline data (MD4) | Personal and shared sign-in, an offline restart, queued sends, a reopened draft, Discard, sign-out by mode, the outbox moved from an MD3 build, an encrypted room offline, the mirror's bounds, the store cap (10 checks). The Mac dev run passed MD4-1, -2, -5, -6 and -8, and MD4-3 but for a chat message's files (Remaining-Work) and a mail's send (no SMTP on the server); left: the reopened draft (MD4-4), the outbox moved from an MD3 build (MD4-7), the mirror's bounds and the store cap (MD4-9, MD4-10) | [Exit-Checks, MD4](Mobile-Desktop-Exit-Checks.md#md4-offline-data-and-bundled-comms) |
 | Desktop, sync (MD5) | Through a relay that drops answers: lost answers, a restart mid-queue, duplicate events, revocation, one bad item, a draft conflict, a thread state conflict, a resumable upload across a restart, the feeds after a long offline (9 checks) | [Exit-Checks, MD5](Mobile-Desktop-Exit-Checks.md#md5-reliable-synchronization) |
 | Android (MD6) | On a phone (Android 14+, WebView 141+) with a Firebase project: install from the APK and the AAB, the offline shell, password and SSO sign-in, MD4's and MD5's checks on the phone, process death mid-queue and the background send, account switch, a ring on a locked phone (answer, decline, ring ended, Doze), Bluetooth and speaker routing, an encrypted call, a network change mid-call, revocation, an upgrade keeping the data, startup, memory and battery (13 checks). MT5 confirms the mobile host from them | [Exit-Checks, MD6](Mobile-Desktop-Exit-Checks.md#md6-the-android-app) |
 
@@ -203,7 +205,7 @@ The parts of the security review's last findings that need a device, a build or 
 
 | Item | Source |
 |---|---|
-| On a machine with the Android toolchain: Gradle dependency verification (`verification-metadata.xml`, from an Android build of the Tauri settings files) and the desktop's lock (SEC-CLI-104) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
+| The desktop's lock (SEC-CLI-104; its Android half, Gradle dependency verification, is checked) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | With cargo-deny installed: a run over the whole graph (`--all-features`, no target filter), to see whether the licenses check passes on the feature-gated crates (SEC-DAT-13) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | Real UDP phones and a PBX against the dialog-aware SIP target, once it is built (SEC-COM-84, [Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 
@@ -248,9 +250,10 @@ and Windows.
 | Area | Item | Source |
 |---|---|---|
 | Sealed start | `SealedStart` (a TPM2 host and a reboot): on a spare machine or a VM with a TPM (swtpm under QEMU), MR Moqui installed under `systemd/moqui.service` and sealed with `--method tpm`. The user `moqui` runs as needs `systemd-creds` to reach the TPM: libtss2's libraries (`systemd-analyze has-tpm2` lists them; libtss2-rc was missing here) and `/dev/tpmrm0`, the tss group's | `test/acceptance/client/SealedStart.spec.js`, [Sealed-Secrets](archive/Sealed-Secrets.md) S3 |
+| Desktop, macOS | The vault on the installed, signed bundle: the idle lock, ⌃⌘Q and sleep (V5-2), the Keychain entry removed when device memory is forgotten (a dev run could not remove one an earlier build made, V5-7), rollback memory (V5-8). A dev run with the Keychain passed V5-1 to V5-4, V5-6 and V5-7 on 2026-12-03, after two fixes (a vault screen's own loads, a page that came back) | [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
 | Desktop, Windows | The vault locks on the session's lock (Win+L) and on sleep in the installed app: compiled for x86_64-pc-windows-msvc with cargo-xwin, never run | `moqui-desktop` `src/client/screen_lock.rs`; [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
 | Desktop, Linux | The vault locks on the screen lock and on suspend in the installed app, under GNOME and KDE, Wayland and X11 (logind's `Lock`, `LockedHint` and `PrepareForSleep`, the screen saver's `ActiveChanged`): its unit test ran, and logind's `auto` session resolved here, but no lock was watched live | same |
-| Android | The vault on a real phone: device memory in the Keystore behind the fingerprint or the lock screen. Built and smoke-tested on the emulator only (no screen lock there, so device memory was refused, as it should be) | [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
+| Android | The vault on a real phone: device memory behind a real fingerprint sensor and a maker's BiometricPrompt (the emulator's run of V5-2, V5-5, V5-6 and V5-7 is `scripts/android-vault.sh`, by its fake sensor) | [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
 | A manager behind a firewall | A managed instance's link to a manager reached through the manager's edge node, by a passthrough host name, on deployed nodes; covered by a unit test of the passthrough here | `edge_link/down.rs`, [Run-Deploy, The manager link](../docs/Run-Deploy.md#the-manager-link) |
 | Hosts | Managed instances on a second machine's Docker or Podman over HTTPS with a client key, and over SSH; here only this machine's sockets were used | [Run-Deploy, Managed instances](../docs/Run-Deploy.md#managed-instances) |
 | Ubuntu 26.04 hosts | Rootless Podman cannot stop a network's pasta process (its AppArmor profile for pasta refuses Podman's signal), so every container removal there answers 500; the driver takes a removal as done when the container is gone, but the pasta processes may stay. Check that a profile allowing `signal (receive) peer=podman` ends them, and file it upstream | [Build-Test](../docs/Build-Test.md) |
@@ -321,6 +324,20 @@ installed apps has shared a screen yet.
 | Android, network | The share over a phone's mobile network to a public media server (UDP), and with UDP blocked over ICE-TCP; the bitrate follows a constrained uplink down | `src/screen.rs` |
 | Android, screen security | A room with Block screenshots opened during a share, by its own switch, is black to the others (FLAG_SECURE in the projection through `moqui.chat.screen.set` is checked on the emulator) | `ScreenSecurity.kt` |
 | Android, encrypted call | In an end-to-end encrypted call, an older app build (one that joins encrypted calls but cannot seal its screen) is refused the share with its message; the rest (two browsers decrypt within 2 s, a third joining, recording and captions refused) is checked on the emulator | `src/screen.rs`, `WebrootCallKeys.js` |
+
+### Web tabs and the tools
+
+The Linux half of the Autofill-Tools spike (AT0, run on macOS: [§9](Autofill-Tools.md#9-at0-findings)) and its key
+check, before AT3's web tabs are in a release. Each with `./moq desktop dev`, `MOQUI_DESKTOP_DEVTOOLS_PORT` set and a
+web tab on a page with a cross-site frame.
+
+| Area | Item | Source |
+|---|---|---|
+| Linux, X11 and Wayland | A child webview in the main window: its own profile folder made, the app's webview as a 400 px column, a webview stacked over the tab, the column covered by the tab with its page `visible` and its timers at full rate | [§9](Autofill-Tools.md#9-at0-findings) items 4 and 6 |
+| Linux, the global key | `tauri-plugin-global-shortcut` on X11, and on Wayland through the desktop portal's global shortcuts (GNOME, KDE): a press and a release reported, and what happens where the portal has none | §9 item 7, [open point 5](Autofill-Tools.md#7-open-points) |
+| Linux, on top | An always-on-top window (the quick viewer's, AT1) over another application on X11 and on Wayland | §3.7 |
+| macOS, the global key | A person presses the registered key with another application in front: a press and a release reach the app (the spike could not send a key to the OS) | §9 item 7 |
+| AppImage without the sandbox | Web tabs off, with the reason, where Chromium runs with `--no-sandbox` | [§3.2](Autofill-Tools.md#32-isolation-of-a-web-tab) rule 5 |
 
 ## Related documents
 

@@ -65,8 +65,10 @@ tauri = { version = "=3.0.0-alpha.6", features = ["unstable", "tray-icon"] }
 tauri-runtime = "=3.0.0-alpha.5"
 # Native notifications for the page bridge (src/bridge.rs), with clicks; notify-rust under it on desktop.
 tauri-plugin-notification = "=3.0.0-alpha.3"
-# The webview runtime: Chromium (CEF) on every desktop OS, in place of the platform WebViews.
-tauri-runtime-cef = "=3.0.0-alpha.7"
+# The webview runtime: Chromium (CEF) on every desktop OS, in place of the platform WebViews. `unstable` for its
+# builder extensions of a child webview (`WebviewBuilderCefExt`: frame events, browser settings), which the web tabs
+# of plans/Autofill-Tools.md §3.1 use.
+tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["unstable"] }
 # Updates from the update feed a bundle is built with (src/updates.rs); registered only when it has one.
 tauri-plugin-updater = "=3.0.0-alpha.3"
 tracing = "0.1"
