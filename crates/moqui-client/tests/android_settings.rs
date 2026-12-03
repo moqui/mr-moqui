@@ -2703,3 +2703,28 @@ fn unifiedpush_registers_with_the_distributor_saved_not_only_one_that_answered()
         "chosen is not the connector's saved distributor"
     );
 }
+
+/// The vault's device memory key is used through BiometricPrompt (`KeyVault.kt`), whose `authenticate` throws a
+/// SecurityException for an app that does not declare `USE_BIOMETRIC`: each Remember and Open from this device failed
+/// before any prompt showed (seen on the emulator, Android 16).
+#[test]
+fn an_app_that_shows_a_biometric_prompt_declares_use_biometric() {
+    let main = android().join("app/src/main");
+    let prompts = std::fs::read_dir(main.join("java/org/moqui/mobile"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "kt"))
+        .filter(|path| read(path).contains("BiometricPrompt.Builder("))
+        .count();
+    assert!(
+        prompts > 0,
+        "no Kotlin source shows a BiometricPrompt any more: drop this check"
+    );
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    assert!(
+        start_tags(&manifest, "uses-permission")
+            .iter()
+            .any(|tag| tag.contains("\"android.permission.USE_BIOMETRIC\"")),
+        "USE_BIOMETRIC is not declared"
+    );
+}
