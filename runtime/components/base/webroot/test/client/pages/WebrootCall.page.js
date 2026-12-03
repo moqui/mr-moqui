@@ -90,6 +90,16 @@ test("the other person's video coming or going in a call of two is a prompt, not
     }
 });
 
+// Found on the Android emulator (Testing-Needed, Comms on a phone): on the phone's full-screen call, a banner (the other
+// side's video, the call on hold) pushed the call's stage into a second column off the screen (Quasar's column wraps),
+// and its white text showed on a white banner.
+test("the full-screen call keeps one column, and its tonal banners are a tint of the dark screen", async () => {
+    const js = await (await fetch("/js/WebrootCall.js")).text();
+    assert.ok(js.includes("'<div class=\"m-call column no-wrap\" data-call-keys"), "the call's root is a column that does not wrap");
+    const css = await (await fetch("/css/WebrootVue.qvt.css")).text();
+    assert.ok(/\.m-call-full \.q-banner\.m-tonal\s*\{[^}]*background:rgba\(255,255,255,\.12\)/.test(css), "the full-screen call's tonal banners");
+});
+
 test("a call shows in the side panel on a desktop's width and on the call screen on a phone's", () => {
     reset();
     const opened = [];

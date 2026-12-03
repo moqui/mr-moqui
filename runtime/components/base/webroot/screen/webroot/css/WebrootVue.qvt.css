@@ -1392,3 +1392,6 @@ body.m-terminal-solo .q-page-container { padding:0 !important; }
 .m-terminal-key-on { background:color-mix(in srgb, var(--q-primary) 22%, transparent); }
 /* a call's side panel on a desktop (WebrootCall.js m-call-dock, plans/archive/Comms-Messaging.md §8.3 item 2): the screen keeps clear of it */
 html.m-call-panel-open #m-canvas > .q-page, html.m-call-panel-open .m-shell-view { margin-right:380px; }
+/* the full-screen call (a phone's) is white on #111: its tonal banners (the other side's video, the call on hold) are a light
+   tint of that, not a white banner whose white text did not show */
+.m-call-full .q-banner.m-tonal { background:rgba(255,255,255,.12); color:#fff; }
