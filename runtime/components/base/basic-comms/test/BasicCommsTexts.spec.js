@@ -265,7 +265,7 @@ feature("Chat blocks a phone room's number from its menu, lists it under Spam & 
     }
 })
 
-feature("Chat's text members: a moderator adds a number on a number for room texts, lists and renames it; a stranger reaches none of it", {
+feature("Chat's text members: a moderator adds a number on a number for room texts, lists and renames it, and the timeline names it as the room does; a stranger reaches none of it", {
     when() {
         sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", OURS).updateAll({roomTextsEnabled: "Y"}))
         ec.user.internalLoginUser("basic.comms.texter")
@@ -274,12 +274,14 @@ feature("Chat's text members: a moderator adds a number on a number for room tex
         const added = JSON.parse(render("Chat/addTextMember", {chatRoomId: room, phoneNumber: "+15552224009", memberName: "Dana", consent: "true"}, "post").output || "{}")
         const renamed = JSON.parse(render("Chat/renameTextMember", {chatRoomId: room, chatActorId: added.chatActorId, memberName: "Dana P"}, "post").output || "{}")
         const listed = JSON.parse(render("Chat/textMembers", {chatRoomId: room}).output || "{}")
+        // the timeline names the member of its add's line as the room named them, not by their number
+        const timeline = JSON.parse(render("Chat/timeline", {chatRoomId: room}).output || "{}")
         ec.user.internalLoginUser("basic.comms.text.stranger")
         const stranger = JSON.parse(render("Chat/textMembers", {chatRoomId: room}).output || "{}")
         sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", OURS).updateAll({roomTextsEnabled: null}))
-        return {choices, added, renamed, listed, stranger}
+        return {choices, added, renamed, listed, timeline, stranger}
     },
-    then({choices, added, renamed, listed, stranger}) {
+    then({choices, added, renamed, listed, timeline, stranger}) {
         choices.numberList.length == 1
         choices.numberList[0].free == true
         added.ourNumber == OURS
@@ -288,6 +290,7 @@ feature("Chat's text members: a moderator adds a number on a number for room tex
         listed.memberList[0].memberName == "Dana P"
         listed.memberList[0].phoneNumber == "+15552224009"
         listed.canAdd == true
+        timeline.userNames[added.chatActorId] == "Dana P"
         stranger.memberList == null
     }
 })
