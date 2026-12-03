@@ -1032,6 +1032,8 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
     refuse_secret_named(&format!("job {job_name}"), &parameters)?;
     let history_on_error = error_history_only(&job);
     let user_id = crate::user::current_user_id().ok().flatten();
+    // before a lock is claimed, so no failure past the claim leaves it held
+    let tx = facade.transactions_for(JOB_RUN)?;
     let (run_id, claim, last_run_time) = if locked {
         let taken = take_lock_now(&factory, &facade, &job, user_id, &parameters)?;
         (taken.run_id, Some(taken.claim), taken.last_run_time)
@@ -1077,7 +1079,6 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         not_started(&facade, job_name, &run_id, held.as_ref());
         return Err(Error::new("service worker pool is not running"));
     };
-    let tx = facade.transactions_for(JOB_RUN)?;
     let run = if tx.in_transaction() {
         // queued at the commit of the transaction that holds the run row ([`run_job_now`]'s note)
         let pending = Arc::new(std::sync::Mutex::new(Some(run)));
@@ -1100,6 +1101,15 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         });
         match hooked {
             Ok(()) => return Ok(run_id),
+            Err(err) if held.is_some() => {
+                // Its claim is not committed yet: a worker would find the lock not this run's and drop the run, and the
+                // lock would stay held. It is given back, with the run row, and the run refused.
+                drop(lock(&pending).take());
+                not_started(&facade, job_name, &run_id, held.as_ref());
+                return Err(Error::new(format!(
+                    "could not wait for the commit to start the locked service job {job_name}: {err}"
+                )));
+            }
             Err(err) => {
                 tracing::warn!(job = %job_name, error = %err, "could not wait for the commit to start a service job; it starts now");
                 lock(&pending)
@@ -1187,24 +1197,39 @@ fn take_lock_now(
                 .now(facade)
                 .saturating_add(super::job_lease::lease_millis(factory)),
         );
-        if plan.claim_in_transaction(&job_name, &run_id, &now_stamp, &lease, &expect, &own_instance(factory))? {
-            Ok(Some((run_id, claim)))
-        } else {
-            delete_run(facade, &run_id);
-            Ok(None)
+        match claim_or_free(
+            &plan,
+            &job_name,
+            &run_id,
+            &now_stamp,
+            &lease,
+            &expect,
+            &own_instance(factory),
+        )? {
+            NowClaim::Held => {
+                delete_run(facade, &run_id);
+                Ok(None)
+            }
+            how => Ok(Some((run_id, claim, how))),
         }
     })?;
-    let Some((run_id, claim)) = claimed else {
+    let Some((run_id, claim, how)) = claimed else {
         let holder = facade
             .find(JOB_LOCK)?
             .eq("jobName", Value::string(&job_name))
             .one()?
             .map(|row| field_text(&row, "jobRunId"))
-            .unwrap_or_default();
-        return Err(held_by(&holder));
+            .filter(|holder| !holder.is_empty());
+        return Err(match holder {
+            Some(holder) => held_by(&holder),
+            None => Error::new(format!(
+                "Another run of the job {job_name} took its lock first: a run that takes its lock is not started beside it"
+            )),
+        });
     };
     super::job_lease::start_keeper(factory);
-    if let Some(old) = &reclaimed {
+    // a holder that let the lock go itself ended as it does; only one taken over is ended here
+    if let (Some(old), NowClaim::AsRead) = (&reclaimed, how) {
         end_taken_over(facade, old, &now_stamp);
     }
     Ok(Taken {
@@ -1212,6 +1237,39 @@ fn take_lock_now(
         claim,
         last_run_time,
     })
+}
+
+/// How [`claim_or_free`] went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NowClaim {
+    /// Taken as the lock was read.
+    AsRead,
+    /// The holder read let the lock go before the claim (its run ended): taken as a free lock.
+    Freed,
+    /// Another run holds it.
+    Held,
+}
+
+/// [`LockPlan::claim_in_transaction`] for a run started now. A claim over a holder (`expect` [`Expect::Run`]) that
+/// updates nothing is tried once more as a free lock: the holder may have ended and released it since it was read.
+fn claim_or_free(
+    plan: &LockPlan,
+    job: &str,
+    run_id: &str,
+    now: &Value,
+    lease: &Value,
+    expect: &Expect,
+    instance: &str,
+) -> Result<NowClaim, Error> {
+    if plan.claim_in_transaction(job, run_id, now, lease, expect, instance)? {
+        return Ok(NowClaim::AsRead);
+    }
+    if matches!(expect, Expect::Run(_))
+        && plan.claim_in_transaction(job, run_id, now, lease, &Expect::Free, instance)?
+    {
+        return Ok(NowClaim::Freed);
+    }
+    Ok(NowClaim::Held)
 }
 
 /// Whether the run `run_id` has ended or its row is gone.

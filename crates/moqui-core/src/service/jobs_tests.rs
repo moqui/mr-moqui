@@ -207,6 +207,37 @@ fn job_dates_are_inclusive_and_an_empty_paused_pauses() {
     assert!(!super::within_dates(&job, PREVIOUS + 1_001));
 }
 
+/// The holder a locked run read can end and let the lock go before the claim: the claim over it then updates nothing,
+/// and is tried again as a free lock, rather than refused naming no run.
+#[test]
+fn a_claim_over_a_holder_that_let_go_is_taken_as_free() {
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    // read as held by R-ENDED; released since
+    let mut lock = facade.make_value(JOB_LOCK).unwrap();
+    lock.set("jobName", Value::string("RaceJob"));
+    lock.create(&facade).unwrap();
+    let plan = super::LockPlan::new(&facade).unwrap();
+    let (now, lease) = (super::now_stamp(), timestamp_value(PREVIOUS));
+    let held = super::Expect::Run("R-ENDED".to_string());
+    let how = super::claim_or_free(&plan, "RaceJob", "R-NEXT", &now, &lease, &held, "here").unwrap();
+    assert_eq!(how, super::NowClaim::Freed);
+    assert_eq!(
+        text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
+        "R-NEXT"
+    );
+    // held by another run now: refused
+    let how = super::claim_or_free(&plan, "RaceJob", "R-LATE", &now, &lease, &held, "here").unwrap();
+    assert_eq!(how, super::NowClaim::Held);
+    assert_eq!(
+        text(&one(&facade, JOB_LOCK, "jobName", "RaceJob"), "jobRunId"),
+        "R-NEXT"
+    );
+}
+
 /// A run asked for with the job's lock takes it before it is queued, as a scheduled run does: a second one is refused
 /// while the first holds it, and leaves no run row. When the first ends its lock is free again. Two backups beside each
 /// other removed each other's unfinished archive.
