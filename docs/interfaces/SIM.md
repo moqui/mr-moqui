@@ -149,6 +149,36 @@ phone takes to mark the thread read.
 - No edits, deletes or reactions. A group text has at most 20 others (the phone checks its carrier's own limit).
 - A post: at most 50 items and 20 files, each file at most 25 MB, 10 files a text.
 
+## In Chat
+
+`get#RoomBridges` gives a SIM bridge's entry `phone: {lastSeenDate, signedOut}`, never its error text. In Chat
+(`Chat.qvue`, `WebrootChat.js` `moqui.chat.sim`):
+- a synced room has the SIM's icon and label ("Not end-to-end encrypted. Texts (SMS and MMS) go through your phone's SIM
+  and the carrier, and this server keeps a copy"). While its phone waits, its line reads "Waiting for your phone · last
+  seen 10:42", or "Your phone is signed out of this account";
+- a waiting text says "Waiting for your phone" (or that the phone is signed out), and a failed one "Your phone did not
+  send it" (`phoneUnreachable`) or "Your phone could not send it";
+- a person's synced SIM thread of one number is their `tel:` address, a way of its own beside an SMS room of the same
+  number (`ChatPeople.js`); a sender's (`x:`) and a group's (`g:`) are no person.
+
+On the phone APK, with the app the default texting app, Chat lists the SIM's threads among the rooms, by their last
+message, as rooms `sim:<threadId>`. They are read from the phone and never sent to the server. A thread is left out when
+a synced room of its key is in the list, so with the sync on the server's rooms replace the threads the import has
+reached. The page calls the app's `window.moquiDesktop` (`bridge.js`, the `sim_*` commands); each answers
+`{unavailable: true}` in a build without SIM texts, and the page then shows none:
+
+| Call | Argument | Answer |
+|---|---|---|
+| `simState()` | | `{sms: {built, held, syncAccount}, dialer: {built, held}}`; threads show only with `sms.built` and `sms.held` |
+| `simThreads({limit})` | `limit` 200 | `{threads: [{threadId, key, numbers, snippet, date, unreadCount, subId, outgoing}]}`: `key` the room key above, `numbers` the other members' keys, `date` epoch ms, `outgoing` the last message is the user's |
+| `simThread({threadId, before, limit})` | `before` epoch ms or null, `limit` 50 | `{messages: [{id, date, text, outgoing, status, sender, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed; `sender` a group member's key; a picture only as a `data:image/...;base64,` URL |
+| `simSend({threadId, numbers, text, subId})` | | `{id}`, or `{reasonCode}` |
+| `simRead({threadId})` | | anything |
+| `simDelete({threadId})` | | `{deleted: true}` |
+
+The app may call `moqui.chat.sim.changed()` when a text comes or goes; the page also reads the threads again when it
+comes to the front.
+
 ## Not confirmed
 
 The phone side, its pushes and its sends are checked only statically and with host tests. Testing-Needed lists the
@@ -167,4 +197,13 @@ connected after 2 minutes, once; `phoneUnreachable` past the wait; a posted file
 `chat@sim-sync` false, off); `simIn` (another install and a password session refused, an unknown field and a file
 address refused, a pair, sender and group room, an old text at its own time, the owner's echo, no repeat, a picture
 kept by the server); a desktop text waiting, in the outbox with its file, then accepted, its echo, delivered, failed and
-uncertain; `phoneUnreachable` and its late correction; a signed-out key refused.
+uncertain; `phoneUnreachable` and its late correction; a signed-out key refused; the room's bridge with its phone's last
+seen and signed out.
+
+`basic-comms/test/BasicCommsPeople.spec.js`: a SIM thread of one number is that number's person beside its SMS room, a
+sender's none.
+
+`webroot/test/client/pages/WebrootChat.page.js` (`moqui test-client webroot --spec WebrootChat`): the label, network and
+icon; the room's line and its waiting texts; the phone's threads listed only from a build and a default texting app that
+has them, by their last message, but for those a synced room shows; a send to the thread's numbers on its SIM; a picture
+only as data.

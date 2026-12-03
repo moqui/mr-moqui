@@ -994,7 +994,7 @@ test("the E2EE label (Comms-Messaging §6.2): a lock only for end to end, the op
         assert.equal(text.banner, "Not end-to-end encrypted. Texts go through the phone network and the SMS provider.");
     }
     // a bridge, as get#Room gives it and as find#Rooms does: the network's name in the composer
-    const bridged = label({ roomTypeEnumId: "CrtPrivate", bridges: [{ network: "whatsapp", networkName: "WhatsApp", encryption: "BridgeDecrypted" }] });
+    const bridged = label({ roomTypeEnumId: "CrtPrivate", bridges: [{ network: "whatsapp", networkName: "WhatsApp", encryption: "Transport" }] });
     assert.deepEqual([bridged.state, bridged.lock, bridged.hint], ["bridged", false, "WhatsApp message"]);
     assert.equal(bridged.banner, "Not end-to-end encrypted on this server. The bridge reads messages to pass them on.");
     assert.equal(label({ roomTypeEnumId: "CrtPublic", bridgeNetworks: [{ network: "xmpp", networkName: "XMPP", encryption: "Transport" }] }).hint, "XMPP message");
@@ -2079,5 +2079,84 @@ test("the whole app's screen security applies at once both ways, as this account
     } finally {
         globalThis.moquiDesktop = was.desktop;
         moqui.storageScope = was.scope;
+    }
+});
+
+test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and network, a synced room's waiting line and texts, and the threads listed only from a phone that has them, but for those a synced room shows", async () => {
+    const sim = chat.sim;
+    // the label: SMS and MMS through the carrier, never end to end; a thread on the phone stays there
+    const synced = chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "sim", networkName: "SIM texts", encryption: "NoneByNetwork", outbound: true }] });
+    assert.equal(synced.state, "sim");
+    assert.equal(synced.lock, false);
+    assert.ok(/not end-to-end encrypted/i.test(synced.banner) && synced.banner.includes("SMS and MMS") && synced.banner.includes("keeps a copy"));
+    assert.equal(synced.hint, "Text from your phone's SIM");
+    assert.ok(chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", simThreadId: "7" }).banner.includes("stay on this phone"));
+    assert.equal(chat.wayLabel({ kind: "room", network: "sim" }).state, "sim");
+    assert.equal(chat.networkName("sim"), "SIM");
+    assert.equal(chat.NETWORK_ICONS.sim, "sym_o_sim_card");
+    assert.equal(chat.roomIcon({ roomTypeEnumId: "CrtExternal", bridgeNetworks: [{ network: "sim" }] }), "sym_o_sim_card");
+    assert.equal(chat.roomIcon({ roomTypeEnumId: "CrtExternal", bridgeNetworks: [{ network: "sms" }] }), "sym_o_sms");
+    // a synced room's line: nothing while connected; waiting with when its phone was last seen; signed out
+    const seen = new Date(2026, 11, 2, 10, 42).getTime();
+    assert.equal(sim.line([{ network: "sim", connected: true, statusId: "CbsConnected" }]), null);
+    const waiting = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: seen, signedOut: false } }]);
+    assert.equal(waiting.text, "Waiting for your phone");
+    assert.ok(waiting.full.startsWith("Waiting for your phone · last seen ") && waiting.full.includes(chat.timeText(seen)));
+    const out = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: null, signedOut: true } }]);
+    assert.equal(out.full, "Your phone is signed out of this account");
+    assert.equal(sim.line([{ network: "sim", connected: false, statusId: "CbsDisabled" }]), null, "a sync turned off waits for nothing");
+    // its texts: waiting, signed out, not sent in time, not sent; another network's say nothing here
+    const to = (fields) => Object.assign({ adapterName: "sim", networkName: "SIM texts" }, fields);
+    assert.equal(sim.deliveryText(to({ state: "pending" }), false), "Waiting for your phone");
+    assert.equal(sim.deliveryText(to({ state: "pending" }), true), "Your phone is signed out of this account");
+    assert.equal(sim.deliveryText(to({ state: "failed", reasonCode: "phoneUnreachable" })), "Your phone did not send it");
+    assert.equal(sim.deliveryText(to({ state: "failed", reasonCode: "simFailed" })), "Your phone could not send it");
+    assert.equal(sim.deliveryText(to({ state: "accepted" })), null);
+    assert.equal(sim.deliveryText({ adapterName: "sms", state: "pending" }), null);
+    // the threads: none without the host, none from a build without SIM texts or a phone that is not the texting app
+    const host = window.moquiDesktop;
+    const threads = [
+        { threadId: "11", key: "+15553331001", numbers: ["+15553331001"], snippet: "See you", date: 3000, unreadCount: 2, subId: 1 },
+        { threadId: "12", key: "x:amazon", numbers: ["x:amazon"], snippet: "Your order", date: 2000 },
+        { threadId: "13", key: "g:0123456789abcdef0123456789abcdef", numbers: ["+15553331003", "+15553331002"], snippet: "Hi all", date: 1000, outgoing: true },
+        { threadId: "14", key: "+15553331004", numbers: ["+15553331004"], snippet: "Synced", date: 4000 }
+    ];
+    const asked = [];
+    try {
+        window.moquiDesktop = undefined;
+        assert.deepEqual(await sim.loadRooms([], "ann"), []);
+        window.moquiDesktop = { simState: () => Promise.resolve({ unavailable: true }), simThreads: () => Promise.resolve({ unavailable: true }) };
+        assert.deepEqual(await sim.loadRooms([], "ann"), []);
+        window.moquiDesktop = { simState: () => Promise.resolve({ sms: { built: true, held: false } }), simThreads: () => Promise.resolve({ threads }) };
+        assert.deepEqual(await sim.loadRooms([], "ann"), [], "not the default texting app");
+        window.moquiDesktop = {
+            simState: () => Promise.resolve({ sms: { built: true, held: true, syncAccount: null }, dialer: { built: true, held: false } }),
+            simThreads: (args) => { asked.push(["threads", args]); return Promise.resolve({ threads }); },
+            simSend: (args) => { asked.push(["send", args]); return Promise.resolve({ id: "s:99:5000" }); }
+        };
+        // a synced room of thread 14's number (a CrtExternal room whose bridge is the SIM) leaves that thread out
+        const server = [{ chatRoomId: "S1", roomTypeEnumId: "CrtExternal", roomName: "+15553331004", bridgeNetworks: [{ network: "sim" }] },
+            { chatRoomId: "S2", roomTypeEnumId: "CrtExternal", roomName: "+15553331001", bridgeNetworks: [{ network: "sms" }] }];
+        const rows = await sim.loadRooms(server, "ann");
+        assert.deepEqual(rows.map((room) => room.chatRoomId), ["sim:11", "sim:12", "sim:13"], "by their last message; an SMS room of the same number stays a row of its own");
+        assert.deepEqual(rows.map((room) => room.roomName), ["+15553331001", "amazon", "+15553331002, +15553331003"], "named as a synced room would be");
+        assert.equal(rows[0].unreadCount, 2);
+        assert.equal(rows[0].roomTypeEnumId, "CrtExternal");
+        assert.ok(sim.isRoomId(rows[0].chatRoomId) && sim.isSimRoom(rows[0]) && !sim.isRoomId("R1"));
+        assert.equal(chat.e2eeLabel(rows[0]).state, "sim");
+        assert.equal(rows[2].lastMessage.senderUserId, "ann", "my own last text");
+        assert.equal(chat.roomSnippet(rows[2], "ann"), "You: Hi all");
+        assert.equal(sim.thread({ key: "+15553331001" }), null, "a thread with no id is none");
+        // a text goes on the thread's SIM, to its numbers
+        assert.deepEqual(await sim.send(rows[0], "  On my way "), { sent: true, id: "s:99:5000" });
+        assert.deepEqual(asked.find((call) => call[0] === "send")[1], { threadId: "11", numbers: ["+15553331001"], text: "On my way", subId: 1 });
+        assert.deepEqual(await sim.send(rows[0], " "), { reasonCode: "empty" });
+        // a message: a picture only as data, never an address
+        const message = sim.message({ id: 5, date: 10, text: "Look", outgoing: false, files: [{ contentType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" },
+            { contentType: "image/png", dataUrl: "https://example.com/x.png" }] });
+        assert.deepEqual(message.files.map((file) => file.dataUrl), ["data:image/jpeg;base64,AAAA", null]);
+        assert.equal(message.status, "received");
+    } finally {
+        window.moquiDesktop = host;
     }
 });
