@@ -11,7 +11,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Settings, Calls (Calls.xml): this browser's devices for calls, a ringtone, and how a call starts; saved at once in the
+<!-- Settings, Calls (Calls.xml): this browser's devices for calls, a ringtone, how a call starts and push-to-talk; saved at once in the
     page's call store (moqui.call.saveSettings), for this browser only. The device names show once the browser has been
     allowed the microphone and camera (Test asks). -->
 <template><div class="q-pa-sm" style="max-width:640px">
@@ -35,6 +35,10 @@ along with this software (see the LICENSE.md file). If not, see
             </template></div>
         <q-toggle :model-value="settings.ringtone" :label="t('Play a ringtone for a call')" @update:model-value="(v) => save({ringtone: v})"></q-toggle>
         <q-toggle :model-value="settings.joinMuted" :label="t('Start calls muted')" @update:model-value="(v) => save({joinMuted: v})"></q-toggle>
+        <div>
+            <q-toggle :model-value="settings.pushToTalk" :label="t('Push to talk')" @update:model-value="(v) => save({pushToTalk: v})"></q-toggle>
+            <div class="text-caption m-muted q-ml-xl">{{t('Your microphone is on only while you hold Space in the call or its Hold to talk button, and in the desktop app its call key from any application. Others see your microphone on and hear silence in between.')}}</div>
+        </div>
         <q-toggle :model-value="settings.cameraOff" :label="t('Start calls with the camera off')" @update:model-value="(v) => save({cameraOff: v})"></q-toggle>
         <div v-if="server.directPathEnabled">
             <q-toggle :model-value="server.alwaysRelay" :disable="server.saving" :label="t('Always relay my calls')"

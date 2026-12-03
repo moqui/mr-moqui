@@ -23,6 +23,7 @@
 mod backup;
 mod backup_key;
 mod bridge;
+mod browser;
 mod capture;
 mod client;
 mod download;
@@ -32,6 +33,7 @@ mod pdf;
 mod runtime_dir;
 mod scheme;
 mod splash;
+mod tools;
 mod updates;
 mod wake;
 
@@ -61,6 +63,11 @@ pub(crate) fn node_mode(app: &AppHandle) -> Option<node::Mode> {
     let state = app.try_state::<NodeState>()?;
     let started = moqui_lib::sync::lock(&state.started_with);
     started.as_ref().map(|start| start.mode)
+}
+
+/// The node's origin once it listens (the sidecar's loopback port, or the scheme of the node in process).
+pub(crate) fn node_origin(app: &AppHandle) -> Option<Url> {
+    app.try_state::<NodeState>()?.origin.get().cloned()
 }
 
 /// How the node was started: a restart starts it again the same way, on the same port.
@@ -93,6 +100,7 @@ pub fn run() {
         if mode == node::Mode::Client {
             install_logging();
             client::start(&handle)?;
+            tools::setup(&handle, false);
             bridge::client_started(&handle);
             tray(&handle, mode)?;
             os::setup(&handle);
@@ -107,6 +115,7 @@ pub fn run() {
         }
         let origin = Arc::clone(&handle.state::<NodeState>().origin);
         main_window(&handle, &origin)?;
+        tools::setup(&handle, true);
         tray(&handle, mode)?;
         os::setup(&handle);
         start_node(&handle)?;
@@ -132,6 +141,7 @@ pub fn run() {
                 let _ = window.hide();
             }
             bridge::tell_focus(app, false);
+            tools::call::main_focus(app, false);
         }
         RunEvent::WindowEvent {
             label,
@@ -143,7 +153,21 @@ pub fn run() {
             label,
             event: WindowEvent::Focused(focused),
             ..
-        } if label == "main" => bridge::tell_focus(app, focused),
+        } if label == "main" => {
+            bridge::tell_focus(app, focused);
+            // the call's mini window while the main window is not in front (plans/Autofill-Tools.md §3.9)
+            tools::call::main_focus(app, focused);
+        }
+        // the web tabs, the chrome and the side panel follow the window's size
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Resized(_),
+            ..
+        } if label == "main" => {
+            // off the main thread: the window's size is asked of it
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { browser::relayout(&app) });
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::Opened { urls } => os::opened(app, urls),
@@ -198,6 +222,8 @@ fn cef() -> tauri_runtime_cef::Cef {
 fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<WebviewWindow> {
     let navigation = Arc::clone(origin);
     let popup = Arc::clone(origin);
+    let linking = app.clone();
+    let popping = app.clone();
     // Where the window opens, known before it does: its first navigation is checked against it.
     splash::init(app.config().build.dev_url.as_ref().filter(|_| tauri::is_dev()));
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -216,9 +242,9 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
             }
             os::page_loaded(&window, payload);
         })
-        .on_navigation(move |url| stays_in_app(url, navigation.get()))
+        .on_navigation(move |url| stays_in_app(&linking, url, navigation.get()))
         .on_new_window(move |url, _features| {
-            if stays_in_app(&url, popup.get()) {
+            if stays_in_app(&popping, &url, popup.get()) {
                 NewWindowResponse::Allow
             } else {
                 NewWindowResponse::Deny
@@ -236,14 +262,14 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
     Ok(window)
 }
 
-/// Whether the window may go to `url`: the app's own pages and the node's origin. Anything else on the web, and
-/// `mailto:` and `tel:` links, opens in the system browser or the handler the OS has for it, and the window stays; any
-/// other scheme goes nowhere.
-fn stays_in_app(url: &Url, node: Option<&Url>) -> bool {
+/// Whether the window may go to `url`: the app's own pages and the node's origin. Anything else on the web opens in a
+/// web tab or the system browser (`browser::open_link`), `mailto:` and `tel:` links in the handler the OS has for
+/// them, and the window stays; any other scheme goes nowhere.
+fn stays_in_app(app: &AppHandle, url: &Url, node: Option<&Url>) -> bool {
     match node_goes(url, node, &splash::base()) {
         NodeGoes::Here => true,
         NodeGoes::Outside => {
-            open_externally(url);
+            browser::open_link(app, url);
             false
         }
         NodeGoes::Nowhere => {
@@ -306,6 +332,14 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// has no node items and no backups.
 fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show MR Moqui", true, None::<&str>)?;
+    // the quick viewer (plans/Autofill-Tools.md §3.7), also on its global key
+    let quick = MenuItem::with_id(
+        app,
+        "quick-access",
+        "Quick access…",
+        true,
+        Some(tools::keys::QUICK_ACCESS),
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let client_label = if mode == node::Mode::Client {
         "Use the node on this computer"
@@ -314,11 +348,11 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     };
     let client_mode = MenuItem::with_id(app, "client-mode", client_label, true, None::<&str>)?;
     let menu = if mode == node::Mode::Client {
-        Menu::with_items(app, &[&show, &client_mode, &quit])?
+        Menu::with_items(app, &[&show, &quick, &client_mode, &quit])?
     } else {
         let restart_node = MenuItem::with_id(app, "restart-node", "Restart node", true, None::<&str>)?;
         let node_mode = node_mode_item(app)?;
-        let menu = Menu::with_items(app, &[&show, &restart_node, &node_mode, &client_mode, &quit])?;
+        let menu = Menu::with_items(app, &[&show, &quick, &restart_node, &node_mode, &client_mode, &quit])?;
         if mode == node::Mode::InProcess {
             let open = node::ports_open(&app.path().app_config_dir()?);
             let ports = tauri::menu::CheckMenuItem::with_id(
@@ -329,7 +363,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
                 open,
                 None::<&str>,
             )?;
-            menu.insert(&ports, 3)?;
+            menu.insert(&ports, 4)?;
         }
         // the Dev AIDE and the rest of the dev tools: a build without them has no item
         if cfg!(feature = "devtools") {
@@ -342,7 +376,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
                 on,
                 None::<&str>,
             )?;
-            menu.insert(&dev_tools, 3)?;
+            menu.insert(&dev_tools, 4)?;
         }
         menu
     };
@@ -356,6 +390,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main(app),
+            "quick-access" => tools::viewer::show(app),
             "restart-node" => restart(app),
             "node-mode" => switch_node_mode(app),
             "node-ports" => switch_ports(app),

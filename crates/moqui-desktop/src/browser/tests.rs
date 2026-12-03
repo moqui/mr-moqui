@@ -1,0 +1,307 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The web tabs' rules (plans/Autofill-Tools.md §3.1 to §3.3), one test per rule of §3.2 where it is the host's:
+//! the app's origins out of reach, where a tab goes, what an address is, the profile's folder, the window's layout,
+//! what is kept on the computer, and the chrome's commands its webview's alone (a web tab's label in none).
+
+use std::collections::BTreeMap;
+
+use serde_json::json;
+use tauri::ipc::RuntimeCapability;
+use tauri::utils::acl::capability::CapabilityFile;
+use tauri::utils::acl::manifest::Manifest;
+use tauri::utils::acl::resolved::Resolved;
+use tauri::utils::platform::Target;
+use tauri::Url;
+
+use super::guard::{address, profile_dir, request_allowed, tab_goes, TabGoes};
+use super::*;
+
+fn url(text: &str) -> Url {
+    Url::parse(text).unwrap()
+}
+
+/// §3.2 rule 3: a web tab reaches none of the app's origins, and not the node's loopback port, by any request.
+#[test]
+fn a_web_tab_reaches_none_of_the_app_s_origins() {
+    let node = Some(18080);
+    for (text, allowed) in [
+        ("https://example.com/a?b#c", true),
+        ("http://example.com/", true),
+        ("wss://example.com/socket", true),
+        ("data:text/plain,hi", true),
+        ("blob:https://example.com/0c5f", true),
+        ("about:blank", true),
+        ("http://localhost:3000/", true),
+        ("http://127.0.0.1:5173/", true),
+        // the app's own names
+        ("http://moqui-node.localhost/qapps", false),
+        ("http://moqui-shell.localhost/", false),
+        ("http://moqui-app.localhost/apps", false),
+        ("http://tauri.localhost/chrome.html", false),
+        ("http://MOQUI-NODE.LOCALHOST./qapps", false),
+        ("ws://moqui-app.localhost/notws", false),
+        // the node's loopback port on any loopback name or address
+        ("http://127.0.0.1:18080/qapps", false),
+        ("http://localhost:18080/rest/login", false),
+        ("ws://127.0.0.1:18080/notws", false),
+        ("http://127.0.0.2:18080/", false),
+        ("http://[::1]:18080/", false),
+        // other schemes
+        ("file:///etc/passwd", false),
+        ("chrome://settings", false),
+        ("devtools://devtools/inspector.html", false),
+        ("about:settings", false),
+    ] {
+        assert_eq!(request_allowed(&url(text), node), allowed, "{text}");
+    }
+    // the node in process has no port: loopback is the developer's own
+    assert!(request_allowed(&url("http://127.0.0.1:18080/"), None));
+}
+
+/// A tab's main frame goes to the web; mail, phone and SIP links go to the app; anything else nowhere.
+#[test]
+fn a_tab_goes_to_the_web_and_hands_mail_and_phone_links_to_the_app() {
+    for (text, goes) in [
+        ("https://example.com/", TabGoes::Here),
+        ("about:blank", TabGoes::Here),
+        ("mailto:ann@example.com", TabGoes::App),
+        ("tel:+15551234", TabGoes::App),
+        ("sip:ann@example.com", TabGoes::App),
+        ("http://moqui-node.localhost/qapps", TabGoes::Nowhere),
+        ("http://127.0.0.1:18080/qapps", TabGoes::Nowhere),
+        ("file:///tmp/a.html", TabGoes::Nowhere),
+        ("javascript:alert(1)", TabGoes::Nowhere),
+        ("data:text/html,<p>x</p>", TabGoes::Nowhere),
+    ] {
+        assert_eq!(tab_goes(&url(text), Some(18080)), goes, "{text}");
+    }
+}
+
+/// What the address line takes: an address, never a search sent somewhere.
+#[test]
+fn an_address_is_a_url_or_a_host_never_a_search() {
+    for (text, want) in [
+        ("example.com", Some("https://example.com/")),
+        ("  example.com/a?b=1  ", Some("https://example.com/a?b=1")),
+        ("https://example.com/x", Some("https://example.com/x")),
+        ("HTTP://Example.com", Some("http://example.com/")),
+        ("localhost:3000", Some("http://localhost:3000/")),
+        ("127.0.0.1:8080/app", Some("http://127.0.0.1:8080/app")),
+        ("sub.example.co.uk:8443", Some("https://sub.example.co.uk:8443/")),
+        ("how to bake bread", None),
+        ("bread", None),
+        ("", None),
+        ("javascript:alert(1)", None),
+        ("file:///etc/passwd", None),
+        ("ftp://example.com", None),
+        ("about:blank", None),
+    ] {
+        assert_eq!(
+            address(text).map(|url| url.to_string()),
+            want.map(str::to_string),
+            "{text}"
+        );
+    }
+}
+
+/// §3.2 rule 1 and §9 item 4: a web profile's folder is a direct child of the runtime's cache folder.
+#[test]
+fn a_web_profile_is_a_folder_of_its_own_beside_the_app_s() {
+    assert_eq!(profile_dir("node"), "web-node");
+    assert_eq!(profile_dir("100042"), "web-100042");
+    for id in ["../x", "a/b", "a\\b", "ann@example.com", ""] {
+        let dir = profile_dir(id);
+        assert!(
+            dir.starts_with("web-") && !dir.contains(['/', '\\', '.', '@']),
+            "{id}: {dir}"
+        );
+    }
+}
+
+/// §3.3: the app alone with no tab; under the chrome with tabs; covered by the page in front, never hidden; a column
+/// beside it when asked and there is room; the chrome over the window for its menu, the page hidden under it.
+#[test]
+fn the_window_lays_out_the_app_the_chrome_and_the_page() {
+    let area = |x: f64, y: f64, width: f64, height: f64| Area { x, y, width, height };
+    let alone = layout(1200.0, 800.0, false, false, false, false);
+    assert_eq!(
+        (alone.chrome, alone.app, alone.page, alone.column),
+        (None, area(0.0, 0.0, 1200.0, 800.0), None, false)
+    );
+    let content = area(0.0, CHROME_HEIGHT, 1200.0, 800.0 - CHROME_HEIGHT);
+    let app_front = layout(1200.0, 800.0, true, false, true, false);
+    assert_eq!(app_front.chrome, Some(area(0.0, 0.0, 1200.0, CHROME_HEIGHT)));
+    assert_eq!(
+        (app_front.app, app_front.page, app_front.column),
+        (content, None, false)
+    );
+    let covered = layout(1200.0, 800.0, true, true, false, false);
+    assert_eq!(
+        (covered.app, covered.page, covered.column),
+        (content, Some(content), false)
+    );
+    let column = layout(1200.0, 800.0, true, true, true, false);
+    assert!(column.column);
+    assert_eq!(
+        column.app,
+        area(800.0, CHROME_HEIGHT, PANEL_WIDTH, 800.0 - CHROME_HEIGHT)
+    );
+    assert_eq!(
+        column.page,
+        Some(area(0.0, CHROME_HEIGHT, 800.0, 800.0 - CHROME_HEIGHT))
+    );
+    // no room for the column: the page takes the window
+    let narrow = layout(PANEL_WIDTH + PAGE_MIN_WIDTH - 1.0, 600.0, true, true, true, false);
+    assert!(!narrow.column);
+    assert_eq!(narrow.page.unwrap().width, PANEL_WIDTH + PAGE_MIN_WIDTH - 1.0);
+    // the menu: the chrome over the window, the page hidden, the app where it was
+    let menu = layout(1200.0, 800.0, true, true, true, true);
+    assert_eq!((menu.chrome, menu.page), (Some(area(0.0, 0.0, 1200.0, 800.0)), None));
+    assert_eq!(menu.app, column.app);
+    // with no tab there is no chrome to open
+    assert_eq!(layout(1200.0, 800.0, false, false, false, true).chrome, None);
+}
+
+/// D8: the history keeps the newest first, at most its limit, a reload once; a bookmark toggles; the settings default
+/// to links in tabs and tabs on.
+#[test]
+fn what_the_tabs_keep_stays_small_and_on_the_computer() {
+    let mut history = Vec::new();
+    store::visited(&mut history, "https://a.example/", "A", 1);
+    store::visited(&mut history, "https://b.example/", "B", 2);
+    store::visited(&mut history, "https://b.example/", "B again", 3);
+    assert_eq!(history.len(), 2);
+    assert_eq!(
+        history[0],
+        json!({ "url": "https://b.example/", "title": "B again", "at": 3 })
+    );
+    for at in 0..(store::HISTORY_MAX as u64 + 10) {
+        store::visited(&mut history, &format!("https://x.example/{at}"), "", at);
+    }
+    assert_eq!(history.len(), store::HISTORY_MAX);
+    let mut marks = Vec::new();
+    assert!(store::toggled(&mut marks, "https://a.example/", "A"));
+    assert!(store::toggled(&mut marks, "https://b.example/", "B"));
+    assert!(!store::toggled(&mut marks, "https://a.example/", "A"));
+    assert_eq!(marks, vec![json!({ "url": "https://b.example/", "title": "B" })]);
+
+    let dir = std::env::temp_dir().join(format!(
+        "moqui-browser-{}-{}",
+        std::process::id(),
+        moqui_client::vault::now_ms()
+    ));
+    assert_eq!(store::settings(&dir), store::Settings::default());
+    assert!(store::Settings::default().links_in_tabs && !store::Settings::default().tabs_off);
+    let off = store::Settings {
+        links_in_tabs: false,
+        tabs_off: true,
+    };
+    store::save_settings(&dir, &off);
+    assert_eq!(store::settings(&dir), off);
+    store::record_visit(&dir, "web-node", "https://a.example/", "Alpha", 5);
+    store::record_visit(&dir, "web-node", "https://b.example/", "Beta", 6);
+    assert_eq!(store::history(&dir, "web-node", "alp", 10).len(), 1);
+    assert_eq!(store::history(&dir, "web-node", "", 1).len(), 1);
+    assert!(
+        store::history(&dir, "web-other", "", 10).is_empty(),
+        "another profile's"
+    );
+    store::clear_history(&dir, "web-node");
+    assert!(store::history(&dir, "web-node", "", 10).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// §3.2 rule 2 and D2: the chrome's commands are its webview's alone; a web tab's label resolves to none of the app's
+/// own pages' capabilities.
+#[test]
+fn the_chrome_s_commands_are_its_own_and_a_web_tab_has_none() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/gen/schemas/acl-manifests.json");
+    let acl: BTreeMap<String, Manifest> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut capabilities = BTreeMap::new();
+    for builder in [
+        chrome::capability(),
+        crate::tools::viewer::capability(),
+        crate::tools::call::capability(),
+    ] {
+        let CapabilityFile::Capability(capability) = builder.build() else {
+            panic!("one capability");
+        };
+        assert!(capability.windows.is_empty(), "{}", capability.identifier);
+        capabilities.insert(capability.identifier.clone(), capability);
+    }
+    let resolved = Resolved::resolve(&acl, capabilities, Target::current()).unwrap();
+    let mut chrome_commands: Vec<&str> = resolved
+        .allowed_commands
+        .iter()
+        .filter(|(_, grants)| {
+            grants
+                .iter()
+                .any(|grant| grant.webviews.iter().any(|w| w.matches(chrome::CHROME)))
+        })
+        .map(|(command, _)| command.as_str())
+        .collect();
+    chrome_commands.sort_unstable();
+    let mut expected: Vec<String> = chrome::PERMISSIONS
+        .iter()
+        .map(|permission| permission.trim_start_matches("allow-").replace('-', "_"))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(chrome_commands, expected);
+    // the app's own pages' commands reach no web tab, nor the main window's page (which has the bridge's)
+    for grants in resolved.allowed_commands.values() {
+        for grant in grants {
+            for other in ["web-1", "web-12", "main"] {
+                assert!(!grant.webviews.iter().any(|w| w.matches(other)), "{other}");
+            }
+        }
+    }
+}
+
+/// The chrome stays on its own page; the app's page hears it is a column, and a count's tray tab, as data.
+#[test]
+fn the_chrome_stays_home_and_the_app_hears_its_column() {
+    let base = url("http://tauri.localhost/");
+    assert!(chrome::stays(&url("http://tauri.localhost/chrome.html"), &base));
+    for other in [
+        "http://tauri.localhost/index.html",
+        "https://example.com/chrome.html",
+        "http://moqui-node.localhost/chrome.html",
+    ] {
+        assert!(!chrome::stays(&url(other), &base), "{other}");
+    }
+    assert!(column_script(true).contains("column: true"));
+    assert!(column_script(false).contains("column: false"));
+    // a tab's key is data in the script, never code
+    assert!(tray_script("chat\")+alert(1)//").contains(r#"tab: "chat\")+alert(1)//""#));
+}
+
+/// A command runs on the main thread when it is not async, inside CEF's message pump, where a getter of a webview or
+/// a window (its URL, its focus, its size) waits on the thread that would answer it: the app hangs. Every command of
+/// the tools and the browser checks its caller's URL or asks a window, so each is async.
+#[test]
+fn the_tools_and_browser_commands_run_off_the_main_thread() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    for file in ["src/browser/chrome.rs", "src/tools/viewer.rs", "src/tools/call.rs"] {
+        let text = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
+        let mut commands = 0;
+        for (at, _) in text.match_indices("#[tauri::command]") {
+            commands += 1;
+            let signature = text[at..].lines().nth(1).unwrap_or("");
+            assert!(signature.contains("async fn"), "{file}: {signature}");
+        }
+        assert!(commands > 0, "{file}");
+    }
+}

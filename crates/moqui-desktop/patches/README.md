@@ -21,3 +21,19 @@ and for an open-ended range it was told no length.
 
 - `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
   fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
+
+Web tabs show content nobody chose to trust ([Autofill-Tools §3.2](../../../plans/Autofill-Tools.md#32-isolation-of-a-web-tab),
+SEC-CLI-131). The published runtime gives every webview Tauri's initialization scripts (the invoke key among them),
+an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI schemes and the drag-drop bridge.
+
+- `src/webview.rs`, `src/tauri_ext.rs`: `WebviewBuilderCefExt::web_content()` marks a webview as web content: its
+  initialization scripts, URI scheme handlers, IPC handler and drag-drop bridge are dropped before its browser is made,
+  and the browser's `extra_info` says so (`mr-moqui:web-content`). `request_filter(f)` puts every request of the
+  webview's frames past `f` first.
+- `src/cef_impl/ipc.rs`: the render process keeps the browsers whose `extra_info` says web content and installs no
+  `window.ipc` in their contexts (the top document, its frames, isolated worlds). The browser process drops their IPC
+  messages anyway, as their client has no IPC handler.
+- `src/cef_impl/client/mod.rs`, `src/cef_impl/request_handler.rs`: a web content browser and its popups cancel a
+  request whose certificate does not validate, whatever the runtime's policy, and keep the request filter, run in a
+  resource request handler before the drag-drop bridge's.
+- `src/lib.rs`: `chromium_version()`, the Chromium of the CEF build, which the chrome shows.

@@ -1,0 +1,616 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Web tabs in the main window (plans/Autofill-Tools.md §3.1 to §3.3). The first tab is the app as it is; every
+//! other is a web page in a child webview of the window (`web-<n>`), under the chrome, the app's own bundled page
+//! (`splash/chrome.html`, [`chrome`]) with the tab strip and the address line. With no web tab the window is the app
+//! alone, as before.
+//!
+//! A web tab holds content nobody chose to trust (§3.2): a profile of its own (`web-<profile>` beside the app's, a
+//! direct child of the runtime's cache folder, or off the record for a private tab); the runtime's `web_content`
+//! (no initialization script, no IPC in any frame, none of the app's schemes, no drag-drop bridge, certificate errors
+//! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, not the node's
+//! loopback port); its permissions refused; its new windows tabs. Its label is in no capability. Where Chromium runs
+//! without its sandbox, or the user turned them off, there are no web tabs and links go to the system browser.
+//!
+//! While a web tab is in front, the app's own webview is covered by it, or shown as a column at the right (the side
+//! panel, D3): the same page, so the same session, call and crypto device. The shell hears it is a column
+//! (`moqui-browse`) and opens its tray.
+
+pub(crate) mod chrome;
+pub(crate) mod guard;
+pub(crate) mod store;
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewBuilder, WebviewUrl};
+use tauri_runtime_cef::{FrameEvent, FrameEventKind, WebviewBuilderCefExt};
+
+/// The chrome's height, in logical pixels: the tab strip and the address line.
+pub(crate) const CHROME_HEIGHT: f64 = 76.0;
+/// The side panel's width.
+pub(crate) const PANEL_WIDTH: f64 = 400.0;
+/// The narrowest page beside the panel: narrower, the panel is not shown.
+pub(crate) const PAGE_MIN_WIDTH: f64 = 480.0;
+/// The most web tabs at once.
+pub(crate) const TABS_MAX: usize = 40;
+
+/// A rectangle of the window, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Area {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+/// Where each webview of the main window goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Layout {
+    /// The chrome, when there are web tabs.
+    pub(crate) chrome: Option<Area>,
+    /// The app's own webview: the whole window, the area under the chrome, or the side panel's column.
+    pub(crate) app: Area,
+    /// The web tab in front, when one is.
+    pub(crate) page: Option<Area>,
+    /// Whether the app's webview is the side panel now.
+    pub(crate) column: bool,
+}
+
+/// The window's layout for its size, whether it has web tabs, whether one is in front, whether the side panel is
+/// asked for, and whether the chrome is open over the window (its menu: a new tab, history, bookmarks, settings), when
+/// the page is hidden under it. Under a web tab in front the app's webview is covered (the same area, below it),
+/// never hidden: a hidden page's timers slow to once a second (§9 item 6).
+pub(crate) fn layout(width: f64, height: f64, tabs: bool, page_front: bool, panel: bool, expanded: bool) -> Layout {
+    let mut placed = placed(width, height, tabs, page_front, panel);
+    if expanded && tabs {
+        placed.chrome = Some(Area {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        });
+        placed.page = None;
+    }
+    placed
+}
+
+fn placed(width: f64, height: f64, tabs: bool, page_front: bool, panel: bool) -> Layout {
+    let whole = Area {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    if !tabs {
+        return Layout {
+            chrome: None,
+            app: whole,
+            page: None,
+            column: false,
+        };
+    }
+    let content = Area {
+        x: 0.0,
+        y: CHROME_HEIGHT,
+        width,
+        height: (height - CHROME_HEIGHT).max(0.0),
+    };
+    let chrome = Some(Area {
+        height: CHROME_HEIGHT.min(height),
+        ..whole
+    });
+    if !page_front {
+        return Layout {
+            chrome,
+            app: content,
+            page: None,
+            column: false,
+        };
+    }
+    if panel && width >= PANEL_WIDTH + PAGE_MIN_WIDTH {
+        return Layout {
+            chrome,
+            app: Area {
+                x: width - PANEL_WIDTH,
+                width: PANEL_WIDTH,
+                ..content
+            },
+            page: Some(Area {
+                width: width - PANEL_WIDTH,
+                ..content
+            }),
+            column: true,
+        };
+    }
+    Layout {
+        chrome,
+        app: content,
+        page: Some(content),
+        column: false,
+    }
+}
+
+/// A web tab.
+#[derive(Debug, Clone)]
+pub(crate) struct Tab {
+    pub(crate) id: u32,
+    pub(crate) label: String,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) private: bool,
+    pub(crate) profile: String,
+    pub(crate) loading: bool,
+    pub(crate) failed: Option<String>,
+    pub(crate) zoom: f64,
+    /// What the page asked for and was refused (camera, location, …), for the chrome to say.
+    pub(crate) refused: Vec<String>,
+}
+
+impl Tab {
+    fn to_json(&self) -> Value {
+        json!({ "id": self.id, "url": self.url, "title": self.title, "private": self.private, "loading": self.loading,
+                "failed": self.failed, "zoom": self.zoom, "refused": self.refused })
+    }
+}
+
+/// The main window's web tabs.
+#[derive(Default)]
+pub(crate) struct Tabs {
+    next: u32,
+    pub(crate) tabs: Vec<Tab>,
+    /// The tab in front: none for the app.
+    pub(crate) front: Option<u32>,
+    /// Whether the side panel is asked for while a web tab is in front.
+    pub(crate) panel: bool,
+    /// Whether the chrome is open over the window (its menu).
+    pub(crate) expanded: bool,
+    /// Whether the app's webview was told it is a column, and which tray tab it was opened on.
+    column_told: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Browser {
+    pub(crate) tabs: Mutex<Tabs>,
+}
+
+/// The tab label of web tab `id`.
+pub(crate) fn label_of(id: u32) -> String {
+    format!("web-{id}")
+}
+
+pub(crate) fn browser(app: &AppHandle) -> &Browser {
+    app.state::<Browser>().inner()
+}
+
+/// The browser's folder under the app's config folder.
+pub(crate) fn root(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|config| store::root(&config))
+}
+
+/// The web profile now: the client's current account's, or the node's.
+pub(crate) fn profile(app: &AppHandle) -> String {
+    if let Some(client) = app.try_state::<crate::client::Client>() {
+        if let Some((account, _)) = client.core.current() {
+            return account.id;
+        }
+    }
+    "node".to_string()
+}
+
+/// The node's loopback port (the sidecar's), which a web tab may not reach.
+pub(crate) fn node_port(app: &AppHandle) -> Option<u16> {
+    crate::node_origin(app)
+        .filter(|origin| origin.scheme() == "http")
+        .and_then(|origin| origin.port())
+}
+
+/// Whether this run has web tabs: Chromium's sandbox is on and the user has not turned them off.
+pub(crate) fn tabs_allowed(app: &AppHandle) -> bool {
+    crate::os::sandbox::web_tabs_allowed() && !root(app).is_some_and(|root| store::settings(&root).tabs_off)
+}
+
+/// Where a link from one of the app's pages to the web goes: a web tab, or the system browser by the user's setting
+/// or where there are no tabs. `mailto:`, `tel:` and `sip:` go to their OS handler as before.
+pub(crate) fn open_link(app: &AppHandle, url: &Url) {
+    let to_tab = matches!(url.scheme(), "http" | "https")
+        && tabs_allowed(app)
+        && root(app).is_none_or(|root| store::settings(&root).links_in_tabs);
+    if !to_tab {
+        crate::open_externally(url);
+        return;
+    }
+    // off the main thread: a webview is made there, and the caller (a navigation's answer) may be on it
+    let handle = app.clone();
+    let url = url.clone();
+    tauri::async_runtime::spawn(async move {
+        crate::show_main(&handle);
+        if let Err(err) = open(&handle, &url, false) {
+            tracing::warn!("The link did not open in a tab ({err}): the system browser");
+            crate::open_externally(&url);
+        }
+    });
+}
+
+/// Open `url` in a new web tab in front, private (off the record) or in the current profile. Never on the main
+/// thread: making the webview waits for it.
+pub(crate) fn open(app: &AppHandle, url: &Url, private: bool) -> Result<u32, String> {
+    if !tabs_allowed(app) {
+        return Err("Web tabs are off in this app".to_string());
+    }
+    if guard::tab_goes(url, node_port(app)) != guard::TabGoes::Here {
+        return Err(match url.scheme() {
+            "http" | "https" => "A web tab does not open the app's own pages".to_string(),
+            scheme => format!("A web tab does not open {scheme}: addresses"),
+        });
+    }
+    let window = app.get_window("main").ok_or("No main window")?;
+    let (id, profile) = {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        if tabs.tabs.len() >= TABS_MAX {
+            return Err(format!("At most {TABS_MAX} tabs are open at once"));
+        }
+        tabs.next += 1;
+        (tabs.next, profile(app))
+    };
+    chrome::ensure(app, &window)?;
+    let label = label_of(id);
+    let size = window
+        .inner_size()
+        .map_err(|err| err.to_string())?
+        .to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
+    let builder = tab_builder(app, &label, url, private, &profile)
+        .position(LogicalPosition::new(0.0, CHROME_HEIGHT))
+        .size(LogicalSize::new(size.width, (size.height - CHROME_HEIGHT).max(1.0)));
+    let webview = window.add_child(builder).map_err(|err| err.to_string())?;
+    let _ = webview.set_auto_resize(false);
+    {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        tabs.tabs.push(Tab {
+            id,
+            label,
+            url: url.to_string(),
+            title: url.host_str().unwrap_or("").to_string(),
+            private,
+            profile,
+            loading: true,
+            failed: None,
+            zoom: 1.0,
+            refused: Vec::new(),
+        });
+        tabs.front = Some(id);
+        tabs.expanded = false;
+    }
+    relayout(app);
+    Ok(id)
+}
+
+/// The builder of a web tab's webview (§3.2).
+fn tab_builder(
+    app: &AppHandle,
+    label: &str,
+    url: &Url,
+    private: bool,
+    profile: &str,
+) -> WebviewBuilder<tauri::DynRuntime> {
+    let port = node_port(app);
+    let navigating = app.clone();
+    let opening = app.clone();
+    let titles = app.clone();
+    let frames = app.clone();
+    let tab_label = label.to_string();
+    let frame_label = label.to_string();
+    let builder = WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
+        .web_content()
+        .request_filter(move |url| guard::request_allowed(url, port))
+        .devtools(false)
+        .on_navigation(move |url| match guard::tab_goes(url, node_port(&navigating)) {
+            guard::TabGoes::Here => true,
+            guard::TabGoes::App => {
+                crate::os::opened(&navigating, vec![url.clone()]);
+                false
+            }
+            guard::TabGoes::Nowhere => {
+                tracing::info!("A web tab does not go to a {}: URL", url.scheme());
+                false
+            }
+        })
+        // a new window a page asks for is a tab of the same kind
+        .on_new_window(move |url, _features| {
+            let handle = opening.clone();
+            let private = tab_of(&handle, &tab_label).is_some_and(|tab| tab.private);
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = open(&handle, &url, private) {
+                    tracing::info!("A page's new window did not open as a tab: {err}");
+                }
+            });
+            NewWindowResponse::Deny
+        })
+        .on_download(on_download)
+        .on_permission_request(on_permission)
+        .on_document_title_changed(move |webview, title| {
+            changed(&titles, webview.label(), |tab| {
+                tab.title = crate::bridge::clip(&title, 300)
+            });
+            record(&titles, webview.label());
+        })
+        .on_frame_event(move |event| on_frame(&frames, &frame_label, event));
+    if private {
+        builder.incognito(true)
+    } else {
+        builder.data_directory(PathBuf::from(guard::profile_dir(profile)))
+    }
+}
+
+/// A main-frame event of web tab `label`: its address, its loading, a page that did not open.
+fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
+    if !event.is_main {
+        return;
+    }
+    match event.kind {
+        FrameEventKind::AddressChanged { url } => changed(app, label, |tab| tab.url = url.to_string()),
+        FrameEventKind::LoadingStateChanged { is_loading } => changed(app, label, |tab| tab.loading = is_loading),
+        FrameEventKind::DocumentCommitted { url } => {
+            changed(app, label, |tab| {
+                tab.url = url.to_string();
+                tab.failed = None;
+                tab.refused.clear();
+            });
+            record(app, label);
+        }
+        FrameEventKind::NavigationFailed { url } => changed(app, label, |tab| {
+            tab.failed = Some(format!(
+                "{} did not open: there is no connection to it, or its certificate is not valid.",
+                url.host_str().unwrap_or("The page")
+            ))
+        }),
+        FrameEventKind::RendererTerminated => changed(app, label, |tab| {
+            tab.failed = Some("The page stopped working: reload it.".to_string())
+        }),
+        _ => {}
+    }
+}
+
+/// A web tab's history entry: its page now, in its profile, unless it is private.
+fn record(app: &AppHandle, label: &str) {
+    let Some(tab) = tab_of(app, label).filter(|tab| !tab.private && tab.url.starts_with("http")) else {
+        return;
+    };
+    if let Some(root) = root(app) {
+        store::record_visit(
+            &root,
+            &tab.profile,
+            &tab.url,
+            &tab.title,
+            moqui_client::vault::now_ms() as u64,
+        );
+    }
+}
+
+/// A web tab's downloads: Chromium's save dialog, and a notification when one is saved, as the app's pages have.
+fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
+    match event {
+        DownloadEvent::Requested { url, .. } => {
+            matches!(url.scheme(), "http" | "https" | "blob" | "data") && request_allowed_here(&webview, &url)
+        }
+        event => crate::bridge::on_download(webview, event),
+    }
+}
+
+fn request_allowed_here(webview: &Webview, url: &Url) -> bool {
+    guard::request_allowed(url, node_port(webview.app_handle()))
+}
+
+/// A web tab's permissions are refused, and the chrome says what the page asked for (§3.1; asking per site is AT6's).
+fn on_permission(webview: Webview, kind: PermissionKind) -> PermissionResponse {
+    let what = match kind {
+        PermissionKind::Camera => "the camera",
+        PermissionKind::Microphone => "the microphone",
+        PermissionKind::DisplayCapture => "the screen",
+        PermissionKind::Geolocation => "your location",
+        PermissionKind::Notifications => "notifications",
+        _ => "a permission",
+    };
+    changed(webview.app_handle(), webview.label(), |tab| {
+        if !tab.refused.iter().any(|asked| asked == what) {
+            tab.refused.push(what.to_string());
+        }
+    });
+    PermissionResponse::Deny
+}
+
+/// The tab of `label`, as it is now.
+pub(crate) fn tab_of(app: &AppHandle, label: &str) -> Option<Tab> {
+    moqui_lib::sync::lock(&browser(app).tabs)
+        .tabs
+        .iter()
+        .find(|tab| tab.label == label)
+        .cloned()
+}
+
+/// Change the tab of `label`, then tell the chrome.
+fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
+    {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        let Some(tab) = tabs.tabs.iter_mut().find(|tab| tab.label == label) else {
+            return;
+        };
+        change(tab);
+    }
+    chrome::tell(app);
+}
+
+/// The webview of web tab `id`.
+pub(crate) fn webview_of(app: &AppHandle, id: u32) -> Option<Webview> {
+    app.get_webview(&label_of(id))
+}
+
+/// Close web tab `id`; the tab before it comes in front, or the app when it was the last.
+pub(crate) fn close(app: &AppHandle, id: u32) {
+    if let Some(webview) = webview_of(app, id) {
+        let _ = webview.close();
+    }
+    {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        let at = tabs.tabs.iter().position(|tab| tab.id == id);
+        if let Some(at) = at {
+            tabs.tabs.remove(at);
+            if tabs.front == Some(id) {
+                tabs.front = at
+                    .checked_sub(1)
+                    .and_then(|before| tabs.tabs.get(before))
+                    .or_else(|| tabs.tabs.first())
+                    .map(|tab| tab.id);
+            }
+        }
+    }
+    relayout(app);
+}
+
+/// Bring web tab `id` in front, or the app with none.
+pub(crate) fn select(app: &AppHandle, id: Option<u32>) {
+    {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        if id.is_some_and(|id| !tabs.tabs.iter().any(|tab| tab.id == id)) {
+            return;
+        }
+        tabs.front = id;
+        tabs.expanded = false;
+    }
+    relayout(app);
+}
+
+/// Open the chrome over the window (its menu), or put it back.
+pub(crate) fn set_expanded(app: &AppHandle, on: bool) {
+    moqui_lib::sync::lock(&browser(app).tabs).expanded = on;
+    relayout(app);
+}
+
+/// Ask for the side panel beside a web tab, or not.
+pub(crate) fn set_panel(app: &AppHandle, on: bool) {
+    moqui_lib::sync::lock(&browser(app).tabs).panel = on;
+    relayout(app);
+}
+
+fn rect(area: Area) -> Rect {
+    Rect {
+        position: LogicalPosition::new(area.x, area.y).into(),
+        size: LogicalSize::new(area.width.max(1.0), area.height.max(1.0)).into(),
+    }
+}
+
+/// Put each webview of the main window where the layout says, show the tab in front and hide the others, and tell
+/// the app's page and the chrome. Not on the main thread: it asks the window its size.
+pub(crate) fn relayout(app: &AppHandle) {
+    let Some(window) = app.get_window("main") else {
+        return;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let Ok(size) = window.inner_size().map(|size| size.to_logical::<f64>(scale)) else {
+        return;
+    };
+    let (ids, front, panel, expanded, told) = {
+        let tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        (
+            tabs.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            tabs.front,
+            tabs.panel,
+            tabs.expanded,
+            tabs.column_told,
+        )
+    };
+    let placed = layout(
+        size.width,
+        size.height,
+        !ids.is_empty(),
+        front.is_some(),
+        panel,
+        expanded,
+    );
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.set_auto_resize(ids.is_empty());
+        let _ = main.set_bounds(rect(placed.app));
+    }
+    match (placed.chrome, app.get_webview(chrome::CHROME)) {
+        (Some(area), Some(chrome)) => {
+            let _ = chrome.set_bounds(rect(area));
+            let _ = chrome.show();
+        }
+        (None, Some(chrome)) => {
+            let _ = chrome.hide();
+        }
+        _ => {}
+    }
+    for id in ids {
+        let Some(webview) = webview_of(app, id) else {
+            continue;
+        };
+        match placed.page.filter(|_| front == Some(id)) {
+            Some(area) => {
+                let _ = webview.set_bounds(rect(area));
+                let _ = webview.show();
+            }
+            None => {
+                let _ = webview.hide();
+            }
+        }
+    }
+    if placed.column != told {
+        moqui_lib::sync::lock(&browser(app).tabs).column_told = placed.column;
+        tell_column(app, placed.column);
+    }
+    chrome::tell(app);
+}
+
+/// What the app's page runs when it becomes the side panel or the whole window again (`moqui-browse`, handled by the
+/// shell: its tray opens, and closes again after).
+pub(crate) fn column_script(column: bool) -> String {
+    format!("window.dispatchEvent(new CustomEvent(\"moqui-browse\", {{ detail: {{ column: {column} }} }}))")
+}
+
+/// What the app's page runs to open its tray on `tab` while it is the side panel (a count's badge in the chrome).
+pub(crate) fn tray_script(tab: &str) -> String {
+    format!(
+        "window.dispatchEvent(new CustomEvent(\"moqui-browse\", {{ detail: {{ column: true, tab: {} }} }}))",
+        json!(tab)
+    )
+}
+
+fn tell_column(app: &AppHandle, column: bool) {
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.eval(column_script(column));
+    }
+}
+
+/// The browser's state for the chrome.
+pub(crate) fn state(app: &AppHandle) -> Value {
+    let (tabs, front, panel) = {
+        let tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        (
+            tabs.tabs.iter().map(Tab::to_json).collect::<Vec<_>>(),
+            tabs.front,
+            tabs.panel,
+        )
+    };
+    let settings = root(app).map(|root| store::settings(&root)).unwrap_or_default();
+    let expanded = moqui_lib::sync::lock(&browser(app).tabs).expanded;
+    json!({ "tabs": tabs, "front": front, "panel": panel, "expanded": expanded, "settings": settings.to_json(),
+            "chromium": tauri_runtime_cef::chromium_version() })
+}
+
+#[cfg(test)]
+mod tests;

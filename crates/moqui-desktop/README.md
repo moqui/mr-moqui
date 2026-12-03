@@ -152,6 +152,46 @@ The defaults, in `MoquiDefaultConf.xml`:
 The attributes are in `mr-moqui-conf.xsd` and
 [Desktop-Client](../../docs/ui/Desktop-Client.md#device-modes-and-client-conf).
 
+## The app's tools
+
+`src/tools/` ([Autofill-Tools](../../plans/Autofill-Tools.md)): the app's own pages and commands beside the pages it
+shows, never a server's page.
+
+- **The host's vault session** (`tools/host.rs`, §3.5): `moqui_client::vault::host` run for the page label `host`, so it
+  locks as a page's session does. In the client mode it is the current account's; in the node modes the app is a
+  client of its own node (D9): the quick viewer signs in once (`/rest/login` with `createLoginKey`, a key named in the
+  user's device list) and the key is kept in the key store under `node-vault/` of the app's config directory; the
+  vault REST is reached in process (`InProcess::request`) or on the sidecar's loopback port. A key the node no longer
+  takes is forgotten. The node modes' sessions lock on the computer's lock and sleep as the client's do.
+- **The quick viewer** (`tools/viewer.rs`, `splash/viewer.html`, §3.7): the tray's "Quick access…" or the global key
+  (`CmdOrCtrl+Alt+Shift+V`, `tools/keys.rs`) shows a small window on top of the other applications: sign in (node
+  modes), unlock with the vault key's passphrase, device memory or a vault's own password, then search the open
+  personal vaults' items, copy a username, password or code (the host copies; the clipboard is cleared after 30
+  seconds if it still holds it), show a password while Show is held, and open an item in the vault screen. Its
+  window is kept out of screen captures, closes after a minute with no input, and only its page in its webview may call
+  its `viewer_*` commands.
+- **The call controls** (`tools/call.rs`, `splash/call.html`, §3.9): the main window's page tells the host its call
+  (`call_state`) and microphone (`call_status`), from WebrootCall.js through `moquiDesktop.callState`/`callStatus`.
+  While a call is live and the main window is not focused, a mini window on top shows the call, the microphone and
+  Leave; the global call key (`CmdOrCtrl+Alt+Shift+M`) mutes, or with push-to-talk talks while held. The host asks the
+  page by `moqui.call.hostAction`, so the page owns the call and its media; only the mini window's page may call its
+  `call_mini_*` commands.
+
+## Web tabs
+
+`src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
+pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its
+`browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
+IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
+`*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
+or incognito for a private tab), its permissions refused and its new windows tabs. The layout (`browser::layout`)
+covers the app's webview under the tab in front, never hides it, or shows it as a 400 px column (the shell hears
+`moqui-browse` and opens its tray). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
+stays_on`) open in a tab unless the setting says the system browser. History, bookmarks and the settings are JSON
+under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromium's sandbox is off
+(`os::sandbox::web_tabs_allowed`). A webview is made and a window asked off the main thread: every command of the
+tools and the browser is async, as a getter called from an IPC command on the main thread waits on itself.
+
 ## OS integration
 
 `src/os/`, with tray items for the settings:

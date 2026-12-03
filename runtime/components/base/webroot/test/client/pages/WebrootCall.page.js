@@ -462,6 +462,119 @@ test("the app's native calls: a held call gone tells the app, one hold at a time
     }
 });
 
+test("push-to-talk: the microphone is on only while held, with a tail; Space in the call's view, never in a field; no mute frame per press; the desktop app hears it and asks", async () => {
+    reset();
+    const host = window.moquiDesktop;
+    const send = call.send;
+    const settings = Object.assign({}, state.settings);
+    const frames = [];
+    const statuses = [];
+    const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    call.send = (frame) => frames.push(frame);
+    window.moquiDesktop = { callStatus: (id, status) => { statuses.push(Object.assign({ id }, status)); return Promise.resolve(); } };
+    const tail = call.TALK_TAIL_MS;
+    call.TALK_TAIL_MS = 10;
+    const mic = stream("audio");
+    const on = () => mic.getAudioTracks()[0].enabled;
+    const key = (type, target, extra) => {
+        const event = new KeyboardEvent(type, Object.assign({ key: " ", code: "Space", bubbles: true, cancelable: true }, extra || {}));
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    const view = document.createElement("div");
+    view.setAttribute("data-call-keys", "");
+    const field = document.createElement("input");
+    view.appendChild(field);
+    const outside = document.createElement("button");
+    document.body.append(view, outside);
+    try {
+        Object.assign(state, { current: "C1", legId: "L1", phase: "connected", localStream: mic, startedAt: 1700000000000 });
+        // turned on in the call: unmuted, the microphone off until held (one mute frame for the change)
+        call.saveSettings({ pushToTalk: true });
+        assert.equal(state.muted, false);
+        assert.equal(on(), false);
+        assert.deepEqual(frames.map((f) => f.audioMuted), [false]);
+        call.talkDown();
+        assert.equal(on(), true);
+        assert.equal(state.talking, true);
+        call.talkUp();
+        assert.equal(on(), true, "the tail keeps it on a moment");
+        await tick(30);
+        assert.equal(on(), false);
+        assert.equal(state.talking, false);
+        // a press again within the tail keeps it on
+        call.talkDown();
+        call.talkUp();
+        call.talkDown();
+        await tick(30);
+        assert.equal(on(), true);
+        call.talkUp();
+        await tick(30);
+        assert.equal(frames.length, 1, "no mute frame per press");
+        // Space in the call's view and on the page talks; in a field, outside the call's view, or with a modifier it is the page's
+        assert.ok(key("keydown", view));
+        assert.equal(on(), true);
+        assert.ok(key("keyup", view));
+        await tick(30);
+        assert.equal(on(), false);
+        assert.ok(!key("keydown", field), "a field");
+        assert.ok(!key("keydown", outside), "outside the call's view");
+        assert.ok(!key("keydown", view, { ctrlKey: true }), "with a modifier");
+        assert.equal(on(), false);
+        // a window left with the key down lets it go
+        key("keydown", document.body);
+        window.dispatchEvent(new Event("blur"));
+        await tick(30);
+        assert.equal(on(), false);
+        // a mute from elsewhere is let go by holding to talk
+        call.toggleMute();
+        assert.equal(state.muted, true);
+        call.talkDown();
+        assert.equal(state.muted, false);
+        assert.equal(on(), true);
+        call.talkUp();
+        await tick(30);
+        // the desktop app heard each change of the microphone, once each, with the call's start
+        const last = statuses[statuses.length - 1];
+        assert.deepEqual(last, { id: "C1", muted: false, pushToTalk: true, talking: false, speaker: "", since: 1700000000000 });
+        assert.ok(statuses.some((s) => s.talking), "talking told");
+        for (let i = 1; i < statuses.length; i++) assert.ok(JSON.stringify(statuses[i]) !== JSON.stringify(statuses[i - 1]), "each told once");
+        // its key and its mini window ask for what the call's buttons do
+        call.hostAction("talk-down");
+        assert.equal(on(), true);
+        call.hostAction("talk-up");
+        await tick(30);
+        assert.equal(on(), false);
+        call.hostAction("bogus");
+        // turned off in the call: the microphone stays off, muted, until the user unmutes
+        call.saveSettings({ pushToTalk: false });
+        assert.equal(state.muted, true);
+        assert.equal(on(), false);
+        call.hostAction("mute");
+        assert.equal(state.muted, true);
+        call.hostAction("unmute");
+        assert.equal(state.muted, false);
+        assert.equal(on(), true);
+        call.hostAction("toggle");
+        assert.equal(state.muted, true);
+        // a guest has no push-to-talk
+        call.guest = { close() {} };
+        state.settings.pushToTalk = true;
+        assert.equal(call.pushToTalk(), false);
+        call.guest = null;
+    } finally {
+        call.send = send;
+        call.TALK_TAIL_MS = tail;
+        window.moquiDesktop = host;
+        view.remove();
+        outside.remove();
+        reset();
+        call.saveSettings(settings);
+        Object.assign(state, { muted: false, talking: false, talkHint: false });
+        call.toldStatus = null;
+    }
+});
+
 test("the stage owner alone can capture, and takeover ends both share tracks", async () => {
     reset();
     const frames = [];

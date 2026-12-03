@@ -451,6 +451,35 @@ My devices (BasicComms `Settings/Devices`) is bundled in the shell and opened th
 (encryption)") and from a link to it (`SHELL_SCREENS` in `client/windows.rs`, Root's route): the shell's device backs up,
 verifies and is set up there.
 
+## Web tabs
+
+A link from the app to another site opens in a tab of the app's window, beside the app's own first tab (a setting in
+the tabs' menu, ⋯, sends links to the system browser instead). The strip over the tabs is the app's own: the tabs, ＋
+for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
+beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
+its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
+the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
+Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
+the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What
+you browse stays on this computer (`browser/` in the app's config folder, the tabs' own Chromium profile `web-<id>`).
+
+A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
+scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
+node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/Autofill-Tools.md#32-isolation-of-a-web-tab),
+`src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
+no tabs and links open in the system browser.
+
+## Quick access
+
+The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small
+window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this
+computer's memory of it, or a vault's own password), search by name, site or username, and copy the username, the
+password or the one-time code. A copied value leaves the clipboard after 30 seconds; a password shows only while you
+hold Show; the window is left out of screen shares and closes after a minute with no input. With the app's own node,
+the first use asks you to sign in to the node once, which adds the app to your devices. Websites in Commons › Vault say
+how they match a site: its site with any subdomain (the default), this host only, this exact address and port, pages
+that start with it, or never.
+
 ## Calls
 
 The shell owns the account's calls, so each call has one owner of its media.
@@ -471,6 +500,16 @@ The shell owns the account's calls, so each call has one owner of its media.
   small LiveCall window, and Move to this device takes a
   call from the phone or a browser into the shell, and back from there (plans/archive/Comms-Messaging.md §8.3 items 2, 4 and 6;
   [WebRTC, The call's flow](../interfaces/WebRTC.md#the-calls-flow)).
+
+### Call controls
+
+While you are in a call and the app's window is not in front, a small window stays on top of the other applications
+with the call's name, its time, who is speaking, the microphone (Mute or Unmute, or Hold to talk with push-to-talk)
+and Leave; clicking the name brings the call's window back. It goes when the app's window is in front again; closed,
+it stays away until you have been back in the app. `Ctrl+Alt+Shift+M` (`⌘⌥⇧M` on a Mac), with any application in
+front, mutes and unmutes the call, or with push-to-talk talks while you hold it. The call reports its state to the
+app (`call_state`, `call_status`); the window and the key only ask the call's page to do what its own buttons do
+(`src/tools/call.rs`, [Autofill-Tools §3.9](../../plans/Autofill-Tools.md#39-calls-the-mini-controls-and-push-to-talk)).
 
 ### Screen share
 

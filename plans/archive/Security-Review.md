@@ -531,8 +531,8 @@ Checked by a reviewer and reported as holding (none read a second time unless a 
    decision; no new id was filed. Every finding of the register now has one of those statuses or `fixed`, but for SEC-CLI-128 and
    SEC-CLI-129, filed the same day by the [App-Startup](../App-Startup.md#decisions) plan with the status `proposed`:
    the security cost of its decisions D1 and D3, decided with that plan before S3 and S4 are built.
-   SEC-CLI-130 (fixed) and SEC-CLI-131 (moved to its AT3) were filed on 2026-12-03 by the
-   [Autofill-Tools](../Autofill-Tools.md#9-at0-findings) spike.
+   SEC-CLI-130 (fixed) and SEC-CLI-131 (fixed in its AT3, but for the macOS renderer's half, SEC-CLI-132, open) were
+   filed on 2026-12-03 by the [Autofill-Tools](../Autofill-Tools.md#9-at0-findings) spike.
 
    The Medium ones: SEC-TLS-118 is fixed (moqui-collab decodes each update before it applies it and holds a page's
    shared types to 256 levels, a cluster peer's update and a stored state included; a reviewer's forged-id bypass was
@@ -1439,7 +1439,8 @@ Map file: [Attack-Surface-Clients.md](../../docs/security/Attack-Surface-Clients
 | SEC-CLI-128 | `plans/App-Startup.md` D1, S3, S7 (not built) | A page would keep the user's last data on the device in `localStorage`, which every app on the origin and any XSS reads, after the session too; it relaxes SEC-CLI-02's rule | Low | proposed |
 | SEC-CLI-129 | `plans/App-Startup.md` D3, S4 (not built) | A device key per installed app, held where the page's script reads it, would turn one XSS into a persistent account takeover | Medium | proposed |
 | SEC-CLI-130 | `crates/moqui-desktop/src/bridge.rs` `capability`; `src/client/windows.rs` `capabilities`; `capabilities/splash.json` | The desktop's capabilities named windows (`main`, `remote-*`), and Tauri grants a command when the window's or the webview's label matches, so any child webview put in those windows (the web tabs of [Autofill-Tools](../Autofill-Tools.md), not built yet) would have had their commands but for the origin check; they now name the webviews, tested against the built ACL | Low | fixed |
-| SEC-CLI-131 | `crates/moqui-desktop/patches/tauri-runtime-cef` `cef_impl/ipc.rs`, `cef_impl/request_context.rs` | The CEF runtime gives every V8 context of every webview `window.ipc` and Tauri's scripts with the invoke key, and registers the app's scheme handlers on every request context, so a web tab would reach the IPC (refused by the ACL) and the app's schemes; Autofill-Tools AT3 patches both before web tabs exist ([§9](../Autofill-Tools.md#9-at0-findings) items 2 and 3) | Medium | moved |
+| SEC-CLI-131 | `crates/moqui-desktop/patches/tauri-runtime-cef` `cef_impl/ipc.rs`, `cef_impl/request_context.rs` | The CEF runtime gives every V8 context of every webview `window.ipc` and Tauri's scripts with the invoke key, and registers the app's scheme handlers on every request context, so a web tab would reach the IPC (refused by the ACL) and the app's schemes; Autofill-Tools AT3 patched the runtime (`web_content`, patches/README.md): a web tab gets no initialization script, no IPC handler (the browser process drops its IPC messages), none of the app's schemes, no drag-drop bridge, checked live on macOS; on Linux and Windows, whose render processes are the app's own binary, no `window.ipc` either (by the code, a person's check in Testing-Needed). The macOS renderer is SEC-CLI-132 | Medium | fixed |
+| SEC-CLI-132 | the macOS CEF helper (tauri-bundler's `cef-helper/main.rs`, built inside the installed `tauri-cli`) | On macOS a web tab's render processes are the bundler's own helper, not the app's binary, so the runtime patch's renderer half does not run there: the tab's frames and isolated worlds still have an inert `window.ipc.postMessage`, whose messages the browser process drops (the tab has no IPC handler, no invoke key and no capability). To close: a helper built from the app's own source in place of the bundler's (scripts/moq/desktop.sh after bundling, before signing), or a patched `tauri-cli` | Low | open |
 
 ### Script engine, templates and parsers
 

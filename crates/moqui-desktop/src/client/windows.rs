@@ -41,7 +41,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), and the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 49] = [
+const SHELL_PERMISSIONS: [&str; 51] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -83,6 +83,8 @@ const SHELL_PERMISSIONS: [&str; 49] = [
     "allow-push-test",
     "allow-set-counts",
     "allow-set-presence",
+    "allow-call-state",
+    "allow-call-status",
     "allow-open-external",
     "allow-packages-list",
     "allow-packages-download",
@@ -261,7 +263,7 @@ fn goes(url: &Url, origin: &str) -> Goes {
 }
 
 /// Whether a window on `origin` may go to `url`; the server's page from the shell opens in an app window, and the web
-/// in the system browser.
+/// in a web tab of the main window or the system browser (`browser::open_link`).
 fn stays_on(url: &Url, origin: &str) -> bool {
     match goes(url, origin) {
         Goes::Here => true,
@@ -272,7 +274,10 @@ fn stays_on(url: &Url, origin: &str) -> bool {
             false
         }
         Goes::Outside => {
-            crate::open_externally(url);
+            match APP.get() {
+                Some(app) => crate::browser::open_link(app, url),
+                None => crate::open_externally(url),
+            }
             false
         }
         Goes::Nowhere => false,

@@ -45,6 +45,17 @@ mod window_builder;
 mod window_handle;
 
 pub use cef::sys::CEF_API_VERSION_LAST;
+
+/// MR Moqui patch: the version of the Chromium this CEF build is, as `154.0.8037.98`.
+pub fn chromium_version() -> String {
+  format!(
+    "{}.{}.{}.{}",
+    cef::sys::CHROME_VERSION_MAJOR,
+    cef::sys::CHROME_VERSION_MINOR,
+    cef::sys::CHROME_VERSION_BUILD,
+    cef::sys::CHROME_VERSION_PATCH
+  )
+}
 #[cfg(target_os = "macos")]
 pub use platform::macos::setup_application as prepare_macos_application;
 pub use runtime::*;
