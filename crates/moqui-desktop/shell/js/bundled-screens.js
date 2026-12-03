@@ -30651,8 +30651,12 @@ module.exports = {
             leaving.then(() => {
                 if (this.unmounted) return;
                 if (this.queryChanged() && this.base() === this.composeBase) this.start();
-                // the query back to this draft's before the save ended (Forward after Back): the same draft again
-                else if (!this.queryChanged() && wasReady && this.state === 'loading') this.state = 'ready';
+                // the query back to this draft's before the save ended (Forward after Back): the same draft again, unless
+                // its send was made meanwhile (afterSend did not go to Sent while leaving): then Sent, as after any send
+                else if (!this.queryChanged() && wasReady && this.state === 'loading') {
+                    if (this.sent) this.$root.setUrl(this.appLink() + 'Inbox' + (this.mode === 'internal' ? '?view=internalSent' : '?view=sent'));
+                    else this.state = 'ready';
+                }
             });
         }, deep: true }
     },
@@ -31376,7 +31380,8 @@ module.exports = {
         // ---- sending ----
         send(options) {
             const opts = options || {};
-            if (this.sending) return;
+            // once made, never again from this composer (a second send would be a second message)
+            if (this.sending || this.sent) return;
             if (this.noFrom) { moqui.notifyMessages(null, this.fromMessage); return; }
             this.collectPending();
             const d = this.draft;
@@ -31514,7 +31519,8 @@ module.exports = {
         },
         close() {
             // a send under way is waited for: made, it closes the composer itself (afterSend); failed, Close goes on
-            if (this.sending && this.sendDone) return this.sendDone.then(() => (this.sent ? undefined : this.close()));
+            // (and Close again only once the send is over, so a send that ended oddly cannot loop here)
+            if (this.sending && this.sendDone) return this.sendDone.then(() => (this.sent || this.sending ? undefined : this.close()));
             // closing keeps the draft (it is saved first); Discard deletes it
             const finish = () => {
                 this.keepForOffline();

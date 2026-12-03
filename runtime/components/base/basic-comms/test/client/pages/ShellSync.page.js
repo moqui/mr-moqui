@@ -922,7 +922,7 @@ test("Compose left with a send under way makes no draft beside it; left for anot
     }
 });
 
-test("Compose waits for a send under way: left and the send refused, the edit is saved once; for another query, the page starts after the send with none of the old ids; Close saves nothing beside it", async () => {
+test("Compose waits for a send under way: left and the send refused, the edit is saved once; for another query, the page starts after the send with none of the old ids; Close saves nothing beside it; back again during the send goes to Sent and never sends twice", async () => {
     server.online = true;
     server.compose = null;
     const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
@@ -976,6 +976,20 @@ test("Compose waits for a send under way: left and the send refused, the edit is
         await settle(600);
         assert.equal(saves("Closing offline").length, 0, "Close saved nothing beside the send");
         assert.equal(sends("Closing offline").length, 1, "sent once");
+
+        // another query and back again while the send is under way, the send then made: not the sent message shown as a
+        // draft to send again, but Sent, as after any send; and a second Send makes no second message
+        server.draftId = "E49";
+        const twice = await write("Twice");
+        twice.send();
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Other", "compose");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Twice", "compose");
+        await until(() => sends("Twice offline")[0] && sends("Twice offline")[0].answeredAt, "the send made");
+        await until(() => root.view !== "compose", "gone to Sent");
+        twice.send();
+        await settle();
+        assert.equal(sends("Twice offline").length, 1, "sent once");
+        assert.equal(saves("Twice offline").length, 0, "no save beside the send");
     } finally {
         console.warn = warn;
         server.sendDelay = 0;
