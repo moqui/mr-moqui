@@ -66,11 +66,23 @@ object ChatRules {
     fun muted(untilMs: Long, now: Long): Boolean = untilMs > now
 
     /**
-     * Whether a room's push of [incoming] (its event's seq) is older than the message its notification shows ([shown],
-     * null when none shows): pushes can come out of order (two of a room sent at once, or the push service's own order),
-     * and the older one would put an earlier message in place of the newer.
+     * Whether a room's push of [incoming] (its event's seq) is older than the newest one taken for the room ([newest],
+     * taken at [newestAt], null when none): pushes can come out of order (two of a room sent at once, or the push
+     * service's own order), and the older one would put an earlier message in place of the newer. Only within
+     * [ORDER_WINDOW_MS] of the newest: out-of-order pushes come seconds apart, and a seq kept from before (a server whose
+     * data was loaded again counts from lower) must not hide new messages for long.
      */
-    fun olderThanShown(shown: Long?, incoming: Long): Boolean = shown != null && incoming > 0 && incoming < shown
+    fun olderThanNewest(newest: Long?, newestAt: Long, incoming: Long, now: Long): Boolean =
+        newest != null && incoming > 0 && incoming < newest && now - newestAt < ORDER_WINDOW_MS
+
+    /** How long a room's newest seq orders its pushes. */
+    const val ORDER_WINDOW_MS = 60_000L
+
+    /**
+     * How long the room notifications wait to be posted, newest only per room: Android drops a package's notification
+     * posts over about five a second ("Package enqueue rate … Shedding"), which ate a burst's last messages.
+     */
+    const val POST_DELAY_MS = 400L
 
     /** The text of a room's notification: the snippet, or nothing when there is none (an encrypted room, previews off). */
     fun snippet(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.take(500)

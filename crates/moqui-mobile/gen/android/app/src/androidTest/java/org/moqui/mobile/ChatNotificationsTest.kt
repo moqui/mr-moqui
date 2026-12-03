@@ -61,6 +61,10 @@ class ChatNotificationsTest {
         ChatActionReceiver.outbox = ChatActionReceiver.RustOutbox
         ChatNotifications.foreground = false
         ChatNotifications.roomShown(context, "", "")
+        // each room's newest is kept in memory: a test starts with none
+        ChatNotifications.clearAll(context, A)
+        ChatNotifications.clearAll(context, B)
+        Thread.sleep(500) // a post that waited (ChatRules.POST_DELAY_MS) lands before the cancel
         manager().cancelAll()
         context.getSharedPreferences("moqui-chat", Context.MODE_PRIVATE).edit().clear().commit()
     }
@@ -119,6 +123,54 @@ class ChatNotificationsTest {
         ChatNotifications.show(context, payload().put("eventSeq", 31).put("snippet", "Thirty-one"))
         waitFor { text() == "Thirty-one" }
         assertEquals("a newer one shows", "Thirty-one", text())
+    }
+
+    /**
+     * A burst out of order with no wait between pushes (Android's list of shown notifications lags each post, and it
+     * drops a package's posts over about five a second): the room's notification ends on the newest message.
+     */
+    @Test
+    fun aBurstOutOfOrderEndsOnTheNewestMessage() {
+        val text = { shownNow(TAG_A)?.notification?.extras?.getCharSequence("android.text")?.toString() }
+        val seqs = (1..30).shuffled(java.util.Random(7)).toMutableList()
+        seqs.remove(30)
+        seqs.add(seqs.size / 2, 30) // the newest in the middle: the rest after it are all older
+        for (seq in seqs) ChatNotifications.show(context, payload().put("eventSeq", seq).put("snippet", "Message $seq"))
+        waitFor { text() == "Message 30" }
+        Thread.sleep(1_500)
+        assertEquals("Message 30", text())
+    }
+
+    /**
+     * A burst in order over two rooms with no wait (each a post, with the account's summary): Android drops a package's
+     * posts over about five a second ("Shedding"), so on the emulator the rooms ended on earlier messages; posted newest
+     * only, a moment later, each room ends on its newest.
+     */
+    @Test
+    fun aBurstOverTwoRoomsEndsOnEachRoomsNewest() {
+        val tagB = "chat-$A/101"
+        val text = { tag: String -> shownNow(tag)?.notification?.extras?.getCharSequence("android.text")?.toString() }
+        for (seq in 1..60) {
+            val room = if (seq % 2 == 0) "100" else "101"
+            ChatNotifications.show(context, payload().put("chatRoomId", room).put("eventSeq", seq).put("snippet", "Message $seq"))
+        }
+        waitFor { text(TAG_A) == "Message 60" && text(tagB) == "Message 59" }
+        Thread.sleep(1_500)
+        assertEquals("Message 60", text(TAG_A))
+        assertEquals("Message 59", text(tagB))
+    }
+
+    /** A read (the server's clear) forgets the room's newest: a later push shows whatever its seq. */
+    @Test
+    fun aClearForgetsTheRoomsNewest() {
+        val text = { shownNow(TAG_A)?.notification?.extras?.getCharSequence("android.text")?.toString() }
+        ChatNotifications.show(context, payload().put("eventSeq", 30).put("snippet", "Thirty"))
+        shown(TAG_A)
+        ChatNotifications.show(context, JSONObject().put("kind", "clear").put("account", A).put("chatRoomId", "100"))
+        gone(TAG_A)
+        ChatNotifications.show(context, payload().put("eventSeq", 12).put("snippet", "Twelve"))
+        waitFor { text() == "Twelve" }
+        assertEquals("Twelve", text())
     }
 
     /** Review finding: another account's room 100 (another server's) is another notification, cleared on its own. */

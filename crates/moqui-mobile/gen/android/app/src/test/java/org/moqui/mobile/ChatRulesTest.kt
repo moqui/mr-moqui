@@ -121,11 +121,15 @@ class ChatRulesTest {
     }
 
     @Test
-    fun aRoomsPushOlderThanTheShownMessageIsOld() {
-        assertTrue(ChatRules.olderThanShown(30, 28))
-        assertFalse("the same message (its face, shown again)", ChatRules.olderThanShown(30, 30))
-        assertFalse(ChatRules.olderThanShown(30, 31))
-        assertFalse("none shows", ChatRules.olderThanShown(null, 28))
-        assertFalse("a push with no seq", ChatRules.olderThanShown(30, 0))
+    fun aRoomsPushOlderThanItsNewestIsOldOnlyForAWhile() {
+        val at = 1_000_000L
+        assertTrue(ChatRules.olderThanNewest(30, at, 28, at + 500))
+        assertFalse("the same message (its face, shown again)", ChatRules.olderThanNewest(30, at, 30, at))
+        assertFalse(ChatRules.olderThanNewest(30, at, 31, at))
+        assertFalse("none taken", ChatRules.olderThanNewest(null, 0, 28, at))
+        assertFalse("a push with no seq", ChatRules.olderThanNewest(30, at, 0, at))
+        // a seq kept from before (the server's data loaded again, its seqs from lower) hides nothing past the window
+        assertFalse(ChatRules.olderThanNewest(5_000, at, 3, at + ChatRules.ORDER_WINDOW_MS))
+        assertTrue("posts stay under Android's five a second", ChatRules.POST_DELAY_MS >= 250)
     }
 }
