@@ -21,6 +21,9 @@ wasm = ["test-vectors", "json"]
 # ops::Session, the module's JSON calls, natively: the moqui command's vault client and the test client's `vault`
 # member drive it as the browser does, and the server reads the records' JSON shapes (ops::shapes).
 json = ["dep:serde_json"]
+# The fill rules (fill, plans/Autofill-Tools.md §3.4) with the Public Suffix List they read
+# (data/public_suffix_list.dat, MPL-2.0, unmodified): the desktop and mobile apps, not the browser module.
+fill = ["std"]
 # rng::TestRng, the fixed stream the known-answer vectors are made with. Never a key's source.
 test-vectors = ["dep:serde_json"]
 
