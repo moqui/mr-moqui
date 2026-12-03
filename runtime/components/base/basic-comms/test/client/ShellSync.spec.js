@@ -7,8 +7,10 @@
 // outbox where the server takes its send once; a revoked key holds what waits, and one held item stops no other; Back
 // (moqui.back) closes the message sheet, then the pane, then goes back in the shell's history, and a swipe right replies; a
 // message's actions are one list in the sheet, the More menu and a desktop row's right click, and Info reads the message again;
-// the notification check's items (the phone's calling account and contacts among them), and a number the phone's dialer
-// handed the mobile app is filled in on the Dialer, the user pressing Call (and picking the account when several can).
+// the notification check's items (the phone's calling account and contacts among them), the palette's Recent and Saved
+// finds of the screens opened in app windows, another person's request to verify in one dialog only (the shell's or
+// Chat's), and a number the phone's dialer handed the mobile app is filled in on the Dialer, the user pressing Call (and
+// picking the account when several can).
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({
