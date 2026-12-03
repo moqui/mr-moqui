@@ -142,7 +142,8 @@ contract:
    working that bridge's request, or while the adapter's own authenticated connection to the network is (GroupMe's push
    channel, `sms::with_mark`)), a malformed transaction id, a batch over 200 items or 1 MB, or
    an item that names a local user (`userId`, `senderUserId`, `localUserId`, `chatActorId`, `senderActorId`) refuses the
-   batch with its reason code before anything is stored.
+   batch with its reason code before anything is stored. Only a `transportVerified` batch may carry `backfill` or a
+   file the server keeps (`sim:upload/<id>`, [SIM](SIM.md)), else `notVerified`.
 2. **Stored before it is acknowledged.** The batch is a `ChatBridgeInbound` row, unique on the bridge and transaction
    id, written in a transaction of its own. A transaction id sent before answers with the outcomes it has so far (an
    item not yet worked is `waiting`) and does nothing again: the first call, or the worker for one that a crash left
@@ -153,7 +154,11 @@ contract:
    and the others go on. An item's `mentions` may be `['@room']` only (GroupMe's `@all`): the text's first `@all` or
    `@everyone` becomes the room's mention. A message's files come as `media` (up to 10 addresses): each is fetched by the adapter in the
    item's transaction (`store#BridgeMedia`, a safe content type, no uploader) and sent with the message; one that cannot
-   be fetched is named in the message's text and the rest go on. An `attachments` list is still refused.
+   be fetched is named in the message's text and the rest go on; a SIM bridge's are `sim:upload/<id>` alone, the
+   files its phone posted, which its adapter reads from the server's store. An `attachments` list is still refused. A
+   message with `backfill` true (an old one the bridge brings in: a SIM import, a text the phone held) keeps its
+   `originDate` as its `sentDate`, does not become the room's last message when it is older than that, and notifies
+   nobody (`send#Message` `sentDate` and `backfill`).
 4. **Mapped once.** An item maps to a local event through `ChatEventExternal`, unique on the bridge, the external room
    and the external event id, written before the event: one seen before is a `duplicate`, and one this server sent there
    (origin outbound) is an `echo`. Both change nothing. A message another server relayed is an `echo` or a `duplicate`
