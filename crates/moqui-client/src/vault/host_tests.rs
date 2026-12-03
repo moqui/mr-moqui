@@ -30,11 +30,27 @@ const SEED: &str = "otpauth://totp/Bank:ada?secret=JBSWY3DPEHPK3PXP&issuer=Bank"
 /// What a server keeps of one single-secret vault: its password wrap and its items' ciphertexts.
 struct FakeRest {
     wrap: Value,
-    rows: Vec<Value>,
+    rows: std::sync::Mutex<Vec<Value>>,
 }
 
 impl VaultRest for FakeRest {
-    fn send(&self, method: &str, path: &str, _body: Option<&Value>) -> Result<Value, ServerError> {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        // a new revision of an item, refused when it was not made from the one kept
+        if let ("PUT", Some(id)) = (method, path.strip_prefix("/items/")) {
+            let given = body.cloned().unwrap_or(Value::Null);
+            let mut rows = moqui_lib::sync::lock(&self.rows);
+            let row = rows
+                .iter_mut()
+                .find(|row| row["vaultItemId"] == json!(id))
+                .ok_or(ServerError::Refused("no item".into()))?;
+            if row["revision"] != given["expectedRevision"] {
+                return Err(ServerError::Refused("a newer revision is kept".into()));
+            }
+            row["revision"] = json!(row["revision"].as_i64().unwrap_or(0) + 1);
+            row["wrappedItemKey"] = given["wrappedItemKey"].clone();
+            row["bodyCipher"] = given["bodyCipher"].clone();
+            return Ok(json!({}));
+        }
         match (method, path) {
             ("GET", "/vaults") => Ok(json!({ "vaultList": [
                 { "vaultId": "v1", "vaultKindEnumId": "VkPersonal", "lockEnumId": "VlSingleSecret",
@@ -43,7 +59,7 @@ impl VaultRest for FakeRest {
             ] })),
             ("GET", "/vaults/v1") => Ok(json!({ "vault": { "keyVersion": 1, "secretKindEnumId": "VsPassword" },
                                                 "secretWrap": self.wrap })),
-            ("GET", "/vaults/v1/items") => Ok(json!({ "itemList": self.rows })),
+            ("GET", "/vaults/v1/items") => Ok(json!({ "itemList": *moqui_lib::sync::lock(&self.rows) })),
             _ => Err(ServerError::Refused(format!("no {method} {path} here"))),
         }
     }
@@ -108,7 +124,10 @@ fn server(vaults: &Vaults) -> FakeRest {
         })
         .collect();
     vaults.lock_page(ACCOUNT, maker);
-    FakeRest { wrap, rows }
+    FakeRest {
+        wrap,
+        rows: std::sync::Mutex::new(rows),
+    }
 }
 
 #[test]
@@ -139,7 +158,7 @@ fn the_host_opens_a_vault_reads_its_items_and_keeps_no_secret() {
     let bank = items.iter().find(|item| item.item_id == "i-bank").unwrap();
     assert_eq!(bank.shown["username"], json!("ada"));
     assert!(bank.has_code);
-    assert!(!bank.shared_key);
+    assert!(!bank.shared);
     assert_eq!(bank.uris[1].mode, moqui_vault::fill::Match::Never);
     // one field opened when it is asked for
     assert_eq!(
@@ -225,4 +244,95 @@ fn an_answer_made_by_hand_reads_as_the_server_s() {
         Err(ServerError::Refused("No".to_string()))
     );
     assert_eq!(answer(500, "oops"), Err(ServerError::Refused("HTTP 500".to_string())));
+}
+
+/// A server that keeps what it was sent.
+#[derive(Default)]
+struct Recording(std::sync::Mutex<Vec<(String, String, Value)>>);
+
+impl VaultRest for Recording {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        moqui_lib::sync::lock(&self.0).push((
+            method.to_string(),
+            path.to_string(),
+            body.cloned().unwrap_or(Value::Null),
+        ));
+        Ok(json!({}))
+    }
+}
+
+/// §3.4 and D8: a fill of an item of a vault others hold is sent with the item's own URI; one of a vault the user
+/// holds alone sends nothing.
+#[test]
+fn a_use_is_sent_only_for_a_vault_others_hold() {
+    let vaults = Vaults::new(&dir("use"));
+    let server = Recording::default();
+    let mut item = HostItem {
+        vault_id: "v1".to_string(),
+        item_id: "i/1".to_string(),
+        item_type: "login".to_string(),
+        name: "Bank".to_string(),
+        uris: Vec::new(),
+        shown: json!({}),
+        has_code: false,
+        shared: false,
+    };
+    assert_eq!(
+        vaults.host_record_use(&server, &item, "VeItemFill", Some("https://bank.example")),
+        Ok(false)
+    );
+    assert!(moqui_lib::sync::lock(&server.0).is_empty());
+    item.shared = true;
+    assert_eq!(
+        vaults.host_record_use(&server, &item, "VeItemFill", Some("https://bank.example")),
+        Ok(true)
+    );
+    let sent = moqui_lib::sync::lock(&server.0).clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].0.as_str(), sent[0].1.as_str()), ("POST", "/items/i%2F1/use"));
+    assert_eq!(
+        sent[0].2,
+        json!({ "useEnumId": "VeItemFill", "uri": "https://bank.example" })
+    );
+}
+
+/// §3.4: no one-time fill where nothing matches; the user adds the site to the item, a new revision on the server,
+/// and then it matches. An http site is added with the origin mode, the only one that fills there.
+#[test]
+fn a_site_added_to_an_item_is_a_new_revision_that_then_matches() {
+    let vaults = Vaults::new(&dir("addsite"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    assert!(vaults
+        .host_matches(ACCOUNT, "https://shop.example/", "https://shop.example/")
+        .is_empty());
+    vaults
+        .host_add_uri(ACCOUNT, &rest, "v1", "i-shop", "https://shop.example")
+        .unwrap();
+    let found = vaults.host_matches(ACCOUNT, "https://shop.example/", "https://shop.example/");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].0.item_id.as_str(), found[0].1.uri.as_str()),
+        ("i-shop", "https://shop.example")
+    );
+    let revision = moqui_lib::sync::lock(&rest.rows)
+        .iter()
+        .find(|row| row["vaultItemId"] == json!("i-shop"))
+        .map(|row| row["revision"].clone())
+        .unwrap();
+    assert_eq!(revision, json!(2));
+    // the other fields are kept
+    assert_eq!(
+        vaults.host_field(ACCOUNT, "v1", "i-shop", "password").unwrap().as_str(),
+        "p"
+    );
+    // an http device on the network: its origin
+    vaults
+        .host_add_uri(ACCOUNT, &rest, "v1", "i-shop", "http://192.168.1.1:8080")
+        .unwrap();
+    let router = vaults.host_matches(ACCOUNT, "http://192.168.1.1:8080/", "http://192.168.1.1:8080/");
+    assert_eq!(router.len(), 1);
+    assert!(router[0].1.insecure);
+    let item = vaults.host_item(ACCOUNT, "v1", "i-shop").unwrap();
+    assert_eq!(item.uris.last().unwrap().mode, moqui_vault::fill::Match::Origin);
 }
