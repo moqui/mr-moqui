@@ -493,8 +493,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastUsedDate" type="date-time"><description>Written at most once a minute</description></field>
         <field name="revokedDate" type="date-time"/>
         <field name="scope" type="text-short"><description>The one protocol that takes it: dav, ssh (SSH, SFTP, git over
-            SSH), git (git over HTTP), xmpp, or ai (the LLM gateway, A2A, MCP); set when it is made, never changed. Empty
-            on a row made before scopes, which each of them takes (SEC-COM-21).</description></field>
+            SSH), git (git over HTTP), xmpp, ai (the LLM gateway, A2A, MCP), or carddav (the user's DAV address books
+            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed.
+            Empty on a row made before scopes, which each of them takes (SEC-COM-21).</description></field>
+        <field name="deviceLoginKey" type="text-medium"><description>The hash of the device key (UserLoginKey.loginKey) that
+            made it (create#UserAppPassword forThisDevice, the phone's contacts sync, plans/Comms-Messaging2.md §4): the
+            password is refused once that key is gone or past its thruDate, is revoked with the key, and moves to the
+            key's renewal. Empty for a password made for no device.</description></field>
         <!-- XMPP sign-in (plans/archive/Comms-Framework.md §4.3, docs/interfaces/XMPP.md): SCRAM-SHA-256 verifiers, made with the
             password in create#UserAppPassword (the only place it is in the clear). A user's app passwords share one salt
             and count, so the server's one challenge fits each; one verifier for the password as shown and one for it
@@ -506,6 +511,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
         <index name="USER_APP_PW_HASH" unique="true"><index-field name="passwordHash"/></index>
         <index name="USER_APP_PW_USER"><index-field name="userId"/></index>
+        <index name="USER_APP_PW_DEVICE"><index-field name="deviceLoginKey"/></index>
     </entity>
     <!-- Shared devices (mr-boss plan/design-crosscut.md CX-DEVICE, design-admin §6 Devices; impl-admin P18;
         docs/security/Shared-Devices.md): a browser registered to open one route group as a display account. -->

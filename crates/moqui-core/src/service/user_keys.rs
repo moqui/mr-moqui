@@ -404,6 +404,8 @@ fn revoke_access_token(
 }
 
 /// `create#UserAppPassword`: a new app password for the current user. Out: `appPasswordId`, `password` (shown only now).
+/// With `forThisDevice` it is bound to the device key this request signed in with (`deviceLoginKey`), and refused for a
+/// request with none: it then lives only as long as that key (plans/Comms-Messaging2.md §4, the phone's contacts sync).
 fn create_app_password(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -424,6 +426,22 @@ fn create_app_password(
         ));
         return Ok(BTreeMap::new());
     }
+    let for_device = parameters
+        .get("forThisDevice")
+        .is_some_and(|value| to_plain_string(value) == "true");
+    let device_key = if for_device {
+        let found = {
+            let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+            super::web_push::request_device_key(facade, &user_id)?
+        };
+        let Some(found) = found else {
+            add_error("forThisDevice needs a request signed in by this device's key");
+            return Ok(BTreeMap::new());
+        };
+        Some(found)
+    } else {
+        None
+    };
     if !super::recent_auth::require_recent_auth() {
         return Ok(BTreeMap::new());
     }
@@ -439,6 +457,9 @@ fn create_app_password(
     row.set("name", Value::string(name.chars().take(255).collect::<String>()));
     row.set("passwordHash", Value::string(hashed));
     row.set("scope", Value::string(&scope));
+    if let Some(device_key) = device_key {
+        row.set("deviceLoginKey", Value::string(device_key));
+    }
     row.set("createdDate", crate::user::now_value());
     row.create(facade)?;
     Ok(out([
@@ -648,6 +669,7 @@ fn get_app_passwords(
                 "createdDate",
                 "lastUsedDate",
                 "revokedDate",
+                "deviceLoginKey",
             ] {
                 map.insert(field.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
             }
@@ -732,6 +754,8 @@ fn revoke_device_key(
         // (plans/archive/Location-Sharing.md §3.4)
         super::web_push::forget_device_key(facade, &key);
         crate::user::stop_key_location_shares(&key, &user_id);
+        // and its contacts sync's app password ends (plans/Comms-Messaging2.md §4)
+        crate::user::revoke_key_app_passwords(facade, &key);
     }
     Ok(BTreeMap::new())
 }

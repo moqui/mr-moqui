@@ -201,9 +201,12 @@ feature("the first read starts the cursor; arrivals then page in the order they 
 feature("the client config names what the app's inbox source supports offline, in server.features", {
     when() {
         ec.user.internalLoginUser(OWNER)
-        // the hosts a server page may reach through the app are the conf's (client-pages), on the same render
-        const str = withConf("client-pages@web-hosts", "api.example.com, *.cdn.example.org", () =>
-            ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("qapps/clientConfig", {}, null))
+        // the hosts a server page may reach through the app are the conf's (client-pages), and the contact books
+        // (dav-server@contact-services, mr-mantle's) give the phone's contacts sync its address (plans/Comms-Messaging2.md
+        // §4), on the same render
+        const str = withConf("dav-server@contact-services", "mantle.party.ContactDavServices", () =>
+            withConf("client-pages@web-hosts", "api.example.com, *.cdn.example.org", () =>
+                ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("qapps/clientConfig", {}, null)))
         const errors = str.errorMessages.join(" | ")
         ec.message.clearErrors()
         let json = {}
@@ -226,6 +229,7 @@ feature("the client config names what the app's inbox source supports offline, i
         features.placeRef == true
         JSON.stringify(features.webHosts) == '["api.example.com","*.cdn.example.org"]'
         JSON.stringify(features.mediaHosts) == "[]"
+        features.contacts.addressBooksUrl.endsWith("/dav/addressbooks/" + OWNER + "/")
     }
 })
 

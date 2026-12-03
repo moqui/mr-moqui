@@ -34,17 +34,18 @@ const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
 const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
-/// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP. A row with no scope, made before there were scopes, is taken
-/// by each of them.
-pub const APP_PASSWORD_SCOPES: [&str; 5] = ["dav", "ssh", "git", "xmpp", "ai"];
+/// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
+/// sync, plans/Comms-Messaging2.md §4). A row with no scope, made before there were scopes, is taken by each of them.
+pub const APP_PASSWORD_SCOPES: [&str; 6] = ["dav", "ssh", "git", "xmpp", "ai", "carddav"];
 /// The scope of an XMPP sign-in ([`login_verified_app_password`]).
 const XMPP_SCOPE: &str = "xmpp";
 
 /// Whether an app password's row may be used where `scope` is asked (none: anywhere, for a check before the login that
-/// asks its own): a row with no scope is taken everywhere.
+/// asks its own): a row with no scope is taken everywhere, and a `dav` row where `carddav` is asked too (the DAV server
+/// asks `carddav` for the address books, `dav` for the rest).
 fn scope_allows(row: &EntityValue, scope: Option<&str>) -> bool {
     let own = text_field(row, "scope");
-    own.is_empty() || scope.is_none_or(|scope| own == scope)
+    own.is_empty() || scope.is_none_or(|scope| own == scope || (scope == "carddav" && own == "dav"))
 }
 const USER_LOGIN_HISTORY: &str = "moqui.security.UserLoginHistory";
 const PASSWORD_HISTORY: &str = "moqui.security.UserPasswordHistory";
@@ -1024,6 +1025,9 @@ pub fn credential_user(
             .one()?
             .filter(|row| field_millis(row, "revokedDate").is_none() && scope_allows(row, scope))
         {
+            if !device_key_live(&facade, &row)? {
+                return Ok(None);
+            }
             let user_id = text_field(&row, "userId");
             let owner = find_user_id(&facade, &user_id)?;
             // the core's one check, as the sign-in of the same request would make it: no user for an account disabled
@@ -1326,6 +1330,10 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     if !scope_allows(&row, Some(scope)) {
         return Err(refused_credential());
     }
+    // made for a device whose key has ended
+    if !device_key_live(&facade, &row)? {
+        return Err(refused_credential());
+    }
     let Some(account) = find_user_id(&facade, &user_id)? else {
         return Err(refused_credential());
     };
@@ -1339,6 +1347,64 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     session::set_narrow_scope(Some(scope));
     note_app_password_used(&facade, &row);
     Ok(())
+}
+
+/// Whether the device key an app password was made for (`deviceLoginKey`, `create#UserAppPassword` `forThisDevice`) still
+/// signs in: its row is there, the password's user's, and not past its `thruDate`, the test
+/// `web_push::request_device_key` makes. A password made for no device is always so. The password lives only as long as
+/// its key, however the key ended (a sign-out, a revoke, `revoke#AllAccess`, an end of the credential, or its expiry).
+fn device_key_live(facade: &EntityFacade, row: &EntityValue) -> Result<bool, Error> {
+    let hashed = text_field(row, "deviceLoginKey");
+    if hashed.is_empty() {
+        return Ok(true);
+    }
+    let Some(key) = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("loginKey", Value::string(&hashed))
+        .one()?
+    else {
+        return Ok(false);
+    };
+    Ok(text_field(&key, "userId") == text_field(row, "userId")
+        && field_millis(&key, "thruDate").is_none_or(|thru| thru > now_millis()))
+}
+
+/// Revoke the app passwords made for the device key `hashed` (its stored hash), as the key is revoked or signs out, so
+/// the user's list shows them ended ([`device_key_live`] refuses them anyway). Logged: a failure leaves only the list's
+/// tidying undone.
+pub(crate) fn revoke_key_app_passwords(facade: &EntityFacade, hashed: &str) {
+    if hashed.is_empty() {
+        return;
+    }
+    let revoked = facade.find(USER_APP_PASSWORD).and_then(|find| {
+        find.eq("deviceLoginKey", Value::string(hashed))
+            .condition(Condition::is_null("revokedDate"))
+            .update_all([("revokedDate".to_string(), now_value())])
+    });
+    if let Err(err) = revoked {
+        tracing::warn!(error = %err, "the app passwords of a revoked device key were not revoked");
+    }
+}
+
+/// Move the app passwords made for the device key `old_key` to its renewal `new_key` (both stored hashes), so the
+/// phone's contacts sync outlives the old key. In a transaction of its own, after the new key is made, as
+/// `web_push::move_device_key`. Logged: when it fails, the password ends with the old key and the phone's sync asks
+/// to be turned on again.
+fn move_key_app_passwords(facade: &EntityFacade, old_key: &str, new_key: &str) {
+    if old_key.is_empty() || new_key.is_empty() {
+        return;
+    }
+    let moved = facade.transactions_for(USER_APP_PASSWORD).and_then(|tx| {
+        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+            facade
+                .find(USER_APP_PASSWORD)?
+                .eq("deviceLoginKey", Value::string(old_key))
+                .update_all([("deviceLoginKey".to_string(), Value::string(new_key))])
+        })
+    });
+    if let Err(err) = moved {
+        tracing::warn!(error = %err, "the app passwords of a renewed device key were not moved");
+    }
 }
 
 /// Write an app password's `lastUsedDate`, at most once a minute, in a transaction of its own; the login stands
@@ -1389,6 +1455,7 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
             let owner = find_user_id(&facade, &text_field(&row, "userId"))?;
             if field_millis(&row, "revokedDate").is_some()
                 || !scope_allows(&row, Some(XMPP_SCOPE))
+                || !device_key_live(&facade, &row)?
                 || !owner
                     .is_some_and(|account| super::canonical::same_username(&text_field(&account, "username"), username))
             {
@@ -1589,6 +1656,8 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
+        // and its contacts sync's app password ends (plans/Comms-Messaging2.md §4)
+        revoke_key_app_passwords(&facade, &hashed);
     }
     Ok(updated > 0)
 }
@@ -1638,6 +1707,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);
+    // and the app passwords made for it (the phone's contacts sync, plans/Comms-Messaging2.md §4)
+    move_key_app_passwords(&facade, &hashed, &renewed_hash);
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
     Ok(Some((renewed, thru)))

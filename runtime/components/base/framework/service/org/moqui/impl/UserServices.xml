@@ -1428,7 +1428,12 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="name" required="true"><description>The device or app, such as "Pat's iPhone"</description></parameter>
             <parameter name="scope" required="true"><description>dav (CalDAV, CardDAV, WebDAV), ssh (SSH, SFTP, git over
-                SSH), git (git over HTTP), xmpp, or ai (the LLM gateway, A2A, MCP)</description></parameter>
+                SSH), git (git over HTTP), xmpp, ai (the LLM gateway, A2A, MCP), or carddav (the user's address books
+                alone, /dav/addressbooks/username/)</description></parameter>
+            <parameter name="forThisDevice" type="Boolean" default="false"><description>Bind it to the device key this
+                request signed in with (UserAppPassword.deviceLoginKey): refused without one; the password is then
+                refused once the key ends, is revoked with it and moves to its renewal (the phone's contacts sync,
+                plans/Comms-Messaging2.md §4)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="appPasswordId"/>
@@ -1441,7 +1446,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="UserAppPasswords" type="rust" location="moqui_core::service::user_keys::get_app_passwords">
         <description>The current user's app passwords, newest first: appPasswordId, name, scope, createdDate,
-            lastUsedDate, and revokedDate (revoked ones only with includeRevoked). No password or hash.</description>
+            lastUsedDate, revokedDate (revoked ones only with includeRevoked), and deviceLoginKey (the device key it was
+            made for, as get#UserDeviceKeys names the device; empty for none). No password or hash.</description>
         <in-parameters><parameter name="includeRevoked" type="Boolean" default="false"/></in-parameters>
         <out-parameters><parameter name="appPasswordList" type="List"/></out-parameters>
     </service>

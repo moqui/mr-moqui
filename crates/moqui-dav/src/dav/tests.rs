@@ -75,12 +75,16 @@ fn service(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> 
 }
 
 fn app_password(user_id: &str, name: &str) -> (String, String) {
+    app_password_for(user_id, name, "dav")
+}
+
+fn app_password_for(user_id: &str, name: &str, scope: &str) -> (String, String) {
     login(user_id);
     // as the account page runs it: the test's internal login is no recent sign-in, which a page's user would have
     let authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let out = service(
         "org.moqui.impl.UserServices.create#UserAppPassword",
-        &[("name", Value::string(name)), ("scope", Value::string("dav"))],
+        &[("name", Value::string(name)), ("scope", Value::string(scope))],
     );
     drop(authz);
     moqui_core::user::logout().unwrap();
@@ -221,6 +225,55 @@ fn an_app_password_logs_a_device_in_and_the_web_password_does_not() {
         401,
         "a revoked password is refused"
     );
+}
+
+/// The phone's contacts sync (plans/Comms-Messaging2.md §4): a `carddav` app password opens the user's address books
+/// alone, `/dav/addressbooks/<username>/` and below, and no other path; a `dav` one opens them too.
+#[test]
+fn a_carddav_password_opens_the_address_books_alone() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "carol");
+    let (_, carddav) = app_password_for("carol", "Pixel · Phone contacts", "carddav");
+    let (_, dav) = app_password("carol", "Laptop");
+    let factory = context.factory();
+    let phone = Client {
+        factory,
+        authorization: Some(basic("carol", &carddav)),
+    };
+    let laptop = Client {
+        factory,
+        authorization: Some(basic("carol", &dav)),
+    };
+    for path in [
+        "/dav/",
+        "/dav/principals/carol/",
+        "/dav/files/carol/",
+        "/dav/calendars/carol/",
+        "/dav/addressbooks/",
+    ] {
+        assert_eq!(
+            phone.send("PROPFIND", path, &[("Depth", "0")], "").status,
+            401,
+            "{path}"
+        );
+    }
+    let books = phone.send("PROPFIND", "/dav/addressbooks/carol/", &[("Depth", "0")], "");
+    assert_ne!(books.status, 401, "{}", body(&books));
+    let laptop_books = laptop.send("PROPFIND", "/dav/addressbooks/carol/", &[("Depth", "0")], "");
+    assert_eq!(laptop_books.status, books.status, "{}", body(&laptop_books));
+    assert_eq!(laptop.send("PROPFIND", "/dav/", &[("Depth", "0")], "").status, 207);
+    // the check before a body (a PUT's) asks the same scope by the path
+    let put = |path: &str| DavRequest {
+        method: "PUT".into(),
+        path: path.into(),
+        headers: vec![("authorization".into(), basic("carol", &carddav))],
+        secure: true,
+        client_ip: "127.0.0.1".into(),
+        ..DavRequest::default()
+    };
+    assert!(super::credentials_hold(factory, &put("/dav/addressbooks/carol/B1/new.vcf")).is_ok());
+    assert!(super::credentials_hold(factory, &put("/dav/files/carol/Home/new.txt")).is_err());
 }
 
 #[test]
