@@ -1161,7 +1161,9 @@ along with this software (see the LICENSE.md file). If not, see
             message from the mesh came, epoch milliseconds; null for none). A mapping to a mesh channel (ch:...) says which
             kind (CM16), meshChannel public (ch:Public: everyone on the mesh), hashtag (ch:#name: its name is its secret) or
             private (its secret in the bridge's configuration): shared with everyone who has the channel's secret; null
-            for any other mapping. The caller has checked access.</description>
+            for any other mapping. A SIM bridge's entry (adapter sim, plans/Comms-Messaging2.md §2) has phone {lastSeenDate
+            (its phone's last post, epoch milliseconds), signedOut (not connected because its device key is gone)}, for the
+            room's line; null for any other. The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1225,6 +1227,14 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!radios[row.chatBridgeId] || !room.startsWith('ch:')) return null
                 return room === 'ch:Public' ? 'public' : room.startsWith('ch:#') ? 'hashtag' : 'private'
             }
+            // a SIM bridge's phone (Sim.js, moqui-channels sim.rs): when it last posted, and whether the adapter found its
+            // device key gone (its fixed status text); never another bridge's error text (SEC-COM-98)
+            const phoneOf = (bridge) => {
+                if (bridge.adapterName !== 'sim') return null
+                const seen = bridge.lastStatusDate == null || bridge.lastStatusDate === '' ? null : Number.isNaN(Number(bridge.lastStatusDate))
+                    ? new Date(String(bridge.lastStatusDate)).getTime() : Number(bridge.lastStatusDate)
+                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastErrorText === 'Your phone is signed out of this account'}
+            }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const outbound = row.directionEnumId !== 'CrbIn'
@@ -1235,7 +1245,8 @@ along with this software (see the LICENSE.md file). If not, see
                     connected: bridge.statusId === 'CbsConnected', externalRoomName: row.externalRoomName ?? null,
                     externalRoomUrl: row.externalRoomUrl ?? null, directionEnumId: row.directionEnumId ?? null, outbound: outbound,
                     encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null, filterEnumId: row.filterEnumId ?? null,
-                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null, meshChannel: meshChannel(row)},
+                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null, meshChannel: meshChannel(row),
+                    phone: phoneOf(bridge)},
                     meshState(row.chatRoomId, row.chatBridgeId)))
                 const room = capabilityMap[row.chatRoomId] = capabilityMap[row.chatRoomId] || {edit: true, delete: true, reaction: true}
                 if (outbound) { room.edit = room.edit && cap.edit === true; room.delete = room.delete && cap.delete === true
