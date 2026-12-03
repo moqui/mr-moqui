@@ -38,6 +38,12 @@ object SimNotifications {
     const val REPLY_KEY = "reply"
     private const val PREFS = "sim-sms"
 
+    /** `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (Android 15), which a post again must not carry. */
+    private const val LIFETIME_EXTENDED = 0x10000
+
+    /** How long a cancel after a post again waits for Android to have posted it. */
+    private const val REPOST_MS = 1000L
+
     private fun channels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -159,6 +165,33 @@ object SimNotifications {
     /** A thread's notification taken off. */
     fun cancel(context: Context, threadId: Long) {
         NotificationManagerCompat.from(context).cancel(TAG, threadId.toInt())
+    }
+
+    /**
+     * A thread's notification taken off after its Reply. While a direct reply is under way Android 15 and later keep the
+     * notification (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and drop the app's cancel, so the reply spins and the
+     * notification stays, until the app posts it again: it is posted again quietly, as it is shown, then cancelled.
+     */
+    fun replied(context: Context, threadId: Long) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val shown = try {
+            manager?.activeNotifications?.firstOrNull { it.tag == TAG && it.id == threadId.toInt() }
+        } catch (err: Exception) {
+            null
+        }
+        if (manager != null && shown != null) {
+            val again = shown.notification
+            again.flags = (again.flags or Notification.FLAG_ONLY_ALERT_ONCE) and LIFETIME_EXTENDED.inv()
+            try {
+                manager.notify(TAG, threadId.toInt(), again)
+            } catch (err: SecurityException) {
+                // notifications turned off meanwhile
+            }
+            // Android posts an update a moment after it is asked (its assistant's delay) and cancels at once: the
+            // cancel waits for the post
+            Thread.sleep(REPOST_MS)
+        }
+        cancel(context, threadId)
     }
 
     /** The take's notification below Android 12, where an expedited job runs as a foreground service. */

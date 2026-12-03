@@ -1920,6 +1920,39 @@ fn the_sim_texts_role_components_are_declared_each_with_its_system_permission() 
     }
 }
 
+/// A SIM text's notification after its Reply (the phone APK on Android 15 and later): Android keeps a notification
+/// whose direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and drops the app's cancel, so a reply's
+/// plain cancel left the thread's notification in the shade with the reply in it (seen on the emulator, API 36). The
+/// Reply's handler takes it off by `SimNotifications.replied`: posted again without that flag, then cancelled once
+/// Android has posted it.
+#[test]
+fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
+    let java = sim_sms_main().join("java/org/moqui/simsms");
+    let receiver = lex(&read(&java.join("SimSentReceiver.kt")));
+    let at = receiver
+        .code
+        .find("SimNotifications.ACTION_REPLY ->")
+        .expect("the Reply's branch");
+    let open = at + receiver.bare[at..].find('{').expect("its block");
+    let close = closing(&receiver, open);
+    let reply = &receiver.code[open..close];
+    assert!(
+        reply.contains("SimNotifications.replied(context, threadId)"),
+        "the Reply takes the notification off by replied()"
+    );
+    assert!(
+        !reply.contains("SimNotifications.cancel("),
+        "a plain cancel after a direct reply is dropped by Android 15"
+    );
+    let notifications = lex(&read(&java.join("SimNotifications.kt")));
+    let replied = body_of(&notifications, "fun replied(").expect("SimNotifications.replied");
+    let posted = replied.find(".notify(TAG").expect("the notification posted again");
+    let cancelled = replied.find("cancel(context, threadId)").expect("then cancelled");
+    assert!(posted < cancelled);
+    assert!(replied.contains("LIFETIME_EXTENDED.inv()") && replied.contains("Thread.sleep(REPOST_MS)"));
+    assert!(notifications.code.contains("LIFETIME_EXTENDED = 0x10000"));
+}
+
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
 /// (`RoleManager.createRequestRoleIntent(ROLE_SMS)`, and `ACTION_CHANGE_DEFAULT` below Android 10) is asked only by
 /// `SimRoleActivity`, inside the Continue of its one dialog, which shows the warning that RCS chats on this SIM fall back

@@ -87,7 +87,7 @@ class SimSentReceiver : BroadcastReceiver() {
                         .put("subId", if (subId >= 0) subId else JSONObject.NULL).toString(),
                 )
                 SimProvider.markRead(context, threadId)
-                SimNotifications.cancel(context, threadId)
+                SimNotifications.replied(context, threadId)
             }
             SimNotifications.ACTION_READ -> {
                 val threadId = intent.getLongExtra("threadId", -1L)
