@@ -603,7 +603,9 @@ impl Vaults {
     /// key here. `confirm`: the person's consent (the app's own dialog), asked under the account's memory lock once a
     /// memory is kept and before the server is asked, so a memory a remember of another page records meanwhile is never
     /// opened unasked; not asked when nothing is kept or the account is signed out. While it asks, the account's other
-    /// device memory changes wait (the sweep passes over the account), so `confirm` must end in bounded time.
+    /// device memory changes wait (the sweep passes over the account), so `confirm` must end in bounded time. It answers
+    /// the time of the person's yes (the caller's clock), or none: a memory whose time ended by then, or by `now`, is
+    /// forgotten and never opened.
     pub fn restore_at(
         &self,
         account: &str,
@@ -611,7 +613,7 @@ impl Vaults {
         signed_in: bool,
         server: &dyn MemoryServer,
         now: i64,
-        confirm: &dyn Fn() -> bool,
+        confirm: &dyn Fn() -> Option<i64>,
     ) -> Restore {
         if !memory::plain_name(account) || page.is_empty() {
             return Restore::Nothing;
@@ -627,8 +629,23 @@ impl Vaults {
             self.forget_held(account);
             return Restore::Ended("the account is signed out on this device".to_string());
         }
-        if !confirm() {
+        let ended = |record: &Record, at: i64| {
+            (record.until <= at).then(|| {
+                tracing::info!("The vault device memory of {account} reached its time and is forgotten");
+                self.forget_held(account);
+                Restore::Ended("its time ended".to_string())
+            })
+        };
+        if let Some(ended) = ended(&record, now) {
+            return ended;
+        }
+        // the dialog may have been open a while: the memory's time is read again at the person's answer
+        let Some(answered) = confirm() else {
             return Restore::Declined;
+        };
+        let now = now.max(answered);
+        if let Some(ended) = ended(&record, now) {
+            return ended;
         }
         let secret = match server.check(&record.memory_id) {
             Ok(Some(secret)) => secret,

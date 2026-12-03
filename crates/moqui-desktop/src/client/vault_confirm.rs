@@ -19,7 +19,9 @@
 //! prompt (the OS key store opens with the computer's sign-in). On Linux the dialog is zenity's; with no zenity the
 //! answer is Cancel and device memory is refused.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use moqui_client_tauri::vault::{duration_text, MemoryAsk};
@@ -81,38 +83,114 @@ pub(crate) fn answer_within(receiver: &Receiver<bool>, wait: Duration) -> bool {
     }
 }
 
+/// One of these dialogs is on the screen, from when it is shown until the person closes it, also after the app
+/// stopped waiting for it ([`ANSWER_WAIT`]): no other is shown meanwhile, so no stack of identical dialogs builds up
+/// for a person to click through, one of them the live one.
+static ON_SCREEN: LazyLock<Arc<AtomicBool>> = LazyLock::new(|| Arc::new(AtomicBool::new(false)));
+
+/// What a shown dialog calls once the person closed it, with their answer; dropped without a call (a dialog that
+/// never showed), it lets the next dialog show all the same.
+pub(crate) type Closed = Box<dyn FnOnce(bool) + Send>;
+
+/// Clears the on-screen flag when dropped.
+struct OffScreen(Arc<AtomicBool>);
+
+impl Drop for OffScreen {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Ask with `show`, which puts the dialog up and calls the [`Closed`] it is given when the person closes it, waiting at
+/// most `wait` for the answer: whether they confirmed. While a dialog of `on_screen` is still on the screen, a new ask
+/// is a no and shows nothing.
+pub(crate) fn ask_once(
+    on_screen: &Arc<AtomicBool>,
+    wait: Duration,
+    show: impl FnOnce(Closed) -> Result<(), String>,
+) -> bool {
+    if on_screen.swap(true, Ordering::SeqCst) {
+        tracing::info!("The vault's device memory dialog is still on the screen: no other is shown, taken as a no");
+        return false;
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let off = OffScreen(Arc::clone(on_screen));
+    let closed: Closed = Box::new(move |yes| {
+        drop(off);
+        let _ = sender.send(yes);
+    });
+    if let Err(err) = show(closed) {
+        tracing::error!("The vault's device memory dialog did not show: {err}");
+        on_screen.store(false, Ordering::SeqCst);
+        return false;
+    }
+    answer_within(&receiver, wait)
+}
+
 /// Ask the person, shown on the main thread and waited for on this one (never the main thread), at most
 /// [`ANSWER_WAIT`]: whether they confirmed.
 pub(crate) fn confirm(app: &AppHandle, ask: MemoryAsk, account: &str) -> bool {
     let (title, text, accept) = words(ask, account);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let shown = app.run_on_main_thread(move || {
-        let answer = rfd::AsyncMessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title(title)
-            .set_description(text)
-            .set_buttons(rfd::MessageButtons::OkCancelCustom(
-                accept.to_string(),
-                "Cancel".to_string(),
-            ))
-            .show();
-        std::thread::spawn(move || {
-            let _ = sender.send(accepted(&tauri::async_runtime::block_on(answer), accept));
-        });
-    });
-    if let Err(err) = shown {
-        tracing::error!("The vault's device memory dialog did not show: {err}");
-        return false;
-    }
-    answer_within(&receiver, ANSWER_WAIT)
+    ask_once(&ON_SCREEN, ANSWER_WAIT, |closed| {
+        app.run_on_main_thread(move || {
+            let answer = rfd::AsyncMessageDialog::new()
+                .set_level(rfd::MessageLevel::Warning)
+                .set_title(title)
+                .set_description(text)
+                .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                    accept.to_string(),
+                    "Cancel".to_string(),
+                ))
+                .show();
+            std::thread::spawn(move || closed(accepted(&tauri::async_runtime::block_on(answer), accept)));
+        })
+        .map_err(|err| err.to_string())
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{accepted, answer_within, words};
+    use super::{accepted, answer_within, ask_once, words, Closed};
     use moqui_client_tauri::vault::MemoryAsk;
+
+    /// A dialog the app stopped waiting for stays on the screen until the person closes it, and no other is shown
+    /// meanwhile (each new ask is a no), so no stack of identical dialogs builds up; once it is closed, or one fails to
+    /// show, the next ask shows again.
+    #[test]
+    fn no_second_dialog_while_one_is_still_on_the_screen() {
+        let on_screen = Arc::new(AtomicBool::new(false));
+        let wait = Duration::from_millis(20);
+        let left_open: Mutex<Option<Closed>> = Mutex::new(None);
+        // shown, never answered in time: a no, and still on the screen
+        assert!(!ask_once(&on_screen, wait, |closed| {
+            *left_open.lock().unwrap() = Some(closed);
+            Ok(())
+        }));
+        assert!(on_screen.load(Ordering::SeqCst));
+        // a new ask shows nothing and is a no, even one the person would say yes to
+        let shown = AtomicBool::new(false);
+        assert!(!ask_once(&on_screen, wait, |closed| {
+            shown.store(true, Ordering::SeqCst);
+            closed(true);
+            Ok(())
+        }));
+        assert!(!shown.load(Ordering::SeqCst));
+        // the person closes the old one (a late yes, which does nothing): the next ask shows and is answered
+        let closed = left_open.lock().unwrap().take().unwrap();
+        closed(true);
+        assert!(!on_screen.load(Ordering::SeqCst));
+        assert!(ask_once(&on_screen, wait, |closed| {
+            closed(true);
+            Ok(())
+        }));
+        // a dialog that fails to show leaves the way open
+        assert!(!ask_once(&on_screen, wait, |_| Err("no main thread".to_string())));
+        assert!(!on_screen.load(Ordering::SeqCst));
+    }
 
     /// The app waits a bounded time for the answer: none in time, or a dialog gone without one, is a no.
     #[test]

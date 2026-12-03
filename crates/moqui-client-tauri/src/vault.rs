@@ -346,10 +346,10 @@ impl MemoryCall<'_> {
     pub(crate) fn restore(&self, signed_in: bool, server: &dyn MemoryServer) -> Result<Value, String> {
         let refused = RefCell::new(None);
         let confirm = || match self.confirm(MemoryAsk::Restore) {
-            Ok(()) => true,
+            Ok(()) => Some(now_ms()),
             Err(why) => {
                 *refused.borrow_mut() = Some(why);
-                false
+                None
             }
         };
         let restored = self
