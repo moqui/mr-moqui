@@ -148,10 +148,17 @@ impl Client {
         })
     }
 
+    /// An href resolved against the home: on the home's own origin alone, so an href the server answers never sends the
+    /// password to another host.
     fn url(&self, href: &str) -> Result<url::Url, DavError> {
-        self.home
+        let url = self
+            .home
             .join(href)
-            .map_err(|err| DavError::Failed(format!("{href}: {err}")))
+            .map_err(|err| DavError::Failed(format!("{href}: {err}")))?;
+        if url.origin() != self.home.origin() {
+            return Err(DavError::Failed(format!("{href}: not on the address books' host")));
+        }
+        Ok(url)
     }
 
     fn send(

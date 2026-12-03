@@ -401,6 +401,20 @@ fn a_refused_password_stops_the_sync_and_only_https_or_loopback_is_reached() {
     assert!(Client::new(&credentials("http://moqui.example.com", "app-pass")).is_err());
     assert!(Client::new(&credentials("https://moqui.example.com", "app-pass")).is_ok());
     assert!(Client::new(&credentials("http://localhost:1", "app-pass")).is_ok());
+    // an href the server answers is resolved on the home's host alone: the password goes to no other
+    let client = Client::new(&credentials(
+        "https://moqui.example.com/dav/addressbooks/pat/",
+        "app-pass",
+    ))
+    .unwrap();
+    assert!(client.url("/dav/addressbooks/pat/B1/c.vcf").is_ok());
+    for href in [
+        "https://evil.example/dav/addressbooks/pat/B1/c.vcf",
+        "//evil.example/c.vcf",
+        "http://moqui.example.com/dav/addressbooks/pat/B1/c.vcf",
+    ] {
+        assert!(client.url(href).is_err(), "{href}");
+    }
 }
 
 #[test]
