@@ -29,6 +29,7 @@
 //! (`moqui-browse`) and opens its tray.
 
 pub(crate) mod chrome;
+pub(crate) mod fill;
 pub(crate) mod guard;
 pub(crate) mod store;
 

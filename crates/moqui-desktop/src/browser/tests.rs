@@ -305,3 +305,57 @@ fn the_tools_and_browser_commands_run_off_the_main_thread() {
         assert!(commands > 0, "{file}");
     }
 }
+
+/// §3.6: the frames come from Chromium's tree, main first; the frame filled is the focused one with fields, else the
+/// one with a password; a site added to an item is its origin; the field a script focuses is data, never code.
+#[test]
+fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
+    let tree = json!({ "frameTree": {
+        "frame": { "id": "top", "loaderId": "L1", "url": "https://shop.example/login" },
+        "childFrames": [
+            { "frame": { "id": "ads", "loaderId": "L2", "url": "https://ads.example/x" } },
+            { "frame": { "id": "auth", "loaderId": "L3", "url": "https://auth.shop.example/frame" },
+              "childFrames": [ { "frame": { "id": "deep", "loaderId": "L4", "url": "about:blank" } } ] }
+        ] } });
+    let read = fill::frames(&tree);
+    let ids: Vec<&str> = read.iter().map(|frame| frame.id.as_str()).collect();
+    assert_eq!(ids, ["top", "ads", "auth", "deep"]);
+    assert_eq!(read[2].loader, "L3");
+
+    let found = |user: bool, pass: bool, focused: bool| fill::Found {
+        user,
+        pass,
+        otp: false,
+        focused,
+    };
+    assert_eq!(fill::pick(&[]), None);
+    assert_eq!(fill::pick(&[(0, found(false, false, true))]), None, "no field");
+    assert_eq!(
+        fill::pick(&[(0, found(true, false, false)), (2, found(true, true, false))]),
+        Some(2),
+        "the password's frame"
+    );
+    assert_eq!(
+        fill::pick(&[(0, found(true, true, false)), (2, found(true, false, true))]),
+        Some(2),
+        "the focused frame"
+    );
+    assert_eq!(fill::pick(&[(3, found(true, false, false))]), Some(3));
+
+    assert_eq!(
+        fill::origin_of("https://Shop.Example:443/login?x=1"),
+        Some("https://shop.example".to_string())
+    );
+    assert_eq!(
+        fill::origin_of("http://192.168.1.1:8080/"),
+        Some("http://192.168.1.1:8080".to_string())
+    );
+    assert_eq!(fill::origin_of("about:blank"), None);
+    assert_eq!(fill::origin_of("file:///x.html"), None);
+
+    assert!(fill::focus_script("pass").contains(r#"window.__moquiFill["pass"]"#));
+    assert!(fill::focus_script("x\"]); alert(1); //").contains(r#"["x\"]); alert(1); //"]"#));
+    // the find script keeps its fields in the isolated world and answers only what it found
+    assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp }"));
+    assert!(!fill::FIND_SCRIPT.contains("value ="), "it reads no value of the page");
+}

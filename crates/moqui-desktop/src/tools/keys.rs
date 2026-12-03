@@ -26,6 +26,9 @@ pub(crate) const QUICK_ACCESS: &str = "CmdOrCtrl+Alt+Shift+V";
 /// The call key: mutes and unmutes the main window's call, or with push-to-talk talks while it is held.
 pub(crate) const CALL: &str = "CmdOrCtrl+Alt+Shift+M";
 
+/// The fill key: a sign-in into the web tab in front, while the app's window is in front (§3.6).
+pub(crate) const FILL: &str = "CmdOrCtrl+Alt+Shift+F";
+
 /// Register the app's global keys.
 pub(crate) fn register(app: &AppHandle) {
     if let Err(err) = app.plugin(tauri_plugin_global_shortcut::Builder::new().build()) {
@@ -45,5 +48,13 @@ pub(crate) fn register(app: &AppHandle) {
     });
     if let Err(err) = registered {
         tracing::warn!("The call key {CALL} is not the app's here: {err}");
+    }
+    let registered = app.global_shortcut().on_shortcut(FILL, |app, _key, event| {
+        if event.state() == ShortcutState::Pressed {
+            crate::browser::chrome::fill_key(app);
+        }
+    });
+    if let Err(err) = registered {
+        tracing::warn!("The fill key {FILL} is not the app's here: {err}");
     }
 }

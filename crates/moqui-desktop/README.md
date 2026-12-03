@@ -192,6 +192,14 @@ under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromi
 (`os::sandbox::web_tabs_allowed`). A webview is made and a window asked off the main thread: every command of the
 tools and the browser is async, as a getter called from an IPC command on the main thread waits on itself.
 
+The fill (`browser/fill.rs`, §3.6) is the host's, over the tab's DevTools: the frame tree and origins from
+`Page.getFrameTree`, the fields found and focused in an isolated world (`FIND_SCRIPT`) of each frame of the page's site,
+the values typed by `Input.insertText` after the frame and its document are read again; the picker is the chrome's,
+the matches the host session's (`host_matches`), a site added by `host_add_uri`, a shared vault's use recorded by
+`host_record_use`. The acceptance walk `acceptance/fill-walk.mjs` drives a running `./moq desktop dev` (node in process,
+`MOQUI_DESKTOP_DEVTOOLS_PORT=9333`) against its own site (`acceptance/fill-site/`, two origins); run it alone.
+`.taurignore` keeps `acceptance/` out of the dev watch, so a walk's edit does not restart the app under it.
+
 ## OS integration
 
 `src/os/`, with tray items for the settings:

@@ -1,0 +1,2 @@
+# Files `cargo tauri dev` does not watch: the acceptance walks, which drive the running app (acceptance/fill-walk.mjs)
+acceptance/

@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The fill walk's sign-in (../fill-walk.mjs): a form, and a frame of another site with a password field of its own. -->
+<html><head><meta charset="utf-8"><title>Walk sign-in</title></head><body>
+<h1>Walk sign-in</h1>
+<form onsubmit="return false"><input id="user" name="username" autocomplete="username">
+<input id="pass" type="password" name="password" autocomplete="current-password"><button>Sign in</button></form>
+<iframe id="other" width="400" height="120"></iframe>
+<script>
+  // the frame is the other test server's: another site
+  const other = location.port === "8621" ? "http://localhost:8622/frame.html" : "http://127.0.0.1:8621/frame.html";
+  document.getElementById("other").src = other;
+</script>
+</body></html>

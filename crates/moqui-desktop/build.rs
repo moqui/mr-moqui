@@ -116,6 +116,11 @@ fn main() {
         "browser_clear_history",
         "browser_settings",
         "browser_call",
+        "browser_fill_scan",
+        "browser_fill",
+        "browser_fill_code",
+        "browser_fill_add_site",
+        "browser_fill_unlock",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build steps failed");

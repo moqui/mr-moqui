@@ -468,6 +468,15 @@ node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans
 `src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
 no tabs and links open in the system browser.
 
+### Filling a sign-in
+
+🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window
+with the sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site),
+and one fills the username and password. An http site is marked not secure. When nothing is for the site, the list
+offers your sign-ins to add the site to: a change you see in the vault, then it fills; there is no fill for a site an
+item does not name. A locked vault opens in Quick access. After a sign-in with a code, 🔢 Code fills the one-time code.
+In a vault you share, a fill or a copy is in the vault's events; in one only you hold, it is not sent.
+
 ## Quick access
 
 The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small

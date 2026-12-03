@@ -74,12 +74,32 @@
         <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="Address">
         <span class="note" id="note"></span>
     </div>
+    <button id="code" type="button" title="Fill the one-time code" style="display:none">🔢 Code</button>
+    <button id="key" type="button" title="Fill a sign-in (Ctrl+Alt+Shift+F, ⌘⌥⇧F on a Mac)">🔑</button>
     <button id="star" type="button" title="Bookmark this page">☆</button>
     <button id="panel" type="button" title="Show the app beside the page">◧</button>
     <button id="more" type="button" title="Menu">⋯</button>
 </div>
 <div class="menu" id="menu">
-    <div class="row"><strong style="flex:1">Web tabs</strong><button id="menuClose" type="button">Close</button></div>
+    <div class="row"><strong style="flex:1" id="menuTitle">Web tabs</strong><button id="menuClose" type="button">Close</button></div>
+    <!-- the fill's picker (src/browser/fill.rs): what the host's vault has for the page's site; the page cannot see it -->
+    <div id="picker" style="display:none">
+        <p id="pickerNote"></p>
+        <div class="error" id="pickerError"></div>
+        <ul id="matches"></ul>
+        <div id="addSite" style="display:none">
+            <h2>Add this site to a sign-in</h2>
+            <p class="about">The site is added to the item's websites, a change you can see in the vault; then it fills.
+                There is no fill for a site an item does not name.</p>
+            <div class="row"><input id="pickerQuery" type="text" placeholder="Search your vault"></div>
+            <ul id="others"></ul>
+        </div>
+        <div class="row" id="pickerLocked" style="display:none">
+            <button id="unlock" type="button">Unlock in Quick access</button>
+            <button id="rescan" type="button">Try again</button>
+        </div>
+    </div>
+    <div id="menuMain">
     <div class="row">
         <input id="newAddress" type="text" spellcheck="false" autocomplete="off" placeholder="A web address, as example.com">
         <button id="openNew" type="button">Open</button>
@@ -104,6 +124,7 @@
     <label class="row"><input id="tabsOff" type="checkbox"> Turn web tabs off</label>
     <h2>About</h2>
     <p class="about" id="about"></p>
+    </div>
 </div>
 <script>
 (function () {
@@ -230,7 +251,84 @@
             "the system browser from ⋯, This page. What you browse stays on this computer.";
     }
 
-    function render() { renderTabs(); renderRight(); renderBar(); renderMenu(); }
+    function render() { renderTabs(); renderRight(); renderBar(); renderMenu(); renderPicker(); }
+
+    // ---- the fill (§3.6): the key button, the picker over the window, the code after ----
+    let picking = null;
+    let codeFor = null;
+    function renderPicker() {
+        const on = !!(picking && state.expanded);
+        $("picker").style.display = on ? "" : "none";
+        $("menuMain").style.display = on ? "none" : "";
+        $("menuTitle").textContent = on ? "Sign in" + (picking.site ? " to " + picking.site : "") : "Web tabs";
+        $("key").disabled = !front();
+        if (!on) return;
+        const p = picking;
+        $("pickerLocked").style.display = p.locked ? "" : "none";
+        $("addSite").style.display = !p.locked && p.found && !(p.matches || []).length ? "" : "none";
+        $("pickerNote").textContent = p.locked ? "Your vault is locked."
+            : !p.found ? "There is no sign-in field on this page, or it is in a frame of another site."
+            : (p.matches || []).length ? "Pick a sign-in to fill:" : "Nothing in your vault is for " + (p.site || "this site") + ".";
+        const box = $("matches");
+        box.replaceChildren();
+        for (const item of p.matches || []) {
+            const row = el("li");
+            const name = el("span", item.name, "t");
+            const user = el("span", (item.shown && item.shown.username ? item.shown.username + " · " : "") + item.matched
+                + (item.insecure ? " · not secure (http)" : ""), "u");
+            row.append(name, user);
+            row.title = "Fill " + item.name;
+            row.addEventListener("click", () => doFill("browser_fill", item));
+            box.appendChild(row);
+        }
+        renderOthers();
+    }
+    function renderOthers() {
+        const box = $("others");
+        box.replaceChildren();
+        if (!picking || !picking.others) return;
+        const query = $("pickerQuery").value.trim().toLowerCase();
+        const shown = picking.others.filter((item) => !query || item.name.toLowerCase().includes(query)
+            || (item.uris || []).some((uri) => uri.uri.toLowerCase().includes(query))).slice(0, 30);
+        for (const item of shown) {
+            const row = el("li");
+            row.append(el("span", item.name, "t"), el("span", (item.uris || []).map((uri) => uri.uri).join(", "), "u"));
+            const add = el("button", "Add this site and fill");
+            add.addEventListener("click", (event) => { event.stopPropagation(); doFill("browser_fill_add_site", item); });
+            row.appendChild(add);
+            box.appendChild(row);
+        }
+        if (!shown.length) box.appendChild(el("li", "No sign-in found", "u"));
+    }
+    function startFill() {
+        if (!front()) return;
+        $("pickerError").textContent = "";
+        picking = { found: true, locked: false, matches: [], site: "" };
+        expand(true);
+        ask("browser_fill_scan").then((answer) => { picking = answer; renderPicker(); },
+            (err) => { picking = { found: false }; renderPicker(); $("pickerError").textContent = message(err); });
+    }
+    function doFill(command, item) {
+        $("pickerError").textContent = "";
+        ask(command, { scan: picking.scan, vaultId: item.vaultId, itemId: item.itemId }).then((answer) => {
+            codeFor = answer && answer.hasCode ? { scan: picking.scan, vaultId: item.vaultId, itemId: item.itemId, at: Date.now() } : null;
+            $("code").style.display = codeFor ? "" : "none";
+            picking = null;
+            expand(false);
+        }, (err) => { $("pickerError").textContent = message(err); });
+    }
+    window.browserFill = startFill;
+    $("key").addEventListener("click", startFill);
+    $("rescan").addEventListener("click", startFill);
+    $("unlock").addEventListener("click", () => quiet("browser_fill_unlock"));
+    $("pickerQuery").addEventListener("input", renderOthers);
+    $("code").addEventListener("click", () => {
+        if (!codeFor) return;
+        ask("browser_fill_code", { scan: codeFor.scan, vaultId: codeFor.vaultId, itemId: codeFor.itemId })
+            .then(() => null, (err) => { $("note").textContent = message(err); $("note").className = "note err"; });
+    });
+    // a code offered after a sign-in goes after two minutes
+    setInterval(() => { if (codeFor && Date.now() - codeFor.at > 120000) { codeFor = null; $("code").style.display = "none"; } }, 5000);
 
     window.browserChanged = (next) => {
         const wasOpen = !!state.expanded;
@@ -266,13 +364,13 @@
     // the menu over the window
     const expand = (on) => quiet("browser_expand", { on });
     $("new").addEventListener("click", () => { expand(true); setTimeout(() => $("newAddress").focus(), 50); });
-    $("more").addEventListener("click", () => expand(!state.expanded));
-    $("menuClose").addEventListener("click", () => expand(false));
+    $("more").addEventListener("click", () => { picking = null; expand(!state.expanded); renderPicker(); });
+    $("menuClose").addEventListener("click", () => { picking = null; expand(false); });
     for (const button of document.querySelectorAll("[data-go]")) {
         button.addEventListener("click", () => { go(button.dataset.go); if (button.dataset.go !== "zoom-in" && button.dataset.go !== "zoom-out") expand(false); });
     }
     document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && state.expanded) expand(false);
+        if (event.key === "Escape" && state.expanded) { picking = null; expand(false); }
         const mod = event.metaKey || event.ctrlKey;
         if (mod && event.key === "l") { event.preventDefault(); $("address").focus(); }
         if (mod && event.key === "t") { event.preventDefault(); $("new").click(); }

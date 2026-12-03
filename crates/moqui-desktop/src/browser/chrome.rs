@@ -30,7 +30,7 @@ use super::{guard, store};
 pub(crate) const CHROME: &str = "chrome";
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 14] = [
+pub(crate) const PERMISSIONS: [&str; 19] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -45,6 +45,11 @@ pub(crate) const PERMISSIONS: [&str; 14] = [
     "allow-browser-clear-history",
     "allow-browser-settings",
     "allow-browser-call",
+    "allow-browser-fill-scan",
+    "allow-browser-fill",
+    "allow-browser-fill-code",
+    "allow-browser-fill-add-site",
+    "allow-browser-fill-unlock",
 ];
 
 /// What a page's actions in the chrome do to the tab in front.
@@ -340,4 +345,83 @@ pub(crate) async fn browser_call(app: AppHandle, webview: Webview, action: Strin
         other => return Err(format!("not a call action: {other}")),
     }
     Ok(())
+}
+
+/// Run `work` on a thread that may wait: the fill's DevTools requests wait for the page.
+async fn waiting<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+/// Read the tab in front for a fill (§3.6): its sign-in fields and what the host's vault has for its site.
+#[tauri::command]
+pub(crate) async fn browser_fill_scan(app: AppHandle, webview: Webview) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::scan(&app)).await
+}
+
+/// Fill an item the picker shows into the frame the scan read.
+#[tauri::command]
+pub(crate) async fn browser_fill(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    vault_id: String,
+    item_id: String,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::fill(&app, scan, &vault_id, &item_id)).await
+}
+
+/// Fill an item's one-time code.
+#[tauri::command]
+pub(crate) async fn browser_fill_code(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    vault_id: String,
+    item_id: String,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::fill_code(&app, scan, &vault_id, &item_id)).await
+}
+
+/// Add the page's site to an item, then fill it (the picker's "Add this site to the item").
+#[tauri::command]
+pub(crate) async fn browser_fill_add_site(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    vault_id: String,
+    item_id: String,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::add_site_and_fill(&app, scan, &vault_id, &item_id)).await
+}
+
+/// The vault is locked: the quick viewer opens, where it unlocks.
+#[tauri::command]
+pub(crate) async fn browser_fill_unlock(app: AppHandle, webview: Webview) -> Result<(), String> {
+    caller(&webview)?;
+    crate::tools::viewer::show(&app);
+    Ok(())
+}
+
+/// The fill key: when the app's window is in front with a web tab, the chrome starts a fill (its key button).
+pub(crate) fn fill_key(app: &AppHandle) {
+    let handle = app.clone();
+    // off the main thread: the window's focus is asked of it
+    tauri::async_runtime::spawn(async move {
+        let in_front = handle
+            .get_window("main")
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false);
+        if !in_front || front(&handle).is_none() {
+            return;
+        }
+        if let Some(chrome) = handle.get_webview(CHROME) {
+            let _ = chrome.eval("window.browserFill && window.browserFill()");
+        }
+    });
 }
