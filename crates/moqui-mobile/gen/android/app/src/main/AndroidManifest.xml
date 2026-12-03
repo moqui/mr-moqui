@@ -55,6 +55,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- The live location confirmation hides other apps' overlays while it shows (Android 12+, LocationShare.kt). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- The vault's device memory key asks for the phone's lock or a biometric through BiometricPrompt (KeyVault.kt),
+         which refuses an app without this (a normal permission, granted at install). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- The account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
          location; before Android 12 a scan needs the precise location above) and connecting, asked with the app's
          reason when a Bluetooth radio is added. USB: the USB host API, the device's permission asked when it is added.
