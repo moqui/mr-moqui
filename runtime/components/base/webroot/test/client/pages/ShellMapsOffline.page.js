@@ -232,7 +232,9 @@ test("a package's files are read for the account they came from: another account
 test("the shell's Maps entry opens Browse when the server answers and the offline screen when it does not", () => {
     const methods = moqui.bundledComponent("Shell/Root").methods;
     const shown = [];
-    const shell = (isOffline, mapsApp) => ({ isOffline, mapsApp, mapsOn: true, setUrl: (url) => shown.push(url), failed: (err) => { throw err; } });
+    // openWindow is the root's own (it opens the screen and remembers it for the palette's Recent); remembering is not this test's
+    const shell = (isOffline, mapsApp) => ({ isOffline, mapsApp, mapsOn: true, setUrl: (url) => shown.push(url), failed: (err) => { throw err; },
+        openWindow(path) { methods.openWindow.call(Object.assign(this, { rememberScreen: () => {} }), path); } });
     methods.openMaps.call(shell(false, { path: "/qapps/maps" }));
     assert.deepEqual(calls.filter((call) => call[0] === "openRemote").pop(), ["openRemote", "/qapps/maps/Browse"]);
     methods.openMaps.call(shell(true, { path: "/qapps/maps" }));
