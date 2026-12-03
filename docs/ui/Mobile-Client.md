@@ -893,7 +893,9 @@ build merges the plugins' Android libraries, so the default APK has no SMS, call
 part; the plugins reach the app through `SimHost` (`src/sim.rs`, installed by `Native.init(context, dataDir)`), their
 pushes (`sim*` kinds, `simSend`) through `Native.pluginPush`, and a compose from Android through
 `org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`). The phone check shows "Default texting app", "Texts on the
-server" and "Default phone app". Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
+server" and "Default phone app". Chat reads the SIM threads through `moquiDesktop.sim` (threads, thread, send,
+read, remove) and hears `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`.
+Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 
 ## Tests
 
