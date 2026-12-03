@@ -146,10 +146,13 @@ password of its own (plans/Comms-Messaging2.md §4; the phone's side is [Mobile-
 - `/qapps/contactsAppPassword` (POST, `replaceAppPasswordId`), to a device key's request alone (403 otherwise): without a
   sign-in in the last five minutes (`check#RecentAuth`; a device key keeps a re-authentication made in a request it signed)
   it answers 200 `{reasonCode: 'reauthRequired'}` and makes nothing, and `{reasonCode: 'unavailable'}` without contact
-  books; else it revokes `replaceAppPasswordId` and makes a `carddav` password `forThisDevice`, named after the device ("Pixel
-  · Phone contacts"), with authorization on: `{appPasswordId, password, username, addressBooksUrl}`. A new device key has no
-  recent sign-in, so the app re-authenticates first (`moqui.reauth`). `/qapps/revokeContactsAppPassword` (POST,
-  `appPasswordId`) revokes it: `{revoked}`.
+  books; else it revokes `replaceAppPasswordId` when that is a `carddav` password made for this request's device key (any
+  other id is passed over) and makes a `carddav` password `forThisDevice`, named after the device ("Pixel · Phone
+  contacts"): `{appPasswordId, password, username, addressBooksUrl}`. It calls `create#UserAppPassword` with authorization
+  off, after its own `check#RecentAuth`: the service checks a recent sign-in (`require_recent_auth`) only when
+  authorization is on, so the transition's check is the one that holds. A new device key has no recent sign-in, so the app
+  re-authenticates first (`moqui.reauth`). `/qapps/revokeContactsAppPassword` (POST, `appPasswordId`) revokes it, likewise
+  only a `carddav` password of this device key: `{revoked}`.
 - The password is listed with the user's others and revoked there on its own; the phone's next sync gets 401. It ends with
   its device key (above).
 - A change: `org.moqui.ui.NotificationServices.send#WebPush` with `kind` contactsChanged, `userIdList` and `loginKeyList`

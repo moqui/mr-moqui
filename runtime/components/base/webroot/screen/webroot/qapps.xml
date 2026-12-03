@@ -129,10 +129,12 @@ along with this software (see the LICENSE.md file). If not, see
         sign-in in the last five minutes (check#RecentAuth; a device key keeps a re-authentication made in a request it
         signed) it answers reasonCode reauthRequired, 200 so the app reads it, and makes nothing; on a server with no
         contact books (no dav-server@contact-services) reasonCode unavailable. replaceAppPasswordId, the one the app kept,
-        is revoked first. Answers {appPasswordId, password, username, addressBooksUrl}. create#UserAppPassword is called
-        with authorization on, as an account page calls it, so its own recent sign-in check applies. revokeContactsAppPassword
-        revokes one (the sync turned off). The services act on the current user's own passwords alone. 401 without a
-        user. -->
+        is revoked first, only when it is a carddav password made for this request's device key (any other id is passed
+        over). Answers {appPasswordId, password, username, addressBooksUrl}. create#UserAppPassword is called with
+        authorization off, after this transition's own check#RecentAuth: the service checks a recent sign-in
+        (require_recent_auth) only when authorization is on, so the check here is the one that holds.
+        revokeContactsAppPassword revokes one (the sync turned off), likewise only a carddav password of this device key.
+        The services act on the current user's own passwords alone. 401 without a user. -->
     <transition name="contactsAppPassword" method="post">
         <parameter name="replaceAppPasswordId"/>
         <actions><script><![CDATA[
@@ -146,14 +148,18 @@ along with this software (see the LICENSE.md file). If not, see
                 else if (!sync.enabled || !sync.addressBooksUrl) ec.web.sendJsonResponse({reasonCode: 'unavailable'})
                 else if (recent.recent !== true) ec.web.sendJsonResponse({reasonCode: 'reauthRequired'})
                 else {
-                    // the password the app kept from an earlier turn on: one that is gone or revoked already is no matter
-                    if (replaceAppPasswordId) {
-                        ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword')
-                            .parameters({appPasswordId: String(replaceAppPasswordId)}).disableAuthz().call()
+                    const devices = ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || []
+                    const current = Array.from(devices).find((row) => row.current)
+                    const device = current?.deviceName || ec.l10n.localize('This device')
+                    // the password the app kept from an earlier turn on, only a carddav one of this device key: any other id
+                    // (an ssh, git or dav password, another device's) is passed over, and one gone or revoked already is no matter
+                    if (replaceAppPasswordId && current?.loginKey) {
+                        const kept = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserAppPasswords').disableAuthz().call()?.appPasswordList || [])
+                            .find((row) => row.appPasswordId === String(replaceAppPasswordId) && row.scope === 'carddav' && row.deviceLoginKey === current.loginKey)
+                        if (kept) ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword')
+                            .parameters({appPasswordId: kept.appPasswordId}).disableAuthz().call()
                         ec.message.clearErrors()
                     }
-                    const devices = ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || []
-                    const device = Array.from(devices).find((row) => row.current)?.deviceName || ec.l10n.localize('This device')
                     // authorization off, as no grant of the service to every user is wanted (it makes ssh, git and other
                     // passwords too): the sign-in in the last five minutes was checked just above (check#RecentAuth), and
                     // the password is the current user's own, of the carddav scope, bound to this device key
@@ -176,9 +182,17 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a contacts password'))
             else {
-                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword').parameters({appPasswordId: String(appPasswordId)}).disableAuthz().call()
-                if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason}) }
-                else ec.web.sendJsonResponse({revoked: true})
+                // only a carddav password of this device key: the app's own, never another of the user's passwords
+                const current = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || [])
+                    .find((row) => row.current)
+                const kept = current?.loginKey && Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserAppPasswords').disableAuthz().call()?.appPasswordList || [])
+                    .find((row) => row.appPasswordId === String(appPasswordId) && row.scope === 'carddav' && row.deviceLoginKey === current.loginKey)
+                if (!kept) { ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason: ec.l10n.localize('No such contacts password of this device')}) }
+                else {
+                    ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword').parameters({appPasswordId: kept.appPasswordId}).disableAuthz().call()
+                    if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason}) }
+                    else ec.web.sendJsonResponse({revoked: true})
+                }
             }
             ]]></script></actions>
         <default-response type="none"/>

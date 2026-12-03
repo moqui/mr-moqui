@@ -228,7 +228,8 @@ fn an_app_password_logs_a_device_in_and_the_web_password_does_not() {
 }
 
 /// The phone's contacts sync (plans/Comms-Messaging2.md §4): a `carddav` app password opens the user's address books
-/// alone, `/dav/addressbooks/<username>/` and below, and no other path; a `dav` one opens them too.
+/// alone, `/dav/addressbooks/<username>/` and below, and no other path (another user's books are not found); a `dav` one
+/// opens them too.
 #[test]
 fn a_carddav_password_opens_the_address_books_alone() {
     let (context, facade) = setup();
@@ -260,6 +261,14 @@ fn a_carddav_password_opens_the_address_books_alone() {
     }
     let books = phone.send("PROPFIND", "/dav/addressbooks/carol/", &[("Depth", "0")], "");
     assert_ne!(books.status, 401, "{}", body(&books));
+    // another user's address books are not hers: not found, never served
+    user(&facade, "dave");
+    for path in ["/dav/addressbooks/dave/", "/dav/addressbooks/dave/B1/c.vcf"] {
+        for method in ["PROPFIND", "GET"] {
+            let theirs = phone.send(method, path, &[("Depth", "0")], "");
+            assert_eq!(theirs.status, 404, "{method} {path}: {}", body(&theirs));
+        }
+    }
     let laptop_books = laptop.send("PROPFIND", "/dav/addressbooks/carol/", &[("Depth", "0")], "");
     assert_eq!(laptop_books.status, books.status, "{}", body(&laptop_books));
     assert_eq!(laptop.send("PROPFIND", "/dav/", &[("Depth", "0")], "").status, 207);

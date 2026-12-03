@@ -1,7 +1,8 @@
 // The phone's contacts sync, its server side in /qapps (plans/Comms-Messaging2.md §4, docs/interfaces/Sync.md): the
 // client config's contacts flag (only on a server with contact books), and contactsAppPassword and
 // revokeContactsAppPassword, a device key's alone: refused without a recent sign-in (reauthRequired), else a carddav
-// app password bound to the request's device key (deviceLoginKey), the kept one replaced; revoked by the app.
+// app password bound to the request's device key (deviceLoginKey), the kept one replaced; revoked by the app; neither
+// transition revokes another of the user's passwords.
 // Run: ./moq test framework --spec ContactsAppPassword
 const WEBROOT = "component://webroot/screen/webroot.xml"
 const LOGIN_KEY = "moqui.security.UserLoginKey"
@@ -59,13 +60,28 @@ const reauthenticated = hash =>
         row.update()
     })
 
+// an ssh password of john's, which the contacts transitions never revoke
+const SSH_PASSWORD = "CONTACTS_SPEC_SSH"
+
 spec({
+    setupSpec() {
+        sys(() => {
+            ec.entity.find(APP_PASSWORD).condition("appPasswordId", SSH_PASSWORD).deleteAll()
+            const row = ec.entity.makeValue(APP_PASSWORD)
+            row.setFields({appPasswordId: SSH_PASSWORD, userId: JOHN, name: "Contacts spec laptop", scope: "ssh",
+                passwordHash: "contacts-spec-ssh-not-a-real-hash"}, true, null, null)
+            row.create()
+        })
+    },
     setup() {
         // an internal login is no recent sign-in
         ec.user.internalLoginUser("john.doe")
     },
     cleanupSpec() {
-        sys(() => ec.entity.find(APP_PASSWORD).condition("userId", JOHN).condition("scope", "carddav").deleteAll())
+        sys(() => {
+            ec.entity.find(APP_PASSWORD).condition("userId", JOHN).condition("scope", "carddav").deleteAll()
+            ec.entity.find(APP_PASSWORD).condition("appPasswordId", SSH_PASSWORD).deleteAll()
+        })
     }
 })
 
@@ -111,11 +127,15 @@ feature("after a re-authentication the app gets a carddav password bound to its 
         return withConf("dav-server@contact-services", CONTACT_SERVICES, () => {
             const first = post("contactsAppPassword", {}, phone.key)
             const again = post("contactsAppPassword", {replaceAppPasswordId: first.json.appPasswordId}, phone.key)
+            // another of the user's passwords (an ssh one) named by the app is passed over, by either transition
+            const third = post("contactsAppPassword", {replaceAppPasswordId: SSH_PASSWORD}, phone.key)
+            const sshRevoke = post("revokeContactsAppPassword", {appPasswordId: SSH_PASSWORD}, phone.key)
             const revoked = post("revokeContactsAppPassword", {appPasswordId: again.json.appPasswordId}, phone.key)
-            return {phone, first, again, revoked, firstRow: password(first.json.appPasswordId), againRow: password(again.json.appPasswordId)}
+            return {phone, first, again, third, sshRevoke, revoked, firstRow: password(first.json.appPasswordId),
+                againRow: password(again.json.appPasswordId), sshRow: password(SSH_PASSWORD)}
         })
     },
-    then({phone, first, again, revoked, firstRow, againRow}) {
+    then({phone, first, again, third, sshRevoke, revoked, firstRow, againRow, sshRow}) {
         first.status == 200
         first.json.password.length == 24
         first.json.username == "john.doe"
@@ -128,5 +148,8 @@ feature("after a re-authentication the app gets a carddav password bound to its 
         again.json.appPasswordId != first.json.appPasswordId
         revoked.json.revoked == true
         againRow.revokedDate != null
+        third.status == 200 && third.json.password.length == 24
+        sshRevoke.json.revoked == false
+        sshRow.revokedDate == null
     }
 })
