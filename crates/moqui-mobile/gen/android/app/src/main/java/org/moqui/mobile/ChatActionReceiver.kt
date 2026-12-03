@@ -28,6 +28,8 @@ class ChatActionReceiver : BroadcastReceiver() {
             REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY_TEXT)?.toString()?.trim()
                 if (text.isNullOrEmpty()) return
+                // the account's clears now: signed out while the reply is queued, its text is not shown again
+                val clears = ChatNotifications.accountClears(account)
                 val pending = goAsync()
                 Native.work {
                     var sent = false
@@ -37,7 +39,7 @@ class ChatActionReceiver : BroadcastReceiver() {
                         else { sent = true; FlushWorker.background(app) }
                     } finally {
                         // queued: the room's notification goes; not: it says so, with the text kept to send from the app
-                        if (sent) ChatNotifications.clear(app, account, room) else ChatNotifications.replyFailed(app, account, room, text)
+                        if (sent) ChatNotifications.clear(app, account, room) else ChatNotifications.replyFailed(app, account, room, text, clears)
                         pending.finish()
                     }
                 }

@@ -121,6 +121,7 @@ object Push {
                     Log.w(TAG, "A $kind that does not open: dropped")
                     return@open
                 }
+                ChatNotifications.stamp(json)
                 main.post { onOpened(app, json, received) }
             }
             return
@@ -174,6 +175,7 @@ object Push {
                 if (known) main.post { ChatNotifications.ringNotOpened(app) }
                 return@open
             }
+            ChatNotifications.stamp(json)
             main.post { onOpened(app, json, received) }
         }
     }

@@ -64,7 +64,7 @@ class ChatNotificationsTest {
         // each room's newest is kept in memory: a test starts with none
         ChatNotifications.clearAll(context, A)
         ChatNotifications.clearAll(context, B)
-        Thread.sleep(500) // a post that waited (ChatRules.POST_DELAY_MS) lands before the cancel
+        Thread.sleep(500) // past ChatRules.POST_DELAY_MS: the next test's first post goes at once
         manager().cancelAll()
         context.getSharedPreferences("moqui-chat", Context.MODE_PRIVATE).edit().clear().commit()
     }
@@ -144,7 +144,7 @@ class ChatNotificationsTest {
     /**
      * A burst in order over two rooms with no wait (each a post, with the account's summary): Android drops a package's
      * posts over about five a second ("Shedding"), so on the emulator the rooms ended on earlier messages; posted newest
-     * only, a moment later, each room ends on its newest.
+     * only, at most one post a room in ChatRules.POST_DELAY_MS, each room ends on its newest.
      */
     @Test
     fun aBurstOverTwoRoomsEndsOnEachRoomsNewest() {

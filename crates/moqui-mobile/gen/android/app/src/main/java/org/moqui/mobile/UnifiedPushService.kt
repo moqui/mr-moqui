@@ -100,6 +100,7 @@ class UnifiedPushService : PushService() {
                     return@open
                 }
                 opened.put("account", account)
+                ChatNotifications.stamp(opened)
                 main.post { Push.onOpened(app, opened, received) }
             }
         }
