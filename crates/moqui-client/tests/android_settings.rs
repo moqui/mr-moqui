@@ -2135,6 +2135,11 @@ fn the_contacts_sync_services_are_declared_with_the_apps_account_type_and_upload
         gradle.contains("resValue(\"string\", \"account_type\", \"$appId.account\")"),
         "the account type is not <applicationId>.account"
     );
+    // AGP 9 fails the build's configuration on a resValue unless the feature is on
+    assert!(
+        gradle.contains("resValues = true"),
+        "buildFeatures has no resValues = true, which the account type's resValue needs"
+    );
     assert!(
         string_resource(&read(&main.join("res/values/strings.xml")), "account_type").is_none(),
         "strings.xml has account_type too (a duplicate of the resValue)"
