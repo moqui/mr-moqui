@@ -77,6 +77,13 @@ iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a ph
   catches a room up from its last message only), the old XMPP account's archive (MAM) or an export, and an export of a
   user's own history again. Each idempotent on an outside id. The SIM and iMessage backfills come with their pieces in
   Comms-Messaging2, Signal's with its adapter.
+- **A held message sent in the background** (Comms-Messaging2 §1 row 6, moved here 2026-12-02): a message scheduled in
+  an encrypted room from the phone is sealed in the WebView's storage (`WebrootChat.js` `heldKey`, held by that device,
+  `heldByDeviceId`) and goes only when the app next opens, marked sent late (`ChatSchedule.js`, `deviceAway` after
+  `chat@held-overdue-days`). To send it on time: a data-only wake push to that device at `sendDate`; the push service
+  enqueues a WorkManager job that starts a hidden WebView on the account, which unseals the draft with the device's
+  keys, calls `sendHeld` and closes; any failure falls back to the send at next open. Needs a server job per held
+  message, the wake push kind, and a headless WebView entry point that loads only the chat store and crypto.
 - **Encrypted polls and events together**: answers as encrypted messages, counted on the devices; until then an
   encrypted room has neither (decided 2026-11-18). Needs its design.
 - **GIF search**, once a provider is chosen (stickers are local only, decided 2026-11-17).

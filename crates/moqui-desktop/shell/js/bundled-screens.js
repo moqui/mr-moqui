@@ -1211,6 +1211,27 @@ const MAPS_OFFLINE = 'Shell/MapsOffline';
 const MAPS_OFFLINE_PATH = 'maps/Offline';
 const MAPS_BROWSE = '/qapps/maps/Browse';
 const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps(?:\/|$)/.test(String((app && app.path) || ''));
+// The palette's Recent and Saved finds (as m-qapps-root's from its history and menu data): the server's screens this
+// account opened in app windows, newest first, each {url, title, finds: [{title, subtitle, url}]}, at most RECENT_MAX,
+// kept in this account's browser storage (moqui.scopedKey, cleared with the account's data). A screen's title and saved
+// finds come from its menu data (/qapps/menuData, as the web reads it), asked when it opens and again as the palette opens.
+const RECENT_KEY = 'moqui.shell.recent';
+const RECENT_MAX = 25;
+const FINDS_MAX = 20;
+const readRecent = () => {
+    try {
+        const list = JSON.parse(window.localStorage.getItem(moqui.scopedKey(RECENT_KEY)) || '[]');
+        return Array.isArray(list) ? list.filter((entry) => entry && typeof entry.url === 'string' && entry.url).slice(0, RECENT_MAX) : [];
+    } catch (err) { return []; }
+};
+const writeRecent = (list) => {
+    try { window.localStorage.setItem(moqui.scopedKey(RECENT_KEY), JSON.stringify(list)); } catch (err) { /* no storage: kept for this load only */ }
+};
+// a screen's title before its menu data answers: its last path name in words (OrderDetail: Order Detail)
+const titleOfPath = (url) => {
+    const name = String(url).split('?')[0].replace(/\/+$/, '').split('/').pop() || '';
+    return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+};
 // what waits unsent, as the sign-out lists it (moquiDesktop.outbox.unsent: the outbox's operations and the drafts)
 const unsentItems = (found) => {
     const ops = (found && Array.isArray(found.operations)) ? found.operations : [];
@@ -1267,6 +1288,10 @@ module.exports = {
             quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false,
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false, assistOn: false,
+            // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
+            recentScreens: readRecent(), recentReadAt: 0,
+            // another person's request to verify, asked here (askVerify): the flow asked now and those answered
+            verifyAsk: { flowId: null, answered: {} },
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
@@ -1330,6 +1355,16 @@ module.exports = {
             return status.commandKey ? t('Linked to your account') : t('Linked to your account; server commands from it need a command key: link it again after a sign-in with your second factor');
         },
         // the host answers the notification check (the desktop and mobile apps: pushCheck)
+        // another person's requests to verify with this device (plans/Comms-Messaging2.md §1) that nothing shown here shows:
+        // not an encrypted room's dialog nor the Chat app's (moqui.chat.verifyShownBy), nor My devices, which lists them all
+        shellVerifyFlows() {
+            const crypto = moqui.crypto;
+            if (!crypto || !crypto.state || !moqui.chat || !moqui.chat.verifyShownBy || this.view === 'devices') return [];
+            if (moqui.chat.verifyShownBy()) return [];
+            const me = this.userId;
+            return (crypto.state.verifications || []).filter((flow) => !flow.weStarted && flow.otherUserId && flow.otherUserId !== me
+                && !flow.done && !flow.cancelled && !this.verifyAsk.answered[flow.flowId]);
+        },
         pushCheckable() { return !!(host() && host().pushCheck); },
         pushFixable() { return !!(host() && host().pushCheckFix); },
         // the check's items, as the host's state has them: each {key, ok, label, caption, fix}
@@ -1371,11 +1406,14 @@ module.exports = {
             if (state.lastPushDate !== undefined) rows.push({ key: 'lastPush', ok: !!state.lastPushDate, label: t('Last notification received'),
                 caption: state.lastPushDate ? this.when(state.lastPushDate) : t('None yet') });
             // the phone's dialer and Contacts calling through the app (§9.1): Android's Calling accounts, where only the
-            // user turns it on; offered only to an account with a number to call from
-            // (registered: whether the user turned it on is not the app's to read until a number came through it)
-            if (state.dialAccount === 'on' || state.dialAccount === 'registered') rows.push({ key: 'dialAccount', ok: state.dialAccount === 'on',
-                label: t("The phone's dialer can call through this app"),
-                caption: state.dialAccount === 'on' ? '' : t('If it is not on yet, turn on MR Moqui under Calling accounts in the phone settings'),
+            // user turns it on; offered only to an account with a number to call from. The app's state: on; disabled
+            // (registered, and Android says it is turned off there); registered (whether it is on is not known: Android 12 to
+            // 14 without the phone-numbers permission, and no number has come through it yet; its fix asks for that
+            // permission first). off (not registered: no number to call from) and any other have no row
+            const dialCaptions = { on: '', disabled: t('Turn on MR Moqui under Calling accounts in the phone settings'),
+                registered: t('If it is not on yet, turn on MR Moqui under Calling accounts in the phone settings') };
+            if (Object.prototype.hasOwnProperty.call(dialCaptions, state.dialAccount || '')) rows.push({ key: 'dialAccount', ok: state.dialAccount === 'on',
+                label: t("The phone's dialer can call through this app"), caption: dialCaptions[state.dialAccount],
                 fix: 'callingAccounts', fixLabel: t('Calling accounts') });
             // the phone's contacts name numbers and are found in a new chat (§9.2), read on the phone only
             if (state.contacts !== undefined) rows.push({ key: 'contacts', ok: state.contacts === true, label: t("Names from the phone's contacts"),
@@ -1466,8 +1504,8 @@ module.exports = {
         },
         // ---- the palette, as m-qapps-root gives it (WebrootVue.qvt.js moqui.shellPalette): the apps' screens and actions,
         // which open in app windows here, and the shellSearch groups; the comms app is the current one in this shell, so its
-        // Chat rooms come first with no prefix (Comms-Messaging §3). No Recent or Saved finds: the shell keeps no titles
-        // of the screens it showed, and has no menu data.
+        // Chat rooms come first with no prefix (Comms-Messaging §3). Recent and Saved finds are of the screens opened in app
+        // windows (recentScreens).
         labels() {
             const out = {};
             const given = (moqui.qvt && moqui.qvt.shellLabels) || {};
@@ -1494,8 +1532,18 @@ module.exports = {
             }));
             return out.concat(moqui.shellPalette ? moqui.shellPalette.clientActions() : []);
         },
-        paletteSavedFinds() { return []; },
-        paletteRecent() { return []; },
+        // the saved finds of the screens opened lately, newest screen first
+        paletteSavedFinds() {
+            const seen = {};
+            const out = [];
+            this.recentScreens.forEach((entry) => (Array.isArray(entry.finds) ? entry.finds : []).forEach((find) => {
+                if (!find || !find.url || seen[find.url]) return;
+                seen[find.url] = true;
+                out.push({ title: find.title, subtitle: find.subtitle, icon: 'sym_o_saved_search', url: find.url });
+            }));
+            return out;
+        },
+        paletteRecent() { return this.recentScreens.map((entry) => ({ title: entry.title || titleOfPath(entry.url), url: entry.url })); },
         paletteKeyHint() { return moqui.keymap && moqui.keymap.isMac ? '⌘K' : 'Ctrl K'; },
         currentId() { return this.state && this.state.current; },
         keyStore() { return this.state && this.state.keyStore; },
@@ -1523,6 +1571,13 @@ module.exports = {
         }
     },
     watch: {
+        // another person's request to verify that nothing here shows: asked in the shell's dialog; one asked that ended or
+        // that a screen shows now (Chat, an encrypted room on the home, My devices) leaves the dialog to it
+        shellVerifyFlows(list) {
+            const asked = this.verifyAsk.flowId;
+            if (asked && !list.some((flow) => flow.flowId === asked)) { this.closeVerifyAsk(); return; }
+            if (!asked && list.length) this.askVerify(list[0]);
+        },
         // each count as a number for the tray and the badge, as m-qapps-root hands them
         shellCounts: {
             handler(counts) {
@@ -1582,7 +1637,7 @@ module.exports = {
         setUrl(url, bodyParameters, onComplete, pushState = true) {
             if (!url) return;
             const target = this.route(url);
-            if (!target) { host().openRemote(this.getLinkPath(String(url))).catch((err) => this.failed(err)); return; }
+            if (!target) { this.openWindow(this.getLinkPath(String(url))); return; }
             if (target.view === 'chat' && this.singleChat && !target.parameters.single) target.parameters = Object.assign({}, target.parameters, { single: 'true' });
             const before = this.view ? this.currentLinkUrl : null;
             // another screen: its containers register again (the same screen keeps them, a compose dock stays)
@@ -1596,13 +1651,20 @@ module.exports = {
             if (onComplete) onComplete({ name: this.currentPathList[this.currentPathList.length - 1], path: this.currentPath, query: this.currentParameters,
                 params: this.bodyParameters || {}, fullPath: this.currentLinkUrl, meta: {}, hash: '', matched: [{ path: this.currentPath }] });
         },
-        openPalette() { this.paletteOpen = true; },
+        // the palette, with the saved finds of the three screens opened last read again (at most once a minute), so a find
+        // saved in an app window since shows
+        openPalette() {
+            this.paletteOpen = true;
+            if (Date.now() - this.recentReadAt < 60000) return;
+            this.recentReadAt = Date.now();
+            this.recentScreens.slice(0, 3).forEach((entry) => this.readScreenMenu(entry.url));
+        },
         // Maps (plans/archive/Maps-Offline.md §2.5): Browse, the server's page, when the server answers; the offline screen with the
         // device's packages when it does not (moqui.connection: the host's unreachable answer, or none)
         openMaps() {
             if (!this.mapsApp) return;
             if (this.isOffline) { this.setUrl('/qapps/maps/Offline'); return; }
-            host().openRemote(MAPS_BROWSE).catch((err) => this.failed(err));
+            this.openWindow(MAPS_BROWSE);
         },
         // an app of the drawer: its page in an app window; Maps offline is the offline screen
         openApp(app) {
@@ -1610,7 +1672,41 @@ module.exports = {
             this.setUrl(app.path);
         },
         // the palette's Ctrl+Enter (a new tab on the web): the server's page in an app window
-        openNewTab(url) { host().openRemote(this.getLinkPath(String(url || ''))).catch((err) => this.failed(err)); },
+        openNewTab(url) { this.openWindow(this.getLinkPath(String(url || ''))); },
+        // the server's page in an app window, remembered for the palette's Recent and Saved finds
+        openWindow(path) {
+            host().openRemote(path).catch((err) => this.failed(err));
+            this.rememberScreen(path);
+        },
+        rememberScreen(path) {
+            const url = String(path || '');
+            if (!/^\/qapps\/[^?]/.test(url)) return;
+            const before = this.recentScreens.find((entry) => entry.url === url);
+            this.recentScreens = [{ url, title: before ? before.title : '', finds: before ? before.finds : [] }]
+                .concat(this.recentScreens.filter((entry) => entry.url !== url)).slice(0, RECENT_MAX);
+            writeRecent(this.recentScreens);
+            this.readScreenMenu(url);
+        },
+        // a screen's title (its parent's and its own, as m-qapps-root titles its history) and the saved finds of the screens
+        // on its path, from its menu data; an answer that did not come changes nothing
+        readScreenMenu(url) {
+            if (this.isOffline) return Promise.resolve();
+            return moqui.request('/qapps/menuData' + url.slice('/qapps'.length)).then((result) => {
+                const list = Array.isArray(result.json) ? result.json : null;
+                if (!list || !list.length) return;
+                const current = list[list.length - 1] || {};
+                const parent = list.length > 1 ? list[list.length - 2] : null;
+                const title = (parent && parent.title ? parent.title + ' - ' : '') + (current.title || titleOfPath(url));
+                const finds = [];
+                list.forEach((item) => (Array.isArray(item.savedFinds) ? item.savedFinds : []).forEach((find) => {
+                    if (find && find.pathWithParams && finds.length < FINDS_MAX) finds.push({ title: String(find.title || ''), subtitle: String(item.title || ''), url: String(find.pathWithParams) });
+                }));
+                const at = this.recentScreens.findIndex((entry) => entry.url === url);
+                if (at < 0) return;
+                this.recentScreens = this.recentScreens.map((entry, index) => (index === at ? { url, title, finds } : entry));
+                writeRecent(this.recentScreens);
+            }, () => null);
+        },
         // the link of a dm or record room in place of the link itself (Chat.qvue replaceRoom)
         replaceUrl(url) {
             const atStart = this.atStart;
@@ -1784,6 +1880,44 @@ module.exports = {
                 desktop.dialAccount(!!json.phoneActive && Array.isArray(json.callerIdList) && json.callerIdList.length > 0);
             }, () => null);
         },
+        // Another person asks to verify with this device and no screen shown here shows it (shellVerifyFlows): Accept takes
+        // it and opens My devices, where its emoji are compared (the shared m-chat-verification card); Not now, Esc or a
+        // click outside cancels it, so they see it end, as Chat's dialog does. Their name comes from My devices' peerNames.
+        askVerify(flow) {
+            const flowId = flow.flowId;
+            const text = (name) => fill(t('{name} asks to verify this device, so each of you knows the other’s encrypted messages are really theirs. Accept only if you are doing it with them now.'),
+                { name: name || t('Someone') });
+            this.verifyAsk = Object.assign({}, this.verifyAsk, { flowId });
+            this.verifyDialog = this.$q.dialog({ title: t('Verify'), message: text(null), class: 'm-shell-verify-ask',
+                ok: { label: t('Accept'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Not now'), flat: true, noCaps: true } })
+                .onOk(() => this.answerVerify(flowId, true))
+                // (a dialog the shell closed, closeVerifyAsk, is no longer the one asked: its cancel answers nothing)
+                .onCancel(() => { if (this.verifyAsk.flowId === flowId) this.answerVerify(flowId, false); });
+            moqui.request(this.basePath + '/' + this.commsRel + '/Settings/Devices/peerNames', { params: { userIds: flow.otherUserId } }).then((result) => {
+                const name = result.json && result.json.nameMap ? result.json.nameMap[flow.otherUserId] : null;
+                if (name && this.verifyDialog && this.verifyAsk.flowId === flowId) this.verifyDialog.update({ message: text(name) });
+            }, () => null);
+        },
+        answerVerify(flowId, accept) {
+            this.verifyAsk = { flowId: null, answered: Object.assign({}, this.verifyAsk.answered, { [flowId]: true }) };
+            this.verifyDialog = null;
+            if (moqui.crypto && moqui.crypto.verification) {
+                const step = moqui.crypto.verification(flowId, accept ? 'accept' : 'cancel');
+                if (accept) step.catch((err) => moqui.notifyMessages([], (err && err.errors) || t('The verification step failed')));
+                else step.catch(() => null);
+            }
+            if (accept) this.setUrl(this.commsLink + (this.componentOf('devices') ? '/Settings/Devices' : '/Chat'));
+            this.$nextTick(() => this.askNextVerify());
+        },
+        // the dialog closed by the shell (the request ended, or a screen shows it now): nothing is answered
+        closeVerifyAsk() {
+            this.verifyAsk = Object.assign({}, this.verifyAsk, { flowId: null });
+            const dialog = this.verifyDialog;
+            this.verifyDialog = null;
+            if (dialog) dialog.hide();
+            this.$nextTick(() => this.askNextVerify());
+        },
+        askNextVerify() { if (!this.verifyAsk.flowId && this.shellVerifyFlows.length) this.askVerify(this.shellVerifyFlows[0]); },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
         // the account's mesh radio (moquiDesktop.mesh, plans/Chat-Mesh.md §4.7): its status now and then
@@ -7808,6 +7942,9 @@ const chatRoom = {
             this.loadEncryptDefault();
             this.loadPerson();
         },
+        // an encrypted room shows another person's request to verify (its dialog below): told to the page, so the Chat app's
+        // and the shell's own dialog leave it to the room (moqui.chat.showsVerify)
+        sealed: { immediate: true, handler(on) { if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, !!on); } },
         // a verification with someone of this room done: their check, and the room's
         verifications(list) {
             if (!this.sealed) return;
@@ -10451,6 +10588,7 @@ const chatRoom = {
         window.removeEventListener('resize', this.onViewport);
         this.unwatchScroller();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
+        if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, false);
         this.typingStop();
     },
     updated() { this.watchScroller(); },
@@ -10474,7 +10612,10 @@ module.exports = {
             firstMessage: null,
             // my other devices' requests to verify with this one (a new device being set up, §6.5), dismissed here, and those
             // devices by deviceId (their names and when they were added)
-            dismissedOwn: {}, ownDevices: {}
+            dismissedOwn: {}, ownDevices: {},
+            // another person's requests to verify shown here (otherRequests): dismissed, seen open, and ended ones that stay
+            // a moment with their end shown
+            dismissedOther: {}, seenOther: {}, lingerOther: {}
         };
     },
     computed: {
@@ -10496,6 +10637,17 @@ module.exports = {
             const me = this.me && this.me.userId;
             const list = (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || [];
             return me ? list.filter((flow) => !flow.weStarted && flow.otherUserId === me && !flow.cancelled && !this.dismissedOwn[flow.flowId]) : [];
+        },
+        // another person asks to verify with this device (plans/Comms-Messaging2.md §1): shown here whatever room is open,
+        // unless an encrypted room shows it in its own dialog (moqui.chat.verifyShownBy)
+        otherFlows() {
+            const me = this.me && this.me.userId;
+            const list = (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || [];
+            return me ? list.filter((flow) => !flow.weStarted && flow.otherUserId && flow.otherUserId !== me && !this.dismissedOther[flow.flowId]) : [];
+        },
+        otherRequests() {
+            if (!moqui.chat || (moqui.chat.verifyShownBy && moqui.chat.verifyShownBy('room:'))) return [];
+            return this.otherFlows.filter((flow) => (!flow.done && !flow.cancelled) || this.lingerOther[flow.flowId]);
         },
         // below 1024 px the rail and the room are one pane (style-guide §3.8)
         stacked() { return this.$q.screen.lt.md; },
@@ -10589,6 +10741,18 @@ module.exports = {
     // it follows its parameters (the watch below), so the shell keeps it mounted when only they change
     mqFollowsParameters: true,
     watch: {
+        // another person's request that ended (accepted and verified, or cancelled) after it was open stays a moment
+        otherFlows(list) {
+            const seen = Object.assign({}, this.seenOther);
+            (list || []).forEach((flow) => {
+                if (!flow.done && !flow.cancelled) { seen[flow.flowId] = true; return; }
+                if (seen[flow.flowId] && !this.lingerOther[flow.flowId]) {
+                    this.lingerOther = Object.assign({}, this.lingerOther, { [flow.flowId]: true });
+                    setTimeout(() => { this.dismissedOther = Object.assign({}, this.dismissedOther, { [flow.flowId]: true }); }, 2500);
+                }
+            });
+            this.seenOther = seen;
+        },
         // a request from another of my devices: its name and when it was added, read once (moqui.crypto.setupStatus)
         ownRequests(list) {
             if (!(list || []).some((flow) => flow.otherDeviceId && !this.ownDevices[flow.otherDeviceId]) || !moqui.crypto || !moqui.crypto.setupStatus) return;
@@ -11053,6 +11217,22 @@ module.exports = {
             }, () => null);
         },
         dismissOwn(flow) { this.dismissedOwn = Object.assign({}, this.dismissedOwn, { [flow.flowId]: true }); },
+        // another person's request closed: an open one is cancelled (they see it end), as an encrypted room's dialog does
+        dismissOther() {
+            const dismissed = Object.assign({}, this.dismissedOther);
+            this.otherRequests.forEach((flow) => {
+                dismissed[flow.flowId] = true;
+                if (!flow.done && !flow.cancelled && moqui.crypto) moqui.crypto.verification(flow.flowId, 'cancel').catch(() => null);
+            });
+            this.dismissedOther = dismissed;
+        },
+        // who asks: the name of my direct chat with them, else someone I have no direct chat with
+        otherWho(flow) {
+            const me = this.me && this.me.userId;
+            const room = this.rooms.find((one) => one.roomTypeEnumId === 'CrtDirect' && one.otherUserId === flow.otherUserId
+                && Array.from(one.otherUserIdList || [one.otherUserId]).filter((id) => id && id !== me).length === 1);
+            return room && room.displayName ? room.displayName : t('someone you have no direct chat with');
+        },
         // whom an own request is from: the device's name and when it was added, not its id
         ownWho(flow) {
             const device = this.ownDevices[flow.otherDeviceId];
@@ -11156,6 +11336,8 @@ module.exports = {
             // a room's last message disappeared (phase 16): the list reads its rooms again
             this.unsubscribe.push(moqui.chat.on('expired', (payload) => { if (payload && this.rooms.some((room) => room.chatRoomId === payload.chatRoomId)) this.scheduleRooms(); }));
         }
+        // this app shows another person's requests to verify (otherRequests): the shell's own dialog leaves them to it
+        if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, true);
         this.registerKeys();
         this.roomsReady = this.loadRooms();
         this.roomsReady.then(() => this.$nextTick(() => this.measure()));
@@ -11172,6 +11354,7 @@ module.exports = {
     },
     beforeUnmount() {
         this.setSingleChrome(false);
+        if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, false);
         window.removeEventListener('resize', this.onResize);
         window.removeEventListener('boss-chat-draft', this.onDraft);
         (this.unsubscribe || []).forEach((off) => off());
@@ -12387,6 +12570,24 @@ module.exports = {
                             flow: flow,
                             who: _ctx.ownWho(flow),
                             class: "q-mb-sm m-chat-own-request"
+                          }, null, 8, ["flow", "who"]))
+                        }), 128))
+                      ]),
+                      _: 1
+                    }, 8, ["model-value", "title", "onUpdate:modelValue"]),
+                    _createVNode(_component_m_dialog, {
+                      "model-value": _ctx.otherRequests.length > 0,
+                      title: _ctx.t('Verify'),
+                      width: "520",
+                      "onUpdate:modelValue": (open) => { if (!open) _ctx.dismissOther(); }
+                    }, {
+                      default: _withCtx(() => [
+                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.otherRequests, (flow) => {
+                          return (_openBlock(), _createBlock(_component_m_chat_verification, {
+                            key: flow.flowId,
+                            flow: flow,
+                            who: _ctx.otherWho(flow),
+                            class: "q-mb-sm m-chat-other-request"
                           }, null, 8, ["flow", "who"]))
                         }), 128))
                       ]),

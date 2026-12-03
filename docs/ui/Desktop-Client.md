@@ -407,7 +407,8 @@ files the library's `parts.json` lists for the part) are in `libs.txt`; a golden
   OS or a notification (`mailto:`, `tel:`, `sip:`, a chat or ring notification) is kept by the host until the shell takes it, across a sign-in or a load (`client/windows.rs` `open_page`).
 - **The palette:** the header's Search and Mod+K (Ctrl+K, ⌘K on a Mac) open the web's palette (`m-shell-palette`,
   [Qvt-Client](Qvt-Client.md#the-shell-in-the-client)) over the server's `shellSearch`, with the apps' screens and actions
-  (which open in app windows) and no Recent or Saved finds. The comms app is the current one here, so its Chat rooms come
+  (which open in app windows), and Recent and Saved finds: the server's screens opened in app windows, newest first (at
+  most 25, kept per account), titled and with their saved finds from their menu data (`/qapps/menuData`). The comms app is the current one here, so its Chat rooms come
   first with no `#` (Comms-Messaging §3): two letters and Enter open a room, and a person with no direct chat gets a
   message, the chat made when it is sent. Ctrl+Enter opens the row in an app window (the root's `openNewTab`); offline,
   the palette says once that searching needs the server and still finds screens and actions.

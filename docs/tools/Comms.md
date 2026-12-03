@@ -111,7 +111,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   no direct chat with, come after Screens and never first: choosing one opens a message to them, and the direct chat is
   made only when you send it. Chat adds no key of its own. **Activity** and **Threads** are entries beside the
   filters: Activity lists your mentions, replies to you and reactions to your messages across rooms, newest first;
-  Threads the threads you started or wrote in (`find#ChatThreads`), one row each, the latest reply first. Each loads more
+  Threads the threads you started or wrote in (`find#ChatThreads`), one row each, the latest reply first (a message
+  becomes a thread with its first reply: Reply in thread stores nothing until then). Each loads more
   as it scrolls, keeps what it loaded when something new comes in at the top, and opens the message, or the thread; an
   encrypted room's text is decrypted in the page. **All** groups the rooms: Pinned, Recent, Phone (a phone number's rooms) and Bridged (rooms a bridge carries
   to another network); a group's header folds it, kept per user in this browser. Phone is a filter too, and the phone's
@@ -120,8 +121,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   "Email is not end-to-end encrypted" and opens the thread in the Inbox (a link: Tab and Enter reach it). A user of this
   server matches by their user account's mail address (not a mail account they own or share) and the addresses you
   added to them; an outside person by their contact's addresses and those you added. Mail stays in the Inbox: there are
-  no mail-only rows (`find#DirectChatMail` of `org.moqui.comms.ChatScreenServices`, the `mailLines` transition, one query
-  for the list).
+  no mail-only rows (`find#DirectChatMail` of `org.moqui.comms.ChatScreenServices`, the `mailLines` transition, one query a
+  person, of their own addresses (the newest few of 180 days), so a busy mailbox hides no one's line; the 100 people
+  with the latest chat messages are asked).
 - <a id="people-across-networks"></a>**People across networks** (plans/archive/Comms-Messaging.md §11.1, phase 22). Your rooms
   with one person on different networks are that one person: a direct chat with a user of this server, a phone number's
   SMS and RCS rooms, a GroupMe direct conversation, a conversation with a JID on another XMPP server. They are grouped by your own changes and by the contacts you can see
@@ -188,7 +190,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   you have not verified, or gets a new identity, your next message, edit or reaction waits: Verify them (by each name),
   or Send anyway, which lets that device read this room's messages from then on, or uses that identity here, without
   verifying them: "Send my room keys only to verified devices" still leaves such a device out. A request from another
-  person to verify shows in the room you have open (closing it says no) and on My devices. A message from a verified
+  person to verify shows in Chat in any room (an encrypted room shows it in its own dialog; closing it says no), on My
+  devices, and in the desktop and mobile app wherever no screen shows it: Accept opens My devices to compare emoji, Not
+  now says no. A message from a verified
   person's device that is not verified has a warning mark instead of the check.
 - <a id="bridged-rooms"></a>**Bridged rooms** (C1). A room an administrator connected to another network (SMS, WhatsApp,
   XMPP, Matrix and others, as their adapters come) has the network's mark in the room list and its name in the room's
