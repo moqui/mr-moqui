@@ -18,8 +18,9 @@
 //! user's chat sends and a full outbox only leaves a text here.
 //!
 //! An operation is the next texts of one room, in their order, within the outbox's limits: at most 50 items, 20 files
-//! (10 an item) and 48 KiB of JSON. A group's first item in each operation names its members (the server makes the
-//! room from them). The import's rows come in as the queue runs low ([`crate::import`]).
+//! (10 an item) and 48 KiB of JSON. Each group item names its members (the server makes the room from them, whichever
+//! item it takes first). An item the server would refuse is left out alone, logged (`refusal`, the server's rules), and
+//! an operation the outbox refuses goes again one text an operation, so only the bad text is dropped. The import's rows come in as the queue runs low ([`crate::import`]).
 
 use serde_json::{json, Value};
 
@@ -113,6 +114,8 @@ pub fn pending_of(row: &Row, recipients: &[Addr], state: &State, now: i64, impor
     if text.trim().is_empty() && files.is_empty() {
         return Vec::new();
     }
+    // a date the provider lost (0 or less, as a restored backup has) is the time it is seen
+    let origin = if row.date > 0 { row.date } else { now };
     let item = |event: &str, text: &str| {
         json!({
             "type": "message",
@@ -120,7 +123,7 @@ pub fn pending_of(row: &Row, recipients: &[Addr], state: &State, now: i64, impor
             "externalEventId": event,
             "externalUserId": sender,
             "text": text,
-            "originDate": row.date,
+            "originDate": origin,
             "subId": row.sub_id,
             "ownerEcho": row.outgoing,
         })
@@ -146,12 +149,89 @@ pub fn pending_of(row: &Row, recipients: &[Addr], state: &State, now: i64, impor
             import,
         });
     }
+    // failure tolerance: an item the server would refuse is left out alone (logged), never its operation's others
+    pending.retain(|pending| match refusal(pending) {
+        None => true,
+        Some(reason) => {
+            log::error!(
+                "SIM texts: {} is not sent to the server ({reason})",
+                pending.item["externalEventId"]
+            );
+            false
+        }
+    });
     pending
 }
 
-/// The queue's next operation: the indexes of the next texts of the first one's room, in order, within the limits.
+/// An event id as the server takes it: `s:` or `m:`, 1 to 19 digits, `:`, 1 to 15 digits, and optionally `:` and 1 or 2
+/// digits.
+fn event_ok(event: &str) -> bool {
+    let Some(rest) = event.strip_prefix("s:").or_else(|| event.strip_prefix("m:")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    let digits = |part: &str, max: usize| (1..=max).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_digit());
+    match parts.as_slice() {
+        [id, date] => digits(id, 19) && digits(date, 15),
+        [id, date, nth] => digits(id, 19) && digits(date, 15) && digits(nth, 2),
+        _ => false,
+    }
+}
+
+/// Why the server would refuse a queued item (Sim.js `itemRefusal`, the same rules as moqui-client's outbox), or none:
+/// its room key, event id, sender (a person's key; in a thread of one the room's; empty only for the user's own), text
+/// (at most 65536 characters), date (above 0), a group's members (2 to 20 person keys whose key is the room's), and a
+/// text or a file.
 #[must_use]
-pub fn next_batch(queue: &[Pending]) -> Vec<usize> {
+pub fn refusal(pending: &Pending) -> Option<&'static str> {
+    let item = &pending.item;
+    let room = item["externalRoomId"].as_str().unwrap_or("");
+    if item["type"] != "message" {
+        return Some("malformed");
+    }
+    if !keys::is_room(room) || room != pending.room {
+        return Some("badRoom");
+    }
+    if !event_ok(item["externalEventId"].as_str().unwrap_or("")) {
+        return Some("badEvent");
+    }
+    let echo = item["ownerEcho"].as_bool() == Some(true);
+    let sender = item["externalUserId"].as_str().unwrap_or("");
+    if !(echo && sender.is_empty()) && (!keys::is_person(sender) || (!echo && !keys::is_group(room) && sender != room))
+    {
+        return Some("badSender");
+    }
+    let text = item["text"].as_str().unwrap_or("");
+    if text.chars().count() > 65_536 || !(item["subId"].is_null() || item["subId"].is_i64()) {
+        return Some("malformed");
+    }
+    if !item["originDate"].as_i64().is_some_and(|date| date > 0) {
+        return Some("badDate");
+    }
+    if keys::is_group(room) {
+        let members = &pending.members;
+        if !(2..=keys::MEMBERS_MAX).contains(&members.len())
+            || !members.iter().all(|member| keys::is_person(member))
+            || keys::group_key(members) != room
+        {
+            return Some("badMembers");
+        }
+    } else if !pending.members.is_empty() {
+        return Some("badMembers");
+    }
+    if pending.parts.len() > ITEM_FILES_MAX {
+        return Some("badFiles");
+    }
+    if text.trim().is_empty() && pending.parts.is_empty() {
+        return Some("empty");
+    }
+    None
+}
+
+/// The queue's next operation: the indexes of the next texts of the first one's room, in order, within the limits and
+/// at most `most` of them.
+#[must_use]
+pub fn next_batch(queue: &[Pending], most: usize) -> Vec<usize> {
     let Some(first) = queue.first() else {
         return Vec::new();
     };
@@ -164,13 +244,9 @@ pub fn next_batch(queue: &[Pending]) -> Vec<usize> {
         let size = pending.item.to_string().len()
             + 8 * pending.parts.len()
             + 96 * pending.parts.len()
-            + if taken.is_empty() {
-                24 * pending.members.len()
-            } else {
-                0
-            };
+            + 24 * pending.members.len();
         if !taken.is_empty()
-            && (taken.len() >= OP_ITEMS_MAX || files + pending.parts.len() > OP_FILES_MAX || bytes + size > OP_JSON_MAX)
+            && (taken.len() >= most || files + pending.parts.len() > OP_FILES_MAX || bytes + size > OP_JSON_MAX)
         {
             break;
         }
@@ -191,8 +267,10 @@ pub fn pump(ctx: &Ctx<'_>) {
     let Some(account) = ctx.store.read().sync_account else {
         return;
     };
+    // after an operation the outbox refused, its texts go one an operation, so only the one it refuses is dropped
+    let mut singles = 0usize;
     // a bound, so a refusing outbox never loops
-    for _ in 0..200 {
+    for _ in 0..400 {
         if ctx.host.waiting_ops(&account, SIM_IN) >= SIM_IN_AT_ONCE {
             return;
         }
@@ -200,7 +278,7 @@ pub fn pump(ctx: &Ctx<'_>) {
             crate::import::fetch(ctx);
         }
         let state = ctx.store.read();
-        let batch = next_batch(&state.queue);
+        let batch = next_batch(&state.queue, if singles > 0 { 1 } else { OP_ITEMS_MAX });
         if batch.is_empty() {
             crate::import::finish_if_done(ctx, &account);
             return;
@@ -219,6 +297,7 @@ pub fn pump(ctx: &Ctx<'_>) {
             .collect();
         match ctx.host.queue_op(&account, SIM_IN, &payload, &files) {
             Ok(()) => {
+                singles = singles.saturating_sub(1);
                 ctx.store.with(|state| {
                     remove(&mut state.queue, &events);
                     if import_done {
@@ -227,11 +306,19 @@ pub fn pump(ctx: &Ctx<'_>) {
                 });
             }
             Err(QueueError::Full) => return,
-            Err(QueueError::Refused(why)) => {
-                // failure tolerance: this operation is dropped, the rest go
-                log::error!(
-                    "SIM texts: {} texts of a room were not taken by the outbox: {why}",
+            Err(QueueError::Refused(why)) if batch.len() > 1 => {
+                // failure tolerance: its texts again one an operation, so only the bad one is dropped
+                log::warn!(
+                    "SIM texts: the outbox refused an operation of {} texts ({why}); each goes alone",
                     batch.len()
+                );
+                singles = batch.len();
+            }
+            Err(QueueError::Refused(why)) => {
+                singles = singles.saturating_sub(1);
+                log::error!(
+                    "SIM texts: {} was not taken by the outbox, and is not sent: {why}",
+                    events.first().cloned().unwrap_or(Value::Null)
                 );
                 ctx.store.with(|state| {
                     remove(&mut state.queue, &events);
@@ -250,13 +337,13 @@ fn remove(queue: &mut Vec<Pending>, events: &[Value]) {
     queue.retain(|pending| !events.contains(&pending.item["externalEventId"]));
 }
 
-/// The `sim-in` operation of the texts at `batch`: its payload (`installId`, the items with their files' indexes, a
-/// group's members on the first, `importDone` with the import's last) and its files, read from the provider. A part
+/// The `sim-in` operation of the texts at `batch`: its payload (`installId`, the items with their files' indexes, each
+/// group item's members, `importDone` with the import's last) and its files, read from the provider. A part
 /// that is gone is left out; an item left with nothing says "[Picture]".
 fn operation(ctx: &Ctx<'_>, state: &State, batch: &[usize], import_done: bool) -> (Value, Vec<SimFile>) {
     let mut files = Vec::new();
     let mut items = Vec::new();
-    for (nth, at) in batch.iter().enumerate() {
+    for at in batch {
         let pending = &state.queue[*at];
         let mut item = pending.item.clone();
         let mut indexes = Vec::new();
@@ -278,7 +365,8 @@ fn operation(ctx: &Ctx<'_>, state: &State, batch: &[usize], import_done: bool) -
         } else if item["text"].as_str().unwrap_or("").trim().is_empty() {
             item["text"] = json!("[Picture]");
         }
-        if nth == 0 && !pending.members.is_empty() {
+        // each group item names its members, so the room is made whichever item the server takes first
+        if !pending.members.is_empty() {
             item["members"] = json!(pending.members);
         }
         items.push(item);

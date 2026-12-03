@@ -90,6 +90,8 @@ struct FakeHost {
     answers: Mutex<HashMap<String, Vec<Posted>>>,
     blocked: Vec<String>,
     told: Mutex<Vec<String>>,
+    /// An event id the outbox refuses an operation for (as moqui-client's check would).
+    refuse_event: Mutex<Option<String>>,
 }
 
 impl FakeHost {
@@ -144,6 +146,11 @@ impl SimHost for FakeHost {
         assert_eq!(account, ACCOUNT);
         if *self.full.lock().unwrap() {
             return Err(QueueError::Full);
+        }
+        if let Some(event) = self.refuse_event.lock().unwrap().as_deref() {
+            if payload.to_string().contains(&format!("\"{event}\"")) {
+                return Err(QueueError::Refused(format!("not a SIM item: {event}")));
+            }
         }
         self.ops
             .lock()
@@ -574,11 +581,12 @@ fn the_queue_feeds_at_most_five_operations_of_one_room_each_in_order_within_the_
         .iter()
         .filter(|op| op["items"][0]["externalRoomId"].as_str().unwrap().starts_with("g:"))
         .collect();
-    // a group's first item of each operation names its members; the twelve pictures are 10 and 2
-    assert_eq!(
-        group_ops[0]["items"][0]["members"],
-        json!(["+15550001111", "+15550002222"])
-    );
+    // each group item names its members; the twelve pictures are 10 and 2
+    for op in &group_ops {
+        for item in op["items"].as_array().unwrap() {
+            assert_eq!(item["members"], json!(["+15550001111", "+15550002222"]));
+        }
+    }
     let files: Vec<usize> = group_ops
         .iter()
         .flat_map(|op| {
@@ -1145,4 +1153,128 @@ fn a_fetched_mms_is_handed_to_the_kotlin_as_its_parts() {
     assert_eq!(entry::downloaded_into(&[1, 2, 3], Some(&dir), 7)["ok"], false);
     assert_eq!(notify_resp("T9", true)[..2], [0x8C, 0x83]);
     assert_eq!(acknowledge("T9")[..2], [0x8C, 0x85]);
+}
+
+#[test]
+fn a_delivery_whose_mark_is_not_written_is_not_sent_and_waits_for_a_later_take() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    outbox_of_31(&host);
+    let phone = FakePhone::default();
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s1");
+    // the disk refuses the state file (a directory where its next copy is written)
+    let blocker = dir.join("sim-sms").join("state.json.next");
+    std::fs::create_dir_all(&blocker).unwrap();
+    assert!(send::take(&ctx), "tried again later");
+    assert!(phone.texts.lock().unwrap().is_empty(), "sent with no mark on the disk");
+    assert!(store.read().sending.is_empty() && store.read().handled.is_empty());
+    let page = send::Job {
+        tag: "l:9".to_string(),
+        numbers: vec!["+15550001111".to_string()],
+        text: "hi".to_string(),
+        ..send::Job::default()
+    };
+    assert_eq!(send::send_marked(&ctx, &page, None).unwrap_err(), send::NOT_KEPT);
+    // the disk takes it again: the delivery goes, once
+    std::fs::remove_dir(&blocker).unwrap();
+    assert!(!send::take(&ctx));
+    assert_eq!(phone.texts.lock().unwrap().len(), 1);
+    assert!(Store::open(&dir).read().sending.contains_key("d:31"));
+}
+
+#[test]
+fn an_item_the_server_would_refuse_is_left_out_alone_and_a_lost_date_is_now() {
+    let store = synced(&scratch());
+    let state = store.read();
+    // a row of a restored backup with no date: kept, at the time it is seen
+    let undated = sms(5, 0, 7, "+15550001111", "old");
+    let pending = queue::pending_of(&undated, &undated.recipients, &state, NOW, true);
+    assert_eq!(pending[0].item["originDate"], NOW);
+    assert_eq!(pending[0].item["externalEventId"], "s:5:0");
+    assert_eq!(queue::refusal(&pending[0]), None);
+    // the server's rules, each alone
+    let good = pending[0].clone();
+    let refused = |change: &dyn Fn(&mut state::Pending)| {
+        let mut bad = good.clone();
+        change(&mut bad);
+        queue::refusal(&bad)
+    };
+    assert_eq!(
+        refused(&|bad| bad.item["externalUserId"] = json!("+15550002222")),
+        Some("badSender")
+    );
+    assert_eq!(
+        refused(&|bad| bad.item["externalUserId"] = json!("")),
+        Some("badSender")
+    );
+    assert_eq!(
+        refused(&|bad| bad.item["externalEventId"] = json!("s:5:")),
+        Some("badEvent")
+    );
+    assert_eq!(refused(&|bad| bad.item["originDate"] = json!(0)), Some("badDate"));
+    assert_eq!(
+        refused(&|bad| bad.item["text"] = json!("x".repeat(65_537))),
+        Some("malformed")
+    );
+    assert_eq!(refused(&|bad| bad.item["text"] = json!(" ")), Some("empty"));
+    assert_eq!(
+        refused(&|bad| bad.members = vec!["+15550001111".to_string(), "+15550002222".to_string()]),
+        Some("badMembers")
+    );
+    let mut echo = good.clone();
+    echo.item["ownerEcho"] = json!(true);
+    echo.item["externalUserId"] = json!("");
+    assert_eq!(queue::refusal(&echo), None);
+    let mut group = good.clone();
+    group.room = "g:0e6a7e662ea405b9a42edd35a0841a99".to_string();
+    group.item["externalRoomId"] = json!(group.room);
+    group.members = vec!["+15550001111".to_string(), "+15550002222".to_string()];
+    assert_eq!(queue::refusal(&group), None);
+    group.members.pop();
+    assert_eq!(queue::refusal(&group), Some("badMembers"));
+}
+
+#[test]
+fn an_operation_the_outbox_refuses_goes_again_one_text_at_a_time_so_only_the_bad_one_is_dropped() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    host.taken.store(usize::MAX / 2, Ordering::SeqCst);
+    let phone = FakePhone::default();
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s1");
+    let state = store.read();
+    let mut queued = Vec::new();
+    for at in 0..4 {
+        queued.extend(queue::pending_of(
+            &sms(at, NOW - 100 + at, 7, "+15550001111", "t"),
+            &[addr("+15550001111")],
+            &state,
+            NOW,
+            false,
+        ));
+    }
+    store.with(|state| state.queue = queued);
+    *host.refuse_event.lock().unwrap() = Some(format!("s:2:{}", NOW - 98));
+    queue::pump(&ctx);
+    let events: Vec<String> = host
+        .ops_of(SIM_IN)
+        .iter()
+        .flat_map(|op| {
+            op["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["externalEventId"].as_str().unwrap().to_string())
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            format!("s:0:{}", NOW - 100),
+            format!("s:1:{}", NOW - 99),
+            format!("s:3:{}", NOW - 97)
+        ]
+    );
+    assert!(store.read().queue.is_empty());
 }

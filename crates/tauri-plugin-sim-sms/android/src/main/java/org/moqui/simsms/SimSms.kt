@@ -324,8 +324,21 @@ object SimSms {
         }
     }
 
+    /** Whether a notification's `Content-Location` is one to fetch: an http(s) URL of at most 1024 characters. */
+    fun fetchable(location: String): Boolean {
+        if (location.isEmpty() || location.length > 1024) return false
+        val uri = Uri.parse(location)
+        return (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrEmpty()
+    }
+
     /** An MMS's notification fetched from its `Content-Location` into a [SimFileProvider] file. */
     fun download(context: Context, subId: Int?, notified: JSONObject, rowId: Long) {
+        val location = notified.optString("contentLocation")
+        if (!fetchable(location)) {
+            Log.w(TAG, "SIM texts: an MMS notification's location is not one to fetch")
+            SimProvider.setNotificationFailed(context, rowId, 224)
+            return
+        }
         val file = File(mmsDir(context), "fetch-$rowId.pdu")
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.simsms", file)
         val done = ownBroadcast(context, ACTION_MMS_DOWNLOADED, "$rowId") {
@@ -336,7 +349,7 @@ object SimSms {
         }
         try {
             val sub = subFor(context, subId, null)
-            smsManager(context, sub).downloadMultimediaMessage(context, notified.getString("contentLocation"), uri, null, done)
+            smsManager(context, sub).downloadMultimediaMessage(context, location, uri, null, done)
         } catch (err: Exception) {
             Log.w(TAG, "SIM texts: an MMS was not fetched", err)
             SimProvider.setNotificationFailed(context, rowId, 192)

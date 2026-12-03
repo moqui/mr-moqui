@@ -184,8 +184,8 @@ The phone APK's `sim-sms` plugin (`crates/tauri-plugin-sim-sms`) is the default 
 
 The room keys are made on the phone as the server checks them: Android's E.164 of a number with the SIM's country,
 `x:` and the sender's text kept to `[a-z0-9 ._&'+-]` (at most 50), and a group's `g:` key of its other members, the
-SIM's own numbers left out. A group's first item in each `sim-in` names its `members`. The user's own text names the
-SIM's number as its sender, or none when the SIM reports none.
+SIM's own numbers left out. Each group item names its `members`. The user's own text names the SIM's number as its
+sender, or none when the SIM reports none.
 
 ## Status and limits
 

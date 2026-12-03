@@ -253,6 +253,26 @@ impl Store {
         done
     }
 
+    /// `work` on the state, which must then be written: when the file is not written, the state is put back as it was
+    /// and the write's error answered, so nothing may go on as if the change were kept (a send marked sending).
+    ///
+    /// # Errors
+    ///
+    /// The state file was not written.
+    pub fn try_with<T>(&self, work: impl FnOnce(&mut State) -> T) -> Result<T, String> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = state.clone();
+        let done = work(&mut state);
+        match self.write(&state) {
+            Ok(()) => Ok(done),
+            Err(err) => {
+                *state = before;
+                log::error!("SIM texts: the state file was not written: {err}");
+                Err(err.to_string())
+            }
+        }
+    }
+
     /// A copy of the state, nothing written.
     #[must_use]
     pub fn read(&self) -> State {
