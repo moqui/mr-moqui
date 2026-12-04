@@ -743,6 +743,111 @@ fn a_captured_send_is_captured_whatever_the_host() {
     capture.set_enabled(None).unwrap();
 }
 
+/// With the mail capture on, a send with no EmailServer at all is captured as one through a server with no host: a
+/// template's and a stored system message's are Sent, while a mail client message's is still refused. With it off, the
+/// send is refused as before.
+#[test]
+fn a_captured_send_is_captured_with_no_server() {
+    let _lock = lock_tests();
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    moqui_core::service::load_definitions().unwrap();
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailTemplate",
+        &[
+            ("emailTemplateId", "NO_SERVER"),
+            ("fromAddress", "from@example.com"),
+            ("subject", "Hello"),
+        ],
+    );
+    let status = |id: &str| {
+        let _authz = context.disable_authz();
+        let message = super::find_one(&facade, MESSAGE, "emailMessageId", id)
+            .unwrap()
+            .unwrap();
+        field_text(&message, "statusId")
+    };
+    let errors = || {
+        let errors = context.message().errors().join("\n");
+        context.message().clear_errors();
+        errors
+    };
+    let send_template = || {
+        let params = BTreeMap::from([
+            ("emailTemplateId".to_string(), Value::string("NO_SERVER")),
+            ("toAddresses".to_string(), Value::string("to@example.com")),
+            ("body".to_string(), Value::string("Hi")),
+        ]);
+        let out = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailTemplate", &params).expect("send");
+        out.get("emailMessageId")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let send_message = |id: &str| {
+        let params = BTreeMap::from([("emailMessageId".to_string(), Value::string(id))]);
+        let _ = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailMessage", &params);
+    };
+    let message = |id: &str, account: &str| {
+        let mut fields = vec![
+            ("emailMessageId", id),
+            ("statusId", "ES_READY"),
+            ("fromAddress", "from@example.com"),
+            ("toAddresses", "to@example.com"),
+            ("subject", "Stored"),
+            ("bodyText", "Hello"),
+        ];
+        if !account.is_empty() {
+            fields.push(("emailAccountId", account));
+        }
+        seed(&facade, &context, MESSAGE, &fields);
+    };
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailAccount",
+        &[
+            ("emailAccountId", "NO_SERVER_ACCT"),
+            ("accountKindEnumId", "EakExternal"),
+            ("statusId", "EasActive"),
+        ],
+    );
+    message("NO_SERVER_SYS", "");
+    message("NO_SERVER_CLIENT", "NO_SERVER_ACCT");
+    let _authz = context.disable_authz();
+    let capture = moqui_core::service::mail_capture::MailCapture::of(context.factory());
+    moqui_core::service::mail_capture::allow();
+
+    capture.set_enabled(Some(true)).unwrap();
+    capture.clear();
+    let id = send_template();
+    assert_eq!(errors(), "");
+    assert_eq!(status(&id), "ES_SENT");
+    send_message("NO_SERVER_SYS");
+    assert_eq!(errors(), "");
+    assert_eq!(status("NO_SERVER_SYS"), "ES_SENT");
+    let mails = capture.messages();
+    assert_eq!(mails.len(), 2);
+    assert_eq!(mails[0].subject, "Hello");
+    assert_eq!(mails[1].subject, "Stored");
+    send_message("NO_SERVER_CLIENT");
+    assert_eq!(status("NO_SERVER_CLIENT"), "ES_READY");
+    assert_eq!(
+        capture.messages().len(),
+        2,
+        "a client message with no server is not captured"
+    );
+
+    capture.set_enabled(Some(false)).unwrap();
+    capture.clear();
+    let id = send_template();
+    assert!(errors().contains("No EmailServer record found"));
+    assert_eq!(status(&id), "ES_READY");
+    assert!(capture.messages().is_empty());
+    capture.set_enabled(None).unwrap();
+}
+
 /// A list email's extra headers go out and stay on the message for a send again; one the letter writes itself, or a
 /// value with a line break (an injected header), is left out.
 #[test]

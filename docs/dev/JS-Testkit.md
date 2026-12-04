@@ -348,8 +348,10 @@ Three tools of the framework let a spec check what the server would send, with n
 
 A spec checks a send that goes, with no mail server, through the mail capture: while it is on, `send#EmailMessage`,
 and so `send#EmailTemplate` and the mail client's `send#Draft`, does all of a real send (the `EmailMessage` row, its
-`ES_SENT` status and `sentDate`, the mail client's Sent folder) except connect, and keeps the message in memory. The
-`EmailServer` must still have an SMTP host, as for a real send (an empty one sends nothing); it is never connected. A
+`ES_SENT` status and `sentDate`, the mail client's Sent folder) except connect, and keeps the message in memory. A
+send is captured whatever its `EmailServer`, one with no SMTP host (the SYSTEM server) or none at all, and the server is
+never connected; only a mail client message whose account's server has no SMTP host, or is not there, is refused as on
+a real send. A
 spec turns it on for itself, and the conf's `email-client@capture-sends` turns it on for a whole run
 (`moqui_conf__email_client__capture_sends=true ./moq test ...`, a `moqui test --serve` server too); it is off otherwise,
 so a spec that checks a send that cannot connect sees one. Only a `moqui test` run captures: elsewhere `enable()` throws
