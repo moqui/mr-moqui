@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="deleteRemoved">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.delete#RemovedMailAccount').parameter('emailAccountId', emailAccountId || '').call()
-            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {deletedMessageCount: out.deletedMessageCount, keptMessageCount: out.keptMessageCount,
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {deletingMessageCount: out.deletingMessageCount,
                 messageInfos: [{type: 'success', message: out.message}]})
         ]]></script></actions>
         <default-response type="none"/>

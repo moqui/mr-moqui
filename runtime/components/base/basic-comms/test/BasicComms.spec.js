@@ -139,7 +139,9 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
             if (emailAccountId) sys(() => call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId, deleteLocalCopies: true}))
         const deleteErrors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
-        const accountLeft = sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", hostedAccountId).count())
+        // removed now; each account and its mail are deleted after the call commits, on a service worker
+        ec.factory.waitWorkerPoolEmpty(50)
+        const accountLeft =sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", hostedAccountId).count())
         login("john.doe")
         const internalShown = Array.from(accounts.accountList || []).some(account => account.isInternal)
         const internalSource = Array.from(providers.providerList || []).length > 0

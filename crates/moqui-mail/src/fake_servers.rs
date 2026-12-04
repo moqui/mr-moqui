@@ -1064,6 +1064,8 @@ pub(super) struct FakePop {
     pub(super) log: Arc<Mutex<Vec<String>>>,
     /// The user and the access tokens `AUTH XOAUTH2` takes.
     pub(super) oauth: PopOAuth,
+    /// Answer TOP with -ERR, as a server without it (TOP is optional in RFC 1939).
+    pub(super) refuse_top: Arc<std::sync::atomic::AtomicBool>,
 }
 
 type PopOAuth = Arc<Mutex<(String, Vec<String>)>>;
@@ -1084,11 +1086,14 @@ impl FakePop {
         let oauth: PopOAuth = Arc::new(Mutex::new((String::new(), Vec::new())));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let refuse_top = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (shared, shared_log, shared_oauth) = (Arc::clone(&messages), Arc::clone(&log), Arc::clone(&oauth));
+        let shared_refuse_top = Arc::clone(&refuse_top);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { return };
-                let _ = serve_pop(stream, &shared, &shared_log, &shared_oauth, stls);
+                let refuse_top = shared_refuse_top.load(std::sync::atomic::Ordering::SeqCst);
+                let _ = serve_pop(stream, &shared, &shared_log, &shared_oauth, stls, refuse_top);
             }
         });
         Self {
@@ -1096,6 +1101,7 @@ impl FakePop {
             messages,
             log,
             oauth,
+            refuse_top,
         }
     }
 
@@ -1118,6 +1124,7 @@ fn serve_pop(
     log: &Mutex<Vec<String>>,
     oauth: &Mutex<(String, Vec<String>)>,
     stls: bool,
+    refuse_top: bool,
 ) -> std::io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
@@ -1199,14 +1206,27 @@ fn serve_pop(
                 out.push_str(".\r\n");
                 write(&mut writer, &out)?;
             }
-            "RETR" => {
+            "TOP" if refuse_top => write(&mut writer, "-ERR unknown command\r\n")?,
+            // RETR n: the message; TOP n lines: its header and the first lines of its body
+            "RETR" | "TOP" => {
                 let found = lock(messages)
                     .get(argument.saturating_sub(1))
                     .map(|(_, raw, _)| raw.clone());
                 match found {
                     Some(raw) => {
+                        let text = String::from_utf8_lossy(&raw).into_owned();
+                        let lines: Vec<&str> = if command == "TOP" {
+                            let body_lines: usize = words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
+                            let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+                            let mut lines: Vec<&str> = head.split("\r\n").collect();
+                            lines.push("");
+                            lines.extend(body.split("\r\n").take(body_lines));
+                            lines
+                        } else {
+                            text.split("\r\n").collect()
+                        };
                         let mut out = b"+OK\r\n".to_vec();
-                        for line in String::from_utf8_lossy(&raw).split("\r\n") {
+                        for line in lines {
                             if line.starts_with('.') {
                                 out.push(b'.');
                             }

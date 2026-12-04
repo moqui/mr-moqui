@@ -1449,6 +1449,25 @@ fn drafts_send_now_scheduled_held_and_failed() {
     ok("trash#Messages", &[("emailMessageId", text(&stranded))]);
     assert!(find_one(&facade, MESSAGE, "emailMessageId", &stranded).is_none());
     assert_eq!(sink.sent().len(), 6, "the five before and the Bcc-only one");
+
+    // a removed account sends nothing more: its due scheduled send stays where it is
+    let orphan = new_draft("Orphan");
+    ok(
+        "send#Draft",
+        &[
+            ("emailMessageId", text(&orphan)),
+            ("scheduledSendDate", stamp(now() + DAY)),
+        ],
+    );
+    set_message(&facade, &orphan, &[("scheduledSendDate", stamp(now() - 1000))]);
+    ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
+    let due = {
+        let _authz = ctx.disable_authz();
+        ok("send#DueDrafts", &[])
+    };
+    assert_eq!(out_number(&due, "sentCount"), 0, "{due:?}");
+    assert_eq!(message_field(&facade, &orphan, "statusId"), "ES_SCHEDULED");
+    assert_eq!(sink.sent().len(), 6);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1744,10 +1763,11 @@ fn identities_out_of_office_text_blocks_and_searches() {
     refused("delete#EmailSearch", &[("emailSearchId", text(&search))], "not found");
 }
 
-/// Removing an account: kept as Removed with its mail, or deleted with all of it.
+/// Removing an account: kept as Removed with its mail, or deleted with all of it, the mail and the rest once the removal
+/// commits (purge#RemovedAccount, on a service worker).
 #[test]
 fn delete_account_keeps_or_deletes_local_copies() {
-    let (ctx, facade) = setup();
+    let (ctx, facade) = setup_inline();
     let _entered = ctx.enter();
     install();
     let account = shared_account(&facade, "smtp.example.com");
@@ -1765,10 +1785,25 @@ fn delete_account_keeps_or_deletes_local_copies() {
         &[("emailAccountId", text(&internal))],
         "not removed",
     );
+    // a shared account with no owner, removed by a member who manages it: it is the remover's as removed, so it is
+    // listed to someone to delete
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let mut row = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account).unwrap();
+        row.set("ownerUserId", Value::Null);
+        row.update(&facade).unwrap();
+    }
+    login("dave");
     let kept = ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
     assert_eq!(out_number(&kept, "keptMessageCount"), 1);
     let stored = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account).unwrap();
     assert_eq!(to_plain_string(stored.get("statusId").unwrap()), "EasRemoved");
+    assert_eq!(to_plain_string(stored.get("ownerUserId").unwrap()), "dave");
+    let removed = ok("get#EmailAccountAccess", &[("includeRemoved", Value::Bool(true))]);
+    assert!(maps(&removed, "accountList")
+        .iter()
+        .any(|item| field(item, "emailAccountId") == account));
+    login("alice");
     let server = to_plain_string(stored.get("emailServerId").unwrap());
     let server_row = find_one(&facade, "moqui.basic.email.EmailServer", "emailServerId", &server).unwrap();
     assert!(
@@ -1830,8 +1865,14 @@ fn delete_account_keeps_or_deletes_local_copies() {
             ("deleteLocalCopies", Value::Bool(true)),
         ],
     );
-    assert_eq!(out_number(&deleted, "deletedMessageCount"), 2);
+    assert_eq!(out_number(&deleted, "deletingMessageCount"), 2);
+    // removed now: no list shows it, while its mail is still there until the purge runs
+    let removed = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &other).unwrap();
+    assert_eq!(to_plain_string(removed.get("statusId").unwrap()), "EasRemoved");
+    assert!(find_one(&facade, MESSAGE, "emailMessageId", "D1").is_some());
+    assert_eq!(ctx.factory().run_pending(), 1);
     assert!(find_one(&facade, MESSAGE, "emailMessageId", "D1").is_none());
+    assert!(find_one(&facade, MESSAGE, "emailMessageId", "D2").is_none());
     assert!(find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &other).is_none());
     assert!(find_one(&facade, "moqui.basic.email.EmailServer", "emailServerId", &other_server).is_none());
     assert!(find_one(&facade, "moqui.basic.email.EmailLabel", "emailLabelId", &label).is_none());

@@ -30,8 +30,18 @@ use crate::service::ServicePools;
 
 const MESSAGE: &str = "moqui.service.message.SystemMessage";
 
-/// A consume service that leaves a row behind, and a send service that fails.
+/// A consume service that leaves a row behind, a send service that fails, and an ack producer that makes an outgoing
+/// message of the acknowledged one's type.
 const FIXTURE: &str = r#"<services>
+    <service verb="produce" noun="SmsgTestAck">
+        <implements service="org.moqui.impl.SystemMessageServices.produce#AckSystemMessage"/>
+        <actions>
+            <entity-find-one entity-name="moqui.service.message.SystemMessage" value-field="origMessage"/>
+            <service-call name="create#moqui.service.message.SystemMessage" out-map="created"
+                    in-map="{systemMessageTypeId:origMessage.get('systemMessageTypeId'), statusId:'SmsgProduced', isOutgoing:'Y', messageText:'ack'}"/>
+            <set field="systemMessageId" from="created.systemMessageId"/>
+        </actions>
+    </service>
     <service verb="consume" noun="SmsgTestNote">
         <implements service="org.moqui.impl.SystemMessageServices.consume#SystemMessage"/>
         <actions>
@@ -526,6 +536,58 @@ fn reset_puts_a_message_in_error_back_to_produced_or_received() {
     // Only a message in error is reset.
     assert_eq!(message_field(facade, "SMR3", "statusId"), "SmsgSent");
     assert_eq!(message_field(facade, "SMR3", "failCount"), "5");
+}
+
+/// `queue#AckSystemMessage` sends the ack it produced now (on a worker) by default, and with `sendNow` false leaves it
+/// produced for the scheduled send: the parameter is declared, so it reaches the actions.
+#[test]
+fn a_queued_ack_is_sent_now_unless_send_now_is_false() {
+    let setup = setup("ack");
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    install(&setup);
+    let facade = &setup.facade;
+    seed(
+        facade,
+        "moqui.service.message.SystemMessageType",
+        &[
+            ("systemMessageTypeId", "SmsgTestAcked"),
+            ("produceAckServiceName", "produce#SmsgTestAck"),
+            ("sendServiceName", "send#SmsgTestFail"),
+        ],
+    );
+    let queue = |id: &str, send_now: Option<&str>| {
+        seed(
+            facade,
+            MESSAGE,
+            &[
+                ("systemMessageId", id),
+                ("systemMessageTypeId", "SmsgTestAcked"),
+                ("statusId", "SmsgConsumed"),
+                ("isOutgoing", "N"),
+            ],
+        );
+        let mut pairs = vec![("systemMessageId", id)];
+        pairs.extend(send_now.map(|value| ("sendNow", value)));
+        let out = crate::service::sync(
+            "org.moqui.impl.SystemMessageServices.queue#AckSystemMessage",
+            &params(&pairs),
+        )
+        .unwrap();
+        assert_eq!(errors(&setup.context), "");
+        out.get("systemMessageId").map(to_plain_string).expect("ack id")
+    };
+    let held = queue("SMK1", Some("false"));
+    let sent = queue("SMK2", None);
+    assert_ne!(held, sent);
+    // the send fails (send#SmsgTestFail), which counts the attempt
+    assert!(
+        wait_until(|| message_field(facade, &sent, "failCount") == "1"),
+        "failCount {}",
+        message_field(facade, &sent, "failCount")
+    );
+    assert_eq!(message_field(facade, &held, "statusId"), "SmsgProduced");
+    assert_eq!(message_field(facade, &held, "lastAttemptDate"), "");
 }
 
 #[test]
