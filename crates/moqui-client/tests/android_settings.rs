@@ -3206,6 +3206,36 @@ fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
     }
 }
 
+/// Every vault session locks on SCREEN_ON as well as SCREEN_OFF, the lock before the wake is noted: Android 14 and later
+/// deliver the two as one most-recent group held back while the process is cached, so a process the OS started for
+/// the autofill or the provider got only the SCREEN_ON and kept its vault open past the phone's lock (the autofill
+/// walk's relock, on the emulator, Android 16).
+#[test]
+fn the_vault_locks_on_screen_on_too() {
+    let native = read(&android().join("app/src/main/java/org/moqui/mobile/Native.kt"));
+    let receiver = &native[native.find("fun watchScreenOff(").expect("Native.watchScreenOff")..];
+    let receiver = &receiver[..receiver
+        .find("ContextCompat.registerReceiver(")
+        .expect("its registration")];
+    let branch = |action: &str| {
+        let at = receiver
+            .find(&format!("Intent.{action} ->"))
+            .unwrap_or_else(|| panic!("the receiver has no branch for {action}"));
+        let rest = &receiver[at..];
+        let end = rest[1..].find("Intent.ACTION_").map_or(rest.len(), |next| next + 1);
+        rest[..end].to_string()
+    };
+    assert!(branch("ACTION_SCREEN_OFF").contains("lockVault()"), "SCREEN_OFF locks");
+    let on = branch("ACTION_SCREEN_ON");
+    let lock = on.find("lockVault()").expect("SCREEN_ON locks the vault");
+    let awake = on.find("noteAwake()").expect("SCREEN_ON notes the wake");
+    assert!(lock < awake, "SCREEN_ON locks before it notes the wake");
+    assert!(
+        receiver.contains("addAction(Intent.ACTION_SCREEN_ON)"),
+        "the receiver hears SCREEN_ON"
+    );
+}
+
 /// Each browser whose site the autofill service takes is named in the manifest's `<queries>`: the service reads the
 /// signing certificates of the app it fills (`AutofillFields.certificates`), which Android 11 and later hide from it
 /// otherwise, and a request with none is answered with nothing (on the emulator, Android 16: "AppsFilter: interaction

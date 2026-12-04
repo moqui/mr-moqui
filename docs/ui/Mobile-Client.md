@@ -942,15 +942,16 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   bytes, and is cleared in Kotlin and in Rust.
 - **The vault in the autofill's and the provider's processes.** A process the OS started for them alone gets the
   device memory keys and the vault's sweep, as the app's start sets them. Each of the app's processes locks every
-  vault session when the screen goes off (`Native.ensure`'s receiver). Before answering, `Native.guardVault` locks
-  them when the screen is off, the device is locked, or the device slept since the screen last came on, the person
-  passed the lock screen, or a vault key opened (`Native.noteAwake`). Rust also locks them when the sweep's wait ran
-  past 75 seconds on the monotonic clock (`lock_if_sweep_late`: a frozen process, once per freeze; a sleep does not
-  count). After such a freeze the next fill asks for the biometric again. A sleep found by the sweep's clocks locks
-  every session, a key opened in the seconds after the wake included (it asks again once). A query reads the open
-  vaults again when the host's list is over 30 seconds old (`host_refresh`). The read runs on its own thread, waited
-  for at most 2 seconds. It is passive (it does not put off the idle lock), never reopens a session a lock closed, and
-  never stores over a newer load.
+  vault session when the screen goes off or comes on (`Native.ensure`'s receiver; Android 14 and later deliver the two
+  as one most-recent group, held back while the process is cached, so a cached process may get only the screen-on).
+  Before answering, `Native.guardVault` locks them when the screen is off, the device is locked, or the device slept
+  since the screen last came on, the person passed the lock screen, or a vault key opened (`Native.noteAwake`). Rust
+  also locks them when the sweep's wait ran past 75 seconds on the monotonic clock (`lock_if_sweep_late`: a frozen
+  process, once per freeze; a sleep does not count). After such a freeze the next fill asks for the biometric again. A
+  sleep found by the sweep's clocks locks every session, a key opened in the seconds after the wake included (it asks
+  again once). A query reads the open vaults again when the host's list is over 30 seconds old (`host_refresh`). The
+  read runs on its own thread, waited for at most 2 seconds. It is passive (it does not put off the idle lock), never
+  reopens a session a lock closed, and never stores over a newer load.
 - **Credential Manager provider** (Android 14 and later; [Autofill-Tools
   §3.13](../../plans/archive/Autofill-Tools.md#313-passkeys), `androidx.credentials:credentials` 1.6.0, Apache-2.0).
   `MoquiCredentialProviderService` answers the OS's sign-in sheet and save sheet. It is declared with

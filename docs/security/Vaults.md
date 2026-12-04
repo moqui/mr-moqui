@@ -527,7 +527,8 @@ process.
   session bus (GNOME, KDE); on Windows `WTS_SESSION_LOCK` and `PBT_APMSUSPEND` to a hidden window of the app's. Where a
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
-  front), and in any of the app's processes when the screen goes off, including one the OS started for the autofill
+  front), and in any of the app's processes when the screen goes off or comes on again (Android 14 and later may hand
+  a cached process only the screen-on, which replaces the screen-off), including one the OS started for the autofill
   or the Credential Manager provider alone. On every platform that runs the sweep (the desktop's and the phone's) the
   vault also locks when the sweep's wait has run more than 75 seconds on the monotonic clock (twice its 30-second
   period and a margin). That clock stands still while the device sleeps, so a wake is not taken for this. It catches

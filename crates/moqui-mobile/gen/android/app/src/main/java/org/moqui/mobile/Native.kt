@@ -177,8 +177,18 @@ object Native {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> lockVault()
-                    // awake again: the sleep that came with the screen off is counted no more (guardVault)
-                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> noteAwake()
+                    // A screen-on locks too, then notes the wake. Android 14+ sends SCREEN_OFF and SCREEN_ON as one
+                    // delivery group (one matching key, most recent only) held back while the process is cached: a
+                    // process the OS started for the autofill or the provider, cached between requests, gets only the
+                    // SCREEN_ON, the SCREEN_OFF replaced by it, so the lock rides on the screen-on. It never locks a
+                    // session the person just opened: a screen-on comes before the lock screen is passed, and one
+                    // held back reaches the process as it becomes active, before any unlock there.
+                    Intent.ACTION_SCREEN_ON -> {
+                        lockVault()
+                        noteAwake()
+                    }
+                    // past the lock screen: the sleep before is counted no more (guardVault)
+                    Intent.ACTION_USER_PRESENT -> noteAwake()
                 }
             }
         }
