@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's copy of the user's Blocked list (plans/Comms-Messaging2.md §3, Screening and the Blocked list), for the
+//! The phone's copy of the user's Blocked list (plans/archive/Comms-Messaging2.md §3, Screening and the Blocked list), for the
 //! phone APK's call screening (it answers within five seconds, so never asks the server) and its texts (a blocked
 //! sender's text is not notified, §2). Kept here, behind the plugins' `SimHost::screening`, so a build with one plugin
 //! has it.

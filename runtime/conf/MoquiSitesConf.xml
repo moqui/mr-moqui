@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
 <!-- One production server, several sites by host name (docs/Run-Deploy.md, "Several sites by host name";
-    plans/Edge-Node2.md §4.2). Each host a root-screen names gets that root screen in place of webroot.xml; every other
+    plans/archive/Edge-Node2.md §4.2). Each host a root-screen names gets that root screen in place of webroot.xml; every other
     host gets webroot.xml, the apps on paths under it, as on one production server. Here the business's own host keeps
     the apps, and mr-pass serves its Forum at the root of forum.example.org and its Shop at the root of shop.example.com,
     each on Pass.xml with the framework's routes refused (mr-pass's docs/Deployment.md, "Several sites by host name").

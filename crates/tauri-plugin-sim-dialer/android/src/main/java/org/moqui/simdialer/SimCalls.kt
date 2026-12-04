@@ -23,7 +23,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * The phone's own calls through Telecom (plans/Comms-Messaging2.md §3): placing a call ([place], the only code of the
+ * The phone's own calls through Telecom (plans/archive/Comms-Messaging2.md §3): placing a call ([place], the only code of the
  * crate that calls `placeCall`), the SIMs ([lines]) and the phone's call log ([log], [markSeen]). Rust calls these by
  * name (src/android.rs), on its own thread.
  *
@@ -359,14 +359,31 @@ object SimCalls {
         }
     }
 
-    /** The SIM's voicemail number of the default voice subscription (the keypad's long 1), or null. */
-    fun voicemailNumber(context: Context): String? {
+    /** The voicemail number of the SIM of [subId], or null (none, or no permission to read it). */
+    fun voicemailNumber(context: Context, subId: Long): String? {
         if (!granted(context, Manifest.permission.READ_PHONE_STATE)) return null
         return try {
-            context.getSystemService(TelephonyManager::class.java)?.voiceMailNumber?.takeIf { it.isNotBlank() }
-        } catch (err: SecurityException) {
+            val telephony = context.getSystemService(TelephonyManager::class.java) ?: return null
+            telephony.createForSubscriptionId(subId.toInt()).voiceMailNumber?.takeIf { it.isNotBlank() }
+        } catch (err: Exception) {
+            Log.w(TAG, "The SIM's voicemail number was not read: ${err.message}")
             null
         }
+    }
+
+    /**
+     * Voicemail, the Dialer's long 1 (the keypad's, and the shell Dialer's through Rust's `sim_dial` with
+     * `{voicemail: true}`): the voicemail number of the SIM of [subId] (-1: the default voice SIM's) placed on that SIM
+     * by [place], which asks whether it is an emergency number first, as for every call. Answers as [place] does, or
+     * `{state: refused, reason: noSim | noVoicemail}`.
+     */
+    @JvmStatic
+    fun voicemail(context: Context, subId: Long): String {
+        val app = context.applicationContext
+        val sim = if (subId >= 0) subId else defaultSubId(app)
+        if (sim < 0) return answer("refused", false, "noSim")
+        val number = voicemailNumber(app, sim) ?: return answer("refused", false, "noVoicemail")
+        return place(app, number, sim)
     }
 
     /** The default voice SIM's subscription, else the first SIM's, else -1. */

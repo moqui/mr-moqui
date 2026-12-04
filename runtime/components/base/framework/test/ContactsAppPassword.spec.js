@@ -1,4 +1,4 @@
-// The phone's contacts sync, its server side in /qapps (plans/Comms-Messaging2.md §4, docs/interfaces/Sync.md): the
+// The phone's contacts sync, its server side in /qapps (plans/archive/Comms-Messaging2.md §4, docs/interfaces/Sync.md): the
 // client config's contacts flag (only on a server with contact books), and contactsAppPassword and
 // revokeContactsAppPassword, a device key's alone: refused without a recent sign-in (reauthRequired), else a carddav
 // app password bound to the request's device key (deviceLoginKey), the kept one replaced; revoked by the app; neither

@@ -119,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="PhoneScreening">
-        <description>The phone APK's copy for its call screening and its texts (plans/Comms-Messaging2.md §3; qapps.xml
+        <description>The phone APK's copy for its call screening and its texts (plans/archive/Comms-Messaging2.md §3; qapps.xml
             phoneScreening, a device key's request only): the signed-in user's Blocked list entries, blockedList
             [{phoneNumber}] (E.164 numbers, and prefixes ending in *), and silenceUnknown (unknown callers ring silently on the
             phone). The phone keeps it per account and reads it within the screening's five seconds.</description>

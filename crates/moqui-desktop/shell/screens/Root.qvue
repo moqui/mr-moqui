@@ -288,6 +288,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-item-section avatar><q-icon :name="row.ok ? 'sym_o_check_circle' : 'sym_o_error'" :color="row.ok ? 'positive' : 'warning'"></q-icon></q-item-section>
                     <q-item-section><q-item-label>{{row.label}}</q-item-label>
                         <q-item-label v-if="row.caption" caption>{{row.caption}}</q-item-label></q-item-section>
+                    <q-item-section v-if="row.more && pushFixable" side>
+                        <q-btn flat dense no-caps color="primary" class="m-shell-push-more" :label="row.more.label" @click="row.more.run()"></q-btn>
+                    </q-item-section>
                     <q-item-section v-if="row.fix && (!row.ok || row.fixLabel) && pushFixable" side>
                         <q-btn flat dense no-caps color="primary" :label="row.fixLabel || t('Fix')" @click="askFix(row)"></q-btn>
                     </q-item-section>
@@ -337,6 +340,12 @@ along with this software (see the LICENSE.md file). If not, see
                 </q-list>
             </template>
             <q-card-section v-if="signOutBox.inCall" class="q-pt-none text-body2 text-weight-medium text-negative m-shell-sign-out-call">{{t('You are in a call: signing out leaves it.')}}</q-card-section>
+            <!-- the last account out while the phone APK holds a role (plans/archive/Comms-Messaging2.md §2 "Losing the role"): no app
+                gives a role back by itself, so Change opens Android's default apps settings -->
+            <q-card-section v-if="signOutBox.roles.length" class="q-pt-none row no-wrap items-center text-body2 m-shell-sign-out-role">
+                <div class="col">{{signOutRoleText}}</div>
+                <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="changeRoles"></q-btn>
+            </q-card-section>
             <q-card-section v-if="!signOutBox.items.length && !signOutBox.checked" class="q-pt-none text-body2 text-weight-medium m-shell-unsent-unknown" :class="signOutDeletes ? 'text-negative' : ''">
                 {{signOutDeletes ? t('What is not sent yet could not be checked: any of it is deleted with the sign-out.')
                     : t('What is not sent yet could not be checked: it stays on this computer and goes after you sign in again.')}}</q-card-section>
@@ -350,7 +359,7 @@ along with this software (see the LICENSE.md file). If not, see
     <m-shell-palette></m-shell-palette>
     <!-- calls: the ring bar, the LiveCall window off the call's screen and the call's audio (WebrootCall.js) -->
     <m-call-dock v-if="callsOn"></m-call-dock>
-    <!-- a carrier call on the phone APK's own call screen (plans/Comms-Messaging2.md §3, the host's simCall): a tap opens it -->
+    <!-- a carrier call on the phone APK's own call screen (plans/archive/Comms-Messaging2.md §3, the host's simCall): a tap opens it -->
     <div v-if="simCall" class="m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer"
             style="z-index: 3000" role="button" tabindex="0" @click="openSimCall" @keyup.enter="openSimCall">
         <q-icon name="sym_o_call" class="q-mr-xs"></q-icon>{{simCallText}}</div>
@@ -480,7 +489,7 @@ module.exports = {
             verifyAsk: { flowId: null, answered: {} },
             // the phone APK's carrier call, as the host tells it (simCall), and the clock of its call bar
             simCall: null, simCallNow: Date.now(),
-            signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
+            signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false, roles: [] },
             pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
             // the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
@@ -561,7 +570,7 @@ module.exports = {
             return status.commandKey ? t('Linked to your account') : t('Linked to your account; server commands from it need a command key: link it again after a sign-in with your second factor');
         },
         // the host answers the notification check (the desktop and mobile apps: pushCheck)
-        // another person's requests to verify with this device (plans/Comms-Messaging2.md §1) that nothing shown here shows:
+        // another person's requests to verify with this device (plans/archive/Comms-Messaging2.md §1) that nothing shown here shows:
         // not an encrypted room's dialog nor the Chat app's (moqui.chat.verifyShownBy), nor My devices, which lists them all
         shellVerifyFlows() {
             const crypto = moqui.crypto;
@@ -624,7 +633,7 @@ module.exports = {
             // the phone's contacts name numbers and are found in a new chat (§9.2), read on the phone only
             if (state.contacts !== undefined) rows.push({ key: 'contacts', ok: state.contacts === true, label: t("Names from the phone's contacts"),
                 caption: state.contacts === true ? '' : t('Allow contacts to see names on texts and find people as you type'), fix: 'contacts' });
-            // the server's contact books in the phone's contacts, both ways (plans/Comms-Messaging2.md §4): only where the
+            // the server's contact books in the phone's contacts, both ways (plans/archive/Comms-Messaging2.md §4): only where the
             // server has them (mr-mantle); off, on with the last sync, or what stopped it. A password the server no longer
             // takes (revoked, or the device key ended) or contacts no longer allowed: turned on again here
             const sync = state.contactsSync;
@@ -642,7 +651,7 @@ module.exports = {
                     fix: 'contactsSync', fixLabel: again ? t('Turn on') : t('Turn off'),
                     run: () => (again ? this.turnContactsOn() : this.turnContactsOff()) });
             }
-            // the phone APK's (plans/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
+            // the phone APK's (plans/archive/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
             // default texting app, the SIM's texts on the server, and the default phone app. A role is offered only while
             // an account is signed in; the app's own dialog says what it means before Android's
             const sim = state.sim;
@@ -652,6 +661,9 @@ module.exports = {
                 const signedIn = !!this.currentId;
                 if (sms.built === true) {
                     const held = sms.held === true;
+                    // the default APK beside this one notifies too: the phone APK's first start says so, and here until it goes
+                    if (sms.otherAppInstalled === true) rows.push({ key: 'simOtherApp', ok: false, label: t('The other MR Moqui app is on this phone'),
+                        caption: t('Remove it, so notifications do not come twice') });
                     rows.push({ key: 'simSms', ok: held, label: t('Default texting app'),
                         caption: held ? t("MR Moqui gets and sends this phone's SIM texts")
                             : sms.lost === true ? t("Another app is the texting app now: this phone's SIM texts do not reach MR Moqui")
@@ -662,7 +674,15 @@ module.exports = {
                         rows.push({ key: 'simSync', ok: true, label: t('Texts on the server'),
                             caption: on ? t('Your SIM texts show on your other devices too') : t('Your SIM texts stay on this phone'),
                             fix: signedIn ? 'simSync' : null, fixLabel: on ? t('Turn off') : t('Turn on'),
-                            run: () => (on ? this.simSyncOff() : this.simSyncOn()) });
+                            run: () => (on ? this.simSyncOff() : this.simSyncOn()),
+                            more: on && signedIn ? { label: t('Import again'), run: () => this.simImportAgain() } : null });
+                    }
+                    // a picture message on mobile data: downloaded by itself (on by default), or waiting for Download
+                    if (held) {
+                        const auto = sms.mmsMobileData !== false;
+                        rows.push({ key: 'simMms', ok: true, label: t('Picture messages on mobile data'),
+                            caption: auto ? t('They download by themselves') : t('They wait until you tap Download; on Wi-Fi they download by themselves'),
+                            fix: 'simMms', fixLabel: auto ? t('Turn off') : t('Turn on'), run: () => this.simMmsSet(!auto) });
                     }
                 }
                 if (dialer.built === true) {
@@ -688,6 +708,12 @@ module.exports = {
             if (state.forceStoppedDate) rows.push({ key: 'forceStopped', ok: Date.now() - Number(state.forceStoppedDate) > 86400000,
                 label: t('The app was stopped'), caption: this.when(state.forceStoppedDate) + ': ' + t('notifications may not have come until it was opened again') });
             return rows;
+        },
+        // the roles the phone APK still holds at the last sign-out: "MR Moqui is still your texting app" (or phone app)
+        signOutRoleText() {
+            const roles = this.signOutBox.roles;
+            if (roles.includes('sms') && roles.includes('dialer')) return t('MR Moqui is still your texting app and your phone app');
+            return roles.includes('dialer') ? t('MR Moqui is still your phone app') : t('MR Moqui is still your texting app');
         },
         // the sign-out leaves something unsent, or could not tell
         signOutRisky() { return this.signOutBox.items.length > 0 || (!this.signOutBox.checked && this.signOutDeletes) || this.signOutBox.inCall; },
@@ -1137,12 +1163,27 @@ module.exports = {
         addAccount() { this.leaveCallFirst('Adding an account leaves the call.', () => host().addAccount().catch((err) => this.failed(err))); },
         // Sign out, after a confirm that lists what waits unsent (moquiDesktop.outbox.unsent): a shared device's account goes
         // with its data (client-conf device-mode), so its unsent items with it; a personal one keeps them for the next sign-in.
+        // On the phone APK, the last account out while MR Moqui is still the texting or phone app says so, with Change.
         signOut() {
             const shared = this.shared;
             const desktop = host();
             const unsent = desktop && desktop.outbox && typeof desktop.outbox.unsent === 'function'
                 ? desktop.outbox.unsent().catch((err) => { console.info('The unsent items were not read', err); return null; }) : Promise.resolve(null);
-            unsent.then((found) => { this.signOutBox = { open: true, shared, forget: false, items: unsentItems(found), checked: !!found, inCall: this.inCall() }; });
+            const roles = this.accounts.length <= 1 && desktop && desktop.sim && typeof desktop.sim.state === 'function'
+                ? Promise.resolve(desktop.sim.state()).then((state) => {
+                    if (!moqui.isPlainObject(state) || state.unavailable === true) return [];
+                    return ['sms', 'dialer'].filter((role) => moqui.isPlainObject(state[role]) && state[role].held === true);
+                }, () => []) : Promise.resolve([]);
+            Promise.all([unsent, roles]).then(([found, held]) => {
+                this.signOutBox = { open: true, shared, forget: false, items: unsentItems(found), checked: !!found, inCall: this.inCall(), roles: held };
+            });
+        },
+        // Android's default apps settings, where the user gives the texting or phone app role to another app
+        changeRoles() {
+            const desktop = host();
+            const role = this.signOutBox.roles[0];
+            if (!desktop || !desktop.sim || !role) return;
+            Promise.resolve(desktop.sim.roleRequest(role, { settings: true })).catch((err) => this.failed(err));
         },
         confirmSignOut() {
             this.signOutBox.open = false;
@@ -1222,7 +1263,7 @@ module.exports = {
                 desktop.dialAccount(!!json.phoneActive && Array.isArray(json.callerIdList) && json.callerIdList.length > 0);
             }, () => null);
         },
-        // The server's contact books in the phone's contacts (plans/Comms-Messaging2.md §4; the mobile app's contactsSync*):
+        // The server's contact books in the phone's contacts (plans/archive/Comms-Messaging2.md §4; the mobile app's contactsSync*):
         // turned on after the user confirms who they are (the server makes this phone's own password only after a recent
         // sign-in, which a new device key does not have), and once more if the server still asks; the phone asks for the
         // contacts permissions itself, after its dialog that says why. Off removes the synced contacts from the phone.
@@ -1255,7 +1296,7 @@ module.exports = {
                 ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
                 .onOk(() => Promise.resolve(desktop.contactsSyncOff()).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
         },
-        // The phone APK's roles (plans/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
+        // The phone APK's roles (plans/archive/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
         // the role means (texts: RCS falls back to SMS and MMS; calls: emergency calls stay with the carrier), then Android
         // asks; the row is read again after
         simRole(role) {
@@ -1266,21 +1307,85 @@ module.exports = {
                 if (this.pushBox.open) this.readPushCheck();
             }, (err) => this.failed(err));
         },
-        // the SIM threads stored on the current account's server, so they show on the desktop and the web: said first
+        // the SIM threads stored on a signed-in account's server, so they show on the desktop and the web: the account
+        // picked when several are signed in, said first, and the number of a SIM that does not say its own asked once
         simSyncOn() {
             const desktop = host();
             if (!desktop || !desktop.sim) return;
-            const current = this.accounts.find((account) => account.id === this.currentId);
-            const where = current ? (current.display || current.username) + ' · ' + (current.serverName || current.server) : '';
-            this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-on',
-                message: t("Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other devices.")
-                    + (where ? ' ' + fill(t('Account: {account}'), { account: where }) : ''),
-                ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
-                .onOk(() => Promise.resolve(desktop.sim.syncSet({ on: true })).then((answer) => {
-                    const state = answer && answer.state;
-                    if (state && state !== 'on') this.$q.notify({ type: 'warning', message: answer.reason || t('The texts were not put on the server') });
-                    if (this.pushBox.open) this.readPushCheck();
-                }, (err) => this.failed(err)));
+            const whereOf = (account) => (account.display || account.username) + ' · ' + (account.serverName || account.server);
+            const pick = this.accounts.length > 1
+                ? new Promise((resolve) => this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-account',
+                    message: t('Which account keeps your SIM texts?'),
+                    options: { type: 'radio', model: this.currentId, items: this.accounts.map((account) => ({ label: whereOf(account), value: account.id })) },
+                    ok: { label: t('Next'), color: 'primary', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                    .onOk((id) => resolve(id)).onCancel(() => resolve(null)))
+                : Promise.resolve(this.currentId);
+            pick.then((id) => {
+                const account = this.accounts.find((one) => one.id === id);
+                if (!id || !account) return;
+                this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-on',
+                    message: t("Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other devices.")
+                        + ' ' + fill(t('Account: {account}'), { account: whereOf(account) }),
+                    ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                    .onOk(() => this.simNumbers(desktop).then((numbers) => desktop.sim.syncSet({ on: true, account: id, numbers })).then((answer) => {
+                        const state = answer && answer.state;
+                        if (state && state !== 'on') this.$q.notify({ type: 'warning', message: answer.reason ? t(answer.reason) : t('The texts were not put on the server') });
+                        if (this.pushBox.open) this.readPushCheck();
+                    }, (err) => this.failed(err)));
+            });
+        },
+        // a SIM that does not say its own number: the user types it, once (kept on the phone with that SIM: the state's
+        // noNumber lists those given none yet), so a group leaves it out; {subId: number}, a skipped one left out
+        simNumbers(desktop) {
+            const state = Promise.resolve(desktop.sim.state()).catch(() => null);
+            return Promise.all([state, desktop.sim.lines()]).then(([now, answer]) => {
+                const sms = moqui.isPlainObject(now) && moqui.isPlainObject(now.sms) ? now.sms : {};
+                const asked = Array.isArray(sms.noNumber) ? sms.noNumber.map(Number) : null;
+                const lines = (answer && Array.isArray(answer.simList) ? answer.simList : [])
+                    .filter((line) => line && (asked ? asked.includes(Number(line.subId)) : !line.number));
+                const typed = {};
+                return lines.reduce((before, line) => before.then(() => new Promise((resolve) => {
+                    const sim = fill(t('SIM {slot}'), { slot: (Number(line.slot) || 0) + 1 }) + (line.carrier ? ' · ' + line.carrier : '');
+                    this.$q.dialog({ title: t('Your number'), class: 'm-shell-sim-number',
+                        message: fill(t('{sim} does not say its own number. What is it?'), { sim }),
+                        prompt: { model: '', type: 'tel', isValid: (value) => /[0-9]{4,}/.test(String(value || '')) },
+                        ok: { label: t('Save'), color: 'primary', flat: true, noCaps: true }, cancel: { label: t('Skip'), flat: true, noCaps: true } })
+                        .onOk((value) => { typed[String(line.subId)] = String(value || '').trim(); resolve(); }).onCancel(() => resolve());
+                })), Promise.resolve()).then(() => typed);
+            }, () => ({}));
+        },
+        // the import from the start again ("Import again"): what the server has already is not posted twice
+        simImportAgain() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            Promise.resolve(desktop.sim.importAgain()).then((answer) => {
+                const started = answer && answer.state === 'started';
+                this.$q.notify({ type: started ? 'positive' : 'warning',
+                    message: started ? t('Your SIM texts are being put on the server again') : (answer && answer.reason) || t('The import did not start') });
+                if (this.pushBox.open) this.readPushCheck();
+            }, (err) => this.failed(err));
+        },
+        // a picture message on mobile data downloads by itself, or waits for Download
+        simMmsSet(on) {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            Promise.resolve(desktop.sim.read({ mmsMobileData: on === true })).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err));
+        },
+        // the phone APK's first start beside the default APK: said once that the other app should go (both would notify);
+        // the phone check's row says so until it has
+        tellOtherApp() {
+            const desktop = host();
+            if (!desktop || !desktop.sim || typeof desktop.sim.state !== 'function') return;
+            // once a phone, whichever account is signed in
+            const key = 'moqui.sim.otherAppTold';
+            try { if (window.localStorage.getItem(key)) return; } catch (err) { return; }
+            Promise.resolve(desktop.sim.state()).then((state) => {
+                if (!moqui.isPlainObject(state) || !moqui.isPlainObject(state.sms) || state.sms.otherAppInstalled !== true) return;
+                try { window.localStorage.setItem(key, '1'); } catch (err) { /* said again next time */ }
+                this.$q.dialog({ title: t('Two MR Moqui apps'), class: 'm-shell-sim-other-app',
+                    message: t('The other MR Moqui app is also on this phone. Remove it, so notifications do not come twice.'),
+                    ok: { label: t('OK'), flat: true, noCaps: true } });
+            }, () => null);
         },
         // off: the user keeps the synced rooms on the server or deletes them; the texts stay on the phone either way
         simSyncOff() {
@@ -1522,7 +1627,7 @@ module.exports = {
         window.addEventListener('moqui-browse', this.onBrowseEvent);
         window.addEventListener('moqui-page-context', this.onPageContextEvent);
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
-        this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
+        this.offerTimer = setTimeout(() => { this.offerContactsSync(); this.tellOtherApp(); }, 3000);
         // my presence on the tray, as m-qapps-root hands it
         const desktop = host();
         if (desktop && desktop.setPresence && moqui.chat) this.$watch(() => moqui.chat.myPresence(), (status) => { if (status) desktop.setPresence(status); },

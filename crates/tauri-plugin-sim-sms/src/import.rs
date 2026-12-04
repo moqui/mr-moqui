@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The import (plans/Comms-Messaging2.md §2, *The import*): once, when the sync is turned on, and again from the
+//! The import (plans/archive/Comms-Messaging2.md §2, *The import*): once, when the sync is turned on, and again from the
 //! row ("Import again"). The threads are read when it starts (by their last message, the newest first) and each is
 //! posted whole, oldest first, before the next: the Kotlin reads the provider a page at a time after the cursor (the
 //! thread and the last row's date, kind and id, in the state file, so a stopped import resumes there), and the rows go

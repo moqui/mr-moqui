@@ -25,12 +25,12 @@
 //! wizard asks the edge node's offer and sends its Configure on the up connection ([`Dialer::offer`],
 //! [`Dialer::configure`], plans/archive/Edge-Node.md §5.7).
 //!
-//! Every member of a local cluster dials with the pairing's key and names its own instance id (plans/Edge-Node2.md
+//! Every member of a local cluster dials with the pairing's key and names its own instance id (plans/archive/Edge-Node2.md
 //! §4.4): with its Hello, every Ping and when the edge node asks, it tells its state (starting, live, draining,
 //! stopping) and its cluster's members ([`PoolMember`]), which the edge node admits a new member by. A member draining
 //! or starting pings soon after its state changes, and one stopping says so before its links close.
 //!
-//! An edge node may be a cluster of members on one database (plans/Edge-Node2.md §4.6). The answers to Hello and Ping
+//! An edge node may be a cluster of members on one database (plans/archive/Edge-Node2.md §4.6). The answers to Hello and Ping
 //! list its live members with their own link addresses, and a dialer keeps one link to each ([`super::members`]),
 //! up and down, each with its own generation and status; the edge members' calls are taken on each. This node's own
 //! work goes up one of them at a time, the link that carries the work ([`Cluster::elect`]): its outbox, its replicated
@@ -67,7 +67,7 @@ use super::{
 };
 use crate::tls_pin::parse_hex;
 
-/// What a member of a local cluster tells its edge node of itself (plans/Edge-Node2.md §4.4): its state and its
+/// What a member of a local cluster tells its edge node of itself (plans/archive/Edge-Node2.md §4.4): its state and its
 /// cluster's members, with its Hello, every Ping and when the edge node asks; and the edge node's operator drains it
 /// through it. Both are blocking: a server's reads its database.
 pub trait PoolMember: Send + Sync {
@@ -191,17 +191,17 @@ async fn member_status(member: &Arc<dyn PoolMember>, stopping: bool) -> (MemberS
 pub struct UpLink {
     client: LinkClient,
     pub generation: u64,
-    /// The pairing the edge node keys this node's rows by (plans/Edge-Node2.md §4.4): the instance id of the member
+    /// The pairing the edge node keys this node's rows by (plans/archive/Edge-Node2.md §4.4): the instance id of the member
     /// that paired, which may not be this member's own; this node's own id from an edge node before E17.
     pub pairing_id: String,
-    /// The token its down connection names (plans/Edge-Node2.md §4.11).
+    /// The token its down connection names (plans/archive/Edge-Node2.md §4.11).
     pub down_token: Vec<u8>,
     /// The edge node, as its Hello said.
     pub edge: EdgeInfo,
     /// The edge node's TURN secret from its Hello answer (empty without TURN), which signs the credentials of its TURN
     /// URLs (`moqui_core::edge::media`); never logged.
     turn_secret: String,
-    /// The edge cluster's live members as the Hello answer listed them (plans/Edge-Node2.md §4.6); empty when not told.
+    /// The edge cluster's live members as the Hello answer listed them (plans/archive/Edge-Node2.md §4.6); empty when not told.
     pub(crate) edge_members: Vec<EdgeMember>,
     ended: watch::Receiver<bool>,
     driver: tokio::task::JoinHandle<()>,
@@ -217,7 +217,7 @@ impl Drop for UpLink {
 /// What a Ping answer said (no `Debug`: its update carries a TURN secret).
 pub(crate) struct Pinged {
     pub(crate) rtt: Duration,
-    /// The edge cluster's members as the answer lists them (plans/Edge-Node2.md §4.6); empty when not told.
+    /// The edge cluster's members as the answer lists them (plans/archive/Edge-Node2.md §4.6); empty when not told.
     pub(crate) members: Vec<EdgeMember>,
     /// The edge node's Hello again, when it changed since this connection was told (plans/archive/Runtime-Config.md RC11-b).
     pub(crate) update: Option<EdgeUpdate>,
@@ -236,7 +236,7 @@ impl UpLink {
         self.ping_with(None).await.map(|pinged| pinged.rtt)
     }
 
-    /// A Ping that carries this member's state and cluster (plans/Edge-Node2.md §4.4): its round trip, the edge
+    /// A Ping that carries this member's state and cluster (plans/archive/Edge-Node2.md §4.4): its round trip, the edge
     /// cluster's members as the answer lists them (§4.6), and the edge node's Hello when it changed
     /// (plans/archive/Runtime-Config.md RC11-b).
     pub(crate) async fn ping_with(&self, status: Option<MemberStatus>) -> Result<Pinged, String> {
@@ -326,7 +326,7 @@ pub async fn connect_up(config: &LocalConfig) -> Result<UpLink, LinkError> {
 }
 
 /// Send an empty queued item up `up`'s connection and answer what the other end said: for a test of what a front node
-/// refuses (plans/Edge-Node2.md §4.7).
+/// refuses (plans/archive/Edge-Node2.md §4.7).
 #[doc(hidden)]
 pub async fn try_deliver(up: &UpLink) -> Result<(), String> {
     let mut client = up.client.clone();
@@ -342,7 +342,7 @@ pub async fn try_deliver(up: &UpLink) -> Result<(), String> {
 }
 
 /// Send a replication batch and a queued item's content up `up`'s connection, and answer what the other end said of
-/// each: for a test of what a front node refuses (plans/Edge-Node2.md §4.7).
+/// each: for a test of what a front node refuses (plans/archive/Edge-Node2.md §4.7).
 #[doc(hidden)]
 pub async fn try_replicate_and_content(up: &UpLink) -> (Result<(), String>, Result<(), String>) {
     let mut client = up.client.clone();
@@ -379,7 +379,7 @@ pub async fn try_down(config: &LocalConfig, generation: u64, token: &[u8]) -> Re
 
 async fn connect_up_with(config: &LocalConfig, prepared: &Prepared) -> Result<UpLink, LinkError> {
     let stream = dial_role(prepared, config.connect_timeout, &[ROLE_UP]).await?;
-    // the member's own key signs this connection's exporter value (plans/Edge-Node2.md §4.11)
+    // the member's own key signs this connection's exporter value (plans/archive/Edge-Node2.md §4.11)
     let key = config
         .member_key
         .clone()
@@ -404,7 +404,7 @@ async fn connect_up_with(config: &LocalConfig, prepared: &Prepared) -> Result<Up
     let mut client = super::link_client(send);
     let (_, status) = member_status(&pool_member(config), false).await;
     let mut said = hello(&config.instance_id, &config.node_name, &[], &[]);
-    // an edge member names its own link address to its front, which passes it through to it (plans/Edge-Node2.md §4.7)
+    // an edge member names its own link address to its front, which passes it through to it (plans/archive/Edge-Node2.md §4.7)
     if config.front {
         said.link_url.clone_from(&config.link_url);
         // and its role, so the front keeps the name only from a node with the edge set
@@ -469,7 +469,7 @@ struct LocalService {
     factory: Option<Weak<ExecutionContextFactory>>,
     /// The edge node's instance id, from its Hello: the only media node whose replies this link delivers (E7).
     edge_node: String,
-    /// What this member tells of itself, and drains through (plans/Edge-Node2.md §4.4).
+    /// What this member tells of itself, and drains through (plans/archive/Edge-Node2.md §4.4).
     member: Arc<dyn PoolMember>,
     /// The dialer's: this node is stopping.
     stopping: Arc<AtomicBool>,
@@ -612,7 +612,7 @@ impl LocalService {
 }
 
 /// The server a down connection's queue, delegated calls and PASS calls run on: none on a front pairing's link, which
-/// carries web access and ports only (plans/Edge-Node2.md §4.7), so a front cannot hand this node work.
+/// carries web access and ports only (plans/archive/Edge-Node2.md §4.7), so a front cannot hand this node work.
 fn work_factory(factory: Option<Weak<ExecutionContextFactory>>, front: bool) -> Option<Weak<ExecutionContextFactory>> {
     factory.filter(|_| !front)
 }
@@ -677,7 +677,7 @@ async fn connect_down(
 }
 
 /// What one link of a dialer shares with the dialer: its status, and its up connection's client for the wizard and
-/// Unpair. A dialer has a link to each member of its edge cluster (plans/Edge-Node2.md §4.6).
+/// Unpair. A dialer has a link to each member of its edge cluster (plans/archive/Edge-Node2.md §4.6).
 struct Shared {
     /// Numbers the link among its dialer's: the link that carries the work up is named by it ([`Cluster::elect`]).
     serial: u64,
@@ -690,7 +690,7 @@ struct Shared {
     sip_realm: Mutex<Option<(String, bool)>>,
     /// Wakes the keeper of the edge node's rows (`keep_media_node`) when `sip_realm` changes.
     sip_changed: tokio::sync::Notify,
-    /// Wakes the link to Ping now: this member's state changed (plans/Edge-Node2.md §4.4).
+    /// Wakes the link to Ping now: this member's state changed (plans/archive/Edge-Node2.md §4.4).
     ping_now: tokio::sync::Notify,
     /// Its attempts that failed in a row since it was last linked.
     failures: AtomicU32,
@@ -745,7 +745,7 @@ struct MemberLink {
 /// instance id, which is never empty.
 const PAIRED_LINK: &str = "";
 
-/// A dialer's links to the members of its edge cluster (plans/Edge-Node2.md §4.6), what they share, and the list they
+/// A dialer's links to the members of its edge cluster (plans/archive/Edge-Node2.md §4.6), what they share, and the list they
 /// follow.
 struct Cluster {
     config: LocalConfig,
@@ -767,7 +767,7 @@ struct Cluster {
 }
 
 impl Cluster {
-    /// Start and stop links to follow the list (plans/Edge-Node2.md §4.6, [`super::members::plan`]), then choose the link
+    /// Start and stop links to follow the list (plans/archive/Edge-Node2.md §4.6, [`super::members::plan`]), then choose the link
     /// that carries the work.
     fn reconcile(self: &Arc<Self>) {
         if self.stopped.load(Ordering::Acquire) || *self.shutdown.borrow() {
@@ -873,7 +873,7 @@ impl Cluster {
         self.runtime.spawn(run(Arc::clone(self), parts));
     }
 
-    /// Choose the link that carries this node's work up (plans/Edge-Node2.md §4.6): the one that does while it is
+    /// Choose the link that carries this node's work up (plans/archive/Edge-Node2.md §4.6): the one that does while it is
     /// linked, else the first linked in member id order, else none. Its outbox, replicated sets, sender lock and the
     /// edge node's call rows go up that link alone, so nothing is sent once per edge member.
     fn elect(&self) {
@@ -931,7 +931,7 @@ impl Cluster {
             changed
         };
         if changed {
-            // the rows and TURN secrets of members gone from the list are forgotten (plans/Edge-Node2.md §4.6)
+            // the rows and TURN secrets of members gone from the list are forgotten (plans/archive/Edge-Node2.md §4.6)
             let keep: Vec<String> = lock(&self.known)
                 .members
                 .iter()
@@ -1045,7 +1045,7 @@ impl Dialer {
         prepare(&config)?;
         let timeout = config.connect_timeout;
         // replication notes writes from now on, and keeps its notes across links and dialers (plans/archive/Edge-Node.md §5.2)
-        // not for a front pairing, which carries none (plans/Edge-Node2.md §4.7)
+        // not for a front pairing, which carries none (plans/archive/Edge-Node2.md §4.7)
         let replica = config
             .web
             .as_ref()
@@ -1056,7 +1056,7 @@ impl Dialer {
                 let facade = factory.entity()?;
                 moqui_core::edge::replica::enable(&facade, &settings.sets)
             });
-        // the list kept from the last run, and the ids learned (plans/Edge-Node2.md §4.6)
+        // the list kept from the last run, and the ids learned (plans/archive/Edge-Node2.md §4.6)
         let mut known = Known::load(config.members_file.as_deref(), &config.url, &config.pin);
         let configured: Vec<String> = config
             .edge_id
@@ -1093,7 +1093,7 @@ impl Dialer {
     }
 
     /// The link as the screens show it: the link that carries the work, else the first linked, else the first; with
-    /// each edge member's link in `members` (plans/Edge-Node2.md §4.6).
+    /// each edge member's link in `members` (plans/archive/Edge-Node2.md §4.6).
     pub fn status(&self) -> LinkStatus {
         let work = *self.cluster.work.borrow();
         let mut members = Vec::new();
@@ -1242,7 +1242,7 @@ pub(crate) async fn offer_on(client: Option<LinkClient>, timeout: Duration) -> R
     }
 }
 
-/// Send `setup` on `client`'s up connection; to a front node (`front`, plans/Edge-Node2.md §4.7) without this node's
+/// Send `setup` on `client`'s up connection; to a front node (`front`, plans/archive/Edge-Node2.md §4.7) without this node's
 /// SIP domain, which is its edge pairing's.
 pub(crate) async fn configure_on(
     client: Option<LinkClient>,
@@ -1265,7 +1265,7 @@ pub(crate) async fn configure_on(
 /// The edge member's instance id, from its Hello, before the link carries anything: on a link dialed for a member of
 /// the list, that member's; not this node's own; and no live member of this node's cluster (plans/archive/Edge-Node.md
 /// §5.4). An edge node that took another media node's id would get that node's call signaling and media row; it is
-/// refused, as a changed key is. The id is learned then (plans/Edge-Node2.md §4.6): the link's key is pinned, and every
+/// refused, as a changed key is. The id is learned then (plans/archive/Edge-Node2.md §4.6): the link's key is pinned, and every
 /// member of the edge cluster has it.
 async fn check_peer(cluster: &Cluster, config: &LocalConfig, expected: Option<&str>, seen: &str) -> Result<(), String> {
     super::check_edge_member(expected, seen, &config.instance_id)?;
@@ -1282,7 +1282,7 @@ async fn check_peer(cluster: &Cluster, config: &LocalConfig, expected: Option<&s
     Ok(())
 }
 
-/// What of this node's own an edge member's id `id` would be (plans/Edge-Node2.md §4.6, §4.11): this node, a member of
+/// What of this node's own an edge member's id `id` would be (plans/archive/Edge-Node2.md §4.6, §4.11): this node, a member of
 /// its cluster (a `ClusterMember` row, live or not: an offline member's signaling must not go to the edge node), or a
 /// media node of its own (a `CallMediaNode` row the edge link did not write); `None` when it is none of them. Messages
 /// for an id with a link route go over that link (`moqui_core::edge::signal::send`), so an edge node that took such an
@@ -1322,7 +1322,7 @@ const STOPPING_TOLD: Duration = Duration::from_secs(1);
 /// How often a member that is starting pings, so its link says it is live soon after it is.
 const STARTING_PING: Duration = Duration::from_millis(500);
 
-/// Whether the node a link reached has the role its pairing expects (plans/Edge-Node2.md §4.7): a front pairing's
+/// Whether the node a link reached has the role its pairing expects (plans/archive/Edge-Node2.md §4.7): a front pairing's
 /// ([`LocalConfig::front`]) a front node, an edge pairing's any other. A pairing whose node changed its role is refused,
 /// so the operator pairs again and the pairing lands where it belongs.
 pub(crate) fn role_matches(config: &LocalConfig, role: &str) -> Result<(), String> {
@@ -1342,7 +1342,7 @@ pub(crate) fn role_matches(config: &LocalConfig, role: &str) -> Result<(), Strin
     }
 }
 
-/// The pairing the edge node keys this node by, as its Hello answer said (plans/Edge-Node2.md §4.4): this server's
+/// The pairing the edge node keys this node by, as its Hello answer said (plans/archive/Edge-Node2.md §4.4): this server's
 /// queue rows and receipts are kept by it from now (`moqui_core::edge::queue::set_pairing_id`). When `edge/node@pairing`
 /// says another, or nothing, that is logged as an error and the runtime's `.env` is written again with this one.
 fn note_pairing(config: &LocalConfig, pairing: &str) {
@@ -1530,12 +1530,12 @@ async fn link_once(
         if let Some(misdirected) = super::misdirected(expected.as_deref(), &up.edge.instance_id) {
             return Err(LinkError::Failed(misdirected));
         }
-        // a front pairing reaches a front node, an edge pairing anything else (plans/Edge-Node2.md §4.7)
+        // a front pairing reaches a front node, an edge pairing anything else (plans/archive/Edge-Node2.md §4.7)
         role_matches(&config, &up.edge.role).map_err(LinkError::Refused)?;
         check_peer(&cluster, &config, expected.as_deref(), &up.edge.instance_id)
             .await
             .map_err(LinkError::Refused)?;
-        // the link to the URL this node paired with is its member's from now (plans/Edge-Node2.md §4.6)
+        // the link to the URL this node paired with is its member's from now (plans/archive/Edge-Node2.md §4.6)
         if expected.is_none() {
             cluster
                 .adopt(shared.serial, &up.edge.instance_id)
@@ -1571,7 +1571,7 @@ async fn link_once(
     // the messages of calls whose media is on this edge member go over this link (moqui_core::edge::signal)
     let _route = SignalRoute::start(&config, &up);
     // each edge member is a media node and SIP node of its own: its rows and TURN secret from its own link
-    // (plans/Edge-Node2.md §4.6), following its Hello as its Pings tell it again (plans/archive/Runtime-Config.md RC11-b)
+    // (plans/archive/Edge-Node2.md §4.6), following its Hello as its Pings tell it again (plans/archive/Runtime-Config.md RC11-b)
     let media = MediaRows::start(&config, &up, &shared);
     // where the edge node takes this node's SSH clients, for its clone URLs (docs/interfaces/Git-Hosting.md)
     remember_ssh(&config, &up);
@@ -1590,7 +1590,7 @@ async fn link_once(
         up.generation,
         up.edge.name
     );
-    // the edge cluster's members, each dialed (plans/Edge-Node2.md §4.6); then the link that carries the work
+    // the edge cluster's members, each dialed (plans/archive/Edge-Node2.md §4.6); then the link that carries the work
     cluster.take_list(up.edge_members.clone());
     cluster.elect();
     let mut work_rx = cluster.work.subscribe();
@@ -1602,7 +1602,7 @@ async fn link_once(
     // a Ping's update of another node is warned of once per link
     let mut warned = false;
     loop {
-        // a front pairing's links carry no work (plans/Edge-Node2.md §4.7)
+        // a front pairing's links carry no work (plans/archive/Edge-Node2.md §4.7)
         let carries = *work_rx.borrow_and_update() == Some(shared.serial) && !config.front;
         if carries && work.is_none() {
             tracing::info!("The edge link to {} carries this node's work up", config.url);
@@ -1644,7 +1644,7 @@ async fn link_once(
                 if !cluster.stopped.load(Ordering::Acquire) && !*shutdown.borrow() {
                     return Ended::Stopped;
                 }
-                // a member stopping says so before its links close, so it gets no new work (plans/Edge-Node2.md §4.4)
+                // a member stopping says so before its links close, so it gets no new work (plans/archive/Edge-Node2.md §4.4)
                 cluster.stopping.store(true, Ordering::Release);
                 // the state alone, read from nothing: the server may be stopping under it
                 let status = super::status_to_proto(MemberState::Stopping, &[]);
@@ -1669,7 +1669,7 @@ async fn link_once(
                 if let Some(telemetry) = &cluster.telemetry {
                     telemetry.record_duration("moqui.edgelink.rtt", rtt.as_secs_f64(), Default::default());
                 }
-                // a member that joined or left the edge cluster is seen within a Ping (plans/Edge-Node2.md §4.6)
+                // a member that joined or left the edge cluster is seen within a Ping (plans/archive/Edge-Node2.md §4.6)
                 cluster.take_list(pinged.members);
                 // the edge node's Hello again: what it runs changed while the link is up (plans/archive/Runtime-Config.md
                 // RC11-b)
@@ -1758,7 +1758,7 @@ fn offers_changed(before: &EdgeInfo, after: &EdgeInfo) -> bool {
 /// in the background: the clone URLs of this node name the edge node's SSH tunnel when its own `ssh_public_*` are not
 /// set. A failure is logged at debug and the last offer kept; the wizard's offer and Configure keep it current too. With
 /// a front pairing as well, only its links: the SSH tunnel port is the front's, and an edge node behind it binds none
-/// (plans/Edge-Node2.md §4.7).
+/// (plans/archive/Edge-Node2.md §4.7).
 fn remember_ssh(config: &LocalConfig, up: &UpLink) {
     if !config.front
         && !moqui_core::context::conf_env::setting(moqui_core::edge::FRONT_URL)
@@ -1820,7 +1820,7 @@ impl Drop for SignalRoute {
     }
 }
 
-/// The edge member's `CallMediaNode` and `SipNode` rows and its TURN secret, from each link (plans/Edge-Node2.md §4.6):
+/// The edge member's `CallMediaNode` and `SipNode` rows and its TURN secret, from each link (plans/archive/Edge-Node2.md §4.6):
 /// every member of an edge cluster is a media node and SIP node of its own, with its own public addresses, so a call's
 /// legs are all on the member its call chose, and a phone rings through the member its binding names. Only the
 /// replication sender of a clustered local node writes the rows (`keep_media_node`), so each edge member has one row,
@@ -1847,7 +1847,7 @@ impl MediaRows {
             task: None,
             follow: None,
         };
-        // a front node is no media node or SIP node, and has no TURN (plans/Edge-Node2.md §4.7)
+        // a front node is no media node or SIP node, and has no TURN (plans/archive/Edge-Node2.md §4.7)
         let Some(factory) = config
             .web
             .as_ref()
@@ -2001,12 +2001,12 @@ async fn write_rows(factory: Weak<ExecutionContextFactory>, row: EdgeInfo, rows:
 }
 
 /// The edge member's `CallMediaNode` and `SipNode` rows while this link lasts (plans/archive/Edge-Node.md §5.4), on the
-/// member of a clustered local node that is the replication sender (`role`, plans/Edge-Node2.md §4.4) and on no other:
+/// member of a clustered local node that is the replication sender (`role`, plans/archive/Edge-Node2.md §4.4) and on no other:
 /// written when it becomes the sender and again every `every`, from the link's liveness, so they go stale (and their
 /// calls end, `expire#Calls`) only when the link has been down past the nodes' grace. With this node's
 /// `edge/node@calls-enabled` off the media row is draining, read again each time, so the wizard's choice holds (E10
 /// calls). The SIP row's realm is the Hello's until a Configure's offer says another ([`Dialer::note_configured`]),
-/// which writes the row at once. Every link runs one, for its own edge member (plans/Edge-Node2.md §4.6); the fallbacks
+/// which writes the row at once. Every link runs one, for its own edge member (plans/archive/Edge-Node2.md §4.6); the fallbacks
 /// are the work link's ([`keep_fallbacks`]).
 ///
 /// Media and SIP are decided again at each turn from the member's Hello as `edge` has it now, which a Ping that told
@@ -2118,7 +2118,7 @@ impl Work {
             return none();
         };
         let mut tasks = Vec::new();
-        // one member of a clustered local node sends replication and keeps the link's own rows (plans/Edge-Node2.md §4.4)
+        // one member of a clustered local node sends replication and keeps the link's own rows (plans/archive/Edge-Node2.md §4.4)
         let member = factory
             .upgrade()
             .and_then(|factory| moqui_core::cluster::instance_id(&factory))

@@ -58,7 +58,7 @@ pub fn calls_enabled() -> bool {
 }
 
 /// The edge nodes whose rows the links may keep: each edge node, or each member of an edge cluster (a media node and
-/// SIP node of its own, plans/Edge-Node2.md §4.6), added as its link comes up ([`allow_row`]), all cleared by unpairing
+/// SIP node of its own, plans/archive/Edge-Node2.md §4.6), added as its link comes up ([`allow_row`]), all cleared by unpairing
 /// ([`forget_rows`]), each under the lock, so a row written by a heartbeat or an Apply in flight is never made again
 /// after unpairing removed it.
 #[derive(Default)]

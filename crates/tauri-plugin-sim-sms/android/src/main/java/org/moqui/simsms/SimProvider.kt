@@ -14,7 +14,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * The store (plans/Comms-Messaging2.md §2): Android's Telephony provider, which the app writes as the default SMS app
+ * The store (plans/archive/Comms-Messaging2.md §2): Android's Telephony provider, which the app writes as the default SMS app
  * (a received SMS into the inbox, a sent one into the outbox and then sent or failed, an MMS with its `addr` and `part`
  * rows) and its pages read; the app keeps no copy. The rows go to Rust as JSON (the crate's `phone::Row`): `{kind, id,
  * date (ms), threadId, subId, outgoing, status, sender: {raw, e164}, text, parts: [{partId, contentType, name, size}],
@@ -140,17 +140,24 @@ object SimProvider {
         else -> "draft"
     }
 
+    /** A notification row's `st`: held for the user's Download (on mobile data, by the setting), or being fetched. */
+    private const val ST_HELD = 0x80L
+    private const val ST_DOWNLOADING = 0x81L
+
+    /** A fetch with no answer this long (seconds) is shown failed, with Retry (its process may have gone). */
+    private const val DOWNLOAD_STALE_S = 600L
+
     private fun mmsStatus(box: Long, mType: Long): String = when {
+        mType == M_NOTIFICATION_IND.toLong() -> "downloading"
         box == 1L -> "received"
         box == 2L -> "sent"
         box == 4L -> "sending"
         box == 5L -> "failed"
-        mType == M_NOTIFICATION_IND.toLong() -> "received"
         else -> "draft"
     }
 
     private val SMS_COLUMNS = arrayOf("_id", "thread_id", "address", "body", "date", "type", "status", "read", "sub_id")
-    private val MMS_COLUMNS = arrayOf("_id", "thread_id", "date", "msg_box", "m_type", "read", "sub_id", "retr_st", "sub")
+    private val MMS_COLUMNS = arrayOf("_id", "thread_id", "date", "msg_box", "m_type", "read", "sub_id", "retr_st", "sub", "st", "date_sent")
 
     /** An SMS row of the cursor as JSON. */
     private fun smsRow(context: Context, cursor: Cursor, recipients: JSONArray?): JSONObject {
@@ -196,9 +203,18 @@ object SimProvider {
             )
         }
         var text = texts.joinToString("\n")
+        var status = mmsStatus(box, mType)
         if (mType == M_NOTIFICATION_IND.toLong()) {
-            val failed = (cursor.long("retr_st") ?: 0L) >= 192L
-            text = context.getString(if (failed) R.string.sim_sms_mms_failed else R.string.sim_sms_mms_waiting)
+            // not fetched yet: held for the user's Download, being fetched, or failed (or no answer for long) with Retry
+            val held = cursor.long("st") == ST_HELD
+            // the fetch's start: a notification's date_sent (a fetch by hand sets it), else its date
+            val started = maxOf(cursor.long("date") ?: 0L, cursor.long("date_sent") ?: 0L)
+            val stale = System.currentTimeMillis() / 1000 - started > DOWNLOAD_STALE_S
+            val failed = (cursor.long("retr_st") ?: 0L) >= 192L || (!held && stale)
+            status = if (failed) "downloadFailed" else if (held) "notDownloaded" else "downloading"
+            text = context.getString(
+                if (failed) R.string.sim_sms_mms_failed else if (held) R.string.sim_sms_mms_held else R.string.sim_sms_mms_waiting,
+            )
         }
         val sender = if (box == 1L) {
             context.contentResolver.query(
@@ -214,7 +230,7 @@ object SimProvider {
             .put("threadId", threadId)
             .put("subId", subId ?: JSONObject.NULL)
             .put("outgoing", box != 1L)
-            .put("status", mmsStatus(box, mType))
+            .put("status", status)
             .put("sender", sender ?: JSONObject.NULL)
             .put("text", text)
             .put("parts", parts)
@@ -463,28 +479,75 @@ object SimProvider {
         return id
     }
 
-    /** A notification's fetch failed (`X-Mms-Retrieve-Status`, or a transient failure): kept, shown not fetched. */
+    /** A notification's fetch failed (`X-Mms-Retrieve-Status`, or a transient failure): kept, shown not fetched, Retry. */
     fun setNotificationFailed(context: Context, id: Long, status: Int) {
         context.contentResolver.update(
-            Uri.withAppendedPath(MMS, id.toString()), ContentValues().apply { put("retr_st", status) }, null, null,
+            Uri.withAppendedPath(MMS, id.toString()),
+            ContentValues().apply {
+                put("retr_st", status)
+                putNull("st")
+            },
+            null, null,
+        )
+    }
+
+    /** A notification held on mobile data for the user's Download (the setting off). */
+    fun setHeld(context: Context, id: Long) {
+        context.contentResolver.update(
+            Uri.withAppendedPath(MMS, id.toString()), ContentValues().apply { put("st", ST_HELD) }, null, null,
         )
     }
 
     /**
+     * A notification being fetched (again): its failure and hold cleared, the fetch's start in its `date_sent` (seconds;
+     * a notification has none of its own) for the stale check, so its `date`, and its place in the thread, stay.
+     */
+    fun setDownloading(context: Context, id: Long) {
+        context.contentResolver.update(
+            Uri.withAppendedPath(MMS, id.toString()),
+            ContentValues().apply {
+                put("st", ST_DOWNLOADING)
+                putNull("retr_st")
+                put("date_sent", System.currentTimeMillis() / 1000)
+            },
+            null, null,
+        )
+    }
+
+    /**
+     * A notification of thread `threadId` not fetched (row `id`), for a fetch by hand: `{contentLocation,
+     * transactionId}` and its SIM, or null for a row that is not one.
+     */
+    fun notificationOf(context: Context, id: Long, threadId: Long): Pair<JSONObject, Int?>? {
+        return context.contentResolver.query(
+            Uri.withAppendedPath(MMS, id.toString()), arrayOf("thread_id", "m_type", "ct_l", "tr_id", "sub_id"), null, null, null,
+        ).each { cursor ->
+            if (cursor.long("thread_id") != threadId || cursor.long("m_type") != M_NOTIFICATION_IND.toLong()) return@each null
+            Pair(
+                JSONObject().put("contentLocation", cursor.text("ct_l") ?: "").put("transactionId", cursor.text("tr_id") ?: ""),
+                cursor.long("sub_id")?.toInt()?.takeIf { it >= 0 },
+            )
+        }.filterNotNull().firstOrNull()
+    }
+
+    /**
      * A fetched MMS (`SimSmsNative.mmsDownloaded`'s answer) written to the inbox with its addresses and parts, in
-     * place of its notification: its row id.
+     * place of its notification: its row id. As AOSP does, its `date` is when it came here (written once, so its event
+     * id `m:<_id>:<date>` and an import of it again stay the same) and the PDU's Date its `date_sent`: a message sent
+     * before a read elsewhere but fetched after it stays unread by that read's cutoff.
      */
     fun writeRetrieved(context: Context, fetched: JSONObject, notificationId: Long, subId: Int?): Long? {
         val from = fetched.optString("from", "").takeIf { it.isNotEmpty() && it != "null" }
         val to = jsonStrings(fetched.optJSONArray("to"))
         val cc = jsonStrings(fetched.optJSONArray("cc"))
         val people = listOfNotNull(from) + to + cc
-        val date = if (fetched.isNull("date")) System.currentTimeMillis() else fetched.optLong("date")
+        val arrived = System.currentTimeMillis()
+        val sent = if (fetched.isNull("date")) arrived else fetched.optLong("date")
         val values = ContentValues().apply {
             put("m_type", M_RETRIEVE_CONF)
             put("msg_box", 1)
-            put("date", date / 1000)
-            put("date_sent", date / 1000)
+            put("date", arrived / 1000)
+            put("date_sent", sent / 1000)
             put("read", 0)
             put("seen", 0)
             put("v", 0x12)
@@ -562,6 +625,28 @@ object SimProvider {
         val args = arrayOf(threadId.toString())
         context.contentResolver.update(Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)", args)
         context.contentResolver.update(Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)", args)
+    }
+
+    /**
+     * A thread's rows dated up to `until` (epoch ms; an MMS's date is in seconds) read and seen: the server's clear of a
+     * read elsewhere, which a newer text must outlast. How many of its rows are unread still.
+     */
+    fun markReadUntil(context: Context, threadId: Long, until: Long): Int {
+        val values = ContentValues().apply {
+            put("read", 1)
+            put("seen", 1)
+        }
+        context.contentResolver.update(
+            Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND date <= ? AND (read = 0 OR seen = 0)",
+            arrayOf(threadId.toString(), until.toString()),
+        )
+        // an MMS's date is whole seconds: one of the cutoff's second came after it, unless the cutoff is a whole second
+        val mmsDate = if (until % 1000 == 0L) "date <= ?" else "date < ?"
+        context.contentResolver.update(
+            Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND $mmsDate AND (read = 0 OR seen = 0)",
+            arrayOf(threadId.toString(), (until / 1000).toString()),
+        )
+        return unreadOf(context, threadId)
     }
 
     /** A thread deleted (its texts and pictures). */

@@ -621,7 +621,7 @@ fn a_read_on_another_device_sends_no_push_and_a_clear() {
     assert_eq!(number(&out, "droppedCount"), 1);
 }
 
-/// A SIM room (plans/Comms-Messaging2.md §2): the phone of its `CbtSim` bridge (the bridge's `deviceLoginKey`) gets
+/// A SIM room (plans/archive/Comms-Messaging2.md §2): the phone of its `CbtSim` bridge (the bridge's `deviceLoginKey`) gets
 /// none of the room's message pushes, since it notified from the SIM already, but a clear of its owner's read, which it
 /// was never sent a push of; the owner's other devices as before.
 #[test]
@@ -653,6 +653,26 @@ fn a_sim_rooms_phone_gets_no_message_push_but_the_clear() {
             ("fromDate", Value::I64(0)),
         ],
     );
+    // the room's SIM texts as the phone posted them: two read, and one past the read (a newer text the phone has)
+    for (id, seq, external) in [
+        ("SIMX1", 0, "s:4:1796000000000"),
+        ("SIMX2", 1, "m:9:1796000005000:2"),
+        ("SIMX3", 999_999, "s:12:1796000009000"),
+    ] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatEventExternal",
+            &[
+                ("chatEventExternalId", text(id)),
+                ("chatRoomId", text(&bed.room)),
+                ("eventSeq", Value::I64(seq)),
+                ("chatBridgeId", text("SIM1")),
+                ("externalRoomId", text("+18015550142")),
+                ("externalEventId", text(external)),
+                ("originEnumId", text("CeoInbound")),
+            ],
+        );
+    }
     login("alice");
     send(&bed.room, "<p>Hello</p>", &[]);
     run(bed.now);
@@ -663,11 +683,66 @@ fn a_sim_rooms_phone_gets_no_message_push_but_the_clear() {
     let clears = bed.net.take();
     assert_eq!(devices(&clears), set(["BOB-PHONE", "BOB-WEB"]));
     assert!(clears.iter().all(|post| payload(post)["kind"] == "clear"));
+    // the phone's clear names the room's key on its SIM bridge and the newest SIM text read (not the one past the
+    // read), which its SIM texts mark read up to; the web's names neither
+    for post in &clears {
+        let said = payload(post);
+        let phone = devices(std::slice::from_ref(post)).contains("BOB-PHONE");
+        assert_eq!(
+            said["simReadDate"],
+            if phone {
+                serde_json::json!(1_796_000_005_000_i64)
+            } else {
+                serde_json::Value::Null
+            },
+            "{said}"
+        );
+        assert_eq!(
+            said["simRoom"],
+            if phone {
+                serde_json::json!("+18015550142")
+            } else {
+                serde_json::Value::Null
+            },
+            "{said}"
+        );
+    }
     // another user's read sends the phone nothing
     login("dave");
     ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
     run(bed.now + 2_000);
     assert!(!devices(&bed.net.take()).contains("BOB-PHONE"));
+    // a room with no SIM text read (its only ones the desktop's, waiting for the phone): no clear, which would read
+    // nothing on the phone
+    for id in ["SIMX1", "SIMX2", "SIMX3"] {
+        update(
+            &bed.facade,
+            "moqui.chat.ChatEventExternal",
+            &[("chatEventExternalId", id)],
+            &[("externalEventId", text(&format!("pending:{id}")))],
+        );
+    }
+    login("alice");
+    send(&bed.room, "<p>Again</p>", &[]);
+    run(bed.now + 3_000);
+    bed.net.take();
+    login("bob");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 4_000);
+    let clears = bed.net.take();
+    assert!(devices(&clears).contains("BOB-WEB"));
+    assert!(!devices(&clears).contains("BOB-PHONE"));
+}
+
+/// A SIM text's origin date is the third part of its external id (`s:<_id>:<date>`, `m:<_id>:<date>:2`); another id
+/// has none.
+#[test]
+fn a_sim_texts_date_is_read_from_its_external_id() {
+    assert_eq!(sim_event_date("s:4:1796000000000"), Some(1_796_000_000_000));
+    assert_eq!(sim_event_date("m:9:1796000005000:2"), Some(1_796_000_005_000));
+    for other in ["s:4", "x:4:17", "s:4:", "s:4:12a", "$event:server", ""] {
+        assert_eq!(sim_event_date(other), None, "{other}");
+    }
 }
 
 /// Rule 4: on do not disturb the pushes are held, and go as one summary per room and device when it ends.
@@ -1423,7 +1498,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     assert_eq!(said["senderAvatarUrl"], url.as_str());
 }
 
-/// The phone's contacts name a text's sender (plans/Comms-Messaging2.md §4): a push of an outside sender whose id is an
+/// The phone's contacts name a text's sender (plans/archive/Comms-Messaging2.md §4): a push of an outside sender whose id is an
 /// E.164 number (an SMS or RCS bridge's) carries it as `senderAddress`, in the payload that goes sealed; no other id.
 #[test]
 fn a_push_carries_an_outside_senders_number() {
@@ -2035,7 +2110,7 @@ fn a_test_push_goes_the_full_path_to_the_device() {
 }
 
 /// A ring to a device with keys has its caller and call sealed: only its kind and registration in clear text. A phone
-/// leg's number (`callerNumber`, plans/Comms-Messaging2.md §4) is in the sealed part alone: a device without keys gets
+/// leg's number (`callerNumber`, plans/archive/Comms-Messaging2.md §4) is in the sealed part alone: a device without keys gets
 /// none.
 #[test]
 fn a_ring_to_a_keyed_device_is_sealed() {
@@ -2081,7 +2156,7 @@ fn a_ring_to_a_keyed_device_is_sealed() {
     assert_eq!(unified["callerNumber"], "+18015550142");
 }
 
-/// A contacts change (plans/Comms-Messaging2.md §4) is a normal-priority data message of its kind and registration,
+/// A contacts change (plans/archive/Comms-Messaging2.md §4) is a normal-priority data message of its kind and registration,
 /// sealed as a notification is, with one collapse key per device; never a title or a link.
 #[test]
 fn a_contacts_change_is_a_quiet_sealed_message() {
@@ -2118,7 +2193,7 @@ fn a_contacts_change_is_a_quiet_sealed_message() {
     );
 }
 
-/// A SIM bridge's send (plans/Comms-Messaging2.md §2) is a high-priority data message of its kind, registration and
+/// A SIM bridge's send (plans/archive/Comms-Messaging2.md §2) is a high-priority data message of its kind, registration and
 /// bridge, sealed as a notification is, with one collapse key a bridge; never a title or a link.
 #[test]
 fn a_sim_send_is_an_urgent_sealed_message_of_its_bridge() {

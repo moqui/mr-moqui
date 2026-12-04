@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  * the app does not ask again by itself: the notification check's Contacts row asks on the user's tap ([fix]).
  *
  * The name and photo of a caller or a texter come from here too ([lookup], [photos]), the contacts the sync brings
- * from the server's books included ([ContactsSync], plans/Comms-Messaging2.md §4).
+ * from the server's books included ([ContactsSync], plans/archive/Comms-Messaging2.md §4).
  */
 object PhoneBook {
     private const val TAG = "moqui-contacts"
@@ -107,7 +107,7 @@ object PhoneBook {
 
     /**
      * The contact the phone has for [number] (`PhoneLookup` over every account, the synced contacts too;
-     * plans/Comms-Messaging2.md §4): its name and photo for a call or a text from it; null for none, for no number, or
+     * plans/archive/Comms-Messaging2.md §4): its name and photo for a call or a text from it; null for none, for no number, or
      * without the permission (never asked here). A quick indexed query.
      */
     fun lookup(context: Context, number: String?): Contact? {

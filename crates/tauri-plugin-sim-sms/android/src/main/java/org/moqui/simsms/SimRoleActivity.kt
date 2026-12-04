@@ -14,7 +14,7 @@ import android.provider.Telephony
 import kotlin.concurrent.thread
 
 /**
- * The role's question (plans/Comms-Messaging2.md §2, *Taking the role*), a translucent activity of the library's own
+ * The role's question (plans/archive/Comms-Messaging2.md §2, *Taking the role*), a translucent activity of the library's own
  * (it names no activity of the app's): first the app's warning that RCS chats on this SIM fall back to SMS and MMS while
  * MR Moqui is the texting app, with Continue or Cancel; only on Continue Android's role dialog
  * (`RoleManager.createRequestRoleIntent(ROLE_SMS)` from Android 10, `ACTION_CHANGE_DEFAULT` below). With the role, the

@@ -214,7 +214,7 @@ feature("a bridge administrator maps a room to a bridge in its settings, changes
     },
 })
 
-// iMessage through BlueBubbles Server on the user's Mac (plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): the
+// iMessage through BlueBubbles Server on the user's Mac (plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): the
 // network's seed and labels; an administrator's plain-http Mac on a public host refused; a user's private address refused (or
 // notAvailable in a build without the adapter); the owner's own tapback from their iPhone is theirs and goes back nowhere,
 // once by its guid, and our send's echo is left. The adapter's walk is crates/moqui-channels/src/bluebubbles/tests.rs.

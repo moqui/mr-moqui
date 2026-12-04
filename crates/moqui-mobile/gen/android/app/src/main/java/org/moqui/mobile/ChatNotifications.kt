@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -347,7 +348,7 @@ object ChatNotifications {
         val channel = ChatRules.channel("message", mention, call, payload.optBoolean("external", false))
         val roomName = payload.optString("roomName", "").takeIf { it.isNotEmpty() && it != "null" }
         // an outside sender's number (`senderAddress`, sealed: a text's sender on an SMS or RCS bridge): their name and
-        // photo from the phone's contacts, the synced ones too (plans/Comms-Messaging2.md §4), before the server's
+        // photo from the phone's contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), before the server's
         val contact = PhoneBook.lookup(context, ChatRules.text(payload.optString("senderAddress", "")))
         // no sender (a push of an encrypted room may name none): the room, else the app
         val sender = contact?.name ?: payload.optString("senderName", "").takeIf { it.isNotEmpty() && it != "null" }
@@ -499,7 +500,8 @@ object ChatNotifications {
      * or a reply's message), or with none (the room shown in the app, the page's read, a mute) up to its newest here: no
      * message at or below that shows again, and its notification goes when what it shows is read, a newer message staying
      * ([ChatRules.RoomOrder.read]). The summary goes only when no other room of the account shows, by Android's list and
-     * the rooms posted here (the list lags a post), read in the lock with the cancels.
+     * the rooms posted here (the list lags a post), read in the lock with the cancels. After a Reply from the shade it
+     * comes through [afterReply], since Android 15 and later drop a cancel during the reply.
      */
     fun clear(context: Context, account: String, room: String, upTo: Long? = null): Boolean {
         val plain = ChatRules.plainId(room) ?: return true
@@ -527,6 +529,73 @@ object ChatNotifications {
             }
         }
         return true
+    }
+
+    /** `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (Android 15), which a post again must not carry. */
+    private const val LIFETIME_EXTENDED = 0x10000
+
+    /** How long a cancel after a post again waits for Android to have posted it. */
+    private const val REPOST_MS = 1000L
+
+    /** Where [afterReply]'s work waits out [REPOST_MS], so no thread of the app's (Native.work's) is held for it. */
+    private val later by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { run -> Thread(run, "moqui-reply").apply { isDaemon = true } }
+    }
+
+    /**
+     * What follows a Reply from the room's notification in the shade, `work` (its [clear] or [repost], the failed reply's
+     * notice, then the receiver's `finish`): on Android 15 and later, which keep the notification while a direct reply is
+     * under way and drop the app's cancel, the notification is posted again without that hold first ([endReply]) and
+     * `work` runs [REPOST_MS] later on a thread of its own, holding none of the app's; else at once. [repost]'s cancel
+     * of a room with nothing posted here holds then too.
+     */
+    fun afterReply(context: Context, account: String, room: String, work: () -> Unit) {
+        val tag = ChatRules.plainId(room)?.let { ChatRules.tag(account, it) }
+        val reposted = tag != null && synchronized(pending) { endReply(context, tag) }
+        if (reposted) {
+            try {
+                // an error of the work is logged (a scheduled task's is otherwise kept in its future, unseen); the work's
+                // own finally still finishes the receiver
+                val logged = Runnable {
+                    try {
+                        work()
+                    } catch (err: Throwable) {
+                        Log.e(TAG, "The reply's clear failed", err)
+                    }
+                }
+                later.schedule(logged, REPOST_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                return
+            } catch (err: java.util.concurrent.RejectedExecutionException) {
+                Log.w(TAG, "The reply's clear was not put off: ${err.message}")
+            }
+        }
+        work()
+    }
+
+    /**
+     * The room's notification `tag` posted again as it shows, quietly and without [LIFETIME_EXTENDED], after a Reply from
+     * it in the shade: while a direct reply is under way Android 15 and later keep the notification and drop the app's
+     * cancel, until the app posts it again. Whether it was posted: a cancel then waits [REPOST_MS], since Android posts an
+     * update a moment after it is asked and cancels at once. Called in the lock of `pending`.
+     */
+    private fun endReply(context: Context, tag: String): Boolean {
+        // below Android 15 a cancel during a reply holds
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val shown = try {
+            manager.activeNotifications.firstOrNull { it.id == ROOM_ID && it.tag == tag }
+        } catch (err: Exception) {
+            null
+        } ?: return false
+        val again = shown.notification
+        again.flags = (again.flags or Notification.FLAG_ONLY_ALERT_ONCE) and LIFETIME_EXTENDED.inv()
+        return try {
+            manager.notify(tag, ROOM_ID, again)
+            true
+        } catch (err: SecurityException) {
+            // notifications turned off meanwhile
+            false
+        }
     }
 
     /** The tag of a room's notice that a reply (`what` reply) or a read (read) from a notification failed. */

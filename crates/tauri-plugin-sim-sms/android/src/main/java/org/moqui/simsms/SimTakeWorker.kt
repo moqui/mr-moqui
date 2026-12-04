@@ -17,7 +17,7 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
 /**
- * The take (plans/Comms-Messaging2.md §2, *Out*): the server's deliveries for the phone (`/qapps/simOutbox`) sent on
+ * The take (plans/archive/Comms-Messaging2.md §2, *Out*): the server's deliveries for the phone (`/qapps/simOutbox`) sent on
  * the SIM, and the crate's queue fed to the outbox, in Rust (`SimSmsNative.take`). Expedited for a `simSend` push (FCM
  * may lower a push's priority that shows nothing, so the push only starts this); at the front; and every 15 minutes
  * while the sync is on.

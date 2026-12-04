@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's contacts sync with the server's CardDAV books (plans/Comms-Messaging2.md §4), the part that is the app's
+//! The phone's contacts sync with the server's CardDAV books (plans/archive/Comms-Messaging2.md §4), the part that is the app's
 //! Rust: turning it on and off for an account, its state for the shell's phone check, and the network part of each sync,
 //! which the Kotlin sync adapter (`gen/android/.../ContactsSync.kt`) asks for through JNI (`Native.contactsSync`) and
 //! answers with `moqui_client::carddav` ([`sync`]).

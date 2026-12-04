@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The members of the edge cluster a local node links to (plans/Edge-Node2.md §4.6), as far as they need no network.
+//! The members of the edge cluster a local node links to (plans/archive/Edge-Node2.md §4.6), as far as they need no network.
 //!
 //! Every edge member's Hello answer, and each answer to a Ping, lists the cluster's live members with their own link
 //! addresses (`edge@link-url`). The local node dials each one ([`plan`]), checks that a link dialed for a member reaches
@@ -35,7 +35,7 @@ const MAX_URL: usize = moqui_core::edge::cluster_list::MAX_LINK_URL;
 pub(crate) const PAIRED_URL_AFTER: u32 = 2;
 /// The file under the runtime directory that keeps the list.
 const FILE: &str = "db/edge_members";
-/// The front pairing's list (plans/Edge-Node2.md §4.7).
+/// The front pairing's list (plans/archive/Edge-Node2.md §4.7).
 const FRONT_FILE: &str = "db/front_members";
 
 /// One member of an edge cluster as its list names it.
@@ -64,7 +64,7 @@ pub(crate) fn to_proto(list: &[EdgeMember]) -> Vec<proto::EdgeMember> {
         .collect()
 }
 
-/// Check a list an edge member sent, as input (plans/Edge-Node2.md §4.11): at most [`MAX_EDGE_MEMBERS`], each id a
+/// Check a list an edge member sent, as input (plans/archive/Edge-Node2.md §4.11): at most [`MAX_EDGE_MEMBERS`], each id a
 /// node id and named once, each address empty or an `https` URL with a host. A list that fails is not taken.
 pub(crate) fn check_list(list: &[EdgeMember]) -> Result<(), String> {
     if list.len() > MAX_EDGE_MEMBERS {
@@ -275,7 +275,7 @@ pub(crate) fn file(runtime: &Path) -> PathBuf {
     runtime.join(FILE)
 }
 
-/// Where the front pairing's list is kept under `runtime` (plans/Edge-Node2.md §4.7): apart from the edge pairing's.
+/// Where the front pairing's list is kept under `runtime` (plans/archive/Edge-Node2.md §4.7): apart from the edge pairing's.
 pub(crate) fn front_file(runtime: &Path) -> PathBuf {
     runtime.join(FRONT_FILE)
 }
@@ -319,7 +319,7 @@ pub(crate) struct Plan {
     pub paired_url: bool,
 }
 
-/// The links a local node keeps for `list` (plans/Edge-Node2.md §4.6): one per member, at its own address, else at
+/// The links a local node keeps for `list` (plans/archive/Edge-Node2.md §4.6): one per member, at its own address, else at
 /// `paired_url`. A member with no address and no link is reached only through the URL this node paired with, which
 /// runs while no member's link does: with no list yet (a first link, an edge node before E18), or when none is linked,
 /// no member without an address of its own has a link (that link dials the URL), and every link failed
@@ -372,7 +372,7 @@ pub(crate) fn plan(list: &[EdgeMember], paired_url: &str, links: &[LinkView]) ->
     plan
 }
 
-/// The list an edge member's Hello and Ping answers carry (plans/Edge-Node2.md §4.6): its cluster's live members by
+/// The list an edge member's Hello and Ping answers carry (plans/archive/Edge-Node2.md §4.6): its cluster's live members by
 /// their rows, in instance id order, at most [`MAX_EDGE_MEMBERS`], itself with its own address (`own_url`). Every member
 /// answers from the same rows by the database's clock, so their lists agree: the answering member is in it only while
 /// its own row is live too (or it has none, a node with no cluster row yet), never by its own say. An address that is

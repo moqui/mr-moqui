@@ -26,7 +26,7 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
 /**
- * The Blocked list's copy on the phone fetched again (plans/Comms-Messaging2.md §3, Screening and the Blocked list):
+ * The Blocked list's copy on the phone fetched again (plans/archive/Comms-Messaging2.md §3, Screening and the Blocked list):
  * Rust's `SimHost.refresh_screening`, which posts each signed-in account's `/qapps/phoneScreening` and keeps the
  * answers (an account not answering keeps its copy). Every [PERIOD_HOURS] hours under [UNIQUE], the one name the phone
  * APK's two plugins both schedule it under (KEEP), so with both one runs; and once now ([UNIQUE_NOW]) when the process

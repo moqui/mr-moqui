@@ -35,7 +35,7 @@ const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
-/// sync, plans/Comms-Messaging2.md §4). A row with no scope, made before there were scopes, is taken by each of them.
+/// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope, made before there were scopes, is taken by each of them.
 pub const APP_PASSWORD_SCOPES: [&str; 6] = ["dav", "ssh", "git", "xmpp", "ai", "carddav"];
 /// The scope of an XMPP sign-in ([`login_verified_app_password`]).
 const XMPP_SCOPE: &str = "xmpp";
@@ -1703,7 +1703,7 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
-        // and its contacts sync's app password ends (plans/Comms-Messaging2.md §4)
+        // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         revoke_key_app_passwords(&facade, &hashed);
     }
     Ok(updated > 0)
@@ -1754,7 +1754,7 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);
-    // and the app passwords made for it (the phone's contacts sync, plans/Comms-Messaging2.md §4)
+    // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
     move_key_app_passwords(&facade, &hashed, &renewed_hash);
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);

@@ -1,4 +1,4 @@
-// Spam & blocked in Chat's rail and rooms in a browser (plans/archive/Comms-Messaging.md §18.3 phase 11; plans/Comms-Messaging2.md
+// Spam & blocked in Chat's rail and rooms in a browser (plans/archive/Comms-Messaging.md §18.3 phase 11; plans/archive/Comms-Messaging2.md
 // §1 Tests): chat.walk.a has a text room the spam filter put out of sight (ChatWalkFixtures). The rail's Spam & blocked chip
 // counts it, and lists it with its Spam chip; the room has the spam banner, with Not spam and Report spam in place of the
 // composer, and its menu Block this number and Report spam. Not spam brings it back to the rail, with its composer. Report

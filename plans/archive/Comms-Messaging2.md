@@ -1,19 +1,36 @@
 # Comms Messaging 2
 
-Status 2026-12-03: built (MG1 to MG12, Dec 2 to 3), each batch reviewed and its findings fixed; §1's follow-ups but row 6 (moved to Future-Plans), §2 to §5 designed here and built. Its desktop shell parts ran on a Mac on 2026-12-03 (the palette's Recent and saved finds, the verification dialog and the call bar, each after a fix; [Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md#results)). Not yet tried on a phone, with iMessage or with live providers: the Android code is checked statically only (no NDK or JDK 17 on the build machine), and every phone, Mac and provider check is in [Testing-Needed](Testing-Needed.md#comms-on-a-phone). §1's Status lists what each phase built. The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
+> Archived 2026-12-04: built. MG1 to MG12 (Dec 2 to 3) built §1's follow-ups and §2 to §5. Then the close-out
+> (Dec 4), after a check of these designs against the code, built what they named that was not there yet: for the SIM
+> texts, Import again, the last sign-out's role notice, the other APK's notice, the account and a typed number for the
+> sync, dual SIM, blocked threads under Spam, the Blocked list refreshed after a block, the 15-minute line, the person
+> card's SIM way, contact photos as room avatars, pictures from a phone-only thread, an MMS fetched by hand with the
+> mobile-data hold, the read clear up to the server's read date, and Copy code; for the phone app, the conference after
+> Merge and the long 1 for voicemail; the owner's own iMessage edits and unsends; a deleted book share waking the
+> phones; and a phone's company and title over CardDAV. Also built: `check-android.sh` compiles the plugins' Kotlin,
+> and a chat Reply's notification goes on Android 15. Each batch had a fresh review until its findings were minor. What
+> is left is in [Future-Plans, Comms](../Future-Plans.md#comms) ("Left by Comms-Messaging2": a local user's photo on
+> pushes, a contact's department, Core-Telecom, visual voicemail, BlueBubbles' socket.io and iMessage's other limits).
+> The checks on a phone, with a Mac and with live providers are in
+> [Testing-Needed](../Testing-Needed.md#comms-on-a-phone). The guides are [SIM](../../docs/interfaces/SIM.md),
+> [iMessage](../../docs/interfaces/iMessage.md), [Sync](../../docs/interfaces/Sync.md),
+> [RCS](../../docs/interfaces/RCS.md) and [Mobile-Client](../../docs/ui/Mobile-Client.md). The status lines below are
+> as of the MG batches.
+
+Status 2026-12-03: built (MG1 to MG12, Dec 2 to 3), each batch reviewed and its findings fixed; §1's follow-ups but row 6 (moved to Future-Plans), §2 to §5 designed here and built. Its desktop shell parts ran on a Mac on 2026-12-03 (the palette's Recent and saved finds, the verification dialog and the call bar, each after a fix; [Mobile-Desktop-Exit-Checks](../Mobile-Desktop-Exit-Checks.md#results)). Not yet tried on a phone, with iMessage or with live providers: the Android code is checked statically only (no NDK or JDK 17 on the build machine), and every phone, Mac and provider check is in [Testing-Needed](../Testing-Needed.md#comms-on-a-phone). §1's Status lists what each phase built. The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](Comms-Messaging.md), is
 archived with its phases 0 to 22 built (2026-11-16 to 18): the phone layout, notifications, E2EE labels and E2EE by
 default, calls, reactions and details, the user's own number, business RCS and its rich features, block and spam,
 GroupMe, scheduled send, disappearing messages, invite links, text members of a room, events, stickers and location,
 screen security, and people across networks. Its design stays the reference for all of these, and its §19.1 holds
-the decisions made; the guides are [Comms](../docs/tools/Comms.md), [Mobile-Client](../docs/ui/Mobile-Client.md),
-[Chat-Bridges](../docs/interfaces/Chat-Bridges.md), [SMS](../docs/interfaces/SMS.md), [RCS](../docs/interfaces/RCS.md)
-and [GroupMe](../docs/interfaces/GroupMe.md).
+the decisions made; the guides are [Comms](../../docs/tools/Comms.md), [Mobile-Client](../../docs/ui/Mobile-Client.md),
+[Chat-Bridges](../../docs/interfaces/Chat-Bridges.md), [SMS](../../docs/interfaces/SMS.md), [RCS](../../docs/interfaces/RCS.md)
+and [GroupMe](../../docs/interfaces/GroupMe.md).
 
 This plan carries what that plan left: the small follow-ups its phases named (§1), and the four pieces of its §17 that
 are next: the phone's SIM texts (§2), the default phone app (§3), the Android contacts sync (§4) and the iMessage
 adapter (§5). Each of §2 to §5 needs a design before it is built. The checks on a real phone and with live providers
-are in [Testing-Needed](Testing-Needed.md#comms-on-a-phone); the rest of §17 (the Signal adapter, history imports,
-encrypted polls and events, GIF search, personal RCS, the "Left out" lists) is in [Future-Plans](Future-Plans.md#comms).
+are in [Testing-Needed](../Testing-Needed.md#comms-on-a-phone); the rest of §17 (the Signal adapter, history imports,
+encrypted polls and events, GIF search, personal RCS, the "Left out" lists) is in [Future-Plans](../Future-Plans.md#comms).
 
 Contents: [1 follow-ups](#1-follow-ups) · [2 SIM texts](#2-the-phones-sim-texts-sim-sms) ·
 [3 default phone app](#3-the-default-phone-app-sim-dialer) · [4 contacts sync](#4-android-contacts-sync) ·
@@ -53,15 +70,15 @@ client and server part.
 ### Status
 
 Built 2026-12-02 (Android parts read and checked statically only; their phone checks are in
-[Testing-Needed](Testing-Needed.md#comms-on-a-phone)):
+[Testing-Needed](../Testing-Needed.md#comms-on-a-phone)):
 - **MG1**, row 1: several numbers on one RCS bridge; a person's RCS messages go to the room on the number they last
   texted with (no stored home number: the newest pair room wins, else the home number); a STOP, START or HELP to any
   number of the bridge is written for all of them. Row 3: our read receipts out for Sinch (`read_message_event`), behind
   the per-user Read receipts to RCS (off by default) and a bridge's `readReceipts`; Twilio documents none
-  ([RCS](../docs/interfaces/RCS.md)).
+  ([RCS](../../docs/interfaces/RCS.md)).
 - **MG2**, row 5: a reminder shows its body and opens the room at the message. Row 7: a push carries `senderUserId` and
   an outside sender's https avatar link; the phone draws initials and fetches an outside avatar. A local user's picture
-  waits for the server to keep one. Row 12: the calling account's on or off read where Telecom allows it (Android 8 to
+  waits for the server to keep one (mr-boss keeps one now; the push's part is in Future-Plans). Row 12: the calling account's on or off read where Telecom allows it (Android 8 to
   11 and 15 on; 12 to 14 with `READ_PHONE_NUMBERS`, asked from the check after a reason), the new `disabled` row.
 - **MG3**, row 8: Move to this device stays on the direct path (a second peer connection, the media server only when it
   fails within 8 s). Row 9: the shell palette's Recent and Saved finds. Row 10: the mail line asks per person; a
@@ -92,7 +109,7 @@ Built 2026-12-02 (Android parts read and checked statically only; their phone ch
   the outbox kinds), the SIM threads in Chat, and the default phone app (`sim-dialer`). MG11's review fixes: simIn
   answers per item under one set of rules (SIM.md, In), an import dates its rooms only up to itself and adds nothing
   unread, `store#RoomBridge` refuses personal bridges, "not connected" after about 2 minutes.
-- Row 6 moved to [Future-Plans](Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
+- Row 6 moved to [Future-Plans](../Future-Plans.md#comms) with its design. T1 goes to acceptance (the client budget), not
   `CryptoFlow`.
 
 ## 2. The phone's SIM texts (`sim-sms`)
@@ -113,7 +130,7 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
   MR Moqui is the default SMS app, and come back if Google Messages is made the default again; the user chooses (§7).
 - MMS through Android's own `SmsManager.sendMultimediaMessage` and `downloadMultimediaMessage`, which do the carrier
   and APN part; the plugin encodes and decodes the MMS PDUs itself, with no outside library (§7).
-- The SIM and a Google Messages for Web bridge (if one is ever built, [Future-Plans](Future-Plans.md#comms)) never
+- The SIM and a Google Messages for Web bridge (if one is ever built, [Future-Plans](../Future-Plans.md#comms)) never
   serve the same number.
 
 **Design** (MG9, checked against the code, the Tauri crates in the cargo registry and Android's reference, 2026-12-02;
@@ -431,7 +448,7 @@ Size: large. Files, by the agent that owns them (*Build order*, §3):
   `scripts/moq/test.sh`, `scripts/check-android.sh`, `scripts/moq-test.sh`; `build.gradle.kts` (the default id
   placeholder); `moqui-client` `outbox.rs` and `flush.rs` (the two kinds); `android_settings.rs` (the plugin scan and
   the rules on the default APK); the shell's `Root.qvue` (all three rows);
-  [crates/moqui-mobile/README.md](../crates/moqui-mobile/README.md).
+  [crates/moqui-mobile/README.md](../../crates/moqui-mobile/README.md).
 - The texts on the phone: the crate's `src/pdu/`, `keys.rs`, `queue.rs`, `import.rs`, `send.rs`, and its Kotlin
   (`SimSms.kt`, `SimSmsNative.kt`, the receivers, `SimRespondService.kt`, `SimComposeActivity.kt`, `SimSentReceiver.kt`,
   `SimProvider.kt`, `SimNotifications.kt`, `SimRole.kt`, `SimTakeWorker.kt`), its manifest and `consumer-rules.pro`.
@@ -484,7 +501,7 @@ direct download (§7).
 - Provider-number calls and Moqui calls stay as built: self-managed (`CallManager`, account `moqui-calls`,
   `CallConnectionService`), on the shell's call screen, with `CallAudio.kt`'s routes. A carrier call answered during
   one is Telecom's own hold of it, which already reaches the page (`moqui.call.hostHold`,
-  [Mobile-Client, During a call](../docs/ui/Mobile-Client.md#during-a-call-phase-4)).
+  [Mobile-Client, During a call](../../docs/ui/Mobile-Client.md#during-a-call-phase-4)).
 - The managed `tel` account (`DialAccount.kt`, `CAPABILITY_CALL_PROVIDER`) stays: another app's call or Contacts' "call
   with" still reach the app's Dialer through it.
 - The deprecation: `PhoneAccount.CAPABILITY_SELF_MANAGED` is deprecated at API 37, not 36 (Android's reference,
@@ -652,7 +669,7 @@ batch. Nothing is open.
 An Android sync adapter: an Android account "MR Moqui" that syncs the server's CardDAV contact books into Android's
 contact store, both ways, so the phone app, the keyboard and the car see them. From the archived plan's §14.8.
 
-**Built already:** the server's CardDAV books, with mr-mantle (`ContactDavServices`, [Sync](../docs/interfaces/Sync.md)):
+**Built already:** the server's CardDAV books, with mr-mantle (`ContactDavServices`, [Sync](../../docs/interfaces/Sync.md)):
 personal books read and write, shared books read only; app passwords; reading the phone's own contacts for names on
 phone rooms and the new-chat search (phase 9, `PhoneBook.kt`, never sent to the server); people across networks with
 the app's contacts through a hook (phase 22). An outside CardDAV app (DAVx5 with an app password) syncs the books
@@ -918,13 +935,13 @@ Size: large. Files:
 - Framework: `qapps.xml`; `SecurityEntities.xml`, `UserServices.xml`, `user_keys.rs`, `login.rs` (the scope, the key
   check), moqui-dav's `dav/mod.rs` (the scope by path);
   `NotificationServices.xml`, `web_push.rs`, `fcm.rs`; `CallServices.xml`, `chat_push.rs`; `crates/moqui-lib/src/pim/`
-  (moved, with PHOTO) and moqui-dav's `pim/mod.rs`; [Sync](../docs/interfaces/Sync.md).
+  (moved, with PHOTO) and moqui-dav's `pim/mod.rs`; [Sync](../../docs/interfaces/Sync.md).
 - mr-mantle: `ContactDavServices.xml`, `ContactImportServices.xml`, the documents and feed in `data/15-seed-initial/`.
   mr-boss: `ContactServices.xml`, `CommonsServices.xml`, `screen/Commons/Settings/Sync.xml` (the scope's text).
 - Client: `crates/moqui-client/src/carddav/` (`mod.rs`, `plan.rs`, `rows.rs`, `tests.rs`), `login.rs`;
   `crates/moqui-mobile/src/contacts.rs`, `android.rs`, `commands.rs`, `lib.rs` (`generate_handler`), `build.rs`
   (`COMMANDS`), `capabilities/main.json`, `bridge.js`; the shell's `Root.qvue` and `index.html`;
-  [Mobile-Client](../docs/ui/Mobile-Client.md).
+  [Mobile-Client](../../docs/ui/Mobile-Client.md).
 - Android (`gen/android/app`): `ContactsSync.kt`, `ContactsSyncAdapter.kt`, `ContactsSyncService.kt`,
   `ContactsAuthenticator.kt`, `ContactsAuthenticatorService.kt`; `res/xml/authenticator.xml`, `syncadapter.xml`;
   `AndroidManifest.xml` (`WRITE_CONTACTS`, `READ_SYNC_SETTINGS`, `WRITE_SYNC_SETTINGS`,
@@ -1203,9 +1220,9 @@ The questions this plan asked, from the archived plan's §19.3 and §19.4 and fr
 | How the phone builds ship | One "phone" APK with both features beside the default APK, a direct download only (F-Droid later); not on Google Play |
 | The contacts sync's credential for CardDAV | An app password the app makes when the account is added, listed and revocable among the user's app passwords |
 | The contacts sync on a server without mr-mantle | It needs mr-mantle; without it the account is not offered. Nothing new in the framework |
-| The Signal adapter (an unofficial client; plaintext on the server) | Not in this batch: moved to [Future-Plans](Future-Plans.md#comms) |
+| The Signal adapter (an unofficial client; plaintext on the server) | Not in this batch: moved to [Future-Plans](../Future-Plans.md#comms) |
 | Where a bridge's sidecar runs, and who runs it | The operator's choice: its address is a bridge setting (the same server or another machine), the operator runs it as a service, and a System screen shows its health |
 | A GPL-3 sidecar (`signal-cli`) | MR Moqui does not bundle it; the operator installs it, as the docs say; recorded in License-Review when the adapter is built. Not a blocker |
 | iMessage: BlueBubbles' Private API (System Integrity Protection off) | The basic API, with the Private API's tapbacks, edits, unsend and typing turned on when the Mac reports it |
 | The browser walks of §1 | Acceptance; the basic-comms regression budget stays |
-| The live-provider checks | For v0.1.0, with the checks on a phone ([Testing-Needed](Testing-Needed.md#comms-with-live-providers)) |
+| The live-provider checks | For v0.1.0, with the checks on a phone ([Testing-Needed](../Testing-Needed.md#comms-with-live-providers)) |

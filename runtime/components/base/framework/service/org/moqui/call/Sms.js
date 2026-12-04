@@ -1019,7 +1019,7 @@ function sendMessage(p) {
     ec.message.addError(message)
     return { successful: false, messageId: null, errorMessage: message, reasonCode, deliveryOutcome: deliveryOutcome || 'permanent' }
   }
-  // a rich message (plans/Comms-Messaging2.md §1): checked first, as an app's and with no files, so a bad one counts for
+  // a rich message (plans/archive/Comms-Messaging2.md §1): checked first, as an app's and with no files, so a bad one counts for
   // nothing; its text form is the text, which every network but business RCS sends
   let rich = null
   if (p.rich != null && typeof p.rich === 'object' && Object.keys(p.rich).length) {

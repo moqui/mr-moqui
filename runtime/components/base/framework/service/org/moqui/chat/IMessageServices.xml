@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The iMessage bridge (plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): a ChatBridge of type CbtIMessage whose
+<!-- The iMessage bridge (plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): a ChatBridge of type CbtIMessage whose
     adapter, crates/moqui-channels/src/bluebubbles (the imessage build feature), talks to BlueBubbles Server on the user's
     Mac. The logic is IMessage.js beside this file; check#Server is the adapter's, in Rust. ensure#Room, receive#Tapback and
     check#Bridge are internal (the adapter and store#Bridge); get#MyIMessage, connect#MyIMessage and disconnect#MyIMessage

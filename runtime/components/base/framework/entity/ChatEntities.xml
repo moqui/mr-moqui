@@ -79,7 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rcsOnly" type="text-indicator"><description>A room with an RCS bridge (its own mapping or a text
             member's): Y sends its messages as RCS only, so a phone without RCS gets nothing and the delivery fails; N lets
             them fall back to SMS or MMS; empty follows each bridge's smsFallback. A message's own choice (content.rcsOnly)
-            wins over it. ChatBridgeServices set#RoomRcsOnly sets it (plans/Comms-Messaging2.md §1).</description></field>
+            wins over it. ChatBridgeServices set#RoomRcsOnly sets it (plans/archive/Comms-Messaging2.md §1).</description></field>
         <index name="CHAT_ROOM_WIKI_SPACE" unique="true"><index-field name="wikiSpaceId"/></index>
         <relationship type="one-nofk" related="moqui.resource.wiki.WikiSpace" short-alias="boardSpace"/>
         <relationship type="one" title="ChatRoomType" related="moqui.basic.Enumeration" short-alias="type">
@@ -716,7 +716,7 @@ along with this software (see the LICENSE.md file). If not, see
             mark is ChatRoomBridge.syncCursor</description></field>
         <field name="deviceInstallId" type="id"><description>A SIM bridge (CbtSim): the phone install it is, a random
             128-bit id the phone app makes once and keeps across sign-outs and key renewals (an uninstall or cleared data
-            makes a new one); unique with ownerUserId (plans/Comms-Messaging2.md §2)</description></field>
+            makes a new one); unique with ownerUserId (plans/archive/Comms-Messaging2.md §2)</description></field>
         <field name="deviceLoginKey" type="text-medium"><description>A SIM bridge: the stored hash (UserLoginKey.loginKey)
             of the device key that last posted from the phone, which every post sets; the adapter pushes only to it while
             that key is live</description></field>
@@ -746,9 +746,9 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="RCS" enumId="CbtRcs" enumCode="rcs" enumTypeId="ChatBridgeType" sequenceNum="12"/>
             <moqui.basic.Enumeration description="GroupMe" enumId="CbtGroupMe" enumCode="groupme" enumTypeId="ChatBridgeType" sequenceNum="13"/>
             <moqui.basic.Enumeration description="MeshCore" optionValue="Mesh" enumId="CbtMeshCore" enumCode="meshcore" enumTypeId="ChatBridgeType" sequenceNum="14"/>
-            <!-- one person's iMessage, through BlueBubbles Server on their Mac (adapter bluebubbles, plans/Comms-Messaging2.md §5) -->
+            <!-- one person's iMessage, through BlueBubbles Server on their Mac (adapter bluebubbles, plans/archive/Comms-Messaging2.md §5) -->
             <moqui.basic.Enumeration description="iMessage" enumId="CbtIMessage" enumCode="imessage" enumTypeId="ChatBridgeType" sequenceNum="15"/>
-            <!-- the SIM texts of one phone install, synced by the phone APK (adapter sim, plans/Comms-Messaging2.md §2) -->
+            <!-- the SIM texts of one phone install, synced by the phone APK (adapter sim, plans/archive/Comms-Messaging2.md §2) -->
             <moqui.basic.Enumeration description="SIM texts" optionValue="SIM" enumId="CbtSim" enumCode="sim" enumTypeId="ChatBridgeType" sequenceNum="16"/>
 
             <moqui.basic.StatusType description="Chat Bridge" statusTypeId="ChatBridge"/>

@@ -13,7 +13,7 @@
  */
 
 use super::*;
-use crate::index::resolve::Resolver;
+use crate::index::resolve::{Resolver, ScreenRoots};
 
 fn read(kind: ArtifactKind, location: &str, text: &str) -> FileIndex {
     let info = FileInfo {
@@ -766,6 +766,72 @@ fn screen_paths_walk_as_moqui_walks_a_url() {
                 "screen:component://c/screen/App.xml",
                 Some("screen:component://c/screen/Elsewhere.xml")
             ),
+        ]
+    );
+}
+
+/// A wrapper root (a `root-screen` with `framework-routes`) walks an absolute path in its screens from itself first, as
+/// the server serves it: `include` leaves a first name it does not have to `webroot.xml`, `refuse` does not.
+#[test]
+fn absolute_screen_paths_walk_from_the_wrapper_root_they_are_under() {
+    use moqui_core::screen::info::FrameworkRoutes;
+    let webroot = "component://webroot/screen/webroot.xml";
+    let site = "component://site/screen/Site.xml";
+    let shop = "component://shop/screen/Shop.xml";
+    let links = r#"<screen><widgets>
+        <link url="/About" text="Own screen"/>
+        <link url="/apps/Order" text="The apps"/>
+        <link url="//Order" text="Sparse"/>
+    </widgets></screen>"#;
+    let mut files = [
+        read(
+            ArtifactKind::Screen,
+            webroot,
+            r#"<screen><subscreens><subscreens-item name="apps" location="component://c/screen/App.xml"/></subscreens></screen>"#,
+        ),
+        read(ArtifactKind::Screen, "component://c/screen/App.xml", r#"<screen/>"#),
+        read(
+            ArtifactKind::Screen,
+            "component://c/screen/App/Order.xml",
+            r#"<screen/>"#,
+        ),
+        read(ArtifactKind::Screen, site, r#"<screen/>"#),
+        read(ArtifactKind::Screen, "component://site/screen/Site/About.xml", links),
+        read(ArtifactKind::Screen, shop, r#"<screen/>"#),
+        read(ArtifactKind::Screen, "component://shop/screen/Shop/About.xml", links),
+    ];
+    let mut resolver = Resolver::default();
+    resolver.set_roots(ScreenRoots {
+        default: Some(webroot.to_string()),
+        roots: vec![
+            (webroot.to_string(), FrameworkRoutes::Own),
+            (site.to_string(), FrameworkRoutes::Include),
+            (shop.to_string(), FrameworkRoutes::Refuse),
+        ],
+    });
+    for artifact in files.iter().flat_map(|file| &file.artifacts) {
+        resolver.add(artifact);
+    }
+    for row in files.iter_mut().flat_map(|file| &mut file.refs) {
+        resolver.resolve(row, &|_| false);
+    }
+    let order = Some("screen:component://c/screen/App/Order.xml");
+    assert_eq!(
+        targets(&files[4], ToKind::ScreenPath),
+        [
+            // the include wrapper's own screen, from the wrapper; a first name it lacks, from webroot.xml
+            ("/About", Some("screen:component://site/screen/Site/About.xml")),
+            ("/apps/Order", order),
+            ("//Order", order),
+        ]
+    );
+    assert_eq!(
+        targets(&files[6], ToKind::ScreenPath),
+        [
+            // the refuse wrapper's own screen; the apps are not served on its host
+            ("/About", Some("screen:component://shop/screen/Shop/About.xml")),
+            ("/apps/Order", None),
+            ("//Order", None),
         ]
     );
 }

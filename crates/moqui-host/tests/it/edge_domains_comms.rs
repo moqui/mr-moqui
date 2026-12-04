@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The comms of several pairings on one edge node (plans/Edge-Node2.md §4.1, E16): XMPP clients of two local nodes'
+//! The comms of several pairings on one edge node (plans/archive/Edge-Node2.md §4.1, E16): XMPP clients of two local nodes'
 //! domains on one pair of ports, each to the pairing whose domain it names (the TLS server name on the direct TLS
 //! port, the stream's `to` on the STARTTLS port), and a port of one pairing (an `EdgePort` row) to that pairing only.
 //!
@@ -296,13 +296,13 @@ fn two_pairings_xmpp_domains_share_one_pair_of_ports_and_a_port_row_goes_to_its_
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
 }
 
-/// The comms parts of E16's acceptance (plans/Edge-Node2.md §5): two local nodes paired with one edge node, each with
+/// The comms parts of E16's acceptance (plans/archive/Edge-Node2.md §5): two local nodes paired with one edge node, each with
 /// its own XMPP domain on the one pair of ports and its own TURN secret; revoking one ends its TURN access and its XMPP
 /// domain there while the other goes on. Run once when written: `cargo test -p moqui-host --test it --
 /// --ignored edge_domains_comms::two_local_nodes_comms_stay_apart`.
 #[cfg(feature = "rtc")]
 #[test]
-#[ignore = "acceptance: E16 comms, two local nodes on one edge node (plans/Edge-Node2.md §5)"]
+#[ignore = "acceptance: E16 comms, two local nodes on one edge node (plans/archive/Edge-Node2.md §5)"]
 fn two_local_nodes_comms_stay_apart() {
     if !crate::common::own_process() {
         return;

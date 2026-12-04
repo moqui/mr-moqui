@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! One call log (plans/Comms-Messaging2.md §3, One call log), pure: the phone's `CallLog.Calls` rows (the SIM's calls,
+//! One call log (plans/archive/Comms-Messaging2.md §3, One call log), pure: the phone's `CallLog.Calls` rows (the SIM's calls,
 //! never sent to the server) merged with a page of the server's `find#Calls` (the provider number's calls and Moqui
 //! calls), newest first, a page at a time by time.
 //!

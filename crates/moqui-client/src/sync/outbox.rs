@@ -45,7 +45,7 @@
 //!   (`features.placeRef`). A place is only ever added there, never changed, so it meets no server change to conflict
 //!   with; all of them in one order. A refusal keeps no ref on the server, so a retry may be saved.
 //!
-//! The phone APK's own (plans/Comms-Messaging2.md §2), which only the host queues ([`check_host`], never a page), where
+//! The phone APK's own (plans/archive/Comms-Messaging2.md §2), which only the host queues ([`check_host`], never a page), where
 //! the server says it keeps the phone's SIM threads (`features.simSync`):
 //!
 //! - `sim-in`: texts of one SIM thread to the server, `{installId, items, importDone, files}`, posted to
@@ -158,7 +158,7 @@ const MD4_KINDS: [&str; 4] = [CHAT_SEND, CHAT_READ, MAIL_SEND, MAIL_STATE];
 const MESSAGE_KINDS: [&str; 4] = [CHAT_EDIT, CHAT_REDACT, CHAT_REACT, POLL_VOTE];
 /// The longest text of a message change's field (a body, its ciphertext).
 const TEXT_BYTES: usize = 48 * 1024;
-/// The phone APK's kinds (plans/Comms-Messaging2.md §2), the host's own ([`check_host`]).
+/// The phone APK's kinds (plans/archive/Comms-Messaging2.md §2), the host's own ([`check_host`]).
 pub(crate) const SIM_IN: &str = "sim-in";
 pub(crate) const SIM_SENT: &str = "sim-sent";
 /// The most bytes of a `sim-in` operation's JSON, items of one, and files of one item (the server's ingest takes ten a
@@ -550,7 +550,7 @@ pub fn check_with(
     Ok(op)
 }
 
-/// [`check_with`] for the host's own operations too: the phone APK's `sim-in` and `sim-sent` (plans/Comms-Messaging2.md
+/// [`check_with`] for the host's own operations too: the phone APK's `sim-in` and `sim-sent` (plans/archive/Comms-Messaging2.md
 /// §2), which a page may not queue, where the server keeps the phone's SIM threads ([`ServerSync::sim_queue`]); any
 /// other kind as a page's.
 ///

@@ -1,10 +1,12 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The phone's SIM texts on the server (org.moqui.chat.SimServices; plans/Comms-Messaging2.md §2,
+// The phone's SIM texts on the server (org.moqui.chat.SimServices; plans/archive/Comms-Messaging2.md §2,
 // docs/interfaces/SIM.md). A SIM bridge (ChatBridge typeEnumId CbtSim, adapter sim, crates/moqui-channels/src/sim.rs)
 // is one phone install of a user: found by ownerUserId and deviceInstallId (plain fields; configJson is encrypted:
-// {phoneName, lines: [{subId, number, carrier, countryIso}], importDone, ownerUserId}), and deviceLoginKey, the stored
-// hash of the device key that last posted from the phone, which every post sets.
+// {phoneName, lines: [{subId, number, carrier, countryIso}], pushService, importDone, ownerUserId}), and deviceLoginKey,
+// the stored hash of the device key that last posted from the phone, which every post sets. pushService false: the
+// phone has no push service, so it takes what waits every 15 minutes (get#RoomBridges' phone says so for the room's
+// line).
 //
 // Every operation here is the phone's own, through /qapps (simBridge, simIn, simOutbox, simFile, simSent): taken only
 // from a request signed in by a device key of the bridge's owner (ec.user.loginKeyKind device, ec.user.loginKeyId)
@@ -195,9 +197,10 @@ function linesOf(value) {
 
 /**
  * simBridge: the phone's check-in, or its sync turned on or off. sync (true): the user's SIM bridge of this install
- * made, or enabled again, with the phone's name and lines (importDone as given, else kept); every post sets its device
- * key. sync false: the bridge is disabled, and with deleteRooms its rooms are left by their owner, archived, unmapped and
- * deleted by retention within a day. Out: chatBridgeId, created, importDone, reasonCode (httpStatus for the transition).
+ * made, or enabled again, with the phone's name and lines (pushService and importDone as given, else kept); every post
+ * sets its device key. sync false: the bridge is disabled, and with deleteRooms its rooms are left by their owner,
+ * archived, unmapped and deleted by retention within a day. Out: chatBridgeId, created, importDone, reasonCode
+ * (httpStatus for the transition).
  */
 function storeBridge(p) {
     const me = ec.user.userId
@@ -245,6 +248,7 @@ function storeBridge(p) {
         phoneName,
         lines,
         ownerUserId: me,
+        pushService: p.pushService === true || p.pushService === false ? p.pushService : config.pushService !== false,
         importDone: p.importDone === true || p.importDone === false ? p.importDone : !!config.importDone
     })
     const fields = {

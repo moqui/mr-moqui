@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             metadata (a map kept beside the event), mentions (['@room'] only: the text's first @all or @everyone mentions
             the room), media (a message's files, up to 10: [{url, contentType, fileName, size}], each
             fetched by the bridge's adapter when the item is worked, store#BridgeMedia), ownerEcho (true: a message the
-            bridge's owner sent from another app of theirs, stored as that owner's; only with transportVerified on a bridge
+            bridge's owner sent from another app of theirs, or their edit or delete of one there, stored as that owner's; only with transportVerified on a bridge
             with an ownerUserId, else localIdentity), backfill (true: an old message the bridge brings in, a SIM import or a
             text the phone held, kept at its originDate as the event's sentDate and notifying nobody; only with
             transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
@@ -434,7 +434,18 @@ along with this software (see the LICENSE.md file). If not, see
             const chatRoomId = mapping.chatRoomId
             const known = ec.entity.find('moqui.chat.ChatEventExternal').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                     .condition('externalEventId', externalEventId).one()
-            if (known) { outcome = known.originEnumId === 'CeoOutbound' ? 'echo' : 'duplicate'; eventSeq = known.eventSeq ?? null; return }
+            // the time of the last edit applied to a message (its mapping's lastEditOriginDate): an edit not newer is stale
+            const editedAt = (target) => {
+                if (target && originMillis != null && (target.lastEditOriginDate == null || originMillis > Number(target.lastEditOriginDate))) {
+                    target.set('lastEditOriginDate', new Date(originMillis)); target.update() }
+            }
+            if (known) {
+                outcome = known.originEnumId === 'CeoOutbound' ? 'echo' : 'duplicate'; eventSeq = known.eventSeq ?? null
+                // an edit sent from here, come back: its time is the message's last edit's, so an older one coming later is stale
+                if (outcome === 'echo' && type === 'edit' && relatesTo) editedAt(ec.entity.find('moqui.chat.ChatEventExternal')
+                        .condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId).condition('externalEventId', relatesTo).one())
+                return
+            }
 
             // a relayed message's origin mark (plans/archive/Chat-Mesh.md §4.13): out of the text, into the mapping's metadata
             let relay = null
@@ -485,8 +496,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!target || target.eventSeq == null) { outcome = 'waiting'; return }
             }
 
-            // the bridge owner's own message from another app of theirs (ingest#Event let it in): the owner's actor, a member of
-            // the room already; the bridge is its source, so it is not sent back
+            // the bridge owner's own message from another app of theirs (ingest#Event let it in), or their edit or delete of
+            // one there (an iMessage edit or unsend on their iPhone): the owner's actor, a member of the room already; the
+            // bridge is its source, so it is not sent back
             let ownerActorId = null
             if (item.ownerEcho === true) {
                 const owner = ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).one()?.ownerUserId
@@ -499,7 +511,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const ownRoom = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
                 if (!ownRoom) { reject('noMapping', 'The mapped room is gone'); return }
                 if (ownRoom.archivedDate) { reject('archived', 'The room is archived'); return }
-                if (type !== 'message') { reject('malformed', 'The owner\'s own items are messages'); return }
+                if (type === 'reaction') { reject('malformed', 'The owner\'s own items are messages, edits and deletes'); return }
                 ownerActorId = ownerActor
             }
             let actor = ownerActorId ? {chatActorId: ownerActorId} : null
@@ -613,13 +625,36 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 const targetEvent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', target.eventSeq).one()
                 if (!targetEvent) { reject('noMapping', 'What it is about is gone'); return }
+                // an edit older than the last one applied changes nothing
+                if (type === 'edit' && originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
+                    outcome = 'stale'; return }
+                // an edit or delete made here (by the owner, or by another user through the owner's account), come back on the
+                // owner's account before its send answered with its network id: an echo. Known by this bridge's delivery of
+                // that change still under way (claimed, tried and waiting to retry, uncertain, or accepted with no id or this
+                // one): a delete of the message, or an edit whose words, its bodyText as the adapter sends it, are these; else
+                // by an edit's words, already the message's. An edit of other words is the owner's own, however long one of
+                // ours stays uncertain. Checked before the sender is, as another user's change comes back as the owner's; an
+                // echo of an edit keeps its time, so an older edit coming later is stale
+                if (ownerActorId && (type === 'edit' || type === 'redaction')) {
+                    const words = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+                    const changes = Array.from(ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId)
+                            .condition(type === 'edit' ? 'editsEventSeq' : 'relatesToEventSeq', Number(target.eventSeq))
+                            .condition('eventTypeEnumId', type === 'edit' ? 'CetEdit' : 'CetRedaction').list())
+                            .filter((row) => type !== 'edit' || words(row.bodyText) === words(text))
+                    const underWay = (row) => row.statusEnumId === 'CdsUncertain'
+                            || (row.statusEnumId === 'CdsPending' && (!!row.leaseOwner || Number(row.attemptCount || 0) > 0))
+                            || (row.statusEnumId === 'CdsAccepted' && (!row.remoteEventId || row.remoteEventId === externalEventId))
+                    const inFlight = changes.length > 0 && Array.from(ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatBridgeId', chatBridgeId)
+                            .condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', changes.map((row) => Number(row.eventSeq))).list()).some(underWay)
+                    if (inFlight || (type === 'edit' && words(targetEvent.bodyText) === words(text))) {
+                        if (type === 'edit') editedAt(target)
+                        outcome = 'echo'; return
+                    }
+                }
                 if (type === 'edit') {
-                    // an edit older than the last one applied changes nothing
-                    if (originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
-                        outcome = 'stale'; return }
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender edits a message'); return }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.edit#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
-                        body: htmlOf(text)}, common)).call()
+                        body: htmlOf(text), ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return
                     eventSeq = out.editEventSeq
                     target.set('lastEditOriginDate', originMillis != null ? new Date(originMillis) : now)
@@ -630,7 +665,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (ec.message.hasError()) return
                     eventSeq = out.reactionEventSeq
                 } else if (targetEvent.eventTypeEnumId === 'CetReaction') {
-                    // a reaction taken back
+                    // a reaction taken back (the owner's goes through the adapter's own service, as IMessage.js receive#Tapback)
+                    if (ownerActorId) { reject('malformed', 'The owner\'s own items are messages, edits and deletes'); return }
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender takes a reaction back'); return }
                     let reactionKey = null
                     try { reactionKey = JSON.parse(targetEvent.contentJson || '{}').key } catch (err) { reactionKey = null }
@@ -640,8 +676,8 @@ along with this software (see the LICENSE.md file). If not, see
                     eventSeq = out.reactionEventSeq
                 } else {
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender deletes a message'); return }
-                    out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq)},
-                        common)).call()
+                    out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
+                        ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return
                     eventSeq = out.redactionEventSeq
                 }
@@ -904,7 +940,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (an adapter, for its network's delivery receipts): what became of message remoteEventId on bridge
             chatBridgeId: status sent, delivered, unconfirmed or failed (with error), at receiptDate. A failed one fails its
             delivery (reasonCode deliveryFailed, retryable; rcsOnlyFailed for an RCS only message, deliveryNote rcsOnly,
-            which did not go as SMS: plans/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
+            which did not go as SMS: plans/archive/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
             delivery. A receipt never takes a delivered message back to sent, and the same receipt again changes nothing. A
             group text has one receipt a recipient (recipientNumber; a network may name the delivery by its group's id or by
             otherRemoteEventId, its own): each recipient's is kept (recipientReceipts), and the delivery's receipt is theirs
@@ -1069,7 +1105,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="set" noun="RoomRcsOnly">
-        <description>Whether a room's messages go as RCS only (ChatRoom.rcsOnly, plans/Comms-Messaging2.md §1): rcsOnly Y (RCS
+        <description>Whether a room's messages go as RCS only (ChatRoom.rcsOnly, plans/archive/Comms-Messaging2.md §1): rcsOnly Y (RCS
             only: a phone without RCS gets nothing, and the delivery fails), N (they may fall back to SMS or MMS) or empty
             (each RCS bridge's smsFallback). A message's own choice (send#Message rcsOnly) wins over it. Set by a member of
             a room of a number (CrtExternal, whose members are its number's users), else by a moderator or owner. A change
@@ -1132,7 +1168,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="send" noun="BridgeRead" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_read"
             allow-remote="false" transaction="ignore">
-        <description>Internal (ChatServices.mark#Read, asynchronously; plans/Comms-Messaging2.md §1): user userId read room
+        <description>Internal (ChatServices.mark#Read, asynchronously; plans/archive/Comms-Messaging2.md §1): user userId read room
             chatRoomId up to eventSeq; each outbound bridge of the room whose network takes a business's read receipts (Sinch's
             RCS: ChatBridgeAdapter::read) is told that the latest message from the other side was read, only when eventSeq
             reached it (Sinch's receipt names no message and marks all of the person's read).
@@ -1167,7 +1203,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Internal (SmsServices.send#SmsMessage): one message straight to a bridge's adapter, to externalRoomId,
             outside any room: no delivery row, no retry, nothing kept. The caller has checked what the network's rules need.
-            rich (plans/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
+            rich (plans/archive/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
             ChatRichServices.normalize#Rich as an app's (its own postbacks and template) and with no files, so no picture
             and no carousel (a refusal is outcome failed with its reasonCode: badRich, badSuggestion, badImage, tooLong);
             business RCS sends the cards, and its text form is the text every other bridge sends, in place of text.
@@ -1326,7 +1362,7 @@ along with this software (see the LICENSE.md file). If not, see
             The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...; CbtIMessage: bluebubbles, checked by
             IMessageServices.check#Bridge, which asks the Mac when the configuration is new or changed), and an RCS bridge's home number
             (fallbackFrom or smsSender) is one of its numbers when it has any, never the system's (plans/archive/Comms-Messaging.md
-            §16; several numbers: plans/Comms-Messaging2.md §1).
+            §16; several numbers: plans/archive/Comms-Messaging2.md §1).
             On an all-in-one node a new bridge's id skips the ids its paired node's bridges have, and a bridge a paired node
             holds is refused (EdgeClaims.secas.xml, plans/archive/Edge-Node.md §10).</description>
         <in-parameters>
@@ -1390,7 +1426,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // the owner kept plain, so their own bridge is found without reading every configuration
                 row.set('ownerUserId', check.ownerUserId)
             }
-            // an iMessage bridge (plans/Comms-Messaging2.md §5): one person's Apple ID through their Mac; its Mac asked only
+            // an iMessage bridge (plans/archive/Comms-Messaging2.md §5): one person's Apple ID through their Mac; its Mac asked only
             // when the configuration is new or changed (not to enable or disable it)
             if (row.typeEnumId === 'CbtIMessage') {
                 const check = ec.service.sync().name('org.moqui.chat.IMessageServices.check#Bridge').parameters({chatBridgeId: created ? null : row.chatBridgeId,

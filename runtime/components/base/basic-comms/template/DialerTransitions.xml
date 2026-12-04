@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     hidden, their recent numbers; CallHandlingServices get#DialerData), dialSearch (people and numbers for a text through the
     recipient-source providers, or the framework's users that a number rings; search#Dialable) and dialNumber
     (VoiceServices place#PhoneCall: the full fraud policy, the caller-ID grant, the emergency path); and for the phone APK's
-    Recents (plans/Comms-Messaging2.md §3, One call log), dialRecents (the user's calls before beforeDate, pageSize of them:
+    Recents (plans/archive/Comms-Messaging2.md §3, One call log), dialRecents (the user's calls before beforeDate, pageSize of them:
     CallServices find#Calls, which the phone merges with its own call log) and dialMissedSeen (mark#MissedSeen, as Recents
     opens). Each runs in its own transaction as the call transitions do, so a refusal is an answer with reasonCode and
     errors. -->

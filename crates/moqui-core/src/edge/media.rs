@@ -29,7 +29,7 @@
 //!   paired node and the call for a call whose signaling came over a link, as call ids from two databases may be
 //!   the same. [`split_room`] gives back the node and the call id, for what goes out (a reply's `callSessionId`, the
 //!   services a room's work calls, the node its recording is queued to).
-//! - **Several pairings** (plans/Edge-Node2.md §4.1, E16). The edge node hands each local node a TURN secret of its
+//! - **Several pairings** (plans/archive/Edge-Node2.md §4.1, E16). The edge node hands each local node a TURN secret of its
 //!   pairing alone (`moqui_rtc::turn::pairing_secret`), and the local node names its pairing in each username
 //!   ([`turn_username`]), so the TURN server checks it with that pairing's secret and refuses it once the pairing is
 //!   revoked ([`active_pairings`]). A trunk the SIP engine loaded is kept with its pairing, for that pairing's offer
@@ -197,7 +197,7 @@ const MAX_PEER_TURNS: usize = 64;
 /// On a local node, from a new link's Hello answer: the TURN secret of the edge node or edge cluster member
 /// `instance_id` (empty when its TURN is off, which forgets the one before), its pairing's own (E16), and `pairing`, the
 /// id this node paired as, which its credentials name ([`turn_username`]). Each member of an edge cluster is a media
-/// node of its own (plans/Edge-Node2.md §4.6), so each link keeps its member's; they share `media-server/turn-server@auth-secret` and the
+/// node of its own (plans/archive/Edge-Node2.md §4.6), so each link keeps its member's; they share `media-server/turn-server@auth-secret` and the
 /// pairing row, so the secrets are the same. Unpairing forgets them ([`clear_peer_turn`]); a link that is only lost
 /// keeps its member's, for the credentials of calls going on.
 pub fn set_peer_turn(factory: &ExecutionContextFactory, instance_id: &str, secret: &str, pairing: &str) {

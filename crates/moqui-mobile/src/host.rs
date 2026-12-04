@@ -1026,7 +1026,7 @@ impl ShellHost for MobileHost {
     /// signed in, the FCM token and the Firebase installation (SEC-CLI-121). The server's take-back of the push
     /// registration is [`Self::account_signing_out`]'s, when the app can reach it. Its contacts sync's password here and
     /// its Android account, with the contacts it synced, go too (the server ends the password with the key;
-    /// plans/Comms-Messaging2.md §4).
+    /// plans/archive/Comms-Messaging2.md §4).
     fn account_signed_out(&self, account: &str) {
         forget_chats(account);
         forget_location(account);

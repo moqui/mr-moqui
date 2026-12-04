@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the screening does with an incoming carrier call (plans/Comms-Messaging2.md §3, Screening and the Blocked
+//! What the screening does with an incoming carrier call (plans/archive/Comms-Messaging2.md §3, Screening and the Blocked
 //! list), pure. `SimScreeningService` asks Rust first with the number ([`look`], from the Blocked list's copy behind
 //! `SimHost::screening`, never a request: it answers within five seconds); only when unknown callers are silenced does
 //! it look the number up in the phone's contacts and its log of 90 days, then [`verdict`] decides.

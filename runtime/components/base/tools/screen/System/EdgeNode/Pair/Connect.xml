@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         edge = {edgeName: out.edgeName || '', fingerprint: out.fingerprint || '',
             versionText: (out.binaryVersion || '') + (out.linkVersion ? ' · ' + L('link') + ' ' + out.linkVersion : ''),
             publicNamesText: list(out.publicNames), featuresText: list(out.features),
-            // where the pairing goes follows the node's role (plans/Edge-Node2.md §4.7)
+            // where the pairing goes follows the node's role (plans/archive/Edge-Node2.md §4.7)
             roleText: out.edgeRole === 'front' ? L("A front node: kept as this node's front pairing, for web access and ports only")
                 : out.edgeRole ? L('An edge node') + ' (' + out.edgeRole + ')' : L('An edge node')}
         pair = {url: url, expectFingerprint: out.fingerprint || ''}

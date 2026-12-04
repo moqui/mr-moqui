@@ -300,11 +300,11 @@ pub(crate) fn push_check(
         .is_some_and(|account| crate::native::push_registered(host.client_dir(), account));
     state["registered"] = registered.into();
     state["platform"] = "android".into();
-    // the contacts sync's row (plans/Comms-Messaging2.md §4): only for an account whose server has contact books
+    // the contacts sync's row (plans/archive/Comms-Messaging2.md §4): only for an account whose server has contact books
     if let (Some(account), Ok(client)) = (account.as_deref(), moqui_client_tauri::state(&app)) {
         state["contactsSync"] = contacts_state(&client.core, account);
     }
-    // the phone APK's rows (plans/Comms-Messaging2.md §2, §3, [`sim_state`]'s): only in a build with one of its parts
+    // the phone APK's rows (plans/archive/Comms-Messaging2.md §2, §3, [`sim_state`]'s): only in a build with one of its parts
     if crate::sim::SMS_BUILT || crate::sim::DIALER_BUILT {
         state["sim"] = crate::sim::state(account.as_deref());
     }
@@ -754,7 +754,7 @@ pub(crate) fn contact_names(
 }
 
 /// The thumbnails the phone's contacts have for `numbers` (E.164, at most 50; others are left out): `{number: data
-/// URL}`, for the avatars of phone rooms (plans/Comms-Messaging2.md §4). Never asks for the permission; without it,
+/// URL}`, for the avatars of phone rooms (plans/archive/Comms-Messaging2.md §4). Never asks for the permission; without it,
 /// none. The shell's page only; nothing is sent.
 #[tauri::command(async)]
 pub(crate) fn contact_photos(
@@ -783,7 +783,7 @@ pub(crate) fn contact_photos(
     }
 }
 
-/// The contacts sync of the current account (plans/Comms-Messaging2.md §4), for the shell's phone check: `{available,
+/// The contacts sync of the current account (plans/archive/Comms-Messaging2.md §4), for the shell's phone check: `{available,
 /// on, lastSync, error, message}` (`crate::contacts::state_of`), and with `offer`, `offer` true once after a sign-in
 /// where the sync can be turned on and is not (the shell's one-time offer). The shell's page only.
 #[tauri::command(async)]
@@ -813,7 +813,7 @@ fn contacts_state(core: &moqui_client::app::Client, account: &str) -> serde_json
     crate::contacts::state_of(available, kept, &crate::contacts::native_state(account))
 }
 
-/// Turn the contacts sync on for the current account (plans/Comms-Messaging2.md §4), after the page ran
+/// Turn the contacts sync on for the current account (plans/archive/Comms-Messaging2.md §4), after the page ran
 /// `moqui.reauth.ensure()`: `{state}` of `crate::contacts::Enabled` (`unavailable` without the server's contact books,
 /// `permissionDenied`, `reauthRequired`, for which the page runs `moqui.reauth.confirm()` and asks once more,
 /// `refused`, `on`). The contacts permissions are asked here, after the app's dialog that says why. The shell's page
@@ -1382,7 +1382,7 @@ pub(crate) fn sim_args(args: Option<serde_json::Value>) -> Result<serde_json::Va
     Ok(args)
 }
 
-/// A `sim_*` command (plans/Comms-Messaging2.md §2, §3, the phone APK): the shell's page only, by its nonce; its work
+/// A `sim_*` command (plans/archive/Comms-Messaging2.md §2, §3, the phone APK): the shell's page only, by its nonce; its work
 /// (`crate::sim`) with the current account and the page's arguments, on Tauri's blocking pool, since a plugin may wait
 /// for the person (a role's dialog) or the phone's provider. In a build without the part, `{unavailable: true}`.
 async fn sim_command(
@@ -1401,8 +1401,9 @@ async fn sim_command(
     moqui_client_tauri::commands::blocking(move || work(account.as_deref(), &args)).await
 }
 
-/// The phone APK's parts: `{sms: {built, held, syncAccount, lost}, dialer: {built, held}}`, or `{unavailable: true}` in
-/// the default APK (the shell's phone check shows its rows only then). The shell's page only.
+/// The phone APK's parts: `{sms: {built, held, syncAccount, lost, otherAppInstalled, mmsMobileData}, dialer: {built,
+/// held}}`, or `{unavailable: true}` in the default APK (the shell's phone check shows its rows only then); with
+/// `{refreshScreening: true}`, the Blocked list's copy fetched again first. The shell's page only.
 #[tauri::command]
 pub(crate) async fn sim_state(
     app: AppHandle,
@@ -1410,7 +1411,10 @@ pub(crate) async fn sim_state(
     nonce: Option<String>,
     args: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    sim_command(app, webview, nonce, args, |account, _| Ok(crate::sim::state(account))).await
+    sim_command(app, webview, nonce, args, |account, args| {
+        Ok(crate::sim::state_with(account, args))
+    })
+    .await
 }
 
 /// Make the app the default SMS app (`{role: "sms"}`, after the RCS warning) or phone app (`{role: "dialer"}`, after

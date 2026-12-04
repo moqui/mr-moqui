@@ -50,7 +50,7 @@ fn source_sets() -> Vec<(String, PathBuf)> {
     sets
 }
 
-/// The phone APK's plugin crates (`crates/tauri-plugin-*`, plans/Comms-Messaging2.md §2): each has an Android library
+/// The phone APK's plugin crates (`crates/tauri-plugin-*`, plans/archive/Comms-Messaging2.md §2): each has an Android library
 /// (`android/`) of its own package, merged into the APK only with its feature, and keep rules of its own
 /// (`android/consumer-rules.pro`).
 fn plugin_crates() -> Vec<PathBuf> {
@@ -711,7 +711,7 @@ fn keep_rules(text: &str) -> Vec<Keep> {
 }
 
 /// The packages of the classes the APKs' code asks for by name: the app's, and the phone APK's plugin libraries'
-/// (plans/Comms-Messaging2.md §2), each outside the app's so a native export names its class after its own prefix.
+/// (plans/archive/Comms-Messaging2.md §2), each outside the app's so a native export names its class after its own prefix.
 fn named_packages() -> Vec<String> {
     let mut packages = vec!["org.moqui.mobile".to_string()];
     packages.extend(plugin_crates().iter().map(|plugin| plugin_package(plugin)));
@@ -853,7 +853,7 @@ fn kotlin_by_name(path: &Path) -> Vec<(String, Wanted)> {
 /// has a `-keep` rule in `proguard-rules.pro` that names it (or a wildcard that covers it) and keeps the methods named
 /// with it (`{ *; }` when they are not written there). `ScreenSecurity.set` and `CalendarIntent.insert` had none.
 ///
-/// The phone APK's plugin libraries (plans/Comms-Messaging2.md §2, §3) too: their Rust (`crates/tauri-plugin-*/src`)
+/// The phone APK's plugin libraries (plans/archive/Comms-Messaging2.md §2, §3) too: their Rust (`crates/tauri-plugin-*/src`)
 /// and Kotlin (`android/src`) are scanned for their own packages (`org.moqui.simsms`, `org.moqui.simdialer`) and the
 /// app's, and a class of a plugin's package is kept by that plugin's `android/consumer-rules.pro`, which the APK merges
 /// only with it; a class of the app's (a plugin's reflection on `org.moqui.mobile.Native`) by `proguard-rules.pro`.
@@ -1771,7 +1771,7 @@ fn the_phone_numbers_permission_is_asked_only_by_the_calling_account_check_after
     );
 }
 
-/// The sim-sms library's main source set (plans/Comms-Messaging2.md §2).
+/// The sim-sms library's main source set (plans/archive/Comms-Messaging2.md §2).
 fn sim_sms_main() -> PathBuf {
     root().join("crates/tauri-plugin-sim-sms/android/src/main")
 }
@@ -1798,7 +1798,7 @@ fn manifest_element<'a>(xml: &'a str, kind: &str, name: &str) -> &'a str {
     panic!("no {kind} {name} in the sim-sms manifest")
 }
 
-/// The phone APK's SIM texts (plans/Comms-Messaging2.md §2, *The Android parts*): the sim-sms library declares the SMS
+/// The phone APK's SIM texts (plans/archive/Comms-Messaging2.md §2, *The Android parts*): the sim-sms library declares the SMS
 /// permissions (and READ_PHONE_STATE for the SIMs; not READ_PHONE_NUMBERS, which the default SMS app's READ_SMS stands
 /// for) and each component Android's SMS role needs, exported only with the system permission that guards it:
 /// `SmsDeliverReceiver` (`SMS_DELIVER`, `BROADCAST_SMS`), `MmsDeliverReceiver` (`WAP_PUSH_DELIVER` of
@@ -1928,11 +1928,22 @@ fn the_call_screen_is_not_made_again_each_second() {
     let dir = root().join("crates/tauri-plugin-sim-dialer/android/src/main/java/org/moqui/simdialer");
     let activity = lex(&read(&dir.join("SimCallActivity.kt")));
     let render = body_of(&activity, "private fun render(").expect("SimCallActivity.render");
-    let same = render.find("shape == lastShape").expect("the shape compared with the last");
-    let early = render[same..].find("return").map(|at| same + at).expect("returns when it is the same");
+    let same = render
+        .find("shape == lastShape")
+        .expect("the shape compared with the last");
+    let early = render[same..]
+        .find("return")
+        .map(|at| same + at)
+        .expect("returns when it is the same");
     let made = render.rfind("setContentView(column)").expect("the screen made");
-    assert!(same < early && early < made, "the same shape returns before the screen is made again");
-    assert!(render[same..early].contains("shown.text = statusText"), "the time goes to the status line");
+    assert!(
+        same < early && early < made,
+        "the same shape returns before the screen is made again"
+    );
+    assert!(
+        render[same..early].contains("shown.text = statusText"),
+        "the time goes to the status line"
+    );
     let shape = &render[render.find("val shape =").expect("the shape")..same];
     for part in [
         "state",
@@ -1961,6 +1972,109 @@ fn a_compose_from_android_names_its_numbers_in_e164() {
     let e164 = hand.find("SimProvider.addr(").expect("each number made E.164");
     assert!(e164 < compose, "the numbers are made E.164 before the compose is kept");
     assert!(hand[e164..compose].contains("\"e164\""));
+}
+
+/// The phone APK knows the default APK's id (plans/archive/Comms-Messaging2.md §2, the phone APK): `build.gradle.kts` sets the
+/// `defaultAppId` placeholder (`MOQUI_ANDROID_DEFAULT_APP_ID`), which the sim-sms manifest names in its `<queries>` (so
+/// Android 11 and later show that package) and in the application's `org.moqui.simsms.DEFAULT_APP_ID` meta-data, which
+/// `SimSms.otherAppInstalled` reads (the shell then says to remove the other app, so notifications do not come twice).
+#[test]
+fn the_phone_apk_names_the_default_apk_to_its_kotlin() {
+    let manifest = without_xml_comments(&read(&sim_sms_main().join("AndroidManifest.xml")));
+    let queries =
+        &manifest[manifest.find("<queries>").expect("<queries>")..manifest.find("</queries>").expect("</queries>")];
+    assert!(queries.contains("<package android:name=\"${defaultAppId}\""));
+    let meta = manifest_element(&manifest, "meta-data", "org.moqui.simsms.DEFAULT_APP_ID");
+    assert!(meta.contains("android:value=\"${defaultAppId}\""), "{meta}");
+    let application = &manifest[manifest.find("<application").expect("<application")..];
+    assert!(
+        application.contains("org.moqui.simsms.DEFAULT_APP_ID"),
+        "the meta-data is the application's"
+    );
+    let gradle = read(&root().join("crates/moqui-mobile/gen/android/app/build.gradle.kts"));
+    assert!(gradle.contains("manifestPlaceholders[\"defaultAppId\"] = defaultAppId"));
+    let sms = lex(&read(&sim_sms_main().join("java/org/moqui/simsms/SimSms.kt")));
+    let other = body_of(&sms, "fun otherAppInstalled(").expect("SimSms.otherAppInstalled");
+    assert!(sms
+        .code
+        .contains("DEFAULT_APP_ID = \"org.moqui.simsms.DEFAULT_APP_ID\""));
+    assert!(other.contains("metaData?.getString(DEFAULT_APP_ID)") && other.contains("getPackageInfo(other, 0)"));
+    assert!(
+        other.contains("it != context.packageName"),
+        "the phone APK is not the other app"
+    );
+}
+
+/// A picture or video shared into a SIM compose (`SEND`'s `EXTRA_STREAM`) is read only from another app's `content:`
+/// address. The app reads it with its own rights, so it would be a confused deputy: a `file:` address, an authority
+/// with a user id (`0@<package>.fileprovider` passes a prefix check), a provider Android resolves to the app's own
+/// package, or one the app reads only by its own permissions (SMS, MMS, contacts, the call log) could send the app's
+/// private files or the user's texts by MMS. `SimShareRules` refuses those (its JVM tests check each), before the
+/// read; the copy runs on a thread of its own (a cloud provider downloads first: never on the main thread), within an
+/// MMS's few files and bytes.
+#[test]
+fn a_shared_file_is_read_only_from_another_apps_content_address() {
+    let java = sim_sms_main().join("java/org/moqui/simsms");
+    let activity = lex(&read(&java.join("SimComposeActivity.kt")));
+    let shared = body_of(&activity, "private fun shared(").expect("SimComposeActivity.shared");
+    let resolved = shared
+        .find("packageManager.resolveContentProvider(it, 0)")
+        .expect("the provider resolved");
+    let guard = shared
+        .find("SimShareRules.refused(uri.scheme, authority, packageName, provider, holdsReadPermission(info, uri))")
+        .expect("the rules' guard");
+    let held = body_of(&activity, "private fun holdsReadPermission(").expect("SimComposeActivity.holdsReadPermission");
+    assert!(
+        held.contains("info.readPermission")
+            && held.contains("pathPermissions")
+            && held.contains("checkSelfPermission("),
+        "a provider whose read permission the app holds is refused"
+    );
+    let stream = shared.find("openInputStream(uri)").expect("the stream read");
+    assert!(resolved < guard && guard < stream, "the guard comes before the read");
+    assert!(
+        shared.contains("SimShareRules.TOTAL_MAX") && shared.contains("SimShareRules.FILES_MAX"),
+        "a share's size and count are capped"
+    );
+    let rules = lex(&read(&java.join("SimShareRules.kt")));
+    let refused = body_of(&rules, "fun refused(").expect("SimShareRules.refused");
+    for check in [
+        "scheme != \"content\" || heldPermission",
+        "name.contains('@')",
+        "providerPackage == ownPackage",
+        "name in OWN_PERMISSION_AUTHORITIES",
+    ] {
+        assert!(refused.contains(check), "SimShareRules.refused has no {check}");
+    }
+    for authority in [
+        "\"mms\"",
+        "\"sms\"",
+        "\"mms-sms\"",
+        "\"com.android.contacts\"",
+        "\"contacts\"",
+        "\"call_log\"",
+    ] {
+        assert!(rules.code.contains(authority), "{authority} is not refused");
+    }
+    let created = body_of(&activity, "override fun onCreate(").expect("SimComposeActivity.onCreate");
+    let worker = created
+        .find("thread(name = \"sim-compose-share\")")
+        .expect("the copy's thread");
+    assert!(
+        created[worker..].contains("shared(given)"),
+        "the files are copied on the thread"
+    );
+    assert!(!created[..worker].contains("shared("), "never on the main thread");
+    assert!(
+        created.contains("main.postDelayed(giveUp, SHARE_TIMEOUT_MS)")
+            && activity.code.contains("SHARE_TIMEOUT_MS = 60_000L"),
+        "the copy is given up after a minute"
+    );
+    // Copy code takes the code from the action's data, which a fill-in cannot change, never from an extra
+    let receiver = lex(&read(&java.join("SimSentReceiver.kt")));
+    assert!(receiver
+        .code
+        .contains("intent.data?.getQueryParameter(SimNotifications.CODE)"));
 }
 
 /// A SIM text's notification after its Reply (the phone APK on Android 15 and later): Android keeps a notification
@@ -1997,13 +2111,66 @@ fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
     // posted again only from Android 15, and cancelled only while it shows the message replied to (a newer text posted
     // in that second under the same tag and id stays): SimNotifyRulesTest checks the rules
     assert!(replied.contains("SimNotifyRules.repostFirst(Build.VERSION.SDK_INT)"));
-    let guard = replied[posted..].find("SimNotifyRules.cancelAfterReply(").expect("the cancel's guard");
+    let guard = replied[posted..]
+        .find("SimNotifyRules.cancelAfterReply(")
+        .expect("the cancel's guard");
     assert!(posted + guard < cancelled);
     let show = body_of(&notifications, "fun show(").expect("SimNotifications.show");
-    assert!(show.contains("putString(STAMP, SimNotifyRules.stamp("), "each notification names its message");
+    assert!(
+        show.contains("putString(STAMP, SimNotifyRules.stamp("),
+        "each notification names its message"
+    );
 }
 
-/// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
+/// A chat notification's Reply from the shade (Android 15 and later), as a SIM text's above: Android drops the app's
+/// cancel while a direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`), so the room's notification
+/// stayed after a reply (the A3 walk over a local ntfy server). What follows the Reply (the room's clear or repost, a
+/// failed reply's notice) and the receiver's finish go through `ChatNotifications.afterReply`: the notification is
+/// posted again without that flag (`endReply`, in the lock of the posts), and the work runs a moment later on a
+/// scheduled thread of its own, so the clear's cancel holds, a newer message posted meanwhile keeps the notification (the
+/// clear's own rule), and no thread of the app's (`Native.work`) waits.
+#[test]
+fn a_chat_notification_goes_after_its_reply_on_android_15() {
+    let java = android().join("app/src/main/java/org/moqui/mobile");
+    let receiver = lex(&read(&java.join("ChatActionReceiver.kt")));
+    let reply = body_of(&receiver, "REPLY -> {").expect("the Reply's branch");
+    let after = reply
+        .find("ChatNotifications.afterReply(app, account, room) {")
+        .expect("what follows the Reply goes through afterReply");
+    for wanted in [
+        "ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })",
+        "ChatNotifications.repost(app, account, room)",
+        "ChatNotifications.replyFailed(",
+        "pending.finish()",
+    ] {
+        assert!(reply[after..].contains(wanted), "{wanted} is not in afterReply's work");
+    }
+    assert_eq!(
+        reply.matches("pending.finish()").count(),
+        1,
+        "the receiver finishes once, after the work"
+    );
+    let chats = lex(&read(&java.join("ChatNotifications.kt")));
+    assert!(!chats.code.contains("Thread.sleep("), "no thread waits for Android's post");
+    let later = body_of(&chats, "fun afterReply(").expect("ChatNotifications.afterReply");
+    let reposted = later.find("endReply(context, tag)").expect("posted again first");
+    let scheduled = later
+        .find("later.schedule(logged, REPOST_MS")
+        .expect("the work put off");
+    assert!(reposted < scheduled);
+    // an error of the put-off work is logged, not kept unseen in its future
+    let logged = &later[later.find("val logged = Runnable {").expect("the work wrapped")..scheduled];
+    assert!(logged.contains("work()") && logged.contains("Log.e(TAG"));
+    let end = body_of(&chats, "fun endReply(").expect("ChatNotifications.endReply");
+    assert!(
+        end.contains("VERSION_CODES.VANILLA_ICE_CREAM"),
+        "only where Android drops the cancel"
+    );
+    assert!(end.contains("LIFETIME_EXTENDED.inv()") && end.contains("manager.notify(tag, ROOM_ID, again)"));
+    assert!(chats.code.contains("LIFETIME_EXTENDED = 0x10000"));
+}
+
+/// Taking the SMS role (plans/archive/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
 /// (`RoleManager.createRequestRoleIntent(ROLE_SMS)`, and `ACTION_CHANGE_DEFAULT` below Android 10) is asked only by
 /// `SimRoleActivity`, inside the Continue of its one dialog, which shows the warning that RCS chats on this SIM fall back
 /// to SMS and MMS while MR Moqui is the texting app, and come back with Google Messages; no other Kotlin of the library
@@ -2165,7 +2332,7 @@ fn service_element<'a>(xml: &'a str, name: &str) -> &'a str {
     panic!("no service {name} in the manifest")
 }
 
-/// MG7 (plans/Comms-Messaging2.md §4, the contacts sync): the authenticator and the sync adapter are declared, each
+/// MG7 (plans/archive/Comms-Messaging2.md §4, the contacts sync): the authenticator and the sync adapter are declared, each
 /// service with its system action and its XML; both XMLs name the app's account type `@string/account_type`, which the
 /// Gradle build sets as `<applicationId>.account` (a resValue, so `strings.xml` has none); the sync adapter syncs
 /// `com.android.contacts` and uploads; no `android.provider.CONTACTS_STRUCTURE` (Android's writable fallback type); and
@@ -2340,7 +2507,7 @@ fn the_contacts_sync_is_turned_on_only_for_an_account_whose_server_has_contact_b
     }
 }
 
-/// The permissions only the phone APK asks for (plans/Comms-Messaging2.md §2, §3): the default SMS app's and the default
+/// The permissions only the phone APK asks for (plans/archive/Comms-Messaging2.md §2, §3): the default SMS app's and the default
 /// phone app's. Google Play allows them only for an app that holds the role, so the default APK has none.
 const PHONE_APK_PERMISSIONS: [&str; 11] = [
     "android.permission.SEND_SMS",
@@ -2371,7 +2538,7 @@ const ROLE_COMPONENT_NAMES: [&str; 10] = [
     "android.permission.BIND_SCREENING_SERVICE",
 ];
 
-/// The phone APK (plans/Comms-Messaging2.md §2, §3): the default APK asks for no SMS, MMS, call log, call or phone-state
+/// The phone APK (plans/archive/Comms-Messaging2.md §2, §3): the default APK asks for no SMS, MMS, call log, call or phone-state
 /// permission and declares no component of the default SMS app's or phone app's role. Those are the plugin libraries'
 /// (`crates/tauri-plugin-sim-sms`, `-sim-dialer`), merged into the APK only with their features: none of the app's own
 /// manifests (`app/src/*`, every source set) names one.
@@ -2430,7 +2597,7 @@ fn element_named<'a>(xml: &'a str, tag: &str, name: &str) -> &'a str {
     panic!("no {tag} {name} in the manifest")
 }
 
-/// The phone APK's emergency rule (plans/Comms-Messaging2.md §3, Emergency numbers): in the sim-dialer library only
+/// The phone APK's emergency rule (plans/archive/Comms-Messaging2.md §3, Emergency numbers): in the sim-dialer library only
 /// `SimCalls.kt` calls `placeCall`, and in each of its functions that does, the first statement asks `isEmergency`
 /// (Telephony's check from Android 10, `PhoneNumberUtils`' below), and the SIM's account handle is put only when the
 /// number is not an emergency one (`if (!emergency)`), so an emergency number goes to the carrier at once with no
@@ -2517,7 +2684,9 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
         "the fallback places no call"
     );
     assert!(
-        opens.contains("systemDialerPackage") && opens.contains("defaultDialerPackage") && opens.contains("context.packageName"),
+        opens.contains("systemDialerPackage")
+            && opens.contains("defaultDialerPackage")
+            && opens.contains("context.packageName"),
         "the system's and the default dialer are asked, and this app left out"
     );
     assert!(
@@ -2526,7 +2695,10 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
     );
     let rules = lex(&read(&dir.join("SimCallRules.kt")));
     // an expression body: its two lines (the system's dialer before the default, this app left out)
-    let at = rules.code.find("fun dialerCandidates(").expect("SimCallRules.dialerCandidates");
+    let at = rules
+        .code
+        .find("fun dialerCandidates(")
+        .expect("SimCallRules.dialerCandidates");
     let order: String = rules.code[at..].lines().take(2).collect();
     assert!(order.contains("listOfNotNull(system, default)") && order.contains("it != own"));
 
@@ -2565,7 +2737,7 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
     }
 }
 
-/// The phone APK's default phone app components (plans/Comms-Messaging2.md §3): Telecom alone binds them, each with its
+/// The phone APK's default phone app components (plans/archive/Comms-Messaging2.md §3): Telecom alone binds them, each with its
 /// system permission and exported as Android's reference wants (`SimInCallService` with `BIND_INCALL_SERVICE`, its UI
 /// and not its ringing, and no `INCLUDE_SELF_MANAGED_CALLS`, so the app's own calls never show twice;
 /// `SimScreeningService` with `BIND_SCREENING_SERVICE`); the role's `DIAL` filters with and without `tel:`; the call
@@ -2654,7 +2826,7 @@ fn the_phone_apps_services_are_bound_by_telecom_alone_and_its_permissions_are_th
     }
 }
 
-/// The default phone app's role is asked only after the app's dialog (plans/Comms-Messaging2.md §3, Taking the role):
+/// The default phone app's role is asked only after the app's dialog (plans/archive/Comms-Messaging2.md §3, Taking the role):
 /// Android's question (`RoleManager.createRequestRoleIntent(ROLE_DIALER)`, `ACTION_CHANGE_DEFAULT_DIALER` below Android
 /// 10) is only in `SimRoleActivity.askRole`, which only the Continue of its one dialog calls; the dialog's reason says
 /// emergency calls stay with the carrier; no other Kotlin of the library asks for the role.
@@ -2713,7 +2885,7 @@ fn the_phone_apps_role_is_asked_only_after_a_dialog_that_says_what_it_means() {
     }
 }
 
-/// The phone APK's plugin libraries and the app build without each other (plans/Comms-Messaging2.md §2): no Kotlin,
+/// The phone APK's plugin libraries and the app build without each other (plans/archive/Comms-Messaging2.md §2): no Kotlin,
 /// Java or resource of the app (`app/src`, its tests too) names `org.moqui.simsms` or `org.moqui.simdialer` (it would not
 /// compile without the feature), and no plugin's Kotlin imports a class of the app's or is in its package (a library
 /// cannot depend on `:app`; it reaches `org.moqui.mobile.Native.ensure` by reflection only). Each library is an

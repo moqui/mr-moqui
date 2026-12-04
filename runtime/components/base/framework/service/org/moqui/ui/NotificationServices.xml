@@ -551,16 +551,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chatRoomId"><description>A ring: the call's room</description></parameter>
             <parameter name="fromName"><description>A ring: the caller's name</description></parameter>
             <parameter name="callerNumber"><description>A ring: a phone leg's caller, E.164, which the app looks up in the
-                phone's contacts (plans/Comms-Messaging2.md §4); only in the sealed part of a native push (a device
+                phone's contacts (plans/archive/Comms-Messaging2.md §4); only in the sealed part of a native push (a device
                 without push keys gets none), never in a Web Push</description></parameter>
             <parameter name="video" type="Boolean"><description>A ring: whether it is a video call</description></parameter>
             <parameter name="expiresAt" type="Long"><description>A ring: when it stops ringing, in epoch milliseconds</description></parameter>
             <parameter name="kind"><description>ringEnded (with callSessionId and reason): the ring of the call is over,
                 for the apps' ring screens only; no Web Push is sent. contactsChanged (with loginKeyList): a contact book
-                the device syncs changed, for the app's sync adapter (plans/Comms-Messaging2.md §4): a data message of
+                the device syncs changed, for the app's sync adapter (plans/archive/Comms-Messaging2.md §4): a data message of
                 kind and pushId alone (sealed as a notification is), by FCM and UnifiedPush only, normal priority, an
                 hour to live, one collapse key per device. simSend (with chatBridgeId and loginKeyList): a text waits for
-                the phone of a SIM bridge to send it (plans/Comms-Messaging2.md §2): a data message of kind, pushId and
+                the phone of a SIM bridge to send it (plans/archive/Comms-Messaging2.md §2): a data message of kind, pushId and
                 chatBridgeId (sealed as a notification is), by FCM and UnifiedPush only, high priority, 10 minutes to
                 live, one collapse key a bridge</description></parameter>
             <parameter name="chatBridgeId"><description>A simSend: the SIM bridge whose phone takes its outbox</description></parameter>

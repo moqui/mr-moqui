@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     running Meshtastic is driven through mr-gpl-helper, which the operator installs (GPL-3.0, not bundled), and shows
     whether the helper was found and its version, the radio's region and preset and its channel and transmit
     utilisation; its key is not kept (the radio keeps it).
-    An iMessage bridge (plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md) shows its Mac's health from the bridge's
+    An iMessage bridge (plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md) shows its Mac's health from the bridge's
     healthJson: BlueBubbles' version, macOS, the Private API, the Apple ID, the webhook and when it was checked, in the
     warning colour when the Private API is off, there is no webhook, or the check is three rounds old.
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->

@@ -24,10 +24,11 @@ import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
- * A received text's notification (plans/Comms-Messaging2.md §2): the library posts its own, on its channel "Texts", a
+ * A received text's notification (plans/archive/Comms-Messaging2.md §2): the library posts its own, on its channel "Texts", a
  * MessagingStyle of the sender's name and photo from the phone's contacts (`ContactsContract.PhoneLookup`), with Reply
- * (RemoteInput, sent on the same SIM) and Mark read; a tap opens the thread in the app. One a thread (its id), taken
- * off when the thread is read.
+ * (RemoteInput, sent on the same SIM), Mark read, and Copy code for a text with a one-time code (as the app's chat
+ * notifications have); a tap opens the thread in the app. One a thread (its id), taken off when the thread is read,
+ * here or (with the sync on) on another device, whose clear the app hands the crate.
  */
 object SimNotifications {
     private const val CHANNEL = "sim-texts"
@@ -36,7 +37,10 @@ object SimNotifications {
     const val ACTION_REPLY = "org.moqui.simsms.REPLY"
     const val ACTION_READ = "org.moqui.simsms.READ"
     const val ACTION_OPEN = "org.moqui.simsms.OPEN"
+    const val ACTION_COPY = "org.moqui.simsms.COPY"
     const val REPLY_KEY = "reply"
+    /** The query parameter of Copy code's data URI (never an extra, which a fill-in could change). */
+    const val CODE = "code"
     private const val PREFS = "sim-sms"
 
     /** `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (Android 15), which a post again must not carry. */
@@ -130,13 +134,24 @@ object SimNotifications {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        // Copy code: the code in the action's data, to the receiver that puts it on the clipboard as sensitive
+        val code = SimNotifyRules.codeOf(text)
+        val copy = code?.let {
+            PendingIntent.getBroadcast(
+                context, threadId.toInt(),
+                Intent(context, SimSentReceiver::class.java).setAction(ACTION_COPY)
+                    .setData(Uri.parse("simsms://copy/$threadId").buildUpon().appendQueryParameter(CODE, it).build()),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            // a one-time code shows nothing of itself on a secure lock screen (SEC-CLI-115, as the app's chat's)
+            // a one-time code shows nothing of itself on a secure lock screen (SEC-CLI-115, as the app's chat's), so its
+            // Copy code needs the phone unlocked
             .setVisibility(if (oneTimeCode(text)) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(open)
             .addExtras(Bundle().apply { putString(STAMP, SimNotifyRules.stamp(row.optLong("id"), row.optLong("date"), text)) })
@@ -153,7 +168,8 @@ object SimNotifications {
                     .setShowsUserInterface(false)
                     .build(),
             )
-            .build()
+        if (copy != null) builder.addAction(0, context.getString(R.string.sim_sms_copy_code), copy)
+        val notification = builder.build()
         try {
             NotificationManagerCompat.from(context).notify(TAG, threadId.toInt(), notification)
         } catch (err: SecurityException) {
@@ -161,11 +177,27 @@ object SimNotifications {
         }
     }
 
-    private val CODE_WORDS = Regex("code|otp|verif|passcode|password|pin|login|sign.?in", RegexOption.IGNORE_CASE)
-    private val CODE = Regex("(?<![0-9])[0-9]{4,8}(?![0-9])|(?<![A-Za-z0-9])[A-Z0-9]{6,8}(?![A-Za-z0-9])")
-
     /** Whether a text carries a one-time code (a word of one and a code's digits). */
-    fun oneTimeCode(text: String): Boolean = CODE_WORDS.containsMatchIn(text) && CODE.containsMatchIn(text)
+    fun oneTimeCode(text: String): Boolean = SimNotifyRules.oneTimeCode(text)
+
+    /** Copy code: the code on the clipboard, marked sensitive so the keyboard's clipboard preview hides it. */
+    fun copyCode(context: Context, code: String) {
+        if (code.length !in 4..8 || !code.all { it in '0'..'9' }) return
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
+        val clip = android.content.ClipData.newPlainText("code", code)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+        // Android 13 and later say so themselves
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(context, context.getString(R.string.sim_sms_code_copied), android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     /** A thread's notification taken off. */
     fun cancel(context: Context, threadId: Long) {

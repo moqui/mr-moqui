@@ -13,36 +13,71 @@
  */
 
 //! The edge wizard's TURN check (plans/archive/Edge-Node.md §5.7, "As built (E10, calls)"): from the local node, as a browser
-//! would, an allocation on the edge node's TURN over UDP (or over TCP, for a TURN with no UDP listener,
-//! plans/Edge-Node2.md §2.3) with the credential `make#IceServers` gave, then a permission for the IP of the edge
+//! would, an allocation on the edge node's TURN over UDP (or over TCP or TLS, for a TURN with no UDP listener,
+//! plans/archive/Edge-Node2.md §2.3) with the credential `make#IceServers` gave, then a permission for the IP of the edge
 //! node's media address, then the allocation deleted. A TURN permission is for an IP alone
 //! (RFC 8656); the edge node's TURN grants one only for an IP of its allowed peers, and its rule that data goes only
 //! to their ports is checked on the data, which the check sends none of. A `turn-client-proto` client on a socket of
-//! its own, a few seconds at most.
+//! its own, a few seconds at most. Over TLS the server's certificate is checked against the web's roots for the URL's
+//! host, or against a pin where the caller has one.
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use turn_client_proto::api::{Transmit, TurnClientApi, TurnConfig, TurnEvent};
 use turn_client_proto::types::{TransportType, TurnCredentials};
 
+use crate::tls_pin::{Pin, PinVerifier};
+
 /// How long the check waits for the TURN server's answers, all together.
 const WAIT: Duration = Duration::from_secs(3);
 /// The port of a `turn:` URL that names none (RFC 7065).
 const DEFAULT_PORT: u16 = 3478;
+/// The port of a `turns:` URL that names none (RFC 7065).
+const DEFAULT_TLS_PORT: u16 = 5349;
 
-/// The `host:port` of a `turn:` URL and whether it is over TCP (`transport=tcp`), or why it is not one (a `turns:`
-/// URL, over TLS, is not checked).
-pub(crate) fn turn_server(url: &str) -> Result<(String, bool), String> {
+/// How the check reaches a TURN server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Transport {
+    Udp,
+    Tcp,
+    /// TLS over TCP, a `turns:` URL
+    Tls,
+}
+
+/// The TURN server of a `turn:` or `turns:` URL.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TurnServer {
+    /// `host:port`, a v6 host in brackets
+    pub address: String,
+    /// The host alone, without brackets: the TLS server name
+    pub host: String,
+    pub transport: Transport,
+}
+
+/// The TURN server of a `turn:` URL (over TCP with `transport=tcp`) or a `turns:` URL (over TLS), or why it is not
+/// one (a `turns:` URL with `transport=udp`, over DTLS, is not checked).
+pub(crate) fn turn_server(url: &str) -> Result<TurnServer, String> {
     let url = url.trim();
-    let Some(rest) = url.strip_prefix("turn:") else {
-        return Err(format!("{url} is not a turn: URL"));
+    let (rest, tls) = match (url.strip_prefix("turns:"), url.strip_prefix("turn:")) {
+        (Some(rest), _) => (rest, true),
+        (None, Some(rest)) => (rest, false),
+        (None, None) => return Err(format!("{url} is not a turn: or turns: URL")),
     };
     let (authority, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let tcp = query
-        .split('&')
-        .any(|part| part.trim().eq_ignore_ascii_case("transport=tcp"));
+    let transport_is = |name: &str| {
+        query
+            .split('&')
+            .any(|part| part.trim().eq_ignore_ascii_case(&format!("transport={name}")))
+    };
+    let transport = match (tls, transport_is("tcp")) {
+        (true, _) if transport_is("udp") => return Err(format!("{url} is TURN over DTLS, which is not checked")),
+        (true, _) => Transport::Tls,
+        (false, true) => Transport::Tcp,
+        (false, false) => Transport::Udp,
+    };
     let authority = authority.trim();
     let (host, port) = match authority.strip_prefix('[') {
         // [v6] or [v6]:port
@@ -61,17 +96,27 @@ pub(crate) fn turn_server(url: &str) -> Result<(String, bool), String> {
         return Err(format!("{url} has no host"));
     }
     let port: u16 = if port.is_empty() {
-        DEFAULT_PORT
+        if tls {
+            DEFAULT_TLS_PORT
+        } else {
+            DEFAULT_PORT
+        }
     } else {
         port.parse().map_err(|_| format!("{url} has no port number"))?
     };
-    Ok((format!("{host}:{port}"), tcp))
+    Ok(TurnServer {
+        address: format!("{host}:{port}"),
+        host: host.trim_start_matches('[').trim_end_matches(']').to_string(),
+        transport,
+    })
 }
 
-/// The connection to the TURN server: a UDP socket, or a TCP stream that carries its messages framed.
+/// The connection to the TURN server: a UDP socket, or a TCP stream (in the clear or in TLS) that carries its messages
+/// framed.
 enum Conn {
     Udp(UdpSocket),
     Tcp(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
 }
 
 impl Conn {
@@ -79,6 +124,7 @@ impl Conn {
         let _ = match self {
             Conn::Udp(socket) => socket.send(data).map(drop),
             Conn::Tcp(stream) => stream.write_all(data),
+            Conn::Tls(stream) => stream.write_all(data).and_then(|()| stream.flush()),
         };
     }
 
@@ -87,6 +133,7 @@ impl Conn {
         match self {
             Conn::Udp(socket) => socket.recv(buf).ok(),
             Conn::Tcp(stream) => stream.read(buf).ok().filter(|n| *n > 0),
+            Conn::Tls(stream) => stream.read(buf).ok().filter(|n| *n > 0),
         }
     }
 }
@@ -98,10 +145,18 @@ fn refused(server: SocketAddr) -> String {
     )
 }
 
-/// A UDP allocation on the TURN server of `url` with `username` and `credential`, then a permission for the IP of `peer`
-/// (`ip:port`), then the allocation deleted: what was allocated, or why not.
-pub(crate) fn probe(url: &str, username: &str, credential: &str, peer: &str) -> Result<String, String> {
-    let (server_text, tcp) = turn_server(url)?;
+/// An allocation on the TURN server of `url` with `username` and `credential`, then a permission for the IP of `peer`
+/// (`ip:port`), then the allocation deleted: what was allocated, or why not. Over TLS (a `turns:` URL) the server's
+/// certificate is checked against `pin` when there is one, else against the web's roots for the URL's host.
+pub(crate) fn probe(
+    url: &str,
+    username: &str,
+    credential: &str,
+    peer: &str,
+    pin: Option<Pin>,
+) -> Result<String, String> {
+    let turn = turn_server(url)?;
+    let server_text = &turn.address;
     let server: SocketAddr = server_text
         .to_socket_addrs()
         .map_err(|err| format!("{server_text} did not resolve: {err}"))?
@@ -119,14 +174,23 @@ pub(crate) fn probe(url: &str, username: &str, credential: &str, peer: &str) -> 
     let mut config = TurnConfig::new(TurnCredentials::new(username, credential));
     config.set_anonymous_username(turn_client_proto::stun::auth::Feature::Disabled);
     let unreachable = |err: std::io::Error| format!("The TURN server {server} cannot be reached: {err}");
-    if tcp {
+    if turn.transport != Transport::Udp {
         let stream = TcpStream::connect_timeout(&server, WAIT).map_err(unreachable)?;
-        stream
-            .set_read_timeout(Some(Duration::from_millis(20)))
-            .map_err(unreachable)?;
         let local = stream.local_addr().map_err(unreachable)?;
+        let conn = if turn.transport == Transport::Tls {
+            Conn::Tls(Box::new(tls(stream, &turn.host, pin, server)?))
+        } else {
+            Conn::Tcp(stream)
+        };
+        let short = match &conn {
+            Conn::Tls(tls) => tls.sock.set_read_timeout(Some(Duration::from_millis(20))),
+            Conn::Tcp(stream) => stream.set_read_timeout(Some(Duration::from_millis(20))),
+            Conn::Udp(_) => Ok(()),
+        };
+        short.map_err(unreachable)?;
+        // TURN over TLS frames its messages as over TCP (RFC 8656 §6.2.1)
         let client = turn_client_proto::tcp::TurnClientTcp::allocate(local, server, config);
-        return run(client, Conn::Tcp(stream), TransportType::Tcp, server, local, peer);
+        return run(client, conn, TransportType::Tcp, server, local, peer);
     }
     let socket = UdpSocket::bind(any).map_err(|err| format!("No UDP socket for the TURN check: {err}"))?;
     socket
@@ -138,6 +202,44 @@ pub(crate) fn probe(url: &str, username: &str, credential: &str, peer: &str) -> 
         .map_err(|err| format!("No UDP socket for the TURN check: {err}"))?;
     let client = turn_client_proto::udp::TurnClientUdp::allocate(local, server, config);
     run(client, Conn::Udp(socket), TransportType::Udp, server, local, peer)
+}
+
+/// The TLS of a `turns:` URL on `stream` to `host`, its handshake done: the certificate checked against `pin`, or
+/// against the web's roots for `host`.
+fn tls(
+    mut stream: TcpStream,
+    host: &str,
+    pin: Option<Pin>,
+    server: SocketAddr,
+) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, String> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|err| format!("No TLS for the TURN check: {err}"))?;
+    let config = match pin {
+        Some(pin) => builder
+            .dangerous()
+            .with_custom_certificate_verifier(PinVerifier::new(pin, false, &provider))
+            .with_no_client_auth(),
+        None => {
+            let roots = rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            builder.with_root_certificates(roots).with_no_client_auth()
+        }
+    };
+    let name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .map_err(|err| format!("{host} is not a TLS server name: {err}"))?;
+    let mut conn = rustls::ClientConnection::new(Arc::new(config), name)
+        .map_err(|err| format!("No TLS for the TURN check: {err}"))?;
+    stream
+        .set_read_timeout(Some(WAIT))
+        .map_err(|err| format!("The TURN server {server} cannot be reached: {err}"))?;
+    while conn.is_handshaking() {
+        conn.complete_io(&mut stream)
+            .map_err(|err| format!("The TLS of the edge node's TURN at {server} did not complete for {host}: {err}"))?;
+    }
+    Ok(rustls::StreamOwned::new(conn, stream))
 }
 
 /// [`probe`]'s exchange on `conn` with the client `client` of its transport.

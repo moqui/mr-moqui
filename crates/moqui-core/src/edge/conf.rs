@@ -88,7 +88,7 @@ pub struct EdgeSettings {
     pub max_attempts: u32,
     /// The wait after the first refusal, doubled after each up to [`MAX_RETRY`].
     pub retry_first: Duration,
-    /// Balancing a pool (plans/Edge-Node2.md §4.4): the cookie a terminate host's requests are sticky by, where the
+    /// Balancing a pool (plans/archive/Edge-Node2.md §4.4): the cookie a terminate host's requests are sticky by, where the
     /// host names none (`sticky-cookie`, the session cookie's name by default).
     pub sticky_cookie: String,
     /// The failures or time-outs in a row that set a member aside (`set-aside-failures`), at least 1.

@@ -245,12 +245,12 @@ cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1).
 - **Recipients.** `RCPT TO` is answered from the local node's accounts, replicated to the edge node
   (`mailRecipients`), and each message is queued for the local node, which delivers it as its own listener would,
   trusting the edge node's `Authentication-Results`.
-- **An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18). Every member listens, with an MX record each
+- **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18). Every member listens, with an MX record each
   (or one name with an address per member). The copies of the accounts are shared rows; each member builds its
   recipients from them, again when a batch is applied on any member (the one that applied it tells the others on the
   cluster topic `edge-state`). A message taken by any member is one queue item, delivered once to the local node; with
   one member stopped, the others take the mail, and mail out goes on, as any member claims a delivery row.
-- **Behind a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19; [Run-Deploy, Full
+- **Behind a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19; [Run-Deploy, Full
   stack](../Run-Deploy.md#full-stack)). The MX points at the front, whose port 25 is an `EdgePort` row of kind `smtp`
   (System › Edge Clients › Ports on the front, to the edge cluster's pairing; only a front node takes the kind, and it
   binds on `edge@smtp-tunnel-host`, every address when empty, at most 128 connections at once). Each connection goes
@@ -260,9 +260,12 @@ cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1).
   bytes: it reads none of the mail when the sender uses STARTTLS, but a sender that does not sends it in clear past
   the front, and a compromised front could strip the STARTTLS offer; MTA-STS for the domains makes senders that honor
   it require TLS with a valid certificate. STARTTLS ends on the member, which picks its certificate by the server name
-  or `smtp-server@hostname`, so the MX name's certificate goes on every member. SPF must list the members' addresses, where
-  mail out leaves from: the wizard's `v=spf1 mx` would name the front, and its MX check expects the member's
-  `smtp-server@hostname`, so set both records by hand in this layout. The listener must run to take them (`smtp-server@enabled`); its own port 25 may stay open for a second
+  or `smtp-server@hostname`, so the MX name's certificate goes on every member. Set `edge@mx-host` on the members to
+  the front's name and `edge@mail-addresses` on each member to its own addresses (`edge@public-addresses` stays the
+  front's, which the host names' A and AAAA records name): the offer then gives the local node's wizard the front's
+  name as the MX and every live member's mail addresses (each writes its own on its `ClusterMember` row) as the
+  sender addresses, and the wizard checks and suggests an SPF record with an `ip4:` or `ip6:` for each of them, since
+  `v=spf1 mx` would name the front, which sends nothing. The listener must run to take them (`smtp-server@enabled`); its own port 25 may stay open for a second
   MX record, or listen on loopback, and a PROXY header sent there is not read. Mail out leaves from each member's own
   address, so reverse DNS, SPF and `smtp-server@hostname` are each member's, not the front's. A local cluster behind a front
   alone ([Run-Deploy, A front node](../Run-Deploy.md#a-front-node)) can take its mail the same way, its members'
@@ -309,7 +312,9 @@ certificate), a 4xx tried again from 5 minutes (`mail-delivery@retry-seconds`) d
 
 ### DNS to publish
 
-For each mail domain: MX at the edge node's name; SPF (`v=spf1 a:edge.example.com -all`, or its addresses); the DKIM
+For each mail domain: MX at the edge node's name (behind a front node, the front's, `edge@mx-host`); SPF
+(`v=spf1 a:edge.example.com -all`, or its addresses; behind a front node an `ip4:` or `ip6:` for each edge member's
+`edge@mail-addresses`); the DKIM
 key at `<selector>._domainkey.<domain>`, `moqui` until the key is rolled (the selector and TXT value are
 `org.moqui.mail.EmailServices.get#DkimRecord`'s `selector` and `record`, run on the edge node; `roll#DkimKey` rolls it
 under a second selector, Run-Deploy's key rotation; it is longer than 255 characters, so enter it as several quoted strings of at most 255 each, which DNS

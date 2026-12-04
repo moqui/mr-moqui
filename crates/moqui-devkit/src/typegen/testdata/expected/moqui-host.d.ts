@@ -1481,6 +1481,14 @@ interface MoquiServerEc {
     readonly entity: MoquiEntityFacade;
     readonly service: {
         readonly ssoAvailable: boolean;
+        /** A PASS frontend's client of its authority over the host's gRPC: `grpc://host:port`, `grpcs://host:port` or `edge:`. Throws in a build without gRPC. */
+        passAuthority(endpoint: string): {
+            call(call: MoquiMap): MoquiMap;
+            upload(call: MoquiMap, file: unknown): MoquiMap;
+            download(call: MoquiMap): MoquiMap;
+            /** Whether the endpoint is `edge:` and an active pairing's setup names the site. */
+            names(siteId: string): boolean;
+        };
         /** Expanded declarations, including auto-parameters; does not execute the service. */
         getServiceDefinition(name: string): (MoquiMap & {
             /** The full name, `verb#noun` with its package path. */

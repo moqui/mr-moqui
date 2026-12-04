@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The iMessage bridge's services (org.moqui.chat.IMessageServices; plans/Comms-Messaging2.md §5,
+// The iMessage bridge's services (org.moqui.chat.IMessageServices; plans/archive/Comms-Messaging2.md §5,
 // docs/interfaces/iMessage.md). The adapter is crates/moqui-channels/src/bluebubbles, under the imessage build feature:
 // it talks to BlueBubbles Server on the user's Mac and calls these internal operations with authorization off. An
 // iMessage bridge (ChatBridge typeEnumId CbtIMessage, adapter bluebubbles) is one person's Apple ID: its configJson

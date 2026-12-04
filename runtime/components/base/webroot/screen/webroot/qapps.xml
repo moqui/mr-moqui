@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
         the pre-actions below. simSync: whether the phone APK may sync its SIM texts to the server (chat@sim-sync,
-        plans/Comms-Messaging2.md §2). 401 without a user. -->
+        plans/archive/Comms-Messaging2.md §2). 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
                     if (ec.message.hasError()) { ec.logger.warn(`Client config mesh: ${ec.message.errorsString}`); ec.message.clearErrors() }
                     else if (mesh) features.mesh = mesh
                 }
-                // the phone's contacts sync (plans/Comms-Messaging2.md §4): the user's address-book home, on a server that
+                // the phone's contacts sync (plans/archive/Comms-Messaging2.md §4): the user's address-book home, on a server that
                 // serves contact books (dav-server@contact-services, mr-mantle's); absent otherwise, and the app offers nothing
                 try {
                     const sync = ec.service.sync().name('org.moqui.resource.DavServices.get#SyncAddresses').disableAuthz().call() || {}
@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
                 } catch (err) {
                     ec.logger.warn(`Client config contacts not read: ${err && err.message ? err.message : err}`)
                 }
-                // the phone's SIM texts on the server (plans/Comms-Messaging2.md §2): whether its "Texts on the server" is offered
+                // the phone's SIM texts on the server (plans/archive/Comms-Messaging2.md §2): whether its "Texts on the server" is offered
                 features.simSync = String(ec.factory.getConfValue('chat@sim-sync') || '').trim().toLowerCase() !== 'false'
                 ec.web.sendJsonResponse(config)
             }
@@ -126,7 +126,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- The phone's contacts sync (plans/Comms-Messaging2.md §4, docs/interfaces/Sync.md): an app password of the carddav
+    <!-- The phone's contacts sync (plans/archive/Comms-Messaging2.md §4, docs/interfaces/Sync.md): an app password of the carddav
         scope for the address books alone, bound to the device key of this request (create#UserAppPassword forThisDevice),
         named after the device; it lives only as long as that key. To a device key's request alone, else 403. Without a
         sign-in in the last five minutes (check#RecentAuth; a device key keeps a re-authentication made in a request it
@@ -200,11 +200,12 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- The phone's SIM texts (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's own calls, to a request
+    <!-- The phone's SIM texts (plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's own calls, to a request
         signed in by a device key alone (else 403), each with installId, the phone install's 32 hex digits, and taken only
         from the owner of that install's SIM bridge (403 notThisPhone) while chat@sim-sync is not false (reasonCode syncOff,
-        200). simBridge (installId, phoneName, lines JSON [{subId, number, carrier, countryIso}], importDone; sync false,
-        deleteRooms): the check-in, or the sync turned off (store#SimBridge) → {chatBridgeId, created, importDone}. simIn
+        200). simBridge (installId, phoneName, lines JSON [{subId, number, carrier, countryIso}], pushService, importDone;
+        sync false, deleteRooms): the check-in, or the sync turned off (store#SimBridge) → {chatBridgeId, created,
+        importDone}. simIn
         (multipart: installId, items, the JSON array of items, importDone, and the files file0 to file19, an item's files
         their indexes; or a JSON body with no files): the phone's texts (receive#SimItems) → {outcomeList}. simOutbox
         (installId) → {deliveryList} (get#SimOutbox). simFile (installId, chatBridgeDeliveryId, index): the file's bytes.
@@ -221,8 +222,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const p = ec.web.parameters
                 const flag = (value) => value === true || value === 'true' ? true : value === false || value === 'false' ? false : null
                 const out = ec.service.sync().name('org.moqui.chat.SimServices.store#SimBridge').parameters({installId: p.installId,
-                    phoneName: p.phoneName, lines: p.lines ?? null, importDone: flag(p.importDone), sync: flag(p.sync) !== false,
-                    deleteRooms: flag(p.deleteRooms) === true}).disableAuthz().call() || {}
+                    phoneName: p.phoneName, lines: p.lines ?? null, pushService: flag(p.pushService), importDone: flag(p.importDone),
+                    sync: flag(p.sync) !== false, deleteRooms: flag(p.deleteRooms) === true}).disableAuthz().call() || {}
                 sim.execute('respond', {out})
             }
             ]]></script></actions>
@@ -297,7 +298,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- The phone APK's copy of the user's Blocked list (plans/Comms-Messaging2.md §3, Screening and the Blocked list): its
+    <!-- The phone APK's copy of the user's Blocked list (plans/archive/Comms-Messaging2.md §3, Screening and the Blocked list): its
         call screening and its texts read the copy on the phone, never the server within a call. To a request signed in by
         a device key alone (else 403; 401 without a user): {blockedList: [{phoneNumber}], silenceUnknown}
         (CallHandlingServices get#PhoneScreening, the current user's own). -->

@@ -291,7 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
             missed call whether it is unseen. outcome filters by one of those. callListCount counts every row of the filter.
             otherNumberList has the numbers of the call's phone legs (CallLeg.phoneNumber, a forward left out), so the phone
             APK meets a provider call with the same number's SIM calls; beforeDate (ms, or a date) keeps only the rows
-            logged before it, so the phone pages its merged Recents by time (plans/Comms-Messaging2.md §3).</description>
+            logged before it, so the phone pages its merged Recents by time (plans/archive/Comms-Messaging2.md §3).</description>
         <in-parameters>
             <parameter name="outcome"/>
             <parameter name="beforeDate"/>
@@ -709,7 +709,7 @@ along with this software (see the LICENSE.md file). If not, see
             password base64 of HMAC-SHA1 of it with media-server/turn-server@auth-secret. Empty without URLs or a secret. The URLs of
             mediaNodeId when it is this node's edge node get a credential signed with this node's pairing's secret there,
             which its link told this node (plans/archive/Edge-Node.md §5.4), whose username names the pairing
-            (&lt;expiry&gt;:&lt;callLegId&gt;@&lt;pairing&gt;, plans/Edge-Node2.md §4.1), and the external ones
+            (&lt;expiry&gt;:&lt;callLegId&gt;@&lt;pairing&gt;, plans/archive/Edge-Node2.md §4.1), and the external ones
             another.</description>
         <in-parameters>
             <parameter name="callLegId" required="true"/>

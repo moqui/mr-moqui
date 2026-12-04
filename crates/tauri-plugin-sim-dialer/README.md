@@ -2,7 +2,7 @@
 
 The default phone app: carrier calls on the app's own screen, the line per call, one call log and the screening of
 the Blocked list, in the phone APK only (`crates/moqui-mobile`'s `sim-dialer` feature, which `phone` turns on). The
-design is [Comms-Messaging2 §3](../../plans/Comms-Messaging2.md#3-the-default-phone-app-sim-dialer).
+design is [Comms-Messaging2 §3](../../plans/archive/Comms-Messaging2.md#3-the-default-phone-app-sim-dialer).
 
 - **Rust** (`src/`): the `SimHost` the app implements (moqui-mobile's `src/sim.rs`); the entry points of the shell's
   `sim_dial`, `sim_call_log`, `sim_lines` and `sim_role_request` (moqui-mobile's `src/commands.rs`); the pure rules:

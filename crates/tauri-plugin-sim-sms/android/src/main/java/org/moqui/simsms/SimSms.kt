@@ -60,7 +60,21 @@ object SimSms {
                     SimRole.request(context)
                     JSONObject()
                 }
+                "roleSettings" -> {
+                    SimRole.settings(context)
+                    JSONObject()
+                }
+                "otherAppInstalled" -> JSONObject().put("installed", otherAppInstalled(context))
                 "lines" -> JSONObject().put("lines", lines(context))
+                "e164" -> JSONObject().put(
+                    "e164",
+                    PhoneNumberUtils.formatNumberToE164(args.optString("number"), countryOf(context, intOrNull(args, "subId")).uppercase(Locale.ROOT))
+                        ?: JSONObject.NULL,
+                )
+                "download" -> {
+                    downloadByHand(context, args.getLong("rowId"), args.getLong("threadId"))
+                    JSONObject()
+                }
                 "phoneName" -> JSONObject().put("name", phoneName(context))
                 "threads" -> JSONObject().put(
                     "threads", SimProvider.threads(context, longOrNull(args, "before"), args.optInt("limit", 200)),
@@ -82,6 +96,13 @@ object SimSms {
                     SimProvider.markRead(context, threadId)
                     SimNotifications.cancel(context, threadId)
                     JSONObject()
+                }
+                "markReadUntil" -> {
+                    val threadId = args.getLong("threadId")
+                    val unread = SimProvider.markReadUntil(context, threadId, args.getLong("until"))
+                    // the notification goes only when nothing newer than the read is unread (a code that came since stays)
+                    if (unread == 0) SimNotifications.cancel(context, threadId)
+                    JSONObject().put("unread", unread)
                 }
                 "deleteThread" -> {
                     val threadId = args.getLong("threadId")
@@ -198,6 +219,40 @@ object SimSms {
         return phone?.simCountryIso?.takeIf { it.isNotEmpty() }
             ?: phone?.networkCountryIso?.takeIf { it.isNotEmpty() }
             ?: Locale.getDefault().country.lowercase(Locale.ROOT)
+    }
+
+    /** The manifest's id of the default APK (`org.moqui.simsms.DEFAULT_APP_ID`, from `MOQUI_ANDROID_DEFAULT_APP_ID`). */
+    private const val DEFAULT_APP_ID = "org.moqui.simsms.DEFAULT_APP_ID"
+
+    /**
+     * Whether the default APK is installed beside this phone APK (plans/archive/Comms-Messaging2.md §2, the phone APK): both
+     * would notify, so the shell says to remove it. The manifest's `<queries>` names it, so Android 11 and later show it.
+     */
+    fun otherAppInstalled(context: Context): Boolean {
+        return try {
+            val manager = context.packageManager
+            @Suppress("DEPRECATION")
+            val info = manager.getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
+            val other = info.metaData?.getString(DEFAULT_APP_ID)?.takeIf { it.isNotEmpty() && it != context.packageName }
+                ?: return false
+            @Suppress("DEPRECATION")
+            manager.getPackageInfo(other, 0)
+            true
+        } catch (err: android.content.pm.PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    /** Whether the phone is on mobile data now (not Wi-Fi or another unmetered network): an MMS may wait there. */
+    fun onMobileData(context: Context): Boolean {
+        return try {
+            val manager = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+            val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return true
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (err: Exception) {
+            false
+        }
     }
 
     /** The phone's name: the one the user gave it, else its model. */
@@ -331,14 +386,28 @@ object SimSms {
         return (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrEmpty()
     }
 
-    /** An MMS's notification fetched from its `Content-Location` into a [SimFileProvider] file. */
-    fun download(context: Context, subId: Int?, notified: JSONObject, rowId: Long) {
+    /**
+     * A notification not fetched (row `rowId` of thread `threadId`: held, or failed) fetched now by hand, Download or
+     * Retry: as [download], and the MMSC told by an m-acknowledge-ind once it is fetched.
+     */
+    private fun downloadByHand(context: Context, rowId: Long, threadId: Long) {
+        val (notified, subId) = SimProvider.notificationOf(context, rowId, threadId)
+            ?: throw IllegalArgumentException("No picture message waits in that conversation")
+        download(context, subId, notified, rowId, byHand = true)
+    }
+
+    /**
+     * An MMS's notification fetched from its `Content-Location` into a [SimFileProvider] file; `byHand` for a Download or
+     * Retry of the user's, after which the MMSC gets an m-acknowledge-ind (else an m-notifyresp-ind).
+     */
+    fun download(context: Context, subId: Int?, notified: JSONObject, rowId: Long, byHand: Boolean = false) {
         val location = notified.optString("contentLocation")
         if (!fetchable(location)) {
             Log.w(TAG, "SIM texts: an MMS notification's location is not one to fetch")
             SimProvider.setNotificationFailed(context, rowId, 224)
             return
         }
+        SimProvider.setDownloading(context, rowId)
         val file = File(mmsDir(context), "fetch-$rowId.pdu")
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.simsms", file)
         val done = ownBroadcast(context, ACTION_MMS_DOWNLOADED, "$rowId") {
@@ -346,6 +415,7 @@ object SimSms {
                 .putExtra("file", file.absolutePath)
                 .putExtra("transactionId", notified.optString("transactionId"))
                 .putExtra("subId", subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                .putExtra("byHand", byHand)
         }
         try {
             val sub = subFor(context, subId, null)
@@ -356,12 +426,17 @@ object SimSms {
         }
     }
 
-    /** The MMSC told a notification was fetched (an m-notifyresp-ind), unless its carrier says not to. */
-    fun acknowledge(context: Context, subId: Int?, transactionId: String) {
+    /**
+     * The MMSC told of a notification, as AOSP's Messaging does, unless its carrier says not to: fetched (an
+     * m-notifyresp-ind, Retrieved), fetched later by hand (`byHand`: an m-acknowledge-ind), or held for the user's
+     * Download (`deferred`: an m-notifyresp-ind, Deferred).
+     */
+    fun acknowledge(context: Context, subId: Int?, transactionId: String, byHand: Boolean = false, deferred: Boolean = false) {
         if (transactionId.isEmpty()) return
         try {
             if (!mmsConfig(context, subId).optBoolean("notifyWapMmsc", true)) return
-            val pdu = SimSmsNative.notifyResp(transactionId, true) ?: return
+            val pdu = (if (byHand) SimSmsNative.acknowledge(transactionId) else SimSmsNative.notifyResp(transactionId, !deferred))
+                ?: return
             val file = File(mmsDir(context), "ack-${requests.incrementAndGet()}.pdu")
             file.writeBytes(pdu)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.simsms", file)

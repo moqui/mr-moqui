@@ -5,10 +5,24 @@ package org.moqui.simsms
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SimNotifyRulesTest {
+    @Test
+    fun aTextsOneTimeCodeIsCopiedOnlyWithAWordOfACode() {
+        assertEquals("482913", SimNotifyRules.codeOf("Your verification code is 482913. Do not share it."))
+        assertEquals("5521", SimNotifyRules.codeOf("PIN: 5521"))
+        assertTrue(SimNotifyRules.oneTimeCode("G-ABC123 is your sign-in code"))
+        // letters are not a code to copy; digits with no word of a code are not one
+        assertNull(SimNotifyRules.codeOf("G-ABCDEF is your sign-in code"))
+        assertNull(SimNotifyRules.codeOf("Meet at 1930 by the gate"))
+        assertFalse(SimNotifyRules.oneTimeCode("Meet at 1930 by the gate"))
+        // a longer number is no code
+        assertNull(SimNotifyRules.codeOf("Your code: call 18015550142"))
+    }
+
     @Test
     fun theNotificationIsPostedAgainBeforeItsCancelOnlyFromAndroid15() {
         assertFalse(SimNotifyRules.repostFirst(34))

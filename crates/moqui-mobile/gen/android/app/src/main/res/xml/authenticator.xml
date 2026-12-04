@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app's account type for the contacts sync (ContactsAuthenticator.kt, plans/Comms-Messaging2.md §4):
+<!-- The app's account type for the contacts sync (ContactsAuthenticator.kt, plans/archive/Comms-Messaging2.md §4):
     <applicationId>.account (build.gradle.kts resValue), so two builds installed together keep apart. -->
 <account-authenticator xmlns:android="http://schemas.android.com/apk/res/android"
     android:accountType="@string/account_type"

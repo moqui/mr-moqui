@@ -391,7 +391,7 @@ const EXTERNAL_PROPERTY: &str = "media-server/turn-server@external-urls";
 /// (`<expiry>:<legId>`, base64 HMAC-SHA1). Nothing when there are no URLs or no secret. A media node that is this local
 /// node's edge node (`mediaNodeId`, plans/archive/Edge-Node.md §5.4, E7) checks a secret of this node's pairing, which its
 /// link told this node ([`crate::edge::media::turn_secret`]): its URLs get a credential signed with that, whose
-/// username names the pairing (`<expiry>:<legId>@<pairing>`, the id this node paired as, plans/Edge-Node2.md §4.1, E16), and the external ones
+/// username names the pairing (`<expiry>:<legId>@<pairing>`, the id this node paired as, plans/archive/Edge-Node2.md §4.1, E16), and the external ones
 /// another signed with this node's.
 fn make_ice_servers(
     parameters: &BTreeMap<String, Value>,

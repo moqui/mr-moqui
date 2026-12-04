@@ -285,7 +285,7 @@ pub(crate) async fn listen(
     guard.log_start(&factory);
     // the SSH server asks the same guard: a banned client is refused at accept, its sign-ins counted (§3.9)
     crate::guard::publish(&factory, &guard);
-    // its bans told to and taken from the cluster and the edge links, and its view in the System app (plans/Edge-Node2.md §4.3)
+    // its bans told to and taken from the cluster and the edge links, and its view in the System app (plans/archive/Edge-Node2.md §4.3)
     crate::guard_share::install(&factory, &guard);
     // a conf reload that changes the webapp's web-protection rules gives the guard the new ones; the listener limits
     // (`connections`, `requests`) wait for a restart (plans/archive/Component-Deploy.md)
@@ -406,7 +406,7 @@ pub(crate) async fn listen(
     #[cfg(feature = "xmpp")]
     let app = crate::xmpp::routes(app, &state);
     // a host whose root screen refuses the framework's routes (root-screen framework-routes="refuse", a site of its
-    // own, plans/Edge-Node2.md §4.2) gets none of the routes above but git, LFS and the CI runner REST; the screens'
+    // own, plans/archive/Edge-Node2.md §4.2) gets none of the routes above but git, LFS and the CI runner REST; the screens'
     // fallback decides the rest
     let app = app.route_layer(axum::middleware::from_fn_with_state(
         Arc::clone(&factory),
@@ -492,7 +492,7 @@ pub(crate) async fn listen(
         let pass = crate::pass_authority::direct_enabled();
         Arc::new(move || pass || switches.serves(&factory, Carried::OtlpGrpc)) as serve::GrpcServes
     });
-    // a host whose root screen refuses the framework's routes gets no gRPC service either (plans/Edge-Node2.md §4.2)
+    // a host whose root screen refuses the framework's routes gets no gRPC service either (plans/archive/Edge-Node2.md §4.2)
     #[cfg(feature = "grpc")]
     let web = {
         let factory = Arc::clone(&grpc_factory);

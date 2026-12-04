@@ -554,7 +554,7 @@ and `contact_names`.
 
 ## The contacts sync
 
-[plans/Comms-Messaging2.md §4](../../plans/Comms-Messaging2.md); the server side in
+[plans/archive/Comms-Messaging2.md §4](../../plans/archive/Comms-Messaging2.md); the server side in
 [Sync](../interfaces/Sync.md#the-phones-contacts-sync). Kotlin `ContactsSync`, `ContactsSyncAdapter`,
 `ContactsSyncService`, `ContactsAuthenticator`; Rust `src/contacts.rs` (on `moqui_client::carddav`), commands
 `contacts_sync_enable`, `contacts_sync_disable`, `contacts_sync_state`, `contact_photos`.
@@ -580,7 +580,9 @@ and `contact_names`.
   `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
 - **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with
   `PhoneBook.lookup` (never asking): the Telecom name, the ring notification's Person icon, the ring screen's photo, and
-  the chat notification's Person; otherwise the push's name. No page shows `contact_photos` yet (phone rooms' avatars).
+  the chat notification's Person; otherwise the push's name. Chat's room list shows a phone room of one number with
+  its contact's photo (`contact_photos`, read beside the names, at most 50 numbers a time, a data URL that never
+  leaves the phone).
 
 ## Chat notifications
 
@@ -929,9 +931,10 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 
 ## The default phone app (phone APK)
 
-`crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/Comms-Messaging2.md)): `SimInCallService` (managed
+`crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/archive/Comms-Messaging2.md)): `SimInCallService` (managed
 calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
-ask every time offers the SIMs, `phoneAccountSelected`); `SimCalls.place` checks `isEmergencyNumber` first and places an
+ask every time offers the SIMs, `phoneAccountSelected`; after Merge it shows Telecom's conference, the parent call with
+its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities); `SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
 the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`
@@ -942,7 +945,10 @@ dropped on an emergency call's screen (the overlay defence is below Android 12 o
 Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
 `moqui-screening`); `SimDialActivity` hands DIAL to the shell's Dialer through `/dial?nonce=` with an account, else
 shows its own keypad; the role after the app's dialog. The Dialer's lines and Recents are `sim_lines` and
-`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`).
+`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`). A long 1 on either keypad with nothing typed
+calls the SIM's voicemail (the shell's Dialer through `sim_dial` with `{voicemail: true, line}`, on the SIM line picked
+or the default voice SIM; `SimCalls.voicemail`, which places it through `place`); after digits it is a press of 1, and
+`sim_dial` with a number always goes to `place`, so 9, 1, then a held 1 is 911.
 
 ## The phone APK
 
@@ -953,15 +959,25 @@ build merges the plugins' Android libraries, so the default APK has no SMS, call
 (`android_settings`). The shell's `sim_*` commands are in every build and answer `{unavailable: true}` without their
 part; the plugins reach the app through `SimHost` (`src/sim.rs`, installed by `Native.init(context, dataDir)`), their
 pushes (`sim*` kinds, `simSend`) through `Native.pluginPush`, and a compose from Android through
-`org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`). The phone check shows "Default texting app", "Texts on the
-server" and "Default phone app". As the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
-arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen), and a text from a number on
-a Blocked list is kept but not notified. Taking the role first warns that RCS chats on this SIM fall back to SMS and
-MMS. With Texts on the server on, each thread syncs as a room, and a text written on the desktop goes out through the
-phone (a `simSend` push, or the 15-minute job). A read on the desktop does not yet clear the SIM thread's notification
-on the phone. Chat reads the SIM threads through `moquiDesktop.sim` (threads, thread, send,
-read, remove) and hears `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`.
-Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
+`org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`, and `simFiles` for pictures and videos shared into it).
+The phone check shows "Default texting app", "Texts on the server" (Turn on, in the account the user picks when several
+are signed in, asking once for the number of a SIM that does not say it; Turn off; Import again), "Picture messages on
+mobile data" (downloaded by themselves, or waiting for Download) and "Default phone app"; when the default APK is also
+installed, a row (and a notice at the first start) says to remove it, so notifications do not come twice. The last
+sign-out while MR Moqui is still the texting or phone app says so, with Change (Android's default apps settings). As
+the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
+arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen, with Copy code), and a text
+from a number on a Blocked list is kept but not notified, its thread under Spam and blocked. A block or unblock made
+on the phone fetches the Blocked list's copy again at once (`sim_state` `refreshScreening`). Taking the role first
+warns that RCS chats on this SIM fall back to SMS and MMS. With Texts on the server on, each thread syncs as a room, and
+a text written on the desktop goes out through the phone (a `simSend` push, or the 15-minute job). A read on the
+desktop or the web marks the SIM thread read on the phone up to the newest text read there, and clears its notification
+when nothing newer is unread: the server's clear of a SIM room names the room's key (`simRoom`) and that text's date
+(`simReadDate`), which `src/push.rs` hands the plugin as a `simClear`. Chat reads the SIM threads
+through `moquiDesktop.sim` (threads, thread, send with pictures and videos, read, remove) and hears
+`moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`. A person's card on the
+phone offers "Text from this phone's SIM" for a number with no synced SIM room.
+Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md).
 
 ## Tests
 
@@ -972,10 +988,15 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
   `screening.rs`) and the plugin crates.
-- `./gradlew :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` in `gen/android`,
-  after a `--phone` build has put the plugins in its settings: the plugins' Kotlin compiled against the public SDK (no
-  other check compiles it; a system API once broke the phone APK's build) and `SimCallRulesTest`.
-- `scripts/check-android.sh`: clippy for both Android targets.
+- `scripts/check-android.sh`: clippy for both Android targets, then the plugins' Kotlin: the phone APK's Gradle sync
+  (a cargo check of the app with `--features phone` and `TAURI_ANDROID_PROJECT_PATH`, as `./moq android build --phone`
+  makes it, which puts the plugins' libraries in `gen/android`'s settings) and `./gradlew
+  :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` there: the plugins' Kotlin
+  compiled against the public SDK (cargo builds only their Rust; a system API once broke the phone APK's build) and
+  `SimCallRulesTest`. That part is skipped without a JDK or an Android SDK, or with `ANDROID_CHECK_GRADLE=0`. The
+  script puts the two Gradle files back as they were when it ends, and a default `./moq android build` writes them
+  again (its build script marked changed) when they still name a SIM plugin, so the default APK never merges the
+  plugins.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the

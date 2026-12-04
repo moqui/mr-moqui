@@ -17,7 +17,7 @@
 //!
 //! - **Webhooks** (kind [`KIND_WEBHOOK`], edge node to local node). On the edge node [`webhook`] reads the bridge from
 //!   a local node's replicated set [`REPLICA_SET`]: by the bridge id within the request's host name
-//!   (plans/Edge-Node2.md §4.1), since ids come from separate databases and two pairings may have the same one. A host
+//!   (plans/archive/Edge-Node2.md §4.1), since ids come from separate databases and two pairings may have the same one. A host
 //!   name of a pairing (its `EdgeHost`, where the edge node answers the bridges that pairing routes through it) picks
 //!   that pairing's copy only; at the edge node's own names the id must be one pairing's. The copy holds the bridge's
 //!   network, adapter, status and the webhook's public key, never its `configJson`, whose provider keys stay on the
@@ -214,7 +214,7 @@ fn normal_host(host: &str) -> Option<String> {
 /// The bridge `bridge_id` as a paired local node replicated it: the node and the set's fields. Looked up in the copies
 /// of pairing `only` when the request's host name names one, else of every active pairing. None when no active node
 /// has it, or (with no host naming a pairing) more than one does: ids of separate databases can collide, and then
-/// each pairing's webhooks must come to its own host name (plans/Edge-Node2.md §4.1).
+/// each pairing's webhooks must come to its own host name (plans/archive/Edge-Node2.md §4.1).
 fn replicated_bridge(
     facade: &EntityFacade,
     bridge_id: &str,
@@ -287,7 +287,7 @@ pub(super) fn owner_of(own: bool, paired: Option<(String, serde_json::Value)>) -
 
 /// On an all-in-one node: who has bridge `bridge_id`, given whether the server has its own row. The replica is read
 /// only then, as a dedicated edge node reads it. A request whose host name is a pairing's goes to that pairing's copy
-/// alone, the server's own row aside (plans/Edge-Node2.md §4.1).
+/// alone, the server's own row aside (plans/archive/Edge-Node2.md §4.1).
 ///
 /// # Errors
 ///
@@ -315,6 +315,42 @@ pub(super) fn both_refused(bridge_id: &str, node: &str) -> WebhookResponse {
         409,
         &format!("chat bridge {bridge_id} is held by both the server and a paired node"),
     )
+}
+
+/// On an all-in-one node: the paired node that has bridge `bridge_id` beside the server's own `ChatBridge`, for a file
+/// request at host name `host`, so the media route refuses it as the webhook does ([`both_refused`]); none when one side
+/// has it, or the host is a pairing's own name, which serves only that pairing's copy (plans/archive/Edge-Node.md §10,
+/// plans/archive/Edge-Node2.md §4.1). Logged when found.
+///
+/// # Errors
+///
+/// Returns the database's error.
+pub(super) fn media_held_by_both(
+    facade: &EntityFacade,
+    host: Option<&str>,
+    bridge_id: &str,
+) -> Result<Option<String>, LibError> {
+    let owner = transaction(facade, BRIDGE, TransactionAttribute::UseOrBegin, || {
+        if host_name_pairing(facade, host)?.is_some() {
+            return Ok(BridgeOwner::None);
+        }
+        let own = facade
+            .find(BRIDGE)?
+            .eq("chatBridgeId", Value::string(bridge_id))
+            .select_field("chatBridgeId")
+            .disable_authz()
+            .one()?
+            .is_some();
+        Ok(owner_of(own, replicated_bridge(facade, bridge_id, None)?))
+    })?;
+    let BridgeOwner::Both(node) = owner else {
+        return Ok(None);
+    };
+    tracing::error!(
+        "chat bridge {bridge_id} is both the server's own ChatBridge and one paired node {node} replicated; its files \
+         are refused until one side removes it"
+    );
+    Ok(Some(node))
 }
 
 /// A request to `/channels/{chatBridgeId}/webhook` on an edge node. See the module notes.
@@ -1509,7 +1545,7 @@ fn active_node(facade: &EntityFacade, node: &str) -> Result<bool, LibError> {
 
 /// A file at `/channels/{chatBridgeId}/media/{token}` on an edge node: one its local node put there for that bridge,
 /// while it has not run out, and at a pairing's host name (`host`, the request's `Host`) only that pairing's file
-/// (plans/Edge-Node2.md §4.1). One that ran out is removed.
+/// (plans/archive/Edge-Node2.md §4.1). One that ran out is removed.
 pub(super) fn media(
     factory: &ExecutionContextFactory,
     host: Option<&str>,

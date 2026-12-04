@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="message"><description>The words; with rich, its text form goes in their place</description></parameter>
             <parameter name="rich" type="Map"><description>A text with buttons or a card, as ChatRichServices.send#Rich takes
                 it, with no picture (no files go with a direct text): checked as an app's (its own postbacks and template),
-                sent as cards on business RCS and as its text form on every other network (plans/Comms-Messaging2.md §1).
+                sent as cards on business RCS and as its text form on every other network (plans/archive/Comms-Messaging2.md §1).
                 A bad one is refused (reasonCode badRich, badSuggestion, badImage or tooLong) before anything is counted</description></parameter>
             <parameter name="rcsOnly" type="Boolean"><description>On an RCS bridge: true RCS only, false RCS then SMS, empty the
                 bridge's smsFallback</description></parameter>

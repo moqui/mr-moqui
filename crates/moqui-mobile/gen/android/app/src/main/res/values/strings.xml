@@ -134,7 +134,7 @@
     <string name="channel_mesh_radio">Mesh radio</string>
     <string name="mesh_radio_kept_title">Mesh radio connected</string>
     <string name="mesh_radio_kept_text">Kept in the background, so messages by your mesh radio still come</string>
-    <!-- the server's contact books in the phone's contacts (ContactsSync.kt, plans/Comms-Messaging2.md §4); the account
+    <!-- the server's contact books in the phone's contacts (ContactsSync.kt, plans/archive/Comms-Messaging2.md §4); the account
         type itself is build.gradle.kts's resValue account_type -->
     <string name="account_label">MR Moqui</string>
     <string name="account_in_app">Turn the contacts sync on in the MR Moqui app</string>

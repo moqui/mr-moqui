@@ -2931,7 +2931,7 @@
         legAnswered(view, legId) {
             return ((view && view.participants) || []).flatMap((p) => p.legs || []).some((l) => l.callLegId === legId && l.status === "answered");
         },
-        // The other person moves the call to another device of theirs on the direct path (move#Call; plans/Comms-Messaging2.md
+        // The other person moves the call to another device of theirs on the direct path (move#Call; plans/archive/Comms-Messaging2.md
         // §1): this page makes a second connection, to the new leg, while the first goes on (directOld), so neither side
         // hears a gap. The new leg's media connected, the server closes the old leg (finishMove) and the first connection
         // goes (directViewChanged). When the two do not connect (DIRECT_WAIT_MS, a failure), the call goes to the media

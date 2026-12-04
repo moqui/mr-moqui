@@ -506,7 +506,7 @@ feature("a ring's end goes to the apps only; a message FCM refuses, or an FCM ou
     }
 })
 
-// plans/Comms-Messaging2.md §4: a contact book's change wakes the phones that sync it, and no other device of the user's
+// plans/archive/Comms-Messaging2.md §4: a contact book's change wakes the phones that sync it, and no other device of the user's
 feature("a contacts change goes to the registrations of loginKeyList alone, quietly, and to none without the list", {
     when() {
         setConf("push/fcm@service-account", ACCOUNT)

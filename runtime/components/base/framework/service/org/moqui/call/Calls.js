@@ -243,7 +243,7 @@ function directPath(session, legs, participants) {
   const people = participants.filter((p) => open.some((leg) => leg.callParticipantId === p.callParticipantId))
   if (people.length > 2 || people.some((p) => p.identityKindEnumId !== 'CikLocal' || !p.userId)) return false
   // each person one page in the call, or two while they move it to another device (move#Call: the new leg and the leg it
-  // moves from, until finishMove closes that one), so a move stays on the direct path (plans/Comms-Messaging2.md §1)
+  // moves from, until finishMove closes that one), so a move stays on the direct path (plans/archive/Comms-Messaging2.md §1)
   const pages = open.filter((leg) => leg.statusId === 'ClsAnswered' && isTabLeg(leg))
   for (const p of people) {
     const own = pages.filter((leg) => leg.callParticipantId === p.callParticipantId)
@@ -1184,7 +1184,7 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
     topic: 'IncomingCall', tag: 'call-' + session.callSessionId, ttlSeconds: ringSeconds(), urgency: 'high',
     callSessionId: session.callSessionId, chatRoomId: session.chatRoomId || null, fromName: from.name,
     video: session.video === 'Y', expiresAt: ms(session.ringExpireDate),
-    // a phone leg's caller, sealed to the app, which names them from the phone's contacts (plans/Comms-Messaging2.md §4)
+    // a phone leg's caller, sealed to the app, which names them from the phone's contacts (plans/archive/Comms-Messaging2.md §4)
     callerNumber: fromNumber || null,
   }).registerOnCommit()
   // and their desk and soft phones (V4, SipDeviceServices); a failure leaves the tabs ringing. A phone cannot take an end-to-end
@@ -2324,7 +2324,7 @@ function history(p) {
   const pageSize = Math.min(Math.max(Number(p.pageSize) || 20, 1), 100)
   const pageIndex = Math.max(Number(p.pageIndex) || 0, 0)
   const outcome = OUTCOMES[p.outcome] || null
-  // the phone's Recents page by time (plans/Comms-Messaging2.md §3, One call log): only the rows before beforeDate
+  // the phone's Recents page by time (plans/archive/Comms-Messaging2.md §3, One call log): only the rows before beforeDate
   const before = ms(p.beforeDate)
   const filtered = (query) => {
     let out = query.condition('userId', me)

@@ -64,7 +64,7 @@ pub const CRYPT_PASS: &str = "entity-facade@crypt-pass";
 pub const CRYPT_PASS_OLD: &str = "entity-facade@crypt-pass-old";
 /// The transactional datasource's password, and on the embedded cluster its superuser's.
 pub const DATASOURCE_PASSWORD: &str = "entity-facade/datasource[transactional]@password";
-/// A cluster member's own edge link key (plans/Edge-Node2.md §4.11), which each member's `seal.json` holds.
+/// A cluster member's own edge link key (plans/archive/Edge-Node2.md §4.11), which each member's `seal.json` holds.
 pub const EDGE_MEMBER_KEY: &str = "edge-member-key";
 /// The superuser password of a dedicated embedded search cluster (`runtime/db/search`).
 pub const SEARCH_CLUSTER_PASSWORD: &str = "search-cluster-password";

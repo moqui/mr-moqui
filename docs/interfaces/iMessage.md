@@ -18,7 +18,7 @@ but the bridge and this server read the messages they pass on."
 
 Without a Mac, iPhone users still get texts (SMS and MMS) from the user's number, as before.
 
-The design is [plans/Comms-Messaging2.md](../../plans/Comms-Messaging2.md) §5.
+The design is [plans/archive/Comms-Messaging2.md](../../plans/archive/Comms-Messaging2.md) §5.
 
 - **Rust:** `crates/moqui-channels/src/bluebubbles/` (adapter `bluebubbles`, the `imessage` build feature, in Maximal
   only): `mod.rs` (the settings, sends, file fetches, the webhook, `check#Server`), `api.rs` (BlueBubbles' REST API),
@@ -148,7 +148,8 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
   sent from here is taken back from here.
 - **Edits and unsend** (Private API, macOS 13 or later) both ways; iMessage refuses an unsend after 2 minutes and an
   edit after 15, and the change fails with the Mac's words (`networkRefused`). An edit or unsend the owner made on the
-  iPhone is not brought in.
+  iPhone or the Mac comes in as theirs, whether the message was sent there or from here; the edit or unsend sent from
+  here does not come back a second time. A message unsent before it was ever brought in stays out.
 - **Receipts.** Delivered and read of a message sent from here; a send the Mac could not make fails its delivery.
 - **Typing** shows in the chat on the Mac through the Private API, and goes away 10 seconds after the last.
 - **Files from the Mac** are fetched only from the bridge's own Mac, with the password, within `maxInboundMediaBytes`;

@@ -51,7 +51,7 @@ pub fn link_node(body: &serde_json::Value) -> Option<&str> {
 }
 
 /// The topics a message over the link may be on: what [`receive`] publishes. Anything else is refused there. A web
-/// protection ban goes up only, from a local node to its edge node (plans/Edge-Node2.md §4.3).
+/// protection ban goes up only, from a local node to its edge node (plans/archive/Edge-Node2.md §4.3).
 pub const TOPICS: [&str; 2] = [RTC_SIGNAL, WEB_BAN];
 
 /// Hands a message on a topic to the link, without waiting for it to be sent: Err when the link's queue is full

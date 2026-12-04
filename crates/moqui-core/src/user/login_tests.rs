@@ -1097,7 +1097,7 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     logout().unwrap();
 }
 
-/// The phone's contacts sync (plans/Comms-Messaging2.md §4): an app password made for a device key (`deviceLoginKey`)
+/// The phone's contacts sync (plans/archive/Comms-Messaging2.md §4): an app password made for a device key (`deviceLoginKey`)
 /// is refused once that key's row is gone, past its `thruDate` or another user's, by the login and the check before a
 /// body alike, however the key ended; a live key's is taken.
 #[test]

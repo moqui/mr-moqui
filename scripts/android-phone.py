@@ -9,17 +9,20 @@ Blocked list and no SIM bridge on) serves and the app is installed with its data
 The steps, by Testing-Needed's rows:
 - sign-in: a4.phone signed in on the phone and in the browser ("the desktop");
 - Roles: role-sms (the phone check's Default texting app: Cancel in the app's dialog; then the RCS warning, Android's
-  role dialog and the permissions asked, the row held), role-dialer (Default phone app: the app's dialog, Android's);
+  role dialog and the permissions asked, the row held), role-dialer (Default phone app: the app's dialog, Android's),
+  sign-out-role (the last sign-out says MR Moqui is still the texting and phone app, and Change opens Android's default
+  apps settings; the default APK beside it named in the check);
 - SIM texts: sms-in (a text from the emulator's network: written, notified, listed in Chat), sms-out (a text sent
   from Chat on the SIM), sms-reply and sms-read (the notification's Reply and Mark read), sms-blocked (a Blocked
-  number's and a Blocked prefix's texts written, not notified), sms-code (a code's notification hidden on a PIN lock
-  screen), sms-links (`sms:` and `smsto:` from another app opening Chat's compose), sms-uncertain (a send cut off by
+  number's and a Blocked prefix's texts written, not notified, their threads under Spam and blocked), sms-code (a
+  code's notification hidden on a PIN lock screen, with Copy code), sms-links (`sms:` and `smsto:` from another app
+  opening Chat's compose), sms-uncertain (a send cut off by
   killing the app), call-reply-text (a call declined with a text, RESPOND_VIA_MESSAGE), role-lost (the SMS role given
   to Google Messages: the row says lost, and back);
 - SIM sync: sync-on (Texts on the server: the dialog, the bridge, the threads as rooms on the desktop), sync-send (a
   text written on the desktop goes out on the SIM: by the take at the front and by the 15-minute job; a `simSend` push
   needs a push service), sync-waiting ("Waiting for your phone" with the phone off), sync-read (read on the desktop:
-  the SIM thread's notification), sync-import (the import again: no duplicates);
+  the SIM thread's notification goes), sync-import (the row's Import again: no duplicates);
 - Calls: call-in-locked (a call on a PIN-locked phone: the full-screen ring, Answer, the remote end's hang-up;
   Decline), call-controls (mute, the keypad's tones, the speaker, hold), call-second (a second call: Answer holds the
   first, Swap, Merge where the network allows), call-out (from the shell's Dialer, and from the keypad with no account);
@@ -332,6 +335,31 @@ def push_record():
         return {}
 
 
+# The shell's one-time offers at a first start, each closed so it covers no later step: the phone APK's "Two MR Moqui
+# apps" when the default APK is installed too, and the contacts sync's offer on a server with mr-mantle.
+ONE_TIME_OFFERS = {"Two MR Moqui apps": "OK", "Contacts on this phone": "Not now"}
+
+
+def dismiss_offers(wait=10):
+    """Close the one-time offers that show within `wait` seconds (more than one may come, one after another): the
+    titles closed."""
+    closed = []
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        nodes = screen_nodes()
+        title = next((n["text"] for n in nodes if n["text"] in ONE_TIME_OFFERS), None)
+        if title:
+            button = next((n for n in nodes if n["text"] == ONE_TIME_OFFERS[title] and n["package"] == APP), None)
+            if button:
+                tap(button)
+                closed.append(title)
+                time.sleep(1)
+                deadline = max(deadline, time.time() + 3)
+                continue
+        time.sleep(1)
+    return closed
+
+
 @step("sign-in")
 def sign_in_step():
     w.start_app()
@@ -339,7 +367,9 @@ def sign_in_step():
     asked = answer_first_ask()
     desktop_ready()
     state["account"] = (w.shell_state() or {}).get("current")
-    note = f"signed in as {PHONE_USER} at {SERVER}: {w.shell_state()}; the desktop as {PHONE_USER}; asked: {asked}"
+    other_app = dismiss_offers()
+    note = (f"signed in as {PHONE_USER} at {SERVER}: {w.shell_state()}; the desktop as {PHONE_USER}; asked: {asked}"
+            f"; one-time offers closed: {other_app}")
     if opts.ntfy:
         # the local ntfy server's endpoint, taken by the app and registered with the server (the app registers its
         # distributor at its start: started again once signed in)
@@ -460,6 +490,38 @@ def role_dialer():
     else:
         passed("role-dialer", note)
     close_push_check()
+
+
+@step("sign-out-role")
+def sign_out_role():
+    """The last account's sign-out while MR Moqui holds the roles: the dialog says "MR Moqui is still your texting app
+    and your phone app", and its Change opens Android's default apps settings (no app gives a role back by itself); the
+    walk then stays signed in. And the default APK beside this one (org.moqui.mobile, left installed): the check's row says
+    to remove it."""
+    front()
+    w.to_shell()
+    phone.evaluate(f"(() => {{ {SHELL_VM}.signOut(); return true; }})()")
+    words = phone.wait("the sign-out's role notice", "document.querySelector('.m-shell-sign-out-role') && document.querySelector('.m-shell-sign-out-role').innerText", 20)
+    phone.evaluate("[...document.querySelectorAll('.m-shell-sign-out-role button')].find((x) => x.innerText.trim() === 'Change').click()")
+    time.sleep(3)
+    opened = resumed_activity()
+    folder = keep("sign-out-role-settings", f"after Change: {opened}")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1.5)
+    front()
+    w.to_shell()
+    phone.evaluate(f"(() => {{ {SHELL_VM}.signOutBox.open = false; return true; }})()")
+    signed_in = phone.evaluate(f"!!{SHELL_VM}.currentId")
+    installed = APP != "org.moqui.mobile" and "package:org.moqui.mobile" in adb("shell", "pm", "list", "packages", "org.moqui.mobile", check=False)
+    other = (sim_state() or {}).get("sms", {}).get("otherAppInstalled")
+    rows = push_check()
+    close_push_check()
+    note = (f"the notice {words!r}; Change opened {opened} ({folder}); still signed in {signed_in}; the default APK installed "
+            f"{installed}, the state's otherAppInstalled {other}, its row {rows.get('simOtherApp')}")
+    ok = ("still your texting app" in (words or "") and "phone app" in (words or "") and opened
+          and re.search(r"permissioncontroller|settings", opened, re.I) and signed_in and other == installed
+          and bool(rows.get("simOtherApp")) == installed)
+    (passed if ok else differs)("sign-out-role", note)
 
 
 # ---- SIM texts ----
@@ -657,8 +719,25 @@ def sms_blocked():
     control = f"Not blocked {stamp()}"
     emu("sms", "send", STRANGER, control)
     out["control"] = sim_notification(re.escape(control), 20)
+    # their threads: marked blocked by the app, out of Chat's rail and under Spam & blocked
+    front()
+    threads = (sim_call("threads") or {}).get("threads", [])
+    out["blocked"] = {t["key"]: t.get("blocked") for t in threads}
+    ids = ["sim:" + str(t["threadId"]) for t in threads if t.get("key") in ("+1" + BLOCKED, "+1" + BLOCKED_PREFIXED)]
+    shell_go("/qapps/Comms/Chat")
+    phone.wait("the rail", "!!document.querySelector('[data-room]')", 30)
+    time.sleep(3)
+    rail = phone.evaluate("[...document.querySelectorAll('[data-room]')].map((r) => r.getAttribute('data-room'))") or []
+    phone.evaluate("(() => { const c = document.querySelector('[data-filter=spam]'); if (c) c.click(); return !!c; })()")
+    time.sleep(2)
+    spam = phone.evaluate("[...document.querySelectorAll('[data-room]')].map((r) => r.getAttribute('data-room'))") or []
+    out["rail"], out["spam"] = [i for i in rail if i in ids], [i for i in spam if i in ids]
+    keep("sms-blocked-spam", f"Spam & blocked: {spam}")
+    phone.evaluate("(() => { const c = document.querySelector('[data-filter=all]'); if (c) c.click(); return !!c; })()")
     note = json.dumps(out)
-    ok = all(out[n]["row"] and not out[n]["notification"] for n in (BLOCKED, BLOCKED_PREFIXED)) and out["control"]
+    ok = (all(out[n]["row"] and not out[n]["notification"] for n in (BLOCKED, BLOCKED_PREFIXED)) and out["control"]
+          and ids and not out["rail"] and sorted(out["spam"]) == sorted(ids)
+          and all(out["blocked"].get("+1" + n) is True for n in (BLOCKED, BLOCKED_PREFIXED)) and out["blocked"].get("+1" + STRANGER) is False)
     (passed if ok else differs)("sms-blocked", note)
 
 
@@ -688,7 +767,8 @@ def sms_code():
         w.unlock_phone()
         open_shade()
         in_shade = [n["text"] for n in screen_nodes() if n["text"]]
-        copy = node_with(screen_nodes(), r"^Copy code$")
+        # Copy code: an action of the notification (dumpsys), whether or not the shade shows it expanded
+        copy = node_with(screen_nodes(), r"^Copy code$") or "Copy code" in ((found or {}).get("actions") or [])
         close_shade()
         note = (f"the code's notification {found}; on the lock screen {on_lock} (the plain text shown: {plain_shown}, the "
                 f"code: {code_shown}; {folder}); unlocked, the shade: {in_shade}; Copy code: {bool(copy)}")
@@ -697,7 +777,7 @@ def sms_code():
         else:
             passed("sms-code", note)
         if not copy:
-            differs("sms-code-copy", "the SIM text's notification has no Copy code (the chat push's has; Remaining-Work): " + note)
+            differs("sms-code-copy", "the SIM text's notification has no Copy code (the chat push's has): " + note)
     finally:
         adb("shell", "locksettings", "clear", "--old", "1111", check=False)
 
@@ -886,9 +966,8 @@ def sync_waiting():
 
 @step("sync-read")
 def sync_read():
-    """A text from the network notified on the phone; the synced room read on the desktop: whether the phone's SIM
-    notification goes (the server sends the phone the room's clear; docs/interfaces/SIM.md says the SIM texts do not take
-    it yet)."""
+    """A text from the network notified on the phone; the synced room read on the desktop: the phone's SIM notification
+    goes (the server sends the phone the room's clear, naming the room's key, which the app hands its SIM texts)."""
     room = synced_room("+1" + STRANGER)
     home()
     text = f"Read me elsewhere {stamp()}"
@@ -913,14 +992,18 @@ def sync_read():
 
 @step("sync-import")
 def sync_import():
-    """The import run again (sim.importAgain): each synced room keeps its messages once, no duplicates."""
+    """The import run again from the check's "Texts on the server" row (Import again): it says the import started, and
+    each synced room keeps its messages once, no duplicates."""
     before = {r["name"]: len(desktop_messages(r["id"], 200)) for r in desktop_rooms() if "sim" in r["networks"]}
     front()
-    answer = sim_call("importAgain")
+    push_check()
+    clicked = phone.evaluate("(() => { const b = document.querySelector('.m-shell-push-row[data-check=simSync] .m-shell-push-more'); if (b) b.click(); return b ? b.innerText.trim() : null; })()")
+    said = phone.wait("the import's notice", "(() => { const n = [...document.querySelectorAll('.q-notification')].map((x) => x.innerText).join(' | '); return n || null; })()", 15)
+    close_push_check()
     time.sleep(30)
     after = {r["name"]: len(desktop_messages(r["id"], 200)) for r in desktop_rooms() if "sim" in r["networks"]}
-    note = f"importAgain: {answer}; messages per room before {before}, after {after}"
-    (passed if before == after and before else differs)("sync-import", note)
+    note = f"the row's button {clicked!r}, its notice {said!r}; messages per room before {before}, after {after}"
+    (passed if clicked == "Import again" and "again" in (said or "") and before == after and before else differs)("sync-import", note)
 
 
 @step("sms-uncertain")
@@ -1135,7 +1218,8 @@ def call_controls():
 def call_second():
     """A second call during one. In: a call from the network during a call (the emulator's network does not deliver it:
     noted). Out: Add call (the first held by Telecom), the second number dialed from the shell's Dialer, answered by the
-    network; Swap; Merge where the network offers it; End."""
+    network; Swap; Merge where the network offers it, after which the screen shows the conference (its parts listed, no
+    Merge again) and End ends it whole."""
     gsm_clear()
     home()
     if ring(STRANGER) is None:
@@ -1167,15 +1251,28 @@ def call_second():
     if "Swap" in screen:
         tap_call("Swap")
         out["swapped"] = telecom_state()["calls"]
+    merge_ok = True
     if "Merge" in [n["text"] for n in screen_nodes() if n["package"] == APP]:
         tap_call("Merge")
         time.sleep(2)
         out["merged"] = telecom_state()["calls"]
+        # Telecom's conference, one call on the screen with its parts listed: no Merge again; Swap only where the
+        # conference's own capabilities offer it; End ends it whole
+        after = call_screen(5) or []
+        out["after merge"] = after
+        keep("call-second-merged", json.dumps(out))
+        if "Swap" in after:
+            tap_call("Swap")
+            out["swapped after merge"] = telecom_state()["calls"]
+        tap_call("End")
+        time.sleep(3)
+        out["after end"] = telecom_state()["calls"]
+        merge_ok = "Conference call" in after and "Merge" not in after and not out["after end"]
     keep("call-second-after", json.dumps(out))
     gsm_clear()
     states = [st for _, st in out["two calls"]]
     swapped = [st for _, st in out.get("swapped", [])]
-    ok = "ACTIVE" in states and "ON_HOLD" in states and swapped and out["two calls"] != out.get("swapped")
+    ok = "ACTIVE" in states and "ON_HOLD" in states and swapped and out["two calls"] != out.get("swapped") and merge_ok
     (passed if ok else differs)("call-second", json.dumps(out))
 
 
@@ -1204,6 +1301,38 @@ def call_out():
     gsm_clear()
     note = f"the Dialer's line {line!r}; placed: {dialing}; then {active}; the log {call_log(1)}"
     (passed if active == "ACTIVE" and "SimCallActivity" in str(dialing["screen"]) else differs)("call-out", note)
+
+
+@step("call-voicemail")
+def call_voicemail():
+    """The shell's Dialer (an account signed in): a long 1 (a touch held on the key) calls the SIM's voicemail through
+    the host (`sim_dial` with `voicemail`): a call out on the SIM to its voicemail number, or the Dialer says the SIM has
+    none; it types nothing, and a tap on 1 types 1."""
+    gsm_clear()
+    front()
+    shell_go("/qapps/Comms/Calls/Dialer")
+    phone.wait("the Dialer's voicemail key", "!!document.querySelector('.m-dialer-voicemail')", 20)
+    dismiss_offers(5)
+    key = wait_node("the keypad's 1 with voicemail", r"^1, hold for voicemail$", 10, package=APP)
+    adb("logcat", "-c", check=False)
+    adb("shell", "input", "swipe", str(key["x"]), str(key["y"]), str(key["x"]), str(key["y"]), "1200")
+    time.sleep(3)
+    placed = {"telecom": telecom_state()["calls"], "screen": resumed_activity(),
+              "typed": phone.evaluate("document.querySelector('.q-page-container input').value") if phone.ws else None,
+              "none": phone.evaluate("document.body.innerText.includes('This SIM has no voicemail number')") if phone.ws else None}
+    log = adb("logcat", "-d", "-s", "moqui-phone", check=False)
+    placed["log"] = [line.split(": ", 1)[-1] for line in log.splitlines() if "voicemail" in line or "went on a SIM" in line][:5]
+    keep("call-voicemail", json.dumps(placed))
+    gsm_clear()
+    front()
+    tap(wait_node("the keypad's 1", r"^1, hold for voicemail$", 10, package=APP))
+    time.sleep(1)
+    typed = phone.evaluate("document.querySelector('.q-page-container input').value")
+    # the emulator's network ends a call to its voicemail number at once (DIALING, then a remote NORMAL disconnect), so
+    # a call the app placed on the SIM counts though Telecom holds none 3 s later
+    went = bool(placed["telecom"]) or "A call went on a SIM" in placed["log"]
+    ok = (went or placed["none"] is True) and placed["typed"] == "" and typed == "1"
+    (passed if ok else differs)("call-voicemail", json.dumps({"long 1": placed, "tap types": typed}))
 
 
 @step("call-keypad")

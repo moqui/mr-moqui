@@ -33,7 +33,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The server's contact books in the phone's contacts, both ways (plans/Comms-Messaging2.md §4): one Android account of
+ * The server's contact books in the phone's contacts, both ways (plans/archive/Comms-Messaging2.md §4): one Android account of
  * the app's type (`@string/account_type`, `<applicationId>.account`) per MR Moqui account that turned the sync on,
  * named `username@host`, its MR Moqui account id in its user data ([USER_ACCOUNT_ID]). Rust turns it on and off
  * (src/contacts.rs, through JNI: [ask], [addAccount], [removeAccount], [state]); the app password is in Rust's key

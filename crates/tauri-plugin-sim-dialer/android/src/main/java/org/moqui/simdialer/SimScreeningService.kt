@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The screening of incoming carrier calls (plans/Comms-Messaging2.md §3, Screening and the Blocked list), bound by
+ * The screening of incoming carrier calls (plans/archive/Comms-Messaging2.md §3, Screening and the Blocked list), bound by
  * Telecom for the default dialer (`BIND_SCREENING_SERVICE`). It answers within Telecom's five seconds from the phone's
  * copy of the user's Blocked lists (Rust's `SimHost.screening`, every signed-in account's list, numbers and prefixes
  * ending in `*`), never the server: a number on a list is refused (not rung, not notified, kept in the log as blocked);

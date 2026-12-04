@@ -61,7 +61,7 @@ use moqui_maps as _;
 #[cfg(feature = "channels")]
 use moqui_channels as _;
 
-// Certificates by ACME from System › Certificates (plans/Edge-Node2.md §4.8), with the HTTPS listener.
+// Certificates by ACME from System › Certificates (plans/archive/Edge-Node2.md §4.8), with the HTTPS listener.
 #[cfg(feature = "axum")]
 mod acme;
 #[cfg(feature = "presenter")]

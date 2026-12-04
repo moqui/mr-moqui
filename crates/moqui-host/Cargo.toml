@@ -115,7 +115,7 @@ sip = ["rtc", "dep:moqui-sip", "dep:str0m", "dep:moqui-xmpp"]
 # when channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not
 # Lite.
 channels = ["dep:moqui-channels", "moqui-channels/mesh", "moqui-channels/jmp-client"]
-# The iMessage adapter (moqui-channels' imessage feature, src/bluebubbles; plans/Comms-Messaging2.md §5,
+# The iMessage adapter (moqui-channels' imessage feature, src/bluebubbles; plans/archive/Comms-Messaging2.md §5,
 # docs/interfaces/iMessage.md): BlueBubbles Server on the user's Mac. In Maximal only (not Enterprise or Lite) until it
 # is checked with a Mac.
 imessage = ["channels", "moqui-channels/imessage"]
@@ -249,12 +249,12 @@ tokio = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 rcgen = { workspace = true }
-# The ACME client of System › Certificates (src/acme, plans/Edge-Node2.md §4.8), with the HTTPS listener (axum).
+# The ACME client of System › Certificates (src/acme, plans/archive/Edge-Node2.md §4.8), with the HTTPS listener (axum).
 instant-acme = { workspace = true, optional = true }
 sha2 = { workspace = true }
 # Passphrases and shares on the operator socket and in `moqui operator` (src/operator, plans/archive/Sealed-Secrets.md §3.3).
 zeroize = { workspace = true }
-# A pool member's own key, which signs its edge link Hello (src/edge_link/member_key.rs, plans/Edge-Node2.md §4.11):
+# A pool member's own key, which signs its edge link Hello (src/edge_link/member_key.rs, plans/archive/Edge-Node2.md §4.11):
 # the crypto rustls already links.
 aws-lc-rs = { workspace = true }
 socket2 = { workspace = true, features = ["all"] }

@@ -7,7 +7,7 @@
 // (an outside number: its SMS, RCS and SIM rooms), email:address, ext:chatExternalUserId (a person on a bridge's network,
 // GroupMe) and xmpp:bare JID (a person on another XMPP server). The people of a user are made, each time, from:
 // 1. the user's rooms: a direct room of two (user:), a pair room of one outside number (tel:), a synced SIM thread of one
-//    number (tel:, plans/Comms-Messaging2.md §2; a sender that is no number, x:, and a group, g:, are no one's), a GroupMe
+//    number (tel:, plans/archive/Comms-Messaging2.md §2; a sender that is no number, x:, and a group, g:, are no one's), a GroupMe
 //    direct conversation (ext:), a conversation with a JID through XMPP federation (xmpp:, plans/archive/Chat-Mesh.md §4.13, CM14);
 // 2. the user's own rows (ChatPerson, ChatPersonAddress), which win: an address with a row is in that row's person;
 // 3. the contacts hook (find#ContactPeople, the app's contacts the user can see), asked only about the addresses of the

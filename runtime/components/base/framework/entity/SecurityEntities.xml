@@ -497,7 +497,7 @@ along with this software (see the LICENSE.md file). If not, see
             alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed.
             Empty on a row made before scopes, which each of them takes (SEC-COM-21).</description></field>
         <field name="deviceLoginKey" type="text-medium"><description>The hash of the device key (UserLoginKey.loginKey) that
-            made it (create#UserAppPassword forThisDevice, the phone's contacts sync, plans/Comms-Messaging2.md §4): the
+            made it (create#UserAppPassword forThisDevice, the phone's contacts sync, plans/archive/Comms-Messaging2.md §4): the
             password is refused once that key is gone or past its thruDate, is revoked with the key, and moves to the
             key's renewal. Empty for a password made for no device.</description></field>
         <!-- XMPP sign-in (plans/archive/Comms-Framework.md §4.3, docs/interfaces/XMPP.md): SCRAM-SHA-256 verifiers, made with the

@@ -1,4 +1,4 @@
-# The phone APK's default phone app (plans/Comms-Messaging2.md §3): carrier calls on the app's own screen, the line per
+# The phone APK's default phone app (plans/archive/Comms-Messaging2.md §3): carrier calls on the app's own screen, the line per
 # call, one call log and the screening, in a Tauri plugin crate whose Android library (android/) is merged into the APK
 # only with moqui-mobile's `sim-dialer` feature, so the default APK asks for no call or phone permission. A member of
 # moqui-mobile's workspace (its committed Cargo.lock), not the repository's: cargo test -p tauri-plugin-sim-dialer in

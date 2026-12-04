@@ -45,7 +45,7 @@
 -keep class org.moqui.mobile.PhoneBook { *; }
 -keep class org.moqui.mobile.DialAccount { *; }
 # ... and the contacts sync's permissions, account and state (src/android.rs contacts_sync_ask, contacts_add_account,
-# contacts_remove_account, contacts_state; plans/Comms-Messaging2.md §4)
+# contacts_remove_account, contacts_state; plans/archive/Comms-Messaging2.md §4)
 -keep class org.moqui.mobile.ContactsSync { *; }
 # ... and screen security and the calendar's new event (src/android.rs secure_screen, calendar_insert; SEC-CLI-127:
 # without these R8 may remove or rename ScreenSecurity.set and CalendarIntent.insert in a release build)

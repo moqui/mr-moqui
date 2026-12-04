@@ -956,7 +956,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="methods" type="xs:string"/>
                     <xs:attribute name="host" type="xs:string"><xs:annotation><xs:documentation>
                         Comma separated host names this one applies to, *.example.com for any name under one; left out, every
-                        host. For a site that is stricter than the others (plans/Edge-Node2.md §4.3), on top of the ones
+                        host. For a site that is stricter than the others (plans/archive/Edge-Node2.md §4.3), on top of the ones
                         without host.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="anonymous" type="xs:string" default="false"><xs:annotation><xs:documentation>
                         true: only requests with no credentials count, those with no Authorization, api_key or login_key
@@ -969,7 +969,7 @@ along with this software (see the LICENSE.md file). If not, see
                         duration seconds. A banned client's connections are closed and its requests answered 403. Merged
                         by name. The events of every host count. A ban started on one server is told to the other members
                         of its cluster and to the edge node it is paired with, which ban the client too; one
-                        a paired node tells an edge node holds there for that node's hosts only (plans/Edge-Node2.md
+                        a paired node tells an edge node holds there for that node's hosts only (plans/archive/Edge-Node2.md
                         §4.3).</xs:documentation></xs:annotation>
                     <xs:attribute name="name" type="xs:string" use="required"/>
                     <xs:attribute name="events" type="xs:string"><xs:annotation><xs:documentation>
@@ -993,7 +993,7 @@ along with this software (see the LICENSE.md file). If not, see
                         Comma separated address ranges.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="host" type="xs:string"><xs:annotation><xs:documentation>
                         Comma separated host names this one applies to, *.example.com for any name under one; left out, every
-                        host. For a site that is stricter than the others (plans/Edge-Node2.md §4.3), on top of the ones
+                        host. For a site that is stricter than the others (plans/archive/Edge-Node2.md §4.3), on top of the ones
                         without host. A connection, before its request names a host, and a ban use only the client rules
                         without host.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
@@ -1008,7 +1008,7 @@ along with this software (see the LICENSE.md file). If not, see
                         Comma separated url-pattern style globs, matched without regard to case against the decoded path.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="host" type="xs:string"><xs:annotation><xs:documentation>
                         Comma separated host names this one applies to, *.example.com for any name under one; left out, every
-                        host. For a site that is stricter than the others (plans/Edge-Node2.md §4.3), on top of the ones
+                        host. For a site that is stricter than the others (plans/archive/Edge-Node2.md §4.3), on top of the ones
                         without host.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="user-agent-rule"><xs:complexType>
@@ -1022,7 +1022,7 @@ along with this software (see the LICENSE.md file). If not, see
                         Comma separated text; a User-Agent containing one, without regard to case, is denied.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="host" type="xs:string"><xs:annotation><xs:documentation>
                         Comma separated host names this one applies to, *.example.com for any name under one; left out, every
-                        host. For a site that is stricter than the others (plans/Edge-Node2.md §4.3), on top of the ones
+                        host. For a site that is stricter than the others (plans/archive/Edge-Node2.md §4.3), on top of the ones
                         without host.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
@@ -2316,7 +2316,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>This server's id; empty for the one a
                 cluster member keeps in runtime/db/instance_id.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="node-role" type="xs:string"><xs:annotation><xs:documentation>Empty for a normal node, else
-                front, front_edge, edge or all-in-one (plans/Edge-Node2.md §4.3).</xs:documentation></xs:annotation></xs:attribute>
+                front, front_edge, edge or all-in-one (plans/archive/Edge-Node2.md §4.3).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="default-locale" type="xs:string" default="en_US"/>
             <xs:attribute name="default-time-zone" type="xs:string" default="UTC"/>
         </xs:complexType>
@@ -2398,7 +2398,7 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:complexType>
     </xs:element>
     <xs:element name="acme">
-        <xs:annotation><xs:documentation>Certificates by ACME, set up in System › Certificates (plans/Edge-Node2.md
+        <xs:annotation><xs:documentation>Certificates by ACME, set up in System › Certificates (plans/archive/Edge-Node2.md
             §4.8).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="directory-url" type="xs:string" default="https://acme-v02.api.letsencrypt.org/directory"><xs:annotation><xs:documentation>The authority's directory the Certificates screen fills in.</xs:documentation></xs:annotation></xs:attribute>
@@ -2522,7 +2522,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="groupme-self-service" type="boolean-expandable" default="true"/>
             <xs:attribute name="imessage-self-service" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users connect their own Mac's iMessage (BlueBubbles Server) in Settings,
-                    Chat; false leaves an iMessage bridge to an administrator (plans/Comms-Messaging2.md §5).</xs:documentation></xs:annotation>
+                    Chat; false leaves an iMessage bridge to an administrator (plans/archive/Comms-Messaging2.md §5).</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="jmp-client-node-max" type="non-neg-int-expandable" default="50">
                 <xs:annotation><xs:documentation>The JMP numbers whose JID is kept on another server (adapter sms-jmp-client)
@@ -2534,7 +2534,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="sim-sync" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users sync their phone's SIM texts to the server as rooms (the phone
-                    APK's "Texts on the server", plans/Comms-Messaging2.md §2); false refuses the phone's check-in and its
+                    APK's "Texts on the server", plans/archive/Comms-Messaging2.md §2); false refuses the phone's check-in and its
                     texts.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="sim-send-wait-hours" type="non-neg-int-expandable" default="72">
@@ -3016,7 +3016,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="pass-client" type="xs:string"/>
                     </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="front-node"><xs:annotation><xs:documentation>A pairing with a front
-                    node (plans/Edge-Node2.md §4.7), as node.</xs:documentation></xs:annotation>
+                    node (plans/archive/Edge-Node2.md §4.7), as node.</xs:documentation></xs:annotation>
                     <xs:complexType>
                     <xs:attribute name="url" type="xs:string"/>
                     <xs:attribute name="key" type="xs:string"/>
@@ -3086,6 +3086,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="public-addresses" type="xs:string"><xs:annotation><xs:documentation>An edge node's public
                 IP addresses, comma or space separated, which its offer gives the local node for its DNS records (every
                 member's on an edge cluster).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="mail-addresses" type="xs:string" default=""><xs:annotation><xs:documentation>The IP
+                addresses this node's mail leaves from, comma or space separated, which its offer gives the local node
+                for its SPF records; empty for public-addresses. On a member of an edge cluster behind a front node, its
+                own addresses, while public-addresses are the front's (for the A and AAAA records). A member writes it on
+                its ClusterMember row at start, and the offer names every live member's.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="mx-host" type="xs:string" default=""><xs:annotation><xs:documentation>On an edge node
+                behind a front node, the host name its offer gives the local node for its MX records: the front node's
+                name, where mail comes in at the front's smtp EdgePort, while it leaves from the edge members'
+                public-addresses. Empty: smtp-server@hostname, else the edge node's web host name. Read at each
+                offer.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue-retention-days" type="non-neg-int-expandable" default="14">
                 <xs:annotation><xs:documentation>Days a delivered or failed item (from its delivery or failure) and a
                     receipt are kept; an item still waiting after that fails. Both nodes should keep the same period.
@@ -3159,7 +3169,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="sticky-cookie" type="xs:string" default="moqui.session">
-                <xs:annotation><xs:documentation>On a node with the front set, balancing a pool (plans/Edge-Node2.md
+                <xs:annotation><xs:documentation>On a node with the front set, balancing a pool (plans/archive/Edge-Node2.md
                     §4.4): the cookie whose value picks the member for a terminate host's request, by rendezvous hashing
                     over the live members, where the host names none (EdgeHost.stickyCookie). A request without it goes
                     round robin. The session cookie's name by default.

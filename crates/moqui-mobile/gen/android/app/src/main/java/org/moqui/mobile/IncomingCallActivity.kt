@@ -88,7 +88,7 @@ class IncomingCallActivity : Activity() {
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
         column.addView(text(if (call.video) "Incoming video call" else "Incoming call", 18f, Color.rgb(170, 184, 200)))
-        // the caller's photo when the phone's contacts have them (plans/Comms-Messaging2.md §4), round
+        // the caller's photo when the phone's contacts have them (plans/archive/Comms-Messaging2.md §4), round
         call.photo?.let { photo ->
             val image = ImageView(this).apply {
                 setImageDrawable(RoundedBitmapDrawableFactory.create(resources, photo).apply { isCircular = true })

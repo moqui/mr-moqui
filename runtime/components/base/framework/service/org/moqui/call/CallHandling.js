@@ -789,7 +789,7 @@ function getSettings() {
 }
 
 /**
- * The phone APK's screening copy (plans/Comms-Messaging2.md §3, qapps.xml phoneScreening): the signed-in user's Blocked list
+ * The phone APK's screening copy (plans/archive/Comms-Messaging2.md §3, qapps.xml phoneScreening): the signed-in user's Blocked list
  * entries (E.164 numbers and prefixes ending in *) and whether unknown callers ring silently on the phone.
  */
 function phoneScreening() {

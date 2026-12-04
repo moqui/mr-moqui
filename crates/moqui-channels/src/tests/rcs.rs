@@ -528,7 +528,7 @@ fn without_its_fallback_a_twilio_rcs_send_goes_rcs_only_and_its_path_is_known_at
     assert_eq!(bed.path(&room, seq), "rcs");
 }
 
-// ---- RCS only for a room and a message (plans/Comms-Messaging2.md §1) ----
+// ---- RCS only for a room and a message (plans/archive/Comms-Messaging2.md §1) ----
 
 /// alice sends `body` in `room` with the message's own way (`rcsOnly`, none for the room's): its eventSeq.
 fn send_way(room: &str, body: &str, rcs_only: Option<bool>) -> i64 {
@@ -1096,7 +1096,7 @@ fn a_sinch_reply_to_a_fallback_text_goes_to_a_same_account_sms_bridges_room() {
     assert_eq!(bed.rooms_with("SMS4", FOURTH), 0);
 }
 
-// ---- several numbers on one RCS bridge (plans/Comms-Messaging2.md §1) ----
+// ---- several numbers on one RCS bridge (plans/archive/Comms-Messaging2.md §1) ----
 
 impl Bed {
     /// Give `number` (one of the bed's, routed to alice) to the RCS bridge, granted to alice.
@@ -1928,7 +1928,7 @@ fn a_sinch_rcs_typing_indicator_is_a_composing_event() {
     );
 }
 
-// ---- our read receipts (plans/Comms-Messaging2.md §1) ----
+// ---- our read receipts (plans/archive/Comms-Messaging2.md §1) ----
 
 impl Bed {
     /// `send#BridgeRead` of alice's read marker at `seq` in `room`: (sent, off).

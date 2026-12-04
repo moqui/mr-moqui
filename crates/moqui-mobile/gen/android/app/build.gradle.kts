@@ -35,7 +35,7 @@ fun buildEnv(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
 val appId = buildEnv("MOQUI_ANDROID_APP_ID") ?: "org.moqui.mobile"
 val appLabel = buildEnv("MOQUI_ANDROID_APP_LABEL")
 val appRes = buildEnv("MOQUI_ANDROID_RES")
-// The phone APK (`./moq android build --phone`, plans/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
+// The phone APK (`./moq android build --phone`, plans/archive/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
 // library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
 // says to remove it (notifications would come twice). Unused by a build without the library.
 val defaultAppId = buildEnv("MOQUI_ANDROID_DEFAULT_APP_ID") ?: "org.moqui.mobile"
@@ -100,7 +100,7 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
         // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
-        // plans/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
+        // plans/archive/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
         resValue("string", "account_type", "$appId.account")
         // the hosts of MOQUI_ANDROID_LINK_HOSTS: a shared text's first link to one of them opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })

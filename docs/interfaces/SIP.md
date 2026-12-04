@@ -778,7 +778,7 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   number dialled: the server's own `PhoneNumber`, else the local node's copies, else the trunk's owner. Phones go by
   realm: the server's `sip-server@domain` is checked on the server, the local node's domain is delegated to it. The local
   node's ids are keyed by node, and the fallback applies only to its numbers.
-- **Several local nodes** ([Edge-Node2](../../plans/Edge-Node2.md) §4.1, E16). One engine takes every pairing's
+- **Several local nodes** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.1, E16). One engine takes every pairing's
   trunks, each pairing's keyed by its node. An inbound call goes by the number dialled to the pairing whose copies
   have it: a number of its trunks (`PhoneNumber` replicates in `voiceTrunks`, its trunk alone), so a number with no
   fallback row is found too, or one with a fallback; else by the trunk it came on. A number two pairings' copies have
@@ -789,11 +789,11 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   the only one paired. A number's fallback is read from its owner's copy, and a message the engine recorded is queued
   to the pairing whose call it was, also after a restart (its spool sidecar names the pairing). Each offer lists only
   that pairing's trunks.
-- **Not through a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19): a front node runs no SIP engine and
+- **Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19): a front node runs no SIP engine and
   takes no call signaling. Before an edge cluster ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) the SRV
   records and each member's `sip-server@public-address` are at the edge members' own addresses, with their SIP and RTP ports
   open there; a front pairing carries no `SipNode` row.
-- **An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18). Every member runs an engine and loads every
+- **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18). Every member runs an engine and loads every
   trunk, so each places calls out and takes those a trunk sends it. Only one registers the trunks: the holder of the
   lock row `EdgeSenderLock` `sipTrunks` (a 30-second lease by the database's clock, renewed every 10 seconds, taken over
   by another member within a few seconds of lapsing, let go when its engine stops); the others ping them. A provider

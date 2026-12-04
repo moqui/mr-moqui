@@ -1,4 +1,4 @@
-// The sim-dialer plugin's Android library (plans/Comms-Messaging2.md §3): included in the app's Gradle project by
+// The sim-dialer plugin's Android library (plans/archive/Comms-Messaging2.md §3): included in the app's Gradle project by
 // moqui-mobile's tauri-build (gen/android/tauri.settings.gradle, app/tauri.build.gradle.kts) only in a build with the
 // feature, so its manifest, permissions and classes are in the phone APK alone. Its package is org.moqui.simdialer,
 // outside the app's, and it names no class of the app's (a library cannot depend on :app): what passes between them

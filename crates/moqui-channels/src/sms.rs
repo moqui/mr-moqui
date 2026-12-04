@@ -788,7 +788,7 @@ pub fn sms_fallback(config: &Json) -> bool {
 /// The delivery note of an RCS only send (`ChatBridgeDelivery.deliveryNote`).
 pub const RCS_ONLY_NOTE: &str = "rcsOnly";
 
-/// Whether an RCS send of `request` may fall back to SMS or MMS (plans/Comms-Messaging2.md §1): the message's own
+/// Whether an RCS send of `request` may fall back to SMS or MMS (plans/archive/Comms-Messaging2.md §1): the message's own
 /// choice, else its room's ([`DeliveryRequest::rcs_only`]), else the bridge's [`sms_fallback`].
 pub fn may_fall_back(request: &DeliveryRequest, config: &Json) -> bool {
     match request.rcs_only {

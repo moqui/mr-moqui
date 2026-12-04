@@ -397,7 +397,7 @@ pub(crate) fn add_boot_entries(registry: &Registry) {
     registry.add(sip::Sip::new());
     registry.add(xmpp::Xmpp::new());
     registry.add(smtp::Smtp::new());
-    // the edge node's own ports, which only a node that takes links has (plans/Edge-Node2.md §4.3), by the role the
+    // the edge node's own ports, which only a node that takes links has (plans/archive/Edge-Node2.md §4.3), by the role the
     // edge link starts with (`edge_link::start`); first in the web stage, so a link HTTPS takes is told of them
     #[cfg(feature = "edge")]
     if moqui_core::edge::node_role_kind().takes_links() {

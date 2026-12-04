@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The replication sender of a pool (plans/Edge-Node2.md §4.4, "Work from the pool to the edge node"). Every member of
+//! The replication sender of a pool (plans/archive/Edge-Node2.md §4.4, "Work from the pool to the edge node"). Every member of
 //! a local node's cluster links to the edge node, but replication's change notes are in memory in the member that
 //! wrote, and the edge node keeps one cursor per set. So one member sends: the one that holds the lock row
 //! `moqui.edge.EdgeSenderLock` `replicate`, claimed while its link is up and renewed while it holds it, by the

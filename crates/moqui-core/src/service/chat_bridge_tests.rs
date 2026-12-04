@@ -1363,7 +1363,7 @@ fn a_local_message_names_no_source_bridge() {
     assert_eq!(bed.deliveries_of(seq), 2);
 }
 
-/// A reply names the network's id of what it replies to (plans/Comms-Messaging2.md §5): a message this server sent there
+/// A reply names the network's id of what it replies to (plans/archive/Comms-Messaging2.md §5): a message this server sent there
 /// (its accepted delivery's id) or one that came from there (its external mapping); a reply to a message the network
 /// never had names none, and goes as a plain message.
 #[test]
@@ -1550,7 +1550,7 @@ fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing
     assert_eq!(bed.b.typed().len(), 2, "past the window it goes again");
 }
 
-/// Our read receipts (plans/Comms-Messaging2.md §1): only for a reader who chose them, of each bridge's latest message
+/// Our read receipts (plans/archive/Comms-Messaging2.md §1): only for a reader who chose them, of each bridge's latest message
 /// the marker reached (none while a newer one is unread), once for each message.
 #[test]
 fn a_read_receipt_goes_for_each_bridges_latest_message_once_and_only_when_the_reader_chose_it() {

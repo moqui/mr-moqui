@@ -12,7 +12,7 @@ import android.os.Bundle
 
 /**
  * The authenticator of the app's account type (`res/xml/authenticator.xml`), which Android needs for the contacts sync's
- * accounts ([ContactsSync], plans/Comms-Messaging2.md §4). It makes no account and holds no credential: Add account in
+ * accounts ([ContactsSync], plans/archive/Comms-Messaging2.md §4). It makes no account and holds no credential: Add account in
  * Android's settings opens the app, where the sync is turned on from an MR Moqui account; the app password is in the
  * app's key store, never in AccountManager, and no auth token is given out.
  */

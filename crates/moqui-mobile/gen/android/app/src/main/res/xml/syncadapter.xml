@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The contacts sync adapter (ContactsSyncAdapter.kt, plans/Comms-Messaging2.md §4): the server's contact books in the
+<!-- The contacts sync adapter (ContactsSyncAdapter.kt, plans/archive/Comms-Messaging2.md §4): the server's contact books in the
     phone's contacts, both ways. Its service has no CONTACTS_STRUCTURE metadata: Android then takes the account as its
     fallback type, which is writable and offered for new contacts. -->
 <sync-adapter xmlns:android="http://schemas.android.com/apk/res/android"

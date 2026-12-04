@@ -21,7 +21,7 @@
 //! A passthrough host's request on the plain HTTP listener is sent to its https URL; one that came over this
 //! listener's TLS under another server name is misdirected (421), since its TLS belongs to the local node.
 //!
-//! **Pools** (plans/Edge-Node2.md §4.4). Each request goes to one member of the node's pool ([`super::balance`]):
+//! **Pools** (plans/archive/Edge-Node2.md §4.4). Each request goes to one member of the node's pool ([`super::balance`]):
 //! sticky by the host's cookie (`EdgeHost.stickyCookie`, else the conf's `sticky-cookie`, the session cookie by
 //! default), round robin without it; a WebSocket as its opening request. A request that fails before any byte of an
 //! answer goes once more to another member when it is a GET or HEAD with no body, or when it was not sent at all
@@ -197,7 +197,7 @@ fn sticky_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// Whether a request may go once more to another member after it was sent and failed before any answer: a GET or HEAD
-/// with no body, not a WebSocket (plans/Edge-Node2.md §4.4).
+/// with no body, not a WebSocket (plans/archive/Edge-Node2.md §4.4).
 fn may_send_again(method: &http::Method, body_ended: bool, websocket: bool) -> bool {
     !websocket && body_ended && (method == http::Method::GET || method == http::Method::HEAD)
 }
@@ -226,7 +226,7 @@ fn websocket_accept(key: &[u8]) -> String {
 
 impl WebFront {
     /// Where `request` goes, when it names one of the paired nodes' hosts; `None` for the edge node's own, and for a
-    /// chat webhook or file of a bridge the host's node routes through this node (plans/Edge-Node2.md §4.1), which this
+    /// chat webhook or file of a bridge the host's node routes through this node (plans/archive/Edge-Node2.md §4.1), which this
     /// node answers by the bridge id within the host's name.
     pub(crate) fn target<B>(&self, request: &http::Request<B>) -> Option<Target> {
         let host = request_host(request)?;
@@ -530,7 +530,7 @@ async fn try_send(
 }
 
 /// Send `request` down the link of `first`, and when it fails before any byte of an answer, once more down the link of
-/// the member `other` gives in place of the failed one (plans/Edge-Node2.md §4.4): a request not sent at all, whatever
+/// the member `other` gives in place of the failed one (plans/archive/Edge-Node2.md §4.4): a request not sent at all, whatever
 /// it is, or one `again` makes anew (a GET or HEAD with no body). Each try's outcome goes to `outcome`, true when it
 /// was answered, except a first-byte wait that ran out on a try not followed by another: that says only that the
 /// answer is slow, and is not counted toward setting the member aside. The answer, or the last failure, with the member

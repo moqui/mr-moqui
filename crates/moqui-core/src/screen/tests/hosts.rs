@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Root screens by host name (plans/Edge-Node2.md §4.2): a wrapper root of a host with the default root's shared
+//! Root screens by host name (plans/archive/Edge-Node2.md §4.2): a wrapper root of a host with the default root's shared
 //! static files and error screens, `framework-routes` include and refuse, the root list each root once, the hosts a link
 //! may use, and a public site whose root is also its host's root screen.
 

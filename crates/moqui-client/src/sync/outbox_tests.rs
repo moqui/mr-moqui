@@ -354,7 +354,7 @@ fn drafts_and_files_are_capped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A server that keeps the phone's SIM threads (plans/Comms-Messaging2.md §2).
+/// A server that keeps the phone's SIM threads (plans/archive/Comms-Messaging2.md §2).
 fn sim_server() -> ServerSync {
     ServerSync {
         client_api: 4,

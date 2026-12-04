@@ -53,13 +53,13 @@ object Native {
     @JvmStatic external fun chatRead(dataDir: String, account: String, chatRoomId: String, eventSeq: Long): String?
     @JvmStatic external fun ackPush(dataDir: String, account: String, ackId: String)
     /**
-     * A push of a plugin's kind (`simSend`, plans/Comms-Messaging2.md §2), opened with the keys of `account`: its JSON to
+     * A push of a plugin's kind (`simSend`, plans/archive/Comms-Messaging2.md §2), opened with the keys of `account`: its JSON to
      * the phone APK's plugin of that kind (src/sim.rs), dropped in a build without it. The app names no plugin class,
      * so what passes to one goes through Rust. On the native code's thread, never the main one.
      */
     @JvmStatic external fun pluginPush(dataDir: String, account: String, kind: String, json: String)
     /**
-     * One contacts sync of `account` ([ContactsSync.perform], plans/Comms-Messaging2.md §4): the phone's state as JSON in,
+     * One contacts sync of `account` ([ContactsSync.perform], plans/archive/Comms-Messaging2.md §4): the phone's state as JSON in,
      * Rust's CardDAV requests made, and `{plan, period}` or `{error: unauthorized | failed | off, message, period}` out
      * (src/contacts.rs). On the sync adapter's thread, never the main one.
      */

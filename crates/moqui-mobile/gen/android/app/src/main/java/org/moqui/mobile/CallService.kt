@@ -145,7 +145,7 @@ class CallService : Service() {
             val answered = CallManager.activeCall() ?: CallManager.calls().firstOrNull { it.state == CallManager.State.ANSWERED }
             val builder: NotificationCompat.Builder
             if (ringing != null) {
-                // the contact's photo when the phone has the caller (plans/Comms-Messaging2.md §4)
+                // the contact's photo when the phone has the caller (plans/archive/Comms-Messaging2.md §4)
                 val caller = Person.Builder().setName(ringing.caller).setImportant(true)
                     .apply { ringing.photo?.let { setIcon(IconCompat.createWithBitmap(it)) } }
                     .build()

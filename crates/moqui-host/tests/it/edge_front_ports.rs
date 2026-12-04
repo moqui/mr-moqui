@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A front node before an edge cluster (plans/Edge-Node2.md §4.7, E19 part B): its TCP ports and the edge members'
+//! A front node before an edge cluster (plans/archive/Edge-Node2.md §4.7, E19 part B): its TCP ports and the edge members'
 //! link names. Every node is a real server in the test's own process; `instance@node-role` and the other properties are process
 //! properties each server reads as it starts, so the order of the starts decides each one's settings.
 //!
@@ -556,7 +556,7 @@ fn a_front_keeps_its_own_link_name_and_takes_links_at_other_passthrough_hosts() 
     drop(front);
 }
 
-// ===== acceptance (plans/Edge-Node2.md §5, E19) =====
+// ===== acceptance (plans/archive/Edge-Node2.md §5, E19) =====
 
 /// An EdgeServices service on `server`, as an administrator (`edge_web::call` for a member that is not a gate).
 fn call_on(

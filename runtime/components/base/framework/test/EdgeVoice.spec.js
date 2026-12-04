@@ -390,3 +390,51 @@ feature("a phone's digest answer is checked here: matched, noted for the edge no
     }
 })
 
+
+feature("while phones are off at the edge, its digest answers match nothing, it keeps no new binding but removes one, and places no call", {
+    when() {
+        const off = (run) => withConf("edge/node@sip-enabled", "false", run)
+        const made = as(A, "org.moqui.call.SipDeviceServices.create#SipDevice", {name: "Edge spec phone, phones off"})
+        const auth = as(null, "org.moqui.call.SipDeviceServices.get#SipDeviceAuth", {username: made.username, realm: made.domain})
+        const verifier = (auth.verifierList || []).find((v) => v.algorithm == "SHA-256")
+        const nonce = edgeNonce(5, 9)
+        const ha2 = "0".repeat(64)
+        const answer = {username: made.username, realm: made.domain, algorithm: "SHA-256", nonce, nc: "00000001", cnonce: "c1",
+            qop: "auth", ha2, response: as(null, "org.moqui.call.SipDeviceServices.compute#SipDigestResponse",
+            {algorithm: "SHA-256", ha1: verifier.ha1, nonce, nc: "00000001", cnonce: "c1", qop: "auth", ha2}).response}
+        const check = () => as("_edge_", "org.moqui.call.SipDeviceServices.check#SipDeviceDigest", answer)
+        const store = (fields) => as("_edge_", "org.moqui.call.SipDeviceServices.store#SipRegistration", Object.assign({
+            sipDeviceId: auth.sipDeviceId, instanceId: EDGE_NODE, credentialRevision: 1, expiresDate: Date.now() + 60000}, fields))
+        const regRow = (id) => sys(() => ec.entity.find("moqui.call.SipRegistration").condition("sipRegistrationId", id).one())
+        // the right answer while phones are off, then the same answer once they are on again: the switch alone refused it
+        const offCheck = off(check)
+        const noted = sys(() => ec.entity.find("moqui.call.SipDevice").condition("sipDeviceId", auth.sipDeviceId).one()).edgeDigestDate
+        const onCheck = check()
+        const kept = store({change: "added", sipRegistrationId: "edge-voice-spec-off-1"})
+        const added = off(() => store({change: "added", sipRegistrationId: "edge-voice-spec-off-2"}))
+        const stored = regRow("edge-voice-spec-off-1")
+        const removed = off(() => store({change: "removed", sipRegistrationId: "edge-voice-spec-off-1"}))
+        const rows = {stored, first: regRow("edge-voice-spec-off-1"), second: regRow("edge-voice-spec-off-2")}
+        const called = off(() => as("_edge_", "org.moqui.call.SipDeviceServices.receive#DeviceCall",
+            {sipDeviceId: auth.sipDeviceId, toUser: MOBILE, instanceId: EDGE_NODE}))
+        sys(() => ec.entity.find("moqui.call.SipRegistration").condition("sipRegistrationId", "in",
+            ["edge-voice-spec-off-1", "edge-voice-spec-off-2"]).deleteAll())
+        return {offCheck, noted, onCheck, kept, added, removed, rows, called}
+    },
+    then({offCheck, noted, onCheck, kept, added, removed, rows, called}) {
+        offCheck.matched == false
+        offCheck.sipDeviceId == null
+        noted == null
+        onCheck.matched == true
+        kept.errors == ""
+        added.reasonCode == "notAllowed"
+        added.errors.includes("Phones do not go through the edge node")
+        rows.second == null
+        rows.stored.instanceId == EDGE_NODE
+        removed.errors == ""
+        rows.first == null
+        called.reasonCode == "notAllowed"
+        called.errors.includes("Phones do not go through the edge node")
+        called.callSessionId == null
+    }
+})

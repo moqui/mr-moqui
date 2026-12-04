@@ -36,6 +36,8 @@ const PROPS: &[&str] = &[
     "moqui_conf__cluster_member__tls_key",
     "moqui_conf__cluster_member__https_port",
     "moqui_conf__cluster_member__base_url",
+    "moqui_conf__edge__public_addresses",
+    "moqui_conf__edge__mail_addresses",
 ];
 
 #[test]
@@ -291,6 +293,7 @@ fn put_member(
             version: String::new(),
             edge_link_url: String::new(),
             edge_member_key: String::new(),
+            mail_addresses: String::new(),
         },
     )
     .unwrap();
@@ -333,6 +336,29 @@ fn a_member_publishes_its_edge_key_from_the_rows_first_write() {
     let report = super::member_report(ctx.factory(), &facade).unwrap();
     assert_eq!(report[0].edge_member_key, second);
     moqui_lib::env::set_property(super::EDGE_MEMBER_KEY_PROPERTY, "");
+}
+
+/// A member of an edge cluster writes the addresses its mail leaves from on its row, `edge@mail-addresses` (else its
+/// `edge@public-addresses`, which in the full stack are the front's), and the member report carries them, for its edge
+/// node's offer of the mail's sender addresses (plans/archive/Edge-Node2.md E19).
+#[test]
+fn a_member_row_carries_its_mail_addresses() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-addressed");
+    env::set_property("moqui_conf__edge__public_addresses", "203.0.113.80");
+    assert_eq!(
+        super::mail_addresses(),
+        "203.0.113.80",
+        "none of its own: the public addresses"
+    );
+    env::set_property("moqui_conf__edge__mail_addresses", " 198.51.100.11, 2001:db8::11 ");
+    let (ctx, facade) = open_facade();
+    let _recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    super::start(ctx.factory()).unwrap();
+    let report = super::member_report(ctx.factory(), &facade).unwrap();
+    assert_eq!(report[0].mail_addresses, "198.51.100.11, 2001:db8::11");
 }
 
 /// The SSH transport's properties a test set, cleared however it ends.
@@ -1847,6 +1873,7 @@ fn a_live_member_with_another_ssh_host_key_is_named() {
         version: String::new(),
         edge_link_url: String::new(),
         edge_member_key: String::new(),
+        mail_addresses: String::new(),
     };
     let members = [
         member("self", Some(1_000), "SHA256:a"),
@@ -1875,6 +1902,7 @@ fn messages_go_only_to_a_row_of_this_members_material() {
         version: String::new(),
         edge_link_url: String::new(),
         edge_member_key: String::new(),
+        mail_addresses: String::new(),
     };
     let own = super::Member {
         instance_id: "self".to_string(),
@@ -1886,6 +1914,7 @@ fn messages_go_only_to_a_row_of_this_members_material() {
         version: String::new(),
         edge_link_url: String::new(),
         edge_member_key: String::new(),
+        mail_addresses: String::new(),
     };
     assert!(super::same_material(&row("S", "C"), Some(&own)));
     assert!(!super::same_material(&row("S", "other"), Some(&own)));

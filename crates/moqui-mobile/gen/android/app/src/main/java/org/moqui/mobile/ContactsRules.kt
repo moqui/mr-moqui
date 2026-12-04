@@ -6,7 +6,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 /**
- * The contacts sync's rules ([ContactsSync], plans/Comms-Messaging2.md §4), apart from Android so the JVM tests check
+ * The contacts sync's rules ([ContactsSync], plans/archive/Comms-Messaging2.md §4), apart from Android so the JVM tests check
  * them: which data rows go to Rust and which columns come back, the batches of the plan's writes, the photo's hash (the
  * one Rust compares, `moqui_client::carddav::plan::photo_hash`) and when the app's coming to the front syncs.
  */

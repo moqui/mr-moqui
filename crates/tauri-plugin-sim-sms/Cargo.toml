@@ -1,4 +1,4 @@
-# The phone APK's SIM texts (plans/Comms-Messaging2.md §2): the app as Android's default SMS app, in a Tauri plugin crate
+# The phone APK's SIM texts (plans/archive/Comms-Messaging2.md §2): the app as Android's default SMS app, in a Tauri plugin crate
 # whose Android library (android/) is merged into the APK only with moqui-mobile's `sim-sms` feature, so the default APK
 # asks for no SMS permission. A member of moqui-mobile's workspace (its committed Cargo.lock), not the repository's:
 # cargo test -p tauri-plugin-sim-sms in crates/moqui-mobile.

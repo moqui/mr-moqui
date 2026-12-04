@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A member of a local cluster pooled and balanced by an edge node (conf/local-cluster/README.md; plans/Edge-Node2.md
+<!-- A member of a local cluster pooled and balanced by an edge node (conf/local-cluster/README.md; plans/archive/Edge-Node2.md
     §4.4): every member runs this conf, on one external database, and links to the edge node on its own with the
     pairing's key. The edge node (instance@node-role front_edge, conf/edge/MoquiEdgeConf.xml) pools the members linked for the
     pairing and balances its host names over the live ones, so no load balancer of your own is needed, and the members
@@ -33,7 +33,7 @@
         Per member in .env: cluster-member@base-url, https://(this member's private address):8444, which the other members
         reach. Open 8444 between the members only. -->
 
-    <!-- Admission (plans/Edge-Node2.md §4.4): while a member is linked, a new one is admitted only when a linked
+    <!-- Admission (plans/archive/Edge-Node2.md §4.4): while a member is linked, a new one is admitted only when a linked
         member's cluster lists it as live, so a member joins the cluster first (its heartbeat in the shared
         database), then links. Anything else with the key, such as a staging copy on another database, is refused "join
         the cluster first" and shows on the edge node's Edge Clients › Clients. With none linked the key admits, which
@@ -67,7 +67,7 @@
         members reach. -->
     <ssh-server host="127.0.0.1"/>
 
-    <!-- Draining (plans/Edge-Node2.md §4.4): before stopping or upgrading a member, drain it in its own System › Edge
+    <!-- Draining (plans/archive/Edge-Node2.md §4.4): before stopping or upgrading a member, drain it in its own System › Edge
         Node (This node's cluster, Drain this node), or on the edge node's Edge Clients › Clients: it finishes what it
         has and the edge node sends it no new work, and its /health answers 503. A member says on its links when it is
         starting or stopping, so a rolling upgrade needs nothing more: drain, stop, upgrade, start, resume. Draining the

@@ -28,7 +28,7 @@
 //! **Logging in.** HTTP Basic with the username and an app password (`UserAppPassword`, made on the user's Sync settings),
 //! on every request; with `dav-server` `account-password="true"` the account password too, for an account with no second
 //! factor. An app password of the `dav` scope opens every path; one of the `carddav` scope (the phone's contacts sync,
-//! plans/Comms-Messaging2.md §4) only `/dav/addressbooks/<username>/` and below (`scope_of`). Credentials are taken
+//! plans/archive/Comms-Messaging2.md §4) only `/dav/addressbooks/<username>/` and below (`scope_of`). Credentials are taken
 //! only over HTTPS (the listener, or `X-Forwarded-Proto` from the trusted proxy), from loopback, or with `dav-server`
 //! `allow-http="true"`. A path under another user's name is not found. Each request then runs as the user with
 //! authorization on, and every read and write goes through the services that check access (`FileServices`, and the

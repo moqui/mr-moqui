@@ -20,6 +20,8 @@
 //! client.call({operation, siteId, input, delegation, visitorAddress, operationId, sessionHandle})
 //!     -> {result} or {error: {code, message, fieldErrors, correlationId, status}}, with sessionHandle
 //! client.upload(call, file)   file: an uploaded file (ec.web.multiPartParameters.file); the same answer
+//! client.names(siteId)        whether the endpoint is edge: and a pairing's setup names the site (mr-pass on an
+//!                             all-in-one node runs a site no pairing names in its local mode)
 //! client.download(call)       -> a response for ec.web.response.forward: statusCode, headerPairs and the body left on
 //!                                the server, or the error envelope as a JSON body with its status; .error is set then.
 //!                                A file that takes byte ranges (the call's input asked one) answers 200, 206 or 416
@@ -45,6 +47,7 @@ macro_rules! pass_js {
     function PassAuthority(endpoint) { this.endpoint = String(endpoint); }
     PassAuthority.prototype.call = function (call) { return host.passCall(this.endpoint, call || {}); };
     PassAuthority.prototype.upload = function (call, file) { return host.passUpload(this.endpoint, call || {}, file); };
+    PassAuthority.prototype.names = function (siteId) { return host.passNames(this.endpoint, siteId == null ? "" : String(siteId)); };
     PassAuthority.prototype.download = function (call) {
         const opened = host.passOpen(this.endpoint, call || {});
         if (opened.error) {
@@ -77,10 +80,20 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "passCall", [Text, Value], pass_call),
     method!("tools", "passOpen", [Text, Value], pass_open),
     method!("tools", "passUpload", [Text, Value, Value], pass_upload),
+    method!("tools", "passNames", [Text, Text], pass_names),
 ];
 
 fn pass_built(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(pass_authority::sender().is_ok().into())
+}
+
+/// `names(siteId)`: whether the endpoint is `edge:` and a pairing's setup names the site
+/// ([`pass_authority::PassSender::names_site`]); false in a build without the host's sender.
+fn pass_names(host_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let endpoint = host_call.text_or_empty(0);
+    let site = host_call.text_or_empty(1);
+    let named = pass_authority::sender().is_ok_and(|sender| sender.names_site(&endpoint, &site));
+    Ok(named.into())
 }
 
 /// The call object a script passes, checked: the operation and site are required.

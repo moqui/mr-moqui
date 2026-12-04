@@ -24,7 +24,7 @@
 //! without a proxy list a deployment behind a proxy would see every client as the proxy. The global limits of
 //! [`crate::http::ListenLimits`] and the overload answers apply either way.
 //!
-//! **Per host** (plans/Edge-Node2.md §4.3): a `rate-limit` or a client, path or user-agent rule with `host` applies only
+//! **Per host** (plans/archive/Edge-Node2.md §4.3): a `rate-limit` or a client, path or user-agent rule with `host` applies only
 //! to the requests for those host names, on top of the rules without one, so one site can be stricter than another. A
 //! connection's checks, before its first request names a host, use only the client rules without `host`.
 //!

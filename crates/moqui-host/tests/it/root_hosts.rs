@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Root screens by host name on a served instance (plans/Edge-Node2.md §4.2, E14): a wrapper root, `SitesRoot.xml`,
+//! Root screens by host name on a served instance (plans/archive/Edge-Node2.md §4.2, E14): a wrapper root, `SitesRoot.xml`,
 //! for `site.localhost` with `framework-routes="include"` (the shell, sign-in and the apps beside its own page) and for
 //! `public.localhost` with `framework-routes="refuse"` (its own page and the shared static files only), beside
 //! `webroot.xml` on every other host.
