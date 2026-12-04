@@ -126,10 +126,9 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{systemMessageId, systemMessageRemoteId}"/>
             <set field="systemMessageId" from="produceOut.systemMessageId"/>
 
-            <if condition="sendNow">
-                <service-call name="org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage" async="true"
-                        in-map="{systemMessageId}"/>
-            </if>
+            <!-- once the ack row commits: the producer wrote it in this transaction, which a worker would not see yet -->
+            <if condition="sendNow"><script>ec.service.special().name('org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage')
+                    .parameter('systemMessageId', systemMessageId).registerOnCommit()</script></if>
         </actions>
     </service>
 
