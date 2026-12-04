@@ -142,10 +142,24 @@ impl GitProvider {
     /// hidden merge requests. The head ref of a hidden merge request names nothing either, nor a full ref name outside
     /// the branches, the tags and the merge request heads: the store's own refs (a mirror's fetch staged under
     /// `refs/moqui-incoming/` before its gate passes it) are no reader's (SEC-GIT-12).
+    ///
+    /// A revision with `~N`, `^` and `^N` suffixes ([`ops::parse_revision`]) names the commit they step to from the
+    /// commit its base names this way: the parents of a commit a reader may read are reachable too.
     pub(crate) fn resolve_commit(&self, repository_id: &str, revision: &str) -> Result<Option<ObjectId>, Error> {
+        match ops::parse_revision(revision.trim())? {
+            ops::Revision::Plain(name) => self.resolve_named_commit(repository_id, name),
+            ops::Revision::Malformed => Ok(None),
+            ops::Revision::Expression { base, steps } => match self.resolve_named_commit(repository_id, base)? {
+                Some(commit) => ops::walk_steps(self.repo(repository_id)?.store.as_ref(), commit, &steps),
+                None => Ok(None),
+            },
+        }
+    }
+
+    /// The commit a revision with no suffix names ([`Self::resolve_commit`]).
+    fn resolve_named_commit(&self, repository_id: &str, revision: &str) -> Result<Option<ObjectId>, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
-        let revision = revision.trim();
         let by_name = if revision.is_empty() || revision == "HEAD" {
             store.read_ref(&ops::branch_ref(&repo.definition.branch))?
         } else if revision.starts_with("refs/") {

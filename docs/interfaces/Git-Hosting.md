@@ -425,6 +425,13 @@ Mantle-free: Mantle links merge requests to work items and comments to lines.
 | `get#GitCommitRefs` | the branches and tags that contain a commit ([below](#reachability)) |
 | `get#GitCommitPushers` | who brought commits to the repository ([below](#reachability)) |
 
+**Revisions.** A revision these services take is empty or `HEAD` (the repository's branch), a branch or tag name, a
+full ref name (`refs/heads/`, `refs/tags/`, `refs/merge-requests/<n>/head`), a full commit id or a unique start of one
+(at least 4 hex digits), each read as [Reachability](#reachability) says. Any of these may end in parent steps, as
+git reads them: `~N` is the first parent N times (`~` once), `^N` the Nth parent (`^` the first, `^0` the commit
+itself), chained as `main~2^2~1`. A step past a root commit, or to a parent a commit does not have, names nothing;
+steps through more than 10,000 commits in all are refused. `^{tree}`, `@{...}`, `:path` and ranges are not read.
+
 ### Blame and archive
 
 `get#GitBlame(repositoryId, revision, path, withLines)` answers `commitId` (the commit the revision names),
@@ -1493,7 +1500,7 @@ cluster members an edge node balances, and an edge cluster.
 - Paths have no owners in the framework: the application decides who may rename and when a left path may be taken.
 - `anonymous-max-concurrent` is per node, as the git pool is, and is read when the node first serves such a request.
 - A merge reads no `.gitattributes` (no merge drivers, every file merged as text unless it is binary); revisions
-  are names and ids, not `main~1`.
+  are names and ids with parent steps (`main~1`, `main^2`), not git's other expressions ([Revisions](#browsing)).
 - Forks: a `remote` mirror is not forked, an archived repository is not forked, and a fork is of its parent's
   kind. A parent with forks is not deleted, and its objects are never made a fork's own. A `local` fork needs its
   parent's directory where it was relative to its own; git itself does not follow a relative alternate of an

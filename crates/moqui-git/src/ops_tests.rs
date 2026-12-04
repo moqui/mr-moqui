@@ -196,6 +196,57 @@ fn git_entry_order_puts_a_directory_after_a_dotted_file() {
     assert_eq!(names, ["a-c", "a.b", "a"]);
 }
 
+/// A commit of `tree` with `parents`, written as raw git text.
+fn raw_commit(store: &dyn GitStore, tree: &ObjectId, parents: &[ObjectId], message: &str) -> ObjectId {
+    let mut text = format!("tree {tree}\n");
+    for parent in parents {
+        text.push_str(&format!("parent {parent}\n"));
+    }
+    text.push_str("author A <a@example.com> 1700000000 +0000\ncommitter A <a@example.com> 1700000000 +0000\n\n");
+    text.push_str(message);
+    text.push('\n');
+    store.write(Kind::Commit, text.as_bytes()).unwrap()
+}
+
+#[test]
+fn revision_expressions_step_to_parents() {
+    let store = MemoryStore::default();
+    let c1 = put(&store, "a.txt", "1").unwrap();
+    let c2 = put(&store, "a.txt", "2").unwrap();
+    let c3 = put(&store, "a.txt", "3").unwrap();
+    let tree = read_commit(&store, &c3).unwrap().tree;
+    let side = raw_commit(&store, &tree, &[c1], "side");
+    let merge = raw_commit(&store, &tree, &[c3, side], "merge");
+    assert!(store.compare_and_set_ref("refs/heads/main", Some(c3), merge).unwrap());
+    assert!(store.compare_and_set_ref("refs/tags/v3", None, c3).unwrap());
+    let at = |revision: &str| resolve_revision(&store, "main", revision).unwrap();
+    assert_eq!(at("main^0"), Some(merge));
+    assert_eq!(at("main^"), Some(c3));
+    assert_eq!(at("main^1"), Some(c3));
+    assert_eq!(at("main~"), Some(c3));
+    assert_eq!(at("HEAD~2"), Some(c2));
+    assert_eq!(at("main^^"), Some(c2));
+    assert_eq!(at("main~3"), Some(c1));
+    assert_eq!(at("main^2"), Some(side));
+    assert_eq!(at("main^2~1"), Some(c1));
+    assert_eq!(at("refs/heads/main~1^2"), None, "c3 has one parent");
+    assert_eq!(at("v3~1"), Some(c2));
+    assert_eq!(at(&format!("{}~2", &merge.to_string()[..10])), Some(c2));
+    assert_eq!(at(&format!("{merge}^2")), Some(side));
+    // past the root, a parent that is not there, and what is not an expression name nothing
+    assert_eq!(at("main~4"), None);
+    assert_eq!(at("main^3"), None);
+    assert_eq!(at("nosuch~1"), None);
+    for malformed in ["main~x", "main^{tree}", "~1", "main~1é"] {
+        assert_eq!(at(malformed), None, "{malformed}");
+    }
+    // a step count past the bound is a refusal, not a walk
+    let err = resolve_revision(&store, "main", "main~10001").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::BadRequest, "{err}");
+    let err = resolve_revision(&store, "main", "main~99999999999999999999999").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::BadRequest, "{err}");
+}
+
 #[test]
 fn an_ambiguous_prefix_is_a_refusal() {
     let store = MemoryStore::default();

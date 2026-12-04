@@ -483,6 +483,18 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
         ],
     );
     assert_eq!(list(&sub, "entryList").len(), 2);
+    // a revision expression: the commit before the head had only dir/b.txt
+    let before = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitTree",
+        &[
+            ("repositoryId", s("code")),
+            ("path", s("dir")),
+            ("revision", s("main~1")),
+        ],
+    );
+    assert_eq!(list(&before, "entryList").len(), 1, "{before:?}");
 
     // refs: the reader may not make one; a branch and an annotated tag
     let (_, errors) = call(
