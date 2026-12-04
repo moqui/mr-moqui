@@ -663,6 +663,20 @@ fn a_sim_rooms_phone_gets_no_message_push_but_the_clear() {
     let clears = bed.net.take();
     assert_eq!(devices(&clears), set(["BOB-PHONE", "BOB-WEB"]));
     assert!(clears.iter().all(|post| payload(post)["kind"] == "clear"));
+    // the phone's clear names the room's key on its SIM bridge, which its SIM texts mark read; the web's none
+    for post in &clears {
+        let said = payload(post);
+        let phone = devices(std::slice::from_ref(post)).contains("BOB-PHONE");
+        assert_eq!(
+            said["simRoom"],
+            if phone {
+                serde_json::json!("+18015550142")
+            } else {
+                serde_json::Value::Null
+            },
+            "{said}"
+        );
+    }
     // another user's read sends the phone nothing
     login("dave");
     ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);

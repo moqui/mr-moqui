@@ -147,18 +147,63 @@ pub(crate) fn start(ctx: &Ctx<'_>) {
     }
 }
 
-/// The SIMs, read again and kept.
+/// The SIMs, read again and kept: a SIM that still reports no number keeps the one the user typed for it.
 fn read_lines(ctx: &Ctx<'_>) -> Vec<state::Line> {
-    let lines = ctx.phone.lines();
-    if !lines.is_empty() && ctx.store.read().lines != lines {
+    let mut lines = ctx.phone.lines();
+    let kept = ctx.store.read().lines;
+    for line in lines.iter_mut().filter(|line| line.e164.is_none()) {
+        line.typed = kept
+            .iter()
+            .find(|old| old.sub_id == line.sub_id)
+            .and_then(|old| old.typed.clone());
+    }
+    if !lines.is_empty() && kept != lines {
         ctx.store.with(|state| state.lines.clone_from(&lines));
     }
     lines
 }
 
+/// The numbers the user typed for SIMs that report none (`{subId: number}`, when the sync is turned on), each made
+/// E.164 with its SIM's country and kept on its line. Why not, for one that is no number.
+fn keep_typed(ctx: &Ctx<'_>, typed: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let lines = read_lines(ctx);
+    let mut kept = Vec::new();
+    for (sub, number) in typed {
+        let Some(line) = lines
+            .iter()
+            .find(|line| line.sub_id.to_string() == *sub && line.e164.is_none())
+        else {
+            continue;
+        };
+        let given = number.as_str().unwrap_or("").trim();
+        if given.is_empty() {
+            continue;
+        }
+        let e164 = if keys::is_e164(given) {
+            Some(given.to_string())
+        } else {
+            ctx.phone
+                .e164(given, Some(line.sub_id))
+                .filter(|e164| keys::is_e164(e164))
+        };
+        kept.push((line.sub_id, e164.ok_or("That is not a phone number")?));
+    }
+    if !kept.is_empty() {
+        ctx.store.with(|state| {
+            for (sub, e164) in kept {
+                if let Some(line) = state.lines.iter_mut().find(|line| line.sub_id == sub) {
+                    line.typed = Some(e164);
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
 /// The phone's check-in, or the sync turned on (`/qapps/simBridge`): its install id, name and SIMs (each number in
-/// E.164, or none), and `importDone` when given. The server's answer (`{chatBridgeId, created, importDone}`, or a
-/// `reasonCode`).
+/// E.164, reported or typed, or none), whether the server can push it (`pushService`: without, the room's line says
+/// the phone checks every 15 minutes), and `importDone` when given. The server's answer (`{chatBridgeId, created,
+/// importDone}`, or a `reasonCode`).
 ///
 /// # Errors
 ///
@@ -168,17 +213,23 @@ pub(crate) fn check_in(ctx: &Ctx<'_>, account: &str, import_done: Option<bool>) 
         .iter()
         .take(4)
         .map(|line| {
-            json!({ "subId": line.sub_id, "number": line.e164, "carrier": line.carrier,
+            json!({ "subId": line.sub_id, "number": line.own(), "carrier": line.carrier,
                 "countryIso": line.country_iso.to_ascii_lowercase() })
         })
         .collect();
     let lines = Value::Array(lines).to_string();
     let install = ctx.store.read().install_id;
     let name = ctx.phone.phone_name();
+    let pushed = if ctx.host.push_service(account) {
+        "true"
+    } else {
+        "false"
+    };
     let mut form = vec![
         ("installId", install.as_str()),
         ("phoneName", name.as_str()),
         ("lines", lines.as_str()),
+        ("pushService", pushed),
     ];
     match import_done {
         Some(true) => form.push(("importDone", "true")),
@@ -222,9 +273,12 @@ fn limit_arg(args: &Value, default: usize, max: usize) -> usize {
         .map_or(default, |limit| limit.min(max))
 }
 
-/// `sim_state`'s `sms`: `{built, held, syncAccount, lost}`. `held`: the app is the default SMS app; `syncAccount`: the
-/// account whose server the SIM threads sync to, or null; `lost`: the role was taken by another app since it was
-/// given (the shell's row says so).
+/// `sim_state`'s `sms`: `{built, held, syncAccount, lost, otherAppInstalled, mmsMobileData, noNumber}`. `held`: the app
+/// is the default SMS app; `syncAccount`: the account whose server the SIM threads sync to, or null; `lost`: the role
+/// was taken by another app since it was given (the shell's row says so); `otherAppInstalled`: the default APK is
+/// installed beside this one (the shell says to remove it, so notifications do not come twice); `mmsMobileData`: a
+/// received MMS downloads by itself on mobile data; `noNumber`: the SIMs (`subId`) that say no number of their own and
+/// were given none, whose number the sync's turning on asks for.
 #[must_use]
 pub fn state(account: Option<&str>) -> Value {
     let _ = account;
@@ -238,7 +292,9 @@ pub(crate) fn state_of(ctx: &Ctx<'_>) -> Value {
         ctx.store.with(|state| state.role_given = true);
         state.role_given = true;
     }
-    json!({ "built": true, "held": held, "syncAccount": state.sync_account, "lost": state.role_given && !held })
+    json!({ "built": true, "held": held, "syncAccount": state.sync_account, "lost": state.role_given && !held,
+        "otherAppInstalled": ctx.phone.other_app_installed(), "mmsMobileData": !state.mms_held_on_mobile_data,
+        "noNumber": state.lines.iter().filter(|line| line.own().is_none()).map(|line| line.sub_id).collect::<Vec<_>>() })
 }
 
 /// The answer of the role's question, which the Kotlin gives (`SimSmsNative.roleAnswered`).
@@ -254,17 +310,22 @@ pub fn role_answered(answer: &str) {
 }
 
 /// `sim_role_request` with `{role: "sms"}`: the RCS warning (the crate's dialog), then Android's role dialog; waits for
-/// the person's answer. `{state: held | refused | cancelled}`.
+/// the person's answer. `{state: held | refused | cancelled}`. With `settings: true` (the last sign-out's Change, for
+/// either role): Android's default apps settings, where the user gives the role to another app, `{state: settings}`.
 ///
 /// # Errors
 ///
 /// The native code failed.
 pub fn role_request(account: Option<&str>, args: &Value) -> Result<Value, String> {
-    let _ = (account, args);
-    refused(with_ctx(role_request_in).unwrap_or_else(|| Ok(unavailable())))
+    let _ = account;
+    refused(with_ctx(|ctx| role_request_in(ctx, args)).unwrap_or_else(|| Ok(unavailable())))
 }
 
-fn role_request_in(ctx: &Ctx<'_>) -> Result<Value, String> {
+pub(crate) fn role_request_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    if args["settings"].as_bool() == Some(true) {
+        ctx.phone.role_settings()?;
+        return Ok(json!({ "state": "settings" }));
+    }
     if ctx.phone.role_held() {
         ctx.store.with(|state| state.role_given = true);
         return Ok(json!({ "state": "held" }));
@@ -285,7 +346,8 @@ fn role_request_in(ctx: &Ctx<'_>) -> Result<Value, String> {
     Ok(json!({ "state": answer }))
 }
 
-/// `sim_sync_set`: `{on: true, account}` turns the sync on for the account (the current one when none is named):
+/// `sim_sync_set`: `{on: true, account, numbers}` turns the sync on for the account (the current one when none is
+/// named), with `numbers` (`{subId: number}`) the user typed for SIMs that report none, kept on their lines:
 /// `/qapps/simBridge`, then the import (unless the server has it). `{on: false, deleteRooms}` turns it off: nothing
 /// more goes to the server (the queue and the import go), then the server is told. `{state: on | off | unavailable |
 /// refused, reason}`.
@@ -304,6 +366,11 @@ pub(crate) fn sync_set_in(ctx: &Ctx<'_>, account: Option<&str>, args: &Value) ->
         };
         if !ctx.host.accounts().contains(&account) {
             return json!({ "state": "refused", "reason": "That account is not signed in here" });
+        }
+        if let Some(typed) = args["numbers"].as_object() {
+            if let Err(reason) = keep_typed(ctx, typed) {
+                return json!({ "state": "refused", "reason": reason });
+            }
         }
         let answer = match check_in(ctx, &account, None) {
             Ok(answer) => answer,
@@ -377,7 +444,7 @@ pub fn import(account: Option<&str>, args: &Value) -> Result<Value, String> {
 }
 
 /// `sim_lines`: the SIMs, `{simList: [{subId, slot, carrier, number, countryIso}]}` (also the dialer's, when it is not
-/// built).
+/// built); `number` the one Android reports, else the one the user typed, else empty.
 ///
 /// # Errors
 ///
@@ -389,7 +456,7 @@ pub fn lines(account: Option<&str>, args: &Value) -> Result<Value, String> {
             .iter()
             .map(|line| {
                 json!({ "subId": line.sub_id, "slot": line.slot, "carrier": line.carrier,
-                    "number": line.e164.clone().unwrap_or_else(|| line.number.clone()),
+                    "number": line.own().unwrap_or_else(|| line.number.clone()),
                     "countryIso": line.country_iso })
             })
             .collect();
@@ -399,8 +466,9 @@ pub fn lines(account: Option<&str>, args: &Value) -> Result<Value, String> {
 }
 
 /// `sim_threads`: the SIM threads by their last message, `{before, limit}` a page of them: `{threads: [{threadId, key,
-/// numbers, snippet, date, unreadCount, subId, outgoing}]}`, `key` the room's (null for a thread the server would not
-/// take) and `numbers` the other members' keys.
+/// numbers, snippet, date, unreadCount, subId, outgoing, blocked}]}`, `key` the room's (null for a thread the server
+/// would not take), `numbers` the other members' keys, and `blocked` a thread of one number on a Blocked list (the
+/// page lists it under Spam and blocked).
 ///
 /// # Errors
 ///
@@ -423,6 +491,9 @@ pub(crate) fn threads_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
                 Some(room) => vec![room.key.clone()],
                 None => people,
             };
+            let blocked = room
+                .as_ref()
+                .is_some_and(|room| keys::is_e164(&room.key) && ctx.host.screening(&room.key).blocked);
             json!({
                 "threadId": thread.thread_id,
                 "key": room.map(|room| room.key),
@@ -432,6 +503,7 @@ pub(crate) fn threads_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
                 "unreadCount": thread.unread_count,
                 "subId": thread.sub_id,
                 "outgoing": thread.outgoing,
+                "blocked": blocked,
             })
         })
         .collect();
@@ -443,8 +515,9 @@ const PICTURE_SHOWN_MAX: usize = 1024 * 1024;
 const PICTURES_PAGE_MAX: usize = 6 * 1024 * 1024;
 
 /// `sim_thread`: a page of a thread's messages, `{threadId, before, limit}`: `{messages: [{id, date, text, outgoing,
-/// status, sender, files: [{contentType, name, dataUrl}]}], more}`, oldest first; a picture as a `data:` URL (null past
-/// its size, or past the page's).
+/// status, sender, subId, files: [{contentType, name, dataUrl}]}], more}`, oldest first; `subId` the SIM it came or
+/// went on (a dual-SIM phone shows it); a picture as a `data:` URL (null past its size, or past the page's); `status`
+/// as [`Row::status`], so an MMS not fetched shows Download or Retry.
 ///
 /// # Errors
 ///
@@ -498,24 +571,81 @@ pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
             "outgoing": row.outgoing,
             "status": row.status,
             "sender": sender,
+            "subId": row.sub_id,
             "files": files,
         }));
     }
     Ok(json!({ "more": rows.len() >= limit, "messages": messages }))
 }
 
-/// `sim_send`: a text on the SIM, `{threadId, numbers, text, subId}` (`threadId` null for a new thread): `{id,
-/// threadId}`, or `{reasonCode}` when it was not sent (`noNumber`, `noReply`, `empty`, `tooManyRecipients`, ...).
+/// `sim_send`: a text on the SIM, `{threadId, numbers, text, subId, files}` (`threadId` null for a new thread; `files`
+/// at most [`FILES_MAX`] of `[{file, name, contentType}]`, each kept in the account's store by the page first, by
+/// `file_save`'s name, or `[{shared}]`, a file Android shared into a compose (its id on the `/sim` link); sent as an
+/// MMS with its pictures scaled to the carrier's limit): `{id, threadId}`, or
+/// `{reasonCode}` when it was not sent (`noNumber`, `noReply`, `empty`, `tooManyRecipients`, `mediaTooLarge`,
+/// `noFile`, ...).
 ///
 /// # Errors
 ///
 /// The native code failed.
 pub fn send(account: Option<&str>, args: &Value) -> Result<Value, String> {
-    let _ = account;
-    Ok(with_ctx(|ctx| send_in(ctx, args)).unwrap_or_else(unavailable))
+    Ok(with_ctx(|ctx| match files_of(ctx, account, args) {
+        Ok(files) => send_with(ctx, args, files),
+        Err(reason) => json!({ "reasonCode": reason }),
+    })
+    .unwrap_or_else(unavailable))
 }
 
+/// The most files of a page's send.
+pub const FILES_MAX: usize = 10;
+
+/// The files of a page's send (`files`), taken from `account`'s store or the shared files: `(content type, name,
+/// bytes)`; `noFile` for one neither has, or a list that is not one.
+pub(crate) fn files_of(
+    ctx: &Ctx<'_>,
+    account: Option<&str>,
+    args: &Value,
+) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+    let listed = match &args["files"] {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(listed) if listed.len() <= FILES_MAX => listed,
+        _ => return Err("noFile".to_string()),
+    };
+    let mut files = Vec::with_capacity(listed.len());
+    for file in listed {
+        if let Some(id) = file["shared"].as_str() {
+            files.push(take_shared(ctx.store, id).ok_or("noFile")?);
+            continue;
+        }
+        let account = account.ok_or("noFile")?;
+        let stored = file["file"]
+            .as_str()
+            .filter(|name| !name.is_empty() && name.len() <= 255);
+        let content_type = file["contentType"]
+            .as_str()
+            .map(|kind| kind.trim().to_ascii_lowercase())
+            .filter(|kind| {
+                kind.len() <= 100
+                    && kind
+                        .split_once('/')
+                        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+            })
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let name: String = file["name"].as_str().unwrap_or("file").chars().take(100).collect();
+        let bytes = stored
+            .and_then(|stored| ctx.host.take_file(account, stored))
+            .ok_or("noFile")?;
+        files.push((content_type, name, bytes));
+    }
+    Ok(files)
+}
+
+/// A send of text alone (a notification's Reply, `RESPOND_VIA_MESSAGE`).
 pub(crate) fn send_in(ctx: &Ctx<'_>, args: &Value) -> Value {
+    send_with(ctx, args, Vec::new())
+}
+
+pub(crate) fn send_with(ctx: &Ctx<'_>, args: &Value, files: Vec<(String, String, Vec<u8>)>) -> Value {
     let numbers: Vec<String> = args["numbers"]
         .as_array()
         .into_iter()
@@ -530,7 +660,7 @@ pub(crate) fn send_in(ctx: &Ctx<'_>, args: &Value) -> Value {
         tag: tag.clone(),
         numbers,
         text,
-        files: Vec::new(),
+        files,
         sub_id: args["subId"].as_i64(),
     };
     match sends::send_marked(ctx, &job, None) {
@@ -545,19 +675,38 @@ pub(crate) fn send_in(ctx: &Ctx<'_>, args: &Value) -> Value {
     }
 }
 
-/// `sim_read`: a thread read and seen, `{threadId}`, and its notification cancelled.
+/// `sim_read`: a thread read and seen, `{threadId}`, and its notification cancelled (`{read: true}`). Also:
+/// - `{threadId, download: "m:<id>"}`: an MMS of the thread not fetched (`notDownloaded`, `downloadFailed`) fetched now
+///   by hand, Download or Retry (`{download: started}`);
+/// - `{mmsMobileData: true | false}`: whether a received MMS downloads by itself on mobile data (`{mmsMobileData}`;
+///   on Wi-Fi it always does).
 ///
 /// # Errors
 ///
 /// No thread, or the provider did not answer.
 pub fn read(account: Option<&str>, args: &Value) -> Result<Value, String> {
     let _ = account;
-    with_ctx(|ctx| -> Result<Value, String> {
-        let thread = thread_arg(args).ok_or("A thread read needs its threadId")?;
-        ctx.phone.mark_read(thread)?;
-        Ok(json!({ "read": true }))
-    })
-    .map_or_else(|| Ok(unavailable()), refused)
+    with_ctx(|ctx| read_in(ctx, args)).map_or_else(|| Ok(unavailable()), refused)
+}
+
+pub(crate) fn read_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    if let Some(on) = args["mmsMobileData"].as_bool() {
+        ctx.store.try_with(|state| state.mms_held_on_mobile_data = !on)?;
+        return Ok(json!({ "mmsMobileData": on }));
+    }
+    let thread = thread_arg(args).ok_or("A thread read needs its threadId")?;
+    if let Some(page_id) = args["download"].as_str() {
+        let row = page_id
+            .strip_prefix("m:")
+            .and_then(|id| id.parse::<i64>().ok())
+            .filter(|id| *id > 0)
+            .ok_or("A download names an MMS of the thread, m:<id>")?;
+        ctx.phone.download(row, thread)?;
+        ctx.host.tell_page("simChanged", &json!({ "threadId": thread }));
+        return Ok(json!({ "download": "started" }));
+    }
+    ctx.phone.mark_read(thread)?;
+    Ok(json!({ "read": true }))
 }
 
 /// `sim_delete`: a thread deleted from the phone, `{threadId}`: `{deleted: true}`.
@@ -577,17 +726,19 @@ pub fn delete(account: Option<&str>, args: &Value) -> Result<Value, String> {
 }
 
 /// A push of a `sim` kind for `account` (`Native.pluginPush`, opened with the account's keys): `simSend` starts the
-/// crate's expedited take (`SimTakeWorker`, which a push lowered in priority does not hold back). Not on the main
-/// thread.
+/// crate's expedited take (`SimTakeWorker`, which a push lowered in priority does not hold back); `simClear` is the
+/// server's clear of a synced SIM room read elsewhere (`{simRoom}`, the room's key, which the app hands on from the
+/// chat clear), which marks the thread read and cancels its notification ([`clear_in`]). Not on the main thread.
 pub fn on_push(account: &str, kind: &str, json: &Value) {
-    let _ = json;
     let taken = with_ctx(|ctx| {
-        if kind != "simSend" {
-            log::info!("SIM texts: a {kind} push is not one the phone takes");
-        } else if ctx.store.read().sync_account.as_deref() == Some(account) {
-            ctx.phone.schedule(true, true);
-        } else {
-            log::info!("SIM texts: a simSend push of an account the texts do not sync to");
+        let synced = ctx.store.read().sync_account.as_deref() == Some(account);
+        match kind {
+            "simSend" if synced => ctx.phone.schedule(true, true),
+            "simClear" if synced => {
+                clear_in(ctx, json);
+            }
+            "simSend" | "simClear" => log::info!("SIM texts: a {kind} push of an account the texts do not sync to"),
+            _ => log::info!("SIM texts: a {kind} push is not one the phone takes"),
         }
     });
     if taken.is_none() {
@@ -595,8 +746,45 @@ pub fn on_push(account: &str, kind: &str, json: &Value) {
     }
 }
 
+/// The server's clear of a synced SIM room read elsewhere (`{simRoom}`): the phone's thread of that key read, which
+/// cancels its notification. Whether a thread was.
+pub(crate) fn clear_in(ctx: &Ctx<'_>, json: &Value) -> bool {
+    let Some(key) = json["simRoom"].as_str().filter(|key| !key.is_empty()) else {
+        log::info!("SIM texts: a clear names no room");
+        return false;
+    };
+    let own = ctx.store.read().own_numbers();
+    let threads = match ctx.phone.threads(None, 500) {
+        Ok(threads) => threads,
+        Err(err) => {
+            log::warn!("SIM texts: the threads were not read for a clear: {err}");
+            return false;
+        }
+    };
+    let mut cleared = false;
+    for thread in threads {
+        let people: Vec<String> = thread.recipients.iter().filter_map(phone::Addr::key).collect();
+        if keys::room_of(&people, &own).is_none_or(|room| room.key != key) {
+            continue;
+        }
+        match ctx.phone.mark_read(thread.thread_id) {
+            Ok(()) => cleared = true,
+            Err(err) => log::warn!("SIM texts: thread {} was not read for a clear: {err}", thread.thread_id),
+        }
+    }
+    if cleared {
+        ctx.host.tell_page("simChanged", &json!({}));
+    }
+    cleared
+}
+
+/// Whether a row is a received MMS not fetched yet (its notification): no text of its own to go to the server.
+fn not_fetched(row: &Row) -> bool {
+    matches!(row.status.as_str(), "downloading" | "notDownloaded" | "downloadFailed")
+}
+
 /// A text received and written to the provider (its row): `{notify, blocked, senderKey}`, `notify` false for a sender
-/// on a Blocked list (written, not notified); with the sync on, it goes to the server.
+/// on a Blocked list (written, not notified); with the sync on, it goes to the server (an MMS once it is fetched).
 pub fn on_received(row: &Row) -> Value {
     with_ctx(|ctx| received_in(ctx, row)).unwrap_or_else(|| json!({ "notify": true }))
 }
@@ -610,7 +798,9 @@ pub(crate) fn received_in(ctx: &Ctx<'_>, row: &Row) -> Value {
     let blocked = sender
         .as_deref()
         .is_some_and(|key| keys::is_e164(key) && ctx.host.screening(key).blocked);
-    queue::live(ctx, row);
+    if !not_fetched(row) {
+        queue::live(ctx, row);
+    }
     ctx.host.tell_page("simChanged", &json!({ "threadId": row.thread_id }));
     json!({ "notify": !blocked, "blocked": blocked, "senderKey": sender })
 }
@@ -645,7 +835,8 @@ pub fn on_mms_sent(tag: &str, result_code: i64, conf: Option<&[u8]>) -> Value {
 }
 
 /// A WAP push of an MMS PDU (`WAP_PUSH_DELIVER`'s `data`): what it is. A notification (130) `{type: notification,
-/// transactionId, contentLocation, from, subject, size, expiry}` for the Kotlin to fetch; a delivery report (134)
+/// transactionId, contentLocation, from, subject, size, expiry, mmsMobileData}` for the Kotlin to fetch (on mobile
+/// data only with `mmsMobileData`; else it waits, with Download); a delivery report (134)
 /// `{type: delivered, messageId, ok}` and a read report (136) `{type: read, messageId, read}` of a sent MMS; `{type:
 /// other}`, or `{type: error}` for one that does not read.
 pub fn on_mms_push(pdu_bytes: &[u8]) -> Value {
@@ -664,6 +855,7 @@ pub fn on_mms_push(pdu_bytes: &[u8]) -> Value {
                 "subject": notified.subject,
                 "size": notified.message_size,
                 "expiry": expiry,
+                "mmsMobileData": with_ctx(|ctx| !ctx.store.read().mms_held_on_mobile_data).unwrap_or(true),
             })
         }
         Ok(pdu::Pdu::DeliveryInd(delivered)) => {
@@ -797,7 +989,97 @@ pub fn on_refresh_screening() {
     }
 }
 
-/// A compose Android handed the app (`SENDTO`, `SEND`; `{numbers, text}`): the nonce of its `/sim` link, or none.
+/// A compose Android handed the app (`SENDTO`, `SEND`; `{numbers, text, files}`, `files` the pictures and videos of a
+/// `SEND`, each `{path, name, contentType}` copied by the Kotlin): the nonce of its `/sim` link, or none. The files are
+/// kept as the crate's shared files ([`share_files`]), which the link names by their ids.
 pub fn on_compose(json: &Value) -> Option<String> {
-    HOST.get()?.keep_link(json)
+    let host = HOST.get()?;
+    let store = STORE.get_or_init(|| Store::open(&host.data_dir()));
+    host.keep_link(&compose_in(store, json))
+}
+
+/// The shared files' directory: `<id>` the bytes and `<id>.json` its `{name, contentType}`.
+fn shared_dir(store: &Store) -> std::path::PathBuf {
+    store.dir().join("shared")
+}
+
+/// How long a shared file not sent is kept.
+const SHARED_MS: i64 = 86_400_000;
+
+/// A compose's payload for the link: its numbers and text as given, and its files moved into the shared files under new
+/// ids (`files: [id]`). The shared files of a day ago go.
+pub(crate) fn compose_in(store: &Store, json: &Value) -> Value {
+    let mut payload = json!({ "numbers": json["numbers"], "text": json["text"] });
+    let ids = share_files(store, json["files"].as_array().map_or(&[][..], Vec::as_slice));
+    if !ids.is_empty() {
+        payload["files"] = json!(ids);
+    }
+    payload
+}
+
+/// Each file (`{path, name, contentType}`, at most [`FILES_MAX`]) moved into the shared files: their ids. One that does
+/// not move is left out (logged).
+fn share_files(store: &Store, files: &[Value]) -> Vec<String> {
+    let dir = shared_dir(store);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| i64::try_from(age.as_millis()).unwrap_or(i64::MAX) > SHARED_MS);
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    for file in files.iter().take(FILES_MAX) {
+        let Some(path) = file["path"].as_str().filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        let mut bytes = [0u8; 16];
+        if getrandom::fill(&mut bytes).is_err() {
+            continue;
+        }
+        let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let meta = json!({ "name": file["name"].as_str().unwrap_or("file").chars().take(100).collect::<String>(),
+            "contentType": file["contentType"].as_str().unwrap_or("application/octet-stream") });
+        let moved = std::fs::create_dir_all(&dir)
+            .and_then(|()| {
+                std::fs::rename(path, dir.join(&id))
+                    .or_else(|_| std::fs::copy(path, dir.join(&id)).and_then(|_| std::fs::remove_file(path)))
+            })
+            .and_then(|()| std::fs::write(dir.join(format!("{id}.json")), meta.to_string()));
+        match moved {
+            Ok(()) => ids.push(id),
+            Err(err) => log::warn!("SIM texts: a shared file was not kept: {err}"),
+        }
+    }
+    ids
+}
+
+/// A shared file by its id (32 hex digits), taken: `(content type, name, bytes)`; none for an id that is not one.
+fn take_shared(store: &Store, id: &str) -> Option<(String, String, Vec<u8>)> {
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let dir = shared_dir(store);
+    let id = id.to_ascii_lowercase();
+    let bytes = std::fs::read(dir.join(&id)).ok()?;
+    let meta: Value = std::fs::read(dir.join(format!("{id}.json")))
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or(Value::Null);
+    let _ = std::fs::remove_file(dir.join(&id));
+    let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
+    Some((
+        meta["contentType"]
+            .as_str()
+            .unwrap_or("application/octet-stream")
+            .to_string(),
+        meta["name"].as_str().unwrap_or("file").to_string(),
+        bytes,
+    ))
 }

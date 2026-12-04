@@ -190,6 +190,20 @@ impl Phone for AndroidPhone {
         call("roleRequest", &json!({})).map(|_| ())
     }
 
+    fn role_settings(&self) -> Result<(), String> {
+        call("roleSettings", &json!({})).map(|_| ())
+    }
+
+    fn other_app_installed(&self) -> bool {
+        call("otherAppInstalled", &json!({})).is_ok_and(|answer| answer["installed"].as_bool() == Some(true))
+    }
+
+    fn e164(&self, number: &str, sub_id: Option<i64>) -> Option<String> {
+        call("e164", &json!({ "number": number, "subId": sub_id }))
+            .ok()
+            .and_then(|answer| answer["e164"].as_str().map(str::to_string))
+    }
+
     fn lines(&self) -> Vec<Line> {
         call("lines", &json!({}))
             .and_then(|answer| answer_as::<Vec<Line>>(answer["lines"].clone()))
@@ -270,6 +284,10 @@ impl Phone for AndroidPhone {
 
     fn mark_read(&self, thread_id: i64) -> Result<(), String> {
         call("markRead", &json!({ "threadId": thread_id })).map(|_| ())
+    }
+
+    fn download(&self, row_id: i64, thread_id: i64) -> Result<(), String> {
+        call("download", &json!({ "rowId": row_id, "threadId": thread_id })).map(|_| ())
     }
 
     fn delete_thread(&self, thread_id: i64) -> Result<(), String> {

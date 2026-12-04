@@ -1366,8 +1366,9 @@ async fn sim_command(
     moqui_client_tauri::commands::blocking(move || work(account.as_deref(), &args)).await
 }
 
-/// The phone APK's parts: `{sms: {built, held, syncAccount, lost}, dialer: {built, held}}`, or `{unavailable: true}` in
-/// the default APK (the shell's phone check shows its rows only then). The shell's page only.
+/// The phone APK's parts: `{sms: {built, held, syncAccount, lost, otherAppInstalled, mmsMobileData}, dialer: {built,
+/// held}}`, or `{unavailable: true}` in the default APK (the shell's phone check shows its rows only then); with
+/// `{refreshScreening: true}`, the Blocked list's copy fetched again first. The shell's page only.
 #[tauri::command]
 pub(crate) async fn sim_state(
     app: AppHandle,
@@ -1375,7 +1376,10 @@ pub(crate) async fn sim_state(
     nonce: Option<String>,
     args: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    sim_command(app, webview, nonce, args, |account, _| Ok(crate::sim::state(account))).await
+    sim_command(app, webview, nonce, args, |account, args| {
+        Ok(crate::sim::state_with(account, args))
+    })
+    .await
 }
 
 /// Make the app the default SMS app (`{role: "sms"}`, after the RCS warning) or phone app (`{role: "dialer"}`, after

@@ -263,6 +263,7 @@ along with this software (see the LICENSE.md file). If not, see
                 @back="closeRoom" @thread="setThread" @changed="scheduleRooms" @left="onLeft" @read="onRoomRead" @first-sent="firstMessage = null"></chat-room>
         <!-- a SIM thread on the phone (sim:<threadId>, plans/Comms-Messaging2.md §2): its messages from the phone, never the server -->
         <chat-sim-thread v-else-if="roomId && loaded && simOpen" :key="'thread:' + roomId" :room-id="roomId" :room="simRoom" :draft="simDraft && simDraft.roomId === roomId ? simDraft.text : ''"
+                :draft-files="simDraft && (simDraft.roomId === roomId || simDraft.roomId === '*') ? simDraft.files || [] : []" @sent="onSimSent"
                 :ready="simLoaded" :can-go-back="stacked && !single" @back="closeRoom" @changed="loadSimRooms" @read="onRoomRead" @deleted="onLeft" @created="onSimCreated"></chat-sim-thread>
         <!-- a dm link to people with no direct chat (the palette's People to message): an unsaved message; the direct chat is
             made with its first send, so a link followed by mistake makes nothing the other person sees -->
@@ -389,7 +390,10 @@ along with this software (see the LICENSE.md file). If not, see
 // a room's own picture (ChatRoom.avatarLocation) when it is a web path or an https URL; else none (the room icon shows)
 const roomImageOf = (room) => {
     const value = room && room.avatarLocation ? String(room.avatarLocation) : '';
-    return /^(\/[^/]|https:\/\/)/.test(value) ? value : '';
+    if (/^(\/[^/]|https:\/\/)/.test(value)) return value;
+    // a phone room's contact photo from the phone's own contacts (moqui.chat.nameRooms: a data URL, read on the phone only)
+    const photo = room && room.phonePhoto ? String(room.phonePhoto) : '';
+    return /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(photo) ? photo : '';
 };
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
 const DAY = 86400000;
@@ -2110,7 +2114,8 @@ const roomTemplate = `
                 </div>
                 <div class="text-caption m-muted ellipsis">
                     <template v-if="isDirect && room.otherUserId"><span class="m-status-dot q-mr-xs" style="width:8px;height:8px" :class="'m-presence-' + (presenceOf(room.otherUserId) || 'offline')"></span>{{presenceText(room.otherUserId)}}</template>
-                    <span v-else-if="simLine" class="text-warning m-chat-sim-line" :data-signed-out="simLine.signedOut ? 'yes' : 'no'"><q-icon name="sym_o_phonelink_off" size="14px" class="q-mr-xs"></q-icon>{{simLine.full}}</span>
+                    <span v-else-if="simLine" class="m-chat-sim-line" :class="simLine.waiting ? 'text-warning' : ''" :data-signed-out="simLine.signedOut ? 'yes' : 'no'"><q-icon
+                            :name="simLine.waiting ? 'sym_o_phonelink_off' : 'sym_o_schedule'" size="14px" class="q-mr-xs"></q-icon>{{simLine.full}}</span>
                     <template v-else-if="room.record"><a v-if="room.record.url" href="#" class="text-primary" @click.prevent="go(room.record.url)">{{recordLabel}}</a><span v-else>{{recordLabel}}</span><span v-if="room.topic && room.topic !== recordLabel"> · {{room.topic}}</span></template>
                     <template v-else>{{room.topic || roomKindText}}</template>
                 </div>
@@ -3550,6 +3555,12 @@ const chatRoom = {
             if (needsConnection() || !way || !moqui.chat) return Promise.resolve(false);
             return moqui.chat.openWay(way, (name, params) => this.post(name, params)).then((out) => {
                 if (out.url) { this.go(out.url); return false; }
+                // the phone's SIM way: their thread on the phone, or a new one, with the draft's words as its text
+                if (out.simTo) {
+                    const words = text ? String(new DOMParser().parseFromString(String(text).replace(/<br\s*\/?>|<\/p>\s*<p>/gi, '\n'), 'text/html').body.textContent || '').trim() : '';
+                    this.go(this.linkBase + '?simTo=' + encodeURIComponent(out.simTo) + (words ? '&simText=' + encodeURIComponent(words) : ''));
+                    return true;
+                }
                 if (!out.chatRoomId || out.chatRoomId === this.roomId) return false;
                 const target = out.chatRoomId;
                 const known = (this.person && this.person.rooms || []).find((one) => one.chatRoomId === target);
@@ -3888,7 +3899,12 @@ const chatRoom = {
         // Block, Unblock, Not spam and Report spam; the room and the rail read again
         blockAction(name) {
             if (needsConnection()) return;
-            const run = (extra) => this.post(name, Object.assign({ chatRoomId: this.roomId }, extra || {})).then(() => { this.reloadMeta(); this.$emit('changed', this.roomId); }, () => {});
+            const run = (extra) => this.post(name, Object.assign({ chatRoomId: this.roomId }, extra || {})).then(() => {
+                this.reloadMeta();
+                this.$emit('changed', this.roomId);
+                // a number blocked or unblocked here: the phone's own copy of the Blocked list follows at once (the phone APK)
+                if (moqui.chat.sim && kind === 'number') moqui.chat.sim.refreshScreening();
+            }, () => {});
             const kind = this.block && this.block.blockKind;
             // a group text: hidden for me only, with a vote against each number I pick (none by default)
             if (name === 'reportSpam' && kind === 'room') {
@@ -6099,8 +6115,11 @@ const chatRoom = {
 
 // ---- a SIM thread on the phone (plans/Comms-Messaging2.md §2): the room sim:<threadId> with the sync off, its messages read
 // from the phone's own store through the app (moqui.chat.sim over moquiDesktop.sim: thread, send, read, remove) and never
-// sent to the server; a compose's new thread (sim:new) is made by its first send. Text only from here (pictures that came show; the phone's own texting app sends them); a group names each sender
-// from the phone's contacts. Read when opened, when the phone says its texts changed and when the page is back in front. ----
+// sent to the server; a compose's new thread (sim:new) is made by its first send. Texts and pictures or videos (an MMS:
+// kept in the app's store first, then scaled to the carrier's limit by the app); a picture message not fetched has
+// Download (held on mobile data) or Retry. On a dual-SIM phone each message names its SIM, and the composer picks the
+// SIM. A group names each sender from the phone's contacts. Read when opened, when the phone says its texts changed and
+// when the page is back in front. ----
 const simThreadTemplate = `
 <div class="column no-wrap m-chat-phone m-chat-sim-thread" style="height:100%;min-height:0" :data-sim-thread="roomId">
     <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
@@ -6146,25 +6165,51 @@ const simThreadTemplate = `
                             <div v-else class="text-caption"><q-icon name="sym_o_attachment" size="14px" class="q-mr-xs"></q-icon>{{file.name || (isPicture(file) ? t('Picture') : t('File'))}}</div>
                         </template>
                         <div v-if="message.text" class="text-body2" style="white-space:pre-wrap;overflow-wrap:anywhere">{{message.text}}</div>
-                        <span class="m-chat-stamp">{{timeText(message.date)}}<template v-if="statusText(message)"> · <span :class="message.status === 'failed' ? 'text-negative' : ''">{{statusText(message)}}</span></template></span>
+                        <q-btn v-if="message.status === 'notDownloaded' || message.status === 'downloadFailed'" dense flat no-caps size="sm" color="primary"
+                                class="q-mt-xs m-chat-sim-download" :data-download="message.status" :label="message.status === 'downloadFailed' ? t('Retry') : t('Download')"
+                                @click="download(message)"></q-btn>
+                        <span class="m-chat-stamp">{{timeText(message.date)}}<template v-if="dual && simLabel(message.subId)"> · <span class="m-chat-sim-label">{{simLabel(message.subId)}}</span></template><template
+                                v-if="statusText(message)"> · <span :class="message.status === 'failed' || message.status === 'downloadFailed' ? 'text-negative' : ''">{{statusText(message)}}</span></template></span>
                     </div>
                 </div>
             </template>
         </template>
     </div>
+    <div v-if="room && !unavailable && attached.length" class="row q-px-sm q-pt-xs q-gutter-xs m-chat-sim-attached">
+        <q-chip v-for="(file, at) in attached" :key="at" dense removable icon="sym_o_image" @remove="attached.splice(at, 1)">{{file.label}}</q-chip>
+    </div>
     <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer">
+        <q-btn v-if="!noReply" flat round dense icon="sym_o_attach_file" class="m-chat-sim-attach" :aria-label="t('Add a picture or video')" @click="pick">
+            <q-tooltip>{{t('Add a picture or video')}}</q-tooltip></q-btn>
+        <input ref="picker" type="file" accept="image/*,video/*" multiple style="display:none" @change="picked">
+        <q-btn v-if="dual && !noReply" flat dense no-caps class="m-chat-sim-pick" icon="sym_o_sim_card" :label="simLabel(sendSub)" :aria-label="t('Send from')">
+            <q-menu><q-list dense>
+                <q-item v-for="line in lines" :key="line.subId" clickable v-close-popup :active="line.subId === sendSub" @click="chosenSub = line.subId">
+                    <q-item-section>{{simLabel(line.subId)}}</q-item-section>
+                    <q-item-section v-if="line.number" side>{{line.number}}</q-item-section></q-item>
+            </q-list></q-menu>
+        </q-btn>
         <div class="col"><m-text-area v-model="text" name="simText" autogrow rows="1" :label="noReply ? t('This sender takes no replies') : label.hint" :disable="noReply"
                 @keydown.enter.exact.prevent="send" @focus="toBottom"></m-text-area></div>
-        <q-btn unelevated round color="primary" icon="sym_o_send" class="m-chat-sim-send" :aria-label="t('Send')" :loading="sending" :disable="noReply || !String(text || '').trim()" @click="send"></q-btn>
+        <q-btn unelevated round color="primary" icon="sym_o_send" class="m-chat-sim-send" :aria-label="t('Send')" :loading="sending"
+                :disable="noReply || (!String(text || '').trim() && !attached.length)" @click="send"></q-btn>
     </div>
 </div>`;
 
 const chatSimThread = {
     name: 'ChatSimThread',
-    props: { roomId: String, room: Object, ready: Boolean, canGoBack: Boolean, draft: String },
-    emits: ['back', 'changed', 'read', 'deleted', 'created'],
-    data() { return { messages: [], more: false, loading: false, unavailable: false, text: this.draft || '', sending: false }; },
+    props: { roomId: String, room: Object, ready: Boolean, canGoBack: Boolean, draft: String, draftFiles: { type: Array, default: () => [] } },
+    emits: ['back', 'changed', 'read', 'deleted', 'created', 'sent'],
+    data() {
+        return { messages: [], more: false, loading: false, unavailable: false, text: this.draft || '', sending: false,
+            // what goes with the text: files picked here ({file: File, label}) and those Android shared ({shared: id, label});
+            // the phone's SIMs, and the one picked to send from (none: the thread's)
+            attached: this.sharedOf(this.draftFiles), lines: [], chosenSub: null };
+    },
     computed: {
+        // a dual-SIM phone: each message names its SIM, and the composer picks one
+        dual() { return this.lines.length > 1; },
+        sendSub() { return this.chosenSub != null ? this.chosenSub : this.room && this.room.simSubId != null ? this.room.simSubId : this.lines.length ? this.lines[0].subId : null; },
         threadId() { return moqui.chat.sim.isRoomId(this.roomId) ? String(this.roomId).slice(moqui.chat.sim.PREFIX.length) : ''; },
         title() { return this.room ? this.room.displayName || this.room.roomName || '' : t('Texts on this phone'); },
         label() { return moqui.chat.e2eeLabel(this.room || { simThreadId: this.threadId }); },
@@ -6177,12 +6222,28 @@ const chatSimThread = {
         ready(on) { if (on && !this.messages.length) this.load(); },
         room(value, old) { if (value && !old && !this.messages.length) this.load(); },
         // another compose from the phone to this thread (a second sms: link, two new threads in a row on sim:new): its text
-        draft(text) { if (text) this.text = text; }
+        draft(text) { if (text) this.text = text; },
+        draftFiles(files) { if (files && files.length) this.attached = this.sharedOf(files); }
     },
     methods: {
         t,
         timeText,
         statusText(message) { return moqui.chat.sim.statusText(message); },
+        simLabel(subId) { return moqui.chat.sim.simLabel(this.lines, subId); },
+        sharedOf(files) { return (files || []).map((one, at) => ({ shared: one.shared, label: fill(t('Shared file {count}'), { count: at + 1 }) })); },
+        pick() { const input = this.$refs.picker; if (input) { input.value = ''; input.click(); } },
+        // pictures and videos to send with the text, at most 10
+        picked(event) {
+            const files = Array.from((event.target && event.target.files) || []).filter((file) => /^(image|video)\//i.test(file.type || ''));
+            files.slice(0, Math.max(0, 10 - this.attached.length)).forEach((file) => this.attached.push({ file, label: file.name || t('Picture') }));
+        },
+        // a picture message not fetched, fetched now (Download, or Retry after it failed)
+        download(message) {
+            moqui.chat.sim.download(this.threadId, message.id).then((out) => {
+                if (!out || out.reasonCode) { moqui.notifyMessages([{ type: 'warning', message: t('The picture message did not download') }]); return; }
+                message.status = 'downloading';
+            });
+        },
         isPicture(file) { return /^image\//i.test(file.contentType || ''); },
         // the day above a message that starts one
         dayOf(index) {
@@ -6228,17 +6289,29 @@ const chatSimThread = {
         },
         send() {
             const body = String(this.text || '').trim();
-            if (!body || this.sending || this.noReply || !this.room) return;
+            const attached = this.attached.slice();
+            if ((!body && !attached.length) || this.sending || this.noReply || !this.room) return;
             this.sending = true;
-            const local = { id: 'local:' + Date.now(), date: Date.now(), text: body, outgoing: true, status: 'sending', sender: null, files: [] };
+            const local = { id: 'local:' + Date.now(), date: Date.now(), text: body, outgoing: true, status: 'sending', sender: null, subId: this.sendSub,
+                files: attached.map((one) => ({ contentType: one.file ? one.file.type : '', name: one.label, dataUrl: null })) };
             this.messages.push(local);
             this.text = '';
+            this.attached = [];
             this.toBottom();
-            moqui.chat.sim.send(this.room, body).then((out) => {
+            // the files picked here are kept in the app's store first; those Android shared are the app's already
+            const picked = attached.filter((one) => one.file).map((one) => one.file);
+            const kept = picked.length ? moqui.chat.sim.keepFiles(picked) : Promise.resolve([]);
+            kept.then((files) => moqui.chat.sim.send(this.room, body, { subId: this.dual ? this.sendSub : null,
+                files: files.concat(attached.filter((one) => one.shared).map((one) => ({ shared: one.shared }))) }), () => ({ reasonCode: 'noFile' })).then((out) => {
                 this.sending = false;
+                if (attached.some((one) => one.shared)) this.$emit('sent');
                 if (!out.sent) {
                     local.status = 'failed';
                     if (out.reasonCode !== 'unavailable') this.text = this.text || body;
+                    if (out.reasonCode === 'mediaTooLarge') moqui.notifyMessages([{ type: 'warning', message: t('The picture or video is too large for a text') }]);
+                    else if (out.reasonCode === 'noFile') moqui.notifyMessages([{ type: 'warning', message: t('The picture or video could not be read') }]);
+                    // a picked file goes back to the composer; a shared one was taken
+                    if (out.reasonCode !== 'unavailable') this.attached = this.attached.concat(attached.filter((one) => one.file));
                     return;
                 }
                 local.status = 'sent';
@@ -6261,6 +6334,7 @@ const chatSimThread = {
     },
     mounted() {
         this.load();
+        moqui.chat.sim.lines().then((lines) => { this.lines = lines; });
         this.offChanged = moqui.chat.on('simChanged', () => { clearTimeout(this.reloadTimer); this.reloadTimer = setTimeout(() => this.load(), 300); });
         this.onVisible = () => { if (document.visibilityState === 'visible') this.load(); };
         document.addEventListener('visibilitychange', this.onVisible);
@@ -6278,9 +6352,10 @@ module.exports = {
     components: { 'chat-room': chatRoom, 'chat-sim-thread': chatSimThread },
     data() {
         return {
-            // the phone's SIM threads, read once the rooms are (simLoaded), merged into rooms as sim:<threadId> rows; a compose
-            // from the phone (simTo, simText): a new thread to its numbers (sim:new) and the text it starts with
-            simLoaded: false, simNew: null, simDraft: null,
+            // the phone's SIM threads, read once the rooms are (simLoaded), merged into rooms as sim:<threadId> rows (a blocked
+            // number's in simSpam, for Spam & blocked); a compose from the phone (simTo, simText, simFiles): a new thread to
+            // its numbers (sim:new) and the text and shared files it starts with
+            simLoaded: false, simNew: null, simDraft: null, simSpam: [],
             loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
@@ -6306,7 +6381,7 @@ module.exports = {
         // the SIM thread open: its row, or the new thread of a compose
         simRoom() {
             if (this.roomId === 'sim:new') return this.simNew;
-            return this.rooms.find((room) => room.chatRoomId === this.roomId) || null;
+            return this.rooms.find((room) => room.chatRoomId === this.roomId) || this.simSpam.find((room) => room.chatRoomId === this.roomId) || null;
         },
         // the single-room mode (single=true in the URL, for example a client's start-path): one room full screen, with no
         // rail and no app chrome (the body's m-chat-single class hides the page's header, drawer and footer); the room is
@@ -6374,7 +6449,7 @@ module.exports = {
                 { value: 'activity', label: t('Activity') }, { value: 'threads', label: t('Threads') },
                 { value: 'direct', label: t('Direct') }, { value: 'rooms', label: t('Rooms') }, { value: 'records', label: t('Records') }]
                 .concat(phone || this.filter === 'phone' ? [{ value: 'phone', label: t('Phone') }] : [])
-                .concat(this.filteredCount || this.filter === 'spam' ? [{ value: 'spam', label: t('Spam & blocked'), count: this.filteredCount }] : [])
+                .concat(this.filteredCount || this.simSpam.length || this.filter === 'spam' ? [{ value: 'spam', label: t('Spam & blocked'), count: this.filteredCount + this.simSpam.length }] : [])
                 .concat(archived || this.filter === 'archived' ? [{ value: 'archived', label: t('Archived'), count: archived }] : []);
         },
         // Activity and Threads replace the rooms in the rail, until a search there finds rooms
@@ -6385,7 +6460,7 @@ module.exports = {
         shownRooms() {
             const text = String(this.search || '').trim().toLowerCase();
             // Spam & blocked: the rooms out of sight, read when the chip is chosen (rooms?filter=spam)
-            return (this.filter === 'spam' ? this.spamRooms : this.rooms).filter((room) => {
+            return (this.filter === 'spam' ? this.spamRooms.concat(this.simSpam) : this.rooms).filter((room) => {
                 const counts = this.countsOf(room);
                 // my own archive (ChatRoomMember.archivedEventSeq): only under Archived, or found by a search
                 if (this.filter !== 'spam' && (this.filter === 'archived' ? !this.archivedByMe(room) : (!text && this.archivedByMe(room)))) return false;
@@ -6675,21 +6750,32 @@ module.exports = {
             if (!p.dm) this.pendingDirect = null;
             if (p.dm) { this.openDirectLink(String(p.dm).split(','), p.dmName ? String(p.dmName) : ''); return; }
             if (p.recordEntity && p.recordId) { this.openRecordRoom(p.recordEntity, p.recordId); return; }
-            if (p.simTo) { this.openSimCompose(String(p.simTo).split(','), p.simText ? String(p.simText) : ''); return; }
+            if (p.simTo || p.simFiles) {
+                this.openSimCompose(p.simTo ? String(p.simTo).split(',') : [], p.simText ? String(p.simText) : '', p.simFiles ? String(p.simFiles).split(',') : []);
+                return;
+            }
             this.roomId = p.chatRoomId || null;
             this.seq = p.eventSeq ? Number(p.eventSeq) : null;
             this.thread = p.thread ? Number(p.thread) : null;
             if (this.single && !this.roomId) this.openFirstRoom();
         },
-        // A compose from the phone (Android's sms: links and Share, Chat?simTo=<numbers>&simText=<text>, moqui-mobile sim.rs):
-        // the SIM thread of those numbers with the text in its composer, a synced room's with it as the room's draft, else a
-        // new thread that its first send makes on the phone; in place of the link in the history
-        openSimCompose(numbers, text) {
+        // A compose from the phone (Android's sms: links and Share, Chat?simTo=<numbers>&simText=<text>&simFiles=<ids>,
+        // moqui-mobile sim.rs): the SIM thread of those numbers with the text and shared pictures in its composer, a synced
+        // room's with the text as the room's draft, else a new thread that its first send makes on the phone; in place of
+        // the link in the history. Shared pictures with no numbers wait for the SIM thread the user opens next.
+        openSimCompose(numbers, text, shared) {
             const list = numbers.map((number) => String(number).trim()).filter((number) => number).slice(0, 20);
+            const files = (shared || []).filter((id) => /^[0-9a-f]{32}$/i.test(id)).slice(0, 10).map((id) => ({ shared: id }));
+            if (!list.length && files.length && moqui.chat && moqui.chat.sim) {
+                this.simDraft = { roomId: '*', text, files };
+                moqui.notifyMessages([{ type: 'info', message: t('Open a conversation on this phone to send it') }]);
+                this.replaceRoom(null);
+                return;
+            }
             if (!list.length || !moqui.chat || !moqui.chat.sim) { this.replaceRoom(null); return; }
             (this.roomsReady || Promise.resolve()).then(() => this.simReady || Promise.resolve()).then(() => {
                 if (String(this.params.simTo || '') !== numbers.join(',')) return;
-                const found = moqui.chat.sim.roomFor(this.rooms, list);
+                const found = moqui.chat.sim.roomFor(this.rooms.concat(this.simSpam), list);
                 if (found && !found.simThreadId) {
                     // a synced room: the text as its draft, never sent by itself
                     if (text) {
@@ -6703,10 +6789,12 @@ module.exports = {
                 }
                 const id = found ? found.chatRoomId : 'sim:new';
                 if (!found) this.simNew = moqui.chat.sim.newRoom(list);
-                this.simDraft = text ? { roomId: id, text } : null;
+                this.simDraft = text || files.length ? { roomId: id, text, files } : null;
                 this.replaceRoom(id);
             });
         },
+        // the shared files of a compose went with a send: no other thread takes them
+        onSimSent() { if (this.simDraft && this.simDraft.files && this.simDraft.files.length) this.simDraft = null; },
         // a new SIM thread's first text went: its thread, once the phone lists it, in place of the new one
         onSimCreated(out) {
             const numbers = this.simNew ? this.simNew.simNumbers : [];
@@ -6819,12 +6907,17 @@ module.exports = {
         loadSimRooms() {
             if (!moqui.chat || !moqui.chat.sim || !moqui.chat.sim.host()) { this.simLoaded = true; return Promise.resolve(); }
             const seq = this.simSeq = (this.simSeq || 0) + 1;
-            return this.simReady = moqui.chat.sim.loadRooms(this.rooms.filter((room) => !room.simThreadId), this.me.userId).then((list) => {
+            return this.simReady = moqui.chat.sim.loadRooms(this.rooms.filter((room) => !room.simThreadId), this.me.userId).then((rows) => {
                 if (seq !== this.simSeq) return;
                 const server = this.rooms.filter((room) => !room.simThreadId);
+                // a blocked number's thread is in Spam & blocked, not the rail
+                const { rooms: list, spamRooms } = moqui.chat.sim.splitRooms(rows);
                 list.forEach((room) => { if (room.chatRoomId !== this.roomId) moqui.chat.state.unread[room.chatRoomId] = { unread: room.unreadCount || 0, mentions: 0 }; });
                 this.rooms = server.concat(list);
+                this.simSpam = spamRooms;
                 this.sortRooms();
+                // named as the rail's are (the rail's last: its names follow the contacts)
+                if (spamRooms.length && moqui.chat.nameRooms) moqui.chat.nameRooms(this.simSpam);
                 if (list.length && moqui.chat.nameRooms) moqui.chat.nameRooms(this.rooms);
                 this.simLoaded = true;
             }, () => { this.simLoaded = true; });

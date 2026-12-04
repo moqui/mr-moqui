@@ -15,4 +15,7 @@
     <string name="sim_sms_picture">Picture</string>
     <string name="sim_sms_mms_waiting">Picture message: downloading</string>
     <string name="sim_sms_mms_failed">Picture message not downloaded</string>
+    <string name="sim_sms_mms_held">Picture message: tap Download in the conversation</string>
+    <string name="sim_sms_copy_code">Copy code</string>
+    <string name="sim_sms_code_copied">Code copied</string>
 </resources>

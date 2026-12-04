@@ -169,6 +169,15 @@ pub trait SimHost: Send + Sync {
     /// Fetch the Blocked list's copy again from each account's server (`/qapps/phoneScreening`), now; a failure keeps the
     /// copy there was. Makes requests, so never on the main thread.
     fn refresh_screening(&self);
+
+    /// A file the page kept in `account`'s store for a send (`file_save`, by the name it answered): its bytes, taken
+    /// (the file is removed); none for a name the store does not have.
+    fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>>;
+
+    /// Whether `account`'s server can push this phone (it is registered with a push service, Firebase or UnifiedPush):
+    /// without one the phone takes what the desktop sent only at its start, at the front and every 15 minutes, which
+    /// the room's line says.
+    fn push_service(&self, account: &str) -> bool;
 }
 
 #[cfg(test)]

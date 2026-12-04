@@ -22,6 +22,22 @@ object SimRole {
         return Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
     }
 
+    /**
+     * Android's default apps settings (the last sign-out's Change, plans/Comms-Messaging2.md §2 "Losing the role"), where
+     * the user gives the texting or phone role to another app: no app can give a role back by itself. The app's own
+     * settings where a phone has no such screen.
+     */
+    fun settings(context: Context) {
+        val manage = Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(manage)
+        } catch (err: android.content.ActivityNotFoundException) {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
     /** The question started: the warning, then Android's dialog; the answer goes to Rust (`SimSmsNative.roleAnswered`). */
     fun request(context: Context) {
         context.startActivity(

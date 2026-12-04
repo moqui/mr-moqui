@@ -140,17 +140,24 @@ object SimProvider {
         else -> "draft"
     }
 
+    /** A notification row's `st`: held for the user's Download (on mobile data, by the setting), or being fetched. */
+    private const val ST_HELD = 0x80L
+    private const val ST_DOWNLOADING = 0x81L
+
+    /** A fetch with no answer this long (seconds) is shown failed, with Retry (its process may have gone). */
+    private const val DOWNLOAD_STALE_S = 600L
+
     private fun mmsStatus(box: Long, mType: Long): String = when {
+        mType == M_NOTIFICATION_IND.toLong() -> "downloading"
         box == 1L -> "received"
         box == 2L -> "sent"
         box == 4L -> "sending"
         box == 5L -> "failed"
-        mType == M_NOTIFICATION_IND.toLong() -> "received"
         else -> "draft"
     }
 
     private val SMS_COLUMNS = arrayOf("_id", "thread_id", "address", "body", "date", "type", "status", "read", "sub_id")
-    private val MMS_COLUMNS = arrayOf("_id", "thread_id", "date", "msg_box", "m_type", "read", "sub_id", "retr_st", "sub")
+    private val MMS_COLUMNS = arrayOf("_id", "thread_id", "date", "msg_box", "m_type", "read", "sub_id", "retr_st", "sub", "st")
 
     /** An SMS row of the cursor as JSON. */
     private fun smsRow(context: Context, cursor: Cursor, recipients: JSONArray?): JSONObject {
@@ -196,9 +203,16 @@ object SimProvider {
             )
         }
         var text = texts.joinToString("\n")
+        var status = mmsStatus(box, mType)
         if (mType == M_NOTIFICATION_IND.toLong()) {
-            val failed = (cursor.long("retr_st") ?: 0L) >= 192L
-            text = context.getString(if (failed) R.string.sim_sms_mms_failed else R.string.sim_sms_mms_waiting)
+            // not fetched yet: held for the user's Download, being fetched, or failed (or no answer for long) with Retry
+            val held = cursor.long("st") == ST_HELD
+            val stale = System.currentTimeMillis() / 1000 - (cursor.long("date") ?: 0L) > DOWNLOAD_STALE_S
+            val failed = (cursor.long("retr_st") ?: 0L) >= 192L || (!held && stale)
+            status = if (failed) "downloadFailed" else if (held) "notDownloaded" else "downloading"
+            text = context.getString(
+                if (failed) R.string.sim_sms_mms_failed else if (held) R.string.sim_sms_mms_held else R.string.sim_sms_mms_waiting,
+            )
         }
         val sender = if (box == 1L) {
             context.contentResolver.query(
@@ -214,7 +228,7 @@ object SimProvider {
             .put("threadId", threadId)
             .put("subId", subId ?: JSONObject.NULL)
             .put("outgoing", box != 1L)
-            .put("status", mmsStatus(box, mType))
+            .put("status", status)
             .put("sender", sender ?: JSONObject.NULL)
             .put("text", text)
             .put("parts", parts)
@@ -463,11 +477,52 @@ object SimProvider {
         return id
     }
 
-    /** A notification's fetch failed (`X-Mms-Retrieve-Status`, or a transient failure): kept, shown not fetched. */
+    /** A notification's fetch failed (`X-Mms-Retrieve-Status`, or a transient failure): kept, shown not fetched, Retry. */
     fun setNotificationFailed(context: Context, id: Long, status: Int) {
         context.contentResolver.update(
-            Uri.withAppendedPath(MMS, id.toString()), ContentValues().apply { put("retr_st", status) }, null, null,
+            Uri.withAppendedPath(MMS, id.toString()),
+            ContentValues().apply {
+                put("retr_st", status)
+                putNull("st")
+            },
+            null, null,
         )
+    }
+
+    /** A notification held on mobile data for the user's Download (the setting off). */
+    fun setHeld(context: Context, id: Long) {
+        context.contentResolver.update(
+            Uri.withAppendedPath(MMS, id.toString()), ContentValues().apply { put("st", ST_HELD) }, null, null,
+        )
+    }
+
+    /** A notification being fetched (again): its failure and hold cleared, its date now (for the stale check). */
+    fun setDownloading(context: Context, id: Long) {
+        context.contentResolver.update(
+            Uri.withAppendedPath(MMS, id.toString()),
+            ContentValues().apply {
+                put("st", ST_DOWNLOADING)
+                putNull("retr_st")
+                put("date", System.currentTimeMillis() / 1000)
+            },
+            null, null,
+        )
+    }
+
+    /**
+     * A notification of thread `threadId` not fetched (row `id`), for a fetch by hand: `{contentLocation,
+     * transactionId}` and its SIM, or null for a row that is not one.
+     */
+    fun notificationOf(context: Context, id: Long, threadId: Long): Pair<JSONObject, Int?>? {
+        return context.contentResolver.query(
+            Uri.withAppendedPath(MMS, id.toString()), arrayOf("thread_id", "m_type", "ct_l", "tr_id", "sub_id"), null, null, null,
+        ).each { cursor ->
+            if (cursor.long("thread_id") != threadId || cursor.long("m_type") != M_NOTIFICATION_IND.toLong()) return@each null
+            Pair(
+                JSONObject().put("contentLocation", cursor.text("ct_l") ?: "").put("transactionId", cursor.text("tr_id") ?: ""),
+                cursor.long("sub_id")?.toInt()?.takeIf { it >= 0 },
+            )
+        }.filterNotNull().firstOrNull()
     }
 
     /**

@@ -25,6 +25,37 @@ fn rfc_keys() -> PushKeys {
 }
 
 #[test]
+fn a_clear_names_its_sim_room_only_when_it_is_a_clear_with_a_key() {
+    use serde_json::json;
+    assert_eq!(
+        sim_clear_of(&json!({ "kind": "clear", "chatRoomId": "R1", "simRoom": "+15550001111" })).as_deref(),
+        Some("+15550001111")
+    );
+    assert_eq!(
+        sim_clear_of(&json!({ "kind": "clear", "simRoom": "x:t-mobile & co" })).as_deref(),
+        Some("x:t-mobile & co")
+    );
+    // a plain chat clear, a message, an empty, long or odd key: none
+    assert_eq!(sim_clear_of(&json!({ "kind": "clear", "chatRoomId": "R1" })), None);
+    assert_eq!(
+        sim_clear_of(&json!({ "kind": "message", "simRoom": "+15550001111" })),
+        None
+    );
+    assert_eq!(sim_clear_of(&json!({ "kind": "clear", "simRoom": "" })), None);
+    assert_eq!(
+        sim_clear_of(&json!({ "kind": "clear", "simRoom": "g:".repeat(40) })),
+        None
+    );
+    assert_eq!(sim_clear_of(&json!({ "kind": "clear", "simRoom": "+1\n555" })), None);
+    assert_eq!(
+        sim_clear_of(&json!({ "kind": "clear", "simRoom": 15550001111_i64 })),
+        None
+    );
+    // handed on only where the SIM texts are built; never a panic either way
+    route_sim_clear("a", &json!({ "kind": "clear", "chatRoomId": "R1" }));
+}
+
+#[test]
 fn the_rfc_8291_example_opens_with_its_keys() {
     let keys = rfc_keys();
     assert_eq!(keys.public_b64(), UA_PUBLIC);

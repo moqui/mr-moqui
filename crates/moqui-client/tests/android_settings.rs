@@ -1928,13 +1928,34 @@ fn the_call_screen_is_not_made_again_each_second() {
     let dir = root().join("crates/tauri-plugin-sim-dialer/android/src/main/java/org/moqui/simdialer");
     let activity = lex(&read(&dir.join("SimCallActivity.kt")));
     let render = body_of(&activity, "private fun render(").expect("SimCallActivity.render");
-    let same = render.find("shape == lastShape").expect("the shape compared with the last");
-    let early = render[same..].find("return").map(|at| same + at).expect("returns when it is the same");
+    let same = render
+        .find("shape == lastShape")
+        .expect("the shape compared with the last");
+    let early = render[same..]
+        .find("return")
+        .map(|at| same + at)
+        .expect("returns when it is the same");
     let made = render.rfind("setContentView(column)").expect("the screen made");
-    assert!(same < early && early < made, "the same shape returns before the screen is made again");
-    assert!(render[same..early].contains("shown.text = statusText"), "the time goes to the status line");
+    assert!(
+        same < early && early < made,
+        "the same shape returns before the screen is made again"
+    );
+    assert!(
+        render[same..early].contains("shown.text = statusText"),
+        "the time goes to the status line"
+    );
     let shape = &render[render.find("val shape =").expect("the shape")..same];
-    for part in ["state", "controls", "keypad", "tones", "SimAudio.muted", "SimAudio.route", "name", "number", "otherShown"] {
+    for part in [
+        "state",
+        "controls",
+        "keypad",
+        "tones",
+        "SimAudio.muted",
+        "SimAudio.route",
+        "name",
+        "number",
+        "otherShown",
+    ] {
         assert!(shape.contains(part), "the shape has no {part}");
     }
 }
@@ -1951,6 +1972,61 @@ fn a_compose_from_android_names_its_numbers_in_e164() {
     let e164 = hand.find("SimProvider.addr(").expect("each number made E.164");
     assert!(e164 < compose, "the numbers are made E.164 before the compose is kept");
     assert!(hand[e164..compose].contains("\"e164\""));
+}
+
+/// The phone APK knows the default APK's id (plans/Comms-Messaging2.md §2, the phone APK): `build.gradle.kts` sets the
+/// `defaultAppId` placeholder (`MOQUI_ANDROID_DEFAULT_APP_ID`), which the sim-sms manifest names in its `<queries>` (so
+/// Android 11 and later show that package) and in the application's `org.moqui.simsms.DEFAULT_APP_ID` meta-data, which
+/// `SimSms.otherAppInstalled` reads (the shell then says to remove the other app, so notifications do not come twice).
+#[test]
+fn the_phone_apk_names_the_default_apk_to_its_kotlin() {
+    let manifest = without_xml_comments(&read(&sim_sms_main().join("AndroidManifest.xml")));
+    let queries =
+        &manifest[manifest.find("<queries>").expect("<queries>")..manifest.find("</queries>").expect("</queries>")];
+    assert!(queries.contains("<package android:name=\"${defaultAppId}\""));
+    let meta = manifest_element(&manifest, "meta-data", "org.moqui.simsms.DEFAULT_APP_ID");
+    assert!(meta.contains("android:value=\"${defaultAppId}\""), "{meta}");
+    let application = &manifest[manifest.find("<application").expect("<application")..];
+    assert!(
+        application.contains("org.moqui.simsms.DEFAULT_APP_ID"),
+        "the meta-data is the application's"
+    );
+    let gradle = read(&root().join("crates/moqui-mobile/gen/android/app/build.gradle.kts"));
+    assert!(gradle.contains("manifestPlaceholders[\"defaultAppId\"] = defaultAppId"));
+    let sms = lex(&read(&sim_sms_main().join("java/org/moqui/simsms/SimSms.kt")));
+    let other = body_of(&sms, "fun otherAppInstalled(").expect("SimSms.otherAppInstalled");
+    assert!(sms
+        .code
+        .contains("DEFAULT_APP_ID = \"org.moqui.simsms.DEFAULT_APP_ID\""));
+    assert!(other.contains("metaData?.getString(DEFAULT_APP_ID)") && other.contains("getPackageInfo(other, 0)"));
+    assert!(
+        other.contains("it != context.packageName"),
+        "the phone APK is not the other app"
+    );
+}
+
+/// A picture or video shared into a SIM compose (`SEND`'s `EXTRA_STREAM`) is read only from another app's `content:`
+/// address: a `file:` address, or one of the app's own providers (its FileProviders are under its package name), could
+/// name the app's own private files and send them by MMS.
+#[test]
+fn a_shared_file_is_read_only_from_another_apps_content_address() {
+    let java = sim_sms_main().join("java/org/moqui/simsms");
+    let activity = lex(&read(&java.join("SimComposeActivity.kt")));
+    let shared = body_of(&activity, "private fun shared(").expect("SimComposeActivity.shared");
+    let guard = shared
+        .find("uri.scheme != \"content\" || (uri.authority ?: \"\").startsWith(packageName)) continue")
+        .expect("the content-only guard");
+    let stream = shared.find("openInputStream(uri)").expect("the stream read");
+    assert!(guard < stream, "the guard comes before the read");
+    assert!(
+        shared.contains("FILE_MAX") && shared.contains("FILES_MAX"),
+        "a share's size and count are capped"
+    );
+    // Copy code takes the code from the action's data, which a fill-in cannot change, never from an extra
+    let receiver = lex(&read(&java.join("SimSentReceiver.kt")));
+    assert!(receiver
+        .code
+        .contains("intent.data?.getQueryParameter(SimNotifications.CODE)"));
 }
 
 /// A SIM text's notification after its Reply (the phone APK on Android 15 and later): Android keeps a notification
@@ -1987,10 +2063,15 @@ fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
     // posted again only from Android 15, and cancelled only while it shows the message replied to (a newer text posted
     // in that second under the same tag and id stays): SimNotifyRulesTest checks the rules
     assert!(replied.contains("SimNotifyRules.repostFirst(Build.VERSION.SDK_INT)"));
-    let guard = replied[posted..].find("SimNotifyRules.cancelAfterReply(").expect("the cancel's guard");
+    let guard = replied[posted..]
+        .find("SimNotifyRules.cancelAfterReply(")
+        .expect("the cancel's guard");
     assert!(posted + guard < cancelled);
     let show = body_of(&notifications, "fun show(").expect("SimNotifications.show");
-    assert!(show.contains("putString(STAMP, SimNotifyRules.stamp("), "each notification names its message");
+    assert!(
+        show.contains("putString(STAMP, SimNotifyRules.stamp("),
+        "each notification names its message"
+    );
 }
 
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
@@ -2507,7 +2588,9 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
         "the fallback places no call"
     );
     assert!(
-        opens.contains("systemDialerPackage") && opens.contains("defaultDialerPackage") && opens.contains("context.packageName"),
+        opens.contains("systemDialerPackage")
+            && opens.contains("defaultDialerPackage")
+            && opens.contains("context.packageName"),
         "the system's and the default dialer are asked, and this app left out"
     );
     assert!(
@@ -2516,7 +2599,10 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
     );
     let rules = lex(&read(&dir.join("SimCallRules.kt")));
     // an expression body: its two lines (the system's dialer before the default, this app left out)
-    let at = rules.code.find("fun dialerCandidates(").expect("SimCallRules.dialerCandidates");
+    let at = rules
+        .code
+        .find("fun dialerCandidates(")
+        .expect("SimCallRules.dialerCandidates");
     let order: String = rules.code[at..].lines().take(2).collect();
     assert!(order.contains("listOfNotNull(system, default)") && order.contains("it != own"));
 

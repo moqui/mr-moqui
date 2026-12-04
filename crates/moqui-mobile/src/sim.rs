@@ -28,7 +28,8 @@
 //!   and handed to the SIM texts' plugin; dropped in a build without it.
 //! - **The `/sim` link** (`org.moqui.mobile:/sim?nonce=`): a compose the SIM texts' plugin took from Android (`SENDTO`
 //!   and the rest) is kept here under a nonce ([`keep_link`], once, within [`LINK_MS`]), so a link sent to the
-//!   exported activity by itself opens nothing; its numbers and text open the current account's Chat ([`compose_path`]).
+//!   exported activity by itself opens nothing; its numbers, text and shared files (the plugin's ids) open the current
+//!   account's Chat ([`compose_path`]).
 
 // The native code's entry points and the plugins' calls are Android's; their work is tested on the desktop.
 // Its host side (PhoneHost and the rest) is what the plugins call: off Android, and in an Android build with neither
@@ -254,6 +255,19 @@ impl PhoneHost {
         crate::screening::screened_in(&self.dir, &self.signed_in(), number)
     }
 
+    /// A file the page kept in `account`'s store for a send (`file_save`'s name): its bytes, and the file removed.
+    pub(crate) fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>> {
+        let core = self.core().ok()?;
+        core.with_store(account, |store| {
+            let bytes = store.read_file(name)?;
+            if let Err(err) = store.remove_file(name) {
+                log::warn!("SIM texts: a sent file was not removed from the store: {err}");
+            }
+            Some(bytes)
+        })
+        .flatten()
+    }
+
     /// The Blocked list's copy fetched again from each account's server.
     pub(crate) fn refresh_screening(&self) {
         if !crate::native::network_ready() {
@@ -339,6 +353,14 @@ impl tauri_plugin_sim_sms::SimHost for PhoneHost {
 
     fn refresh_screening(&self) {
         PhoneHost::refresh_screening(self);
+    }
+
+    fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>> {
+        PhoneHost::take_file(self, account, name)
+    }
+
+    fn push_service(&self, account: &str) -> bool {
+        crate::native::push_registered(&self.dir, account)
     }
 }
 
@@ -429,6 +451,19 @@ pub(crate) fn tell_script(what: &str, json: &Value) -> Option<String> {
     ))
 }
 
+/// `sim_state` with the page's arguments: `{refreshScreening: true}` (right after a block or unblock made on the phone)
+/// first fetches the Blocked list's copy again from each account's server, which makes requests (the command runs on
+/// the blocking pool). Then [`state`].
+pub(crate) fn state_with(account: Option<&str>, args: &Value) -> Value {
+    if args.get("refreshScreening").and_then(Value::as_bool) == Some(true) {
+        #[cfg(feature = "sim-sms")]
+        tauri_plugin_sim_sms::on_refresh_screening();
+        #[cfg(all(feature = "sim-dialer", not(feature = "sim-sms")))]
+        tauri_plugin_sim_dialer::refresh_screening();
+    }
+    state(account)
+}
+
 /// `sim_state`: `{sms, dialer}`, each its plugin's (`{built: false}` for one this build lacks), or `{unavailable: true}`
 /// in a build with neither (the default APK: the shell shows no phone rows).
 pub(crate) fn state(account: Option<&str>) -> Value {
@@ -492,9 +527,17 @@ sms_work!(sync_set, import, threads, thread, send, read, delete);
 dialer_work!(dial, call_log);
 
 /// `sim_role_request`: `{role: "sms"}` to the SIM texts' plugin, `{role: "dialer"}` to the phone app's; unavailable for
-/// a part this build lacks.
+/// a part this build lacks. With `settings: true` (the last sign-out's Change, either role): Android's default apps
+/// settings, which the SIM texts' plugin opens for both.
 pub(crate) fn role_request(account: Option<&str>, args: &Value) -> Result<Value, String> {
-    match args.get("role").and_then(Value::as_str).unwrap_or("") {
+    let role = args.get("role").and_then(Value::as_str).unwrap_or("");
+    if args.get("settings").and_then(Value::as_bool) == Some(true) && (role == "sms" || role == "dialer") {
+        #[cfg(feature = "sim-sms")]
+        return tauri_plugin_sim_sms::role_request(account, args);
+        #[cfg(not(feature = "sim-sms"))]
+        return Ok(unavailable());
+    }
+    match role {
         "sms" => {
             #[cfg(feature = "sim-sms")]
             return tauri_plugin_sim_sms::role_request(account, args);
@@ -547,10 +590,35 @@ pub(crate) fn plugin_push(account: &str, kind: &str, json: &str) {
     }
 }
 
-/// A compose the SIM texts' plugin handed over (`{numbers, text}`): its numbers (each one the dialer would take,
-/// [`crate::dial::dial_number`]; 1 to [`NUMBERS_MAX`]) and its text (at most [`TEXT_MAX`] characters, may be empty);
-/// none for anything else.
-pub(crate) fn compose_of(payload: &Value) -> Option<(Vec<String>, String)> {
+/// The most files shared into a compose.
+const FILES_MAX: usize = 10;
+
+/// A compose the SIM texts' plugin handed over: its numbers, text and shared files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Compose {
+    pub(crate) numbers: Vec<String>,
+    pub(crate) text: String,
+    /// The plugin's ids of pictures and videos shared with it (Android's `SEND` with `EXTRA_STREAM`), which the page's
+    /// send names: 32 hex digits each.
+    pub(crate) files: Vec<String>,
+}
+
+/// A compose the SIM texts' plugin handed over (`{numbers, text, files}`): its numbers (each one the dialer would take,
+/// [`crate::dial::dial_number`]; 1 to [`NUMBERS_MAX`], or none with files: the user picks the thread), its text (at most
+/// [`TEXT_MAX`] characters, may be empty) and its files (the plugin's ids, at most 10); none for anything else.
+pub(crate) fn compose_of(payload: &Value) -> Option<Compose> {
+    let files: Vec<String> = match payload.get("files") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(files)) if files.len() <= FILES_MAX => files
+            .iter()
+            .map(|file| {
+                file.as_str()
+                    .filter(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+                    .map(str::to_ascii_lowercase)
+            })
+            .collect::<Option<Vec<String>>>()?,
+        Some(_) => return None,
+    };
     let numbers: Vec<String> = payload
         .get("numbers")?
         .as_array()?
@@ -562,7 +630,7 @@ pub(crate) fn compose_of(payload: &Value) -> Option<(Vec<String>, String)> {
                 .and_then(crate::dial::dial_number)
         })
         .collect::<Option<Vec<String>>>()?;
-    if numbers.is_empty() || numbers.len() > NUMBERS_MAX {
+    if (numbers.is_empty() && files.is_empty()) || numbers.len() > NUMBERS_MAX {
         return None;
     }
     let text = match payload.get("text") {
@@ -570,7 +638,7 @@ pub(crate) fn compose_of(payload: &Value) -> Option<(Vec<String>, String)> {
         Some(Value::String(text)) if text.chars().count() <= TEXT_MAX => text.clone(),
         Some(_) => return None,
     };
-    Some((numbers, text))
+    Some(Compose { numbers, text, files })
 }
 
 /// The composes handed over and not yet taken, by nonce.
@@ -582,11 +650,14 @@ pub(crate) struct SimLinks {
 impl SimLinks {
     /// A compose handed over at `now`: its nonce; an error for one that is not one ([`compose_of`]).
     pub(crate) fn make(&mut self, payload: &Value, now: i64) -> Result<String, String> {
-        let (numbers, text) = compose_of(payload).ok_or("Not a compose the app takes")?;
+        let compose = compose_of(payload).ok_or("Not a compose the app takes")?;
         self.made.retain(|_, (_, made)| now - *made < LINK_MS);
         let nonce = moqui_client::store::new_client_ref().map_err(|err| err.to_string())?;
-        self.made
-            .insert(nonce.clone(), (json!({ "numbers": numbers, "text": text }), now));
+        let mut kept = json!({ "numbers": compose.numbers, "text": compose.text });
+        if !compose.files.is_empty() {
+            kept["files"] = json!(compose.files);
+        }
+        self.made.insert(nonce.clone(), (kept, now));
         Ok(nonce)
     }
 
@@ -635,14 +706,20 @@ pub(crate) fn nonce_of(url: &tauri::Url) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
-/// The Chat of the comms app at `root` (`/qapps/BasicComms`) with a compose's numbers and text (`simTo`, the numbers
-/// apart by commas, and `simText`), for the page to start the SIM thread; none for a payload that is not a compose.
+/// The Chat of the comms app at `root` (`/qapps/BasicComms`) with a compose's numbers, text and shared files (`simTo`,
+/// the numbers apart by commas, `simText`, and `simFiles`, the plugin's ids apart by commas), for the page to start the
+/// SIM thread (with no numbers, the next SIM thread opened takes the files); none for a payload that is not a compose.
 pub(crate) fn compose_path(root: &str, payload: &Value) -> Option<String> {
-    let (numbers, text) = compose_of(payload)?;
+    let Compose { numbers, text, files } = compose_of(payload)?;
     let mut query = tauri::Url::parse("http://path.invalid/").ok()?;
-    query.query_pairs_mut().append_pair("simTo", &numbers.join(","));
+    if !numbers.is_empty() {
+        query.query_pairs_mut().append_pair("simTo", &numbers.join(","));
+    }
     if !text.is_empty() {
         query.query_pairs_mut().append_pair("simText", &text);
+    }
+    if !files.is_empty() {
+        query.query_pairs_mut().append_pair("simFiles", &files.join(","));
     }
     Some(format!(
         "{}/Chat?{}",

@@ -547,7 +547,10 @@ pub(crate) fn open_push(dir: &Path, push_id: &str, kind: &str, enc: &str) -> Opt
         })
         .collect();
     match open_with(&keyed, enc) {
-        Some((account, opened)) => Some(opened_for(opened, &account, kind, push_id).to_string()),
+        Some((account, opened)) => {
+            crate::push::route_sim_clear(&account, &opened);
+            Some(opened_for(opened, &account, kind, push_id).to_string())
+        }
         None => {
             log::warn!("Push: a push of {push_id} opened with no account's keys here; dropped");
             None
@@ -587,7 +590,12 @@ pub(crate) fn open_for(dir: &Path, account: &str, body: &[u8]) -> Option<Vec<u8>
     }
     let keys = crate::push::kept_keys(core.keys(), account)?;
     match keys.open(body) {
-        Ok(plain) => Some(plain),
+        Ok(plain) => {
+            if let Ok(opened) = serde_json::from_slice::<serde_json::Value>(&plain) {
+                crate::push::route_sim_clear(account, &opened);
+            }
+            Some(plain)
+        }
         Err(err) => {
             log::warn!("Push: a UnifiedPush message for {account} did not open: {err}");
             None

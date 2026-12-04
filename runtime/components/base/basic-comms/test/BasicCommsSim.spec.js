@@ -584,7 +584,7 @@ feature(
 )
 
 feature(
-    "a SIM room's bridge says when its phone was last seen and whether it is signed out, for the room's line; no other text of the bridge",
+    "a SIM room's bridge says when its phone was last seen, whether it is signed out and whether it has a push service, for the room's line; no other text of the bridge",
     {
         when() {
             const seen = new Date(Date.now() - 5 * 60000)
@@ -597,14 +597,26 @@ feature(
                         .call()
                 ).bridgeMap[anaRoom].find(bridge => bridge.chatBridgeId == bridgeId)
             const state = fields => sys(() => ec.entity.find(BRIDGE).condition("chatBridgeId", bridgeId).updateAll(fields))
+            // a check-in that says nothing of a push service keeps one; a phone with none says so (pushService false)
+            const pushed = bridgesOf()
+            const signedIn = deviceKey("Sim spec phone without push")
+            const noPush = post(
+                "simBridge",
+                {installId: install, phoneName: "Pixel 9", lines: "[]", pushService: "false"},
+                signedIn.key
+            )
+            const unpushed = bridgesOf()
             state({statusId: "CbsNotConnected", lastErrorText: "Waiting for your phone", lastStatusDate: seen})
             const waiting = bridgesOf()
             state({lastErrorText: "Your phone is signed out of this account"})
             const out = bridgesOf()
             state({statusId: "CbsConnected", lastErrorText: null})
-            return {seen: seen.getTime(), waiting, out}
+            return {seen: seen.getTime(), waiting, out, pushed, noPush, unpushed}
         },
-        then({seen, waiting, out}) {
+        then({seen, waiting, out, pushed, noPush, unpushed}) {
+            pushed.phone.pushService == true
+            noPush.json.chatBridgeId == bridgeId
+            unpushed.connected == true && unpushed.phone.pushService == false
             waiting.network == "sim" && waiting.connected == false
             waiting.phone.lastSeenDate == seen
             waiting.phone.signedOut == false

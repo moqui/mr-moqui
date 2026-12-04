@@ -25,7 +25,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="SimBridge" allow-remote="false">
         <description>The phone's check-in, at each start and when its "Texts on the server" is turned on: the current user's SIM
             bridge of installId (32 hex digits) made, or enabled again, with phoneName and lines (at most 4 of {subId, number
-            in E.164 or none, carrier, countryIso}); importDone as given, else kept. sync false turns it off: the bridge is
+            in E.164 or none, carrier, countryIso}); pushService (whether the server can push the phone; false: it takes what
+            waits only at its start, at the front and every 15 minutes, which the room's line says) and importDone as
+            given, else kept. sync false turns it off: the bridge is
             disabled, and with deleteRooms its rooms are left by their owner, archived, unmapped and their texts deleted by
             retention within a day. Refused without a device key (deviceKeyRequired), with chat@sim-sync false (syncOff), and
             for a bad install id or lines (badInstall, badLines).</description>
@@ -33,6 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="installId" required="true"/>
             <parameter name="phoneName"/>
             <parameter name="lines" type="Object"/>
+            <parameter name="pushService" type="Boolean"/>
             <parameter name="importDone" type="Boolean"/>
             <parameter name="sync" type="Boolean" default="true"/>
             <parameter name="deleteRooms" type="Boolean" default="false"/>

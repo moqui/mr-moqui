@@ -17,13 +17,19 @@ import kotlin.concurrent.thread
 
 /**
  * The library's own PendingIntents (not exported): an SMS part sent or delivered, an MMS sent or fetched, the MMSC
- * told, and a notification's Reply and Mark read. Each is handed to Rust (which answers the server's delivery, keeps
- * an MMS's Message-ID, and queues the user's own text for the server) and the provider row set; off the main thread.
+ * told, and a notification's Reply, Mark read and Copy code. Each is handed to Rust (which answers the server's
+ * delivery, keeps an MMS's Message-ID, and queues the user's own text for the server) and the provider row set; off the
+ * main thread.
  */
 class SimSentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val code = resultCode
         val app = context.applicationContext
+        // Copy code needs no Rust: the code (the data URI's, which a fill-in cannot change) to the clipboard
+        if (intent.action == SimNotifications.ACTION_COPY) {
+            intent.data?.getQueryParameter(SimNotifications.CODE)?.let { SimNotifications.copyCode(app, it) }
+            return
+        }
         val pending = goAsync()
         thread(name = "sim-sms-result") {
             try {
@@ -98,23 +104,26 @@ class SimSentReceiver : BroadcastReceiver() {
         }
     }
 
-    /** An MMS fetched: decoded by Rust, written in place of its notification, the MMSC told, then notified. */
+    /**
+     * An MMS fetched: decoded by Rust, written in place of its notification, the MMSC told (an m-acknowledge-ind for one
+     * fetched by hand, `byHand`), then notified. One that failed stays, failed to download, with Retry.
+     */
     private fun downloaded(context: Context, intent: Intent, code: Int, rowId: Long) {
         val file = File(intent.getStringExtra("file") ?: return)
         val subId = intent.getIntExtra("subId", -1).takeIf { it >= 0 }
+        val byHand = intent.getBooleanExtra("byHand", false)
         try {
             if (code != Activity.RESULT_OK || !file.exists()) {
-                SimProvider.setNotificationFailed(context, rowId, 192)
+                failed(context, rowId, 192)
                 return
             }
             val fetched = JSONObject(SimSmsNative.mmsDownloaded(file.readBytes()) ?: "{}")
             if (!fetched.optBoolean("ok")) {
-                val status = fetched.optInt("status", 224).takeIf { it >= 192 } ?: 224
-                SimProvider.setNotificationFailed(context, rowId, status)
+                failed(context, rowId, fetched.optInt("status", 224).takeIf { it >= 192 } ?: 224)
                 return
             }
             val id = SimProvider.writeRetrieved(context, fetched, rowId, subId) ?: return
-            SimSms.acknowledge(context, subId, intent.getStringExtra("transactionId") ?: "")
+            SimSms.acknowledge(context, subId, intent.getStringExtra("transactionId") ?: "", byHand = byHand)
             val row = SimProvider.rowJson(context, "mms", id) ?: return
             val answer = SimSmsNative.received(row.toString())
             val notify = answer?.let { JSONObject(it).optBoolean("notify", true) } ?: true
@@ -122,5 +131,11 @@ class SimSentReceiver : BroadcastReceiver() {
         } finally {
             file.delete()
         }
+    }
+
+    /** A fetch failed: the row kept failed to download (Retry), and the page told (Rust's received, not notified). */
+    private fun failed(context: Context, rowId: Long, status: Int) {
+        SimProvider.setNotificationFailed(context, rowId, status)
+        SimProvider.rowJson(context, "mms", rowId)?.let { SimSmsNative.received(it.toString()) }
     }
 }
