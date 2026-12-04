@@ -663,6 +663,9 @@ def notify_reboot():
         booted = time.time()
         time.sleep(30)
         adb("reverse", f"tcp:{opts.relay}", f"tcp:{opts.relay}", check=False)
+        ntfy = os.environ.get("MOQUI_WALK_NTFY")  # a local ntfy server's reverse goes with the reboot too
+        if ntfy:
+            adb("reverse", f"tcp:{ntfy}", f"tcp:{ntfy}", check=False)
         awake_unlocked()
         return {"boot_completed": adb("shell", "getprop", "sys.boot_completed", check=False).strip(), "app_pid": w.app_pid(),
                 "ntfy_pid": adb("shell", "pidof", "io.heckel.ntfy", check=False).strip(), "waited_after_boot_s": round(time.time() - booted)}
@@ -886,7 +889,16 @@ def shade_notification(pattern):
         return node, nodes  # expanded already (the newest): a swipe down would collapse it
     adb("shell", "input", "swipe", str(node["x"]), str(node["y"]), str(node["x"]), str(node["y"] + 400), "300")
     time.sleep(1.5)
-    return node, screen_nodes()
+    nodes = screen_nodes()
+    if not node_with(nodes, r"^Mark read$"):
+        # one of a group shows collapsed with its count's chevron (Android 16): that chevron, the nearest Expand to it
+        expand = min((n for n in nodes if re.search(r"^Expand", n["desc"]) and abs(n["y"] - node["y"]) < 120),
+                     key=lambda n: abs(n["y"] - node["y"]), default=None)
+        if expand:
+            tap(expand)
+            time.sleep(1.5)
+            nodes = screen_nodes()
+    return node, nodes
 
 
 def room_state(room):

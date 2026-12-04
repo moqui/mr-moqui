@@ -11148,7 +11148,9 @@ const chatSimThread = {
     watch: {
         // the thread shows once the phone's threads are read (a link opened first)
         ready(on) { if (on && !this.messages.length) this.load(); },
-        room(value, old) { if (value && !old && !this.messages.length) this.load(); }
+        room(value, old) { if (value && !old && !this.messages.length) this.load(); },
+        // another compose from the phone to this thread (a second sms: link, two new threads in a row on sim:new): its text
+        draft(text) { if (text) this.text = text; }
     },
     methods: {
         t,

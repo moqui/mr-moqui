@@ -64,6 +64,10 @@ const SEND_SERVICE: &str = "org.moqui.ui.NotificationServices.send#WebPush";
 const KEY_PROPERTY: &str = "push/web@vapid-key";
 const SUBJECT_PROPERTY: &str = "push/web@subject";
 const MAX_SUBSCRIPTIONS_PROPERTY: &str = "push/web@max-subscriptions";
+/// Whether a push may go to a service on this host itself (`localhost`, `127.0.0.1`, `[::1]`): false, as every internal
+/// address is refused; true only for a test or development run with a local push service (a local ntfy server).
+#[cfg_attr(not(feature = "web-push"), allow(dead_code))]
+const ALLOW_LOOPBACK_PROPERTY: &str = "push/web@allow-loopback";
 const DEFAULT_MAX_SUBSCRIPTIONS: usize = 10;
 /// A subscription is disabled after this many failed pushes in a row.
 pub(crate) const MAX_FAILURES: i64 = 5;
@@ -1235,12 +1239,24 @@ pub(crate) fn post(
     crate::entity::fence::check_effect(crate::entity::fence::Effect::RemoteCall, "a Web Push")
         .map_err(|err| err.message().to_string())?;
     static CLIENT: OnceLock<moqui_lib::http::RestClient> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| {
-        moqui_lib::http::RestClient::new()
-            .deny_internal_addresses(true)
-            .timeout(TIMEOUT)
-            .redirects(0, false)
-    });
+    static LOOPBACK: OnceLock<moqui_lib::http::RestClient> = OnceLock::new();
+    let setting = crate::context::conf_env::setting(ALLOW_LOOPBACK_PROPERTY);
+    let production = crate::web::is_production();
+    loopback_refused_in_production(&setting, production);
+    let loopback = loopback_url(endpoint, &setting, production);
+    let client = if loopback.is_some() {
+        // a push service on this host itself (a local ntfy server for a test run), allowed by push/web@allow-loopback:
+        // to its loopback address, never through a proxy
+        LOOPBACK.get_or_init(|| moqui_lib::http::RestClient::new().no_proxy(true).timeout(TIMEOUT).redirects(0, false))
+    } else {
+        CLIENT.get_or_init(|| {
+            moqui_lib::http::RestClient::new()
+                .deny_internal_addresses(true)
+                .timeout(TIMEOUT)
+                .redirects(0, false)
+        })
+    };
+    let url = loopback.unwrap_or_else(|| endpoint.to_string());
     let mut headers = vec![
         ("content-type".to_string(), "application/octet-stream".to_string()),
         ("content-encoding".to_string(), "aes128gcm".to_string()),
@@ -1256,7 +1272,7 @@ pub(crate) fn post(
     let response = client
         .open(moqui_lib::http::OpenRequest {
             method: moqui_lib::http::Method::Post,
-            url: endpoint.to_string(),
+            url,
             headers,
             body: Some(bytes::Bytes::from(body)),
             timeout: Some(TIMEOUT),
@@ -1285,6 +1301,59 @@ pub(crate) fn post(
     _delivery: &Delivery,
 ) -> Result<(u16, Option<i64>), String> {
     Err("Web Push is not built into this host".to_string())
+}
+
+/// The URL a push to `endpoint` goes to past the internal-address refusal, or None for the guarded client: only when
+/// `setting` (`push/web@allow-loopback`) is true, the instance is not a production one, and the endpoint's host is this
+/// host's loopback (`localhost`, `127.0.0.1`, `[::1]`, with or without a port). `localhost` is written as `127.0.0.1`,
+/// so the name never goes to a resolver. Any other internal address stays refused.
+#[cfg_attr(not(feature = "web-push"), allow(dead_code))]
+pub(crate) fn loopback_url(endpoint: &str, setting: &str, production: bool) -> Option<String> {
+    if !setting.trim().eq_ignore_ascii_case("true") || production {
+        return None;
+    }
+    let (scheme, rest) = endpoint.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.contains('@') {
+        return None;
+    }
+    let (host, port) = split_authority(authority);
+    let host = match host {
+        "localhost" | "127.0.0.1" => "127.0.0.1",
+        "[::1]" => "[::1]",
+        _ => return None,
+    };
+    Some(format!("{scheme}://{host}{port}{tail}"))
+}
+
+/// An authority's host (an IPv6 address with its brackets) and its port with the colon, or "".
+#[cfg_attr(not(feature = "web-push"), allow(dead_code))]
+pub(crate) fn split_authority(authority: &str) -> (&str, &str) {
+    if authority.starts_with('[') {
+        return match authority.find(']') {
+            Some(close) => authority.split_at(close + 1),
+            None => (authority, ""),
+        };
+    }
+    match authority.rfind(':') {
+        Some(colon) => authority.split_at(colon),
+        None => (authority, ""),
+    }
+}
+
+/// `push/web@allow-loopback` set on a production instance: refused, and said once in the log.
+#[cfg_attr(not(feature = "web-push"), allow(dead_code))]
+fn loopback_refused_in_production(setting: &str, production: bool) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if production && setting.trim().eq_ignore_ascii_case("true") {
+        SAID.call_once(|| {
+            tracing::error!(
+                "push/web@allow-loopback is true on a production instance: refused, every push to an internal \
+                 address stays refused (it is for test and development runs only)"
+            );
+        });
+    }
 }
 
 /// The server's VAPID key and subject, for a push to a Web Push endpoint: None while `push/web@vapid-key` is not set.

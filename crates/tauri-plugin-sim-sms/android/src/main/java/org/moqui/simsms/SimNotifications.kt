@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.ContactsContract
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -37,6 +38,15 @@ object SimNotifications {
     const val ACTION_OPEN = "org.moqui.simsms.OPEN"
     const val REPLY_KEY = "reply"
     private const val PREFS = "sim-sms"
+
+    /** `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (Android 15), which a post again must not carry. */
+    private const val LIFETIME_EXTENDED = 0x10000
+
+    /** How long a cancel after a post again waits for Android to have posted it. */
+    private const val REPOST_MS = 1000L
+
+    /** The extra naming the message a thread's notification shows ([SimNotifyRules.stamp]). */
+    private const val STAMP = "org.moqui.simsms.shown"
 
     private fun channels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -129,6 +139,7 @@ object SimNotifications {
             // a one-time code shows nothing of itself on a secure lock screen (SEC-CLI-115, as the app's chat's)
             .setVisibility(if (oneTimeCode(text)) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(open)
+            .addExtras(Bundle().apply { putString(STAMP, SimNotifyRules.stamp(row.optLong("id"), row.optLong("date"), text)) })
             .addAction(
                 NotificationCompat.Action.Builder(0, context.getString(R.string.sim_sms_reply), reply)
                     .addRemoteInput(RemoteInput.Builder(REPLY_KEY).setLabel(context.getString(R.string.sim_sms_reply)).build())
@@ -159,6 +170,44 @@ object SimNotifications {
     /** A thread's notification taken off. */
     fun cancel(context: Context, threadId: Long) {
         NotificationManagerCompat.from(context).cancel(TAG, threadId.toInt())
+    }
+
+    /**
+     * A thread's notification taken off after its Reply. While a direct reply is under way Android 15 and later keep the
+     * notification (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and drop the app's cancel, so the reply spins and the
+     * notification stays, until the app posts it again: there it is posted again quietly, as it is shown, then cancelled
+     * once Android has posted it, but only while it still shows the message replied to ([STAMP]): a newer text posted
+     * meanwhile under the same tag and id stays.
+     */
+    fun replied(context: Context, threadId: Long) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager == null || !SimNotifyRules.repostFirst(Build.VERSION.SDK_INT)) {
+            cancel(context, threadId)
+            return
+        }
+        val shown = showing(manager, threadId)
+        val replied = shown?.notification?.extras?.getString(STAMP)
+        if (shown != null) {
+            val again = shown.notification
+            again.flags = (again.flags or Notification.FLAG_ONLY_ALERT_ONCE) and LIFETIME_EXTENDED.inv()
+            try {
+                manager.notify(TAG, threadId.toInt(), again)
+            } catch (err: SecurityException) {
+                // notifications turned off meanwhile
+            }
+            // Android posts an update a moment after it is asked (its assistant's delay) and cancels at once: the
+            // cancel waits for the post
+            Thread.sleep(REPOST_MS)
+        }
+        val now = showing(manager, threadId)?.notification?.extras?.getString(STAMP)
+        if (SimNotifyRules.cancelAfterReply(replied, now)) cancel(context, threadId)
+    }
+
+    /** The thread's notification as Android shows it now, or null. */
+    private fun showing(manager: NotificationManager, threadId: Long) = try {
+        manager.activeNotifications?.firstOrNull { it.tag == TAG && it.id == threadId.toInt() }
+    } catch (err: Exception) {
+        null
     }
 
     /** The take's notification below Android 12, where an expedited job runs as a foreground service. */

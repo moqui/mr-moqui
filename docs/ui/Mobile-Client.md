@@ -934,9 +934,9 @@ calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, 
 ask every time offers the SIMs, `phoneAccountSelected`); `SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
-the emergency call (the role not held, so no `CALL_PHONE`), the phone's own emergency dialer opens with the number
-(`createLaunchEmergencyDialerIntent` from Android 10, else `ACTION_DIAL` to a dialer that is not the app) and the page
-says so (`sim_dial` answers `dialer`). For 30 minutes after an emergency call every incoming call rings (no Blocked prefix
+the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`
+to the default dialer when another app holds the role, else the system's dialer, never the app; Telecom's
+`createLaunchEmergencyDialerIntent` is a system API) and the page says so (`sim_dial` answers `dialer`). For 30 minutes after an emergency call every incoming call rings (no Blocked prefix
 or Silence unknown callers holds it) and a ring is answer-only, as in emergency callback mode; overlay taps are not
 dropped on an emergency call's screen (the overlay defence is below Android 12 only). `SimScreeningService` reads the
 Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
@@ -972,6 +972,9 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
   `screening.rs`) and the plugin crates.
+- `./gradlew :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` in `gen/android`,
+  after a `--phone` build has put the plugins in its settings: the plugins' Kotlin compiled against the public SDK (no
+  other check compiles it; a system API once broke the phone APK's build) and `SimCallRulesTest`.
 - `scripts/check-android.sh`: clippy for both Android targets.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
@@ -1091,6 +1094,21 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   `MOQUI_COMMS_RING_LOCKED=0` run what can go without a push service. Needs ntfy installed and opened once, mr-boss
   and mr-mantle in `runtime/components/addon`, a `./moq build --debug` binary and python3's websocket-client and
   Pillow.
+- `scripts/android-phone.sh` (+ `.py`): the phone APK (`./moq android build --phone`) on the emulator's own telephony,
+  when asked (not in `./moq test-all` or `accept-all`). It serves mr-boss's acceptance spec `PhoneAndroidFixtures`
+  (a4.phone, its Blocked number and prefix, no SIM bridge on) on `127.0.0.1:18601`, reached through `adb reverse`;
+  installs the phone APK with its data cleared and no permission granted; signs a Chromium in as a4.phone (the
+  desktop); and walks, by step (`MOQUI_PHONE_STEPS`, or `hold`): the roles (the app's dialog, Android's, the
+  permissions), SIM texts by `adb emu sms send` (written and notified, sent, Reply and Mark read in the shade, a Blocked
+  sender, a code on a PIN lock screen, `sms:` and `smsto:`, a call declined with a text, a send cut off by `kill -9`
+  answered uncertain, the role lost), SIM sync (the rooms, a desktop send by a `simSend` push, "Waiting for your
+  phone", a read on the desktop, the import again), carrier calls by `adb emu gsm call` (the ring on a locked phone,
+  Mute, the keypad, Hold, Add call, Swap, Merge, a call out from the Dialer and from the keypad with no account) and the
+  screening (the Blocked number and prefix, silence unknown, a desktop block) and Recents. With `MOQUI_WALK_NTFY`, the
+  port of a local ntfy server the ntfy app has as its default server, the server pushes to it (`push/web@allow-loopback`,
+  set for the run) and the debug app takes its plain-http endpoint; `scripts/android-comms.sh` takes it too. It gives
+  the SMS and phone roles back to the phone's own apps at the end. No step dials an emergency number. Needs mr-boss and
+  mr-mantle in `runtime/components/addon`, a `./moq build --debug` binary and python3's websocket-client.
 - `VaultConfirmTest` (instrumented, as above): the vault's device memory dialog (`VaultConfirm.kt`) over the app's
   activity: its words are the app's strings with the time and the account line, Remember is not enabled at first,
   Open is yes, Not now and no answer are no, and an action it does not know asks nothing. One test, last of the run

@@ -1920,6 +1920,79 @@ fn the_sim_texts_role_components_are_declared_each_with_its_system_permission() 
     }
 }
 
+/// The carrier call screen (`SimCallActivity`) is made again only when something on it but the call's time changed:
+/// it was made anew each second (its `tick`), so TalkBack lost its place every second and uiautomator never found it
+/// idle (seen on the emulator, a ring and a call). Each second only its status line's text changes.
+#[test]
+fn the_call_screen_is_not_made_again_each_second() {
+    let dir = root().join("crates/tauri-plugin-sim-dialer/android/src/main/java/org/moqui/simdialer");
+    let activity = lex(&read(&dir.join("SimCallActivity.kt")));
+    let render = body_of(&activity, "private fun render(").expect("SimCallActivity.render");
+    let same = render.find("shape == lastShape").expect("the shape compared with the last");
+    let early = render[same..].find("return").map(|at| same + at).expect("returns when it is the same");
+    let made = render.rfind("setContentView(column)").expect("the screen made");
+    assert!(same < early && early < made, "the same shape returns before the screen is made again");
+    assert!(render[same..early].contains("shown.text = statusText"), "the time goes to the status line");
+    let shape = &render[render.find("val shape =").expect("the shape")..same];
+    for part in ["state", "controls", "keypad", "tones", "SimAudio.muted", "SimAudio.route", "name", "number", "otherShown"] {
+        assert!(shape.contains(part), "the shape has no {part}");
+    }
+}
+
+/// A compose Android hands the phone APK (`sms:`, `smsto:`, Share, a notification's tap) names its numbers as the
+/// threads' keys have them, E.164 with the SIM's country (`SimProvider.addr`): Chat finds the thread of a number by its
+/// key, so a link's `6505551212` opened an empty new thread beside the thread `+16505551212` (seen on the emulator).
+#[test]
+fn a_compose_from_android_names_its_numbers_in_e164() {
+    let java = sim_sms_main().join("java/org/moqui/simsms");
+    let activity = lex(&read(&java.join("SimComposeActivity.kt")));
+    let hand = body_of(&activity, "private fun hand(").expect("SimComposeActivity.hand");
+    let compose = hand.find("SimSmsNative.compose(").expect("the compose handed to Rust");
+    let e164 = hand.find("SimProvider.addr(").expect("each number made E.164");
+    assert!(e164 < compose, "the numbers are made E.164 before the compose is kept");
+    assert!(hand[e164..compose].contains("\"e164\""));
+}
+
+/// A SIM text's notification after its Reply (the phone APK on Android 15 and later): Android keeps a notification
+/// whose direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and drops the app's cancel, so a reply's
+/// plain cancel left the thread's notification in the shade with the reply in it (seen on the emulator, API 36). The
+/// Reply's handler takes it off by `SimNotifications.replied`: posted again without that flag, then cancelled once
+/// Android has posted it.
+#[test]
+fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
+    let java = sim_sms_main().join("java/org/moqui/simsms");
+    let receiver = lex(&read(&java.join("SimSentReceiver.kt")));
+    let at = receiver
+        .code
+        .find("SimNotifications.ACTION_REPLY ->")
+        .expect("the Reply's branch");
+    let open = at + receiver.bare[at..].find('{').expect("its block");
+    let close = closing(&receiver, open);
+    let reply = &receiver.code[open..close];
+    assert!(
+        reply.contains("SimNotifications.replied(context, threadId)"),
+        "the Reply takes the notification off by replied()"
+    );
+    assert!(
+        !reply.contains("SimNotifications.cancel("),
+        "a plain cancel after a direct reply is dropped by Android 15"
+    );
+    let notifications = lex(&read(&java.join("SimNotifications.kt")));
+    let replied = body_of(&notifications, "fun replied(").expect("SimNotifications.replied");
+    let posted = replied.find(".notify(TAG").expect("the notification posted again");
+    let cancelled = replied.rfind("cancel(context, threadId)").expect("then cancelled");
+    assert!(posted < cancelled);
+    assert!(replied.contains("LIFETIME_EXTENDED.inv()") && replied.contains("Thread.sleep(REPOST_MS)"));
+    assert!(notifications.code.contains("LIFETIME_EXTENDED = 0x10000"));
+    // posted again only from Android 15, and cancelled only while it shows the message replied to (a newer text posted
+    // in that second under the same tag and id stays): SimNotifyRulesTest checks the rules
+    assert!(replied.contains("SimNotifyRules.repostFirst(Build.VERSION.SDK_INT)"));
+    let guard = replied[posted..].find("SimNotifyRules.cancelAfterReply(").expect("the cancel's guard");
+    assert!(posted + guard < cancelled);
+    let show = body_of(&notifications, "fun show(").expect("SimNotifications.show");
+    assert!(show.contains("putString(STAMP, SimNotifyRules.stamp("), "each notification names its message");
+}
+
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
 /// (`RoleManager.createRequestRoleIntent(ROLE_SMS)`, and `ACTION_CHANGE_DEFAULT` below Android 10) is asked only by
 /// `SimRoleActivity`, inside the Continue of its one dialog, which shows the warning that RCS chats on this SIM fall back
@@ -2414,16 +2487,38 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
     );
     assert!(checked < call.find("worker.execute").unwrap_or(usize::MAX));
 
-    // Android refusing an emergency call (no CALL_PHONE without the role): the phone's own emergency dialer, which needs
-    // no permission, opens with the number
+    // Android refusing an emergency call (no CALL_PHONE without the role): the phone's own dialer, which needs no
+    // permission, opens with the number filled in, and the person calls from there
     let calls = lex(&read(&dir.join("SimCalls.kt")));
     let place = body_of(&calls, "fun place(").unwrap();
     assert!(
         place.matches("toEmergencyDialer(").count() >= 3,
-        "each way place fails for an emergency number opens the emergency dialer"
+        "each way place fails for an emergency number opens another dialer"
     );
     let opens = body_of(&calls, "fun openEmergencyDialer(").expect("openEmergencyDialer");
-    assert!(opens.contains("createLaunchEmergencyDialerIntent(") && opens.contains("Intent.ACTION_DIAL"));
+    // ACTION_DIAL to each dialer that is not this app until one starts (SimCallRules.dialerCandidates: the system's
+    // dialer first); Telecom's createLaunchEmergencyDialerIntent is a system API, which does not compile against the
+    // public SDK (the phone APK's build broke on it); the fallback places no call itself
+    assert!(opens.contains("Intent.ACTION_DIAL") && opens.contains("SimCallRules.dialerCandidates("));
+    let tries = opens.find("for (dialer in candidates)").expect("each candidate tried");
+    assert!(opens[tries..].contains("startActivity(") && opens[tries..].contains("catch (err: Exception)"));
+    assert!(
+        !opens.contains("placeCall") && !opens.contains("ACTION_CALL"),
+        "the fallback places no call"
+    );
+    assert!(
+        opens.contains("systemDialerPackage") && opens.contains("defaultDialerPackage") && opens.contains("context.packageName"),
+        "the system's and the default dialer are asked, and this app left out"
+    );
+    assert!(
+        !calls.code.contains("createLaunchEmergencyDialerIntent"),
+        "createLaunchEmergencyDialerIntent is a system API: no app can call it"
+    );
+    let rules = lex(&read(&dir.join("SimCallRules.kt")));
+    // an expression body: its two lines (the system's dialer before the default, this app left out)
+    let at = rules.code.find("fun dialerCandidates(").expect("SimCallRules.dialerCandidates");
+    let order: String = rules.code[at..].lines().take(2).collect();
+    assert!(order.contains("listOfNotNull(system, default)") && order.contains("it != own"));
 
     // the emergency centre's callback always rings: the screening's first statement lets it through
     let screening = lex(&read(&dir.join("SimScreeningService.kt")));

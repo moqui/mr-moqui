@@ -1,7 +1,8 @@
 # SIM texts
 
 **Not yet tested with a phone.** The server side is built and checked with specs; the phone side (the phone APK's
-`sim-sms` plugin) is checked statically only. Have it tested on a phone before you rely on it
+`sim-sms` plugin) is checked on the emulator's own network for SMS and the sync (`scripts/android-phone.sh`), not with a
+carrier, MMS or two SIMs. Have it tested on a phone before you rely on it
 ([Testing-Needed](../../plans/Testing-Needed.md#comms-on-a-phone)).
 
 The phone APK (the Android app built with `sim-sms`) can be Android's default texting app for the phone's own SIM. Its

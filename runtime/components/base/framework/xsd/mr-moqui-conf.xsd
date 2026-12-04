@@ -2571,6 +2571,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="subject" type="xs:string" default="mailto:admin@localhost"/>
                     <xs:attribute name="max-subscriptions" type="xs:integer" default="10"><xs:annotation><xs:documentation>
                         The most browser subscriptions one user keeps active (0: no cap); past it the longest unregistered is disabled.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="allow-loopback" type="boolean" default="false"><xs:annotation><xs:documentation>
+                        A push to a push service on this host itself (localhost, 127.0.0.1, [::1]): for a test or development run with a local ntfy server only; refused by default, as every internal address is, and always on a production instance.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="fcm"><xs:complexType>
                     <xs:attribute name="service-account" type="xs:string"><xs:annotation><xs:documentation>A secret: the service account key's JSON file path, or the JSON.</xs:documentation></xs:annotation></xs:attribute>
