@@ -247,6 +247,8 @@ fn number(point: Option<&number_data_point::Value>) -> f64 {
     }
 }
 
+/// A sample value or `le`: plain decimals for a modest number, Go's float form with an exponent (`1e+300`, `5e-324`)
+/// below 1e-4 or from 1e21, where the plain decimals would run to hundreds of digits.
 fn value(number: f64) -> String {
     if number.is_nan() {
         "NaN".into()
@@ -254,6 +256,15 @@ fn value(number: f64) -> String {
         "+Inf".into()
     } else if number == f64::NEG_INFINITY {
         "-Inf".into()
+    } else if number != 0.0 && !(1e-4..1e21).contains(&number.abs()) {
+        let text = format!("{number:e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        let exponent: i32 = exponent.parse().unwrap_or(0);
+        format!(
+            "{mantissa}e{}{:02}",
+            if exponent < 0 { '-' } else { '+' },
+            exponent.unsigned_abs()
+        )
     } else {
         number.to_string()
     }
@@ -373,9 +384,9 @@ mod received_tests {
         assert_eq!(parsed.skipped, 0);
     }
 
-    /// A received exponential histogram is a classic histogram family with power-of-two `le` bounds from its lowest
-    /// populated bucket to its highest, cumulative counts (the negative buckets and the zero count in every bound above
-    /// them), and `+Inf` equal to `_count`.
+    /// A received exponential histogram is a classic histogram family with a power-of-two `le` at the top of each
+    /// populated bucket, cumulative counts (the negative buckets and the zero count in every bound above them), and
+    /// `+Inf` equal to `_count`; a bound far from 1 is written with an exponent, so its line stays short.
     #[test]
     fn received_exponential_histograms_are_classic_buckets() {
         let mut received = Received::default();
@@ -393,12 +404,9 @@ mod received_tests {
         let text = render_received(&received, "");
         let expected = [
             "# TYPE rpc_duration_seconds histogram",
-            r#"rpc_duration_seconds_bucket{le="-4"} 0"#,
             r#"rpc_duration_seconds_bucket{le="-2"} 1"#,
             r#"rpc_duration_seconds_bucket{le="0"} 2"#,
-            r#"rpc_duration_seconds_bucket{le="0.5"} 2"#,
             r#"rpc_duration_seconds_bucket{le="1"} 4"#,
-            r#"rpc_duration_seconds_bucket{le="2"} 4"#,
             r#"rpc_duration_seconds_bucket{le="4"} 9"#,
             r#"rpc_duration_seconds_bucket{le="+Inf"} 9"#,
             "rpc_duration_seconds_sum 3.5",
@@ -406,6 +414,29 @@ mod received_tests {
         ]
         .join("\n");
         assert!(text.starts_with(&expected), "{text}");
+        assert_eq!(super::super::scrape::parse(&text).skipped, 0);
+
+        // the smallest and the largest finite tops, from two deltas merged
+        let mut received = Received::default();
+        for offset in [-1075, 1022] {
+            received.record(&[document(vec![
+                ("series_fingerprint", Value::string("x")),
+                ("name", Value::string("extreme")),
+                ("aggregation", Value::string("exponential_histogram")),
+                (
+                    "exponential_histogram",
+                    moqui_lib::json::from_json(
+                        &serde_json::json!({"count":1,"positive":{"offset":offset,"bucketCounts":[1]}}),
+                    ),
+                ),
+            ])]);
+        }
+        let text = render_received(&received, "");
+        assert!(
+            text.contains("extreme_bucket{le=\"5e-324\"} 1\nextreme_bucket{le=\"8.98846567431158e+307\"} 2\n"),
+            "{text}"
+        );
+        assert!(text.lines().all(|line| line.len() < 80), "{text}");
         assert_eq!(super::super::scrape::parse(&text).skipped, 0);
     }
 }

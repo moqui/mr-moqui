@@ -1,7 +1,9 @@
 //! Running totals of the metrics this server received (OTLP and scrape targets), for the Prometheus text on `/metrics`.
 //! Received points are deltas once decoded, so a sum or histogram series adds them up since start and a gauge keeps its
 //! last value. An exponential histogram series merges its deltas into one exponential histogram at scale 0 or coarser,
-//! which `/metrics` writes as classic power-of-two buckets ([`super::exponential::Histogram::classic`]). Series are keyed
+//! which `/metrics` writes as classic power-of-two buckets ([`super::exponential::Histogram::classic`]); its sum is known
+//! only while every point carried one (OTLP's sum is optional), and once one did not, `_sum` is left out rather than
+//! written short of the observations `_count` holds. Series are keyed
 //! by the decoder's fingerprint and bounded; a series past the bound is counted, not kept.
 use std::collections::{BTreeMap, HashMap};
 
@@ -261,16 +263,17 @@ mod tests {
         assert_eq!(series.kind, Kind::Histogram);
         let histogram = series.exponential.as_ref().unwrap();
         assert_eq!((histogram.count(), histogram.sum()), (10, Some(12.0)));
-        assert_eq!(
-            histogram.classic().unwrap(),
-            [(-2.0, 0), (-1.0, 2), (0.0, 3), (1.0, 3), (2.0, 6), (4.0, 10)]
-        );
+        assert_eq!(histogram.classic().unwrap(), [(-1.0, 2), (0.0, 3), (2.0, 6), (4.0, 10)]);
         // a classic point to the exponential series is a changed shape, and one that does not parse is counted too
         let mut classic = point(serde_json::json!({}));
         classic.insert("aggregation".into(), Value::string("histogram"));
         received.record(&[classic, point(serde_json::json!({"count":1}))]);
         assert_eq!(received.overflow, 2);
         assert_eq!(received.series["e"].exponential.as_ref().unwrap().count(), 10);
+        // a point with no sum leaves the series' sum unknown from then on
+        received.record(&[point(serde_json::json!({"count":1,"zeroCount":1}))]);
+        let histogram = received.series["e"].exponential.as_ref().unwrap();
+        assert_eq!((histogram.count(), histogram.sum()), (11, None));
     }
 
     #[test]
