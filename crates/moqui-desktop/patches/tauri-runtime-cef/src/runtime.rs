@@ -2398,6 +2398,22 @@ impl<T: UserEvent> ApplicationHandler for WinitCefApp<T> {
         );
       }
       WinitWindowEvent::Moved(pos) => {
+        // MR Moqui patch: the views were sized for their root position (patches/README.md),
+        // which framing by a reparenting window manager shifts; after that Chromium sizes a
+        // view again only when it is resized, so one more pass at the first move is enough.
+        #[cfg(any(
+          target_os = "linux",
+          target_os = "dragonfly",
+          target_os = "freebsd",
+          target_os = "netbsd",
+          target_os = "openbsd"
+        ))]
+        if appwindow.cef_host.take_first_move() {
+          let scale = appwindow.scale_factor();
+          for child in &appwindow.children {
+            child.reapply_physical_bounds(scale);
+          }
+        }
         self.emit_window_event(
           window_id,
           WindowEvent::Moved(PhysicalPosition::new(pos.x, pos.y)),

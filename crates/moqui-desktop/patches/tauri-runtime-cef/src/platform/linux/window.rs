@@ -44,6 +44,8 @@ pub(crate) struct CefX11Host {
   background_color_provider: RefCell<Option<gtk::CssProvider>>,
   /// Whether the host is mapped; created mapped, unmapped while it only hosts offscreen webviews.
   mapped: Cell<bool>,
+  /// MR Moqui patch: whether the window manager has placed the toplevel (its first move).
+  placed: Cell<bool>,
 }
 
 /// Geometry of the X11 host, shared with the GTK `layout` handler that keeps it up to date.
@@ -108,6 +110,7 @@ impl CefX11Host {
       geometry,
       background_color_provider: RefCell::new(None),
       mapped: Cell::new(true),
+      placed: Cell::new(false),
     })
   }
 
@@ -139,6 +142,12 @@ impl CefX11Host {
   }
 
   /// Whether the host was resized by GTK since the last time the CEF children were laid out.
+  /// MR Moqui patch: true once, at the toplevel's first move, which a reparenting window
+  /// manager sends once it has framed and placed the window.
+  pub(crate) fn take_first_move(&self) -> bool {
+    !self.placed.replace(true)
+  }
+
   pub(crate) fn take_needs_relayout(&self) -> bool {
     self.geometry.needs_relayout.replace(false)
   }

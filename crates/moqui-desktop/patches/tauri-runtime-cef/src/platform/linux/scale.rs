@@ -104,10 +104,11 @@ const EPSILON: f64 = 1e-6;
 /// pixel bounds divided by the scale (the X11 geometry cache, `ToDIPRect`), so a window whose
 /// origin is off the grid (at 1.25, a root coordinate that is not a multiple of 5) is a DIP
 /// longer than its length divided by the scale, and its page one more: a 95 pixel strip at
-/// 1.25 shows a page 78 CSS pixels tall rather than 76. The length returned is the longest
-/// whose enclosing DIP span is that of `length` on the grid, never more than a pixel off it.
+/// 1.25 shows a page 78 CSS pixels tall rather than 76. The length returned is the longest,
+/// up to `length`, whose enclosing DIP span is that of `length` on the grid. At a scale of 1
+/// or less every length is returned as it is.
 pub(crate) fn chromium_window_length(origin: i32, length: i32, scale: f64) -> i32 {
-  if length <= 0 || !scale.is_finite() || scale <= 0.0 {
+  if length <= 0 || !scale.is_finite() || scale <= 1.0 {
     return length;
   }
   let start = f64::from(origin) / scale;
@@ -117,7 +118,9 @@ pub(crate) fn chromium_window_length(origin: i32, length: i32, scale: f64) -> i3
   }
   let dips = (f64::from(length) / scale - EPSILON).ceil();
   let end = ((first_dip + dips) * scale + EPSILON).floor();
-  (end - f64::from(origin)).clamp(1.0, f64::from(i32::MAX)) as i32
+  // Off the grid a length spans at least the DIPs it does on it, so a fit longer than `length`
+  // means `length` itself spans them: it is never made longer, over the next view.
+  ((end - f64::from(origin)) as i32).clamp(1, length)
 }
 
 /// The DIP span Chromium gives a window of `length` pixels at `origin` (the test's model of
@@ -200,7 +203,7 @@ mod tests {
 
   #[test]
   fn an_off_grid_window_spans_the_dips_of_its_length_on_the_grid() {
-    for scale in [1.0f64, 1.25, 1.5, 2.0, 2.5, 73.0 / 64.0] {
+    for scale in [1.0f64, 1.25, 1.5, 1.75, 2.0, 2.5, 73.0 / 64.0] {
       for origin in 0..40 {
         // A window shorter than a DIP and a pixel cannot fit off the grid; it keeps a pixel.
         for length in (1 + scale.ceil() as i32)..200 {
@@ -210,8 +213,10 @@ mod tests {
             (f64::from(length) / scale - EPSILON).ceil() as i32,
             "origin {origin}, length {length}, scale {scale}"
           );
+          // Never longer than asked, so never over the next view, and less than a DIP and a
+          // pixel shorter.
           assert!(
-            (fitted - length).abs() <= scale.ceil() as i32,
+            fitted <= length && length - fitted <= scale.ceil() as i32,
             "origin {origin}, length {length}, scale {scale}: {fitted}"
           );
         }
@@ -220,11 +225,12 @@ mod tests {
   }
 
   #[test]
-  fn whole_dips_never_grow() {
-    // A length of whole DIPs (76 CSS pixels at 1.25 is 95) never comes out longer.
-    for origin in 0..40 {
-      for length in (5..1000).step_by(5) {
-        assert!(chromium_window_length(origin, length, 1.25) <= length);
+  fn a_scale_of_one_or_less_keeps_every_length() {
+    for scale in [0.5, 0.8, 1.0] {
+      for origin in 0..10 {
+        for length in 1..50 {
+          assert_eq!(chromium_window_length(origin, length, scale), length);
+        }
       }
     }
   }

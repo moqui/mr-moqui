@@ -70,6 +70,15 @@ impl AppWebview {
     if let Some(view) = &self.offscreen {
       return Some(view.bounds());
     }
+    // MR Moqui patch: the bounds asked for, not the X11 window's, which may be a pixel short so
+    // that Chromium sizes it right (`apply_physical_bounds`): read back into `set_bounds` (a
+    // move, a reparent) the window's would shrink a little more each time.
+    if let Some((x, y, width, height)) = self.requested_bounds.get() {
+      return Some(Rect {
+        position: PhysicalPosition::new(x, y).into(),
+        size: PhysicalSize::new(width.max(1) as u32, height.max(1) as u32).into(),
+      });
+    }
     let xid = self.xid();
 
     with_cef_display(None, |xlib, display| unsafe {
@@ -153,12 +162,17 @@ impl AppWebview {
 
   pub(crate) fn apply_physical_bounds(&self, scale: f64, x: i32, y: i32, width: i32, height: i32) {
     let xid = self.xid();
+    self.requested_bounds.set(Some((x, y, width, height)));
 
     with_cef_display((), |xlib, display| unsafe {
       // MR Moqui patch: Chromium takes the window's DIP size from its root position, so a
       // window off the scale's grid is sized to come out as long as one on it
-      // (`scale::chromium_window_length`, patches/README.md).
-      let (width, height) = match root_origin(xlib, display, xid, x, y) {
+      // (`scale::chromium_window_length`, patches/README.md). Finding the root position costs
+      // two round trips (`root_origin`), at a scale above 1 only.
+      let (width, height) = match (scale > 1.0)
+        .then(|| root_origin(xlib, display, xid, x, y))
+        .flatten()
+      {
         Some((root_x, root_y)) => (
           super::scale::chromium_window_length(root_x, width, scale),
           super::scale::chromium_window_length(root_y, height, scale),
@@ -173,15 +187,28 @@ impl AppWebview {
         width.max(1) as u32,
         height.max(1) as u32,
       );
-      // `with_cef_display` issues an `XFlush` once the closure returns, so a
-      // blocking `XSync` round-trip here just stalls every resize frame.
+      // `with_cef_display` issues an `XFlush` once the closure returns, so a blocking `XSync`
+      // round-trip here would stall every resize frame; above a scale of 1 `root_origin`'s two
+      // round trips are paid anyway, once per view resized.
     });
+  }
+
+  /// MR Moqui patch: the bounds last asked for applied again, which sizes the window for its
+  /// root position now (`apply_physical_bounds`).
+  pub(crate) fn reapply_physical_bounds(&self, scale: f64) {
+    if self.offscreen.is_some() {
+      return;
+    }
+    if let Some((x, y, width, height)) = self.requested_bounds.get() {
+      self.host.notify_move_or_resize_started();
+      self.apply_physical_bounds(scale, x, y, width, height);
+      self.host.was_resized();
+    }
   }
 }
 
 /// MR Moqui patch: where `(x, y)` of the parent of `xid` is on the root window, which is the
-/// origin `xid` has once moved there. Two round trips, as a resize of a view is not frequent
-/// enough for them to show.
+/// origin `xid` has once moved there. Two round trips.
 unsafe fn root_origin(
   xlib: &xlib::Xlib,
   display: *mut xlib::Display,
