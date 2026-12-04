@@ -44,7 +44,109 @@
     // a message's changes the host's outbox keeps with a server at clientApi 4 (moqui_client::sync::outbox MESSAGE_KINDS)
     const CHANGE_KINDS = ["chat-edit", "chat-redact", "chat-react", "poll-vote"];
 
+    // ---- a WebM's duration (a voice note): MediaRecorder writes its Segment Info without one, so a player shows no length
+    // or seek bar. EBML: an element is its id (a variable-length integer with its marker bits), its size (one with them
+    // cleared; all ones is unknown) and its data ----
+    const EBML_HEADER = 0x1a45dfa3;
+    const SEGMENT = 0x18538067;
+    const INFO = 0x1549a966;
+    const TIMECODE_SCALE = 0x2ad7b1;
+    const DURATION = 0x4489;
+    // a variable-length integer at pos: its width, its value without the marker (or with it: an id) and whether it is all ones
+    const readVint = (bytes, pos, keepMarker) => {
+        if (pos >= bytes.length) return null;
+        const first = bytes[pos];
+        let width = 1;
+        let mask = 0x80;
+        while (width <= 8 && !(first & mask)) { width++; mask >>= 1; }
+        if (width > 8 || pos + width > bytes.length) return null;
+        let value = keepMarker ? first : first & (mask - 1);
+        let ones = (first & (mask - 1)) === mask - 1;
+        for (let i = 1; i < width; i++) {
+            value = value * 256 + bytes[pos + i];
+            if (bytes[pos + i] !== 0xff) ones = false;
+        }
+        return { width, value, unknown: ones };
+    };
+    // a size in width bytes, or null when it does not fit (all ones is kept for unknown)
+    const sizeBytes = (value, width) => {
+        if (value >= Math.pow(2, 7 * width) - 1) return null;
+        const out = new Uint8Array(width);
+        let rest = value;
+        for (let i = width - 1; i >= 0; i--) { out[i] = rest % 256; rest = Math.floor(rest / 256); }
+        out[0] |= 0x80 >> (width - 1);
+        return out;
+    };
+    const element = (bytes, pos) => {
+        const id = readVint(bytes, pos, true);
+        const size = id && readVint(bytes, pos + id.width, false);
+        if (!size) return null;
+        return { id: id.value, start: pos, sizeAt: pos + id.width, size, dataAt: pos + id.width + size.width,
+            end: size.unknown ? Infinity : pos + id.width + size.width + size.value };
+    };
+    const uintOf = (bytes, from, to) => { let value = 0; for (let i = from; i < to; i++) value = value * 256 + bytes[i]; return value; };
+    /** A WebM (bytes, a Uint8Array) with its Segment Info's Duration set to millis: written in place when there is one, else
+     *  added, with the Info's size (and the Segment's, when known) made larger. The bytes as they were when they are not
+     *  a WebM whose Info is found. */
+    function webmWithDuration(bytes, millis) {
+        const header = element(bytes, 0);
+        if (!header || header.id !== EBML_HEADER || header.end === Infinity) return bytes;
+        const segment = element(bytes, header.end);
+        if (!segment || segment.id !== SEGMENT) return bytes;
+        let info = null;
+        for (let pos = segment.dataAt; pos < Math.min(segment.end, bytes.length);) {
+            const child = element(bytes, pos);
+            if (!child) return bytes;
+            if (child.id === INFO) { info = child; break; }
+            if (child.end === Infinity) return bytes;
+            pos = child.end;
+        }
+        if (!info || info.end === Infinity || info.end > bytes.length) return bytes;
+        let scale = 1000000;
+        let duration = null;
+        for (let pos = info.dataAt; pos < info.end;) {
+            const child = element(bytes, pos);
+            if (!child || child.end > info.end) return bytes;
+            if (child.id === TIMECODE_SCALE) scale = uintOf(bytes, child.dataAt, child.end) || scale;
+            if (child.id === DURATION) duration = child;
+            pos = child.end;
+        }
+        // the Duration is in the segment's ticks: TimecodeScale nanoseconds each (a millisecond by default)
+        const ticks = Math.max(0, Number(millis) || 0) * 1000000 / scale;
+        if (duration && (duration.size.value === 8 || duration.size.value === 4)) {
+            const out = bytes.slice();
+            const view = new DataView(out.buffer, out.byteOffset + duration.dataAt, duration.size.value);
+            if (duration.size.value === 8) view.setFloat64(0, ticks); else view.setFloat32(0, ticks);
+            return out;
+        }
+        if (duration) return bytes;
+        const added = new Uint8Array(11);
+        added.set([0x44, 0x89, 0x88]);
+        new DataView(added.buffer).setFloat64(3, ticks);
+        const infoSize = sizeBytes(info.size.value + added.length, info.size.width) || sizeBytes(info.size.value + added.length, 8);
+        const grown = added.length + infoSize.length - info.size.width;
+        let segmentSize = null;
+        if (!segment.size.unknown) {
+            segmentSize = sizeBytes(segment.size.value + grown, segment.size.width);
+            if (!segmentSize) return bytes;
+        }
+        const out = new Uint8Array(bytes.length + grown);
+        let at = 0;
+        const put = (part) => { out.set(part, at); at += part.length; };
+        if (segmentSize) {
+            put(bytes.subarray(0, segment.sizeAt));
+            put(segmentSize);
+            put(bytes.subarray(segment.dataAt, info.sizeAt));
+        } else put(bytes.subarray(0, info.sizeAt));
+        put(infoSize);
+        put(bytes.subarray(info.dataAt, info.end));
+        put(added);
+        put(bytes.subarray(info.end));
+        return out;
+    }
+
     const chat = {
+        webmWithDuration,
         labels: { statusOnline: "Online", statusAway: "Away", statusDnd: "Do not disturb", statusInvisible: "Invisible", statusOffline: "Offline",
             setStatus: "Set a status message", clearStatus: "Clear status message", statusText: "What's your status?", emoji: "Emoji",
             clearAfter: "Clear after", dontClear: "Don't clear", minutes30: "30 minutes", hour1: "1 hour", hours4: "4 hours", today: "Today",

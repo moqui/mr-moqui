@@ -765,7 +765,7 @@ test("the Inbox: a thread change that conflicted says it changed on the server a
     assert.equal(kept.get("ironstone.compose.email.E123"), edited, "the offline edits kept as they were");
 });
 
-test("Compose: offline, an internal message waits in the outbox where the server takes its send once, and a server draft's send carries its stamp", async () => {
+test("Compose: offline, an internal message waits in the outbox where the server takes its send once; a server draft's saves and send carry its stamp, and a file dropped while it sends is refused", async () => {
     const readyCompose = async (matches, description) => {
         const current = await until(() => {
             const candidate = root.$refs.view;
@@ -812,9 +812,29 @@ test("Compose: offline, an internal message waits in the outbox where the server
     compose = await open("/qapps/BasicComms/Inbox/Compose?emailMessageId=E5", "compose");
     compose = await readyCompose(current => current.query.emailMessageId === 'E5' && current.draft.emailMessageId === 'E5' &&
         current.draftStamp === 1234, 'the server draft');
+    // online, its saves carry the stamp it last had: the one it opened with, then the one its save answered
+    server.online = true;
+    const saves = () => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.emailMessageId === "E5");
+    compose.draft.subject = "Plan again";
+    assert.equal(await compose.save(true), true, "saved");
+    assert.equal(saves().slice(-1)[0].params.baseStamp, "1234", "the stamp it opened with");
+    compose.draft.subject = "Plan once more";
+    assert.equal(await compose.save(true), true, "saved again");
+    assert.equal(saves().slice(-1)[0].params.baseStamp, "77", "the stamp the last save answered");
+    // a send under way: a file dropped or picked has no draft to go to, so it is refused and nothing goes up
+    const uploads = asked("/apps/BasicComms/Inbox/Compose/upload", "POST").length;
+    compose.sending = true;
+    await Vue.nextTick();
+    const attach = document.querySelector(".m-compose [aria-label='Attach files']");
+    assert.ok(attach && (attach.disabled || attach.classList.contains("disabled")), "Attach is off while it sends");
+    compose.onDrop({ dataTransfer: { files: [new File(["x"], "late.txt", { type: "text/plain" })] } });
+    compose.onPicked([new File(["y"], "picked.txt", { type: "text/plain" })]);
+    assert.equal(asked("/apps/BasicComms/Inbox/Compose/upload", "POST").length, uploads, "nothing uploaded while it sends");
+    compose.sending = false;
+    server.online = false;
     compose.send();
     const mail = await until(() => host.added.find((op) => op.kind === "mail-send" && op.payload.fields.emailMessageId === "E5"), "the send queued");
-    assert.equal(mail.payload.fields.baseStamp, "1234");
+    assert.equal(mail.payload.fields.baseStamp, "77");
     assert.equal(mail.id, "mE5", "by the draft's clientRef");
     server.online = true;
     server.compose = null;

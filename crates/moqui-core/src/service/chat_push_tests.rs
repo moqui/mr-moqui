@@ -935,6 +935,79 @@ fn pending_pushes_merge_per_device_and_room() {
     assert_eq!(outbox(&bed.facade, "BOB-PHONE").len(), 2);
 }
 
+/// A device's pushes of a room go in order: a message written while the room's push is held by a worker (another
+/// node's send) waits until that lease ends, and one due meanwhile is not sent while the older one is held.
+#[test]
+fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let phone = |net: &Recorder| -> Vec<Post> {
+        net.take()
+            .into_iter()
+            .filter(|post| post.device == "BOB-PHONE")
+            .collect()
+    };
+    bed.net.answer(
+        "BOB-PHONE",
+        &[Sent::Retry {
+            after_millis: None,
+            error: "503".to_string(),
+        }],
+    );
+    login("alice");
+    send(&bed.room, "<p>one</p>", &[]);
+    run(bed.now);
+    bed.net.take();
+    // another node takes the first push to send it again
+    let first = field(&outbox(&bed.facade, "BOB-PHONE")[0], "pushOutboxId");
+    let lease_end = bed.now + 2_000 + LEASE_MILLIS;
+    update(
+        &bed.facade,
+        OUTBOX,
+        &[("pushOutboxId", &first)],
+        &[
+            ("leaseOwner", text("other-node")),
+            ("leaseExpiresDate", stamp(lease_end)),
+        ],
+    );
+    send(&bed.room, "<p>two</p>", &[]);
+    run(bed.now + 3_000);
+    assert!(phone(&bed.net).is_empty(), "not sent past the held push");
+    let pushes = outbox(&bed.facade, "BOB-PHONE");
+    assert_eq!(pushes.len(), 2, "not merged into the held push");
+    assert_eq!(field(&pushes[0], "pushOutboxId"), first);
+    let second = field(&pushes[1], "pushOutboxId");
+    assert_eq!(millis_of(&pushes[1], "nextAttemptDate"), Some(lease_end));
+
+    // due while the older one is still held: it waits
+    update(
+        &bed.facade,
+        OUTBOX,
+        &[("pushOutboxId", &second)],
+        &[("nextAttemptDate", stamp(bed.now + 3_000))],
+    );
+    run(bed.now + 4_000);
+    assert!(phone(&bed.net).is_empty(), "deferred behind the older push");
+    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "attemptCount"), "0");
+
+    // the other node sent it: the newer goes
+    update(
+        &bed.facade,
+        OUTBOX,
+        &[("pushOutboxId", &first)],
+        &[
+            ("statusEnumId", text("PosSent")),
+            ("leaseOwner", Value::Null),
+            ("leaseExpiresDate", Value::Null),
+        ],
+    );
+    run(bed.now + 5_000);
+    let posts = phone(&bed.net);
+    assert_eq!(posts.len(), 1);
+    assert_eq!(payload(&posts[0])["snippet"], "two");
+    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "statusEnumId"), "PosSent");
+}
+
 /// FCM 429 and 5xx wait with backoff and jitter, or the Retry-After FCM gave, and the push fails after its tries; the
 /// device keeps its counts.
 #[test]

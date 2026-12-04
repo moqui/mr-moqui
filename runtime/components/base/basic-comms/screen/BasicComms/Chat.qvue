@@ -1575,17 +1575,31 @@ const composerTemplate = `
         <span v-if="meshLimit != null" class="text-caption q-mr-xs m-chat-mesh-count" :class="meshUsed > meshLimit ? 'text-negative' : 'm-muted'">{{meshUsed}}/{{meshLimit}}</span>
         <q-btn flat round dense size="sm" icon="sym_o_attach_file" class="m-chat-attach" :aria-label="room.t('Attach files')" :disable="room.offline" @click="attachClick">
             <q-tooltip>{{room.offline ? room.t('Files go up when you are back online') : room.t('Attach files')}}</q-tooltip>
-            <!-- on a phone (bubbles): the camera, the gallery or a file -->
-            <q-menu v-if="room.phoneAttach" anchor="top left" self="bottom left"><q-list class="m-chat-attach-menu" style="min-width:200px">
-                <q-item clickable v-close-popup data-attach="camera" @click="pickNative('camera')"><q-item-section avatar><q-icon name="sym_o_photo_camera"></q-icon></q-item-section>
+            <!-- in bubbles (a phone, a narrow room): a menu, with the camera and the gallery on a phone, and the composer's
+                stickers, poll, card and event, whose buttons the row leaves out there so the editor keeps its width -->
+            <q-menu v-if="room.useBubbles" anchor="top left" self="bottom left"><q-list class="m-chat-attach-menu" style="min-width:200px">
+                <q-item v-if="room.phoneAttach" clickable v-close-popup data-attach="camera" @click="pickNative('camera')"><q-item-section avatar><q-icon name="sym_o_photo_camera"></q-icon></q-item-section>
                     <q-item-section>{{room.t('Camera')}}</q-item-section></q-item>
-                <q-item clickable v-close-popup data-attach="gallery" @click="pickNative('gallery')"><q-item-section avatar><q-icon name="sym_o_photo_library"></q-icon></q-item-section>
+                <q-item v-if="room.phoneAttach" clickable v-close-popup data-attach="gallery" @click="pickNative('gallery')"><q-item-section avatar><q-icon name="sym_o_photo_library"></q-icon></q-item-section>
                     <q-item-section>{{room.t('Photos and videos')}}</q-item-section></q-item>
                 <q-item clickable v-close-popup data-attach="file" @click="pickFiles"><q-item-section avatar><q-icon name="sym_o_draft"></q-icon></q-item-section>
                     <q-item-section>{{room.t('File')}}</q-item-section></q-item>
                 <q-item clickable v-close-popup data-attach="location" @click="room.openLocation(threadRoot || null)"><q-item-section avatar><q-icon name="sym_o_location_on"></q-icon></q-item-section>
                     <q-item-section>{{room.t('Location')}}</q-item-section></q-item>
+                <q-separator class="m-chat-attach-more"></q-separator>
+                <q-item clickable v-close-popup data-attach="stickers" class="m-chat-attach-more" @click="openStickers"><q-item-section avatar><q-icon name="sym_o_sticky_note_2"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Stickers')}}</q-item-section></q-item>
+                <q-item v-if="!room.sealed" clickable v-close-popup data-attach="poll" class="m-chat-attach-more" @click="room.openPoll(threadRoot || null, '')"><q-item-section avatar><q-icon name="sym_o_ballot"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Make a poll')}}</q-item-section></q-item>
+                <q-item v-if="!room.sealed" clickable v-close-popup data-attach="card" class="m-chat-attach-more" @click="room.openCard(threadRoot || null)"><q-item-section avatar><q-icon name="sym_o_view_agenda"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Make a card')}}</q-item-section></q-item>
+                <q-item v-if="!room.sealed" clickable v-close-popup data-attach="event" class="m-chat-attach-more" @click="room.openCalEvent(threadRoot || null, null)"><q-item-section avatar><q-icon name="sym_o_event"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Event')}}</q-item-section></q-item>
             </q-list></q-menu></q-btn>
+        <!-- the stickers from the attach menu, as a sheet -->
+        <q-dialog v-if="room.useBubbles" v-model="stickersOpen" position="bottom">
+            <q-card style="width:100%" class="m-chat-sticker-sheet"><chat-sticker-picker :room="room" @pick="(sticker) => { stickersOpen = false; room.sendSticker(sticker, threadRoot || null); }"></chat-sticker-picker></q-card>
+        </q-dialog>
         <q-btn flat round dense size="sm" icon="sym_o_mood" :aria-label="room.t('Emoji')"><q-tooltip>{{room.t('Emoji')}}</q-tooltip>
             <q-menu ref="emojiMenu" anchor="top left" self="bottom left" class="m-chat-emoji-menu">
                 <m-emoji-picker :user-id="room.me.userId || ''" :autofocus="!room.mobile" @pick="(key) => { $refs.emojiMenu.hide(); insert(key); }"></m-emoji-picker>
@@ -1667,7 +1681,7 @@ const chatComposer = {
     data() {
         composerCount += 1;
         return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false,
-            nextRcsOnly: null };
+            nextRcsOnly: null, stickersOpen: false };
     },
     computed: {
         draftKey() { return draftPrefix() + this.room.roomId + (this.threadRoot ? ':' + this.threadRoot : ''); },
@@ -1835,7 +1849,8 @@ const chatComposer = {
             if (input) input.click();
         },
         // the attach button: the file picker, or on a phone its menu (camera, gallery, file)
-        attachClick() { if (!this.room.phoneAttach) this.pickFiles(); },
+        attachClick() { if (!this.room.useBubbles) this.pickFiles(); },
+        openStickers() { this.room.loadStickers(); this.stickersOpen = true; },
         pickNative(kind) { const input = this.$refs[kind]; if (input) input.click(); },
         onNative(event) {
             const list = Array.from((event.target && event.target.files) || []);
@@ -1905,6 +1920,7 @@ const chatComposer = {
             else voice.recorder.stop();
         },
         voiceStopped(voice) {
+            const elapsed = Date.now() - voice.start;
             clearInterval(voice.timer);
             voice.stream.getTracks().forEach((track) => track.stop());
             if (this.voice && this.voice.id === voice.id) this.voice = null;
@@ -1914,9 +1930,13 @@ const chatComposer = {
             const type = String(voice.recorder.mimeType || voice.chunks[0].type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
             const ext = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' }[type] || 'webm';
             const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.');
-            const file = new File([new Blob(voice.chunks, { type })], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type });
+            const blob = new Blob(voice.chunks, { type });
+            // MediaRecorder's WebM has no duration: the time recorded goes in its Segment Info, so the player shows its length
+            const timed = type === 'audio/webm' && moqui.chat && moqui.chat.webmWithDuration && blob.arrayBuffer
+                ? blob.arrayBuffer().then((buffer) => new Blob([moqui.chat.webmWithDuration(new Uint8Array(buffer), elapsed)], { type }), () => blob)
+                : Promise.resolve(blob);
             // the voice note goes alone: text typed meanwhile and other files stay in the composer
-            this.upload([file]).then(([stored]) => {
+            timed.then((sound) => this.upload([new File([sound], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type })])).then(([stored]) => {
                 if (!stored || !stored.chatAttachmentId) return;
                 this.files = this.files.filter((one) => one.key !== stored.key);
                 return this.room.sendMessage({ body: '', attachmentIds: [stored.chatAttachmentId], files: [stored], threadRoot: this.threadRoot || null });

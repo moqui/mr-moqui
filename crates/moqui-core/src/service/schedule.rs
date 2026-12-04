@@ -28,11 +28,18 @@ use crate::context::Error;
 /// How often the thread looks at the stop flag. A pass runs every `check_interval`.
 const SLICE: Duration = Duration::from_millis(250);
 
+/// The least time between a pass and a catch-up pass that follows it ([`catches_up`]).
+const CATCH_UP_GAP: Duration = Duration::from_secs(1);
+
 /// Java's wait before the first job pass, "to make sure all is loaded and we're past an initial activity burst".
 const INITIAL_DELAY: Duration = Duration::from_secs(120);
 
 pub(crate) fn scheduler_loop(shared: Arc<Shared>) {
     let mut clock = Clock::new(Instant::now(), shared.job_runner, shared.check_interval);
+    // the last pass left due jobs it had no slot for: another runs once a job worker is free, not an interval later,
+    // and at most every CATCH_UP_GAP while jobs keep waiting for one
+    let mut catch_up = false;
+    let mut last_pass = Instant::now();
     loop {
         {
             let state = lock(&shared.state);
@@ -44,18 +51,29 @@ pub(crate) fn scheduler_loop(shared: Arc<Shared>) {
                 return;
             }
         }
-        let (jobs, hooks) = clock.due(Instant::now());
+        let now = Instant::now();
+        let (due, hooks) = clock.due(now);
+        let jobs = due || (catch_up && now.duration_since(last_pass) >= CATCH_UP_GAP && shared.job_slots() > 0);
         if !jobs && !hooks {
             continue;
         }
         let _cleanup = super::pool::WorkCleanup::new(shared.factory());
         if jobs {
-            super::jobs::run_scheduled(&shared);
+            catch_up = catches_up(&super::jobs::run_scheduled(&shared));
+            last_pass = Instant::now();
         }
         if hooks {
             super::pool::run_tick_hook(&shared);
         }
     }
+}
+
+/// Whether a pass left jobs for another as soon as a job worker is free: it had no slot left for some of the jobs it
+/// found (each such pass starts as many as it had slots for, so the passes that follow end). Only a pass at the interval
+/// would otherwise look at them again, by when the first jobs in its order are due again and take the slots (a job due
+/// every minute, later in the order, would wait while more than the job workers' count of such jobs are before it).
+fn catches_up(report: &super::jobs::PassReport) -> bool {
+    report.jobs_not_checked > 0
 }
 
 /// When the scheduler runs a job pass and the tick hooks. Job passes are Java's `scheduleAtFixedRate(jobRunner, 120,

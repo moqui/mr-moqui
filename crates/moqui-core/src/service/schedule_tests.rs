@@ -446,6 +446,45 @@ fn a_pass_with_no_free_slot_checks_no_job() {
     );
 }
 
+/// With fewer job workers than jobs due as often, a pass gives its slots to the jobs that ran least recently: the job
+/// last in the name order runs on the third pass, where name order alone gave every pass's slots to the first jobs;
+/// and a pass that left due jobs without a slot asks for a catch-up pass.
+#[test]
+fn a_job_later_in_the_name_order_is_not_starved_by_jobs_due_as_often() {
+    let world = jobs_world(1, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let slots = usize::try_from(shared.job_slots()).unwrap();
+    assert!(slots > 0);
+    // two passes' worth of jobs before the last one by name, each due every second
+    let mut names: Vec<String> = (0..2 * slots).map(|index| format!("A{index}")).collect();
+    names.push("Z9".to_string());
+    for name in &names {
+        add_job(&world, name, "echo#Note", "* * * * * *", &[]);
+    }
+    let ran = |name: &str| !runs(&world, name).is_empty();
+    for pass in 0..3 {
+        wait_for("the job workers to be free", || {
+            usize::try_from(shared.job_slots()).unwrap() == slots
+        });
+        // past the next second, so each job run before is due again
+        std::thread::sleep(Duration::from_millis(1_050));
+        let report = pools.tick();
+        assert_eq!(report.jobs_run, slots, "pass {pass}: {report:?}");
+        assert!(super::catches_up(&report), "pass {pass} left due jobs: {report:?}");
+        let count = names.iter().filter(|name| ran(name)).count();
+        assert_eq!(
+            count,
+            ((pass + 1) * slots).min(names.len()),
+            "pass {pass} ran jobs not run before"
+        );
+    }
+    assert!(ran("Z9"), "the last job by name ran on the third pass");
+    assert!(!super::catches_up(&super::super::jobs::PassReport::default()));
+}
+
 #[test]
 fn paused_and_future_jobs_do_not_run_and_a_held_lock_blocks_a_job() {
     let world = jobs_world(2, 8);
