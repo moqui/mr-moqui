@@ -306,12 +306,12 @@
         return [CM.EditorView.clickAddsSelectionRange.of((event) => event.altKey), CM.keymap.of(bindings)];
     };
     // The library of keymap `name` (KEYMAP_LIBRARIES), loading it the first time: resolved when it is there, at once for
-    // a keymap that needs none.
+    // a keymap that needs none. CodeMirror's bundle loads first: a keymap's bundle reads its global as it loads.
     editor.loadKeymap = (name) => {
         const library = editor.KEYMAP_LIBRARIES[name];
         if (!library || library.ready()) return Promise.resolve();
         if (!library.loading) {
-            library.loading = moqui.loadScript(library.url, null, library.ready)
+            library.loading = editor.load().then(() => moqui.loadScript(library.url, null, library.ready))
                 .catch((error) => { library.loading = null; throw error; });
         }
         return library.loading;
