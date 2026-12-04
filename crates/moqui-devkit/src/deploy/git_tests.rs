@@ -271,6 +271,7 @@ fn a_working_clone_is_made_and_fast_forwarded_from_a_local_bare_repository() {
         directory: String::new(),
         username: None,
         token: None,
+        one_time_credentials: false,
     };
     let clone = dir.join("cloned");
     git_command(
@@ -916,5 +917,47 @@ fn an_attestation_under_the_previous_secret_is_taken_while_it_is_set() {
     assert_eq!(
         verify_attestation(factory, &text, &signature, now),
         Err(NOT_ACCEPTED.to_string())
+    );
+}
+
+/// DG13: an attested deploy's fetch token is that fetch's alone: the kept repository's row stores no credential of a
+/// one-time fetch, and a deploy by hand still keeps its own for its updates.
+#[test]
+fn a_one_time_fetch_token_is_kept_nowhere() {
+    let (context, entity) = target(&gate_conf());
+    let factory = context.factory();
+    moqui_git::install(factory).unwrap();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let git = moqui_git::provider(factory).unwrap();
+    let kept = |id: &str, one_time: bool| {
+        let scratch = factory.runtime_dir().join("tmp").join(format!("scratch-{id}"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let request = DeployRequest {
+            url: SOURCE_URL.to_string(),
+            branch: "main".to_string(),
+            storage: Storage::Bare,
+            username: Some("deploy".to_string()),
+            token: Some("mqcd_0123".to_string()),
+            one_time_credentials: one_time,
+            ..DeployRequest::default()
+        };
+        super::keep_repository(factory, &git, id, &request, "main", &scratch).unwrap();
+        let row = entity
+            .find("moqui.resource.GitRepository")
+            .unwrap()
+            .condition(moqui_core::entity::Condition::equals(
+                "repositoryId",
+                moqui_lib::object::Value::string(id),
+            ))
+            .one()
+            .unwrap()
+            .unwrap();
+        (super::text(&row, "username"), super::text(&row, "accessToken"))
+    };
+    assert_eq!(kept("component-once", true), (String::new(), String::new()));
+    assert_eq!(
+        kept("component-kept", false),
+        ("deploy".to_string(), "mqcd_0123".to_string())
     );
 }

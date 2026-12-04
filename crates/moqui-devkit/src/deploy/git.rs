@@ -100,6 +100,9 @@ pub struct DeployRequest {
     pub directory: String,
     pub username: Option<String>,
     pub token: Option<String>,
+    /// The credentials are for this fetch alone (an attested deploy's fetch token, DG13): the kept repository's row
+    /// stores none of them.
+    pub one_time_credentials: bool,
 }
 
 /// What deploying would do: the commit fetched and staged, and what loading it would do.
@@ -501,6 +504,17 @@ pub fn preview_update_at(
     name: &str,
     at: Option<&str>,
 ) -> Result<UpdatePreview, String> {
+    preview_update_from(factory, name, at, None)
+}
+
+/// [`preview_update_at`], importing a component kept in the database from `source` (a bare repository fetched for
+/// this update: an attested deploy's fetch with its token, DG13) instead of its stored remote.
+fn preview_update_from(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+    at: Option<&str>,
+    source: Option<&Path>,
+) -> Result<UpdatePreview, String> {
     gate()?;
     let row = deployed_row(factory, name)?
         .filter(|row| text(row, "source") == "git" && text(row, "status") == "deployed")
@@ -528,8 +542,9 @@ pub fn preview_update_at(
             {
                 // the stored URL's host is checked as it is fetched (SEC-TLS-08)
                 let _deny = moqui_core::web::is_production().then(moqui_git::deny_internal);
+                let source = source.map(|path| path.display().to_string());
                 match storage {
-                    Storage::Database => git.import(&id, None).map(|_| ()),
+                    Storage::Database => git.import(&id, source.as_deref()).map(|_| ()),
                     _ => git.fetch(&id).map(|_| ()),
                 }
                 .map_err(|err| err.to_string())?;
@@ -613,6 +628,17 @@ pub fn update_at(
     data_types: &[String],
     at: Option<&str>,
 ) -> LoadReport {
+    update_from(factory, name, data_types, at, None)
+}
+
+/// [`update_at`], importing from `source` ([`preview_update_from`]).
+fn update_from(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+    data_types: &[String],
+    at: Option<&str>,
+    source: Option<&Path>,
+) -> LoadReport {
     let started = std::time::Instant::now();
     let mut report = LoadReport {
         component: name.to_string(),
@@ -623,7 +649,7 @@ pub fn update_at(
         report.problems.push(err);
         return report;
     }
-    let preview = match preview_update_at(factory, name, at) {
+    let preview = match preview_update_from(factory, name, at, source) {
         Ok(preview) if preview.from == preview.to => {
             report.status = "deployed".to_string();
             report.problems.push("up to date".to_string());
@@ -939,13 +965,70 @@ pub fn deploy_attested(
     attestation_text: &str,
     signature: &str,
 ) -> Result<AttestedDeploy, String> {
+    deploy_attested_with(factory, attestation_text, signature, None)
+}
+
+/// [`deploy_attested`] with the source's fetch token for this deploy (DG13): the repository is fetched with it (the
+/// source gives the attested branch at the attested commit, a private repository's too), and it is kept nowhere.
+///
+/// # Errors
+///
+/// As [`deploy_attested`].
+pub fn deploy_attested_with(
+    factory: &Arc<ExecutionContextFactory>,
+    attestation_text: &str,
+    signature: &str,
+    fetch_token: Option<&str>,
+) -> Result<AttestedDeploy, String> {
     let attestation = verify_attestation(
         factory,
         attestation_text,
         signature,
         moqui_core::service::util::now_millis(),
     )?;
-    deploy_checked(factory, attestation, Taken::Attested)
+    let fetch_token = fetch_token.map(str::trim).filter(|token| !token.is_empty());
+    deploy_checked(factory, attestation, Taken::Attested, fetch_token)
+}
+
+/// A scratch repository, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The attested branch fetched with the source's fetch token into a scratch bare repository, for an update to import
+/// (the token is the fetch's alone, never stored). Connects only to a public address in production, as every
+/// component fetch.
+fn fetch_with_token(
+    factory: &Arc<ExecutionContextFactory>,
+    attestation: &moqui_git::ci::attest::Attestation,
+    token: &str,
+) -> Result<Scratch, String> {
+    check_url(&attestation.repository_url)?;
+    let git = provider(factory)?;
+    let stamp = moqui_core::service::util::now_millis();
+    let scratch = Scratch(
+        factory
+            .runtime_dir()
+            .join("tmp")
+            .join(format!("component-deploy-{stamp}")),
+    );
+    let credentials = FetchCredentials {
+        username: Some("deploy".to_string()),
+        token: Some(token.to_string()),
+    };
+    let _deny = moqui_core::web::is_production().then(moqui_git::deny_internal);
+    git.fetch_branch(
+        &scratch.0,
+        &attestation.repository_url,
+        attestation.branch(),
+        &credentials,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(scratch)
 }
 
 /// How an attestation was taken: verified with the secret, or its manager's over the link, a rollback naming its
@@ -991,7 +1074,7 @@ pub fn deploy_managed(
     } else {
         Taken::Managed
     };
-    deploy_checked(factory, attestation, taken)
+    deploy_checked(factory, attestation, taken, None)
 }
 
 /// The deploy of an attestation once it is taken: verified ([`deploy_attested`]), or its manager's over the link
@@ -1000,6 +1083,7 @@ fn deploy_checked(
     factory: &Arc<ExecutionContextFactory>,
     attestation: moqui_git::ci::attest::Attestation,
     taken: Taken,
+    fetch_token: Option<&str>,
 ) -> Result<AttestedDeploy, String> {
     let managed = taken != Taken::Attested;
     let name = attestation.component.clone();
@@ -1041,7 +1125,12 @@ fn deploy_checked(
             }
             // a rollback goes to its commit, below the branch's head; any other deploy only to the head
             let at = (taken == Taken::ManagedRollback).then_some(attestation.commit_id.as_str());
-            let preview = preview_update_at(factory, &name, at)?;
+            // with the source's fetch token: the branch fetched with it, into a scratch repository the update imports
+            let fetched = fetch_token
+                .map(|token| fetch_with_token(factory, &attestation, token))
+                .transpose()?;
+            let source = fetched.as_ref().map(|scratch| scratch.0.as_path());
+            let preview = preview_update_from(factory, &name, at, source)?;
             if preview.to != attestation.commit_id {
                 return Err(format!(
                     "the branch {} is at {}, the attestation is for {}: deploy its new head",
@@ -1053,7 +1142,7 @@ fn deploy_checked(
             if preview.from == preview.to {
                 done.status = "up-to-date".to_string();
             } else {
-                let report = update_at(factory, &name, &data_types, at);
+                let report = update_from(factory, &name, &data_types, at, source);
                 if report.status == "failed" {
                     return Err(format!("{name} was not updated: {}", report.problems.join("; ")));
                 }
@@ -1066,6 +1155,9 @@ fn deploy_checked(
                 url: attestation.repository_url.clone(),
                 branch: attestation.branch().to_string(),
                 storage: Storage::Database,
+                username: fetch_token.map(|_| "deploy".to_string()),
+                token: fetch_token.map(str::to_string),
+                one_time_credentials: fetch_token.is_some(),
                 ..DeployRequest::default()
             };
             let staged = preview(factory, &request)?;
@@ -1531,8 +1623,13 @@ fn keep_repository(
         row.set("remoteUrl", Value::string(request.url.trim()));
         row.set("branch", Value::string(branch));
         row.set("localPath", Value::string(local_path.as_str()));
-        row.set("username", request.username.clone().map_or(Value::Null, Value::string));
-        row.set("accessToken", request.token.clone().map_or(Value::Null, Value::string));
+        // an attested deploy's fetch token is this fetch's alone (DG13): stored nowhere
+        let kept = |value: &Option<String>| match value {
+            Some(value) if !request.one_time_credentials => Value::string(value),
+            _ => Value::Null,
+        };
+        row.set("username", kept(&request.username));
+        row.set("accessToken", kept(&request.token));
         row.set(
             "description",
             Value::string(format!(
@@ -1775,6 +1872,8 @@ fn request_of(row: &moqui_core::entity::EntityValue) -> DeployRequest {
         directory: String::new(),
         username: optional("username"),
         token: optional("accessToken"),
+        // what the row kept is kept: never a one-time token, which no row stores
+        one_time_credentials: false,
     }
 }
 
@@ -1829,8 +1928,13 @@ fn record_staged(
         row.set("remoteUrl", Value::string(request.url.trim()));
         row.set("branch", Value::string(branch));
         row.set("commitId", Value::string(commit));
-        row.set("username", request.username.clone().map_or(Value::Null, Value::string));
-        row.set("accessToken", request.token.clone().map_or(Value::Null, Value::string));
+        // an attested deploy's fetch token is this fetch's alone (DG13): stored nowhere
+        let kept = |value: &Option<String>| match value {
+            Some(value) if !request.one_time_credentials => Value::string(value),
+            _ => Value::Null,
+        };
+        row.set("username", kept(&request.username));
+        row.set("accessToken", kept(&request.token));
         row.set("status", Value::string("staged"));
         row.set("lastReport", Value::string(report.as_str()));
         row.set("changedDate", moqui_core::service::util::now_stamp());

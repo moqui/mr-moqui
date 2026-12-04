@@ -15,7 +15,8 @@
 //! The tokens of the engine (plans/Dogfood.md §8.3, docs/interfaces/Pipelines.md "Job tokens"): random, stored only as
 //! their SHA-256. A job token is good for one job run while it runs: it reads that repository at that commit over
 //! git HTTP and calls the runner endpoints of that job, and nothing else. A runner token is a registered runner's; a
-//! pool token registers one.
+//! pool token registers one. A deploy token is a deployment's while its deploy step posts: the target fetches the
+//! deployment's branch with it, at the deployment's commit, and nothing else (plans/Dogfood.md DG13).
 
 use sha2::{Digest, Sha256};
 
@@ -24,12 +25,14 @@ use moqui_lib::object::Value;
 use moqui_core::context::Error;
 use moqui_core::entity::EntityFacade;
 
-use super::{field, millis, now_millis, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
+use super::{field, millis, now_millis, DEPLOYMENT, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
 
 /// A job token starts with this, so the git server and the runner endpoints tell it from an access token.
 pub const JOB_PREFIX: &str = "mqcj_";
 pub const RUNNER_PREFIX: &str = "mqcr_";
 pub const POOL_PREFIX: &str = "mqcp_";
+/// A deployment's fetch token ([`deploy_token`]).
+pub const DEPLOY_PREFIX: &str = "mqcd_";
 
 /// The SHA-256 of a token, lowercase hex: what is stored.
 pub fn hash(token: &str) -> String {
@@ -212,4 +215,58 @@ pub fn pool_of(entity: &EntityFacade, token: &str) -> Result<Option<String>, Err
         .one()?
         .filter(|row| millis(row, "registrationTokenExpireDate").is_some_and(|expires| expires > now_millis()))
         .and_then(|row| field(&row, "runnerPoolId")))
+}
+
+/// What a deploy token stands for: the deployment, and what its target fetches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeployAuth {
+    pub deployment_id: String,
+    pub repository_id: String,
+    pub commit_id: String,
+    /// The branch the target fetches (`refs/heads/...`), advertised at `commit_id`.
+    pub ref_name: String,
+}
+
+/// What a deploy token is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeployToken {
+    /// The token of a deployment whose deploy step is posting, within its time.
+    Active(DeployAuth),
+    /// Not a deploy token this server made, or one whose step ended (its hash is cleared then): 401.
+    Unknown,
+}
+
+/// What `token` is: the fetch token of a deployment whose deploy step is under way (`deploying`, before
+/// `fetchTokenExpireDate`), or unknown.
+pub fn deploy_token(entity: &EntityFacade, token: &str) -> Result<DeployToken, Error> {
+    if !well_formed(token, DEPLOY_PREFIX) {
+        return Ok(DeployToken::Unknown);
+    }
+    let _rows = crate::rows_guard();
+    let Some(row) = entity
+        .find(DEPLOYMENT)?
+        .eq("fetchTokenHash", Value::string(hash(token)))
+        .one()?
+    else {
+        return Ok(DeployToken::Unknown);
+    };
+    if field(&row, "statusId").as_deref() != Some("deploying")
+        || millis(&row, "fetchTokenExpireDate").is_none_or(|expires| expires <= now_millis())
+    {
+        return Ok(DeployToken::Unknown);
+    }
+    let (Some(deployment_id), Some(repository_id), Some(commit_id), Some(ref_name)) = (
+        field(&row, "deploymentId"),
+        field(&row, "repositoryId"),
+        field(&row, "commitId"),
+        field(&row, "refName"),
+    ) else {
+        return Ok(DeployToken::Unknown);
+    };
+    Ok(DeployToken::Active(DeployAuth {
+        deployment_id,
+        repository_id,
+        commit_id,
+        ref_name,
+    }))
 }

@@ -330,8 +330,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="environmentId" type="id"/>
         <field name="environmentName" type="text-medium"/>
         <field name="commitId" type="text-short"/>
-        <field name="refName" type="text-medium"><description>The branch deployed (refs/heads/...); the commit was its
-            head when asked for, and the target deploys it only while it still is</description></field>
+        <field name="refName" type="text-medium"><description>The branch deployed (refs/heads/...); the commit is its
+            head when asked for, or an older commit of it (a tag's, or one asked for: plans/Dogfood.md DG13), which the
+            target fetches as the branch's head through the deployment's fetch token</description></field>
+        <field name="tagName" type="text-medium"><description>The tag deployed (refs/tags/...), when a tag was asked
+            for: its commit is on refName</description></field>
+        <field name="fetchTokenHash" type="text-short"><description>The SHA-256 of the deploy step's fetch token
+            (mqcd_...), with which the target fetches the repository from this server, given its branch at the
+            deployment's commit; set while the step posts and cleared when it ends</description></field>
+        <field name="fetchTokenExpireDate" type="date-time"/>
         <field name="componentName" type="text-medium"><description>The component.xml name at the commit, set by the
             deploy step</description></field>
         <field name="pipelineRunId" type="id"><description>The run of the environment's pipeline with the deploy event</description></field>
@@ -360,6 +367,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_DEPLOY_ENV"><index-field name="environmentId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_REPO"><index-field name="repositoryId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_RUN"><index-field name="pipelineRunId"/></index>
+        <index name="GIT_DEPLOY_FETCH"><index-field name="fetchTokenHash"/></index>
         <seed-data>
             <moqui.security.user.NotificationTopic topic="GitDeployment" description="A deployment waits for approval or ended"
                     typeString="info" showAlert="Y" persistOnSend="Y" receiveNotifications="Y"/>

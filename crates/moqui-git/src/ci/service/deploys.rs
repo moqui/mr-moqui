@@ -64,9 +64,12 @@ fn environment_of(facade: &EntityFacade, parameters: &Parameters, repository: &s
     found
 }
 
-/// `request#GitDeployment`: deploy the head of a branch (`refName`, the default branch when empty; `commitId`, when
-/// given, must be its head) to an environment of the repository, as the caller. Needs the update right; the branch
-/// must be protected or one the environment's `allowedRefs` names (one no branch rule protects waits for an approver);
+/// `request#GitDeployment`: deploy a commit of a branch (`refName`, the default branch when empty) to an environment of
+/// the repository, as the caller: its head, or `commitId` when given (an older commit of the branch, DG13); or a tag
+/// (`refName` `refs/tags/...`), whose commit must be on the branch `branch` (the default branch when empty). A commit
+/// that is not the branch's head deploys only to a target that fetches from this server (no `cloneUrl`, no managed
+/// instances), which its fetch token gives the branch at that commit. Needs the update right; the branch, and a tag,
+/// must be protected or named by the environment's `allowedRefs` (one no branch rule protects waits for an approver);
 /// the environment must name its pipeline, and the managed instances' environment or its target and the vault of its
 /// token. Out: `deploymentId`, `statusId`, `pipelineRunId`, `message`.
 fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -99,47 +102,114 @@ fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out
     }
     let Some(provider) = provider() else { return none() };
     let repo = provider.repo(&repository)?;
-    let ref_name = match text(parameters, "refName") {
-        Some(name) if name.starts_with("refs/") => name,
-        Some(name) => crate::ops::branch_ref(&name),
-        None => crate::ops::branch_ref(&repo.definition.branch),
+    let as_branch = |name: String| {
+        if name.starts_with("refs/") {
+            name
+        } else {
+            crate::ops::branch_ref(&name)
+        }
+    };
+    // a tag deploys along a branch: the one named, else the default
+    let tag_ref = text(parameters, "refName").filter(|name| name.starts_with("refs/tags/"));
+    let ref_name = match (&tag_ref, text(parameters, "refName")) {
+        (Some(_), _) => {
+            text(parameters, "branch").map_or_else(|| crate::ops::branch_ref(&repo.definition.branch), as_branch)
+        }
+        (None, Some(name)) => as_branch(name),
+        (None, None) => crate::ops::branch_ref(&repo.definition.branch),
     };
     if !ref_name.starts_with("refs/heads/") {
-        add_error("a deployment is of a branch: the target fetches the branch and deploys its head");
+        add_error("a deployment is along a branch (refName, or branch for a tag): the target fetches the branch");
         return none();
     }
     let Some(head) = provider.resolve_commit(&repository, &ref_name)? else {
         add_error(format!("repository {repository} has no {ref_name}"));
         return none();
     };
-    let head = head.to_string();
-    if let Some(asked) = text(parameters, "commitId") {
-        let resolved = provider.resolve_commit(&repository, &asked)?.map(|id| id.to_string());
-        if resolved.as_deref() != Some(head.as_str()) {
+    let resolved = |revision: &str| -> Result<Option<gix::ObjectId>, moqui_core::context::Error> {
+        provider.resolve_commit(&repository, revision)
+    };
+    let tagged = match &tag_ref {
+        Some(tag) => {
+            let Some(at) = resolved(tag)? else {
+                add_error(format!("repository {repository} has no {tag}"));
+                return none();
+            };
+            Some(at)
+        }
+        None => None,
+    };
+    let asked = match text(parameters, "commitId") {
+        Some(asked) => {
+            let Some(at) = resolved(&asked)? else {
+                add_error(format!("repository {repository} has no commit {asked}"));
+                return none();
+            };
+            if tagged.is_some_and(|tagged| tagged != at) {
+                add_error(format!(
+                    "commit {asked} is not the commit of {}",
+                    tag_ref.clone().unwrap_or_default()
+                ));
+                return none();
+            }
+            Some(at)
+        }
+        None => None,
+    };
+    let commit = tagged.or(asked).unwrap_or(head);
+    if commit != head {
+        // an older commit of the branch (a tag's, or one asked for): only along the branch, and only to a target that
+        // fetches it from this server with the deploy step's token, which is given the branch at this commit
+        let on_branch = crate::revwalk::is_ancestor(repo.store.as_ref(), &commit, &head)?;
+        if !on_branch {
             add_error(format!(
-                "commit {asked} is not the head of {ref_name}: the target deploys a branch's head, so deploy the head"
+                "commit {} is not on {ref_name}: a deployment is of a commit of its branch",
+                deploy::short(&commit.to_string())
+            ));
+            return none();
+        }
+        if deploy::instance_environment(&environment).is_some() || field(&environment, "cloneUrl").is_some() {
+            add_error(format!(
+                "environment {name} fetches from elsewhere (a cloneUrl, or managed instances): it deploys a branch's \
+                 head only, so deploy the head"
             ));
             return none();
         }
     }
     let protected = {
         let _rows = crate::rows_guard();
-        crate::ci::trust::is_protected(facade, &repository, Event::Deploy, &ref_name)?
+        let branch = crate::ci::trust::is_protected(facade, &repository, Event::Deploy, &ref_name)?;
+        let tag = match &tag_ref {
+            Some(tag) => crate::ci::trust::is_protected(facade, &repository, Event::Deploy, tag)?,
+            None => true,
+        };
+        (branch, tag)
     };
-    if !protected && !crate::ci::trust::allowed_ref(&environment, &ref_name) {
+    if !protected.0 && !crate::ci::trust::allowed_ref(&environment, &ref_name) {
         add_error(format!(
             "environment {name} takes protected branches and those its allowedRefs names; {ref_name} is neither"
         ));
         return none();
     }
+    if let Some(tag) = &tag_ref {
+        if !protected.1 && !crate::ci::trust::allowed_ref(&environment, tag) {
+            add_error(format!(
+                "environment {name} takes protected tags and those its allowedRefs names; {tag} is neither"
+            ));
+            return none();
+        }
+    }
     let requested = deploy::request(
         &provider,
         facade,
         &environment,
-        &ref_name,
-        &head,
+        &deploy::Along {
+            ref_name: &ref_name,
+            commit_id: &commit.to_string(),
+            tag: tag_ref.as_deref(),
+        },
         current_user(),
-        protected,
+        protected.0 && protected.1,
     )?;
     Ok(out([
         ("deploymentId", Value::string(&requested.deployment_id)),

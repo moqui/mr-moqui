@@ -34,9 +34,23 @@ fn request(lines: &[String]) -> Vec<u8> {
 fn a_job_tokens_fetch_is_refused_deepen_relative() {
     let commit = ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
     let want = format!("want {commit}");
-    assert!(check_request(&request(&[want.clone(), "deepen 1".into()]), &commit, 50).is_ok());
+    assert!(check_request(&request(&[want.clone(), "deepen 1".into()]), &commit, Some(50)).is_ok());
     let v2 = request(&[want.clone(), "deepen 1".into(), "deepen-relative".into()]);
-    assert!(check_request(&v2, &commit, 50).is_err());
+    assert!(check_request(&v2, &commit, Some(50)).is_err());
     let v0 = request(&[format!("{want} multi_ack deepen-relative"), "deepen 1".into()]);
-    assert!(check_request(&v0, &commit, 50).is_err());
+    assert!(check_request(&v0, &commit, Some(50)).is_err());
+}
+
+/// DG13: a deploy token's fetch is of its commit alone, at any depth (the target keeps the history): no depth is
+/// asked for, another commit is refused, and so is `deepen-relative`.
+#[test]
+fn a_deploy_tokens_fetch_takes_its_commit_at_any_depth() {
+    let commit = ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
+    let other = ObjectId::from_hex(b"2222222222222222222222222222222222222222").unwrap();
+    assert!(check_request(&request(&[format!("want {commit}")]), &commit, None).is_ok());
+    assert!(check_request(&request(&[format!("want {other}")]), &commit, None).is_err());
+    let relative = request(&[format!("want {commit}"), "deepen 1".into(), "deepen-relative".into()]);
+    assert!(check_request(&relative, &commit, None).is_err());
+    // a job's fetch must still be shallow
+    assert!(check_request(&request(&[format!("want {commit}")]), &commit, Some(50)).is_err());
 }

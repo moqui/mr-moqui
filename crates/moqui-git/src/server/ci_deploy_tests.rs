@@ -37,11 +37,19 @@ const DEPLOYMENTS: &str = "org.moqui.git.GitCiServices";
 struct Received {
     request: String,
     attestation: Option<attest::Attestation>,
+    /// What `git ls-remote` of the repository answered with the fetch token sent (a fetching target, DG13).
+    fetched: Option<String>,
 }
 
 /// A target over loopback: it verifies each attestation with `secret`, answers 200 with what a deploy answers when it
 /// does, else 400 with the refusal, and keeps what it was sent.
 fn fake_target(secret: &'static str) -> (String, Arc<Mutex<Vec<Received>>>) {
+    fake_target_fetching(secret, None)
+}
+
+/// [`fake_target`] that, given the source's repository URL, lists its refs with the fetch token it is sent, as a
+/// target fetches while the source's deploy step waits for its answer.
+fn fake_target_fetching(secret: &'static str, repository_url: Option<String>) -> (String, Arc<Mutex<Vec<Received>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let own = base.clone();
@@ -94,9 +102,29 @@ fn fake_target(secret: &'static str) -> (String, Arc<Mutex<Vec<Received>>>) {
                     serde_json::json!({"errorCode": 400, "errors": refusal.to_string()}),
                 ),
             };
+            let fetched = match (&repository_url, json["fetchToken"].as_str()) {
+                (Some(url), Some(token)) => std::process::Command::new("git")
+                    .args([
+                        "-c",
+                        &format!("http.extraHeader=Authorization: Bearer {token}"),
+                        "-c",
+                        "credential.helper=",
+                        "ls-remote",
+                        url,
+                    ])
+                    .env("GIT_TERMINAL_PROMPT", "0")
+                    .env("GIT_ASKPASS", "false")
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .output()
+                    .ok()
+                    .map(|out| String::from_utf8_lossy(&out.stdout).into_owned()),
+                _ => None,
+            };
             moqui_lib::sync::lock(&kept).push(Received {
                 request: format!("{head}\r\n{body}"),
                 attestation: verified.ok(),
+                fetched,
             });
             let answer = answer.to_string();
             let mut stream = stream;
@@ -300,7 +328,8 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
             ("commitId", s(&feature)),
         ],
     );
-    assert!(errors.contains("is not the head of"), "{errors}");
+    // DG13: a commit of the branch may be older than its head; one that is not on it is refused
+    assert!(errors.contains("is not on refs/heads/main"), "{errors}");
 
     let id = requested_and_run(&fixture, "success");
     let row = deployment(&fixture, &id);
@@ -1409,4 +1438,135 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         &[("deploymentId", s(&deployment_id)), ("decision", s("refuse"))],
     );
     assert_eq!(text(&deployment(&fixture, &deployment_id), "statusId"), deploy::REFUSED);
+}
+
+/// DG13: a tag deploys along its branch at the tag's commit, older than the branch's head. The deploy step sends a
+/// fetch token beside the attestation (not in it), with which the target is given the branch at that commit and
+/// nothing else of the repository; the token is cleared when the step ends. An environment that fetches from
+/// elsewhere (a cloneUrl) deploys a branch's head only.
+#[test]
+fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let (fixture, base, work, tagged) = site("ci-deploy-tag");
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.create#GitRef",
+        &[
+            ("repositoryId", s("site")),
+            ("refName", s("v1")),
+            ("refType", s("tag")),
+            ("revision", s(&tagged)),
+        ],
+    );
+    let head = work.push(&fixture, &[("marker.txt", "after the tag")], "main");
+    assert_ne!(head, tagged);
+    let (target, received) = fake_target_fetching(TOKEN, Some(format!("{base}/git/site.git")));
+    let environment_id = environment(&fixture, &target, TOKEN, false);
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&environment_id)),
+            ("allowedRefs", s("main refs/tags/v*")),
+        ],
+    );
+    let request = format!("{DEPLOYMENTS}.request#GitDeployment");
+    let out = ok(
+        &fixture,
+        WRITER,
+        &request,
+        &[
+            ("repositoryId", s("site")),
+            ("environment", s("prod")),
+            ("refName", s("refs/tags/v1")),
+        ],
+    );
+    let id = to_plain_string(&out["deploymentId"]);
+    let row = deployment(&fixture, &id);
+    assert_eq!(
+        (text(&row, "commitId"), text(&row, "refName"), text(&row, "tagName")),
+        (tagged.clone(), "refs/heads/main".into(), "refs/tags/v1".into())
+    );
+    // no branch rule protects the tag: it waits for an approver
+    assert_eq!(text(&row, "approvalRequired"), "Y");
+    start(&fixture);
+    let job = job_named(&fixture, &to_plain_string(&out["pipelineRunId"]), "build");
+    {
+        let _entered = fixture.context.enter();
+        let outcome = engine::Outcome {
+            status: "success",
+            exit_code: Some(0),
+            message: None,
+        };
+        assert!(engine::finish_job(&fixture.entity, &text(&job, "jobRunId"), &outcome).unwrap());
+    }
+    ok(
+        &fixture,
+        "git.second",
+        &format!("{DEPLOYMENTS}.decide#GitDeployment"),
+        &[("deploymentId", s(&id)), ("decision", s("approve"))],
+    );
+    step(&fixture, &id);
+    let row = deployment(&fixture, &id);
+    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    let sent = received.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    let attestation = sent[0]
+        .attestation
+        .clone()
+        .expect("the target verified the attestation");
+    assert_eq!(
+        (attestation.commit_id.as_str(), attestation.ref_name.as_str()),
+        (tagged.as_str(), "refs/heads/main")
+    );
+    // the token went beside the attestation, not in its signed text
+    let body: serde_json::Value = serde_json::from_str(sent[0].request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    let token = body["fetchToken"].as_str().unwrap().to_string();
+    assert!(token.starts_with(crate::ci::token::DEPLOY_PREFIX));
+    assert!(!body["attestation"].as_str().unwrap().contains(&token));
+    // with it the target was shown main at the tag's commit, and no other ref
+    let fetched = sent[0].fetched.clone().unwrap_or_default();
+    assert_eq!(
+        fetched.trim(),
+        format!("{tagged}\tHEAD\n{tagged}\trefs/heads/main"),
+        "{fetched}"
+    );
+    // and it ended with the step
+    assert_eq!(text(&row, "fetchTokenHash"), "");
+    {
+        let _entered = fixture.context.enter();
+        assert_eq!(
+            crate::ci::token::deploy_token(&fixture.entity, &token).unwrap(),
+            crate::ci::token::DeployToken::Unknown
+        );
+    }
+
+    // an environment that fetches from elsewhere deploys a branch's head only
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&environment_id)),
+            ("cloneUrl", s("https://mirror.example.com/site.git")),
+        ],
+    );
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        &request,
+        &[
+            ("repositoryId", s("site")),
+            ("environment", s("prod")),
+            ("commitId", s(&tagged)),
+        ],
+    );
+    assert!(errors.contains("deploys a branch's"), "{errors}");
 }

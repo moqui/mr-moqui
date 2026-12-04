@@ -326,6 +326,8 @@ fn preview_component_deploy(
         directory: parameter(parameters, "directory"),
         username: optional("username"),
         token: optional("accessToken"),
+        // a deploy by hand keeps its credentials for its updates
+        one_time_credentials: false,
     };
     match crate::deploy::git::preview(&factory, &request) {
         Ok(preview) => {
@@ -381,7 +383,16 @@ fn deploy_attested_component(
         .unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     // the data types are the attestation's, signed with it; a request parameter would be the caller's
-    match crate::deploy::git::deploy_attested(&factory, &attestation, &parameter(parameters, "signature")) {
+    // the source's fetch token for this deploy (DG13), beside the attestation and not signed with it: what it fetches
+    // is the source's to give, and the attestation still decides the commit
+    let fetch_token = parameter(parameters, "fetchToken");
+    let fetch_token = Some(fetch_token.as_str()).filter(|token| !token.is_empty());
+    match crate::deploy::git::deploy_attested_with(
+        &factory,
+        &attestation,
+        &parameter(parameters, "signature"),
+        fetch_token,
+    ) {
         Ok(done) => {
             out.insert("componentName".to_string(), Value::string(&done.component));
             out.insert("commitId".to_string(), Value::string(&done.commit));

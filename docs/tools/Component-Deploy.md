@@ -291,7 +291,12 @@ the manager link ([A deploy over the link](#a-deploy-over-the-link)).
   after it, so none is replayed and none rolls back to an older attested commit. The record is apart from the
   `DeployedComponent` row, so a discarded or removed component keeps it. Then it fetches the branch from the URL,
   with the database storage, and deploys the component while the branch's head is still that commit; a component
-  deployed from that URL and branch already is updated to it (up to date when it is there). The data types are the
+  deployed from that URL and branch already is updated to it (up to date when it is there). With `fetchToken` (the
+  source's token for this deploy, sent beside the attestation and not signed with it; plans/Dogfood.md DG13) the
+  branch is fetched with it, a first deploy's and an update's alike (an update into a scratch repository it imports
+  from), and the token is stored nowhere: not on the GitRepository and not on the `DeployedComponent` row. The source
+  gives the branch at the attested commit with it, so a private repository deploys, and so does a tag's or an older
+  commit, which arrives as the branch's head. The data types are the
   attestation's (the environment's `dataTypes`, signed; empty for the defaults Deploy and Update use); no request
   parameter widens them. The attestation is the authority: no user signs in, the attestation stands for
   `COMPONENT_DEPLOY` for that component at that commit only, and on a production instance

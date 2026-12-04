@@ -107,8 +107,17 @@ pub struct Requested {
     pub message: Option<String>,
 }
 
-/// Ask for the deployment of `commit_id`, the head of the branch `ref_name`, to `environment`, as `user_id`, and
-/// queue the environment's pipeline for it with the `deploy` event. The caller checked the rights, the branch and the
+/// What a deployment deploys: a commit along a branch (`refs/heads/...`), its head or an older one, and the tag
+/// (`refs/tags/...`) asked for, when one was (plans/Dogfood.md DG13).
+#[derive(Clone, Copy, Debug)]
+pub struct Along<'a> {
+    pub ref_name: &'a str,
+    pub commit_id: &'a str,
+    pub tag: Option<&'a str>,
+}
+
+/// Ask for the deployment of `along`'s commit to `environment`, as `user_id`, and queue the environment's pipeline for
+/// it with the `deploy` event. The caller checked the rights, the branch and the
 /// environment; `protected` says whether a branch rule protects the branch. One that none protects (named by the
 /// environment's `allowedRefs` only, so whoever pushes to it chose the commit and its pipeline file) waits for an
 /// approver whatever the environment's `approvalRequired` says.
@@ -120,11 +129,11 @@ pub fn request(
     provider: &GitProvider,
     entity: &EntityFacade,
     environment: &EntityValue,
-    ref_name: &str,
-    commit_id: &str,
+    along: &Along<'_>,
     user_id: Option<String>,
     protected: bool,
 ) -> Result<Requested, Error> {
+    let (ref_name, commit_id) = (along.ref_name, along.commit_id);
     let _rows = crate::rows_guard();
     let approval = super::is_yes(environment, "approvalRequired") || !protected;
     let repository = field(environment, "repositoryId").unwrap_or_default();
@@ -137,6 +146,7 @@ pub fn request(
     row.set("environmentName", opt(field(environment, "name")));
     row.set("commitId", Value::string(commit_id));
     row.set("refName", Value::string(ref_name));
+    row.set("tagName", along.tag.map_or(Value::Null, Value::string));
     row.set("statusId", Value::string(REQUESTED));
     row.set("requestedByUserId", opt(user_id.clone()));
     row.set("approvalRequired", Value::string(if approval { "Y" } else { "N" }));
@@ -1286,7 +1296,21 @@ fn attest_and_post(entity: &EntityFacade, deployment: &EntityValue, component: &
         data_types: data_types(&environment),
     };
     let signed = sign_with_token(&environment, deployment, &attestation)?;
-    let answered = post(&url, &attestation.deployment_id, &signed)?;
+    // a target that fetches from this server (no cloneUrl) does it with the step's fetch token: the repository's
+    // branch at the deployment's commit, whatever the repository's visibility (DG13); never stored by the target
+    let fetch = if field(&environment, "cloneUrl").is_none() {
+        Some(FetchToken::grant(entity, &attestation.deployment_id)?)
+    } else {
+        None
+    };
+    let answered = post(
+        &url,
+        &attestation.deployment_id,
+        &signed,
+        fetch.as_ref().map(|fetch| fetch.token.as_str()),
+    );
+    drop(fetch);
+    let answered = answered?;
     // a 2xx that is not a deploy's answer for this commit (a page at that URL, another service) deployed nothing
     let status = answered["deployStatus"].as_str().unwrap_or_default();
     if !matches!(status, "deployed" | "up-to-date")
@@ -1306,9 +1330,64 @@ fn attest_and_post(entity: &EntityFacade, deployment: &EntityValue, component: &
     Ok(result.to_string())
 }
 
+/// A deploy step's fetch token (DG13): its hash on the deployment, committed at once so the target's fetch (another
+/// request, on any member) finds it while the step posts, until `deploy-timeout-seconds`; cleared when dropped, so the
+/// token is good while the step posts and never after.
+struct FetchToken {
+    token: String,
+    entity: EntityFacade,
+    deployment_id: String,
+}
+
+impl FetchToken {
+    fn grant(entity: &EntityFacade, deployment_id: &str) -> Result<Self, String> {
+        let (token, hashed) = super::token::new_token(super::token::DEPLOY_PREFIX).map_err(|err| err.to_string())?;
+        let until = now_millis() + i64::try_from(timeout().as_millis()).unwrap_or(i64::MAX);
+        Self::set(
+            entity,
+            deployment_id,
+            Value::string(hashed),
+            moqui_core::user::stamp_value(until),
+        )?;
+        Ok(Self {
+            token,
+            entity: entity.clone(),
+            deployment_id: deployment_id.to_string(),
+        })
+    }
+
+    fn set(entity: &EntityFacade, deployment_id: &str, hashed: Value, until: Value) -> Result<(), String> {
+        let _rows = crate::rows_guard();
+        crate::conditional::update_where(
+            entity,
+            DEPLOYMENT,
+            &[("fetchTokenHash", hashed), ("fetchTokenExpireDate", until)],
+            &Condition::equals("deploymentId", Value::string(deployment_id)),
+            crate::conditional::Commit::Own,
+        )
+        .map(|_| ())
+        .map_err(|err| format!("the deployment's fetch token was not stored: {err}"))
+    }
+}
+
+impl Drop for FetchToken {
+    fn drop(&mut self) {
+        if let Err(err) = Self::set(&self.entity, &self.deployment_id, Value::Null, Value::Null) {
+            // it ends anyway when the step leaves deploying, and at its expiry
+            tracing::error!(deployment = %self.deployment_id, "{err}");
+        }
+    }
+}
+
 /// POST the signed attestation, as webhooks are sent: no redirect, a time limit, internal addresses refused unless
-/// `git-ci` `deploy-private-network` is true. What the target answered, or why it failed.
-fn post(url: &str, deployment_id: &str, signed: &super::attest::Signed) -> Result<serde_json::Value, String> {
+/// `git-ci` `deploy-private-network` is true; with the step's fetch token beside it, never in the signed text. What the
+/// target answered, or why it failed.
+fn post(
+    url: &str,
+    deployment_id: &str,
+    signed: &super::attest::Signed,
+    fetch_token: Option<&str>,
+) -> Result<serde_json::Value, String> {
     let private = super::setting("deploy-private-network") == "true";
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
@@ -1318,7 +1397,10 @@ fn post(url: &str, deployment_id: &str, signed: &super::attest::Signed) -> Resul
         .max_response_bytes(1024 * 1024)
         .truncate_body(true)
         .redirects(0, false);
-    let body = serde_json::json!({"attestation": signed.text, "signature": signed.signature});
+    let mut body = serde_json::json!({"attestation": signed.text, "signature": signed.signature});
+    if let Some(token) = fetch_token {
+        body["fetchToken"] = serde_json::Value::String(token.to_string());
+    }
     let mut call = client
         .post(url)
         .header("user-agent", "Moqui-Deploy/1.0")
@@ -1460,7 +1542,7 @@ fn notify_users(deployment: &EntityValue, approver_group: Option<&str>, what: &s
     }
 }
 
-fn short(commit: &str) -> &str {
+pub(crate) fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
