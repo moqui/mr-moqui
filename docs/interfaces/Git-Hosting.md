@@ -692,11 +692,16 @@ Over git the same texts are a ref's reason (`! [remote rejected] main -> main (G
 ...)`) or a `remote:` line.
 
 A refusal the provider makes carries its kind, so a service that records it answers 400, which a client does not
-retry ([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)): an ambiguous
-start of an id or a bad path or location (`BadRequest`), a missing repository, revision, branch or file (`NotFound`),
-a write to a read-only mirror or an archived repository or a file already there (`Conflict`), a file that cannot be
-blamed or a tree too large to archive (`Unprocessable`). A blame that runs out of time, an archive refused while others are being made
-or for want of disk, and an I/O or storage failure are faults, a 500 a client may try again.
+retry ([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)):
+`BadRequest` for an ambiguous start of an id, a bad path or location, a path that is not a directory, a revision
+expression where a ref's own name is wanted (a pipeline's or a deployment's `refName`); `NotFound` for a missing
+repository, revision, branch or file, or a branch missing from a source the caller named; `Conflict` for a write to a
+read-only mirror or an archived repository, a mirror that has not been fetched yet, a file already there, a path that
+is a directory where a file goes or a file where a directory goes, a directory that is not empty, and a branch that
+moved during an export; `Unprocessable` for a file that cannot be blamed or a tree too large to archive. A blame that
+runs out of time, an archive refused while others are being made or for want of disk, an I/O or storage failure, and
+configuration (a repository row or the conf, a branch missing from the repository's own `remoteUrl`) are faults, a
+500 a client may try again.
 
 ### Branch rules
 

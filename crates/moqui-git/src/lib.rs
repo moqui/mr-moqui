@@ -1634,7 +1634,7 @@ impl GitProvider {
         let current = target.read_ref(&name)?;
         if !target.compare_and_set_ref(&name, current, head.id)? {
             return Err(Error::of_kind(
-                ErrorKind::BadRequest,
+                ErrorKind::Conflict,
                 format!(
                     "branch {} of {} moved during the export",
                     definition.branch,
@@ -1664,7 +1664,12 @@ impl GitProvider {
             .filter(|source| !source.is_empty())
             .map(str::to_string)
             .or_else(|| definition.remote_url.clone())
-            .ok_or_else(|| Error::new(format!("no source to import git repository {repository_id} from")))?;
+            .ok_or_else(|| {
+                Error::of_kind(
+                    ErrorKind::BadRequest,
+                    format!("no source to import git repository {repository_id} from"),
+                )
+            })?;
         let mut scratch = None;
         let (from, branch): (Box<dyn GitStore>, String) = if let Some(other) = source.strip_prefix("git://") {
             let other = other.trim_matches('/');
@@ -1724,7 +1729,14 @@ impl GitProvider {
             scratch = Some(path.clone());
             (Box::new(fs::FsStore::open(&path)?), definition.branch.clone())
         };
-        let outcome = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch);
+        // a branch missing from a source the caller named is their refusal; from the repository's own remoteUrl, its
+        // administrator's to fix
+        let missing = if from_caller {
+            ErrorKind::NotFound
+        } else {
+            ErrorKind::General
+        };
+        let outcome = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing);
         if let Some(path) = scratch {
             if let Err(err) = std::fs::remove_dir_all(&path) {
                 tracing::warn!("cannot remove {}: {err}", path.display());
@@ -1739,10 +1751,11 @@ impl GitProvider {
         branch: &str,
         from: &dyn GitStore,
         from_branch: &str,
+        missing: ErrorKind,
     ) -> Result<(String, usize), Error> {
         let head = from
             .read_ref(&ops::branch_ref(from_branch))?
-            .ok_or_else(|| Error::of_kind(ErrorKind::NotFound, format!("the source has no branch {from_branch}")))?;
+            .ok_or_else(|| Error::of_kind(missing, format!("the source has no branch {from_branch}")))?;
         let repo = self.repo(repository_id)?;
         // the lease before this process's lock, so no writer holds the lock while it waits on another member
         let shared = self.shared_turn(repository_id, repo.definition.kind)?;
