@@ -2052,14 +2052,18 @@ fn calls_tests(
             urls.join(", ")
         ),
     ));
-    // over UDP as browsers try first, else over TCP (a TURN with no UDP listener); a TLS-only TURN is not checked
+    // over UDP as browsers try first, else over TCP (a TURN with no UDP listener), else over TLS (a TLS-only TURN)
     let Some(url) = urls
         .iter()
         .find(|url| url.starts_with("turn:") && !url.contains("transport=tcp"))
         .or_else(|| urls.iter().find(|url| url.starts_with("turn:")))
+        .or_else(|| {
+            urls.iter()
+                .find(|url| url.starts_with("turns:") && !url.contains("transport=udp"))
+        })
         .cloned()
     else {
-        let message = "Not checked: the edge node's TURN has only TLS listeners".to_string();
+        let message = "Not checked: the edge node's TURN URLs are neither turn: nor turns: over TCP".to_string();
         lines.push(line("turn", "TURN", None, message));
         return (lines, None);
     };

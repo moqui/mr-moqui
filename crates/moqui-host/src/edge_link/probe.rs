@@ -45,14 +45,16 @@ fn kind(direct: bool) -> &'static str {
     }
 }
 
-/// The Test step's TURN check: a UDP allocation on the edge node's TURN at `url` with `username` and `credential`,
-/// a permission for its media address's IP `peer`, and the allocation deleted; blocking, a few seconds at most.
+/// The Test step's TURN check: an allocation on the edge node's TURN at `url` (over UDP, TCP, or TLS for a `turns:`
+/// URL, its certificate checked against the web's roots for the URL's host) with `username` and `credential`, a
+/// permission for its media address's IP `peer`, and the allocation deleted; blocking, a few seconds at most.
 ///
 /// # Errors
 ///
-/// Returns why: the URL is not TURN over UDP, no answer, or the allocation or the permission refused.
+/// Returns why: the URL is not a `turn:` or `turns:` URL, no answer, the TLS not the host's, or the allocation or the
+/// permission refused.
 pub fn turn_probe(url: &str, username: &str, credential: &str, peer: &str) -> Result<String, String> {
-    crate::rtc::turn_probe::probe(url, username, credential, peer)
+    crate::rtc::turn_probe::probe(url, username, credential, peer, None)
 }
 
 /// Check that a client connection to the edge node's tunnel `port` (direct TLS when `direct`) reaches this node's
