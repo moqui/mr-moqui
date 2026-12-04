@@ -334,27 +334,75 @@ fn an_older_load_does_not_store_over_a_newer_one() {
     assert!(items.iter().any(|item| item.item_id == "i-newer"));
 }
 
-/// The sweep's wait far past its period (a frozen process) locks every session at the next guarded request; a wait
-/// within it does not.
+/// The sweep's wait far past its period on the monotonic clock (a paused process) locks every session at the next
+/// guarded request, once: an unlock right after it stays open. A wait within the period does not lock.
 #[test]
-fn a_late_sweep_locks_the_sessions() {
+fn a_late_sweep_locks_the_sessions_once() {
+    use std::sync::atomic::Ordering;
     let vaults = Vaults::new(&dir("sweep-late"));
     let rest = server(&vaults);
     vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
-    let now = now_ms();
-    vaults
-        .sweep_waiting_since
-        .store(-1, std::sync::atomic::Ordering::SeqCst);
-    assert!(!vaults.lock_if_sweep_late(now));
-    vaults
-        .sweep_waiting_since
-        .store(now - 40_000, std::sync::atomic::Ordering::SeqCst);
-    assert!(!vaults.lock_if_sweep_late(now));
+    // no sweep waiting: nothing to measure
+    vaults.sweep_waiting_since.store(-1, Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late_at(10 * 60_000));
+    // a wait of 40 s: a late tick, not a pause
+    vaults.sweep_waiting_since.store(1_000, Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late_at(41_000));
     assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
+    // a wait of five minutes: locked, and the mark gone
+    assert!(vaults.lock_if_sweep_late_at(1_000 + 5 * 60_000));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
+    assert_eq!(vaults.sweep_waiting_since.load(Ordering::SeqCst), -1);
+    // unlocked again at once: the next request does not lock it again
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    assert!(!vaults.lock_if_sweep_late_at(1_000 + 6 * 60_000));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
+    // the real clocks: a wait that just began is not late, whatever the wall clock says
     vaults
         .sweep_waiting_since
-        .store(now - 5 * 60_000, std::sync::atomic::Ordering::SeqCst);
-    assert!(vaults.lock_if_sweep_late(now));
+        .store(super::super::mono_ms(), Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late());
+}
+
+/// A sleep found by the clocks ends no sooner than the wait's start plus the clocks' difference; a wall clock moved
+/// back or one that kept pace is no sleep.
+#[test]
+fn a_sleep_s_end_comes_from_the_clocks() {
+    use std::time::Duration;
+    let start = 1_000_000;
+    // the wall clock an hour on, the monotonic one 30 s: a sleep of 59.5 minutes, ended by start + that
+    assert_eq!(
+        super::super::sleep_ended_by(start, Some(Duration::from_secs(3_600)), Duration::from_secs(30)),
+        Some(start + 3_570_000)
+    );
+    // no sleep: both clocks moved 30 s
+    assert_eq!(
+        super::super::sleep_ended_by(start, Some(Duration::from_secs(30)), Duration::from_secs(30)),
+        None
+    );
+    // the wall clock set back: no sleep
+    assert_eq!(super::super::sleep_ended_by(start, None, Duration::from_secs(30)), None);
+}
+
+/// A sleep the sweep found locks what was open through it, and not a session unlocked after the wake (in the half
+/// minute before the sweep's wait ended).
+#[test]
+fn a_sleep_does_not_lock_a_session_opened_after_it() {
+    let vaults = Vaults::new(&dir("sleep-cutoff"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let opened = moqui_lib::sync::lock(&vaults.open)[&slot(ACCOUNT, HOST_PAGE)].opened;
+    // the sleep ended before the unlock: it stays
+    assert!(!vaults.lock_opened_before(opened - 1_000));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
+    // a passive refresh is not an unlock: it does not move the session's opened time
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(true));
+    assert_eq!(
+        moqui_lib::sync::lock(&vaults.open)[&slot(ACCOUNT, HOST_PAGE)].opened,
+        opened
+    );
+    // the sleep ended after it was opened: it was open through it, and locks
+    assert!(vaults.lock_opened_before(opened + 1));
     assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
 }
 

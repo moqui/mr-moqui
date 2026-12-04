@@ -85,6 +85,20 @@ const ITEM_OPS: [&str; 3] = ["item_open", "item_summary", "item_otp"];
 /// open still locks at the idle time.
 const PASSIVE_OPS: [&str; 1] = ["item_otp"];
 
+/// The module's ops that open a key into a session (the personal key, a vault's key): one that succeeds, not passive,
+/// marks the session opened now ([`Open::opened`]).
+const KEY_OPS: [&str; 9] = [
+    "personal_make",
+    "personal_open",
+    "personal_open_recovery",
+    "vault_key_new",
+    "vault_key_open",
+    "vault_key_password_open",
+    "vault_key_generated_open",
+    "recovery_open_vault",
+    "instance_share_open",
+];
+
 /// How [`Vaults::call_as`] finds its session and counts the call.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CallMode {
@@ -113,6 +127,9 @@ struct Open {
     session: Session,
     /// The last call, epoch millis.
     used: i64,
+    /// When it last gained a key by the person's act (made, an op of [`KEY_OPS`], a restore), epoch millis: a sleep
+    /// the sweep finds locks only the sessions opened before the sleep ended ([`Vaults::lock_opened_before`]).
+    opened: i64,
     /// The device memory it was opened from or made, and when that ends (epoch millis): the session locks then too.
     memory: Option<(String, i64)>,
     /// The host's session only ([`host::HOST_PAGE`]): the open vaults and their items' summaries, dropped with the
@@ -173,8 +190,9 @@ pub struct Vaults {
     keys: OnceLock<Box<dyn MemoryKeys>>,
     /// The sweep's thread was started ([`start`]): once for the client, however often a host starts it.
     sweeping: AtomicBool,
-    /// When the sweep began its wait (epoch millis), or -1 while it works or before it runs: a wait far past its period
-    /// ([`SWEEP_LATE`]) means the process was frozen or suspended ([`Vaults::lock_if_sweep_late`]).
+    /// When the sweep began its wait, on the monotonic clock ([`mono_ms`]), or -1 while it works, before it runs, and
+    /// once a late wait locked: a wait far past its period ([`SWEEP_LATE`]) means the process was frozen
+    /// ([`Vaults::lock_if_sweep_late`]).
     sweep_waiting_since: AtomicI64,
     /// Each load of the host's vaults takes the next number; a load stores only over an older one's (`host::load`).
     pub(crate) load_generation: AtomicU64,
@@ -207,20 +225,53 @@ impl Vaults {
         }
     }
 
-    /// Lock every session when the sweep's wait has run far past its period ([`SWEEP_LATE`]): the process was frozen
-    /// (a cached process the OS stopped, the CPU awake for another app, the phone locked and unlocked meanwhile) or
-    /// suspended. What a request the OS just woke the process for checks before it answers from a session, ahead of
-    /// the sweep's own check; it costs an unlock after a freeze. Whether it locked.
-    pub fn lock_if_sweep_late(&self, now: i64) -> bool {
+    /// Lock every session when the sweep's wait has run far past its period ([`SWEEP_LATE`]) on the monotonic clock:
+    /// the process was paused while the device ran (a cached process the OS froze while the phone was locked and
+    /// unlocked with the CPU awake, a suspended VM, a debugger's stop, heavy swapping). The monotonic clock stands
+    /// still while the device sleeps, so a wake is not taken for a freeze: a sleep is the sweep's [`slept`] and the
+    /// hosts' notices. A request the OS just woke the process for checks this before it answers from a session, ahead
+    /// of the sweep's own check; one freeze locks once (the mark goes until the sweep waits again), so an unlock right
+    /// after it stays. It costs an unlock after a freeze. Whether it locked.
+    pub fn lock_if_sweep_late(&self) -> bool {
+        self.lock_if_sweep_late_at(mono_ms())
+    }
+
+    /// [`Self::lock_if_sweep_late`] at the monotonic time `now` ([`mono_ms`]).
+    pub(crate) fn lock_if_sweep_late_at(&self, now: i64) -> bool {
         let since = self.sweep_waiting_since.load(Ordering::SeqCst);
         if since < 0 || now.saturating_sub(since) <= SWEEP_LATE.as_millis() as i64 {
             return false;
         }
-        tracing::info!(
-            "The vault's sweep is late (the process was frozen or the device slept): the sessions are locked"
-        );
+        if self
+            .sweep_waiting_since
+            .compare_exchange(since, -1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return false;
+        }
+        tracing::info!("The vault's sweep is late (the process was paused): the sessions are locked");
         self.lock_all();
         true
+    }
+
+    /// Lock the sessions opened before `cutoff` (epoch millis), every account's: a sleep that ended at `cutoff` locks
+    /// what was open through it, never a session the person opened after it. Whether any locked.
+    pub fn lock_opened_before(&self, cutoff: i64) -> bool {
+        let mut open = moqui_lib::sync::lock(&self.open);
+        let gone: Vec<Slot> = open
+            .iter()
+            .filter(|(_, session)| session.opened < cutoff)
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        for slot in &gone {
+            open.remove(slot);
+        }
+        let accounts: HashSet<String> = gone.iter().map(|(account, _)| account.clone()).collect();
+        self.locked_by_app(gone.iter().cloned());
+        for account in accounts {
+            self.locked(&account);
+        }
+        !gone.is_empty()
     }
 
     /// Where the memory keys are kept: set once by the host. With none, device memory is not offered.
@@ -349,6 +400,7 @@ impl Vaults {
                 open.entry(slot(account, page)).or_insert_with(|| Open {
                     session: Session::default(),
                     used: now,
+                    opened: now,
                     memory: None,
                     host: None,
                 })
@@ -357,6 +409,12 @@ impl Vaults {
                 entry.used = now;
             }
             let answer = Zeroizing::new(entry.session.call(&request, &mut OsRng));
+            if !mode.passive
+                && KEY_OPS.contains(&op)
+                && serde_json::from_str::<Value>(&answer).is_ok_and(|parsed| parsed["ok"] == Value::Bool(true))
+            {
+                entry.opened = now;
+            }
             if entry.session.personal_key_id().is_some() {
                 moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
             }
@@ -816,6 +874,7 @@ impl Vaults {
                     Open {
                         session,
                         used: now,
+                        opened: now,
                         memory: Some((record.memory_id.clone(), record.until)),
                         host: None,
                     },
@@ -860,6 +919,26 @@ fn item_of(args: &Value) -> Option<(String, String, u64)> {
 
 /// The sweep's period.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// The monotonic clock in millis since the process's first read: it runs while a process is frozen and stands still
+/// while the device sleeps (`Instant`: CLOCK_MONOTONIC on Linux and Android, mach_absolute_time on macOS).
+pub(crate) fn mono_ms() -> i64 {
+    static ORIGIN: OnceLock<std::time::Instant> = OnceLock::new();
+    i64::try_from(ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// When a sleep the sweep found ended at the latest, epoch millis, or `None` when there was none: the wait began at
+/// `wall_before`, and the wall clock moved `wall` and the monotonic one `monotonic` since. The sleep began after the
+/// wait did and lasted the clocks' difference, so it ended no sooner than `wall_before` plus that difference; a
+/// session opened before that was open through it (the device was awake at most `monotonic` of the wait, less than
+/// the difference), and one opened after it was opened after the wake.
+pub(crate) fn sleep_ended_by(wall_before: i64, wall: Option<Duration>, monotonic: Duration) -> Option<i64> {
+    if !slept(wall, monotonic) {
+        return None;
+    }
+    let gap = wall?.checked_sub(monotonic)?;
+    Some(wall_before.saturating_add(i64::try_from(gap.as_millis()).unwrap_or(i64::MAX)))
+}
 
 /// A sweep wait this far past its start is a freeze or a suspension: twice the period, so one tick delayed by load
 /// (a busy device, a slow wake-up of the wait) never locks, plus 15 s for a scheduler's worst delay; a frozen cached
@@ -914,21 +993,26 @@ pub fn start(client: &Arc<Client>) {
         .spawn(move || {
             let mut checked = std::time::Instant::now();
             loop {
-                let (wall_before, before) = (std::time::SystemTime::now(), std::time::Instant::now());
-                client.vault().sweep_waiting_since.store(now_ms(), Ordering::SeqCst);
+                let (wall_before, before, wall_before_ms) =
+                    (std::time::SystemTime::now(), std::time::Instant::now(), now_ms());
+                client.vault().sweep_waiting_since.store(mono_ms(), Ordering::SeqCst);
                 if client.wait_stopped(SWEEP_EVERY) {
                     client.vault().lock_all();
                     return;
                 }
-                if slept(
+                // a sleep locks what was open through it, not a session opened since the wake (the wait ends up to
+                // its period after the wake, the monotonic clock having stood still)
+                if let Some(cutoff) = sleep_ended_by(
+                    wall_before_ms,
                     std::time::SystemTime::now().duration_since(wall_before).ok(),
                     before.elapsed(),
                 ) {
-                    tracing::info!("The device slept: the vault sessions are locked");
-                    client.vault().lock_all();
+                    if client.vault().lock_opened_before(cutoff) {
+                        tracing::info!("The device slept: the vault sessions open through it are locked");
+                    }
                 }
-                // late without a sleep: the process was frozen (its clock ran, its threads did not)
-                client.vault().lock_if_sweep_late(now_ms());
+                // late on the monotonic clock: the process was paused (its clock ran, its threads did not)
+                client.vault().lock_if_sweep_late();
                 client.vault().sweep_waiting_since.store(-1, Ordering::SeqCst);
                 client.vault().sweep_at(now_ms());
                 if checked.elapsed() >= MEMORY_CHECK_EVERY {

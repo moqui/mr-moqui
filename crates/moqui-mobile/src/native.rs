@@ -335,7 +335,7 @@ pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item
     moqui_client::vault::start(&core);
     // a process the OS froze (the phone locked and unlocked meanwhile, the CPU kept awake by another app) answers from
     // no session it held before
-    core.vault().lock_if_sweep_late(now_ms());
+    core.vault().lock_if_sweep_late();
     let parsed = serde_json::from_str::<serde_json::Value>(request)
         .ok()
         .and_then(|json| crate::autofill::Request::of(&json));
@@ -368,7 +368,7 @@ pub(crate) fn passkey(dir: &Path, op: &str, request: &str, vault_id: &str, item_
             crate::keystore::set_vault_memory_keys(&core, dir);
             moqui_client::vault::start(&core);
             // as for the autofill: a frozen process answers from no session it held before
-            core.vault().lock_if_sweep_late(now_ms());
+            core.vault().lock_if_sweep_late();
             crate::passkey::call(&core, op, request, vault_id, item_id).to_string()
         }
         Err(err) => serde_json::json!({ "error": err, "domError": crate::passkey::NOT_ALLOWED }).to_string(),
@@ -388,7 +388,7 @@ pub(crate) fn autofill_save(
     let answer = (|| -> Result<serde_json::Value, String> {
         let save = save?;
         let core = core_in(dir)?;
-        core.vault().lock_if_sweep_late(now_ms());
+        core.vault().lock_if_sweep_late();
         let request = serde_json::from_str::<serde_json::Value>(request)
             .ok()
             .and_then(|json| crate::autofill::Request::of(&json))

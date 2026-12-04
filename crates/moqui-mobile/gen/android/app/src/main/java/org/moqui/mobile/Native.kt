@@ -141,8 +141,6 @@ object Native {
      * (plans/archive/Vault-Instances.md V5). Nothing to lock before the library is loaded.
      */
     fun lockVault() {
-        // a sleep that came with this lock (the screen off) is not counted again at the next guardVault
-        synchronized(this) { asleepBefore = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() }
         if (ready != true) return
         try {
             vaultLock()
@@ -177,11 +175,28 @@ object Native {
         screenOffWatched = true
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) lockVault()
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> lockVault()
+                    // awake again: the sleep that came with the screen off is counted no more (guardVault)
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> noteAwake()
+                }
             }
         }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         // a system broadcast reaches a receiver that is not exported
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    /**
+     * The device is awake now (the screen on, the person past the lock screen, a vault key opened by a biometric or
+     * the lock screen): a sleep before this is not counted by the next [guardVault], which would lock a session the
+     * person just opened. The screen-off before the sleep locked what was open then.
+     */
+    fun noteAwake() {
+        synchronized(this) { asleepBefore = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() }
     }
 
     private var screenOffWatched = false
@@ -204,7 +219,7 @@ object Native {
         if (power?.isInteractive == false || keyguard?.isDeviceLocked == true || slept) lockVault()
     }
 
-    /** The device's time asleep at the last [guardVault] (-1 before the first). */
+    /** The device's time asleep at the last [guardVault] or [noteAwake] (-1 before the first). */
     private var asleepBefore = -1L
 
     /** More sleep than this since the last check is a sleep (the clocks' rounding stays well below). */
