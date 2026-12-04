@@ -462,6 +462,37 @@ feature("a seen check that finds nothing keeps the request's clientRef, and a me
     }
 })
 
+feature("a queued change the server has already made is done, not a conflict, unless a newer message came", {
+    when() {
+        ec.user.internalLoginUser(OWNER)
+        const thread = makeMessage("Fourth")
+        // read online since the client's mirror saw it unread: the read queued offline from the mirror is done
+        setFields(thread, {isRead: "Y"})
+        const seen = {isRead: false, latestMessageId: thread}
+        const read = attempt("org.moqui.comms.InboxServices.set#ThreadState", {
+            action: "read",
+            targetList: [{store: "email", threadId: thread, seen}]
+        })
+        // a reply came, and was read: the read still does not take a message the client did not see
+        const reply = makeMessage("Re: Fourth", thread)
+        setFields(reply, {isRead: "Y"})
+        const newer = attempt("org.moqui.comms.InboxServices.set#ThreadState", {
+            action: "read",
+            targetList: [{store: "email", threadId: thread, seen}]
+        })
+        return {thread, reply, read, newer}
+    },
+    then({thread, reply, read, newer}) {
+        read.errors == ""
+        read.updatedCount == 1
+        read.failedList.length == 0
+        read.doneKeys[0] == "email:" + thread
+        newer.updatedCount == 0
+        newer.failedList[0].reason == "conflict"
+        newer.failedList[0].current.latestMessageId == reply
+    }
+})
+
 feature("a draft saved elsewhere since the client's copy is kept: the save answers conflict with the server's draft", {
     when() {
         ec.user.internalLoginUser(OWNER)
