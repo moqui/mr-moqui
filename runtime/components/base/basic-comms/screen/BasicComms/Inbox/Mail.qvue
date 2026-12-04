@@ -502,7 +502,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         {{t('Sends')}} {{longDate(item.message.scheduledSendDate)}}
                                         <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Cancel send')" @click="cancelScheduled(item.message)"></q-btn></template></q-banner>
                                     <m-html-view :html="item.message.html || undefined" :text="item.message.html ? undefined : (item.message.text || '')" :allow-remote="remoteImages && isTrusted(item.message)"
-                                            :images-bar="remoteImages" :cid-map="cidMap(item.message)" :title="item.message.subject || t('Message')" @show-images="onShowImages(item.message)"></m-html-view>
+                                            :images-bar="remoteImages" :cid-map="cidMap(item.message)" :title="item.message.subject || t('Message')" @show-images="onShowImages(item.message)" @compose="composeMailto"></m-html-view>
                                     <div v-if="remoteImages && trustOffer === item.message.key && item.message.from && item.message.from.address" class="row items-center q-gutter-x-sm q-mt-xs text-caption">
                                         <span class="m-muted">{{t('Always show images from')}} {{item.message.from.address}}?</span>
                                         <q-btn flat dense no-caps size="sm" color="primary" :label="t('Always show')" @click="trustSender(item.message)"></q-btn>
@@ -2525,6 +2525,13 @@ module.exports = {
             return true;
         },
         composeToMailbox() { this.compose({ contactListId: this.params.mailbox }); },
+        // a mailto: link in a message (m-html-view's compose): a new message to its address with its subject
+        composeMailto(mail) {
+            const query = {};
+            if (mail && mail.to) query.to = mail.to;
+            if (mail && mail.subject) query.subject = mail.subject;
+            this.compose(query);
+        },
         reply(message, all) {
             if (!message) return;
             if (message.store === 'email') this.compose({ replyToEmailMessageId: message.emailMessageId, replyAll: all ? 'true' : 'false' });

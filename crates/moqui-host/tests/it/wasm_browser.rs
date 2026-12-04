@@ -464,8 +464,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// First load restores 0 OPFS rows, the second load in the same profile restores 1. A second tab that also gets
-/// `SMOKE OK` is a warning: there is no lock between tabs.
+/// First load restores 0 OPFS rows, the second load in the same profile restores 1. A second tab, while the first has
+/// the database open, is refused by the worker's Web Lock (`moqui-db:<name>`) and writes nothing.
 #[test]
 fn chrome_smoke_restores_one_opfs_row_on_reload() {
     let Some((pkg, binary)) = prepared() else {
@@ -489,19 +489,12 @@ fn chrome_smoke_restores_one_opfs_row_on_reload() {
         "second load was {second_result}:\n{second_log}"
     );
     browser.open_tab().expect("second tab");
-    match run_page(&mut browser, &url) {
-        Ok((result, log)) => {
-            println!("[second tab] {log}{result}");
-            if result == "SMOKE OK" {
-                eprintln!(
-                    "WARN a second tab opened and wrote the database the first tab has open: there is no lock between tabs"
-                );
-            } else {
-                eprintln!("second tab: {result}");
-            }
-        }
-        Err(err) => panic!("second tab: {err}"),
-    }
+    let (third_result, third_log) = run_page(&mut browser, &url).expect("second tab");
+    println!("[second tab] {third_log}{third_result}");
+    assert!(
+        third_result == "SMOKE FAILED" && third_log.contains("FAIL init") && third_log.contains("open in another tab"),
+        "a second tab was not refused the database the first has open:\n{third_log}{third_result}"
+    );
     println!("CHROME SMOKE OK (JSPI fetch, rollback, cancel, OPFS durable across reload)");
 }
 

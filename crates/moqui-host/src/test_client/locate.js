@@ -211,8 +211,27 @@
         const rect = el.getBoundingClientRect();
         return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
     };
+    // Whether a click on `target` reaches `el`: it or what it holds, or its label's control and the other way round.
+    const reaches = (el, target) => !!target && (el.contains(target) || (target.tagName === "LABEL" && target.control === el)
+        || (el.tagName === "LABEL" && el.control === target));
+    // Where a click at `el` goes: the middle of the first of its client rectangles (a wrapped inline element's line
+    // boxes) in the viewport whose middle reaches it, else the middle of its whole box (b), whose middle may fall between
+    // the fragments of a wrapped link and on the element around it. {x, y, hit}: hit is true, or what the box's middle
+    // would get.
+    const clickPoint = (el, b) => {
+        const width = window.innerWidth, height = window.innerHeight;
+        for (const rect of Array.from(el.getClientRects())) {
+            if (!(rect.width > 0 && rect.height > 0)) continue;
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            if (x < 0 || y < 0 || x >= width || y >= height) continue;
+            if (reaches(el, document.elementFromPoint(x, y))) return { x, y, hit: true };
+        }
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        const target = document.elementFromPoint(x, y);
+        return { x, y, hit: reaches(el, target) || (target ? describe(target) : false) };
+    };
     // What an action needs of the first element a chain finds: whether it is there, visible, enabled and editable,
-    // its box after it is scrolled into view, and whether a click at its middle reaches it.
+    // its box after it is scrolled into view, and the point a click goes to (clickPoint) with whether it reaches it.
     T.actionable = (chain, scroll) => {
         const all = T.locate(chain);
         const el = all[0];
@@ -221,13 +240,13 @@
         if (shown && scroll) el.scrollIntoView({ block: "center", inline: "center" });
         const b = box(el);
         let hit = null;
+        let point = null;
         if (shown) {
-            const target = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-            hit = !!target && (el.contains(target) || (target.tagName === "LABEL" && target.control === el)
-                || (el.tagName === "LABEL" && el.control === target));
-            if (!hit && target) hit = describe(target);
+            const at = clickPoint(el, b);
+            point = { x: at.x, y: at.y };
+            hit = at.hit;
         }
-        return { count: all.length, visible: shown, enabled: enabled(el), editable: editable(el), box: b, hit };
+        return { count: all.length, visible: shown, enabled: enabled(el), editable: editable(el), box: b, point, hit };
     };
     const describe = (el) => {
         const id = el.id ? `#${el.id}` : "";

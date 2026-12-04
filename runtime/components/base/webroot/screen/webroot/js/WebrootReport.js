@@ -1457,21 +1457,27 @@
             editable:Boolean, embedded:Boolean, single:Boolean, appLinks:Object, display:Boolean },
         emits:["filter"],
         data: () => ({ sortField: -1, descending: false, inspector: false, inspection: null, busy: false, actionError: "", menu: false, shared: "", status: "", flameFocus: null, outline: report.currentOutline(), outlineError: "" }),
-        computed: { themeDark() { return !!(this.$q && this.$q.dark && this.$q.dark.isActive); } },
+        computed: {
+            themeDark() { return !!(this.$q && this.$q.dark && this.$q.dark.isActive); },
+            // counted up by a change of color scheme, accent or token within the same mode (moqui.appearanceState)
+            appearanceRevision() { return moqui.appearanceState ? moqui.appearanceState.revision : 0; }
+        },
         mounted() { this.needOutline(); this.colorFlameLabels(); this.focusGeomapReturn(); },
         updated() { this.needOutline(); this.colorFlameLabels(); this.focusGeomapReturn(); },
         watch: {
-            themeDark() {
-                // Resolve the palette and translucent fills after Quasar has changed the body theme.
-                if ((this.panel.visualization || this.panel.type) === "flameGraph") this.$nextTick(() => { if (this.$el && this.$el.isConnected) this.$forceUpdate(); });
-            }
+            themeDark() { this.redrawTheme(); },
+            appearanceRevision() { this.redrawTheme(); }
         },
         methods: {
+            redrawTheme() {
+                // Resolve the palette and translucent fills after Quasar has changed the body theme or the scheme's sheet has loaded.
+                if ((this.panel.visualization || this.panel.type) === "flameGraph") this.$nextTick(() => { if (this.$el && this.$el.isConnected) this.$forceUpdate(); });
+            },
             colorFlameLabels() {
                 const svg = this.$el && this.$el.querySelector("svg.m-report-flame");
                 if (!svg) return;
                 // Other updates (a menu, a status line) leave the drawing as it was: recolor only for new frames, a zoom or a theme.
-                const drawn = [this.frame, JSON.stringify(this.flameFocus || null), this.themeDark, svg.childElementCount];
+                const drawn = [this.frame, JSON.stringify(this.flameFocus || null), this.themeDark, this.appearanceRevision, svg.childElementCount];
                 if (svg === this.flameSvg && this.flameDrawn && drawn.every((value, at) => value === this.flameDrawn[at])) return;
                 this.flameSvg = svg; this.flameDrawn = drawn;
                 const chosen = new Map();

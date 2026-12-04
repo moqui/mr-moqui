@@ -21,6 +21,7 @@ use moqui_lib::object::{basic_convert, Value};
 
 use super::sync;
 use crate::context::{ExecutionContext, ExecutionContextFactory};
+use crate::service::define::Required;
 
 #[test]
 fn entity_auto_store_inserts_then_updates() {
@@ -1473,6 +1474,91 @@ fn auto_parameters_of_a_view_entity_use_its_aliases() {
         "{out:?}"
     );
     assert!(!out.contains_key("notDeclared"), "{out:?}");
+}
+
+/// An `auto-parameters` inside a `Map` parameter makes that Map's entries from the entity's fields, merged with the
+/// entries written beside it in order as the service's own are; a call cleans the Map by them, keeping only the
+/// declared entries, converting each to its field's type and refusing a required one that is missing.
+#[test]
+fn auto_parameters_in_a_map_parameter_are_its_entries() {
+    let path = write_fixture(
+        "auto-nested",
+        r#"<services><service verb="take" noun="NestedAuto">
+                <in-parameters><parameter name="row" type="Map">
+                    <auto-parameters entity-name="moqui.test.TestEntity" include="nonpk"/>
+                    <parameter name="testNumberInteger" required="true"/>
+                    <parameter name="extra"/>
+                </parameter></in-parameters>
+                <out-parameters><parameter name="seen" type="Map"/></out-parameters>
+                <actions><set field="seen" from="row"/></actions>
+            </service></services>"#,
+    );
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let def = crate::service::define::find("take#NestedAuto").expect("registered");
+    let declared = super::validate::declared_in(&def, Some(&facade)).unwrap();
+    let row = declared
+        .iter()
+        .find(|param| param.name == "row")
+        .expect("the Map parameter");
+    let entries: Vec<&str> = row.children.iter().map(|child| child.name.as_str()).collect();
+    assert!(
+        entries.contains(&"testMedium") && entries.contains(&"extra"),
+        "{entries:?}"
+    );
+    assert!(!entries.contains(&"testId"), "nonpk only: {entries:?}");
+    assert!(
+        row.children.iter().all(|child| child.auto.is_none()),
+        "expanded: {entries:?}"
+    );
+    // the entry written after the auto-parameters sets only required: the field's type stays
+    let number = row
+        .children
+        .iter()
+        .find(|child| child.name == "testNumberInteger")
+        .unwrap();
+    assert_eq!(number.required, Required::True);
+    assert_ne!(number.java_type, "String");
+
+    let mut given = moqui_lib::object::ValueMap::default();
+    given.insert("testMedium".to_string(), Value::string("m"));
+    given.insert("testNumberInteger".to_string(), Value::string("5"));
+    given.insert("notDeclared".to_string(), Value::string("dropped"));
+    let out = sync(
+        "take#NestedAuto",
+        &BTreeMap::from([("row".to_string(), Value::Map(given))]),
+    )
+    .unwrap();
+    let Some(Value::Map(seen)) = out.get("seen") else {
+        panic!("{out:?}");
+    };
+    assert_eq!(seen.get("testMedium").and_then(Value::as_str), Some("m"));
+    assert!(
+        !matches!(seen.get("testNumberInteger"), Some(Value::String(_)) | None),
+        "{seen:?}"
+    );
+    assert!(!seen.contains_key("notDeclared"), "{seen:?}");
+
+    let mut missing = moqui_lib::object::ValueMap::default();
+    missing.insert("testMedium".to_string(), Value::string("m"));
+    let refused = sync(
+        "take#NestedAuto",
+        &BTreeMap::from([("row".to_string(), Value::Map(missing))]),
+    );
+    assert!(
+        refused.is_ok_and(|out| out.is_empty()),
+        "refused, the service did not run"
+    );
+    let fields: Vec<String> = ctx
+        .message()
+        .validation_errors()
+        .iter()
+        .map(|error| error.field.clone())
+        .collect();
+    assert_eq!(fields, ["row.testNumberInteger"]);
 }
 
 /// Java's `ServiceDefinition` merge in the order written: a parameter of an implementing service written after its
