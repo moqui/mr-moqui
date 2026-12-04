@@ -200,14 +200,15 @@ fn the_screen_context_and_the_shell_providers() {
 
 /// `dashboard` is a grid of cells, one per child (a card whose condition is false leaves an empty cell the style sheet
 /// hides), and `number-card` an m-number-card: the title localized and encoded, the value and delta expanded, a link to a
-/// screen as its path with the query, a link elsewhere external. The html mode writes plain cards and the text mode a line.
+/// screen as its path with the query, a link elsewhere external, the sparkline passed on. The html mode writes plain cards,
+/// the sparkline an svg path as `moqui.sparklinePath` draws it (a gap where a place is empty), and the text mode a line.
 #[test]
 fn a_dashboard_lays_out_number_cards() {
     let out = check("Dashboard", &[]);
     for expected in [
         r#"<div id="Counters" class="m-dashboard q-mx-sm counters" style="--m-dashboard-min:160px">"#,
         r#"<div class="m-dashboard-item"><m-number-card title="Open orders" value="42" delta="+3" icon="sym_o_receipt_long" href="/Orders?statusId=Open"></m-number-card>"#,
-        r#"<m-number-card title="Late shipments" value="3" delta="+1" delta-good="down" href="https://example.com/late" external size="lg"></m-number-card>"#,
+        r#"<m-number-card title="Late shipments" value="3" delta="+1" delta-good="down" href="https://example.com/late" external size="lg" sparkline="3,5,,4,8"></m-number-card>"#,
         r#"<div class="m-dashboard-item"></div>"#,
         r#"<m-number-card id="Revenue" title="Revenue {{x}} &amp; more" value="$1,200" delta="-5%" icon="fa fa-dollar" size="sm" class="wide"></m-number-card>"#,
         r#"<div class="m-dashboard q-mx-sm"><div class="m-dashboard-item"><m-number-card title="Plain" value="7"></m-number-card>"#,
@@ -223,7 +224,11 @@ fn a_dashboard_lays_out_number_cards() {
             vec![
                 r#"<div id="Counters" class="dashboard counters" style="--dashboard-min:160px"><div class="dashboard-item">"#,
                 r#"<a href="/Orders?statusId=Open" class="number-card"><span class="material-symbols-outlined icon" aria-hidden="true">receipt_long</span> <span class="number-card-title">Open orders</span><strong class="number-card-value">42</strong><span class="number-card-delta" data-tone="good">+3</span></a>"#,
-                r#"<span class="number-card-delta" data-tone="bad">+1</span>"#,
+                concat!(
+                    r#"<span class="number-card-delta" data-tone="bad">+1</span><svg class="number-card-spark" viewBox="0 0 100 24" "#,
+                    r#"preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0.00,22.00 L25.00,14.00  M75.00,18.00 "#,
+                    r#"L100.00,2.00" fill="none""#,
+                ),
                 r#"<div id="Revenue" class="number-card wide" data-size="sm"><i class="fa fa-dollar"></i> <span class="number-card-title">Revenue {{x}} &amp; more</span>"#,
                 r#"<span class="number-card-delta" data-tone="bad">-5%</span>"#,
             ],

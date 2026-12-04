@@ -1692,6 +1692,27 @@
             if (sign === 0) return "neutral";
             return (good === "down" ? sign < 0 : sign > 0) ? "good" : "bad";
         };
+        // A number-card's sparkline as an inline svg, decoration beside the value it shows (aria-hidden): the numbers with commas
+        // (an empty or null place is a gap, other text left out, as the tui macro reads them), the path as moqui.sparklinePath draws it
+        // in a box 100 wide and 24 high (MoquiLib.js); nothing under two numbers.
+        const sparkline = (text) => {
+            if (!text) return "";
+            const values = String(text).split(",").map((part) => (part.trim() === "" || part.trim() === "null" ? null : Number(part)))
+                .filter((value) => value === null || Number.isFinite(value));
+            const numbers = values.filter((value) => value !== null);
+            if (numbers.length < 2) return "";
+            const min = Math.min(...numbers), max = Math.max(...numbers);
+            let open = false;
+            const path = values.map((value, index) => {
+                if (value === null) { open = false; return ""; }
+                const point = (100 * index / Math.max(1, values.length - 1)).toFixed(2) + "," + (max === min ? 12 : 22 - 20 * (value - min) / (max - min)).toFixed(2);
+                const command = open ? "L" : "M";
+                open = true;
+                return command + point;
+            }).join(" ");
+            return '<svg class="number-card-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
+                '<path d="' + path + '" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg>';
+        };
         // status-bar: the stages as chips (moqui-html.css .status-bar, the color of each in data-color) and each transition the
         // user may take as a form that posts it with the new status, the next stage the primary button, as ScreenQvt.js.
         const idList = (text) => {
@@ -1739,7 +1760,7 @@
             w(out + "</div>\n");
         };
 
-        // A number-card as plain markup: the title, the value and the delta, the whole card a link when it has one. The icon is
+        // A number-card as plain markup: the title, the value, the delta and the sparkline, the whole card a link when it has one. The icon is
         // CSS classes, or a Quasar icon name in the Material Symbols font (icon above).
         const numberCard = (n) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
@@ -1757,6 +1778,7 @@
                 '<span class="number-card-title">' + e(value(x(at(n, "title")))) + "</span>" +
                 '<strong class="number-card-value">' + e(value(xn(at(n, "value")))) + "</strong>" +
                 (delta ? '<span class="number-card-delta" data-tone="' + deltaTone(delta, at(n, "delta-good")) + '">' + e(delta) + "</span>" : "") +
+                sparkline(value(xn(at(n, "sparkline")))) +
                 "</" + tag + ">\n");
         };
 
