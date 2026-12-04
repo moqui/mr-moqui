@@ -47,7 +47,6 @@ class SimComposeActivity : Activity() {
         val app = applicationContext
         // what the copy is doing shows, with Cancel; past SHARE_TIMEOUT_MS it is given up, which is said
         setContentView(progressView())
-        val giveUp = Runnable { drop(R.string.sim_sms_share_timed_out) }
         main.postDelayed(giveUp, SHARE_TIMEOUT_MS)
         thread(name = "sim-compose-share") {
             val files = try {
@@ -58,7 +57,7 @@ class SimComposeActivity : Activity() {
             }
             runOnUiThread {
                 main.removeCallbacks(giveUp)
-                if (dropped || isDestroyed) {
+                if (dropped || isFinishing || isDestroyed) {
                     removeCopies(files)
                     return@runOnUiThread
                 }
@@ -71,6 +70,16 @@ class SimComposeActivity : Activity() {
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** The share given up past [SHARE_TIMEOUT_MS], which is said. */
+    private val giveUp = Runnable { drop(R.string.sim_sms_share_timed_out) }
+
+    override fun onDestroy() {
+        // gone (the user left it, the system took it): the copy keeps nothing, and the time out says nothing
+        dropped = true
+        main.removeCallbacks(giveUp)
+        super.onDestroy()
+    }
 
     /** The share given up (Cancel, or the time out): the copy stops at its next read and keeps nothing. */
     @Volatile private var dropped = false

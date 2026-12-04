@@ -640,8 +640,10 @@ object SimProvider {
             Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND date <= ? AND (read = 0 OR seen = 0)",
             arrayOf(threadId.toString(), until.toString()),
         )
+        // an MMS's date is whole seconds: one of the cutoff's second came after it, unless the cutoff is a whole second
+        val mmsDate = if (until % 1000 == 0L) "date <= ?" else "date < ?"
         context.contentResolver.update(
-            Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND date <= ? AND (read = 0 OR seen = 0)",
+            Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND $mmsDate AND (read = 0 OR seen = 0)",
             arrayOf(threadId.toString(), (until / 1000).toString()),
         )
         return unreadOf(context, threadId)

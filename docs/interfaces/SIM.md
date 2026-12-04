@@ -272,7 +272,8 @@ whose read permission the app holds, or the SMS, MMS, contacts and call log prov
 ids), in the composer of that
 thread, each picture by its thumbnail (`thread({shared})`), or, shared with no number, of the SIM thread the user opens
 next. A conversation kept on the server (the sync on) does not take them: the page says the picture was not attached.
-The plugin keeps them a day at most, 30 MB in all (a new share removes the oldest to make room), removes one once its
+The plugin keeps them a day at most, 30 MB in all (a new share removes the oldest to make room, even one still in a
+composer's draft, which then cannot be sent and says so), removes one once its
 send is taken, and refuses a second send of one while the first goes (`sending`). A file the page kept in the app's
 store for a send goes after the send, taken or refused (the page saves it again for another try).
 

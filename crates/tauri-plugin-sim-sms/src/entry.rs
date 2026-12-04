@@ -596,7 +596,42 @@ pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 ///
 /// The native code failed.
 pub fn send(account: Option<&str>, args: &Value) -> Result<Value, String> {
-    Ok(with_ctx(|ctx| send_files(ctx, account, args)).unwrap_or_else(unavailable))
+    Ok(with_ctx(|ctx| send_files(ctx, account, args)).unwrap_or_else(|| {
+        // no Kotlin to send with: the page's store copies go all the same (it saves them again for another try)
+        if let (Some(host), Some(account)) = (HOST.get(), account) {
+            remove_store_files(host.as_ref(), account, args);
+        }
+        unavailable()
+    }))
+}
+
+/// The copies of a page's send kept in `account`'s store (`files: [{file}]`) removed: after the send, taken or not.
+fn remove_store_files(host: &dyn SimHost, account: &str, args: &Value) {
+    for file in args["files"].as_array().into_iter().flatten() {
+        if let Some(name) = file["file"]
+            .as_str()
+            .filter(|name| !name.is_empty() && name.len() <= 255)
+        {
+            host.remove_file(account, name);
+        }
+    }
+}
+
+/// The shared files of a send held while it goes ([`shares::claim`]), let go when it is dropped, a panic included.
+struct Claim(Vec<String>);
+
+impl Claim {
+    /// `ids` held, or none when another send holds one of them.
+    fn take(ids: Vec<String>) -> Option<Self> {
+        // built only when held: a Claim made and dropped would let go of the other send's hold
+        shares::claim(&ids).then(|| Self(ids))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        shares::release(&self.0);
+    }
 }
 
 /// The most files of a page's send.
@@ -618,32 +653,27 @@ pub(crate) fn send_files(ctx: &Ctx<'_>, account: Option<&str>, args: &Value) -> 
         .flatten()
         .filter_map(|file| file["shared"].as_str().map(str::to_string))
         .collect();
-    if !shares::claim(&shared) {
-        return json!({ "reasonCode": "sending" });
-    }
-    let answer = match files_of(ctx, account, args) {
-        Ok(files) => send_with(ctx, args, files),
-        Err(reason) => json!({ "reasonCode": reason }),
-    };
-    let taken = answer["reasonCode"].is_null();
-    // a send taken removes its files; a refused one removes the store's copies (the page keeps the file and saves it
-    // again with its next try) and leaves the shared ones, which only the app has
-    if let Some(account) = account {
-        for file in args["files"].as_array().into_iter().flatten() {
-            if let Some(name) = file["file"]
-                .as_str()
-                .filter(|name| !name.is_empty() && name.len() <= 255)
-            {
-                ctx.host.remove_file(account, name);
-            }
+    let claim = Claim::take(shared.clone());
+    let answer = if claim.is_none() {
+        json!({ "reasonCode": "sending" })
+    } else {
+        match files_of(ctx, account, args) {
+            Ok(files) => send_with(ctx, args, files),
+            Err(reason) => json!({ "reasonCode": reason }),
         }
+    };
+    // a send taken removes its files; a refused one (`sending` too) removes the store's copies (the page keeps the file
+    // and saves it again with its next try) and leaves the shared ones, which only the app has
+    if let Some(account) = account {
+        remove_store_files(ctx.host, account, args);
     }
-    if taken {
+    if claim.is_some() && answer["reasonCode"].is_null() {
         for id in &shared {
             shares::remove(ctx.store, id);
         }
     }
-    shares::release(&shared);
+    // the claim, when this send held it, is let go as it drops
+    drop(claim);
     answer
 }
 

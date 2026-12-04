@@ -6335,8 +6335,8 @@ const chatSimThread = {
                     if (out.reasonCode === 'mediaTooLarge') moqui.notifyMessages([{ type: 'warning', message: t('The picture or video is too large for a text') }]);
                     else if (out.reasonCode === 'noFile') moqui.notifyMessages([{ type: 'warning', message: t('The picture or video could not be read') }]);
                     else if (out.reasonCode === 'sending') moqui.notifyMessages([{ type: 'info', message: t('That picture or video is being sent already') }]);
-                    // a refused send leaves its files where they were (the app removes them only once a send is taken): back
-                    // to the composer
+                    // a refused send goes back to the composer whole: a shared file stays with the app (removed only once a
+                    // send is taken), and a picked file's store copy is removed, so the next try saves it again
                     if (out.reasonCode !== 'unavailable') this.attached = this.attached.concat(attached);
                     return;
                 }

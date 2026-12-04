@@ -1650,6 +1650,16 @@ fn a_picture_shared_into_a_compose_is_kept_by_its_id_and_sent_once() {
     // a second send of it while one goes (the composer shown again) is refused, and the first goes on
     assert!(share::claim(&[id.to_string()]));
     assert_eq!(entry::send_files(&ctx, None, &args), json!({ "reasonCode": "sending" }));
+    // refused as `sending`, a picked file's store copy goes all the same, and the other send's hold stays
+    host.files.lock().unwrap().insert("f-9".to_string(), vec![1u8; 10]);
+    let with_store = json!({ "numbers": ["+15550001111"], "text": "",
+        "files": [{ "shared": id }, { "file": "f-9", "name": "b.jpg", "contentType": "image/jpeg" }] });
+    assert_eq!(
+        entry::send_files(&ctx, Some(ACCOUNT), &with_store),
+        json!({ "reasonCode": "sending" })
+    );
+    assert!(!host.files.lock().unwrap().contains_key("f-9"));
+    assert!(!share::claim(&[id.to_string()]), "still held by the other send");
     share::release(&[id.to_string()]);
     let files = entry::files_of(&ctx, None, &args).unwrap();
     assert_eq!(
