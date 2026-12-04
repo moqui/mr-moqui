@@ -281,6 +281,27 @@ test("call waiting: a refused hold keeps the call and answers nothing; a held le
     }
 });
 
+test("a ring that expired rings no more, and one ringing stops when its time runs out while the call goes on", async () => {
+    reset();
+    const ring = call.ring;
+    call.ring = () => {};
+    try {
+        call.remember(view("R1", { status: "ringing", myLegStatus: "offered", ringExpireDate: Date.now() - 1000 }));
+        assert.deepEqual(state.ringing, [], "expired before it was seen");
+        call.remember(view("R2", { status: "active", myLegStatus: "offered", ringExpireDate: Date.now() + 100 }));
+        assert.deepEqual(state.ringing, ["R2"]);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.deepEqual(state.ringing, [], "its ring's time ran out");
+        // a ring with no expiry rings until the call says otherwise
+        call.remember(view("R3", { status: "ringing", myLegStatus: "offered" }));
+        assert.deepEqual(state.ringing, ["R3"]);
+        call.remember(view("R3", { status: "ended", myLegStatus: "canceled" }));
+        assert.deepEqual(state.ringing, []);
+    } finally {
+        call.ring = ring;
+    }
+});
+
 // MD6 check 7 on the emulator: the m-call screen's own load and watcher, with what its template and computed values give
 test("the phone's Answer: the call's screen answers the call the app hands it, the next one answered while the same screen shows, and a late answer of the call before takes nothing", async () => {
     reset();

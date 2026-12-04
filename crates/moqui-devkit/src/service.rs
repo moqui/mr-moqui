@@ -245,7 +245,7 @@ fn with_index<T>(
     match body(&factory) {
         Ok(value) => Some(value),
         Err(err) => {
-            ExecutionContext::with_current(|ec| ec.message().add_error(err.to_string()));
+            moqui_core::service::util::add_caught(&err);
             None
         }
     }

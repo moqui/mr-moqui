@@ -795,6 +795,9 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
     background:var(--m-chat-send-bg) !important; color:var(--m-chat-send-fg) !important; }
 .m-chat-phone .m-chat-composer-actions > .m-chat-recording { order:3; margin:0 0 2px 4px; }
 .m-chat-phone .m-chat-composer-actions > .q-space, .m-chat-phone .m-chat-mention-btn { display:none; }
+/* stickers, poll, card and More are in the attach menu at a phone's width: the editor keeps the row's width */
+.m-chat-phone .m-chat-composer-actions > .m-chat-sticker-btn, .m-chat-phone .m-chat-composer-actions > .m-chat-poll-btn,
+.m-chat-phone .m-chat-composer-actions > .m-chat-card-btn-open, .m-chat-phone .m-chat-composer-actions > .m-chat-more-btn { display:none; }
 .m-chat-phone .m-chat-composer .m-rich-text-toolbar, .m-chat-phone .m-chat-composer .m-rich-text-label { display:none; }
 .m-chat-phone .m-chat-composer .m-rich-text-box, .m-chat-phone .m-chat-composer .m-rich-text-box:hover,
 .m-chat-phone .m-chat-composer .m-rich-text-focused .m-rich-text-box { min-height:48px; border:0; border-radius:24px; background:var(--m-chat-field-bg);
@@ -811,6 +814,7 @@ body.m-chat-single .q-page-container { padding:0 !important; }
 body.m-chat-single .q-page-container > .q-page { padding:0 !important; }
 .m-chat-single-room .m-chat-sticker-btn, .m-chat-single-room .m-chat-poll-btn, .m-chat-single-room .m-chat-card-btn-open,
 .m-chat-single-room .m-chat-more-btn { display:none; }
+body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-chat-single-room .m-chat-phone > .row:first-child { min-height:64px !important; padding:8px 4px 8px 12px; }
 .m-chat-single-room .m-chat-phone > .row:first-child .text-subtitle1 { font-size:18px; }
 .m-chat-single-room .m-chat-phone > .q-separator:first-of-type { display:none; }

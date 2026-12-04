@@ -858,7 +858,7 @@ impl PathFrame {
                 Ok(())
             }
             Some(Err(err)) => {
-                if ErrorKind::of(&err) == ErrorKind::Unauthorized && crate::user::current_username()?.is_none() {
+                if err.denied().is_some() && crate::user::current_username()?.is_none() {
                     return Err(Error::of_kind(
                         ErrorKind::AuthenticationRequired,
                         format!("User must be logged in for REST path {}", node.full_path),

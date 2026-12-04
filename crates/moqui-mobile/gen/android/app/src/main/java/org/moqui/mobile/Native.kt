@@ -97,6 +97,12 @@ object Native {
      */
     @JvmStatic external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
     /**
+     * The Credential Manager provider's call (src/passkey.rs): `op` allowlist, unlock, passwords, passkeys,
+     * createBegin, password, assert, register or saveRequest, with the caller's JSON and an item; answers JSON,
+     * `{"error", "domError"}` when refused. Never on the main thread: it may ask the server.
+     */
+    @JvmStatic external fun passkey(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
      * A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`): to `itemId`'s password, or
      * as a new one in `vaultId` when `itemId` is ""; the password apart from the JSON as UTF-8 bytes the caller clears.
      * Answers `{"saved": true}` or `{"error"}`. Never on the main thread.

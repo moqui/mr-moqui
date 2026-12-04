@@ -1291,6 +1291,49 @@ fn a_replaced_worker_cannot_give_up_the_job_a_new_tap_queued() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The fifth review of OF2: a worker the host replaced takes the new job before the new work's id is told; the new
+/// work, taking nothing while the old run holds the job and then with no network on its last run, still gives it up.
+#[test]
+fn a_replaced_worker_taking_the_new_job_first_leaves_the_new_work_its_give_up() {
+    let dir = dir("replaced-took-first");
+    let packages = packages(&dir);
+    assert!(packages.queue(ACCOUNT, PACKAGE, 1).unwrap().1);
+    let job = packages.take(ACCOUNT, PACKAGE, 1, Some("work-old")).unwrap();
+    // told while the old run holds the job
+    packages.expect_runner(ACCOUNT, PACKAGE, 1, "work-new");
+    assert!(packages.take(ACCOUNT, PACKAGE, 1, Some("work-new")).is_none());
+    job.set(Status::failed(1, "PAUSED", "paused", true));
+    packages.release(&job);
+    let given = packages
+        .give_up(ACCOUNT, PACKAGE, 1, "work-new", "there was no network")
+        .unwrap();
+    assert!(
+        matches!(&given, Status::Failed { code, retry: false, .. } if code == "PAUSED"),
+        "{given:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The fifth review of OF2: two taps at once, the older work's id told last, after the newer work took the job and
+/// paused: the newer work, the last taker, still gives the job up.
+#[test]
+fn two_taps_at_once_telling_the_older_work_last_leave_the_taker_its_give_up() {
+    let dir = dir("two-taps");
+    let packages = packages(&dir);
+    assert!(packages.queue(ACCOUNT, PACKAGE, 1).unwrap().1);
+    assert!(packages.queue(ACCOUNT, PACKAGE, 1).unwrap().1);
+    let job = packages.take(ACCOUNT, PACKAGE, 1, Some("work-b")).unwrap();
+    job.set(Status::failed(1, "PAUSED", "paused", true));
+    packages.release(&job);
+    packages.expect_runner(ACCOUNT, PACKAGE, 1, "work-b");
+    packages.expect_runner(ACCOUNT, PACKAGE, 1, "work-a");
+    let given = packages
+        .give_up(ACCOUNT, PACKAGE, 1, "work-b", "its downloads kept failing")
+        .unwrap();
+    assert!(matches!(&given, Status::Failed { retry: false, .. }), "{given:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The fourth review of OF2: a swap that installs a revision removes every copy left aside (`.K.old`), its own and
 /// other revisions', so none stays hidden and counted against the cap.
 #[test]

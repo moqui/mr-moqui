@@ -726,9 +726,9 @@ fn sync_input(
         Ok(())
     });
     // As Java's `callSingle`, a failure of the body or of the commit is recorded in the message facade, the transaction
-    // is rolled back, and the call returns the results as they were: empty when the runner failed. Only an authorization
-    // failure goes on as an error, as Java rethrows `ArtifactAuthorizationException`, and so does a failure with no
-    // message facade to record it in.
+    // is rolled back, and the call returns the results as they were: empty when the runner failed. Only the framework's
+    // authorization failure goes on as an error, as Java rethrows `ArtifactAuthorizationException`, and so does a failure
+    // with no message facade to record it in.
     if let Some(run) = operation {
         run.finish(outcome.is_ok(), operation_retry, &cleaned);
     }
@@ -741,7 +741,9 @@ fn sync_input(
     if let Some(err) = &failure {
         // An authorization failure has already rolled back the transaction the call began, where Java's `finally`
         // commits what the body wrote before the refusal: safer, so a refused call leaves nothing (accepted, P6b-15).
-        let authz = crate::context::ErrorKind::of(err) == crate::context::ErrorKind::Unauthorized;
+        // Only the framework's own, which names the artifact it refused (across a script too): an application's
+        // refusal of kind Unauthorized is recorded as any failure, so a caller's ignore-error holds (MD5-5).
+        let authz = crate::context::Error::denied_of(err).is_some();
         if !authz {
             // Java tells the callbacks of a body failure; a commit failure comes after they heard the results.
             if finished {

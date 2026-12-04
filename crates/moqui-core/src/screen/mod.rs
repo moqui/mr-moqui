@@ -785,15 +785,9 @@ fn dispatch_request(
     if let Err(err) = render::run_job(factory, &job) {
         // An authorization refusal of a request with no user is a sign-in to ask for, a 401 (a client's outbox holds it
         // for a sign-in), as the REST paths answer it; not a 403 it would fail as not allowed (MD5-5).
-        // Only the artifact authorization's own refusal (its artifact, or its words when a script carried it): a screen's
+        // Only the artifact authorization's own refusal, which names its artifact (across a script too): a screen's
         // configuration (allow-web-request, an item not available) stays a 403.
-        let err = if err.kind() == crate::context::ErrorKind::Unauthorized
-            && (err.denied().is_some()
-                || err
-                    .to_string()
-                    .contains(&format!("User {} is not authorized for ", user::NO_USER)))
-            && user::current_username().ok().flatten().is_none()
-        {
+        let err = if err.denied().is_some() && user::current_username().ok().flatten().is_none() {
             Error::of_kind(crate::context::ErrorKind::AuthenticationRequired, err.message())
         } else {
             err

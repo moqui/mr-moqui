@@ -27,7 +27,7 @@ use base64::Engine;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::hosting::{may, none, Out, Parameters};
-use super::{add_error, out, text};
+use super::{add_caught, add_error, out, text};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
@@ -733,7 +733,7 @@ fn merge_request_id(parameters: &Parameters) -> Option<MergeRequestRef> {
         }),
         Ok(_) => not_found(),
         Err(err) => {
-            add_error(format!("merge request !{num} of {id} not read: {err}"));
+            add_caught(format!("merge request !{num} of {id} not read: {err}"), &err);
             None
         }
     }

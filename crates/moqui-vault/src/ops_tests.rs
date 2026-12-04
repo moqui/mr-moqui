@@ -951,6 +951,33 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     assert_eq!(body["fields"]["credentialId"], made["credential_id"]);
     assert_eq!(body["fields"]["userHandle"], json!("dXNlci0x"));
     assert_eq!(body["uris"], json!(["https://example.com"]));
+    // an app's passkey keeps the app among its websites; anything else is refused
+    let app = "androidapp://com.bank.app#sha256=aa11";
+    let for_app = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk3", "key_version": 1, "rp_id": "example.com",
+                "user_handle": "dXNlci0x", "user_name": "ada", "app_uri": app }),
+    )
+    .unwrap();
+    let opened_app = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "item_open", "vault_id": "v", "item_id": "pk3", "key_version": 1,
+                "wrapped_item_key": for_app["wrapped_item_key"], "sealed_body": for_app["sealed_body"] }),
+    )
+    .unwrap();
+    let app_body: Value = serde_json::from_str(opened_app["body"].as_str().unwrap()).unwrap();
+    assert_eq!(app_body["uris"], json!(["https://example.com", app]));
+    for bad in ["https://evil.example", "androidapp://a b"] {
+        assert!(call(
+            &mut session,
+            &mut rng,
+            json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk4", "key_version": 1,
+                    "rp_id": "example.com", "user_handle": "dXNlci0x", "user_name": "ada", "app_uri": bad }),
+        )
+        .is_err());
+    }
     // the key in the body is wrapped: a nonce, the 32 bytes and a tag
     assert_eq!(body["fields"]["privateKey"].as_str().unwrap().len(), 2 * (12 + 32 + 16));
     let mut summary = args.clone();
@@ -965,6 +992,22 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     assert_args["client_data_hash"] = json!("07".repeat(32));
     let asserted = call(&mut session, &mut rng, assert_args.clone()).unwrap();
     assert_eq!(asserted["credential_id"], made["credential_id"]);
+    // the user verified only when the caller says so: UP always, UV with user_verified
+    let flags_of =
+        |answer: &Value| crate::passkey::from_base64url(answer["authenticator_data"].as_str().unwrap()).unwrap()[32];
+    let present = crate::passkey::FLAG_UP | crate::passkey::FLAG_BE | crate::passkey::FLAG_BS;
+    assert_eq!(
+        flags_of(&made),
+        present | crate::passkey::FLAG_AT,
+        "created with no user_verified"
+    );
+    assert_eq!(flags_of(&asserted), present);
+    let mut verified = assert_args.clone();
+    verified["user_verified"] = json!(true);
+    assert_eq!(
+        flags_of(&call(&mut session, &mut rng, verified).unwrap()),
+        present | crate::passkey::FLAG_UV
+    );
     assert!(asserted["signature"].as_str().is_some_and(|text| text.len() > 80));
     let mut other_rp = assert_args.clone();
     other_rp["rp_id"] = json!("evil.example");

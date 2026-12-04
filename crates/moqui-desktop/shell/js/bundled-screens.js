@@ -7001,17 +7001,31 @@ const composerTemplate = `
         <span v-if="meshLimit != null" class="text-caption q-mr-xs m-chat-mesh-count" :class="meshUsed > meshLimit ? 'text-negative' : 'm-muted'">{{meshUsed}}/{{meshLimit}}</span>
         <q-btn flat round dense size="sm" icon="sym_o_attach_file" class="m-chat-attach" :aria-label="room.t('Attach files')" :disable="room.offline" @click="attachClick">
             <q-tooltip>{{room.offline ? room.t('Files go up when you are back online') : room.t('Attach files')}}</q-tooltip>
-            <!-- on a phone (bubbles): the camera, the gallery or a file -->
-            <q-menu v-if="room.phoneAttach" anchor="top left" self="bottom left"><q-list class="m-chat-attach-menu" style="min-width:200px">
-                <q-item clickable v-close-popup data-attach="camera" @click="pickNative('camera')"><q-item-section avatar><q-icon name="sym_o_photo_camera"></q-icon></q-item-section>
+            <!-- in bubbles (a phone, a narrow room): a menu, with the camera and the gallery on a phone, and the composer's
+                stickers, poll, card and event, whose buttons the row leaves out there so the editor keeps its width -->
+            <q-menu v-if="room.useBubbles" anchor="top left" self="bottom left"><q-list class="m-chat-attach-menu" style="min-width:200px">
+                <q-item v-if="room.phoneAttach" clickable v-close-popup data-attach="camera" @click="pickNative('camera')"><q-item-section avatar><q-icon name="sym_o_photo_camera"></q-icon></q-item-section>
                     <q-item-section>{{room.t('Camera')}}</q-item-section></q-item>
-                <q-item clickable v-close-popup data-attach="gallery" @click="pickNative('gallery')"><q-item-section avatar><q-icon name="sym_o_photo_library"></q-icon></q-item-section>
+                <q-item v-if="room.phoneAttach" clickable v-close-popup data-attach="gallery" @click="pickNative('gallery')"><q-item-section avatar><q-icon name="sym_o_photo_library"></q-icon></q-item-section>
                     <q-item-section>{{room.t('Photos and videos')}}</q-item-section></q-item>
                 <q-item clickable v-close-popup data-attach="file" @click="pickFiles"><q-item-section avatar><q-icon name="sym_o_draft"></q-icon></q-item-section>
                     <q-item-section>{{room.t('File')}}</q-item-section></q-item>
                 <q-item clickable v-close-popup data-attach="location" @click="room.openLocation(threadRoot || null)"><q-item-section avatar><q-icon name="sym_o_location_on"></q-icon></q-item-section>
                     <q-item-section>{{room.t('Location')}}</q-item-section></q-item>
+                <q-separator class="m-chat-attach-more"></q-separator>
+                <q-item clickable v-close-popup data-attach="stickers" class="m-chat-attach-more" @click="openStickers"><q-item-section avatar><q-icon name="sym_o_sticky_note_2"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Stickers')}}</q-item-section></q-item>
+                <q-item v-if="!room.sealed" clickable v-close-popup data-attach="poll" class="m-chat-attach-more" @click="room.openPoll(threadRoot || null, '')"><q-item-section avatar><q-icon name="sym_o_ballot"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Make a poll')}}</q-item-section></q-item>
+                <q-item v-if="!room.sealed" clickable v-close-popup data-attach="card" class="m-chat-attach-more" @click="room.openCard(threadRoot || null)"><q-item-section avatar><q-icon name="sym_o_view_agenda"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Make a card')}}</q-item-section></q-item>
+                <q-item v-if="!room.sealed" clickable v-close-popup data-attach="event" class="m-chat-attach-more" @click="room.openCalEvent(threadRoot || null, null)"><q-item-section avatar><q-icon name="sym_o_event"></q-icon></q-item-section>
+                    <q-item-section>{{room.t('Event')}}</q-item-section></q-item>
             </q-list></q-menu></q-btn>
+        <!-- the stickers from the attach menu, as a sheet -->
+        <q-dialog v-if="room.useBubbles" v-model="stickersOpen" position="bottom">
+            <q-card style="width:100%" class="m-chat-sticker-sheet"><chat-sticker-picker :room="room" @pick="(sticker) => { stickersOpen = false; room.sendSticker(sticker, threadRoot || null); }"></chat-sticker-picker></q-card>
+        </q-dialog>
         <q-btn flat round dense size="sm" icon="sym_o_mood" :aria-label="room.t('Emoji')"><q-tooltip>{{room.t('Emoji')}}</q-tooltip>
             <q-menu ref="emojiMenu" anchor="top left" self="bottom left" class="m-chat-emoji-menu">
                 <m-emoji-picker :user-id="room.me.userId || ''" :autofocus="!room.mobile" @pick="(key) => { $refs.emojiMenu.hide(); insert(key); }"></m-emoji-picker>
@@ -7093,7 +7107,7 @@ const chatComposer = {
     data() {
         composerCount += 1;
         return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false,
-            nextRcsOnly: null };
+            nextRcsOnly: null, stickersOpen: false };
     },
     computed: {
         draftKey() { return draftPrefix() + this.room.roomId + (this.threadRoot ? ':' + this.threadRoot : ''); },
@@ -7261,7 +7275,8 @@ const chatComposer = {
             if (input) input.click();
         },
         // the attach button: the file picker, or on a phone its menu (camera, gallery, file)
-        attachClick() { if (!this.room.phoneAttach) this.pickFiles(); },
+        attachClick() { if (!this.room.useBubbles) this.pickFiles(); },
+        openStickers() { this.room.loadStickers(); this.stickersOpen = true; },
         pickNative(kind) { const input = this.$refs[kind]; if (input) input.click(); },
         onNative(event) {
             const list = Array.from((event.target && event.target.files) || []);
@@ -7331,6 +7346,7 @@ const chatComposer = {
             else voice.recorder.stop();
         },
         voiceStopped(voice) {
+            const elapsed = Date.now() - voice.start;
             clearInterval(voice.timer);
             voice.stream.getTracks().forEach((track) => track.stop());
             if (this.voice && this.voice.id === voice.id) this.voice = null;
@@ -7340,9 +7356,13 @@ const chatComposer = {
             const type = String(voice.recorder.mimeType || voice.chunks[0].type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
             const ext = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' }[type] || 'webm';
             const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.');
-            const file = new File([new Blob(voice.chunks, { type })], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type });
+            const blob = new Blob(voice.chunks, { type });
+            // MediaRecorder's WebM has no duration: the time recorded goes in its Segment Info, so the player shows its length
+            const timed = type === 'audio/webm' && moqui.chat && moqui.chat.webmWithDuration && blob.arrayBuffer
+                ? blob.arrayBuffer().then((buffer) => new Blob([moqui.chat.webmWithDuration(new Uint8Array(buffer), elapsed)], { type }), () => blob)
+                : Promise.resolve(blob);
             // the voice note goes alone: text typed meanwhile and other files stay in the composer
-            this.upload([file]).then(([stored]) => {
+            timed.then((sound) => this.upload([new File([sound], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type })])).then(([stored]) => {
                 if (!stored || !stored.chatAttachmentId) return;
                 this.files = this.files.filter((one) => one.key !== stored.key);
                 return this.room.sendMessage({ body: '', attachmentIds: [stored.chatAttachmentId], files: [stored], threadRoot: this.threadRoot || null });
@@ -19598,11 +19618,13 @@ module.exports = {
                   const _component_m_chat_networks = _resolveComponent("m-chat-networks")
                   const _component_q_item_section = _resolveComponent("q-item-section")
                   const _component_q_item = _resolveComponent("q-item")
+                  const _component_q_separator = _resolveComponent("q-separator")
                   const _component_q_list = _resolveComponent("q-list")
                   const _component_q_menu = _resolveComponent("q-menu")
-                  const _component_m_emoji_picker = _resolveComponent("m-emoji-picker")
                   const _component_chat_sticker_picker = _resolveComponent("chat-sticker-picker")
                   const _component_q_card = _resolveComponent("q-card")
+                  const _component_q_dialog = _resolveComponent("q-dialog")
+                  const _component_m_emoji_picker = _resolveComponent("m-emoji-picker")
                   const _component_q_popup_proxy = _resolveComponent("q-popup-proxy")
                   const _component_q_space = _resolveComponent("q-space")
                   const _component_q_item_label = _resolveComponent("q-item-label")
@@ -19835,7 +19857,7 @@ module.exports = {
                             ]),
                             _: 1
                           }),
-                          (_ctx.room.phoneAttach)
+                          (_ctx.room.useBubbles)
                             ? (_openBlock(), _createBlock(_component_q_menu, {
                                 key: 0,
                                 anchor: "top left",
@@ -19847,52 +19869,58 @@ module.exports = {
                                     style: {"min-width":"200px"}
                                   }, {
                                     default: _withCtx(() => [
-                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                        clickable: "",
-                                        "data-attach": "camera",
-                                        onClick: $event => (_ctx.pickNative('camera'))
-                                      }, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                      (_ctx.room.phoneAttach)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 0,
+                                            clickable: "",
+                                            "data-attach": "camera",
+                                            onClick: $event => (_ctx.pickNative('camera'))
+                                          }, {
                                             default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_photo_camera" })
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_photo_camera" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.room.t('Camera')), 1)
+                                                ]),
+                                                _: 1
+                                              })
                                             ]),
                                             _: 1
-                                          }),
-                                          _createVNode(_component_q_item_section, null, {
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
+                                      (_ctx.room.phoneAttach)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 1,
+                                            clickable: "",
+                                            "data-attach": "gallery",
+                                            onClick: $event => (_ctx.pickNative('gallery'))
+                                          }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.room.t('Camera')), 1)
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_photo_library" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.room.t('Photos and videos')), 1)
+                                                ]),
+                                                _: 1
+                                              })
                                             ]),
                                             _: 1
-                                          })
-                                        ]),
-                                        _: 1
-                                      }, 8, ["onClick"])), [
-                                        [_directive_close_popup]
-                                      ]),
-                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                        clickable: "",
-                                        "data-attach": "gallery",
-                                        onClick: $event => (_ctx.pickNative('gallery'))
-                                      }, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_section, { avatar: "" }, {
-                                            default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_photo_library" })
-                                            ]),
-                                            _: 1
-                                          }),
-                                          _createVNode(_component_q_item_section, null, {
-                                            default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.room.t('Photos and videos')), 1)
-                                            ]),
-                                            _: 1
-                                          })
-                                        ]),
-                                        _: 1
-                                      }, 8, ["onClick"])), [
-                                        [_directive_close_popup]
-                                      ]),
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
                                       _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                         clickable: "",
                                         "data-attach": "file",
@@ -19938,7 +19966,113 @@ module.exports = {
                                         _: 1
                                       }, 8, ["onClick"])), [
                                         [_directive_close_popup]
-                                      ])
+                                      ]),
+                                      _createVNode(_component_q_separator, { class: "m-chat-attach-more" }),
+                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                        clickable: "",
+                                        "data-attach": "stickers",
+                                        class: "m-chat-attach-more",
+                                        onClick: _ctx.openStickers
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, { name: "sym_o_sticky_note_2" })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.room.t('Stickers')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"])), [
+                                        [_directive_close_popup]
+                                      ]),
+                                      (!_ctx.room.sealed)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 2,
+                                            clickable: "",
+                                            "data-attach": "poll",
+                                            class: "m-chat-attach-more",
+                                            onClick: $event => (_ctx.room.openPoll(_ctx.threadRoot || null, ''))
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_ballot" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.room.t('Make a poll')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
+                                      (!_ctx.room.sealed)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 3,
+                                            clickable: "",
+                                            "data-attach": "card",
+                                            class: "m-chat-attach-more",
+                                            onClick: $event => (_ctx.room.openCard(_ctx.threadRoot || null))
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_view_agenda" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.room.t('Make a card')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
+                                      (!_ctx.room.sealed)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 4,
+                                            clickable: "",
+                                            "data-attach": "event",
+                                            class: "m-chat-attach-more",
+                                            onClick: $event => (_ctx.room.openCalEvent(_ctx.threadRoot || null, null))
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_event" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.room.t('Event')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true)
                                     ]),
                                     _: 1
                                   })
@@ -19949,6 +20083,30 @@ module.exports = {
                         ]),
                         _: 1
                       }, 8, ["aria-label", "disable", "onClick"]),
+                      (_ctx.room.useBubbles)
+                        ? (_openBlock(), _createBlock(_component_q_dialog, {
+                            key: 2,
+                            modelValue: _ctx.stickersOpen,
+                            "onUpdate:modelValue": $event => ((_ctx.stickersOpen) = $event),
+                            position: "bottom"
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_card, {
+                                style: {"width":"100%"},
+                                class: "m-chat-sticker-sheet"
+                              }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_chat_sticker_picker, {
+                                    room: _ctx.room,
+                                    onPick: (sticker) => { _ctx.stickersOpen = false; _ctx.room.sendSticker(sticker, _ctx.threadRoot || null); }
+                                  }, null, 8, ["room", "onPick"])
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["modelValue", "onUpdate:modelValue"]))
+                        : _createCommentVNode("", true),
                       _createVNode(_component_q_btn, {
                         flat: "",
                         round: "",
@@ -20060,7 +20218,7 @@ module.exports = {
                       }, 8, ["aria-label", "onClick"]),
                       (!_ctx.room.sealed)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 2,
+                            key: 3,
                             flat: "",
                             round: "",
                             dense: "",
@@ -20084,7 +20242,7 @@ module.exports = {
                         : _createCommentVNode("", true),
                       (!_ctx.room.sealed)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 3,
+                            key: 4,
                             flat: "",
                             round: "",
                             dense: "",
@@ -20193,14 +20351,14 @@ module.exports = {
                       }, 8, ["aria-label", "disable"]),
                       (!_ctx.room.compact && !_ctx.threadRoot)
                         ? (_openBlock(), _createElementBlock("span", {
-                            key: 4,
+                            key: 5,
                             class: "text-caption m-muted q-ml-sm ellipsis gt-xs"
                           }, _toDisplayString(_ctx.hint), 1))
                         : _createCommentVNode("", true),
                       _createVNode(_component_q_space),
                       (_ctx.voice)
                         ? (_openBlock(), _createElementBlock("div", {
-                            key: 5,
+                            key: 6,
                             class: "row items-center no-wrap q-gutter-x-xs m-chat-recording",
                             role: "status"
                           }, [
@@ -20257,7 +20415,7 @@ module.exports = {
                           ]))
                         : (_ctx.showVoice)
                           ? (_openBlock(), _createBlock(_component_q_btn, {
-                              key: 6,
+                              key: 7,
                               dense: "",
                               unelevated: "",
                               round: "",
@@ -20277,7 +20435,7 @@ module.exports = {
                               ]),
                               _: 1
                             }, 8, ["aria-label", "onClick"]))
-                          : (_openBlock(), _createElementBlock(_Fragment, { key: 7 }, [
+                          : (_openBlock(), _createElementBlock(_Fragment, { key: 8 }, [
                               _createVNode(_component_q_btn, {
                                 dense: "",
                                 unelevated: "",
@@ -31382,6 +31540,7 @@ module.exports = {
         // the desktop client's server out of reach (moqui.connection; never on the web)
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
         noFrom() { return this.state === 'ready' && !this.identityOptions.some((identity) => identity.value === this.draft.fromValue); },
+        conflictText() { return t('This draft changed elsewhere. Your changes are still open here, and saving again keeps them.'); },
         fromMessage() {
             if (this.noConnection) return t('No mail account is known on this computer yet: send it once the server can be reached');
             return this.identityOptions.length ? t('Choose a sending identity in From before saving or sending this message.')
@@ -31743,6 +31902,8 @@ module.exports = {
             else if (d.parentEmailMessageId) { params.parentEmailMessageId = d.parentEmailMessageId; params.isForward = d.isForward ? 'true' : 'false'; }
             // the desktop client: the draft's first save is taken once by its clientRef (one written offline, saved later)
             if (this.clientRef && !d.emailMessageId) params.clientRef = this.clientRef;
+            // the server's draft as this composer last saw it: one saved elsewhere since is a conflict, not overwritten (MD5)
+            if (this.mode === 'email' && d.emailMessageId && this.draftStamp != null) params.baseStamp = String(this.draftStamp);
             return params;
         },
         save(force) {
@@ -31759,7 +31920,9 @@ module.exports = {
             const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
                 const json = result.json || {};
                 if (json.errors || json.conflict || !json.emailMessageId) {
-                    throw { json, message: json.conflict ? t('This draft changed elsewhere. Your changes are still open here.') : null };
+                    // told once: the next save, the user's, keeps what is open here
+                    if (json.conflict) this.takeConflictStamp(json);
+                    throw { json, message: json.conflict ? this.conflictText : null };
                 }
                 if (json.emailMessageId && !this.draft.emailMessageId) {
                     this.draft.emailMessageId = json.emailMessageId;
@@ -31791,6 +31954,11 @@ module.exports = {
                 return this.saveFailed(err);
             });
             return this.savePromise;
+        },
+        // a save or a send that found the draft changed elsewhere: the server's stamp, so the user's next save or send is theirs
+        takeConflictStamp(json) {
+            const stamp = json && json.compose && json.compose.draftStamp;
+            if (stamp != null) this.draftStamp = stamp;
         },
         saveFailed(err) {
             this.dirty = true;
@@ -31945,12 +32113,18 @@ module.exports = {
         onPicked(files) {
             const list = Array.isArray(files) ? files : (files ? [files] : []);
             this.picked = null;
-            if (list.length) this.upload(list);
+            if (list.length && !this.attachWhileSending()) this.upload(list);
         },
         onDrop(event) {
             this.dragOver = false;
             const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
-            if (files.length) this.upload(files);
+            if (files.length && !this.attachWhileSending()) this.upload(files);
+        },
+        // a file added while the message sends has no draft to go to (a new mail has none until the send makes it): refused
+        attachWhileSending() {
+            if (!this.sending) return false;
+            moqui.notifyMessages([{ type: 'warning', message: t('Wait for the message to finish sending to attach files') }]);
+            return true;
         },
         upload(files) {
             const run = () => {
@@ -32041,7 +32215,7 @@ module.exports = {
                 const at = key.indexOf('\n');
                 return { driveId: key.slice(0, at), path: key.slice(at + 1) };
             });
-            if (!items.length) return;
+            if (!items.length || this.attachWhileSending()) return;
             const run = () => {
                 this.picker.saving = true;
                 const params = { itemsJson: JSON.stringify(items) };
@@ -32211,6 +32385,14 @@ module.exports = {
             const go = () => moqui.request(this.url('send'), { method: 'POST', params }).then((result) => {
                 this.sending = false;
                 const json = result.json || {};
+                // the draft was saved elsewhere since this composer saw it: not sent, and the message stays open here
+                if (json.conflict) {
+                    this.takeConflictStamp(json);
+                    this.saveError = this.conflictText;
+                    this.dirty = true;
+                    moqui.notifyMessages(null, this.conflictText);
+                    return;
+                }
                 this.sent = true;
                 let restoreKey = null;
                 if (json.mode === 'internal') {
@@ -32982,6 +33164,7 @@ module.exports = {
                                       dense: "",
                                       icon: "sym_o_attach_file",
                                       "aria-label": _ctx.t('Attach files'),
+                                      disable: _ctx.sending,
                                       onClick: _ctx.pickFiles
                                     }, {
                                       default: _withCtx(() => [
@@ -32993,7 +33176,7 @@ module.exports = {
                                         })
                                       ]),
                                       _: 1
-                                    }, 8, ["aria-label", "onClick"]),
+                                    }, 8, ["aria-label", "disable", "onClick"]),
                                     (_ctx.hasDrive)
                                       ? (_openBlock(), _createBlock(_component_q_btn, {
                                           key: 0,
@@ -33002,6 +33185,7 @@ module.exports = {
                                           dense: "",
                                           icon: "sym_o_add_to_drive",
                                           "aria-label": _ctx.t('Attach from Files'),
+                                          disable: _ctx.sending,
                                           onClick: _ctx.openPicker
                                         }, {
                                           default: _withCtx(() => [
@@ -33013,7 +33197,7 @@ module.exports = {
                                             })
                                           ]),
                                           _: 1
-                                        }, 8, ["aria-label", "onClick"]))
+                                        }, 8, ["aria-label", "disable", "onClick"]))
                                       : _createCommentVNode("", true),
                                     _createVNode(_component_q_btn, {
                                       ref: "blockButton",
@@ -33433,7 +33617,7 @@ module.exports = {
                             color: "primary",
                             icon: "sym_o_attach_file",
                             label: _ctx.pickerCount ? _ctx.t('Attach') + ' ' + _ctx.pickerCount : _ctx.t('Attach'),
-                            disable: !_ctx.pickerCount,
+                            disable: !_ctx.pickerCount || _ctx.sending,
                             loading: _ctx.picker.saving,
                             onClick: _ctx.pickerAttach
                           }, null, 8, ["label", "disable", "loading", "onClick"]),
@@ -34308,6 +34492,8 @@ module.exports = {
             recoveryKey: '', restore: { open: false, text: '', busy: false }, verifiedOnly: false, peerNames: {}, setup: null, setupOpen: false };
     },
     computed: {
+        // the desktop and mobile apps (an app around the page, window.moquiDesktop) are a device, not a browser
+        thisLabel() { return window.moquiDesktop ? t('This device') : t('This browser'); },
         verifications() { return (moqui.crypto && moqui.crypto.state.verifications) || []; },
         // a phone: the device's actions under it, so nothing runs off the screen
         phone() { return this.$q.screen.lt.sm; },
@@ -34727,7 +34913,7 @@ module.exports = {
                                                 class: "q-ml-xs"
                                               }, {
                                                 default: _withCtx(() => [
-                                                  _createTextVNode(_toDisplayString(_ctx.t('This browser')), 1)
+                                                  _createTextVNode(_toDisplayString(_ctx.thisLabel), 1)
                                                 ]),
                                                 _: 1
                                               }))

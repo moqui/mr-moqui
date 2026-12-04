@@ -763,6 +763,23 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
                         <set field="after" value="ran"/>
                     </actions>
                 </service>
+                <service verb="deny" noun="Thrown">
+                    <actions><script>throw Object.assign(new Error('Not your record'), {moquiErrorKind: 'Unauthorized'})</script></actions>
+                </service>
+                <service verb="outer" noun="IgnoringThrown">
+                    <out-parameters><parameter name="after"/></out-parameters>
+                    <actions>
+                        <service-call name="deny#Thrown" ignore-error="true"/>
+                        <set field="after" value="ran"/>
+                    </actions>
+                </service>
+                <service verb="signin" noun="Helper">
+                    <actions><script>ec.message.addError('Sign in to see this record', 'AuthenticationRequired')
+                        const mark = ec.message.errorMark()
+                        const errors = ec.message.errorsString
+                        ec.message.clearErrors()
+                        throw Object.assign(new Error(errors), mark)</script></actions>
+                </service>
                 <service verb="deny" noun="Recorded">
                     <actions><script>ec.message.addError('Not your record', 'Unauthorized')</script></actions>
                 </service>
@@ -866,6 +883,39 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     // authorization failure, which would pass the caller's ignore-error (MD5-5)
     let out = sync("outer#IgnoringHelper", &BTreeMap::new()).expect("the caller goes on");
     assert_eq!(out.get("after").and_then(Value::as_str), Some("ran"));
+    ctx.message().clear_errors();
+    sync("deny#Helper", &BTreeMap::new()).expect("recorded, not returned");
+    let class = ctx.message().class_since(crate::context::ErrorMark::default());
+    assert_eq!(
+        class,
+        Some(crate::context::ErrorClass::Unauthorized),
+        "still a 403: {:?}",
+        ctx.message().errors()
+    );
+    ctx.message().clear_errors();
+    // an application's own Unauthorized thrown out of a script service is recorded, a 403, and the caller goes on: only
+    // the framework's authorization failure (its moquiDenied) passes an ignore-error
+    let out = sync("outer#IgnoringThrown", &BTreeMap::new()).expect("the caller goes on");
+    assert_eq!(out.get("after").and_then(Value::as_str), Some("ran"));
+    ctx.message().clear_errors();
+    sync("deny#Thrown", &BTreeMap::new()).expect("recorded, not returned");
+    let class = ctx.message().class_since(crate::context::ErrorMark::default());
+    assert_eq!(
+        class,
+        Some(crate::context::ErrorClass::Unauthorized),
+        "{:?}",
+        ctx.message().errors()
+    );
+    ctx.message().clear_errors();
+    // a helper's sign-in refusal cleared and thrown with errorMark() keeps its kind: a 401, not a 400
+    sync("signin#Helper", &BTreeMap::new()).expect("recorded, not returned");
+    let class = ctx.message().class_since(crate::context::ErrorMark::default());
+    assert_eq!(
+        class,
+        Some(crate::context::ErrorClass::AuthenticationRequired),
+        "{:?}",
+        ctx.message().errors()
+    );
     ctx.message().clear_errors();
     // a checked call that throws its recorded errors: Unprocessable only when they are all refusals
     let checked = |name: &str| {

@@ -489,7 +489,7 @@ fn review_agent_lesson(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match crate::memory::review_lesson(facade, &reviewer, &lesson_id, &status_id) {
         Ok(status) => Ok(out([("statusId", Value::string(status))])),
         Err(error) => {
-            add_error(error.message().to_string());
+            crate::add_caught(error.message().to_string(), &error);
             Ok(BTreeMap::new())
         }
     }

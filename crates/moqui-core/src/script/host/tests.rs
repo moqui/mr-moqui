@@ -230,8 +230,8 @@ fn a_script_tells_a_caught_fault_from_a_refusal() {
         classes.as_deref().map_err(|err| err.to_string()),
         Ok(
             "null|200|refusal|400|{\"moquiRefusal\":true}|authenticationRequired|401|\
-             {\"moquiRefusal\":true}|fault|500|{}|true|unauthorized|refusal|\
-             {\"moquiRefusal\":true}"
+             {\"moquiRefusal\":true,\"moquiErrorKind\":\"AuthenticationRequired\"}|fault|500|{}|true|unauthorized|\
+             refusal|{\"moquiRefusal\":true,\"moquiErrorKind\":\"Unauthorized\"}"
         )
     );
 }

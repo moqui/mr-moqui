@@ -701,10 +701,12 @@ fn zip_error(zip_filename: &str, err: ZipError) -> Error {
     Error::new(format!("could not write zip {zip_filename}")).with_source(err)
 }
 
-/// As Java's `EntityDataWriterImpl`, a write that fails is logged and a message error, and nothing is counted for it.
+/// As Java's `EntityDataWriterImpl`, a write that fails is logged and a message error, and nothing is counted for it:
+/// recorded by its kind, a fault (a file or a query that failed) unless its kind is a refusal's (MD5-5).
 fn write_failed(target: &str, err: &Error) -> u64 {
     tracing::warn!(error = %err, "Error writing data to {target}");
-    add_error(format!("Error writing data to {target}: {}", err.message()));
+    let kind = crate::error::ErrorKind::of(err);
+    (crate::hooks::get().add_failure)(format!("Error writing data to {target}: {}", err.message()), kind);
     0
 }
 

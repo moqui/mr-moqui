@@ -859,8 +859,12 @@ interface MoquiMessageFacade {
     isFault(error: unknown): boolean;
     /** The class of a caught error, or with none the class deciding the errors now held (null with none). */
     errorClass(error?: unknown): MoquiErrorClass | null;
-    /** The marks for a thrown error of the class, or of the errors now held: {moquiRefusal} for any refusal, {} a fault. */
-    errorMark(errorClass?: MoquiErrorClass | null): { moquiRefusal?: true };
+    /** The marks for a thrown error of the class, or of the errors now held: {moquiRefusal} for any refusal, with
+     * moquiErrorKind for a sign-in or an authorization refusal; {} a fault. */
+    errorMark(errorClass?: MoquiErrorClass | null): {
+        moquiRefusal?: true;
+        moquiErrorKind?: "AuthenticationRequired" | "Unauthorized";
+    };
     /** The status a web answer with the errors now held gets: 500, 401, 403 or 400; 200 with none. */
     errorStatus(): number;
     getErrorsString(): string;

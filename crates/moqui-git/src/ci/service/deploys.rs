@@ -25,7 +25,8 @@ use moqui_core::rust_service;
 use moqui_lib::object::Value;
 
 use super::{
-    add_error, authz_disabled, current_user, field_value, int, may, none, number, out, provider, refuse, text,
+    add_caught, add_error, authz_disabled, current_user, field_value, int, may, none, number, out, provider, refuse,
+    text,
 };
 use super::{Out, Parameters};
 use crate::ci::file::Event;
@@ -235,7 +236,7 @@ fn decide_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
     ) {
         Ok(status) => Ok(out([("statusId", Value::string(status))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -256,7 +257,7 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
     match deploy::cancel(facade, &deployment, current_user().as_deref()) {
         Ok(()) => Ok(out([("statusId", Value::string(deploy::CANCELLED))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }

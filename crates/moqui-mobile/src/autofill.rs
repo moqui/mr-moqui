@@ -88,7 +88,7 @@ impl Request {
 }
 
 /// The current account, its id and its server's vault REST with its key.
-fn session(core: &Client) -> Result<(String, HttpVaultRest), String> {
+pub(crate) fn session(core: &Client) -> Result<(String, HttpVaultRest), String> {
     let (account, key) = core.current().ok_or("Sign in to a server in the app first")?;
     let key = key.ok_or("This account has no key on this phone: sign in again")?;
     let rest = HttpVaultRest {
@@ -100,7 +100,8 @@ fn session(core: &Client) -> Result<(String, HttpVaultRest), String> {
 
 /// Open the account's host session from device memory (the unlock activity, after the person's biometric or lock
 /// screen opened the memory's key), and read the vaults. The activity is the person's act, so it is the confirmation
-/// device memory asks for.
+/// device memory asks for. The status answered says `unlocked` when this call's restore opened the session (its
+/// prompt verified the person now), and not when it was already open.
 pub(crate) fn unlock(core: &Client) -> Value {
     let (account, rest) = match session(core) {
         Ok(found) => found,
@@ -124,7 +125,10 @@ pub(crate) fn unlock(core: &Client) -> Value {
         return json!({ "open": false, "error": "Device memory did not open the vault: open it in the app once with \"Remember on this device\"" });
     }
     match vaults.host_load(&account, &rest) {
-        Ok(status) => status,
+        Ok(mut status) => {
+            status["unlocked"] = json!(true);
+            status
+        }
         Err(err) => json!({ "open": false, "error": err }),
     }
 }

@@ -137,8 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 <q-item-section>{{t('Send and archive')}}</q-item-section></q-item>
                         </q-list>
                     </q-btn-dropdown>
-                    <q-btn flat round dense icon="sym_o_attach_file" :aria-label="t('Attach files')" @click="pickFiles"><q-tooltip>{{t('Attach files')}}</q-tooltip></q-btn>
-                    <q-btn v-if="hasDrive" flat round dense icon="sym_o_add_to_drive" :aria-label="t('Attach from Files')" @click="openPicker"><q-tooltip>{{t('Attach from Files')}}</q-tooltip></q-btn>
+                    <q-btn flat round dense icon="sym_o_attach_file" :aria-label="t('Attach files')" :disable="sending" @click="pickFiles"><q-tooltip>{{t('Attach files')}}</q-tooltip></q-btn>
+                    <q-btn v-if="hasDrive" flat round dense icon="sym_o_add_to_drive" :aria-label="t('Attach from Files')" :disable="sending" @click="openPicker"><q-tooltip>{{t('Attach from Files')}}</q-tooltip></q-btn>
                     <q-btn ref="blockButton" flat round dense icon="sym_o_text_snippet" :aria-label="t('Text blocks')"><q-tooltip>{{t('Text blocks')}} (/)</q-tooltip>
                         <q-menu v-model="blocksOpen" no-refocus @before-show="loadBlocks" @show="focusBlockSearch" @hide="blocksHidden" anchor="top left" self="bottom left">
                             <div ref="blockPanel" class="q-pa-sm" style="width:320px;max-width:90vw" @keydown.stop @keyup.stop @keydown.enter="insertFirstBlock" @keydown.esc="cancelBlockSearch">
@@ -207,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-item v-if="!picker.loading && !picker.rows.length"><q-item-section class="text-caption m-muted">{{t('No files here')}}</q-item-section></q-item>
         </q-list>
         <div class="row items-center q-mt-md q-gutter-sm">
-            <q-btn unelevated no-caps color="primary" icon="sym_o_attach_file" :label="pickerCount ? t('Attach') + ' ' + pickerCount : t('Attach')" :disable="!pickerCount"
+            <q-btn unelevated no-caps color="primary" icon="sym_o_attach_file" :label="pickerCount ? t('Attach') + ' ' + pickerCount : t('Attach')" :disable="!pickerCount || sending"
                     :loading="picker.saving" @click="pickerAttach"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" @click="picker.open = false"></q-btn>
             <span class="text-caption m-muted">{{t('Over 25 MB, or a folder: a link to it goes in the message')}}</span>
@@ -283,6 +283,7 @@ module.exports = {
         // the desktop client's server out of reach (moqui.connection; never on the web)
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
         noFrom() { return this.state === 'ready' && !this.identityOptions.some((identity) => identity.value === this.draft.fromValue); },
+        conflictText() { return t('This draft changed elsewhere. Your changes are still open here, and saving again keeps them.'); },
         fromMessage() {
             if (this.noConnection) return t('No mail account is known on this computer yet: send it once the server can be reached');
             return this.identityOptions.length ? t('Choose a sending identity in From before saving or sending this message.')
@@ -644,6 +645,8 @@ module.exports = {
             else if (d.parentEmailMessageId) { params.parentEmailMessageId = d.parentEmailMessageId; params.isForward = d.isForward ? 'true' : 'false'; }
             // the desktop client: the draft's first save is taken once by its clientRef (one written offline, saved later)
             if (this.clientRef && !d.emailMessageId) params.clientRef = this.clientRef;
+            // the server's draft as this composer last saw it: one saved elsewhere since is a conflict, not overwritten (MD5)
+            if (this.mode === 'email' && d.emailMessageId && this.draftStamp != null) params.baseStamp = String(this.draftStamp);
             return params;
         },
         save(force) {
@@ -660,7 +663,9 @@ module.exports = {
             const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
                 const json = result.json || {};
                 if (json.errors || json.conflict || !json.emailMessageId) {
-                    throw { json, message: json.conflict ? t('This draft changed elsewhere. Your changes are still open here.') : null };
+                    // told once: the next save, the user's, keeps what is open here
+                    if (json.conflict) this.takeConflictStamp(json);
+                    throw { json, message: json.conflict ? this.conflictText : null };
                 }
                 if (json.emailMessageId && !this.draft.emailMessageId) {
                     this.draft.emailMessageId = json.emailMessageId;
@@ -692,6 +697,11 @@ module.exports = {
                 return this.saveFailed(err);
             });
             return this.savePromise;
+        },
+        // a save or a send that found the draft changed elsewhere: the server's stamp, so the user's next save or send is theirs
+        takeConflictStamp(json) {
+            const stamp = json && json.compose && json.compose.draftStamp;
+            if (stamp != null) this.draftStamp = stamp;
         },
         saveFailed(err) {
             this.dirty = true;
@@ -846,12 +856,18 @@ module.exports = {
         onPicked(files) {
             const list = Array.isArray(files) ? files : (files ? [files] : []);
             this.picked = null;
-            if (list.length) this.upload(list);
+            if (list.length && !this.attachWhileSending()) this.upload(list);
         },
         onDrop(event) {
             this.dragOver = false;
             const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
-            if (files.length) this.upload(files);
+            if (files.length && !this.attachWhileSending()) this.upload(files);
+        },
+        // a file added while the message sends has no draft to go to (a new mail has none until the send makes it): refused
+        attachWhileSending() {
+            if (!this.sending) return false;
+            moqui.notifyMessages([{ type: 'warning', message: t('Wait for the message to finish sending to attach files') }]);
+            return true;
         },
         upload(files) {
             const run = () => {
@@ -942,7 +958,7 @@ module.exports = {
                 const at = key.indexOf('\n');
                 return { driveId: key.slice(0, at), path: key.slice(at + 1) };
             });
-            if (!items.length) return;
+            if (!items.length || this.attachWhileSending()) return;
             const run = () => {
                 this.picker.saving = true;
                 const params = { itemsJson: JSON.stringify(items) };
@@ -1112,6 +1128,14 @@ module.exports = {
             const go = () => moqui.request(this.url('send'), { method: 'POST', params }).then((result) => {
                 this.sending = false;
                 const json = result.json || {};
+                // the draft was saved elsewhere since this composer saw it: not sent, and the message stays open here
+                if (json.conflict) {
+                    this.takeConflictStamp(json);
+                    this.saveError = this.conflictText;
+                    this.dirty = true;
+                    moqui.notifyMessages(null, this.conflictText);
+                    return;
+                }
                 this.sent = true;
                 let restoreKey = null;
                 if (json.mode === 'internal') {

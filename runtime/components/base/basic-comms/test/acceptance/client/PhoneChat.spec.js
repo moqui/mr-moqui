@@ -2,7 +2,7 @@
 // (pages/PhoneChat.page.js, whose server answers Chat's transitions as BasicComms does and textRoom as the SMS pair room
 // does for a user with a number that texts). The room list fills the screen and Start chat opens the full-screen picker;
 // a direct chat with one person, a named group with two and a text to a number start from it; bubbles put the user's own
-// messages on the right; attach offers the camera, the gallery, a file and a location; and Back (moqui.back.pop, which Android's back gesture asks) closes the menu, a sheet, the thread
+// messages on the right; attach offers the camera, the gallery, a file and a location, then stickers, a poll, a card and an event; and Back (moqui.back.pop, which Android's back gesture asks) closes the menu, a sheet, the thread
 // pane and then the room, and at the home closes nothing, so the app leaves. An acceptance test (a phone-width walk):
 // ./moq accept basic-comms --spec PhoneChat
 spec({
@@ -74,10 +74,10 @@ feature("a phone number typed in the picker opens the number's room, from the us
     }
 })
 
-feature("bubbles: the user's own message on the right, the other person's on the left; attach offers the camera, the gallery, a file and a location", {
+feature("bubbles: the user's own message on the right, the other person's on the left; attach offers the camera, the gallery, a file and a location, then the composer's others", {
     when() { return page.evaluate("window.phone.bubbles()") },
     then({ mine, theirs, mineClass, width, attach, camera, gallery }) {
-        attach.join(",") == "camera,gallery,file,location"
+        attach.join(",") == "camera,gallery,file,location,stickers,poll,card,event"
         camera == "image/* environment"
         gallery == "image/*,video/* multiple"
         mineClass

@@ -237,6 +237,8 @@ pub struct Store {
     clock: Cell<i64>,
     /// Bytes written since the size was last checked.
     written: Cell<i64>,
+    /// The bytes of the store's files, a running total ([`Self::count_sizes`]).
+    files_total: Cell<i64>,
     /// Read times not yet written, by row.
     reads: RefCell<HashMap<Read, i64>>,
     /// This account's server's clock less this device's (ms), learned from its answers ([`Self::learn_server_time`]).
@@ -321,6 +323,7 @@ impl Store {
             max_bytes: i64::try_from(max_bytes).unwrap_or(i64::MAX),
             clock: Cell::new(0),
             written: Cell::new(0),
+            files_total: Cell::new(0),
             reads: RefCell::new(HashMap::new()),
             server_offset: Cell::new(0),
         };
@@ -334,6 +337,7 @@ impl Store {
             )
             .map_err(failed("read clock not read"))?;
         store.clock.set(last_read.unwrap_or(0));
+        store.count_sizes()?;
         store.recover_outbox();
         store.drop_orphan_uploads();
         store.gc_files(attach::FILE_GRACE);

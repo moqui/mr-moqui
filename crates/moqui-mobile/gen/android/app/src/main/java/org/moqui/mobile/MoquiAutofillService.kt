@@ -298,18 +298,27 @@ object AutofillFields {
      * A rotated app's history comes oldest first from Android, so it is reversed: Rust pins an app it adds or saves to
      * the first (src/autofill.rs), never a retired key, and matches an item by any of them.
      */
+    @RequiresApi(Build.VERSION_CODES.P)
     fun certificates(manager: PackageManager, pkg: String): List<String> = try {
         val info = manager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
-        val signing = info.signingInfo ?: return emptyList()
+        info.signingInfo?.let { fingerprints(it) } ?: emptyList()
+    } catch (err: PackageManager.NameNotFoundException) {
+        emptyList()
+    }
+
+    /**
+     * The SHA-256 of the certificates of `signing`, lower-case hex, the current signer first (the autofill's from the
+     * package manager, the Credential Manager's from its CallingAppInfo).
+     */
+    @RequiresApi(Build.VERSION_CODES.P)
+    fun fingerprints(signing: android.content.pm.SigningInfo): List<String> {
         val signers = if (signing.hasMultipleSigners()) {
             signing.apkContentsSigners.orEmpty().toList()
         } else {
             signing.signingCertificateHistory.orEmpty().reversed()
         }
-        signers.map { signature ->
+        return signers.map { signature ->
             MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
         }
-    } catch (err: PackageManager.NameNotFoundException) {
-        emptyList()
     }
 }

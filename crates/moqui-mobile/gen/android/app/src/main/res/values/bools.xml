@@ -3,4 +3,6 @@
 <resources>
     <!-- the autofill service needs the vault's device memory key, from Android 11 (values-v30) -->
     <bool name="autofill_enabled">false</bool>
+    <!-- the Credential Manager provider is Android 14's, from API 34 (values-v34) -->
+    <bool name="credential_provider_enabled">false</bool>
 </resources>

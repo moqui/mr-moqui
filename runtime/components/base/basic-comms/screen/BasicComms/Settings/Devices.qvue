@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-item-section v-if="!phone" avatar><q-icon name="sym_o_devices" :color="d.deviceId === thisId ? 'primary' : 'grey'"></q-icon></q-item-section>
             <q-item-section style="min-width:0">
                 <q-item-label>{{d.displayName || d.deviceId}}
-                    <q-badge v-if="d.deviceId === thisId" color="primary" class="q-ml-xs">{{t('This browser')}}</q-badge>
+                    <q-badge v-if="d.deviceId === thisId" color="primary" class="q-ml-xs">{{thisLabel}}</q-badge>
                     <q-badge v-else-if="trust[d.deviceId] === true" color="positive" class="q-ml-xs m-chat-device-verified">{{t('Verified')}}</q-badge>
                     <q-badge v-else-if="trust[d.deviceId] === false" color="grey-6" class="q-ml-xs m-chat-device-unverified">{{t('Not verified')}}</q-badge></q-item-label>
                 <q-item-label caption>{{d.deviceId}} · {{t('added')}} {{whenText(d.createdDate)}}<span v-if="d.lastSeenDate"> · {{t('last seen')}} {{whenText(d.lastSeenDate)}}</span></q-item-label>
@@ -103,6 +103,8 @@ module.exports = {
             recoveryKey: '', restore: { open: false, text: '', busy: false }, verifiedOnly: false, peerNames: {}, setup: null, setupOpen: false };
     },
     computed: {
+        // the desktop and mobile apps (an app around the page, window.moquiDesktop) are a device, not a browser
+        thisLabel() { return window.moquiDesktop ? t('This device') : t('This browser'); },
         verifications() { return (moqui.crypto && moqui.crypto.state.verifications) || []; },
         // a phone: the device's actions under it, so nothing runs off the screen
         phone() { return this.$q.screen.lt.sm; },

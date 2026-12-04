@@ -191,6 +191,9 @@ dependencies {
     // the account's own mesh radio over USB (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10): USB serial drivers
     // on Android's USB host API (CDC-ACM, CP210x, CH340 and others), MIT, from JitPack (below)
     implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
+    // the vault as a Credential Manager provider of passwords and passkeys, Android 14 and later
+    // (MoquiCredentialProviderService.kt, plans/Autofill-Tools.md §3.12, §3.13): AndroidX, Apache-2.0, from Google's Maven
+    implementation("androidx.credentials:credentials:1.6.0")
     if (fcm) {
         implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
         implementation("com.google.firebase:firebase-messaging")

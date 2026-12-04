@@ -4146,6 +4146,16 @@ module.exports = {
             "canvasDialects",
             "openui,vue-sfc",
         );
+        // the seed Assist agent is a chat member, which reads content other people wrote and so may not write Vue SFC
+        // canvases (AS27): this agent is not one
+        set_field(
+            &gate,
+            "moqui.agent.AgentDefinition",
+            "agentId",
+            "assist",
+            "chatUserId",
+            "",
+        );
         let base = format!("http://{}", gate.server.address());
         let mut browser = Browser::launch();
         sign_in(&mut browser, &base);

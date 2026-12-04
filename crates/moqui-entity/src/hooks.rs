@@ -94,6 +94,8 @@ pub struct EntityHooks {
     pub locate: fn(&str) -> Result<PathBuf, Error>,
     pub add_message: fn(String),
     pub add_error: fn(String),
+    /// An error a caught failure of `kind` makes (`ec.message` `add_failure`): a fault unless the kind is a refusal's.
+    pub add_failure: fn(String, crate::error::ErrorKind),
     /// A validation error for a field (name, message), as `ec.message.addValidationError` with no form or service.
     pub add_validation_error: fn(&str, String),
     pub message_errors: fn() -> Vec<String>,
@@ -194,6 +196,7 @@ impl EntityHooks {
         },
         add_message: |_| {},
         add_error: |_| {},
+        add_failure: |_, _| {},
         add_validation_error: |_, _| {},
         message_errors: Vec::new,
         take_errors: || None,

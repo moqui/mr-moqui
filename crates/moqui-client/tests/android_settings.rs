@@ -3431,3 +3431,112 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
     let service_kotlin = read(&kotlin.join("CallService.kt"));
     assert!(service_kotlin.contains(".setAction(ACTION_MUTE)") && service_kotlin.contains("CallManager.muteNotice("));
 }
+
+/// plans/Autofill-Tools.md §3.12, §3.13 (the Credential Manager provider), static: the provider is bound by the OS
+/// alone (`BIND_CREDENTIAL_PROVIDER_SERVICE`), found by Credential Manager's intent filter, declares passwords and
+/// passkeys in its `android.credentials.provider` resource, and is on only from Android 14 (API 34); its activity is
+/// not exported and shows no WebView; a browser's origin is read only through `getOrigin` against Rust's allowlist,
+/// and an app that set an origin without being on it is said to Rust as refused; the entries' pending intents are
+/// mutable (the OS adds the request) and never one-shot; the Kotlin calls Rust by the name Rust exports.
+#[test]
+fn the_credential_provider_is_bound_by_the_os_alone_from_android_14() {
+    let app = android().join("app");
+    let main = app.join("src/main");
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    let service_at = manifest
+        .find("android:name=\".MoquiCredentialProviderService\"")
+        .expect("the credential provider");
+    let service = &manifest[manifest[..service_at].rfind("<service").unwrap()..];
+    let service = &service[..service.find("</service>").unwrap()];
+    assert_eq!(
+        attribute_values(service, "android:permission"),
+        ["android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"]
+    );
+    assert!(service.contains("<action android:name=\"android.service.credentials.CredentialProviderService\""));
+    let meta = start_tags(service, "meta-data");
+    assert!(meta.iter().any(|tag| {
+        attribute_values(tag, "android:name") == ["android.credentials.provider"]
+            && attribute_values(tag, "android:resource") == ["@xml/credential_provider"]
+    }));
+    assert_eq!(
+        attribute_values(service, "android:enabled"),
+        ["@bool/credential_provider_enabled"]
+    );
+    let provider = without_xml_comments(&read(&main.join("res/xml/credential_provider.xml")));
+    assert!(provider.contains("<credential-provider"));
+    assert!(provider.contains("<capability name=\"android.credentials.TYPE_PASSWORD_CREDENTIAL\""));
+    assert!(provider.contains("<capability name=\"androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL\""));
+    let off = without_xml_comments(&read(&main.join("res/values/bools.xml")));
+    assert!(off.contains("<bool name=\"credential_provider_enabled\">false</bool>"));
+    let on = without_xml_comments(&read(&main.join("res/values-v34/bools.xml")));
+    assert!(on.contains("<bool name=\"credential_provider_enabled\">true</bool>"));
+    for older in ["values-v30", "values-v31", "values-v33"] {
+        let path = main.join("res").join(older).join("bools.xml");
+        if path.exists() {
+            assert!(
+                !read(&path).contains("credential_provider_enabled"),
+                "on only from API 34: {older}"
+            );
+        }
+    }
+    let activity_at = manifest
+        .find("android:name=\".CredentialActivity\"")
+        .expect("the provider's activity");
+    let activity = &manifest[manifest[..activity_at].rfind("<activity").unwrap()..];
+    let activity = &activity[..activity.find("/>").unwrap()];
+    assert_eq!(attribute_values(activity, "android:exported"), ["false"]);
+    assert!(!activity.contains("<intent-filter"));
+    let gradle = read(&app.join("build.gradle.kts"));
+    assert!(gradle.contains("implementation(\"androidx.credentials:credentials:"));
+    assert!(
+        !gradle.contains("credentials-play-services-auth"),
+        "the provider needs no Google Play services"
+    );
+    let kotlin = main.join("java/org/moqui/mobile");
+    let activity_kotlin = read(&kotlin.join("CredentialActivity.kt"));
+    assert!(
+        !activity_kotlin.contains("android.webkit"),
+        "the activity shows no WebView"
+    );
+    assert!(activity_kotlin.contains("ObscuredTouches.refuse(window.decorView)"));
+    assert!(activity_kotlin.contains("@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)"));
+    let service_kotlin = read(&kotlin.join("MoquiCredentialProviderService.kt"));
+    assert!(service_kotlin.contains("@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)"));
+    // the origin only by getOrigin against Rust's allowlist; a caller that set one and is not on it is refused
+    let service_lexed = lex(&service_kotlin);
+    let caller = body_of(&service_lexed, "fun json(").expect("CredentialCaller.json");
+    assert!(caller.contains("info.getOrigin(allowlist(context))"));
+    assert!(
+        caller.contains("catch (err: IllegalStateException)") && caller.contains("json.put(\"originRefused\", true)")
+    );
+    assert!(service_kotlin.contains("Native.passkey(Native.dataDir(context), \"allowlist\""));
+    // the pending intents: mutable, so the OS can add the request, and not one-shot (a pick may be made again)
+    let pending = body_of(&service_lexed, "fun pending(").expect("CredentialEntries.pending");
+    assert!(pending.contains("PendingIntent.FLAG_MUTABLE"));
+    assert!(!service_kotlin.contains("FLAG_ONE_SHOT"));
+    assert!(pending.contains("CredentialRules.requestCode("));
+    assert!(
+        pending.contains(".setIdentifier(CredentialRules.identifier(mode, kind, vaultId, itemId, option))"),
+        "each entry its own pending intent, whatever the request code's hash"
+    );
+    // the passkey says its user was verified only after a verification at this use, and an operation runs once over
+    // a remake of the activity
+    let activity_lexed = lex(&activity_kotlin);
+    let verified = body_of(&activity_lexed, "private fun verified(").expect("CredentialActivity.verified");
+    // the prompt over this activity, named, not KeyVault.promptActivity (set only once it is resumed)
+    assert!(verified.contains("if (unlockedHere) return true") && verified.contains("KeyVault.verify(this, reason)"));
+    assert!(activity_kotlin.contains("CredentialFlight.begin(token)"));
+    assert!(activity_kotlin.contains("CredentialFlight.attach(token, this)?.let { end(it); return }"));
+    assert!(attribute_values(activity, "android:configChanges")
+        .first()
+        .is_some_and(|changes| changes.contains("orientation") && changes.contains("screenSize")));
+    assert!(read(&root().join("crates/moqui-mobile/src/passkey.rs"))
+        .contains("let user_verified = json[\"userVerified\"] == json!(true);"));
+    // the name Rust exports, as Kotlin declares it
+    let native = read(&kotlin.join("Native.kt"));
+    assert!(native.contains(
+        "external fun passkey(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?"
+    ));
+    let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
+    assert!(rust.contains("Java_org_moqui_mobile_Native_passkey<"));
+}

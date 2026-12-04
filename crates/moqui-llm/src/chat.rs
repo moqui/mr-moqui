@@ -1349,7 +1349,7 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
             match approval::decide(&factory, &item_id, &decider, &decision) {
                 Ok(decided) => Ok(out([("status", Value::string(decided.status.as_str()))])),
                 Err(error) => {
-                    add_error(error.to_string());
+                    error.record();
                     Ok(BTreeMap::new())
                 }
             }
@@ -1427,7 +1427,7 @@ fn decide_mesh_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match approval::decide(&factory, &approval_id, &decider, &decision) {
         Ok(decided) => Ok(out([("status", Value::string(decided.status.as_str()))])),
         Err(error) => {
-            add_error(error.to_string());
+            error.record();
             Ok(BTreeMap::new())
         }
     }

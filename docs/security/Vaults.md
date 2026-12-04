@@ -639,6 +639,31 @@ it cannot rewrap, so no key the module did not make is planted. A passkey copied
 The host checks the relying party against the origin Chromium reports (`fill::rp_id_valid`) and makes the client data
 itself. The known-answer vectors have one (`passkey`), which the browser module answers too.
 
+On Android 14 and later the phone app is a Credential Manager provider (`MoquiCredentialProviderService`,
+`crates/moqui-mobile/src/passkey.rs`), so a passkey made in a desktop tab signs in on the phone, in a browser or an
+app, and the vault's passwords are offered in the OS's sign-in sheet too. The OS names the calling app (its package
+and signing certificates). A browser's origin is taken only from a browser on `fill::app`'s known list by a release
+signature: the list is the allowlist given to Android's `getOrigin`, and Rust checks the caller against it again; an
+app that set an origin and is not on it is refused, never taken as an app. The relying party is checked against a
+browser's origin (`fill::rp_id_valid`, so a site's Related Origin Requests are refused), and the browser's own
+clientDataHash is signed. An app's origin is `android:apk-key-hash:` and the SHA-256 of its current signer, and its
+client data is always made in the app (an app's own clientDataHash is ignored, since it could hash any origin).
+Whether an app speaks for a relying party is the site's Digital Asset Links file, which needs a fetch from the site;
+the provider makes none, so it refuses an app's passkey request unless an item of the passkey's own vault (the vault
+it is in, or is made in; the passkey item itself counts) names both the app (`androidapp://`, as the autofill's "Add
+this app" writes it) and a website the relying party id covers. One vault's item never lets an app use another
+vault's passkeys. A passkey made for an app keeps the app's `androidapp://` URI among its own websites
+(`passkey_create`'s `app_uri`), so it stays the app's if the sign-in that named the app goes. Passwords follow the autofill's rules. A use of a shared vault's item is recorded; a personal
+vault's is not.
+
+The module sets the authenticator data's user-verified flag (UV) only when its caller says it verified the person at
+this use (`user_verified` of `passkey_create` and `passkey_assert`); user presence (UP) is always set, as the module
+is called only on the person's pick. The desktop's tabs pass it as verified: the click in the chrome is the presence
+and the vault unlocked in the app the verification (§3.13). The phone passes it only when the vault opened from
+device memory in that activity (its biometric or lock-screen prompt), or after a biometric or lock-screen prompt
+asked before the use when the vault was already open. A site whose `userVerification` is `discouraged` gets no
+prompt and a passkey without UV.
+
 ## Tests and vectors
 
 `cargo test -p moqui-vault` runs the crate's tests, one for each refusal above, and compares the known-answer

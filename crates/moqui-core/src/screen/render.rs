@@ -256,8 +256,20 @@ impl ScreenRender {
                 }
                 Some(device)
             }
+            // as a served one is answered (`Refusal::status`): a refusal for now is Unavailable with its retry seconds,
+            // else the framework's own refusal of the screen
+            Some(user::device::DeviceRequest::Refused(refusal)) if refusal.status() == 503 => {
+                return Err(Error::of_kind(ErrorKind::Unavailable, refusal.message())
+                    .with_retry_after(user::device::RETRY_AFTER_SECONDS));
+            }
             Some(user::device::DeviceRequest::Refused(refusal)) => {
-                return Err(Error::of_kind(ErrorKind::Unauthorized, refusal.message()));
+                return Err(Error::of_kind(ErrorKind::Unauthorized, refusal.message()).with_denied(
+                    crate::context::DeniedArtifact {
+                        artifact_type: "AT_XML_SCREEN".to_string(),
+                        name: self.path.clone(),
+                        action: "view".to_string(),
+                    },
+                ));
             }
             _ => None,
         };

@@ -784,7 +784,8 @@ along with this software (see the LICENSE.md file). If not, see
             message the client saw, so a read or archive does not take a message that came since; EmailClientServices.check#SeenState
             reads them for a thread, a flag's on the message it flags, labels only those the action adds or removes): when the server's differs, the target is left as it is and named in failedList with
             reason conflict and current, the state now, which the client shows (the server's change wins). A clientRef
-            makes the request once (run#Operation).
+            makes the request once (run#Operation). A target whose only difference is the action's own field, with the server
+            already at the action's result (a read of a thread read since), is done, not a conflict.
         </description>
         <in-parameters>
             <parameter name="targetList" type="List"/>
@@ -819,6 +820,20 @@ along with this software (see the LICENSE.md file). If not, see
             const MAIL = 'org.moqui.mail.EmailClientServices'
             // a target this service refuses itself: not a fault, so an outbox does not send it again (MD5-5)
             const refusal = (text) => Object.assign(new Error(text), {moquiRefusal: true})
+            // a conflict only in the action's own field, with the server already at the action's result (the client's mirror was
+            // older than the server, which made the same change since): done, not a conflict. A newer message stays a conflict
+            const millisOf = (value) => value == null || value === '' ? null : (typeof value === 'object' && typeof value.getTime === 'function' ? value.getTime() : Number(value))
+            const RESULTS = {read: ['isRead', (now) => now.isRead === true], unread: ['isRead', (now) => now.isRead === false],
+                flag: ['isFlagged', (now) => now.isFlagged === true], unflag: ['isFlagged', (now) => now.isFlagged === false],
+                archive: ['archived', (now) => now.archived === true], unarchive: ['archived', (now) => now.archived === false],
+                snooze: ['snoozedThruDate', (now) => now.snoozedThruDate != null && Number(now.snoozedThruDate) === millisOf(snoozedThruDate)],
+                unsnooze: ['snoozedThruDate', (now) => now.snoozedThruDate == null],
+                move: ['emailFolderId', (now) => Array.isArray(now.emailFolderIdList) && now.emailFolderIdList.length === 1 && String(now.emailFolderIdList[0]) === String(emailFolderId)]}
+            const alreadyDone = (check) => {
+                const result = RESULTS[action]
+                const different = Array.from(check.differentList || [])
+                return !!result && !!check.current && different.length === 1 && different[0] === result[0] && result[1](check.current)
+            }
             for (const target of targets) {
                 const store = target?.store
                 const key = `${store}:${target?.emailMessageId || target?.communicationEventId || target?.threadId}`
@@ -858,6 +873,11 @@ along with this software (see the LICENSE.md file). If not, see
                             const check = ec.service.sync().name(MAIL + '.check#SeenState').parameters(Object.assign({seen: target.seen, onlyLabelIds: labelIds}, checked))
                                     .requireNewTransaction(true).call() || {}
                             if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+                            if (check.conflict && alreadyDone(check)) {
+                                updatedCount++
+                                doneKeys.push(key)
+                                continue
+                            }
                             if (check.conflict) {
                                 failedList.push({key: key, message: ec.l10n.localize('Changed on the server'), reason: 'conflict', current: check.current})
                                 continue
