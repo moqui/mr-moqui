@@ -142,8 +142,26 @@ pub(crate) fn unlock(core: &Client) -> Value {
 /// up on the provider's query.
 const REFRESH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// One refresh at a time in the process: a query meanwhile answers from what is held.
-static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The refresh running in the process, by its start (epoch millis), 0 for none: one at a time, a query meanwhile
+/// answers from what is held. One running past [`REFRESH_HUNG_MS`] (a server that never answers) lets a new one start.
+static REFRESHING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// How long a refresh may run before a new one may start beside it.
+const REFRESH_HUNG_MS: i64 = 120_000;
+
+/// The refresh's mark, cleared when it ends however it ends (a panic too), unless a newer refresh took it over.
+struct Refreshing(i64);
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        let _ = REFRESHING.compare_exchange(
+            self.0,
+            0,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+}
 
 /// The open vaults read again when the host session's list of them is older than [`REFRESH_AFTER_MS`], on a thread
 /// of its own, waited for at most [`REFRESH_WAIT`]; a failure is logged and what was held is answered (a lock while
@@ -154,26 +172,38 @@ pub(crate) fn refresh(core: &Client, account: &str, rest: HttpVaultRest) {
         refresh_now(core, account, &rest);
         return;
     };
-    if REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    let now = moqui_client::vault::now_ms();
+    let running = REFRESHING.load(std::sync::atomic::Ordering::SeqCst);
+    if running != 0 && now - running < REFRESH_HUNG_MS {
         return;
     }
+    if REFRESHING
+        .compare_exchange(
+            running,
+            now,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let mark = Refreshing(now);
     let (done, finished) = std::sync::mpsc::channel();
     let account = account.to_string();
     let started = std::thread::Builder::new()
         .name("vault-refresh".to_string())
         .spawn(move || {
+            let _mark = mark;
             refresh_now(&shared, &account, &rest);
-            REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
             let _ = done.send(());
         });
     match started {
+        // a refused spawn drops the closure, and with it the mark
         Ok(_) => {
             let _ = finished.recv_timeout(REFRESH_WAIT);
         }
-        Err(err) => {
-            REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
-            log::warn!("Autofill: the open vaults' refresh did not start: {err}");
-        }
+        Err(err) => log::warn!("Autofill: the open vaults' refresh did not start: {err}"),
     }
 }
 

@@ -248,6 +248,9 @@ struct Moment<'a> {
     lock_on_items: bool,
     revoked: bool,
     unlisted: bool,
+    /// While this load's items are read (a slow server), a sign-in is added and another load reads and stores the
+    /// list; this one then gets the list as it was when it asked.
+    newer_load: std::sync::atomic::AtomicBool,
 }
 
 impl VaultRest for Moment<'_> {
@@ -261,6 +264,14 @@ impl VaultRest for Moment<'_> {
         if self.lock_on_items && (method, path) == ("GET", "/vaults/v1/items") {
             self.vaults.lock_all();
         }
+        if (method, path) == ("GET", "/vaults/v1/items")
+            && self.newer_load.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let before = self.rest.send(method, path, body);
+            add_item(self.vaults, self.rest, "i-newer");
+            self.vaults.host_load(ACCOUNT, self.rest).unwrap();
+            return before;
+        }
         self.rest.send(method, path, body)
     }
 }
@@ -272,7 +283,79 @@ fn moment<'a>(rest: &'a FakeRest, vaults: &'a Vaults) -> Moment<'a> {
         lock_on_items: false,
         revoked: false,
         unlisted: false,
+        newer_load: std::sync::atomic::AtomicBool::new(false),
     }
+}
+
+/// A sign-in `item_id` sealed in v1 by another page of the account and kept by the server.
+fn add_item(vaults: &Vaults, rest: &FakeRest, item_id: &str) {
+    let other = "adder";
+    vaults
+        .call(
+            ACCOUNT,
+            other,
+            "vault_key_password_open",
+            json!({ "vault_id": "v1", "key_version": 1, "wrap": rest.wrap, "password": PASSWORD }),
+        )
+        .unwrap();
+    let body = json!({ "v": 1, "type": "login", "name": item_id, "fields": { "username": "ada", "password": "p" },
+                       "uris": ["https://added.example"] });
+    let sealed = vaults
+        .call(
+            ACCOUNT,
+            other,
+            "item_seal",
+            json!({ "vault_id": "v1", "item_id": item_id, "key_version": 1, "body": body.to_string() }),
+        )
+        .unwrap();
+    moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": item_id, "keyVersion": 1, "revision": 1,
+        "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }));
+    // the adder's session goes with no lock counted: the host's loads here are not to be refused for it
+    moqui_lib::sync::lock(&vaults.open).remove(&slot(ACCOUNT, other));
+}
+
+/// A refresh that waited on a slow server while a later load stored (a save, a passkey made) does not store over
+/// it: the newer list, with the new sign-in, stays.
+#[test]
+fn an_older_load_does_not_store_over_a_newer_one() {
+    let vaults = Vaults::new(&dir("refresh-newer"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let slow = moment(&rest, &vaults);
+    slow.newer_load.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(vaults.host_refresh(ACCOUNT, &slow, 0), Ok(true));
+    let items = vaults.host_items(ACCOUNT);
+    assert_eq!(
+        items.len(),
+        4,
+        "{:?}",
+        items.iter().map(|item| item.item_id.clone()).collect::<Vec<_>>()
+    );
+    assert!(items.iter().any(|item| item.item_id == "i-newer"));
+}
+
+/// The sweep's wait far past its period (a frozen process) locks every session at the next guarded request; a wait
+/// within it does not.
+#[test]
+fn a_late_sweep_locks_the_sessions() {
+    let vaults = Vaults::new(&dir("sweep-late"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let now = now_ms();
+    vaults
+        .sweep_waiting_since
+        .store(-1, std::sync::atomic::Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late(now));
+    vaults
+        .sweep_waiting_since
+        .store(now - 40_000, std::sync::atomic::Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late(now));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
+    vaults
+        .sweep_waiting_since
+        .store(now - 5 * 60_000, std::sync::atomic::Ordering::SeqCst);
+    assert!(vaults.lock_if_sweep_late(now));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
 }
 
 /// A refresh that runs into a lock keeps nothing it read and makes no session anew: the host stays locked and

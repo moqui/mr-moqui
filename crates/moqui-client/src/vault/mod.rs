@@ -43,7 +43,7 @@ pub mod server;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -173,6 +173,11 @@ pub struct Vaults {
     keys: OnceLock<Box<dyn MemoryKeys>>,
     /// The sweep's thread was started ([`start`]): once for the client, however often a host starts it.
     sweeping: AtomicBool,
+    /// When the sweep began its wait (epoch millis), or -1 while it works or before it runs: a wait far past its period
+    /// ([`SWEEP_LATE`]) means the process was frozen or suspended ([`Vaults::lock_if_sweep_late`]).
+    sweep_waiting_since: AtomicI64,
+    /// Each load of the host's vaults takes the next number; a load stores only over an older one's (`host::load`).
+    pub(crate) load_generation: AtomicU64,
 }
 
 /// The time now, epoch millis.
@@ -197,7 +202,25 @@ impl Vaults {
             seen_lock: Mutex::new(()),
             keys: OnceLock::new(),
             sweeping: AtomicBool::new(false),
+            sweep_waiting_since: AtomicI64::new(-1),
+            load_generation: AtomicU64::new(0),
         }
+    }
+
+    /// Lock every session when the sweep's wait has run far past its period ([`SWEEP_LATE`]): the process was frozen
+    /// (a cached process the OS stopped, the CPU awake for another app, the phone locked and unlocked meanwhile) or
+    /// suspended. What a request the OS just woke the process for checks before it answers from a session, ahead of
+    /// the sweep's own check; it costs an unlock after a freeze. Whether it locked.
+    pub fn lock_if_sweep_late(&self, now: i64) -> bool {
+        let since = self.sweep_waiting_since.load(Ordering::SeqCst);
+        if since < 0 || now.saturating_sub(since) <= SWEEP_LATE.as_millis() as i64 {
+            return false;
+        }
+        tracing::info!(
+            "The vault's sweep is late (the process was frozen or the device slept): the sessions are locked"
+        );
+        self.lock_all();
+        true
     }
 
     /// Where the memory keys are kept: set once by the host. With none, device memory is not offered.
@@ -835,6 +858,15 @@ fn item_of(args: &Value) -> Option<(String, String, u64)> {
     Some((vault.to_string(), item.to_string(), revision))
 }
 
+/// The sweep's period.
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// A sweep wait this far past its start is a freeze or a suspension: twice the period, so one tick delayed by load
+/// (a busy device, a slow wake-up of the wait) never locks, plus 15 s for a scheduler's worst delay; a frozen cached
+/// process stays frozen for minutes, so it is caught. The sweep's work (a memory check's requests) is not counted:
+/// the clock starts again at each wait.
+const SWEEP_LATE: Duration = Duration::from_secs(2 * 30 + 15);
+
 /// How far the wall clock may run ahead of the monotonic one between two sweeps before it is a sleep.
 const SLEEP_GAP: Duration = Duration::from_secs(60);
 
@@ -883,7 +915,8 @@ pub fn start(client: &Arc<Client>) {
             let mut checked = std::time::Instant::now();
             loop {
                 let (wall_before, before) = (std::time::SystemTime::now(), std::time::Instant::now());
-                if client.wait_stopped(Duration::from_secs(30)) {
+                client.vault().sweep_waiting_since.store(now_ms(), Ordering::SeqCst);
+                if client.wait_stopped(SWEEP_EVERY) {
                     client.vault().lock_all();
                     return;
                 }
@@ -894,6 +927,9 @@ pub fn start(client: &Arc<Client>) {
                     tracing::info!("The device slept: the vault sessions are locked");
                     client.vault().lock_all();
                 }
+                // late without a sleep: the process was frozen (its clock ran, its threads did not)
+                client.vault().lock_if_sweep_late(now_ms());
+                client.vault().sweep_waiting_since.store(-1, Ordering::SeqCst);
                 client.vault().sweep_at(now_ms());
                 if checked.elapsed() >= MEMORY_CHECK_EVERY {
                     checked = std::time::Instant::now();

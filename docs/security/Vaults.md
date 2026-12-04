@@ -527,7 +527,12 @@ process.
   session bus (GNOME, KDE); on Windows `WTS_SESSION_LOCK` and `PBT_APMSUSPEND` to a hidden window of the app's. Where a
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
-  front). A page hears of a lock the app made on its own (any of these but its own Lock: the idle time, the
+  front), and in any of the app's processes when the screen goes off, including one the OS started for the autofill
+  or the Credential Manager provider alone. The phone also locks when the sweep's wait runs more than 75 seconds
+  (twice its period and a margin) or when, at a fill's or the provider's request, the screen is off, the device is
+  locked, or the device slept since the last request. That catches a process the OS froze while the phone was locked
+  and unlocked with the CPU kept awake, whose screen-off notice may come after the request. It costs one unlock (a
+  biometric or the lock screen) after such a freeze. A page hears of a lock the app made on its own (any of these but its own Lock: the idle time, the
   device's lock or sleep, the app leaving the screen, sign-out, another account, a memory that ended, or the page left
   the vault screens) at its next call that needs a key: the app adds "(the vault was locked by the app)" to the
   module's refusal (`moqui_client::vault` `LOCKED_BY_APP`, until the page locks or opens its personal key again; a

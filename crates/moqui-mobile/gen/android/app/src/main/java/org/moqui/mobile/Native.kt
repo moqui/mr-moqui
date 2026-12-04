@@ -141,6 +141,8 @@ object Native {
      * (plans/archive/Vault-Instances.md V5). Nothing to lock before the library is loaded.
      */
     fun lockVault() {
+        // a sleep that came with this lock (the screen off) is not counted again at the next guardVault
+        synchronized(this) { asleepBefore = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() }
         if (ready != true) return
         try {
             vaultLock()

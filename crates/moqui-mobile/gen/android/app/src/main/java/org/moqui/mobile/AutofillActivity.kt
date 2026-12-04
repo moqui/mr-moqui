@@ -267,6 +267,8 @@ class AutofillActivity : Activity() {
             // flight with its choices off
             var answer = JSONObject().put("error", "The save did not finish: try again")
             try {
+                // a session the phone's lock should have locked is not saved into (a screen-off still queued)
+                Native.guardVault(applicationContext)
                 Native.autofillSave(dir, request, vaultId, itemId, name, username, password)?.let { answer = JSONObject(it) }
             } catch (err: Throwable) {
                 android.util.Log.w("moqui-mobile", "Autofill: the save failed: ${err.javaClass.simpleName}")

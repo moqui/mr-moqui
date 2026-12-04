@@ -171,6 +171,8 @@ pub struct Held {
     items: Vec<HeldItem>,
     /// When the list was read (epoch millis): [`Vaults::host_refresh`] reads it again past an age.
     loaded: i64,
+    /// The load that read it (`Vaults::load_generation`): an older load finishing later does not store over it.
+    generation: u64,
 }
 
 struct HeldVault {
@@ -509,7 +511,10 @@ impl Vaults {
     /// [`Self::host_load`], with `opened` the single-secret vault whose key was just opened, `passive` for a refresh
     /// (not the person's use). Refused when any session of the account locked while it read: what it read is not kept.
     fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>, passive: bool) -> Result<Value, String> {
+        // the lock count is the account's, so a page's own lock refuses a host's load too, as it does a restore: the
+        // host reads again at its next query
         let locks = self.lock_count(account);
+        let generation = self.load_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let list = match rest.send("GET", "/vaults", None) {
             Ok(list) => list,
             Err(ServerError::Revoked) => {
@@ -561,6 +566,13 @@ impl Vaults {
             };
             if rotated && !vault.open && vault.lock != SHARED_KEY {
                 vault.error = Some("Its key was changed on another device: open it again".to_string());
+                // its old version's key goes, as an unlisted vault's does
+                if let Some((id, _, version)) = before {
+                    let args = json!({ "vault_id": id, "key_version": version });
+                    if let Err(err) = self.held_call(account, "vault_key_forget", args, true) {
+                        tracing::info!("The old key of the vault {id} was not dropped: {err}");
+                    }
+                }
             }
             if !vault.open && vault.lock == SHARED_KEY && personal {
                 let checks = match &checks {
@@ -654,11 +666,16 @@ impl Vaults {
             let entry = open
                 .get_mut(&slot(account, HOST_PAGE))
                 .ok_or("The vault locked while it was read")?;
-            entry.host = Some(Held {
-                vaults,
-                items,
-                loaded: now_ms(),
-            });
+            // a later load stored first (a save or a new passkey's while a refresh waited on a slow server): its list
+            // stays, newer than this one's
+            if entry.host.as_ref().is_none_or(|held| held.generation < generation) {
+                entry.host = Some(Held {
+                    vaults,
+                    items,
+                    loaded: now_ms(),
+                    generation,
+                });
+            }
         }
         Ok(self.host_status(account))
     }
