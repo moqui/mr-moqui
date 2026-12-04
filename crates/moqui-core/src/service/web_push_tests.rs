@@ -43,26 +43,32 @@ fn an_endpoint_is_keyed_by_its_sha256() {
 }
 
 /// push/web@allow-loopback lets a push go to a push service on this host only (a local ntfy server for a test run): off
-/// by default, and with it on another internal address, a name that only starts like localhost and a URL with a user
-/// are still refused.
+/// by default and refused on a production instance; `localhost` goes to 127.0.0.1 (no resolver), an IPv6 loopback with
+/// or without a port is taken, and another internal address, a name that only starts like localhost and a URL with a
+/// user are still refused.
 #[test]
 fn a_push_to_this_hosts_own_push_service_only_with_allow_loopback() {
-    for endpoint in [
-        "http://localhost:18680/upAbc?up=1",
-        "http://127.0.0.1:18680/upAbc",
-        "http://[::1]:18680/upAbc",
+    for (endpoint, url) in [
+        ("http://localhost:18680/upAbc?up=1", "http://127.0.0.1:18680/upAbc?up=1"),
+        ("http://localhost/upAbc", "http://127.0.0.1/upAbc"),
+        ("http://127.0.0.1:18680/upAbc", "http://127.0.0.1:18680/upAbc"),
+        ("http://[::1]:18680/upAbc", "http://[::1]:18680/upAbc"),
+        ("http://[::1]/upAbc", "http://[::1]/upAbc"),
     ] {
-        assert!(loopback_allowed(endpoint, "true"), "{endpoint}");
-        assert!(!loopback_allowed(endpoint, "false"), "{endpoint}");
-        assert!(!loopback_allowed(endpoint, ""), "{endpoint}");
+        assert_eq!(loopback_url(endpoint, "true", false).as_deref(), Some(url), "{endpoint}");
+        assert_eq!(loopback_url(endpoint, "false", false), None, "{endpoint}");
+        assert_eq!(loopback_url(endpoint, "", false), None, "{endpoint}");
+        // never on a production instance, whatever the setting says
+        assert_eq!(loopback_url(endpoint, "true", true), None, "{endpoint}");
     }
     for endpoint in [
         "http://10.0.2.2:18680/upAbc",
         "http://192.168.1.5/upAbc",
+        "http://[::2]/upAbc",
         "http://localhost.evil.example/upAbc",
         "http://user@localhost/upAbc",
         "https://ntfy.sh/upAbc",
     ] {
-        assert!(!loopback_allowed(endpoint, "true"), "{endpoint}");
+        assert_eq!(loopback_url(endpoint, "true", false), None, "{endpoint}");
     }
 }

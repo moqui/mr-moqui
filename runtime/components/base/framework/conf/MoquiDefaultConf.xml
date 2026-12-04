@@ -172,7 +172,8 @@
         max-subscriptions is the most browser subscriptions one user keeps active (0: no cap); a new one past it disables
         the longest unregistered, since each is a post to a host the browser names on every message. allow-loopback true
         lets a push go to a push service on this host itself (localhost, 127.0.0.1, [::1]; a local ntfy server for a test
-        or development run), which is refused by default with every internal address: never true in production.
+        or development run), which is refused by default with every internal address; a production instance refuses it (and
+        says so in the log).
         fcm: native push to the mobile apps (FCM's HTTP v1 API; plans/archive/Mobile-Desktop.md §5): service-account is a
         Firebase project's service account key, its JSON file's path or the JSON itself, a secret kept like the others
         (moqui_conf__push__fcm__service_account in the environment or runtime/.env; not generated). project-id is the

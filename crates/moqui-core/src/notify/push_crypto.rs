@@ -108,7 +108,12 @@ pub(crate) fn origin(endpoint: &str) -> Result<String, String> {
     if authority.is_empty() || authority.contains('@') {
         return Err("the push endpoint has no host".to_string());
     }
-    let host = authority.rsplit_once(':').map_or(authority, |(host, _)| host);
+    // the host, an IPv6 address with its brackets (`[::1]` with or without a port)
+    let host = if authority.starts_with('[') {
+        authority.find(']').map_or(authority, |close| &authority[..=close])
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(host, _)| host)
+    };
     let loopback = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
     match scheme.to_ascii_lowercase().as_str() {
         "https" => Ok(format!("https://{}", authority.to_ascii_lowercase())),
