@@ -143,7 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="removeAccount">
         <service-call name="org.moqui.mail.EmailClientServices.delete#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 deleteLocalCopies:(deleteLocalCopies == 'Y')}" out-map="removeOut"/>
-        <actions><if condition="!ec.message.hasError()"><message type="success">${deleteLocalCopies == 'Y' ? 'Account removed with its mail here' : 'Account removed; its mail is kept here'}</message></if></actions>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${deleteLocalCopies == 'Y' ? 'Account removed; its mail here is being deleted' : 'Account removed; its mail is kept here'}</message></if></actions>
         <default-response url="../List"/>
         <error-response url="."/>
     </transition>

@@ -1744,10 +1744,11 @@ fn identities_out_of_office_text_blocks_and_searches() {
     refused("delete#EmailSearch", &[("emailSearchId", text(&search))], "not found");
 }
 
-/// Removing an account: kept as Removed with its mail, or deleted with all of it.
+/// Removing an account: kept as Removed with its mail, or deleted with all of it, the mail and the rest once the removal
+/// commits (purge#RemovedAccount, on a service worker).
 #[test]
 fn delete_account_keeps_or_deletes_local_copies() {
-    let (ctx, facade) = setup();
+    let (ctx, facade) = setup_inline();
     let _entered = ctx.enter();
     install();
     let account = shared_account(&facade, "smtp.example.com");
@@ -1830,8 +1831,14 @@ fn delete_account_keeps_or_deletes_local_copies() {
             ("deleteLocalCopies", Value::Bool(true)),
         ],
     );
-    assert_eq!(out_number(&deleted, "deletedMessageCount"), 2);
+    assert_eq!(out_number(&deleted, "deletingMessageCount"), 2);
+    // removed now: no list shows it, while its mail is still there until the purge runs
+    let removed = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &other).unwrap();
+    assert_eq!(to_plain_string(removed.get("statusId").unwrap()), "EasRemoved");
+    assert!(find_one(&facade, MESSAGE, "emailMessageId", "D1").is_some());
+    assert_eq!(ctx.factory().run_pending(), 1);
     assert!(find_one(&facade, MESSAGE, "emailMessageId", "D1").is_none());
+    assert!(find_one(&facade, MESSAGE, "emailMessageId", "D2").is_none());
     assert!(find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &other).is_none());
     assert!(find_one(&facade, "moqui.basic.email.EmailServer", "emailServerId", &other_server).is_none());
     assert!(find_one(&facade, "moqui.basic.email.EmailLabel", "emailLabelId", &label).is_none());

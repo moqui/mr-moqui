@@ -217,14 +217,16 @@ feature("removing an account deletes its mail, folders, labels and server", {
     when() {
         const serverId = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", accountId).one().emailServerId
         const out = mail("delete#EmailAccount", { emailAccountId: accountId, deleteLocalCopies: true })
-        return { out, serverId,
+        // removed now; its mail and the rest go once the call commits, on a service worker (purge#RemovedAccount)
+        const drained = ec.factory.waitWorkerPoolEmpty(50)
+        return { out, serverId, drained,
             messages: ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", accountId).count(),
             folders: ec.entity.find("moqui.basic.email.EmailFolder").condition("emailAccountId", accountId).count(),
             account: ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", accountId).count() }
     },
-    then({ out, serverId, messages, folders, account }) {
-        out.deletedMessageCount == 7
-        out.keptMessageCount == 0
+    then({ out, serverId, drained, messages, folders, account }) {
+        out.deletingMessageCount == 7
+        drained == true
         messages == 0
         folders == 0
         account == 0

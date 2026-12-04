@@ -1124,12 +1124,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="delete" noun="RemovedMailAccount">
         <description>Delete one of the user's removed accounts with its mail kept here (delete#EmailAccount, which deletes a
-            removed account for its owner only, always with its mail; a message another record still refers to is kept, out
-            of the account). Only a removed account: an account in use is removed from its own page.</description>
+            removed account for its owner only, always with its mail, after the call on a service worker; a message another
+            record still refers to is kept, out of the account). Only a removed account: an account in use is removed from
+            its own page.</description>
         <in-parameters><parameter name="emailAccountId" required="true"/></in-parameters>
         <out-parameters>
-            <parameter name="deletedMessageCount" type="Integer"/>
-            <parameter name="keptMessageCount" type="Integer"/>
+            <parameter name="deletingMessageCount" type="Integer"/>
             <parameter name="message"/>
         </out-parameters>
         <actions><script><![CDATA[
@@ -1141,10 +1141,9 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.delete#EmailAccount').parameters({emailAccountId: emailAccountId,
                 deleteLocalCopies: true}).call()
             if (ec.message.hasError()) return
-            deletedMessageCount = out?.deletedMessageCount || 0
-            keptMessageCount = out?.keptMessageCount || 0
-            message = ec.resource.expand(keptMessageCount ? '${name} deleted with ${deleted} messages; ${kept} filed on records are kept'
-                : '${name} deleted with its mail', '', {name: account.accountName || account.emailAddress, deleted: deletedMessageCount, kept: keptMessageCount})
+            deletingMessageCount = out?.deletingMessageCount || 0
+            message = ec.resource.expand(deletingMessageCount ? '${name} deleted; its ${count} messages are being deleted here'
+                : '${name} deleted', '', {name: account.accountName || account.emailAddress, count: deletingMessageCount})
         ]]></script></actions>
     </service>
 

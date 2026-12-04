@@ -1535,7 +1535,7 @@ fn an_app_action_of_a_rule_runs_the_service_its_enumeration_names() {
 #[test]
 fn a_removed_account_is_deleted_by_its_owner_only() {
     let _lock = moqui_core::user::session::cookie_property_lock();
-    let (ctx, facade) = setup();
+    let (ctx, facade) = setup_inline();
     let _entered = ctx.enter();
     install_with(None);
     user(&facade, "bob");
@@ -1591,7 +1591,9 @@ fn a_removed_account_is_deleted_by_its_owner_only() {
     // its owner deletes it with its mail
     login("alice");
     let deleted = ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
-    assert_eq!(out_number(&deleted, "deletedMessageCount"), 2);
+    assert_eq!(out_number(&deleted, "deletingMessageCount"), 2);
+    // its mail and the account go once the call commits, on a service worker
+    assert_eq!(ctx.factory().run_pending(), 1);
     assert!(rows(&facade, ACCOUNT, &[("emailAccountId", &account)]).is_empty());
     assert!(rows(&facade, MESSAGE, &[("emailAccountId", &account)]).is_empty());
     assert!(listed(true).is_empty());

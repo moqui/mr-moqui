@@ -562,21 +562,23 @@ along with this software (see the LICENSE.md file). If not, see
             owns is revoked at the provider (revoke#OAuthToken). By default the local copies are kept:
             the account is EasRemoved, which no list shows, its members' rows end, and the stored password and token of a
             server it owns are cleared, while its messages stay for the records they are filed on. deleteLocalCopies
-            deletes its messages, folders, labels, identities, rules, out-of-office, members, the server it owns and the
-            account itself; a message that another record still refers to is kept, out of the account. An account
-            removed before with its mail kept (get#EmailAccountAccess includeRemoved) is deleted only by its owner, and
-            always with its mail (deleteLocalCopies); to anyone else it is not found.</description>
+            removes the account so now and then, once this commits, deletes its messages, folders, labels, identities,
+            rules, out-of-office, members, the server it owns and the account itself on a service worker
+            (purge#RemovedAccount), as an account's mail may be more than a request should delete; a message that another
+            record still refers to is kept, out of the account. An account removed before with its mail kept
+            (get#EmailAccountAccess includeRemoved) is deleted only by its owner, and always with its mail
+            (deleteLocalCopies); to anyone else it is not found.</description>
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="deleteLocalCopies" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="deletedMessageCount" type="Integer"/>
-            <parameter name="keptMessageCount" type="Integer"/>
+            <parameter name="deletingMessageCount" type="Integer"><description>With deleteLocalCopies, the messages being
+                deleted after the call (purge#RemovedAccount)</description></parameter>
+            <parameter name="keptMessageCount" type="Integer"><description>Without deleteLocalCopies, the messages kept here</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const cf = ec.entity.conditionFactory
-            deletedMessageCount = 0
+            deletingMessageCount = 0
             keptMessageCount = 0
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameters({emailAccountId: emailAccountId, includeRemoved: true}).call()
@@ -607,46 +609,76 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
             }
-            if (!deleteLocalCopies) {
-                account.set('statusId', 'EasRemoved')
-                account.update()
-                // nothing more goes to its server
-                ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
-                ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
-                        .conditionDate('fromDate', 'thruDate', null).updateAll({thruDate: now})
-                if (ownedServer) ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', ownedServer)
-                        .updateAll({mailPassword: null, smtpPassword: null, oauthRefreshToken: null})
-                keptMessageCount = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', emailAccountId).count()
+            // the account's own removal, with its mail kept or not: no list shows it, nothing more goes to its server,
+            // its members' rows end and the stored secrets of a server it owns are cleared
+            account.set('statusId', 'EasRemoved')
+            account.update()
+            ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
+            ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
+                    .conditionDate('fromDate', 'thruDate', null).updateAll({thruDate: now})
+            if (ownedServer) ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', ownedServer)
+                    .updateAll({mailPassword: null, smtpPassword: null, oauthRefreshToken: null})
+            const messageCount = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', emailAccountId).count()
+            if (!deleteLocalCopies) { keptMessageCount = messageCount; return }
+            // its mail and the rest once this commits, on a service worker: an account's messages may be many
+            ec.service.special().name('org.moqui.mail.EmailClientServices.purge#RemovedAccount')
+                    .parameter('emailAccountId', emailAccountId).registerOnCommit()
+            deletingMessageCount = messageCount
+        ]]></script></actions>
+    </service>
+    <service verb="purge" noun="RemovedAccount" transaction="ignore" allow-remote="false">
+        <description>Internal (authorization disabled): for delete#EmailAccount with deleteLocalCopies, registered to run
+            once the account's removal commits, as the user who removed it. Deletes the messages of a removed account
+            (delete#AccountMessages, a batch at a time; one another record refers to is kept, out of the account), then in
+            one transaction its labels, folders, identities, rules, out-of-office, members and remote changes, the account
+            itself and the server it owns when no other account uses it. Only an EasRemoved account: one in use is left as
+            it is. A purge that stops part way leaves the account removed with the rest of its mail, which its owner
+            deletes again (Settings, Removed accounts).</description>
+        <in-parameters><parameter name="emailAccountId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="deletedCount" type="Integer"/>
+            <parameter name="keptCount" type="Integer"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            deletedCount = 0
+            keptCount = 0
+            if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('purge#RemovedAccount is internal')); return }
+            const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).one()
+            if (!account) return
+            if (account.statusId !== 'EasRemoved') {
+                ec.logger.warn(`Email account ${emailAccountId} is not removed, its mail is not deleted`)
                 return
             }
-            // the messages, a batch at a time, each batch in its own transaction; one another record refers to is kept
             const result = ec.service.sync().name('org.moqui.mail.EmailClientServices.delete#AccountMessages')
                     .parameter('emailAccountId', emailAccountId).disableAuthz().call()
             if (ec.message.hasError()) return
-            deletedMessageCount = result.deletedCount || 0
-            keptMessageCount = result.keptCount || 0
-            const labelIds = Array.from(ec.entity.find('moqui.basic.email.EmailLabel').condition('emailAccountId', emailAccountId)
-                    .selectField('emailLabelId').list()).map((row) => row.emailLabelId)
-            if (labelIds.length) ec.entity.find('moqui.basic.email.EmailMessageLabel').condition('emailLabelId', 'in', labelIds).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailLabel').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', emailAccountId)
-                    .condition('parentFolderId', 'not-equals', null).updateAll({parentFolderId: null})
-            ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailOutOfOfficeSent').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
-            account.delete()
-            if (ownedServer && ec.entity.find('moqui.basic.email.EmailAccount').condition('emailServerId', ownedServer).count() === 0) {
-                ec.entity.find('moqui.basic.email.EmailServerAccessToken').condition('emailServerId', ownedServer).deleteAll()
-                ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', ownedServer).deleteAll()
-            }
+            deletedCount = result.deletedCount || 0
+            keptCount = result.keptCount || 0
+            const ownedServer = account.ownsEmailServer === 'Y' && account.emailServerId ? account.emailServerId : null
+            ec.transaction.runUseOrBegin(null, `Error deleting email account ${emailAccountId}`, () => {
+                const labelIds = Array.from(ec.entity.find('moqui.basic.email.EmailLabel').condition('emailAccountId', emailAccountId)
+                        .selectField('emailLabelId').list()).map((row) => row.emailLabelId)
+                if (labelIds.length) ec.entity.find('moqui.basic.email.EmailMessageLabel').condition('emailLabelId', 'in', labelIds).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailLabel').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', emailAccountId)
+                        .condition('parentFolderId', 'not-equals', null).updateAll({parentFolderId: null})
+                ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailOutOfOfficeSent').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).deleteAll()
+                if (ownedServer && ec.entity.find('moqui.basic.email.EmailAccount').condition('emailServerId', ownedServer).count() === 0) {
+                    ec.entity.find('moqui.basic.email.EmailServerAccessToken').condition('emailServerId', ownedServer).deleteAll()
+                    ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', ownedServer).deleteAll()
+                }
+            })
         ]]></script></actions>
     </service>
     <service verb="delete" noun="AccountMessages" transaction="ignore">
-        <description>Internal (authorization disabled), for delete#EmailAccount: delete every message of an account, a
+        <description>Internal (authorization disabled), for purge#RemovedAccount: delete every message of an account, a
             batch at a time in its own transaction. When a batch fails it goes again one message at a time; a message that
             cannot be deleted (a record refers to it) is taken out of the account and kept.</description>
         <in-parameters><parameter name="emailAccountId" required="true"/></in-parameters>
