@@ -2072,44 +2072,14 @@ fn transition_summary(transition: &MNode) -> String {
     parts.join(", ")
 }
 
-/// The marks of a service's `auto-parameters` (in its in-parameters and out-parameters) and `implements`
-/// ([`ArtifactRow::marks`]). One whose entity or service is an expression is left out.
+/// The marks of a service's `auto-parameters` (in its in-parameters and out-parameters, and one inside a `<parameter>`,
+/// whose fields are that Map's entries) and `implements` ([`ArtifactRow::marks`]). One whose entity or service is an
+/// expression is left out.
 fn service_marks(service: &MNode) -> Vec<String> {
     let mut marks = Vec::new();
     for (list, direction) in [("in-parameters", "in"), ("out-parameters", "out")] {
-        let Some(parameters) = service.first_named(list) else {
-            continue;
-        };
-        // the parameters written before each auto-parameters, which its fields merge into as Moqui merges them in order
-        let mut before: Vec<String> = Vec::new();
-        for auto in parameters.child_iter() {
-            if auto.has_name("parameter") {
-                before.extend(auto.attribute("name").filter(|name| is_mark_word(name)));
-                continue;
-            }
-            if !auto.has_name("auto-parameters") {
-                continue;
-            }
-            let entity = auto.attribute("entity-name").filter(|name| !name.trim().is_empty());
-            if entity.as_deref().is_some_and(|name| !refs::is_literal(name)) {
-                continue;
-            }
-            let include = match auto.attribute("include").as_deref() {
-                Some("pk") => "pk",
-                Some("nonpk") => "nonpk",
-                _ => "all",
-            };
-            let excludes: Vec<String> = auto
-                .named_iter("exclude")
-                .filter_map(|exclude| exclude.attribute("field-name"))
-                .collect();
-            marks.push(format!(
-                "auto-parameters {direction} {} {include} {} {} {}",
-                entity.as_deref().unwrap_or("-"),
-                auto.attribute_is("required", "true"),
-                mark_list(&excludes),
-                mark_list(&before)
-            ));
+        if let Some(parameters) = service.first_named(list) {
+            auto_parameter_marks(&parameters, direction, None, &mut marks);
         }
     }
     for implements in service.named_iter("implements") {
@@ -2124,6 +2094,58 @@ fn service_marks(service: &MNode) -> Vec<String> {
         marks.push(format!("implements {name} {required}"));
     }
     marks
+}
+
+/// The `auto-parameters` marks of the parameters in `parameters` (a service's in-parameters or out-parameters, or a
+/// `<parameter>` whose dotted name is `parent`): `auto-parameters <direction> <entity> <include> <required> <excludes>
+/// <before>`, and for one nested in a parameter `<parent> <declared>` after them (the entries the parameter declares),
+/// its names dotted.
+fn auto_parameter_marks(parameters: &MNode, direction: &str, parent: Option<&str>, marks: &mut Vec<String>) {
+    let dotted = |name: &str| parent.map_or_else(|| name.to_string(), |parent| format!("{parent}.{name}"));
+    let declared: Vec<String> = parameters
+        .named_iter("parameter")
+        .filter_map(|child| child.attribute("name").filter(|name| is_mark_word(name)))
+        .map(|name| dotted(&name))
+        .collect();
+    // the parameters written before each auto-parameters, which its fields merge into as Moqui merges them in order
+    let mut before: Vec<String> = Vec::new();
+    for auto in parameters.child_iter() {
+        if auto.has_name("parameter") {
+            if let Some(name) = auto.attribute("name").filter(|name| is_mark_word(name)) {
+                let name = dotted(&name);
+                auto_parameter_marks(&auto, direction, Some(&name), marks);
+                before.push(name);
+            }
+            continue;
+        }
+        if !auto.has_name("auto-parameters") {
+            continue;
+        }
+        let entity = auto.attribute("entity-name").filter(|name| !name.trim().is_empty());
+        if entity.as_deref().is_some_and(|name| !refs::is_literal(name)) {
+            continue;
+        }
+        let include = match auto.attribute("include").as_deref() {
+            Some("pk") => "pk",
+            Some("nonpk") => "nonpk",
+            _ => "all",
+        };
+        let excludes: Vec<String> = auto
+            .named_iter("exclude")
+            .filter_map(|exclude| exclude.attribute("field-name"))
+            .collect();
+        let mut mark = format!(
+            "auto-parameters {direction} {} {include} {} {} {}",
+            entity.as_deref().unwrap_or("-"),
+            auto.attribute_is("required", "true"),
+            mark_list(&excludes),
+            mark_list(&before)
+        );
+        if let Some(parent) = parent {
+            mark.push_str(&format!(" {parent} {}", mark_list(&declared)));
+        }
+        marks.push(mark);
+    }
 }
 
 /// The marks of a view entity ([`ArtifactRow::marks`]): each `member-entity` (`member <entity-alias> <entity>`), each

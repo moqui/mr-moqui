@@ -206,6 +206,46 @@ feature("coverage says what the runs recorded: only a run that wrote its archive
     }
 })
 
+feature("a job not paused but outside its from and thru dates is not scheduled, and coverage says so", {
+    when() {
+        const job = () => find("moqui.service.job.ServiceJob", {jobName: JOB}).one()
+        const kept = job().getMap()
+        const out = {}
+        clearRuns()
+        recordRun(5 * hour, {results: JSON.stringify(written)})
+        try {
+            // ended an hour ago: the scheduler runs it no more (Backups.js withinDates, as jobs.rs within_dates), so the spec
+            // sets nothing running by resuming it
+            for (const [name, fields] of [
+                ["ended", {paused: "N", fromDate: null, thruDate: now() - hour}],
+                ["notYet", {paused: "N", fromDate: now() + 24 * hour, thruDate: null}]
+            ]) {
+                const row = job()
+                row.setFields(fields, true, null, null)
+                row.update()
+                out[name] = as(users.view, () => coverage())
+            }
+        } finally {
+            const row = job()
+            row.setFields({paused: kept.paused, fromDate: kept.fromDate ?? null, thruDate: kept.thruDate ?? null}, true, null, null)
+            row.update()
+            clearRuns()
+        }
+        out.restored = job().getMap()
+        out.kept = kept
+        return out
+    },
+    then(out) {
+        for (const covered of [out.ended, out.notYet]) {
+            assert(covered.paused === false && covered.schedule.scheduled === false, JSON.stringify(covered.schedule))
+            assert(has(covered.schedule.text, /^Outside its dates/), covered.schedule.text)
+            // the last run succeeded and no next one follows: not covered
+            assert(covered.state === "unscheduled", covered.state)
+        }
+        assert(out.restored.paused === out.kept.paused, "the job's pause was not put back")
+    }
+})
+
 feature("a backup asked for is one run of the job with its stored parameters: nothing of the request, one at a time, bounded", {
     when() {
         const out = {}

@@ -301,6 +301,18 @@ fn view_entities_auto_parameters_and_rest_methods_mark_what_they_expand() {
         marks(&services, "service:c.S.update#A"),
         "auto-parameters in c.A all false - x; auto-parameters in c.B pk false - x,y"
     );
+    // one inside a Map parameter: its parent, and the entries written before it by their dotted names
+    let nested = read(
+        ArtifactKind::Service,
+        "component://c/service/c/N.xml",
+        r#"<services><service verb="take" noun="A"><in-parameters><parameter name="row" type="Map">
+        <parameter name="x"/><auto-parameters entity-name="c.A" include="nonpk"/></parameter><parameter name="y"/>
+    </in-parameters></service></services>"#,
+    );
+    assert_eq!(
+        marks(&nested, "service:c.N.take#A"),
+        "auto-parameters in c.A nonpk false - row.x row row.x"
+    );
     let rest = read(
         ArtifactKind::Rest,
         "component://c/service/c.rest.xml",

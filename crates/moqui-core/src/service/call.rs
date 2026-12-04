@@ -195,6 +195,12 @@ pub fn sync(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap
 /// [`sync_with`] for Rust code that needs a `Result`: the errors the call recorded in the message facade are an error
 /// here too, with their text. They stay in the message facade.
 ///
+/// Every error recorded since the call began counts, a nested call's too: a service the body calls without
+/// `throwOnError` that fails records its failure by its kind and the body goes on, so its text (a database error's
+/// among them) is in this error. With `throwOnError` the error is Unprocessable only when every one of those errors is
+/// a refusal; a nested call's fault (a failed statement, a lost connection) keeps it a general error, a 500 a client
+/// retries (OF3's fifth review, MD5-5).
+///
 /// # Errors
 ///
 /// Returns the errors of [`sync`], and the errors the call recorded.
@@ -530,6 +536,13 @@ fn sync_input(
     parameters: std::borrow::Cow<'_, BTreeMap<String, Value>>,
     options: &CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
+    // a thread whose run was ended (a job run that lost its lock or ran past its time, HL-026; a load run stopped) calls
+    // no more services: its scripts end at their next step, and the Rust code it runs stops at its next call here
+    if crate::script::run::interrupted() {
+        return Err(Error::new(format!(
+            "Service {name} not called: this thread's run was ended (its job lost its lock or ran past its time, or it was stopped)"
+        )));
+    }
     // a transition's row rule is for the multi calls it makes itself, not for those of the services it calls
     let _rows = RowsAside::take();
     // The call's authorization toggles end with it, on every exit: a body that throws between its disableAuthz() and

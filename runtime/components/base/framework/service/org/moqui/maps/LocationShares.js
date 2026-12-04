@@ -1098,6 +1098,52 @@ function takePosition(share, p, now, latest, cellBase) {
     return {position, values, approximated}
 }
 
+/**
+ * get#XmppLastPositions (plans/archive/Location-Sharing.md §3.6): what the caller's XMPP session is sent when it first
+ * asks for user location notifications, so a client that connects after a share's last report still shows it. For each
+ * active share of another owner whose audience has the caller as an XMPP contact, its last stored position as its push
+ * had it (pushXmppPosition): its latest from the device or the mesh radio (LocationLatest), or an approximate share's cell
+ * from the owner's XMPP app (LocationXmppLatest), the newer received. An exact position from the XMPP app is never stored,
+ * so none of it is sent. Only one received since the caller's XMPP entry was added, as a contact added later gets only the
+ * pushes after it.
+ */
+function xmppLast() {
+    const me = ec.user.userId
+    if (!me) return {positionList: []}
+    const now = nowMillis()
+    const reachedBy = new Map()
+    for (const row of find(AUDIENCE)
+        .condition({audienceTypeEnumId: "LsaXmpp", userId: me})
+        .condition("revokedDate", null)
+        .list()) {
+        const at = millis(row.fromDate) ?? now
+        if (!reachedBy.has(row.shareId) || at < reachedBy.get(row.shareId)) reachedBy.set(row.shareId, at)
+    }
+    const positions = []
+    for (const [shareId, reached] of reachedBy) {
+        const share = find(SHARE).condition("shareId", shareId).one()
+        if (!isActive(share, now) || share.ownerUserId === me) continue
+        const stored = [find(LATEST).condition("shareId", shareId).one()]
+        if (share.takeXmppLocation === "Y") stored.push(find(XMPP_LATEST).condition("shareId", shareId).one())
+        const shown = stored
+            .filter(row => row && row.latitude != null && row.longitude != null)
+            .filter(row => millis(row.receivedDate) != null && millis(row.receivedDate) >= reached)
+            .sort((a, b) => millis(b.receivedDate) - millis(a.receivedDate))[0]
+        if (!shown) continue
+        positions.push({
+            shareId,
+            ownerUserId: share.ownerUserId,
+            event: "position",
+            thruDate: millis(share.thruDate),
+            observedDate: millis(shown.observedDate),
+            latitude: shown.latitude,
+            longitude: shown.longitude,
+            accuracy: shown.accuracy
+        })
+    }
+    return {positionList: positions}
+}
+
 /** A position the share took, to its XMPP contacts as they are now, with the share's end (for the session's own end). */
 function pushXmppPosition(share, position) {
     pushXmpp(share, xmppUserIds(share), {
@@ -1547,14 +1593,17 @@ function eachShare(makeFind, orderField, counts, countName, work) {
 /**
  * A removed share's chat links (moqui.chat.ChatLiveShare, plans/archive/Location-Sharing.md §3.5: a live location message's room),
  * in a transaction of their own: chat housekeeping never fails the clean, a failure is logged and the clean goes on. An
- * ended share keeps its links until it is removed here; Chat's revoke skips a share that is not on.
+ * ended share keeps its links until it is removed here; Chat's revoke skips a share that is not on. False when they were
+ * not deleted: the share is then kept for the next clean, so no link is left naming a share that is gone.
  */
 function dropChatLinks(shareId) {
     try {
         ec.transaction.runRequireNew(30, "Could not delete the chat links of location share " + shareId, () =>
             find("moqui.chat.ChatLiveShare").condition("shareId", shareId).deleteAll())
+        return true
     } catch (err) {
         ec.logger.error(`The chat links of location share ${shareId} were not deleted: ${err && err.message ? err.message : err}`)
+        return false
     }
 }
 
@@ -1599,7 +1648,8 @@ function clean() {
         "removedCount",
         shareId => {
             if (find(TRAIL).condition("shareId", shareId).count() > 0) return 0
-            dropChatLinks(shareId)
+            // the links first: a share whose links could not go waits for the next clean
+            if (!dropChatLinks(shareId)) return 0
             find(LATEST).condition("shareId", shareId).deleteAll()
             find(XMPP_LATEST).condition("shareId", shareId).deleteAll()
             find(AUDIENCE_MEMBER).condition("shareId", shareId).deleteAll()
@@ -1931,7 +1981,7 @@ function recordShares(p) {
     return {stoppedCount}
 }
 
-const operations = {create, update, stop, revoke, report, xmppReport, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status,
+const operations = {create, update, stop, revoke, report, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status,
     chatAudience: revokeChatAudience, linkCheck, linkRead, shareRecord, recordShares}
 
 function execute(op, parameters) {

@@ -78,6 +78,11 @@ pub struct State {
     pub location_answer: Option<Json>,
     /// The parameters of each `report#XmppPosition`.
     pub location_reports: Vec<Json>,
+    /// What `get#XmppLastPositions` answers each user (by userId): the last stored position of each share they are an
+    /// XMPP contact of, as its push has it.
+    pub location_last: HashMap<String, Vec<Json>>,
+    /// The users `get#XmppLastPositions` was called for, in order.
+    pub location_last_asked: Vec<String>,
     /// The JIDs each user blocked (`get#BlockedJids`), by userId.
     pub blocks: HashMap<String, Vec<String>>,
     /// Federation: each conversation's remote JID, by room id.
@@ -699,6 +704,10 @@ impl Fake {
                     server.registry.deliver_notice(&body);
                 }
                 Ok(json!({"statusCode": 200}))
+            }
+            services::LOCATION_LAST => {
+                state.location_last_asked.push(me.clone());
+                Ok(json!({"positionList": state.location_last.get(&me).cloned().unwrap_or_default()}))
             }
             services::BLOCKS => Ok(json!({"jidList": state.blocks.get(&me).cloned().unwrap_or_default()})),
             services::STATUSES => Ok(json!({"statusMap": {}})),
