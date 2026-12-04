@@ -528,14 +528,16 @@ process.
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
   front), and in any of the app's processes when the screen goes off, including one the OS started for the autofill
-  or the Credential Manager provider alone. A sleep the clocks show locks only the sessions open through it, never one
-  unlocked after the wake. On every platform that runs the sweep (the desktop's and the phone's) the vault also locks
-  when the sweep's wait has run more than 75 seconds on the monotonic clock (twice its 30-second period and a
-  margin). That clock stands still while the device sleeps, so a wake is not taken for this. It catches a paused
-  process: a cached Android process the OS froze while the phone was locked and unlocked with the CPU kept awake, a
-  suspended virtual machine, a debugger's stop, heavy swapping, a Windows sleep (whose monotonic clock runs on), and
-  possibly App Nap on macOS. It locks once for a pause, and costs one unlock (a biometric or the lock screen) after
-  it. On the phone, a fill's or the provider's request also locks first when the screen is off, the device is locked,
+  or the Credential Manager provider alone. On every platform that runs the sweep (the desktop's and the phone's) the
+  vault also locks when the sweep's wait has run more than 75 seconds on the monotonic clock (twice its 30-second
+  period and a margin). That clock stands still while the device sleeps, so a wake is not taken for this. It catches
+  a paused process: a cached Android process the OS froze while the phone was locked and unlocked with the CPU kept
+  awake, a suspended virtual machine, a debugger's stop, heavy swapping, a Windows sleep (whose monotonic clock runs
+  on), and possibly App Nap on macOS. It locks once for a pause, and costs one unlock (a biometric or the lock screen)
+  after it. A sleep found by the sweep (its clocks, or a late wait) locks every session, as the OS's notice does. Where
+  that notice is missing (Linux without logind's, or Windows, where the late wait finds the sleep), the sweep finds the
+  sleep up to 30 seconds after the wake. A key opened in those first seconds is then locked once more, and asks
+  again. On the phone, a fill's or the provider's request also locks first when the screen is off, the device is locked,
   or the device slept since the screen last came on. A page hears of a lock the app made on its own (any of these but
   its own Lock: the idle time, the device's lock or sleep, the app leaving the screen, sign-out, another account, a
   memory that ended, or the page left the vault screens) at its next call that needs a key: the app adds "(the vault

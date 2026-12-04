@@ -85,20 +85,6 @@ const ITEM_OPS: [&str; 3] = ["item_open", "item_summary", "item_otp"];
 /// open still locks at the idle time.
 const PASSIVE_OPS: [&str; 1] = ["item_otp"];
 
-/// The module's ops that open a key into a session (the personal key, a vault's key): one that succeeds, not passive,
-/// marks the session opened now ([`Open::opened`]).
-const KEY_OPS: [&str; 9] = [
-    "personal_make",
-    "personal_open",
-    "personal_open_recovery",
-    "vault_key_new",
-    "vault_key_open",
-    "vault_key_password_open",
-    "vault_key_generated_open",
-    "recovery_open_vault",
-    "instance_share_open",
-];
-
 /// How [`Vaults::call_as`] finds its session and counts the call.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CallMode {
@@ -127,9 +113,6 @@ struct Open {
     session: Session,
     /// The last call, epoch millis.
     used: i64,
-    /// When it last gained a key by the person's act (made, an op of [`KEY_OPS`], a restore), epoch millis: a sleep
-    /// the sweep finds locks only the sessions opened before the sleep ended ([`Vaults::lock_opened_before`]).
-    opened: i64,
     /// The device memory it was opened from or made, and when that ends (epoch millis): the session locks then too.
     memory: Option<(String, i64)>,
     /// The host's session only ([`host::HOST_PAGE`]): the open vaults and their items' summaries, dropped with the
@@ -252,26 +235,6 @@ impl Vaults {
         tracing::info!("The vault's sweep is late (the process was paused): the sessions are locked");
         self.lock_all();
         true
-    }
-
-    /// Lock the sessions opened before `cutoff` (epoch millis), every account's: a sleep that ended at `cutoff` locks
-    /// what was open through it, never a session the person opened after it. Whether any locked.
-    pub fn lock_opened_before(&self, cutoff: i64) -> bool {
-        let mut open = moqui_lib::sync::lock(&self.open);
-        let gone: Vec<Slot> = open
-            .iter()
-            .filter(|(_, session)| session.opened < cutoff)
-            .map(|(slot, _)| slot.clone())
-            .collect();
-        for slot in &gone {
-            open.remove(slot);
-        }
-        let accounts: HashSet<String> = gone.iter().map(|(account, _)| account.clone()).collect();
-        self.locked_by_app(gone.iter().cloned());
-        for account in accounts {
-            self.locked(&account);
-        }
-        !gone.is_empty()
     }
 
     /// Where the memory keys are kept: set once by the host. With none, device memory is not offered.
@@ -400,7 +363,6 @@ impl Vaults {
                 open.entry(slot(account, page)).or_insert_with(|| Open {
                     session: Session::default(),
                     used: now,
-                    opened: now,
                     memory: None,
                     host: None,
                 })
@@ -409,12 +371,6 @@ impl Vaults {
                 entry.used = now;
             }
             let answer = Zeroizing::new(entry.session.call(&request, &mut OsRng));
-            if !mode.passive
-                && KEY_OPS.contains(&op)
-                && serde_json::from_str::<Value>(&answer).is_ok_and(|parsed| parsed["ok"] == Value::Bool(true))
-            {
-                entry.opened = now;
-            }
             if entry.session.personal_key_id().is_some() {
                 moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
             }
@@ -874,7 +830,6 @@ impl Vaults {
                     Open {
                         session,
                         used: now,
-                        opened: now,
                         memory: Some((record.memory_id.clone(), record.until)),
                         host: None,
                     },
@@ -925,19 +880,6 @@ const SWEEP_EVERY: Duration = Duration::from_secs(30);
 pub(crate) fn mono_ms() -> i64 {
     static ORIGIN: OnceLock<std::time::Instant> = OnceLock::new();
     i64::try_from(ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(i64::MAX)
-}
-
-/// When a sleep the sweep found ended at the latest, epoch millis, or `None` when there was none: the wait began at
-/// `wall_before`, and the wall clock moved `wall` and the monotonic one `monotonic` since. The sleep began after the
-/// wait did and lasted the clocks' difference, so it ended no sooner than `wall_before` plus that difference; a
-/// session opened before that was open through it (the device was awake at most `monotonic` of the wait, less than
-/// the difference), and one opened after it was opened after the wake.
-pub(crate) fn sleep_ended_by(wall_before: i64, wall: Option<Duration>, monotonic: Duration) -> Option<i64> {
-    if !slept(wall, monotonic) {
-        return None;
-    }
-    let gap = wall?.checked_sub(monotonic)?;
-    Some(wall_before.saturating_add(i64::try_from(gap.as_millis()).unwrap_or(i64::MAX)))
 }
 
 /// A sweep wait this far past its start is a freeze or a suspension: twice the period, so one tick delayed by load
@@ -993,23 +935,20 @@ pub fn start(client: &Arc<Client>) {
         .spawn(move || {
             let mut checked = std::time::Instant::now();
             loop {
-                let (wall_before, before, wall_before_ms) =
-                    (std::time::SystemTime::now(), std::time::Instant::now(), now_ms());
+                let (wall_before, before) = (std::time::SystemTime::now(), std::time::Instant::now());
                 client.vault().sweep_waiting_since.store(mono_ms(), Ordering::SeqCst);
                 if client.wait_stopped(SWEEP_EVERY) {
                     client.vault().lock_all();
                     return;
                 }
-                // a sleep locks what was open through it, not a session opened since the wake (the wait ends up to
-                // its period after the wake, the monotonic clock having stood still)
-                if let Some(cutoff) = sleep_ended_by(
-                    wall_before_ms,
+                // a sleep the clocks show locks every session: one opened in the seconds after the wake, before this
+                // wait ended, is locked once more (where the OS's own notice of the sleep is missing)
+                if slept(
                     std::time::SystemTime::now().duration_since(wall_before).ok(),
                     before.elapsed(),
                 ) {
-                    if client.vault().lock_opened_before(cutoff) {
-                        tracing::info!("The device slept: the vault sessions open through it are locked");
-                    }
+                    tracing::info!("The device slept: the vault sessions are locked");
+                    client.vault().lock_all();
                 }
                 // late on the monotonic clock: the process was paused (its clock ran, its threads did not)
                 client.vault().lock_if_sweep_late();

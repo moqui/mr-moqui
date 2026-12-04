@@ -364,48 +364,6 @@ fn a_late_sweep_locks_the_sessions_once() {
     assert!(!vaults.lock_if_sweep_late());
 }
 
-/// A sleep found by the clocks ends no sooner than the wait's start plus the clocks' difference; a wall clock moved
-/// back or one that kept pace is no sleep.
-#[test]
-fn a_sleep_s_end_comes_from_the_clocks() {
-    use std::time::Duration;
-    let start = 1_000_000;
-    // the wall clock an hour on, the monotonic one 30 s: a sleep of 59.5 minutes, ended by start + that
-    assert_eq!(
-        super::super::sleep_ended_by(start, Some(Duration::from_secs(3_600)), Duration::from_secs(30)),
-        Some(start + 3_570_000)
-    );
-    // no sleep: both clocks moved 30 s
-    assert_eq!(
-        super::super::sleep_ended_by(start, Some(Duration::from_secs(30)), Duration::from_secs(30)),
-        None
-    );
-    // the wall clock set back: no sleep
-    assert_eq!(super::super::sleep_ended_by(start, None, Duration::from_secs(30)), None);
-}
-
-/// A sleep the sweep found locks what was open through it, and not a session unlocked after the wake (in the half
-/// minute before the sweep's wait ended).
-#[test]
-fn a_sleep_does_not_lock_a_session_opened_after_it() {
-    let vaults = Vaults::new(&dir("sleep-cutoff"));
-    let rest = server(&vaults);
-    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
-    let opened = moqui_lib::sync::lock(&vaults.open)[&slot(ACCOUNT, HOST_PAGE)].opened;
-    // the sleep ended before the unlock: it stays
-    assert!(!vaults.lock_opened_before(opened - 1_000));
-    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
-    // a passive refresh is not an unlock: it does not move the session's opened time
-    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(true));
-    assert_eq!(
-        moqui_lib::sync::lock(&vaults.open)[&slot(ACCOUNT, HOST_PAGE)].opened,
-        opened
-    );
-    // the sleep ended after it was opened: it was open through it, and locks
-    assert!(vaults.lock_opened_before(opened + 1));
-    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
-}
-
 /// A refresh that runs into a lock keeps nothing it read and makes no session anew: the host stays locked and
 /// offers no item of the locked vault.
 #[test]
