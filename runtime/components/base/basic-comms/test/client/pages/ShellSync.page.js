@@ -911,6 +911,61 @@ test("Compose: an email draft saved online is read once as it is left, by Close 
     }
 });
 
+// COM-04, December 4 review: a rich draft left by Back kept its subject, but the reopened editor did not show its body
+test("Compose: a rich body typed in the editor and left by Back before its timed save is saved, and shown again when the draft is reopened", async () => {
+    server.online = true;
+    server.compose = null;
+    const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+    const composeAnswer = answers["/apps/BasicComms/Inbox/Compose/composeData"];
+    const ready = (check) => until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && check(current) && current; },
+        "Compose ready");
+    const editorOf = (compose) => until(() => compose.$refs.editor && compose.$refs.editor.state === "ready" && compose.$refs.editor.editor, "the rich editor");
+    let dockKey = null;
+    try {
+        server.draftId = "E46";
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Rich", "compose");
+        const compose = await ready((current) => current.query.subject === "Rich");
+        compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        compose.draft.subject = "Rich back";
+        // typed: the text a keystroke becomes in ProseMirror (a transaction inserting it at the selection), with a bold word
+        const editor = await editorOf(compose);
+        const view = editor.view;
+        view.dispatch(view.state.tr.insertText("Typed rich "));
+        editor.commands.toggleBold();
+        view.dispatch(view.state.tr.insertText("body"));
+        await Vue.nextTick();
+        assert.ok(editor.getHTML().includes("<strong>body</strong>"), "typed in the editor: " + editor.getHTML());
+        assert.ok(String(compose.draft.body).includes("Typed rich "), "the editor's text is the draft's body: " + compose.draft.body);
+        // left by the shell's Back (the header's, Android's) within the timed save's wait
+        root.goBack();
+        await until(() => root.view === "mail", "Back to the Inbox");
+        const saved = await until(() => saves("Rich back")[0], "the draft saved as Compose is left");
+        assert.ok(String(saved.params.body).includes("Typed rich <strong>body</strong>"), "the save on Back carries the typed body: " + saved.params.body);
+        // reopened from Drafts: the server answers with the body it was given
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = (params) => (params.emailMessageId !== "E46" ? composeAnswer(params) : { compose: {
+            identityList: [{ value: "acct1", label: "ann@example.com" }], fromValue: "acct1", to: [{ value: "cy@example.com", label: "Cy", kind: "email" }],
+            subject: saves("Rich back").slice(-1)[0].params.subject, body: saves("Rich back").slice(-1)[0].params.body, emailMessageId: "E46", kind: "draft", draftStamp: 77 } });
+        // as a Drafts row opens it: in a composer dock of the Inbox
+        const mail = root.$refs.view;
+        mail.compose({ emailMessageId: "E46" });
+        const dock = mail.docks.find((item) => item.query.emailMessageId === "E46");
+        const reopened = await until(() => { const container = root.activeContainers["inbox-dock-" + dock.key]; const screen = container && container.$refs.screen;
+            return screen && screen.state === "ready" && screen.draft && screen.draft.emailMessageId === "E46" && screen; }, "the draft in its dock");
+        dockKey = dock.key;
+        assert.equal(reopened.layout, "dock");
+        assert.equal(reopened.draft.subject, "Rich back");
+        assert.ok(String(reopened.draft.body).includes("Typed rich "), "the reopened draft's body: " + reopened.draft.body);
+        const shown = await editorOf(reopened);
+        await until(() => shown.getHTML().includes("Typed rich <strong>body</strong>"), "the typed body in the reopened editor", 1000)
+            .catch((err) => { throw new Error(err.message + ": " + shown.getHTML()); });
+    } finally {
+        if (dockKey && root.view === "mail") root.$refs.view.closeDock(dockKey);
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = composeAnswer;
+        server.draftId = null;
+    }
+});
+
 test("Compose left with a send under way makes no draft beside it; left for another query it shows loading while it saves; a late composeData of an earlier start is dropped", async () => {
     server.online = true;
     server.compose = null;
