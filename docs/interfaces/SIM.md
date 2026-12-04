@@ -28,7 +28,8 @@ The design is [plans/Comms-Messaging2.md](../../plans/Comms-Messaging2.md) §2.
 - **Services:** `org.moqui.chat.SimServices` (`Sim.js`): `store#SimBridge`, `receive#SimItems`, `get#SimOutbox`,
   `get#SimFile` and `finish#SimSend` are the phone's own (`/qapps`); `ensure#Room` and `check#SimPhone` are internal.
 - **Push:** `send#WebPush` kind `simSend` (`fcm.rs`, `web_push.rs`); `chat_push.rs` leaves the phone out of its own
-  rooms' message pushes and sends it their clears.
+  rooms' message pushes and sends it their clears, each naming the room's key (`simRoom`) and the newest SIM text read
+  (`simReadDate`).
 - **Settings:** `chat@sim-sync` (`true`) and `chat@sim-send-wait-hours` (`72`) ([Run-Deploy](../Run-Deploy.md)).
 
 ## Connect
@@ -37,8 +38,14 @@ There is no setting on the server. The phone's "Texts on the server" row, in an 
 signed in, turns the sync on:
 - it says "Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other
   devices";
-- the phone posts `simBridge` with its install id, its name and its SIM lines, and starts the import;
-- the phone posts `simBridge` again at each start, as a check-in.
+- a SIM that does not say its own number is asked for it once; the phone keeps the number with that SIM, names it as
+  the SIM's in the check-in, and leaves it out of a group's key;
+- the phone posts `simBridge` with its install id, its name, its SIM lines and whether it has a push service, and
+  starts the import;
+- the phone posts `simBridge` again at each start, as a check-in, and when its push registration with that server comes
+  or goes (so `pushService` follows).
+
+The row's Import again posts every thread again from the start: what the server has already is a duplicate it drops.
 
 One bridge is one phone install of one user, found by its install id: a random 128-bit id the phone makes once and keeps
 across sign-outs and key renewals. An uninstall or cleared data makes a new one, and so a new bridge.
@@ -88,7 +95,7 @@ Each answer is JSON; a refusal is `{reasonCode, reason}`.
 
 | Call | Parameters | Answer |
 |---|---|---|
-| `simBridge` | `installId`, `phoneName`, `lines` (JSON `[{subId, number, carrier, countryIso}]`, at most 4), `importDone`; `sync` false and `deleteRooms` to turn it off | `{chatBridgeId, created, importDone}` |
+| `simBridge` | `installId`, `phoneName`, `lines` (JSON `[{subId, number, carrier, countryIso}]`, at most 4), `pushService` (false: the phone has no push service), `importDone`; `sync` false and `deleteRooms` to turn it off | `{chatBridgeId, created, importDone}` |
 | `simIn` | multipart: `installId`, `items` (JSON array, at most 50), `importDone`, the files `file0` to `file19`; or a JSON body with no files | `{chatBridgeId, outcomeList: [{externalEventId, outcome, reasonCode}]}` |
 | `simOutbox` | `installId` | `{chatBridgeId, deliveryList: [{chatBridgeDeliveryId, externalRoomId, numbers, subId, text, files: [{index, contentType, size}]}]}` |
 | `simFile` | `installId`, `chatBridgeDeliveryId`, `index` | the file's bytes |
@@ -166,9 +173,18 @@ may send it again. A late `sent` from the phone still accepts it.
 ### The phone's notifications
 
 The phone notifies of its own texts. So the push worker leaves the bridge's phone (its `deviceLoginKey`) out of the
-message pushes of its own SIM rooms, and sends it the room's clear when its user reads the room elsewhere. The phone's
-SIM texts do not take that clear yet: it is an ordinary chat clear (`kind` clear, the server's room id), which the app
-reads and the SIM texts never see, so the thread's notification stays until the thread is read on the phone.
+message pushes of its own SIM rooms, and sends it the room's clear when its user reads the room elsewhere. That clear
+(`kind` clear, the server's room id) also names, in its sealed part, the room's key on the phone's bridge (`simRoom`)
+and the origin date of the newest SIM text read (`simReadDate`, epoch ms, the date of its `s:`/`m:<_id>:<date>` id).
+The app hands it to its SIM texts (`moqui-mobile` `push.rs`, a `simClear`), which mark the phone's thread of that key
+read up to that date, and cancel its notification only when nothing newer is unread: a clear comes at normal priority,
+maybe minutes late, and a text that came meanwhile (a code) stays unread and notified. A fetched MMS is dated by when
+it came to the phone (its PDU's Date is its `date_sent`), so one sent before the read but fetched after it stays
+unread. A room with no SIM text read gets no such clear. The cutoff is a date, so a text the phone posted late (held
+while offline, or by the import) that is older than one already read is marked read with it.
+
+A text with a one-time code (a word of one and 4 to 8 digits) is hidden on a secure lock screen, and its notification
+has Copy code, which puts the code on the clipboard marked sensitive.
 
 ### On the phone
 
@@ -179,6 +195,13 @@ The phone APK's `sim-sms` plugin (`crates/tauri-plugin-sim-sms`) is the default 
   and Mark read;
 - SMS through the SIM's `SmsManager`, MMS through `sendMultimediaMessage` and `downloadMultimediaMessage`, with the
   PDUs made and read in the plugin's Rust;
+- a received MMS downloads by itself; on mobile data it waits for Download when the phone check's "Picture messages on
+  mobile data" is off (on by default, kept in the plugin's state; the MMSC is told it is deferred). One that does not
+  download stays as failed, with Retry, and the MMSC is told it is deferred. A Download or Retry fetches it again and
+  answers with an m-acknowledge-ind of the fetched message's own Transaction-ID (none when it has none);
+- the phone APK's first start beside the default APK says to remove that one, so notifications do not come twice; the
+  phone check says so until it has gone. The last sign-out while MR Moqui is still the texting app (or the phone app)
+  says so, with Change, which opens Android's default apps settings: no app can give a role back by itself;
 - with the sync on: the check-in (`simBridge`) at each start; each text, live or imported, queued for the server, at
   most 5 `sim-in` operations waiting in the outbox at a time; the take of `simOutbox` (a `simSend` push, the start,
   the front, every 15 minutes) with each delivery written as sending before it is sent, and answered by `sim-sent`.
@@ -192,6 +215,8 @@ sender, or none when the SIM reports none.
 
 - The bridge is connected after each post from the phone. A text waiting more than 2 minutes marks it not connected,
   "Waiting for your phone", and the room's line reads "Waiting for your phone · last seen 10:42" (`lastStatusDate`).
+  A phone with no push service (its check-in's `pushService` false) takes only at its start, at the front and every
+  15 minutes, and the room's line says "Your phone checks every 15 minutes".
 - A phone whose device key is gone or past its time is pushed nothing: the bridge and each waiting text say "Your phone
   is signed out of this account".
 - No edits, deletes or reactions. A group text has at most 20 others (the phone checks its carrier's own limit).
@@ -200,11 +225,12 @@ sender, or none when the SIM reports none.
 
 ## In Chat
 
-`get#RoomBridges` gives a SIM bridge's entry `phone: {lastSeenDate, signedOut}`, never its error text. In Chat
+`get#RoomBridges` gives a SIM bridge's entry `phone: {lastSeenDate, signedOut, pushService}`, never its error text. In Chat
 (`Chat.qvue`, `WebrootChat.js` `moqui.chat.sim`):
 - a synced room has the SIM's icon and label ("Not end-to-end encrypted. Texts (SMS and MMS) go through your phone's SIM
   and the carrier, and this server keeps a copy"). While its phone waits, its line reads "Waiting for your phone · last
-  seen 10:42", or "Your phone is signed out of this account";
+  seen 10:42", or "Your phone is signed out of this account"; a phone with no push service, "Your phone checks every 15
+  minutes";
 - a waiting text says "Waiting for your phone" (or that the phone is signed out), and a failed one "Your phone did not
   send it" (`phoneUnreachable`) or "Your phone could not send it";
 - a person's synced SIM thread of one number is their `tel:` address, a way of its own beside an SMS room of the same
@@ -213,16 +239,23 @@ sender, or none when the SIM reports none.
 On the phone APK, with the app the default texting app, Chat lists the SIM's threads among the rooms, by their last
 message, as rooms `sim:<threadId>`. They are read from the phone and never sent to the server. A thread is left out when
 a synced room of its key is in the list, so with the sync on the server's rooms replace the threads the import has
-reached. The page calls the app's `window.moquiDesktop.sim` (`bridge.js`, the `sim_*` commands); each answers
-`{unavailable: true}` in a build without SIM texts, and the page then shows none:
+reached. A thread of a number on a Blocked list is under Spam and blocked. A phone room of one number shows its
+contact's photo from the phone (`contactPhotos`). A person's card on the phone offers "Text from this phone's SIM" for a
+number with no synced SIM room: their thread, or a new one. The page calls the app's `window.moquiDesktop.sim`
+(`bridge.js`, the `sim_*` commands); each answers `{unavailable: true}` in a build without SIM texts, and the page then
+shows none:
 
 | Call | Argument | Answer |
 |---|---|---|
-| `state()` | | `{sms: {built, held, syncAccount, lost}, dialer: {built, held}}`; threads show only with `sms.built` and `sms.held` |
-| `threads({limit})` | `limit` 200 | `{threads: [{threadId, key, numbers, snippet, date, unreadCount, subId, outgoing}]}`: `key` the room key above, `numbers` the other members' keys, `date` epoch ms, `outgoing` the last message is the user's |
-| `thread({threadId, before, limit})` | `before` epoch ms or null, `limit` 50 | `{messages: [{id, date, text, outgoing, status, sender, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed; `sender` a group member's key; a picture only as a `data:image/...;base64,` URL |
-| `send({threadId, numbers, text, subId})` | `threadId` null for a new thread | `{id, threadId}`, or `{reasonCode}` |
-| `read({threadId})` | | anything |
+| `state({refreshScreening})` | `refreshScreening` true right after a block or unblock made on the phone: the Blocked list's copy fetched again first | `{sms: {built, held, syncAccount, lost, otherAppInstalled, mmsMobileData, noNumber}, dialer: {built, held}}`; threads show only with `sms.built` and `sms.held`; `noNumber` the SIMs (`subId`) whose number the sync asks for |
+| `roleRequest(role, {settings})` | `role` sms or dialer; `settings` true opens Android's default apps settings | `{state}`: held, refused, cancelled or settings |
+| `syncSet({on, account, numbers, deleteRooms})` | `account` the one picked; `numbers` `{subId: number}` typed for SIMs that say none | `{state: on \| off \| unavailable \| refused, reason}` |
+| `importAgain()` | | `{state: started, threads}` or `{state: off}` |
+| `lines()` | | `{simList: [{subId, slot, carrier, number, countryIso}]}`, `number` empty for a SIM that says none and was given none |
+| `threads({limit})` | `limit` 200 | `{threads: [{threadId, key, numbers, snippet, date, unreadCount, subId, outgoing, blocked}]}`: `key` the room key above, `numbers` the other members' keys, `date` epoch ms, `outgoing` the last message is the user's, `blocked` a number on a Blocked list |
+| `thread({threadId, before, limit})`, or `thread({shared})` | `before` epoch ms or null, `limit` 50; `shared` the ids of files shared into a compose | `{shared: [{id, name, contentType, thumb}]}` for `shared`, else `{messages: [{id, date, text, outgoing, status, sender, subId, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed, or for an MMS not fetched downloading, notDownloaded (Download) or downloadFailed (Retry); `sender` a group member's key; `subId` its SIM, which a dual-SIM phone shows; a picture only as a `data:image/...;base64,` URL |
+| `send({threadId, numbers, text, subId, files})` | `threadId` null for a new thread; `subId` the composer's pick on a dual-SIM phone; `files` at most 10, `[{file, name, contentType}]` kept first in the app's store (`drafts.saveFile`) or `[{shared}]` shared from Android, sent as an MMS, and removed only once the send is taken (a refusal leaves them) | `{id, threadId}`, or `{reasonCode}` (`mediaTooLarge`, `noFile`, ...) |
+| `read({threadId})` | also `{threadId, download: "m:<id>"}` (Download, Retry) and `{mmsMobileData}` | anything |
 | `remove({threadId})` | | `{deleted: true}` |
 
 The app tells the page `moqui.sim.told(what, json)`: `threads`, `thread` or `simChanged` reads the threads again (a
@@ -231,7 +264,18 @@ front.
 
 A compose from Android (an `sms:` link, Share) opens `<root>/Chat?simTo=<numbers, by commas>&simText=<text>`: the SIM
 thread of those numbers with the text in its composer; a synced room of them with the text as its draft (never sent by
-itself); else a new thread, `sim:new`, which its first send makes on the phone.
+itself); else a new thread, `sim:new`, which its first send makes on the phone. Pictures and videos shared into it
+(`SEND` with `EXTRA_STREAM`) are copied by the plugin on a thread of its own, under a small "Getting what you shared"
+card with Cancel, given up after 60 seconds (said plainly; at most 5, 10 MB in all; only another app's `content:`
+address, never one the app reads by its own rights: an authority with a user id, the app's own providers, a provider
+whose read permission the app holds, or the SMS, MMS, contacts and call log providers) and named by `simFiles` (its
+ids), in the composer of that
+thread, each picture by its thumbnail (`thread({shared})`), or, shared with no number, of the SIM thread the user opens
+next. A conversation kept on the server (the sync on) does not take them: the page says the picture was not attached.
+The plugin keeps them a day at most, 30 MB in all (a new share removes the oldest to make room, even one still in a
+composer's draft, which then cannot be sent and says so), removes one once its
+send is taken, and refuses a second send of one while the first goes (`sending`). A file the page kept in the app's
+store for a send goes after the send, taken or refused (the page saves it again for another try).
 
 ## Not confirmed
 
@@ -248,7 +292,8 @@ once and no address fetched.
 `cargo test -p moqui-client outbox sim`: the outbox's `sim-in` rules (the server's: keys, ids, senders, `members`, a file
 one item's, a text or a file), and a post whose items were partly rejected kept as done.
 
-`cargo test -p moqui-core --lib chat_push`: the phone left out of its room's message pushes and sent the clear; the
+`cargo test -p moqui-core --lib chat_push`: the phone left out of its room's message pushes and sent the clear, which
+names the room's key and the newest SIM text read (not one past the read); the
 `simSend` push's fields, priority, time to live and collapse key.
 
 `basic-comms/test/BasicCommsSim.spec.js`: `simBridge` (a device key's alone, the same bridge after a new key,
@@ -259,7 +304,7 @@ unread, the owner's echo, no repeat, a picture kept by the server, a file shared
 the size rejected alone); `simFile` of another bridge's or a delivery no longer pending refused; `store#RoomBridge` to
 the SIM bridge refused; a desktop text waiting, in the outbox with its file, then accepted, its echo, delivered, failed and
 uncertain; `phoneUnreachable` and its late correction; a signed-out key refused; the room's bridge with its phone's last
-seen and signed out.
+seen, signed out and push service.
 
 `basic-comms/test/BasicCommsPeople.spec.js`: a SIM thread of one number is that number's person beside its SMS room, a
 sender's none.
@@ -275,7 +320,13 @@ Retrieve-Status not OK, text-form part headers and Content-Disposition, UTF-8 an
 m-read-orig-ind, m-notifyresp-ind, m-acknowledge-ind; every truncation, a bad uintvar, too large, too deep); the room
 keys; a provider row to items, an MMS of 15 files as two; the queue's feed of at most 5 and its order and limits; the
 import's cursor across a restart and its `importDone`; a delivery sent once, `uncertain` after a restart, its row never
-posted back; the page's answers.
+posted back; the page's answers (a blocked number's thread, each message's SIM); a number typed for a SIM that says
+none, in the check-in and left out of a group; a send with files from the store or shared from Android, as an MMS;
+the MMS on mobile data setting, Download and Retry, and an MMS not fetched kept from the server; a clear naming its
+room's key; the role's settings.
+
+`cargo test -p moqui-mobile --features phone` (in `crates/moqui-mobile`): a SIM room's clear handed on only with its
+key; a compose with shared files and no number.
 
 `cargo test -p moqui-client --test android_settings`: the plugin's role components and their system permissions, the
 role asked only after the RCS warning, and the classes its Rust names kept.

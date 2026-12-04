@@ -92,6 +92,10 @@ struct FakeHost {
     told: Mutex<Vec<String>>,
     /// An event id the outbox refuses an operation for (as moqui-client's check would).
     refuse_event: Mutex<Option<String>>,
+    /// The page's files in the account's store, by name (taken once).
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    /// The phone is registered with a push service.
+    pushed: bool,
 }
 
 impl FakeHost {
@@ -197,6 +201,20 @@ impl SimHost for FakeHost {
     }
 
     fn refresh_screening(&self) {}
+
+    fn file_bytes(&self, account: &str, name: &str) -> Option<Vec<u8>> {
+        assert_eq!(account, ACCOUNT);
+        self.files.lock().unwrap().get(name).cloned()
+    }
+
+    fn remove_file(&self, account: &str, name: &str) {
+        assert_eq!(account, ACCOUNT);
+        self.files.lock().unwrap().remove(name);
+    }
+
+    fn push_service(&self, _account: &str) -> bool {
+        self.pushed
+    }
 }
 
 /// The provider and `SmsManager`, as the Kotlin would be.
@@ -212,6 +230,18 @@ struct FakePhone {
     mms: Mutex<Vec<MmsSend>>,
     next_row: AtomicUsize,
     scheduled: Mutex<Vec<(bool, bool)>>,
+    /// The SIM reports no number of its own.
+    no_number: bool,
+    /// The default APK is installed beside this one.
+    other_app: bool,
+    /// Android's default apps settings opened.
+    settings: AtomicUsize,
+    /// Threads read (`mark_read`), and MMS fetched by hand (row, thread).
+    read: Mutex<Vec<i64>>,
+    downloads: Mutex<Vec<(i64, i64)>>,
+    /// Threads read up to a date (`mark_read_until`), and how many rows each has unread past it.
+    read_until: Mutex<Vec<(i64, i64)>>,
+    unread_after: HashMap<i64, i64>,
 }
 
 impl Phone for FakePhone {
@@ -223,15 +253,35 @@ impl Phone for FakePhone {
         Ok(())
     }
 
+    fn role_settings(&self) -> Result<(), String> {
+        self.settings.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn other_app_installed(&self) -> bool {
+        self.other_app
+    }
+
     fn lines(&self) -> Vec<Line> {
         vec![Line {
             sub_id: 1,
             slot: 0,
             carrier: "Carrier".to_string(),
-            number: "5550009999".to_string(),
-            e164: Some(OWN.to_string()),
+            number: if self.no_number {
+                String::new()
+            } else {
+                "5550009999".to_string()
+            },
+            e164: (!self.no_number).then(|| OWN.to_string()),
             country_iso: "US".to_string(),
+            typed: None,
         }]
+    }
+
+    /// A US number of ten digits, as Android would make it.
+    fn e164(&self, number: &str, _sub_id: Option<i64>) -> Option<String> {
+        let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+        (digits.len() == 10).then(|| format!("+1{digits}"))
     }
 
     fn phone_name(&self) -> String {
@@ -315,7 +365,18 @@ impl Phone for FakePhone {
         Some(7)
     }
 
-    fn mark_read(&self, _thread_id: i64) -> Result<(), String> {
+    fn mark_read(&self, thread_id: i64) -> Result<(), String> {
+        self.read.lock().unwrap().push(thread_id);
+        Ok(())
+    }
+
+    fn mark_read_until(&self, thread_id: i64, until: i64) -> Result<i64, String> {
+        self.read_until.lock().unwrap().push((thread_id, until));
+        Ok(self.unread_after.get(&thread_id).copied().unwrap_or(0))
+    }
+
+    fn download(&self, row_id: i64, thread_id: i64) -> Result<(), String> {
+        self.downloads.lock().unwrap().push((row_id, thread_id));
         Ok(())
     }
 
@@ -1005,7 +1066,7 @@ fn the_pages_threads_messages_and_send_have_their_shapes() {
     assert_eq!(
         listed["threads"][0],
         json!({ "threadId": 7, "key": "+15550001111", "numbers": ["+15550001111"], "snippet": "hi", "date": NOW,
-            "unreadCount": 2, "subId": 1, "outgoing": false })
+            "unreadCount": 2, "subId": 1, "outgoing": false, "blocked": false })
     );
     assert_eq!(listed["threads"][1]["key"], "g:0e6a7e662ea405b9a42edd35a0841a99");
     assert_eq!(listed["threads"][1]["numbers"], json!(["+15550001111", "+15550002222"]));
@@ -1277,4 +1338,378 @@ fn an_operation_the_outbox_refuses_goes_again_one_text_at_a_time_so_only_the_bad
         ]
     );
     assert!(store.read().queue.is_empty());
+}
+
+#[test]
+fn a_blocked_senders_thread_is_marked_and_each_message_names_its_sim() {
+    let dir = scratch();
+    let mut host = FakeHost::new(dir.clone());
+    host.blocked = vec!["+15550006666".to_string()];
+    let mut phone = FakePhone {
+        threads: vec![
+            ThreadInfo {
+                thread_id: 7,
+                recipients: vec![addr("+15550006666")],
+                ..ThreadInfo::default()
+            },
+            ThreadInfo {
+                thread_id: 8,
+                recipients: vec![addr("+15550001111")],
+                ..ThreadInfo::default()
+            },
+            // a group with a blocked number is not the blocked number's thread
+            ThreadInfo {
+                thread_id: 9,
+                recipients: vec![addr("+15550006666"), addr("+15550001111")],
+                ..ThreadInfo::default()
+            },
+        ],
+        ..FakePhone::default()
+    };
+    let mut second = sms(2, NOW, 8, "+15550001111", "on the other SIM");
+    second.sub_id = Some(2);
+    phone.rows.insert(
+        8,
+        (
+            vec![addr("+15550001111")],
+            vec![sms(1, NOW - 5, 8, "+15550001111", "on the first SIM"), second],
+        ),
+    );
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s1");
+    let listed = entry::threads_in(&ctx, &json!({})).unwrap();
+    let blocked: Vec<(i64, bool)> = listed["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|thread| (thread["threadId"].as_i64().unwrap(), thread["blocked"] == true))
+        .collect();
+    assert_eq!(blocked, [(7, true), (8, false), (9, false)]);
+    let page = entry::thread_in(&ctx, &json!({ "threadId": 8 })).unwrap();
+    let subs: Vec<Value> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["subId"].clone())
+        .collect();
+    assert_eq!(subs, [json!(1), json!(2)]);
+}
+
+#[test]
+fn a_number_typed_for_a_sim_that_reports_none_is_its_own_in_groups_and_the_check_in() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    host.answer(
+        "/qapps/simBridge",
+        200,
+        &json!({ "chatBridgeId": "B1", "created": true, "importDone": true }),
+    );
+    host.answer("/qapps/simOutbox", 200, &json!({ "deliveryList": [] }));
+    let phone = FakePhone {
+        no_number: true,
+        threads: vec![ThreadInfo {
+            thread_id: 8,
+            recipients: vec![addr("+15550001111"), addr("+15550002222"), addr(OWN)],
+            ..ThreadInfo::default()
+        }],
+        ..FakePhone::default()
+    };
+    let store = Store::open(&dir);
+    store.with(|state| state.lines = phone.lines());
+    let ctx = ctx(&host, &phone, &store, "s");
+    assert_eq!(
+        entry::state_of(&ctx)["noNumber"],
+        json!([1]),
+        "asked for when the sync is turned on"
+    );
+    // no number: the user's own shows among the people
+    assert_eq!(
+        entry::threads_in(&ctx, &json!({})).unwrap()["threads"][0]["numbers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    // what is no number is refused, and nothing is kept
+    let bad = entry::sync_set_in(&ctx, Some(ACCOUNT), &json!({ "on": true, "numbers": { "1": "55" } }));
+    assert_eq!(bad["state"], "refused");
+    assert_eq!(store.read().sync_account, None);
+    let on = entry::sync_set_in(
+        &ctx,
+        Some(ACCOUNT),
+        &json!({ "on": true, "numbers": { "1": "(555) 000-9999" } }),
+    );
+    assert_eq!(on["state"], "on");
+    assert_eq!(store.read().own_numbers(), [OWN]);
+    // the check-in names it and says the phone has no push service
+    let form = host.posts_to("/qapps/simBridge").last().unwrap().clone();
+    let lines: Value = serde_json::from_str(&form.iter().find(|(name, _)| name == "lines").unwrap().1).unwrap();
+    assert_eq!(lines[0]["number"], OWN);
+    assert!(form.contains(&("pushService".to_string(), "false".to_string())));
+    // a group leaves it out, and the SIMs read again keep it
+    assert_eq!(
+        entry::threads_in(&ctx, &json!({})).unwrap()["threads"][0]["numbers"],
+        json!(["+15550001111", "+15550002222"])
+    );
+    entry::check_in(&ctx, ACCOUNT, None).unwrap();
+    assert_eq!(store.read().lines[0].typed.as_deref(), Some(OWN));
+    assert_eq!(entry::state_of(&ctx)["noNumber"], json!([]), "asked once");
+    assert_eq!(store.read().own_number(Some(1)).as_deref(), Some(OWN));
+}
+
+#[test]
+fn a_send_with_files_takes_them_from_the_store_and_goes_as_an_mms() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    host.files.lock().unwrap().insert("f-1".to_string(), vec![7u8; 1000]);
+    let phone = FakePhone {
+        config: MmsConfig {
+            max_message_size: 300 * 1024,
+            ..MmsConfig::default()
+        },
+        ..FakePhone::default()
+    };
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s");
+    let args = json!({ "threadId": 7, "numbers": ["+15550001111"], "text": "look", "subId": 1,
+        "files": [{ "file": "f-1", "name": "dog.jpg", "contentType": "image/jpeg" }] });
+    let files = entry::files_of(&ctx, Some(ACCOUNT), &args).unwrap();
+    assert_eq!(
+        files,
+        [("image/jpeg".to_string(), "dog.jpg".to_string(), vec![7u8; 1000])]
+    );
+    // a refusal (no number) removes the store's copy: the page keeps its file and saves it again with its next try
+    let refused = json!({ "numbers": [], "text": "look", "files": [{ "file": "f-1", "name": "dog.jpg", "contentType": "image/jpeg" }] });
+    assert_eq!(
+        entry::send_files(&ctx, Some(ACCOUNT), &refused),
+        json!({ "reasonCode": "noNumber" })
+    );
+    assert!(!host.files.lock().unwrap().contains_key("f-1"));
+    host.files.lock().unwrap().insert("f-1".to_string(), vec![7u8; 1000]);
+    let sent = entry::send_files(&ctx, Some(ACCOUNT), &args);
+    assert_eq!(sent["threadId"], 8);
+    let mms = phone.mms.lock().unwrap().clone();
+    assert_eq!(mms.len(), 1);
+    assert_eq!(mms[0].sub_id, Some(1));
+    assert_eq!(mms[0].parts[0].content_type, "image/jpeg");
+    assert!(phone.texts.lock().unwrap().is_empty());
+    // removed once sent: the same name again, a list too long or no account is noFile
+    assert_eq!(entry::files_of(&ctx, Some(ACCOUNT), &args), Err("noFile".to_string()));
+    let many = json!({ "files": vec![json!({ "file": "f-1" }); entry::FILES_MAX + 1] });
+    assert_eq!(entry::files_of(&ctx, Some(ACCOUNT), &many), Err("noFile".to_string()));
+    assert_eq!(entry::files_of(&ctx, None, &args), Err("noFile".to_string()));
+    assert_eq!(entry::files_of(&ctx, None, &json!({ "text": "hi" })), Ok(Vec::new()));
+    // a file over the carrier's limit that is no picture is refused
+    host.files
+        .lock()
+        .unwrap()
+        .insert("f-2".to_string(), vec![1u8; 400 * 1024]);
+    let video = json!({ "numbers": ["+15550001111"], "text": "",
+        "files": [{ "file": "f-2", "name": "a.mp4", "contentType": "video/mp4" }] });
+    assert_eq!(
+        entry::send_files(&ctx, Some(ACCOUNT), &video),
+        json!({ "reasonCode": "mediaTooLarge" })
+    );
+    assert!(
+        !host.files.lock().unwrap().contains_key("f-2"),
+        "the store's copy goes after a refusal too"
+    );
+}
+
+#[test]
+fn an_mms_not_fetched_waits_on_mobile_data_when_asked_and_is_fetched_by_hand() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    let phone = FakePhone {
+        other_app: true,
+        ..FakePhone::default()
+    };
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s");
+    // on by default
+    assert_eq!(entry::state_of(&ctx)["mmsMobileData"], true);
+    assert_eq!(
+        entry::read_in(&ctx, &json!({ "mmsMobileData": false })).unwrap(),
+        json!({ "mmsMobileData": false })
+    );
+    assert!(store.read().mms_held_on_mobile_data);
+    let state = entry::state_of(&ctx);
+    assert_eq!(state["mmsMobileData"], false);
+    assert_eq!(state["otherAppInstalled"], true);
+    // kept across a start
+    assert!(Store::open(&dir).read().mms_held_on_mobile_data);
+    // Download or Retry: the MMS of the thread fetched by hand
+    assert_eq!(
+        entry::read_in(&ctx, &json!({ "threadId": "sim:7", "download": "m:12" })).unwrap(),
+        json!({ "download": "started" })
+    );
+    assert_eq!(*phone.downloads.lock().unwrap(), [(12, 7)]);
+    assert!(entry::read_in(&ctx, &json!({ "threadId": 7, "download": "s:3" })).is_err());
+    assert!(entry::read_in(&ctx, &json!({ "download": "m:12" })).is_err());
+    assert!(phone.read.lock().unwrap().is_empty());
+    // a notification not fetched is notified but goes to the server only once fetched
+    let mut waiting = sms(5, NOW, 7, "+15550001111", "A picture message to download");
+    waiting.kind = "mms".to_string();
+    waiting.status = "notDownloaded".to_string();
+    assert_eq!(entry::received_in(&ctx, &waiting)["notify"], true);
+    assert!(store.read().queue.is_empty() && host.ops_of(SIM_IN).is_empty());
+    let mut failed = waiting.clone();
+    failed.status = "downloadFailed".to_string();
+    entry::received_in(&ctx, &failed);
+    assert!(host.ops_of(SIM_IN).is_empty());
+    entry::received_in(&ctx, &sms(6, NOW, 7, "+15550001111", "a text"));
+    assert_eq!(host.ops_of(SIM_IN).len(), 1);
+}
+
+#[test]
+fn a_clear_from_the_server_reads_the_thread_of_its_room_up_to_its_date_and_settings_open_for_the_role() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    let read_at = NOW - 60_000;
+    let phone = FakePhone {
+        threads: vec![
+            ThreadInfo {
+                thread_id: 7,
+                recipients: vec![addr("+15550001111")],
+                unread_count: 1,
+                ..ThreadInfo::default()
+            },
+            ThreadInfo {
+                thread_id: 8,
+                recipients: vec![addr("+15550001111"), addr("+15550002222"), addr(OWN)],
+                unread_count: 3,
+                ..ThreadInfo::default()
+            },
+        ],
+        ..FakePhone::default()
+    };
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s");
+    assert!(entry::clear_in(
+        &ctx,
+        &json!({ "simRoom": "g:0e6a7e662ea405b9a42edd35a0841a99", "simReadDate": read_at })
+    ));
+    assert!(entry::clear_in(
+        &ctx,
+        &json!({ "simRoom": "+15550001111", "simReadDate": read_at })
+    ));
+    // up to the newest text read there, never the whole thread: a newer text (a code) stays unread and notified
+    assert_eq!(*phone.read_until.lock().unwrap(), [(8, read_at), (7, read_at)]);
+    assert!(phone.read.lock().unwrap().is_empty());
+    assert!(!entry::clear_in(
+        &ctx,
+        &json!({ "simRoom": "+15550003333", "simReadDate": read_at })
+    ));
+    assert!(!entry::clear_in(&ctx, &json!({ "chatRoomId": "R1" })));
+    assert!(
+        !entry::clear_in(&ctx, &json!({ "simRoom": "+15550001111" })),
+        "no date: nothing read"
+    );
+    assert_eq!(phone.read_until.lock().unwrap().len(), 2);
+    assert!(host.told.lock().unwrap().iter().any(|what| what == "simChanged"));
+    // the last sign-out's Change: Android's default apps settings, with no role dialog
+    assert_eq!(
+        entry::role_request_in(&ctx, &json!({ "role": "sms", "settings": true })).unwrap(),
+        json!({ "state": "settings" })
+    );
+    assert_eq!(phone.settings.load(Ordering::SeqCst), 1);
+}
+#[test]
+fn a_picture_shared_into_a_compose_is_kept_by_its_id_and_sent_once() {
+    let dir = scratch();
+    let host = FakeHost::new(dir.clone());
+    let phone = FakePhone::default();
+    let store = synced(&dir);
+    let ctx = ctx(&host, &phone, &store, "s");
+    // the Kotlin's copy of a SEND's EXTRA_STREAM, outside the crate's directory
+    let copied = dir.join("cache-copy");
+    std::fs::write(&copied, [9u8; 64]).unwrap();
+    let thumb = "data:image/jpeg;base64,AAAA";
+    let payload = share::compose_in(
+        &store,
+        &json!({ "numbers": [], "text": "",
+            "files": [{ "path": copied.to_string_lossy(), "name": "cat.jpg", "contentType": "image/jpeg", "thumb": thumb },
+                { "path": dir.join("gone").to_string_lossy(), "name": "x.jpg", "contentType": "image/jpeg" }] }),
+    );
+    let ids = payload["files"].as_array().unwrap();
+    assert_eq!(ids.len(), 1, "a file that is not there is left out: {payload}");
+    assert!(!copied.exists(), "moved, not copied");
+    let id = ids[0].as_str().unwrap();
+    // the composer's preview: the picture's thumbnail and name
+    assert_eq!(
+        entry::thread_in(&ctx, &json!({ "shared": [id, "0123456789abcdef0123456789abcdef"] })).unwrap(),
+        json!({ "shared": [{ "id": id, "name": "cat.jpg", "contentType": "image/jpeg", "thumb": thumb }] })
+    );
+    // a refused send leaves it; a send taken removes it
+    let refused = json!({ "numbers": [], "text": "", "files": [{ "shared": id }] });
+    assert_eq!(
+        entry::send_files(&ctx, None, &refused),
+        json!({ "reasonCode": "noNumber" })
+    );
+    let args = json!({ "numbers": ["+15550001111"], "text": "", "files": [{ "shared": id }] });
+    // a second send of it while one goes (the composer shown again) is refused, and the first goes on
+    assert!(share::claim(&[id.to_string()]));
+    assert_eq!(entry::send_files(&ctx, None, &args), json!({ "reasonCode": "sending" }));
+    // refused as `sending`, a picked file's store copy goes all the same, and the other send's hold stays
+    host.files.lock().unwrap().insert("f-9".to_string(), vec![1u8; 10]);
+    let with_store = json!({ "numbers": ["+15550001111"], "text": "",
+        "files": [{ "shared": id }, { "file": "f-9", "name": "b.jpg", "contentType": "image/jpeg" }] });
+    assert_eq!(
+        entry::send_files(&ctx, Some(ACCOUNT), &with_store),
+        json!({ "reasonCode": "sending" })
+    );
+    assert!(!host.files.lock().unwrap().contains_key("f-9"));
+    assert!(!share::claim(&[id.to_string()]), "still held by the other send");
+    share::release(&[id.to_string()]);
+    let files = entry::files_of(&ctx, None, &args).unwrap();
+    assert_eq!(
+        files,
+        [("image/jpeg".to_string(), "cat.jpg".to_string(), vec![9u8; 64])]
+    );
+    assert_eq!(entry::send_files(&ctx, None, &args)["threadId"], 8);
+    assert_eq!(entry::files_of(&ctx, None, &args), Err("noFile".to_string()));
+    let bad = json!({ "files": [{ "shared": "../state.json" }] });
+    assert_eq!(entry::files_of(&ctx, None, &bad), Err("noFile".to_string()));
+}
+
+#[test]
+fn the_shared_files_keep_within_their_cap_and_go_after_a_day() {
+    let dir = scratch();
+    let store = synced(&dir);
+    let big = dir.join("big");
+    std::fs::write(&big, vec![0u8; usize::try_from(share::SHARED_MAX_BYTES).unwrap() - 10]).unwrap();
+    let small = dir.join("small");
+    std::fs::write(&small, [1u8; 64]).unwrap();
+    let payload = share::compose_in(
+        &store,
+        &json!({ "numbers": ["+15550001111"], "files": [{ "path": big.to_string_lossy() }, { "path": small.to_string_lossy() }] }),
+    );
+    assert_eq!(
+        payload["files"].as_array().map(Vec::len),
+        Some(1),
+        "past the cap: left out"
+    );
+    assert!(small.exists(), "the one left out stays for the Kotlin to remove");
+    // a later share makes room by removing the oldest
+    let later = share::compose_in(
+        &store,
+        &json!({ "numbers": ["+15550001111"], "files": [{ "path": small.to_string_lossy() }] }),
+    );
+    assert_eq!(later["files"].as_array().map(Vec::len), Some(1), "room made: {later}");
+    assert!(!small.exists());
+    let first = payload["files"][0].as_str().unwrap();
+    assert!(share::read(&store, first).is_none(), "the oldest removed");
+    // a day old: swept
+    let shared = dir.join("sim-sms").join("shared");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    for entry in std::fs::read_dir(&shared).unwrap().flatten() {
+        std::fs::File::options()
+            .write(true)
+            .open(entry.path())
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    share::sweep(&store);
+    assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 0);
 }

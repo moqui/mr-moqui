@@ -18,7 +18,9 @@
 //!
 //! - the install's id (128 random bits made once; the bridge is found by it), the account the threads sync to, and
 //!   whether the role was given (so its loss shows);
-//! - the SIMs as last read, the import's place, the crate's own queue of texts for the server;
+//! - the SIMs as last read (with a number the user typed for one that reports none), the import's place, the crate's
+//!   own queue of texts for the server;
+//! - whether a received MMS waits on mobile data for the user to download it;
 //! - the server's deliveries being sent and answered, the provider rows written for them (never posted back), the
 //!   MMS Message-IDs of the sends (for their receipts), and the page's own sends in flight.
 
@@ -47,6 +49,17 @@ pub struct Line {
     /// That number in E.164 with the SIM's country, when it is one.
     pub e164: Option<String>,
     pub country_iso: String,
+    /// For a SIM that reports no number: the one the user typed when the sync was turned on, in E.164 (kept across
+    /// the SIMs read again).
+    pub typed: Option<String>,
+}
+
+impl Line {
+    /// Its own number in E.164: the one Android reports, else the one the user typed.
+    #[must_use]
+    pub fn own(&self) -> Option<String> {
+        self.e164.clone().or_else(|| self.typed.clone())
+    }
 }
 
 /// A part of an MMS in the provider (`content://mms/part/<partId>`), read when its text goes to the server.
@@ -135,13 +148,16 @@ pub struct State {
     pub answers: Vec<Value>,
     /// The next number of a tag of the page's sends and of an MMS transaction.
     pub seq: u64,
+    /// A received MMS is not downloaded by itself on mobile data (on Wi-Fi it is): it waits, with Download. Off by
+    /// default ("Download MMS automatically on mobile data" on).
+    pub mms_held_on_mobile_data: bool,
 }
 
 impl State {
-    /// The SIMs' own numbers in E.164 (a group's key leaves them out).
+    /// The SIMs' own numbers in E.164, reported or typed (a group's key leaves them out).
     #[must_use]
     pub fn own_numbers(&self) -> Vec<String> {
-        self.lines.iter().filter_map(|line| line.e164.clone()).collect()
+        self.lines.iter().filter_map(Line::own).collect()
     }
 
     /// The own number of SIM `sub_id`, else of any SIM.
@@ -149,7 +165,7 @@ impl State {
     pub fn own_number(&self, sub_id: Option<i64>) -> Option<String> {
         sub_id
             .and_then(|sub| self.lines.iter().find(|line| line.sub_id == sub))
-            .and_then(|line| line.e164.clone())
+            .and_then(Line::own)
             .or_else(|| self.own_numbers().into_iter().next())
     }
 

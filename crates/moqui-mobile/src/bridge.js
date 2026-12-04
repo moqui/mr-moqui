@@ -533,13 +533,16 @@
         contactsSyncOff: () => shellAsk("contacts_sync_disable"),
         // the phone APK's SIM texts and default phone app (plans/Comms-Messaging2.md §2, §3; the sim-sms and sim-dialer
         // builds): each takes a plain object of arguments and answers {unavailable: true} in a build without its part.
-        // state: {sms: {built, held, syncAccount, lost}, dialer: {built, held}}; roleRequest("sms" | "dialer"): after
-        // the app's own dialog, Android's; the threads of the SIM, a page of one, a send, a read and a delete; dial: the
+        // state: {sms: {built, held, syncAccount, lost, otherAppInstalled, mmsMobileData}, dialer: {built, held}}, with
+        // {refreshScreening: true} the Blocked list's copy fetched again first (after a block or unblock on the phone);
+        // roleRequest("sms" | "dialer"): after the app's own dialog, Android's, or with {settings: true} Android's
+        // default apps settings; the threads of the SIM, a page of one, a send (with files the page kept by
+        // drafts.saveFile), a read (also an MMS fetched by hand, and the MMS on mobile data setting) and a delete; dial: the
         // Dialer's Call to the host first ({state: placed | goOn}); callLog: the server's page of calls merged with the
         // phone's. The page hears the host's words as moqui.sim.told(what, json).
         sim: Object.freeze({
-            state: () => shellAsk("sim_state"),
-            roleRequest: (role) => shellAsk("sim_role_request", { args: { role: String(role || "") } }),
+            state: (args) => shellAsk("sim_state", { args: simArgs(args) }),
+            roleRequest: (role, args) => shellAsk("sim_role_request", { args: Object.assign({}, simArgs(args), { role: String(role || "") }) }),
             syncSet: (args) => shellAsk("sim_sync_set", { args: simArgs(args) }),
             importAgain: (args) => shellAsk("sim_import", { args: simArgs(args) }),
             lines: (args) => shellAsk("sim_lines", { args: simArgs(args) }),

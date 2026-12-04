@@ -580,7 +580,9 @@ and `contact_names`.
   `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
 - **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with
   `PhoneBook.lookup` (never asking): the Telecom name, the ring notification's Person icon, the ring screen's photo, and
-  the chat notification's Person; otherwise the push's name. No page shows `contact_photos` yet (phone rooms' avatars).
+  the chat notification's Person; otherwise the push's name. Chat's room list shows a phone room of one number with
+  its contact's photo (`contact_photos`, read beside the names, at most 50 numbers a time, a data URL that never
+  leaves the phone).
 
 ## Chat notifications
 
@@ -953,14 +955,24 @@ build merges the plugins' Android libraries, so the default APK has no SMS, call
 (`android_settings`). The shell's `sim_*` commands are in every build and answer `{unavailable: true}` without their
 part; the plugins reach the app through `SimHost` (`src/sim.rs`, installed by `Native.init(context, dataDir)`), their
 pushes (`sim*` kinds, `simSend`) through `Native.pluginPush`, and a compose from Android through
-`org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`). The phone check shows "Default texting app", "Texts on the
-server" and "Default phone app". As the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
-arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen), and a text from a number on
-a Blocked list is kept but not notified. Taking the role first warns that RCS chats on this SIM fall back to SMS and
-MMS. With Texts on the server on, each thread syncs as a room, and a text written on the desktop goes out through the
-phone (a `simSend` push, or the 15-minute job). A read on the desktop does not yet clear the SIM thread's notification
-on the phone. Chat reads the SIM threads through `moquiDesktop.sim` (threads, thread, send,
-read, remove) and hears `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`.
+`org.moqui.mobile:/sim?nonce=` to Chat (`simTo`, `simText`, and `simFiles` for pictures and videos shared into it).
+The phone check shows "Default texting app", "Texts on the server" (Turn on, in the account the user picks when several
+are signed in, asking once for the number of a SIM that does not say it; Turn off; Import again), "Picture messages on
+mobile data" (downloaded by themselves, or waiting for Download) and "Default phone app"; when the default APK is also
+installed, a row (and a notice at the first start) says to remove it, so notifications do not come twice. The last
+sign-out while MR Moqui is still the texting or phone app says so, with Change (Android's default apps settings). As
+the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
+arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen, with Copy code), and a text
+from a number on a Blocked list is kept but not notified, its thread under Spam and blocked. A block or unblock made
+on the phone fetches the Blocked list's copy again at once (`sim_state` `refreshScreening`). Taking the role first
+warns that RCS chats on this SIM fall back to SMS and MMS. With Texts on the server on, each thread syncs as a room, and
+a text written on the desktop goes out through the phone (a `simSend` push, or the 15-minute job). A read on the
+desktop or the web marks the SIM thread read on the phone up to the newest text read there, and clears its notification
+when nothing newer is unread: the server's clear of a SIM room names the room's key (`simRoom`) and that text's date
+(`simReadDate`), which `src/push.rs` hands the plugin as a `simClear`. Chat reads the SIM threads
+through `moquiDesktop.sim` (threads, thread, send with pictures and videos, read, remove) and hears
+`moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`. A person's card on the
+phone offers "Text from this phone's SIM" for a number with no synced SIM room.
 Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 
 ## Tests

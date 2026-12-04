@@ -7,7 +7,7 @@
 
      The default APK's id (defaultAppId, set by app/build.gradle.kts from MOQUI_ANDROID_DEFAULT_APP_ID) is visible to the
      phone APK, which says to remove it when both are installed, so notifications do not come twice (Android 11 hides
-     other packages without it). -->
+     other packages without it); the application's org.moqui.simsms.DEFAULT_APP_ID meta-data names it to SimSms. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- the texts themselves; Android grants these with the SMS role -->
     <uses-permission android:name="android.permission.SEND_SMS" />
@@ -23,6 +23,11 @@
     </queries>
 
     <application>
+        <!-- the default APK's id, which SimSms.otherAppInstalled looks for (sim_state's otherAppInstalled) -->
+        <meta-data
+            android:name="org.moqui.simsms.DEFAULT_APP_ID"
+            android:value="${defaultAppId}" />
+
         <!-- a text received: written to the provider, then notified -->
         <receiver
             android:name="org.moqui.simsms.SmsDeliverReceiver"

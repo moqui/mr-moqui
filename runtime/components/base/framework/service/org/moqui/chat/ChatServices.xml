@@ -1170,8 +1170,9 @@ along with this software (see the LICENSE.md file). If not, see
             kind (CM16), meshChannel public (ch:Public: everyone on the mesh), hashtag (ch:#name: its name is its secret) or
             private (its secret in the bridge's configuration): shared with everyone who has the channel's secret; null
             for any other mapping. A SIM bridge's entry (adapter sim, plans/Comms-Messaging2.md §2) has phone {lastSeenDate
-            (its phone's last post, epoch milliseconds), signedOut (not connected because its device key is gone)}, for the
-            room's line; null for any other. The caller has checked access.</description>
+            (its phone's last post, epoch milliseconds), signedOut (not connected because its device key is gone),
+            pushService (false: the phone has no push service and checks every 15 minutes)}, for the room's line; null for
+            any other. The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1235,13 +1236,17 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!radios[row.chatBridgeId] || !room.startsWith('ch:')) return null
                 return room === 'ch:Public' ? 'public' : room.startsWith('ch:#') ? 'hashtag' : 'private'
             }
-            // a SIM bridge's phone (Sim.js, moqui-channels sim.rs): when it last posted, and whether the adapter found its
-            // device key gone (its fixed status text); never another bridge's error text (SEC-COM-98)
+            // a SIM bridge's phone (Sim.js, moqui-channels sim.rs): when it last posted, whether the adapter found its
+            // device key gone (its fixed status text), and whether it has a push service (its check-in's, kept in the
+            // bridge's configJson; none said is taken as one); never another bridge's error text (SEC-COM-98)
             const phoneOf = (bridge) => {
                 if (bridge.adapterName !== 'sim') return null
                 const seen = bridge.lastStatusDate == null || bridge.lastStatusDate === '' ? null : Number.isNaN(Number(bridge.lastStatusDate))
                     ? new Date(String(bridge.lastStatusDate)).getTime() : Number(bridge.lastStatusDate)
-                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastErrorText === 'Your phone is signed out of this account'}
+                let config = {}
+                try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
+                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastErrorText === 'Your phone is signed out of this account',
+                    pushService: config.pushService !== false}
             }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}

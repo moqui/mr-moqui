@@ -850,8 +850,11 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
     const host = window.moquiDesktop;
     const request = moqui.request;
     const asked = [];
+    const photosAsked = [];
     window.moquiDesktop = {
         contactNames: (numbers) => { asked.push(["phone", numbers]); return Promise.resolve({ "+15552224000": "Ann Phone" }); },
+        // a room of one number gets its contact's photo, only as data (plans/Comms-Messaging2.md §4)
+        contactPhotos: (numbers) => { photosAsked.push(numbers); return Promise.resolve({ "+15552224000": "data:image/jpeg;base64,AAAA", "+15552225000": "https://example.com/x.jpg" }); },
         contactsSearch: (term) => Promise.resolve(term === "ann" ? [{ name: "Ann Phone", number: "+15552224000" }, { name: "No number" }] : [])
     };
     moqui.request = (url, opts) => {
@@ -861,6 +864,7 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
     try {
         chat.phoneNames = {};
         chat.contactNamesOf = {};
+        chat.contactPhotosOf = {};
         chat.serverNamesOf = {};
         const rooms = [
             { chatRoomId: "P1", roomTypeEnumId: "CrtExternal", roomName: "+15552224000", displayName: "+15552224000" },
@@ -873,6 +877,9 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
         assert.equal(rooms[1].displayName, "Ann Phone, Bo Server, +15552226000", "a group text; a number no one knows stays");
         assert.equal(rooms[2].displayName, "Bob", "not a phone room");
         assert.equal(rooms[3].displayName, "Team on Slack", "a bridged room named otherwise");
+        assert.deepEqual(photosAsked, [["+15552224000"]], "the photos of the rooms of one number");
+        assert.equal(rooms[0].phonePhoto, "data:image/jpeg;base64,AAAA");
+        assert.equal(rooms[1].phonePhoto, undefined, "a group text has none");
         assert.deepEqual(asked[0], ["phone", ["+15552224000", "+15552225000", "+15552226000"]]);
         assert.deepEqual(asked[1].slice(2), ["+15552224000,+15552225000,+15552226000"],
             "the server is asked for every number, so it cannot tell which the phone's contacts have");
@@ -893,6 +900,7 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
         moqui.request = request;
         chat.phoneNames = {};
         chat.contactNamesOf = {};
+        chat.contactPhotosOf = {};
         chat.serverNamesOf = {};
         chat.namedRooms = [];
     }
@@ -2158,6 +2166,12 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
     const out = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: null, signedOut: true } }]);
     assert.equal(out.full, "Your phone is signed out of this account");
     assert.equal(sim.line([{ network: "sim", connected: false, statusId: "CbsDisabled" }]), null, "a sync turned off waits for nothing");
+    // a phone with no push service checks every 15 minutes: said while connected, and after the wait
+    const unpushed = sim.line([{ network: "sim", connected: true, statusId: "CbsConnected", phone: { lastSeenDate: seen, pushService: false } }]);
+    assert.deepEqual([unpushed.full, unpushed.waiting], ["Your phone checks every 15 minutes", false]);
+    const slow = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: null, signedOut: false, pushService: false } }]);
+    assert.deepEqual([slow.full, slow.waiting], ["Waiting for your phone · Your phone checks every 15 minutes", true]);
+    assert.equal(waiting.waiting, true);
     // its texts: waiting, signed out, not sent in time, not sent; another network's say nothing here
     const to = (fields) => Object.assign({ adapterName: "sim", networkName: "SIM texts" }, fields);
     assert.equal(sim.deliveryText(to({ state: "pending" }), false), "Waiting for your phone");
@@ -2207,6 +2221,34 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
         assert.deepEqual(await sim.send(rows[0], "  On my way "), { sent: true, id: "s:99:5000", threadId: null });
         assert.deepEqual(asked.find((call) => call[0] === "send")[1], { threadId: "11", numbers: ["+15553331001"], text: "On my way", subId: 1 });
         assert.deepEqual(await sim.send(rows[0], " "), { reasonCode: "empty" });
+        // pictures kept in the app's store go with it, as an MMS, on the SIM the composer picked
+        const files = [{ file: "f-1", name: "dog.jpg", contentType: "image/jpeg" }];
+        assert.deepEqual(await sim.send(rows[0], "", { files, subId: 2 }), { sent: true, id: "s:99:5000", threadId: null });
+        assert.deepEqual(asked.filter((call) => call[0] === "send")[1][1], { threadId: "11", numbers: ["+15553331001"], text: "", subId: 2, files });
+        // a picture shared into a compose: its preview from the app, a thumbnail only as data
+        window.moquiDesktop.sim.thread = (args) => Promise.resolve(args.shared ? { shared: [
+            { id: "0123456789abcdef0123456789abcdef", name: "cat.jpg", contentType: "image/jpeg", thumb: "data:image/jpeg;base64,AAAA" },
+            { id: "fedcba9876543210fedcba9876543210", name: "a.mp4", contentType: "video/mp4", thumb: "https://example.com/x.jpg" }] } : {});
+        assert.deepEqual((await sim.sharedPreviews(["0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210", "../x"])).map((one) => [one.name, one.thumb]),
+            [["cat.jpg", "data:image/jpeg;base64,AAAA"], ["a.mp4", null]]);
+        assert.deepEqual(await sim.sharedPreviews(["../x"]), []);
+        // a blocked number's thread: a row of Spam & blocked, not the rail
+        const split = sim.splitRooms(sim.threadRooms([{ threadId: "15", key: "+15553331005", numbers: ["+15553331005"], date: 500, blocked: true }].concat(threads), [], "ann"));
+        assert.deepEqual(split.spamRooms.map((room) => [room.chatRoomId, room.filtered]), [["sim:15", "blocked"]]);
+        assert.ok(!split.rooms.some((room) => room.chatRoomId === "sim:15") && split.rooms.length === 4);
+        // a person's card on the phone: their thread from this phone's SIM, or a new one; none with a synced SIM room
+        const person = { ways: [{ kind: "room", network: "sms", chatRoomId: "S2", number: "+15553331001" }] };
+        const ways = chat.waysOf(person, "S2", null);
+        const simWay = ways.find((way) => way.kind === "sim");
+        assert.deepEqual([simWay.network, simWay.number, simWay.simThreadId, simWay.usable], ["sim", "+15553331001", "11", true]);
+        assert.ok(simWay.detail.includes("Text from this phone's SIM"));
+        assert.deepEqual(await chat.openWay(simWay, () => Promise.reject(new Error("no post"))), { simTo: "+15553331001", encrypted: false });
+        assert.equal(chat.waysOf({ ways: [{ kind: "text", network: "sms", number: "+15553331009" }] }, null, null).find((way) => way.kind === "sim").simThreadId, null);
+        assert.ok(!chat.waysOf({ ways: person.ways.concat([{ kind: "room", network: "sim", chatRoomId: "S1", number: "+15553331001" }]) }, null, null).some((way) => way.kind === "sim"));
+        // a message names its SIM; a picture message not fetched says so
+        assert.equal(sim.message({ id: "m:3", subId: 2, status: "downloadFailed" }).subId, 2);
+        assert.equal(sim.statusText({ status: "downloadFailed" }), "Did not download");
+        assert.equal(sim.statusText({ status: "notDownloaded" }), "Not downloaded");
         // a message: a picture only as data, never an address
         const message = sim.message({ id: 5, date: 10, text: "Look", outgoing: false, files: [{ contentType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" },
             { contentType: "image/png", dataUrl: "https://example.com/x.png" }] });
@@ -2235,5 +2277,8 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
         assert.deepEqual(call, [{ state: "active" }]);
     } finally {
         window.moquiDesktop = host;
+        sim.shownThreads = null;
     }
+    // off the phone (no threads shown): a person's card has no SIM way
+    assert.ok(!chat.waysOf({ ways: [{ kind: "text", network: "sms", number: "+15553331009" }] }, null, null).some((way) => way.kind === "sim"));
 });

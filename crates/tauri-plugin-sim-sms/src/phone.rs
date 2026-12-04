@@ -50,7 +50,8 @@ pub struct Row {
     pub sub_id: Option<i64>,
     /// Sent from the phone (the sent, outbox and failed boxes).
     pub outgoing: bool,
-    /// `received`, `sending`, `sent`, `delivered` or `failed`.
+    /// `received`, `sending`, `sent`, `delivered` or `failed`; a received MMS not fetched yet: `downloading`,
+    /// `notDownloaded` (held on mobile data, with Download) or `downloadFailed` (with Retry).
     pub status: String,
     /// Who sent a received one.
     pub sender: Option<Addr>,
@@ -186,8 +187,21 @@ pub trait Phone: Send + Sync {
     ///
     /// The activity did not start.
     fn role_request(&self) -> Result<(), String>;
+    /// Android's default apps settings (`Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS`), where the user gives a role to
+    /// another app: no app can give a role back by itself.
+    ///
+    /// # Errors
+    ///
+    /// The settings did not open.
+    fn role_settings(&self) -> Result<(), String>;
+    /// Whether the default APK (the manifest's `org.moqui.simsms.DEFAULT_APP_ID`, from `MOQUI_ANDROID_DEFAULT_APP_ID`) is
+    /// installed beside this phone APK, so its notifications would come twice.
+    fn other_app_installed(&self) -> bool;
     /// The SIMs (`SubscriptionManager.getActiveSubscriptionInfoList`), each with its own number.
     fn lines(&self) -> Vec<Line>;
+    /// A number as typed, in E.164 with the country of SIM `sub_id` (`PhoneNumberUtils.formatNumberToE164`); none when
+    /// it is no number there.
+    fn e164(&self, number: &str, sub_id: Option<i64>) -> Option<String>;
     /// The phone's name (`Settings.Global.DEVICE_NAME`, else the model).
     fn phone_name(&self) -> String;
     /// The threads by their last message, before `before` (ms), at most `limit`.
@@ -245,6 +259,20 @@ pub trait Phone: Send + Sync {
     ///
     /// The provider did not answer.
     fn mark_read(&self, thread_id: i64) -> Result<(), String>;
+    /// A received MMS not fetched (its notification's row, `row_id`, of thread `thread_id`) fetched now, by hand (Retry,
+    /// Download): `downloadMultimediaMessage` again, then the MMSC told with an m-acknowledge-ind.
+    ///
+    /// # Errors
+    ///
+    /// No such row waiting in that thread, or the native code failed.
+    fn download(&self, row_id: i64, thread_id: i64) -> Result<(), String>;
+    /// A thread's rows dated up to `until` (epoch ms) read and seen in the provider, and its notification cancelled when
+    /// none of its rows is unread then: how many are unread still.
+    ///
+    /// # Errors
+    ///
+    /// The provider did not answer.
+    fn mark_read_until(&self, thread_id: i64, until: i64) -> Result<i64, String>;
     /// A thread deleted from the provider (and its notification).
     ///
     /// # Errors

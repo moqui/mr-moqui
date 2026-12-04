@@ -203,8 +203,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The phone's SIM texts (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's own calls, to a request
         signed in by a device key alone (else 403), each with installId, the phone install's 32 hex digits, and taken only
         from the owner of that install's SIM bridge (403 notThisPhone) while chat@sim-sync is not false (reasonCode syncOff,
-        200). simBridge (installId, phoneName, lines JSON [{subId, number, carrier, countryIso}], importDone; sync false,
-        deleteRooms): the check-in, or the sync turned off (store#SimBridge) → {chatBridgeId, created, importDone}. simIn
+        200). simBridge (installId, phoneName, lines JSON [{subId, number, carrier, countryIso}], pushService, importDone;
+        sync false, deleteRooms): the check-in, or the sync turned off (store#SimBridge) → {chatBridgeId, created,
+        importDone}. simIn
         (multipart: installId, items, the JSON array of items, importDone, and the files file0 to file19, an item's files
         their indexes; or a JSON body with no files): the phone's texts (receive#SimItems) → {outcomeList}. simOutbox
         (installId) → {deliveryList} (get#SimOutbox). simFile (installId, chatBridgeDeliveryId, index): the file's bytes.
@@ -221,8 +222,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const p = ec.web.parameters
                 const flag = (value) => value === true || value === 'true' ? true : value === false || value === 'false' ? false : null
                 const out = ec.service.sync().name('org.moqui.chat.SimServices.store#SimBridge').parameters({installId: p.installId,
-                    phoneName: p.phoneName, lines: p.lines ?? null, importDone: flag(p.importDone), sync: flag(p.sync) !== false,
-                    deleteRooms: flag(p.deleteRooms) === true}).disableAuthz().call() || {}
+                    phoneName: p.phoneName, lines: p.lines ?? null, pushService: flag(p.pushService), importDone: flag(p.importDone),
+                    sync: flag(p.sync) !== false, deleteRooms: flag(p.deleteRooms) === true}).disableAuthz().call() || {}
                 sim.execute('respond', {out})
             }
             ]]></script></actions>
