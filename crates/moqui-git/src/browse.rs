@@ -25,7 +25,7 @@ use super::hosting::{MAX_COMPARE_COUNTED_FILES, MAX_COMPARE_FILES};
 use super::ops::{self, CommitDetails, TagDetails};
 use super::revwalk::{self, Walk};
 use super::GitProvider;
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 /// The most commits one log call answers.
 pub(crate) const MAX_LOG: usize = 500;
@@ -206,9 +206,10 @@ impl GitProvider {
                 }
             }
             [] => Ok(None),
-            _ => Err(Error::new(format!(
-                "{revision} names more than one commit; give more digits"
-            ))),
+            _ => Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("{revision} names more than one commit; give more digits"),
+            )),
         }
     }
 
@@ -385,7 +386,10 @@ impl GitProvider {
                     .iter()
                     .any(|segment| segment == "." || segment == ".." || segment == ".git")
             {
-                return Err(Error::new(format!("bad path {}", path.join("/"))));
+                return Err(Error::of_kind(
+                    ErrorKind::BadRequest,
+                    format!("bad path {}", path.join("/")),
+                ));
             }
             let blob = self.store_file(&repo, path, super::lfs_files::FileContent::Bytes(bytes))?;
             edits.push(super::ops::Edit::Put(

@@ -180,6 +180,9 @@ fn a_deep_tree_and_a_tree_bomb_are_refused_without_being_walked_whole() {
         .collect();
     let refused = refusal(&store, &tree(&store, &files), LIMITS);
     assert!(refused.contains("more than 1048576 bytes"), "{refused}");
+    // a tree too large to archive is a refusal a client does not retry
+    let err = walked(&store, &tree(&store, &files), LIMITS).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unprocessable);
 }
 
 #[test]

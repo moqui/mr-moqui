@@ -195,3 +195,18 @@ fn git_entry_order_puts_a_directory_after_a_dotted_file() {
     // git compares a directory name as if it ended in '/', so "a" sorts after "a-c" and "a.b"
     assert_eq!(names, ["a-c", "a.b", "a"]);
 }
+
+#[test]
+fn an_ambiguous_prefix_is_a_refusal() {
+    let store = MemoryStore::default();
+    let mut seen = std::collections::HashMap::new();
+    let prefix = (0..100_000u32)
+        .find_map(|n| {
+            let id = store.write(Kind::Blob, n.to_string().as_bytes()).unwrap();
+            let prefix = id.to_string()[..4].to_string();
+            seen.insert(prefix.clone(), id).map(|_| prefix)
+        })
+        .unwrap();
+    let err = resolve_revision(&store, "main", &prefix).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::BadRequest, "{err}");
+}

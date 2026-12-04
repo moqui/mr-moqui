@@ -684,6 +684,13 @@ merge request`). Match the start of the error; the text after it may change.
 Over git the same texts are a ref's reason (`! [remote rejected] main -> main (GitProtectedBranch: protected branch:
 ...)`) or a `remote:` line.
 
+A refusal the provider makes carries its kind, so a service that records it answers 400, which a client does not
+retry ([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)): an ambiguous
+start of an id or a bad path or location (`BadRequest`), a missing repository, revision, branch or file (`NotFound`),
+a write to a read-only mirror or an archived repository or a file already there (`Conflict`), a file that cannot be
+blamed or a tree too large to archive (`Unprocessable`). A blame that runs out of time, an archive refused while others are being made
+or for want of disk, and an I/O or storage failure are faults, a 500 a client may try again.
+
 ### Branch rules
 
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full

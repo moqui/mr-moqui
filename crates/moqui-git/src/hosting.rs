@@ -32,7 +32,7 @@ use super::revwalk::{self, new_commits};
 use super::rules::{self, RefChangeKind};
 use super::store::{GitStore, RefEdit, RefOutcome};
 use super::{GitProvider, Repo, RepositoryKind};
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 /// The most commits a comparison lists, the most files it diffs, and the most it counts the changed lines of.
 pub(crate) const MAX_COMPARE_COMMITS: usize = 250;
@@ -635,13 +635,16 @@ impl GitProvider {
             ops::branch_ref(target)
         };
         if !target_ref.starts_with("refs/heads/") {
-            return Err(Error::new(format!("{target} is not a branch")));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("{target} is not a branch"),
+            ));
         }
         let Some(target_id) = store.read_ref(&target_ref)? else {
-            return Err(Error::new(format!(
-                "no branch {} in repository {repository_id}",
-                short_name(&target_ref)
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::NotFound,
+                format!("no branch {} in repository {repository_id}", short_name(&target_ref)),
+            ));
         };
         let (source_id, source_text) = match source {
             MergeSource::Revision(revision) => (self.resolve_commit(repository_id, revision)?, revision.to_string()),
@@ -649,9 +652,10 @@ impl GitProvider {
             MergeSource::Commit(id) => (revwalk::peel_to_commit(store, &id)?, id.to_string()),
         };
         let Some(source_id) = source_id else {
-            return Err(Error::new(format!(
-                "{source_text} names no commit in repository {repository_id}"
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::NotFound,
+                format!("{source_text} names no commit in repository {repository_id}"),
+            ));
         };
         if check_only {
             return Ok(MergeOutcome::Checked(merge::check(store, &source_id, &target_id)?));

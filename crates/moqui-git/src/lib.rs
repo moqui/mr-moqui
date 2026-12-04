@@ -298,7 +298,7 @@ use self::index::BranchIndex;
 use self::ops::{Author, Edit};
 use self::store::GitStore;
 use moqui_core::context::{
-    ChangeLogEntry, ChangeSetOutcome, Error, ExecutionContextFactory, ResourceChange, ResourceChangeInfo,
+    ChangeLogEntry, ChangeSetOutcome, Error, ErrorKind, ExecutionContextFactory, ResourceChange, ResourceChangeInfo,
     ResourceEntry, ResourceStat, ResourceVersion,
 };
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -443,18 +443,26 @@ fn parse_location(location: &str) -> Result<(String, Vec<String>), Error> {
     let rest = location
         .strip_prefix("git://")
         .or_else(|| location.strip_prefix("git:"))
-        .ok_or_else(|| Error::new(format!("not a git location: {location}")))?;
+        .ok_or_else(|| Error::of_kind(ErrorKind::BadRequest, format!("not a git location: {location}")))?;
     let mut segments = rest.split('/').filter(|segment| !segment.is_empty());
     let repository = segments
         .next()
-        .ok_or_else(|| Error::new(format!("no repository in git location {location}")))?
+        .ok_or_else(|| {
+            Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("no repository in git location {location}"),
+            )
+        })?
         .to_string();
     let path: Vec<String> = segments.map(str::to_string).collect();
     if path
         .iter()
         .any(|segment| segment == "." || segment == ".." || segment == ".git")
     {
-        return Err(Error::new(format!("bad path in git location {location}")));
+        return Err(Error::of_kind(
+            ErrorKind::BadRequest,
+            format!("bad path in git location {location}"),
+        ));
     }
     Ok((repository, path))
 }
@@ -580,9 +588,10 @@ impl GitProvider {
             .eq("repositoryId", Value::string(repository_id))
             .one()?
             .ok_or_else(|| {
-                Error::new(format!(
-                    "git repository {repository_id} is not defined (no moqui.resource.GitRepository row)"
-                ))
+                Error::of_kind(
+                    ErrorKind::NotFound,
+                    format!("git repository {repository_id} is not defined (no moqui.resource.GitRepository row)"),
+                )
             })?;
         let kind = RepositoryKind::parse(repository_id, &text(row.get("repositoryKind")).unwrap_or_default())?;
         if let Some(updated) = millis(row.get("lastUpdateDate")) {
@@ -638,10 +647,13 @@ impl GitProvider {
         let store: Box<dyn GitStore> = match definition.kind {
             RepositoryKind::Remote => {
                 if !definition.path.join("HEAD").is_file() {
-                    return Err(Error::new(format!(
+                    return Err(Error::of_kind(
+                        ErrorKind::Conflict,
+                        format!(
                         "git repository {} has not been fetched yet (org.moqui.git.GitServices.fetch#GitRepository)",
                         definition.id
-                    )));
+                    ),
+                    ));
                 }
                 Box::new(fs::FsStore::open(&definition.path)?)
             }
@@ -800,21 +812,28 @@ impl GitProvider {
         // the facade cuts a location at its first '#' (a version), so a write there would change another file
         // (SEC-PFS-82); the facade refuses it too, and this covers a call that reaches the provider directly
         if location.contains('#') {
-            return Err(Error::new(format!(
-                "a git file is not written at a location with '#' in it: {location}"
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("a git file is not written at a location with '#' in it: {location}"),
+            ));
         }
         if repo.definition.kind == RepositoryKind::Remote {
-            return Err(Error::new(format!(
-                "git repository {} is a read-only mirror: {location}",
-                repo.definition.id
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::Conflict,
+                format!(
+                    "git repository {} is a read-only mirror: {location}",
+                    repo.definition.id
+                ),
+            ));
         }
         if repo.definition.archived {
-            return Err(Error::new(format!(
-                "git repository {} is archived and read only: {location}",
-                repo.definition.id
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::Conflict,
+                format!(
+                    "git repository {} is archived and read only: {location}",
+                    repo.definition.id
+                ),
+            ));
         }
         Ok(())
     }
@@ -1141,7 +1160,9 @@ impl GitProvider {
                             let at = full(path);
                             let blob = blob.ok_or_else(|| Error::new("no blob for a write"))?;
                             match resolve(tree, &at)? {
-                                Some((mode, _)) if mode.is_tree() => Err(Error::new(format!("is a directory: {path}"))),
+                                Some((mode, _)) if mode.is_tree() => {
+                                    Err(Error::of_kind(ErrorKind::Conflict, format!("is a directory: {path}")))
+                                }
                                 Some((_, id)) if id == blob => Ok(Vec::new()),
                                 Some((mode, _)) if mode.is_executable() => {
                                     Ok(vec![Edit::Put(at, EntryKind::BlobExecutable, blob)])
@@ -1159,10 +1180,13 @@ impl GitProvider {
                         ResourceChange::Move { from, to } => {
                             let (from_at, to_at) = (full(from), full(to));
                             let Some((mode, id)) = resolve(tree, &from_at)? else {
-                                return Err(Error::new(format!("resource not found: {from}")));
+                                return Err(Error::of_kind(
+                                    ErrorKind::NotFound,
+                                    format!("resource not found: {from}"),
+                                ));
                             };
                             if resolve(tree, &to_at)?.is_some() {
-                                return Err(Error::new(format!("already exists: {to}")));
+                                return Err(Error::of_kind(ErrorKind::Conflict, format!("already exists: {to}")));
                             }
                             Ok(vec![Edit::Remove(from_at), Edit::Put(to_at, mode.kind(), id)])
                         }
@@ -1170,7 +1194,10 @@ impl GitProvider {
                             let at = full(path);
                             match resolve(tree, &at)? {
                                 Some((mode, _)) if mode.is_tree() => Ok(Vec::new()),
-                                Some(_) => Err(Error::new(format!("found file instead of directory: {path}"))),
+                                Some(_) => Err(Error::of_kind(
+                                    ErrorKind::Conflict,
+                                    format!("found file instead of directory: {path}"),
+                                )),
                                 None => {
                                     let blob = blob.ok_or_else(|| Error::new("no blob for a directory"))?;
                                     let mut keep = at;
@@ -1213,7 +1240,7 @@ impl GitProvider {
     pub fn fetch(&self, repository_id: &str) -> Result<Option<String>, Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Remote {
-            return Err(Error::new(format!(
+            return Err(Error::of_kind(ErrorKind::BadRequest, format!(
                 "git repository {repository_id} is not a remote mirror; import#GitRepository copies from another repository"
             )));
         }
@@ -1411,7 +1438,12 @@ impl GitProvider {
                 .find(GIT_REPOSITORY)?
                 .eq("repositoryId", Value::string(repository_id))
                 .one()?
-                .ok_or_else(|| Error::new(format!("git repository {repository_id} is not defined")))?
+                .ok_or_else(|| {
+                    Error::of_kind(
+                        ErrorKind::NotFound,
+                        format!("git repository {repository_id} is not defined"),
+                    )
+                })?
         };
         let Some(remote_id) = text(row.get("pushMirrorRemoteId")) else {
             return Ok(None);
@@ -1570,10 +1602,13 @@ impl GitProvider {
     pub fn export(&self, repository_id: &str, target: Option<&str>) -> Result<(PathBuf, usize), Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Db {
-            return Err(Error::new(format!(
-                "git repository {repository_id} is already on disk at {}",
-                definition.path.display()
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!(
+                    "git repository {repository_id} is already on disk at {}",
+                    definition.path.display()
+                ),
+            ));
         }
         let path = match target.map(str::trim).filter(|target| !target.is_empty()) {
             Some(target) if Path::new(target).is_absolute() => PathBuf::from(target),
@@ -1598,11 +1633,14 @@ impl GitProvider {
         let name = ops::branch_ref(&definition.branch);
         let current = target.read_ref(&name)?;
         if !target.compare_and_set_ref(&name, current, head.id)? {
-            return Err(Error::new(format!(
-                "branch {} of {} moved during the export",
-                definition.branch,
-                path.display()
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!(
+                    "branch {} of {} moved during the export",
+                    definition.branch,
+                    path.display()
+                ),
+            ));
         }
         fs::set_head(&path, &definition.branch)?;
         Ok((path, count))
@@ -1614,9 +1652,10 @@ impl GitProvider {
     pub fn import(&self, repository_id: &str, source: Option<&str>) -> Result<(String, usize), Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Db {
-            return Err(Error::new(format!(
-                "import is for db repositories; {repository_id} is not one"
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("import is for db repositories; {repository_id} is not one"),
+            ));
         }
         // a caller's source, which import_source_allowed checked; the repository's own remoteUrl is its administrator's
         let from_caller = source.map(str::trim).is_some_and(|source| !source.is_empty());
@@ -1630,7 +1669,10 @@ impl GitProvider {
         let (from, branch): (Box<dyn GitStore>, String) = if let Some(other) = source.strip_prefix("git://") {
             let other = other.trim_matches('/');
             if other == repository_id {
-                return Err(Error::new("a repository cannot be imported into itself"));
+                return Err(Error::of_kind(
+                    ErrorKind::BadRequest,
+                    "a repository cannot be imported into itself",
+                ));
             }
             let other = self.definition(other)?;
             let store: Box<dyn GitStore> = match other.kind {
@@ -1700,7 +1742,7 @@ impl GitProvider {
     ) -> Result<(String, usize), Error> {
         let head = from
             .read_ref(&ops::branch_ref(from_branch))?
-            .ok_or_else(|| Error::new(format!("the source has no branch {from_branch}")))?;
+            .ok_or_else(|| Error::of_kind(ErrorKind::NotFound, format!("the source has no branch {from_branch}")))?;
         let repo = self.repo(repository_id)?;
         // the lease before this process's lock, so no writer holds the lock while it waits on another member
         let shared = self.shared_turn(repository_id, repo.definition.kind)?;
@@ -1780,7 +1822,10 @@ impl GitProvider {
             };
             let kind = match existing {
                 Some((mode, _)) if mode.is_tree() => {
-                    return Err(Error::new(format!("is a directory: {location}")));
+                    return Err(Error::of_kind(
+                        ErrorKind::Conflict,
+                        format!("is a directory: {location}"),
+                    ));
                 }
                 Some((_, id)) if id == blob => return Ok(None),
                 Some((mode, _)) if mode.is_executable() => EntryKind::BlobExecutable,
@@ -1814,7 +1859,7 @@ fn join(location: &str, name: &str) -> String {
 impl moqui_core::native::ResourceProvider for GitProvider {
     fn read_bytes(&self, location: &str) -> Result<Vec<u8>, Error> {
         let (repo, path) = self.located(location)?;
-        let not_found = || Error::new(format!("resource not found: {location}"));
+        let not_found = || Error::of_kind(ErrorKind::NotFound, format!("resource not found: {location}"));
         let head = Self::head(&repo)?.ok_or_else(not_found)?;
         match ops::resolve(repo.store.as_ref(), &head.tree, &path)? {
             Some((mode, blob)) if !mode.is_tree() => self.file_content(&repo, &blob),
@@ -1886,7 +1931,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             return if path.is_empty() {
                 Ok(Vec::new())
             } else {
-                Err(Error::new(format!("not a directory: {location}")))
+                Err(Error::of_kind(
+                    ErrorKind::BadRequest,
+                    format!("not a directory: {location}"),
+                ))
             };
         };
         match ops::resolve(repo.store.as_ref(), &head.tree, &path)? {
@@ -1898,7 +1946,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
                     is_file: entry.is_file,
                 })
                 .collect()),
-            _ => Err(Error::new(format!("not a directory: {location}"))),
+            _ => Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("not a directory: {location}"),
+            )),
         }
     }
 
@@ -1911,7 +1962,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         let (repo, path) = self.located(location)?;
         Self::writable(&repo, location)?;
         if path.is_empty() {
-            return Err(Error::new(format!("cannot write the root of a repository: {location}")));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("cannot write the root of a repository: {location}"),
+            ));
         }
         let blob = self.store_file(&repo, &path, lfs_files::FileContent::Bytes(bytes))?;
         self.put_file(&repo, location, &path, blob, note)
@@ -1929,7 +1983,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         let (repo, path) = self.located(location)?;
         Self::writable(&repo, location)?;
         if path.is_empty() {
-            return Err(Error::new(format!("cannot write the root of a repository: {location}")));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("cannot write the root of a repository: {location}"),
+            ));
         }
         let blob = self.store_file(&repo, &path, lfs_files::FileContent::Stream(input, size))?;
         self.put_file(&repo, location, &path, blob, None)
@@ -1954,7 +2011,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             };
             match existing {
                 Some((mode, _)) if mode.is_tree() => Ok(None),
-                Some(_) => Err(Error::new(format!("found file instead of directory: {location}"))),
+                Some(_) => Err(Error::of_kind(
+                    ErrorKind::Conflict,
+                    format!("found file instead of directory: {location}"),
+                )),
                 None => Ok(Some((
                     vec![Edit::Put(keep.clone(), EntryKind::Blob, blob)],
                     format!("Create directory {shown}"),
@@ -1968,16 +2028,20 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         let (repo, path) = self.located(location)?;
         Self::writable(&repo, location)?;
         if path.is_empty() {
-            return Err(Error::new(format!(
-                "cannot delete the root of a repository: {location}"
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("cannot delete the root of a repository: {location}"),
+            ));
         }
         let shown = path.join("/");
         let made = self.commit(&repo, |head| {
             let Some(head) = head else { return Ok(None) };
             match ops::resolve(repo.store.as_ref(), &head.tree, &path)? {
                 None => Ok(None),
-                Some((mode, _)) if mode.is_tree() => Err(Error::new(format!("directory is not empty: {location}"))),
+                Some((mode, _)) if mode.is_tree() => Err(Error::of_kind(
+                    ErrorKind::Conflict,
+                    format!("directory is not empty: {location}"),
+                )),
                 Some(_) => Ok(Some((vec![Edit::Remove(path.clone())], format!("Delete {shown}")))),
             }
         })?;
@@ -1988,14 +2052,18 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         let (repo, path) = self.located(location)?;
         let (other, new_path) = parse_location(new_location)?;
         if other != repo.definition.id {
-            return Err(Error::new(format!(
-                "cannot move between git repositories: {location} to {new_location}"
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("cannot move between git repositories: {location} to {new_location}"),
+            ));
         }
         Self::writable(&repo, location)?;
         Self::writable(&repo, new_location)?;
         if path.is_empty() || new_path.is_empty() {
-            return Err(Error::new("cannot move the root of a repository"));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                "cannot move the root of a repository",
+            ));
         }
         // a move onto itself is nothing to do, as for a dbresource (update#WikiPage asks for one on every save)
         if path == new_path {
@@ -2008,11 +2076,17 @@ impl moqui_core::native::ResourceProvider for GitProvider {
                 None => None,
             };
             let Some((mode, id)) = found else {
-                return Err(Error::new(format!("resource not found: {location}")));
+                return Err(Error::of_kind(
+                    ErrorKind::NotFound,
+                    format!("resource not found: {location}"),
+                ));
             };
             if let Some(head) = head {
                 if ops::resolve(repo.store.as_ref(), &head.tree, &new_path)?.is_some() {
-                    return Err(Error::new(format!("already exists: {new_location}")));
+                    return Err(Error::of_kind(
+                        ErrorKind::Conflict,
+                        format!("already exists: {new_location}"),
+                    ));
                 }
             }
             Ok(Some((
@@ -2144,7 +2218,12 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         };
         let tree = match ops::resolve(repo.store.as_ref(), &head.tree, &path)? {
             Some((mode, tree)) if mode.is_tree() => tree,
-            _ => return Err(Error::new(format!("not a directory: {location}"))),
+            _ => {
+                return Err(Error::of_kind(
+                    ErrorKind::BadRequest,
+                    format!("not a directory: {location}"),
+                ))
+            }
         };
         let entries = ops::list(repo.store.as_ref(), &tree)?;
         let prefix = path.join("/");
@@ -2190,14 +2269,20 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         let (repo, path) = self.located(location)?;
         Self::writable(&repo, location)?;
         if path.is_empty() {
-            return Err(Error::new(format!(
-                "cannot restore the root of a repository: {location}"
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("cannot restore the root of a repository: {location}"),
+            ));
         }
         let store = repo.store.as_ref();
         let name = version_name.trim();
         let commit_id = self.commit_named(&repo, &path, name)?;
-        let not_found = || Error::new(format!("version {version_name} not found: {location}"));
+        let not_found = || {
+            Error::of_kind(
+                ErrorKind::NotFound,
+                format!("version {version_name} not found: {location}"),
+            )
+        };
         let commit_id = commit_id.ok_or_else(not_found)?;
         if store.find(&commit_id)?.is_none() {
             return Err(not_found());

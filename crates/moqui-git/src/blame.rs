@@ -30,7 +30,7 @@ use gix::ObjectId;
 
 use super::ops;
 use super::store::GitStore;
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 use moqui_core::resource::textdiff;
 
 /// What a blame may read.
@@ -129,10 +129,10 @@ pub(crate) fn blame(
         return Ok(None);
     };
     if store.object_size(&blob)?.is_some_and(|size| size > limits.max_bytes) {
-        return Err(Error::new(format!(
-            "{shown} is over {} bytes: too large to blame",
-            limits.max_bytes
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Unprocessable,
+            format!("{shown} is over {} bytes: too large to blame", limits.max_bytes),
+        ));
     }
     let deadline = Instant::now() + limits.max_time;
     let late = || {
@@ -146,20 +146,22 @@ pub(crate) fn blame(
         ..limits
     };
     let Some(text) = text_of(store, &blob, any_length)? else {
-        return Err(Error::new(format!(
-            "{shown} is a binary file: it has no lines to blame"
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Unprocessable,
+            format!("{shown} is a binary file: it has no lines to blame"),
+        ));
     };
     if line_count(&text) > limits.max_lines {
-        return Err(Error::new(format!(
-            "{shown} has more than {} lines: too long to blame",
-            limits.max_lines
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Unprocessable,
+            format!("{shown} has more than {} lines: too long to blame", limits.max_lines),
+        ));
     }
     if super::server::lfs::pointer(text.as_bytes()).is_some() {
-        return Err(Error::new(format!(
-            "{shown} is kept in Git LFS: it has no line history"
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Unprocessable,
+            format!("{shown} is kept in Git LFS: it has no line history"),
+        ));
     }
     let line_count = line_count(&text);
     let mut blamed: Vec<Option<ObjectId>> = vec![None; line_count];
@@ -180,10 +182,13 @@ pub(crate) fn blame(
         };
         read += 1;
         if read > limits.max_commits {
-            return Err(Error::new(format!(
-                "the history of {shown} is longer than {} commits: too long to blame",
-                limits.max_commits
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::Unprocessable,
+                format!(
+                    "the history of {shown} is longer than {} commits: too long to blame",
+                    limits.max_commits
+                ),
+            ));
         }
         if Instant::now() > deadline {
             return Err(late());
@@ -219,10 +224,13 @@ pub(crate) fn blame(
                 // every comparison counts, each parent of a merge and a commit reached again alike
                 diffs += 1;
                 if diffs > limits.max_diffs {
-                    return Err(Error::new(format!(
-                        "the blame of {shown} compares more than {} versions: too many changes to blame",
-                        limits.max_diffs
-                    )));
+                    return Err(Error::of_kind(
+                        ErrorKind::Unprocessable,
+                        format!(
+                            "the blame of {shown} compares more than {} versions: too many changes to blame",
+                            limits.max_diffs
+                        ),
+                    ));
                 }
                 let origins = textdiff::line_origins(&theirs, mine, Some(deadline));
                 // a comparison cut off at the deadline is not the answer: the blame is refused, not made worse

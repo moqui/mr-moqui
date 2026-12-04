@@ -23,7 +23,7 @@ use gix::ObjectId;
 use moqui_lib::object::Value;
 
 use super::store::GitStore;
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 /// Repositories are SHA-1.
 pub(crate) const HASH: gix::hash::Kind = gix::hash::Kind::Sha1;
@@ -444,7 +444,7 @@ pub(crate) fn tag_details(store: &dyn GitStore, id: &ObjectId) -> Result<TagDeta
 
 /// The object `revision` names in a repository whose default branch is `branch`: empty or `HEAD` for that branch's
 /// head, a full ref name, a branch or tag name, a full object id, or a unique prefix of at least 4 hex digits.
-/// `None` when it names nothing; an ambiguous prefix is an error.
+/// `None` when it names nothing; an ambiguous prefix is a refusal.
 pub(crate) fn resolve_revision(store: &dyn GitStore, branch: &str, revision: &str) -> Result<Option<ObjectId>, Error> {
     let revision = revision.trim();
     if revision.is_empty() || revision == "HEAD" {
@@ -469,9 +469,10 @@ pub(crate) fn resolve_revision(store: &dyn GitStore, branch: &str, revision: &st
     match found.as_slice() {
         [] => Ok(None),
         [id] => Ok(Some(*id)),
-        _ => Err(Error::new(format!(
-            "{revision} names more than one object; give more digits"
-        ))),
+        _ => Err(Error::of_kind(
+            ErrorKind::BadRequest,
+            format!("{revision} names more than one object; give more digits"),
+        )),
     }
 }
 
