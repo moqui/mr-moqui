@@ -107,8 +107,8 @@ feature("a file board saves a readable scene and hands a declared element link b
         })
         assert.equal(page.evaluate(async () => {
             const converter = await moqui.whiteboard.converter()
-            const scene = await converter.parseMermaidToExcalidraw("flowchart LR\n A --> B", {securityLevel:"strict"})
-            return scene.elements.some(element => element.type === "arrow")
+            const scene = await converter.parseMermaidToExcalidraw("flowchart LR\n A --> B")
+            return scene.elements.some(element => element.type === "arrow") && !window.mermaid
         }), true)
         page.getByRole("button", {name:"hemp:story/1", exact:true}).click()
         assert.equal(page.evaluate(() => vm.link), "hemp:story/1")

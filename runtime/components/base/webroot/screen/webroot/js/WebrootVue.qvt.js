@@ -3913,7 +3913,7 @@
         beforeUnmount() { if (this.instance) { this.instance.destroy(); this.instance = null; } }
     });
 
-    // The text of the element is the diagram. Mermaid 11 draws it with mermaid.run into an element that is not Vue's.
+    // The text of the element is the diagram. Mermaid draws it with mermaid.run into an element that is not Vue's.
     // Mermaid, loaded on first use: run(nodes, config) draws each node's text (a pre whose text is the diagram) in place, with
     // strict security unless the config says otherwise; one call at a time, as initialize is global.
     let mermaidQueue = Promise.resolve();

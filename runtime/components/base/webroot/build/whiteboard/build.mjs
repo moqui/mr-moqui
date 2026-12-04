@@ -1,5 +1,5 @@
-// Rebuild the board in an isolated dependency tree. Its pinned React and Mermaid transitive versions
-// are independent of the shell. The converter takes window.mermaid, and the editor takes no Yjs.
+// Rebuild the board in an isolated dependency tree. Its pinned React is independent of the shell. The converter lays
+// diagrams out with its own pele (no Mermaid), and the editor takes no Yjs.
 import { esbuildBinary, npmCommand } from '../tools.mjs';
 import { toLf } from '../js-kit.mjs';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync } from 'node:fs';
@@ -17,7 +17,7 @@ export function buildBoard(work, installed = false) {
   if (!installed) {
     for (const filename of ['package.json', 'package-lock.json']) cpSync(join(source, filename), join(work, filename));
   }
-  for (const filename of ['editor-entry.js', 'converter-external.js', 'mermaid-external.js']) {
+  for (const filename of ['editor-entry.js', 'converter-external.js']) {
     cpSync(join(source, filename), join(work, filename));
   }
   if (!installed) execFileSync(npmCommand[0], [...npmCommand.slice(1), 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: work });
@@ -65,10 +65,10 @@ export function buildBoard(work, installed = false) {
   outputs.set('excalidraw/subset-worker.js', readFileSync(join(work, 'subset-worker.js')));
   for (const [name, entry, global, alias] of [
     ['editor', 'editor-entry.js', 'MoquiBoardEditor', '@excalidraw/mermaid-to-excalidraw=./converter-external.js'],
-    ['converter', 'node_modules/@excalidraw/mermaid-to-excalidraw/dist/index.js', 'MoquiBoardMermaid', 'mermaid=./mermaid-external.js']
+    ['converter', 'node_modules/@excalidraw/mermaid-to-excalidraw/dist/index.js', 'MoquiBoardMermaid', null]
   ]) {
     execFileSync(esbuildBinary(modules), [entry, '--bundle', '--minify', '--conditions=production', '--format=iife',
-      '--global-name=' + global, '--define:process.env.NODE_ENV="production"', '--alias:' + alias,
+      '--global-name=' + global, '--define:process.env.NODE_ENV="production"', ...(alias ? ['--alias:' + alias] : []),
       '--outfile=' + name + '.js', '--metafile=' + name + '-meta.json', '--log-level=error'], { cwd: work });
     outputs.set('excalidraw/' + name + '.js', readFileSync(join(work, name + '.js')));
     const inputs = Object.keys(JSON.parse(readFileSync(join(work, name + '-meta.json'))).inputs);
