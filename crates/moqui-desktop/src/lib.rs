@@ -192,6 +192,11 @@ pub fn run() {
 /// windows show only its own pages (the node's, or a client's shell and server pages); the web opens in the system
 /// browser.
 ///
+/// A webview covered by another stays `visible` at full rate (`--disable-backgrounding-occluded-windows`): the app's
+/// page under a web tab keeps its call, chat and timers going (plans/Autofill-Tools.md D3). On Linux, Chromium takes an
+/// X11 child window that another covers as occluded and hides its page (timers once a second); macOS does not. A
+/// webview the app hides (`hide()`, a web tab not in front) is still hidden.
+///
 /// Chromium's own requests to Google (plans/archive/Security-Review.md SEC-CLI-123): Safe Browsing is off, as its list updates
 /// are a standing request for windows whose links and downloads go to the system browser and the host, which check
 /// them there. The component updater stays on: it keeps the certificate revocation set and the Certificate
@@ -199,7 +204,8 @@ pub fn run() {
 fn cef() -> tauri_runtime_cef::Cef {
     let cef = tauri_runtime_cef::Cef::default()
         .autoplay(tauri_runtime_cef::AutoplayPolicy::NoUserGestureRequired)
-        .safe_browsing(false);
+        .safe_browsing(false)
+        .command_line_arg("--disable-backgrounding-occluded-windows", None::<String>);
     let port: Option<u16> = std::env::var("MOQUI_DESKTOP_DEVTOOLS_PORT")
         .ok()
         .and_then(|port| port.trim().parse().ok());
