@@ -2892,8 +2892,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:attribute name="scheduled" type="xs:string"/>
             <xs:attribute name="dir" type="xs:string"/>
-            <xs:attribute name="recipient" type="xs:string"><xs:annotation><xs:documentation>An age X25519 recipient
-                (age1...) each dump of backup#EmbeddedDatabase is sealed to as it is written, as name.dump.age; empty
+            <xs:attribute name="recipient" type="xs:string"><xs:annotation><xs:documentation>An age recipient (age1...,
+                X25519, or age1pq1..., the hybrid post-quantum MLKEM768-X25519 that age-keygen -pq makes, which a dump
+                kept for years needs to stay sealed) each dump of backup#EmbeddedDatabase is sealed to as it is written, as name.dump.age; empty
                 writes them as they are. A recipient that does not parse fails the backup. No Java
                 counterpart.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>

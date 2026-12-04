@@ -462,11 +462,11 @@ along with this software (see the LICENSE.md file). If not, see
             itself is only in the file given to the container -->
         <field name="pairingTokenHash" type="text-medium"/>
         <field name="pairingTokenExpires" type="date-time"/>
-        <!-- the manager link (§4.4, M2): the instance's link key (SHA-256 of its public key) and the X25519 key its
-            bootstrap bundle is sealed to, both pinned at pairing; the approvers' signing keys it pinned (JSON, version and
+        <!-- the manager link (§4.4, M2): the instance's link key (SHA-256 of its public key) and the hybrid
+            (MLKEM768-X25519) key its bootstrap bundle is sealed to, both pinned at pairing; the approvers' signing keys it pinned (JSON, version and
             keys); when it paired, took its bundle, and the address its link last came from -->
         <field name="linkKeyFingerprint" type="text-medium"/>
-        <field name="linkBundleKey" type="text-medium"/>
+        <field name="linkBundleKey" type="text-long"/>
         <field name="linkPairedDate" type="date-time"/>
         <field name="linkAddress" type="text-medium"/>
         <field name="approverSet" type="text-long"/>
@@ -486,7 +486,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- while the instance is sealed and takes recovery shares: the key it made for this unseal (hex), its
             signature by the link key and when it stops being taken, so any member of a manager cluster answers a
             holder (InstanceSealedShare holds what holders sealed to it) -->
-        <field name="unsealKeyPublic" type="text-medium"/>
+        <field name="unsealKeyPublic" type="text-long"/>
         <field name="unsealKeySignature" type="text-medium"/>
         <field name="unsealKeyExpires" type="number-integer"/>
         <!-- SSH, the other transport (§4.4): host:port of the instance's SSH admin shell or its host's sshd, the user, and
@@ -585,7 +585,7 @@ along with this software (see the LICENSE.md file). If not, see
             removed when it takes it, unseals or its link ends.</description>
         <field name="appInstanceId" type="id" is-pk="true"/>
         <field name="holderUserId" type="id" is-pk="true"/>
-        <field name="unsealPublic" type="text-medium"/>
+        <field name="unsealPublic" type="text-long"/>
         <field name="sealedShare" type="text-long"/>
         <field name="postedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>

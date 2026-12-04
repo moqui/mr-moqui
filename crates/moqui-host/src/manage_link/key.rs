@@ -143,8 +143,8 @@ impl LinkKey {
         &self.identity.fingerprint
     }
 
-    /// The X25519 public key the bootstrap bundle is sealed to.
-    pub fn bundle_public(&self) -> Result<[u8; 32], String> {
+    /// The hybrid public key (`moqui_vault::hpke`) the bootstrap bundle is sealed to.
+    pub fn bundle_public(&self) -> Result<[u8; hpke::PUBLIC_LEN], String> {
         self.bundle
             .public()
             .map(|public| *public.as_bytes())

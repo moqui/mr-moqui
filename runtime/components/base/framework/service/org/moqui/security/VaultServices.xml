@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="setup" noun="PersonalKey" type="rust" location="moqui_vault_server::personal::setup_personal_key">
         <description>The caller's first personal key, made in their client: both public halves (public, the vault crate's
-            64 bytes as hex), the private halves wrapped by the key passphrase (passphraseWrap, refused under the Argon2id
+            1248 bytes as hex), the private halves wrapped by the key passphrase (passphraseWrap, refused under the Argon2id
             floor or over its ceiling) and by the recovery code (recoveryWrap). personalKeyId is the client's (it is bound
             into the wraps). Needs a strong, recent sign-in as get#WrappedPersonalKey does, so a weak session or a key
             cannot plant a key for a user who has none. Refused when the caller has an active key (replace#PersonalKey). A

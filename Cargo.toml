@@ -430,9 +430,11 @@ huskarl = { git = "https://github.com/huskarl-rs/huskarl", rev = "35639c1537e230
 # p256 above, HKDF-SHA-256 and AES-128-GCM. The same RustCrypto generation as p256 0.14; web-push-native was set aside
 # as it links a second p256 (0.13), aes-gcm 0.10 and jwt-simple.
 hkdf = "0.13"
-# HPKE (RFC 9180) base mode, DHKEM(X25519), HKDF-SHA256, AES-256-GCM: the vault's public-key wraps
-# (plans/archive/Vault-Instances.md §3.2). On the same RustCrypto releases as aes-gcm, hkdf and sha2 here.
-hpke = { version = "0.15", default-features = false, features = ["x25519", "aes", "alloc"] }
+# HPKE (RFC 9180) base mode with the hybrid post-quantum KEM MLKEM768-X25519 (X-Wing, draft-ietf-hpke-pq), HKDF-SHA256
+# and AES-256-GCM: the vault's public-key wraps (plans/archive/Vault-Instances.md §3.2), and with ChaCha20-Poly1305
+# (moqui-lib's `age` feature) an age file's mlkem768x25519 recipient. On the same RustCrypto releases as aes-gcm, hkdf
+# and sha2 here; `mlkem` brings ml-kem, x-wing, sha3 and shake.
+hpke = { version = "0.15", default-features = false, features = ["mlkem", "x25519", "aes", "alloc"] }
 # Ed25519 signatures on vault wraps, key versions and leases (plans/archive/Vault-Instances.md §3.2).
 ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize"] }
 # Key material cleared on drop, and comparisons in constant time (plans/archive/Sealed-Secrets.md §3.5, §3.6).

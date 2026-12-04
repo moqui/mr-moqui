@@ -131,7 +131,9 @@ item body: the item's JSON, encrypted whole
   associated data of the item-key wrap and of the body also names the item's type, binding and clear name. An item
   whose binding, type or name column is changed, or whose wrap is put under another binding, does not open. Bodies
   are padded to 256-byte steps, and an item is at most 64 KiB.
-- **Public-key wraps** use HPKE (RFC 9180, base mode: DHKEM(X25519), HKDF-SHA256, AES-256-GCM). The HPKE `info`
+- **Public-key wraps** use HPKE (RFC 9180, base mode: DHKEM(X25519), HKDF-SHA256, AES-256-GCM; since Dec 3, 2026 the
+  KEM is the hybrid MLKEM768-X25519, X-Wing, with no migration of X25519-only keys and wraps: `moqui-vault`
+  `hpke.rs`). The HPKE `info`
   carries the same names as the associated data above.
 - **Signatures.** Base mode names no sender: anyone who has a public key can write a valid wrap to it. So each
   public-key wrap is signed by its maker's signing key (Ed25519, [§3.5](#35-the-personal-key)) over the wrap and its

@@ -60,7 +60,7 @@ pub struct Paired {
 pub struct Linked {
     pub app_instance_id: String,
     pub environment_id: String,
-    /// The X25519 key its bootstrap bundle is sealed to, pinned at pairing.
+    /// The hybrid key (`moqui_vault::hpke`) its bootstrap bundle is sealed to, pinned at pairing.
     pub bundle_key: Vec<u8>,
 }
 

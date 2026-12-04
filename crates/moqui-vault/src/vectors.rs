@@ -35,47 +35,39 @@ use crate::text::hex;
 use crate::vault::{self, ItemRef, Recipient, Signer};
 use crate::{aead, Error};
 
-/// The CFRG test vector for HPKE base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM (kem 0x20, kdf 1,
-/// aead 2) from draft-irtf-cfrg-hpke's test-vectors.json, its first encryption.
-pub const HPKE_CFRG: [(&str, &str); 8] = [
+/// The fixed inputs of the hybrid HPKE vector: base mode, MLKEM768-X25519 (kem 0x647a), HKDF-SHA256, AES-256-GCM (kdf
+/// 1, aead 2). The recipient's input keying material, info, plain text and aad are those of RFC 9180's first vector, and
+/// `encRandom` is the 64 random bytes one encapsulation takes. What they give (`pkRm`, `enc`, `ct`) is pinned in
+/// `testdata/vectors.json`, where the native build and the wasm module must agree: the hpke crate ships none of
+/// draft-ietf-hpke-pq's vectors, so this is our own answer kept, not another implementation's.
+pub const HPKE_HYBRID: [(&str, &str); 5] = [
     ("info", "4f6465206f6e2061204772656369616e2055726e"),
-    (
-        "ikmE",
-        "2cd7c601cefb3d42a62b04b7a9041494c06c7843818e0ce28a8f704ae7ab20f9",
-    ),
     (
         "ikmR",
         "dac33b0e9db1b59dbbea58d59a14e7b5896e9bdf98fad6891e99d1686492b9ee",
     ),
     (
-        "pkRm",
-        "430f4b9859665145a6b1ba274024487bd66f03a2dd577d7753c68d7d7d00c00c",
-    ),
-    (
-        "enc",
-        "6c93e09869df3402d7bf231bf540fadd35cd56be14f97178f0954db94b7fc256",
+        "encRandom",
+        "2cd7c601cefb3d42a62b04b7a9041494c06c7843818e0ce28a8f704ae7ab20f9\
+         497b4502664cfea5d5af0b39934dac72242a74f8480451e1aee7d6a53320333d",
     ),
     ("pt", "4265617574792069732074727574682c20747275746820626561757479"),
     ("aad", "436f756e742d30"),
-    (
-        "ct",
-        "e5d84cd531cfb583096e7cfa9641bd3079cf3a91cda813c52deb5f512be9931980a41de125a925cdad859d5b7a",
-    ),
 ];
 
 fn h(bytes: &[u8]) -> Value {
     Value::String(hex(bytes))
 }
 
-fn cfrg(name: &str) -> Vec<u8> {
-    let (_, value) = HPKE_CFRG
+fn hybrid(name: &str) -> Vec<u8> {
+    let (_, value) = HPKE_HYBRID
         .iter()
         .find(|(key, _)| *key == name)
-        .expect("a CFRG vector field");
-    crate::text::unhex(value).expect("the CFRG vector is hex")
+        .expect("a hybrid vector field");
+    crate::text::unhex(value).expect("the hybrid vector is hex")
 }
 
-/// Gives back fixed bytes: the CFRG vector's ephemeral input keying material.
+/// Gives back fixed bytes: the hybrid vector's encapsulation randomness.
 struct FixedRng(Vec<u8>);
 
 impl Rng for FixedRng {
@@ -94,7 +86,7 @@ pub fn generate() -> Result<Value, Error> {
         "body": body_vector()?,
         "argon2id": argon2id_vector()?,
         "hkdf": hkdf_vector(),
-        "hpke_cfrg": hpke_cfrg_vector()?,
+        "hpke_hybrid": hpke_hybrid_vector()?,
         "hpke_wrap": hpke_wrap_vector()?,
         "sign": sign_vector(),
         "personal": personal_vector()?,
@@ -138,25 +130,26 @@ fn hkdf_vector() -> Value {
     json!({ "ikm": h(b"input keying material"), "salt": h(b"salt"), "info": h(b"vault-machine"), "key": h(key.as_bytes()) })
 }
 
-fn hpke_cfrg_vector() -> Result<Value, Error> {
-    let recipient = hpke::SecretKey::derive(&cfrg("ikmR"));
+fn hpke_hybrid_vector() -> Result<Value, Error> {
+    let recipient = hpke::SecretKey::derive(&hybrid("ikmR"));
     let public = recipient.public()?;
     let sealed = hpke::seal_raw(
         &public,
-        &cfrg("info"),
-        &cfrg("aad"),
-        &cfrg("pt"),
-        &mut FixedRng(cfrg("ikmE")),
+        &hybrid("info"),
+        &hybrid("aad"),
+        &hybrid("pt"),
+        &mut FixedRng(hybrid("encRandom")),
     )?;
-    let opened = hpke::open_raw(&recipient, &cfrg("info"), &cfrg("aad"), &sealed)?;
-    let mut fields: serde_json::Map<String, Value> = HPKE_CFRG
+    let opened = hpke::open_raw(&recipient, &hybrid("info"), &hybrid("aad"), &sealed)?;
+    let mut fields: serde_json::Map<String, Value> = HPKE_HYBRID
         .iter()
-        .map(|(name, value)| (name.to_string(), Value::String(value.to_string())))
+        .map(|(name, _)| (name.to_string(), h(&hybrid(name))))
         .collect();
-    fields.insert("computed_pkRm".to_string(), h(public.as_bytes()));
-    fields.insert("computed_enc".to_string(), h(&sealed[..hpke::ENC_LEN]));
-    fields.insert("computed_ct".to_string(), h(&sealed[hpke::ENC_LEN..]));
-    fields.insert("computed_pt".to_string(), h(&opened));
+    fields.insert("skRm".to_string(), h(recipient.as_key().as_bytes()));
+    fields.insert("pkRm".to_string(), h(public.as_bytes()));
+    fields.insert("enc".to_string(), h(&sealed[..hpke::ENC_LEN]));
+    fields.insert("ct".to_string(), h(&sealed[hpke::ENC_LEN..]));
+    fields.insert("opened".to_string(), h(&opened));
     Ok(Value::Object(fields))
 }
 

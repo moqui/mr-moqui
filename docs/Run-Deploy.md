@@ -1202,11 +1202,14 @@ in `runtime/db/backup`, or the directory in `database-backup@dir`.
   `moqui_content-<stamp>-d.dump`, with the same stamp. `incremental` takes `pg_basebackup` fulls and block
   incrementals of the whole cluster, both databases in one copy. Each incremental is taken from the generation's full;
   with `chainIncrementals=true` it is taken from the archive before it, which holds only a day's changed blocks.
-- **Sealed dumps**: with `database-backup@recipient` set to an age recipient (`age1...`, from `age-keygen`), each dump
-  is sealed to it as `pg_dump` writes it, `moqui-<stamp>-d.dump.age`, and only the sealed bytes reach the disk: a backup
+- **Sealed dumps**: with `database-backup@recipient` set to an age recipient (`age1...`, from `age-keygen`, or
+  `age1pq1...`, the hybrid post-quantum MLKEM768-X25519 recipient that `age-keygen -pq` of age 1.3 and later makes),
+  each dump is sealed to it as `pg_dump` writes it, `moqui-<stamp>-d.dump.age`, and only the sealed bytes reach the disk: a backup
   directory that another system copies holds no plain copy of the database. A recipient that does not parse fails the
   backup. A physical backup is not sealed. `moqui save-db <cluster> <file>.dump.age --recipient age1...` seals the same
-  way. Keep the identity off the server and apart from the backups: without it they do not restore. An encrypted
+  way. Keep the identity off the server and apart from the backups: without it they do not restore. A dump sealed to
+  an `age1...` recipient is read by whoever breaks X25519 while the dump is still kept; prefer `age1pq1...` for
+  backups kept for years (it needs age 1.3 or later to restore by hand). An encrypted
   mirror seals such a dump again, to its own recipient, so its copy needs both identities; with this set, leave
   `mirrorEncrypt` off.
 - **Mirror**: set `systemMessageRemoteId` (the seed job's is `EmbeddedDbBackup`) and on that remote `sendUrl`, the
@@ -1225,8 +1228,9 @@ in `runtime/db/backup`, or the directory in `database-backup@dir`.
     `&endpoint=https://<host>`; the username is the access key, the password the secret key. An `http://` endpoint is
     taken only on an instance that is not production, for this machine or a store on the private network.
   - `mirrorEncrypt`: `true` seals each archive to `mirrorRecipient`, an [age](https://age-encryption.org) recipient
-    (`age1...`, from `age-keygen`), before it leaves the server, which holds no key that reads it; keep the identity
-    (`AGE-SECRET-KEY-1...`) off the server. Off by default.
+    (`age1...`, from `age-keygen`, or the hybrid post-quantum `age1pq1...`, from `age-keygen -pq`), before it leaves
+    the server, which holds no key that reads it; keep the identity (`AGE-SECRET-KEY-1...`, or
+    `AGE-SECRET-KEY-PQ-1...`) off the server. Off by default.
 
   | | plain | encrypted |
   |---|---|---|
@@ -2842,7 +2846,8 @@ A managed MR Moqui instance dials its manager and keeps one connection open: the
 every package; the manager's end needs `instances` too). The instance opens no port for it, and it dials while sealed.
 
 - **Keys.** Each end has a link key, `runtime/db/manage_link_key` (32 bytes, mode 0600), from which its TLS key and the
-  X25519 key of its bootstrap bundle are made; the other end pins it by SHA-256 of its public key. A key not pinned is
+  hybrid (MLKEM768-X25519) key of its bootstrap bundle are made; the other end pins it by SHA-256 of its public key.
+  A key not pinned is
   refused, on either end. The key must work while the instance is sealed, so it is not under the root key: without a
   TPM it is a usable key on disk, which the plan names as the limit of the link key (§4.4). On a host with a TPM2,
   `moqui_conf__manage__key_store=systemd-creds` keeps it as a `systemd-creds` credential bound to the host (the seal's
@@ -2940,7 +2945,7 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   `unsealMethod`: `transit` (the manager's, the default for a container) or `tpm`, each automatic, so the first start
   makes its seal by itself; `passphrase` and `shamir` leave it waiting sealed for `moqui operator init` on its socket.
   A passphrase for it is a vault item an operator uses under a lease; shares are never typed into the manager.
-- **Transit by the manager.** The manager keeps one X25519 transit key per instance whose environment's method is
+- **Transit by the manager.** The manager keeps one hybrid (MLKEM768-X25519) transit key per instance whose environment's method is
   transit, in its own keyring (`SecretValue` `instance-transit/<id>`, a platform secret: an unattended unseal needs
   it), and gives the public half in the link's Hello. The key is made once, when no row holds it, and only read after:
   a row that does not open, or a manager with no seal of its own, is an error, never a new key. At init the instance

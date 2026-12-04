@@ -755,7 +755,7 @@ pub(crate) fn run_bounded_to(
     // the sealing reads the pipe as the tool fills it; it ends when the tool closes it
     let sealer = match (sealed, child.stdout.take()) {
         (Some((path, recipient)), Some(stdout)) => {
-            let (path, recipient) = (path.to_path_buf(), *recipient);
+            let (path, recipient) = (path.to_path_buf(), recipient.clone());
             Some(std::thread::spawn(move || seal_stdout(stdout, &path, &recipient)))
         }
         _ => None,

@@ -29,36 +29,43 @@ impl Rng for FixedRng {
     }
 }
 
+/// The suite's sizes, and a key pair and a seal that are the same for the same input keying material and randomness
+/// (the answer itself is pinned in `testdata/vectors.json`, `hpke_hybrid`).
 #[test]
-fn matches_the_cfrg_vector_for_x25519_sha256_aes256gcm_base() {
-    // draft-irtf-cfrg-hpke test-vectors.json: mode 0, kem_id 32, kdf_id 1, aead_id 2, the first encryption.
-    let info = unhex("4f6465206f6e2061204772656369616e2055726e").unwrap();
-    let ikm_e = unhex("2cd7c601cefb3d42a62b04b7a9041494c06c7843818e0ce28a8f704ae7ab20f9").unwrap();
+fn a_hybrid_key_and_seal_are_of_the_suites_sizes_and_repeat_for_the_same_inputs() {
     let ikm_r = unhex("dac33b0e9db1b59dbbea58d59a14e7b5896e9bdf98fad6891e99d1686492b9ee").unwrap();
     let recipient = SecretKey::derive(&ikm_r);
-    // The vector's skRm, clamped as X25519 uses it (RFC 7748 §5), which is the form the key is kept in.
-    let mut sk_rm = unhex("497b4502664cfea5d5af0b39934dac72242a74f8480451e1aee7d6a53320333d").unwrap();
-    sk_rm[0] &= 248;
-    sk_rm[31] = (sk_rm[31] & 127) | 64;
-    assert_eq!(recipient.as_key().as_bytes()[..], sk_rm[..]);
     let public = recipient.public().unwrap();
-    assert_eq!(
-        hex(public.as_bytes()),
-        "430f4b9859665145a6b1ba274024487bd66f03a2dd577d7753c68d7d7d00c00c"
-    );
+    assert_eq!(public.as_bytes().len(), 1216);
+    assert_eq!(SecretKey::derive(&ikm_r).public().unwrap(), public);
 
-    let pt = unhex("4265617574792069732074727574682c20747275746820626561757479").unwrap();
-    let aad = unhex("436f756e742d30").unwrap();
-    let sealed = seal_raw(&public, &info, &aad, &pt, &mut FixedRng(ikm_e)).unwrap();
+    let random = vec![7u8; 64];
+    let sealed = seal_raw(&public, b"info", b"aad", b"plain", &mut FixedRng(random.clone())).unwrap();
+    assert_eq!(sealed.len(), 1120 + b"plain".len() + 16);
+    let again = seal_raw(&public, b"info", b"aad", b"plain", &mut FixedRng(random)).unwrap();
+    assert_eq!(sealed, again);
+    assert_eq!(&open_raw(&recipient, b"info", b"aad", &sealed).unwrap()[..], b"plain");
+    assert_eq!(open_raw(&recipient, b"info", b"other", &sealed), Err(Error::Open));
+}
+
+/// Keys and wraps of the X25519-only suite before the hybrid one are refused with an error that says what they are:
+/// there is no migration.
+#[test]
+fn a_key_or_wrap_from_before_the_hybrid_key_exchange_is_refused_by_name() {
+    let Err(Error::Format(why)) = PublicKey::from_bytes(&[9u8; 32]) else {
+        panic!("a 32-byte public key is not read");
+    };
+    assert!(why.contains("before the hybrid key exchange"), "{why}");
+    let secret = SecretKey::random(&mut TestRng::new("hpke-old"));
+    // an old wrap of a 32-byte key: enc (32), the key (32) and the tag (16)
+    let Err(Error::Format(why)) = open_raw(&secret, b"", b"", &[5u8; 80]) else {
+        panic!("an old wrap is not opened");
+    };
+    assert!(why.contains("before the hybrid key exchange"), "{why}");
     assert_eq!(
-        hex(&sealed[..ENC_LEN]),
-        "6c93e09869df3402d7bf231bf540fadd35cd56be14f97178f0954db94b7fc256"
+        open_raw(&secret, b"", b"", &[5u8; 20]),
+        Err(Error::Format("wrap shorter than its encapsulated key"))
     );
-    assert_eq!(
-        hex(&sealed[ENC_LEN..]),
-        "e5d84cd531cfb583096e7cfa9641bd3079cf3a91cda813c52deb5f512be9931980a41de125a925cdad859d5b7a"
-    );
-    assert_eq!(&open_raw(&recipient, &info, &aad, &sealed).unwrap()[..], &pt[..]);
 }
 
 #[test]
@@ -92,14 +99,12 @@ fn a_wrap_opens_only_with_its_key_and_names() {
 }
 
 #[test]
-fn a_low_order_public_key_is_refused() {
-    let mut rng = TestRng::new("hpke-low-order");
-    let zero = PublicKey::from_bytes(&[0u8; 32]).unwrap();
-    assert!(matches!(
-        seal_raw(&zero, b"", b"", b"x", &mut rng),
-        Err(Error::Refused(_))
-    ));
-    assert!(PublicKey::from_bytes(&[1u8; 31]).is_err());
+fn bytes_that_are_not_a_public_key_are_refused() {
+    let mut rng = TestRng::new("hpke-not-a-key");
+    // every ML-KEM-768 coefficient out of range
+    let out_of_range = PublicKey::from_bytes(&[0xffu8; PUBLIC_LEN]).unwrap();
+    assert!(seal_raw(&out_of_range, b"", b"", b"x", &mut rng).is_err());
+    assert!(PublicKey::from_bytes(&[1u8; PUBLIC_LEN - 1]).is_err());
 }
 
 #[test]

@@ -199,9 +199,9 @@ pub(super) fn checked_unseal_key(
     now: i64,
 ) -> Result<UnsealKey, Error> {
     let bytes = |name: &str| unhex(&text(offered, name)).map_err(|_| Error::new(format!("{name} is not hex")));
-    let unseal_public: [u8; 32] = bytes("unsealPublic")?
+    let unseal_public: [u8; moqui_vault::hpke::PUBLIC_LEN] = bytes("unsealPublic")?
         .try_into()
-        .map_err(|_| Error::new("the unseal key is not an X25519 key"))?;
+        .map_err(|_| Error::new("the unseal key is not a hybrid key (1216 bytes)"))?;
     let key = UnsealKey {
         instance_id: instance_id.to_string(),
         unseal_public,
@@ -262,7 +262,7 @@ mod tests {
         let instance = SigningKey::from_seed(&moqui_vault::Key32::from_bytes([1; 32]));
         let manager = SigningKey::from_seed(&moqui_vault::Key32::from_bytes([2; 32]));
         let filed = managed::link_fingerprint(instance.verifying_key().as_bytes());
-        let unseal = [7_u8; 32];
+        let unseal = [7_u8; moqui_vault::hpke::PUBLIC_LEN];
         let offered = |by: &SigningKey, expires: i64| {
             let key = UnsealKey::sign(by, "prod-1", &unseal, expires);
             json!({ "waiting": true, "unsealPublic": moqui_vault::text::hex(&unseal),

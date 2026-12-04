@@ -1308,11 +1308,11 @@ impl Manager for Service {
         let shares = self
             .server
             .on_pool(move |facade| {
-                let unseal_public: [u8; 32] = request
+                let unseal_public: [u8; moqui_vault::hpke::PUBLIC_LEN] = request
                     .unseal_public
                     .as_slice()
                     .try_into()
-                    .map_err(|_| moqui_lib::error::Error::new("the unseal key is an X25519 key"))?;
+                    .map_err(|_| moqui_lib::error::Error::new("the unseal key is a hybrid key, 1216 bytes"))?;
                 let key = moqui_vault::managed::UnsealKey {
                     instance_id: instance.clone(),
                     unseal_public,

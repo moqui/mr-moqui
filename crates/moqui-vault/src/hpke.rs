@@ -12,18 +12,23 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Public-key wraps (plans/archive/Vault-Instances.md §3.2): HPKE (RFC 9180) base mode with DHKEM(X25519, HKDF-SHA256),
-//! HKDF-SHA256 and AES-256-GCM, single shot. The `info` carries the [`Names`] of what is wrapped. Base mode names no
-//! sender, so every wrap the vaults store is also signed ([`crate::sign`]).
+//! Public-key wraps (plans/archive/Vault-Instances.md §3.2): HPKE (RFC 9180) base mode with the hybrid post-quantum
+//! KEM MLKEM768-X25519 (X-Wing; draft-ietf-hpke-pq, KEM id 0x647a), HKDF-SHA256 and AES-256-GCM, single shot. A wrap
+//! is stored for years, so one recorded today is read later only by breaking both ML-KEM-768 and X25519. The `info`
+//! carries the [`Names`] of what is wrapped. Base mode names no sender, so every wrap the vaults store is also signed
+//! ([`crate::sign`]).
 //!
-//! The wrapped form is `enc (32) ‖ ciphertext ‖ tag (16)`.
+//! The wrapped form is `enc (1120) ‖ ciphertext ‖ tag (16)`; a public key is 1216 bytes (the ML-KEM-768 encapsulation
+//! key, then the X25519 point) and a private key the 32-byte seed both halves are expanded from. Keys and wraps of
+//! the X25519-only suite this replaced (a 32-byte public key, a 32-byte `enc`) are refused with an error that says
+//! so: there is no migration, the keys are made again.
 
 use std::convert::Infallible;
 use std::fmt;
 
 use hpke::aead::AesGcm256;
 use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
+use hpke::kem::XWing;
 use hpke::{Deserializable as _, Kem as _, OpModeR, OpModeS, Serializable as _};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -33,19 +38,28 @@ use crate::rng::Rng;
 use crate::text::hex;
 use crate::Error;
 
-type Kem = X25519HkdfSha256;
-pub const PUBLIC_LEN: usize = 32;
-pub const ENC_LEN: usize = 32;
+type Kem = XWing;
+pub const PUBLIC_LEN: usize = 1216;
+pub const ENC_LEN: usize = 1120;
+/// The public key and `enc` length of the X25519-only suite before the hybrid one, named in the refusal of old data.
+const X25519_LEN: usize = 32;
+/// What an old wrap is at least: its 32-byte `enc` and the AEAD tag.
+const X25519_WRAP_MIN: usize = X25519_LEN + 16;
 
-/// An X25519 public key, to wrap to.
+/// A hybrid (MLKEM768-X25519) public key, to wrap to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicKey([u8; PUBLIC_LEN]);
 
 impl PublicKey {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() == X25519_LEN {
+            return Err(Error::Format(
+                "a public key from before the hybrid key exchange (X25519 only): make the key again",
+            ));
+        }
         let array: [u8; PUBLIC_LEN] = bytes
             .try_into()
-            .map_err(|_| Error::Format("an X25519 public key is 32 bytes"))?;
+            .map_err(|_| Error::Format("a hybrid public key is 1216 bytes"))?;
         Ok(PublicKey(array))
     }
 
@@ -54,7 +68,7 @@ impl PublicKey {
     }
 
     fn kem(&self) -> Result<<Kem as hpke::Kem>::PublicKey, Error> {
-        <Kem as hpke::Kem>::PublicKey::from_bytes(&self.0).map_err(|_| Error::Format("X25519 public key"))
+        <Kem as hpke::Kem>::PublicKey::from_bytes(&self.0).map_err(|_| Error::Format("hybrid public key"))
     }
 }
 
@@ -64,7 +78,8 @@ impl fmt::Debug for PublicKey {
     }
 }
 
-/// An X25519 private key, to open wraps with. Cleared on drop.
+/// A hybrid private key, to open wraps with: the 32-byte seed its ML-KEM-768 and X25519 halves are expanded from.
+/// Cleared on drop.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretKey(Key32);
 
@@ -97,13 +112,13 @@ impl SecretKey {
 
     fn from_kem(secret: &<Kem as hpke::Kem>::PrivateKey) -> Self {
         let mut bytes = secret.to_bytes();
-        let key = Key32::from_slice(&bytes).expect("an X25519 private key is 32 bytes");
+        let key = Key32::from_slice(&bytes).expect("a hybrid private key is its 32-byte seed");
         bytes.zeroize();
         SecretKey(key)
     }
 
     fn kem(&self) -> Result<<Kem as hpke::Kem>::PrivateKey, Error> {
-        <Kem as hpke::Kem>::PrivateKey::from_bytes(self.0.as_bytes()).map_err(|_| Error::Format("X25519 private key"))
+        <Kem as hpke::Kem>::PrivateKey::from_bytes(self.0.as_bytes()).map_err(|_| Error::Format("hybrid private key"))
     }
 }
 
@@ -155,7 +170,7 @@ pub fn seal_raw(
         aad,
         &mut HpkeRng(rng),
     )
-    // A low-order public key gives an all-zero shared secret, which X25519 DHKEM refuses.
+    // Bytes that are not an ML-KEM-768 encapsulation key (a coefficient out of range) are refused.
     .map_err(|_| Error::Refused("cannot wrap to this public key"))?;
     let mut out = Vec::with_capacity(ENC_LEN + ciphertext.len());
     out.extend_from_slice(&enc.to_bytes());
@@ -166,7 +181,12 @@ pub fn seal_raw(
 /// Opens what [`seal_raw`] made.
 pub fn open_raw(secret: &SecretKey, info: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let Some((enc, ciphertext)) = sealed.split_at_checked(ENC_LEN) else {
-        return Err(Error::Format("wrap shorter than its encapsulated key"));
+        // every wrap of the suite before was shorter than one encapsulated key of this one
+        return Err(Error::Format(if sealed.len() >= X25519_WRAP_MIN {
+            "a wrap from before the hybrid key exchange (X25519 only), or one cut short: make it again"
+        } else {
+            "wrap shorter than its encapsulated key"
+        }));
     };
     let enc = <Kem as hpke::Kem>::EncappedKey::from_bytes(enc).map_err(|_| Error::Format("encapsulated key"))?;
     hpke::single_shot_open::<AesGcm256, HkdfSha256, Kem>(&OpModeR::Base, &secret.kem()?, &enc, info, ciphertext, aad)

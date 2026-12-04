@@ -33,6 +33,9 @@ hmac = { workspace = true, optional = true }
 hkdf = { workspace = true, optional = true }
 chacha20poly1305 = { workspace = true, optional = true }
 curve25519-dalek = { workspace = true, optional = true }
+# The age format's hybrid post-quantum recipient (src/age.rs, mlkem768x25519): HPKE with the X-Wing KEM and
+# ChaCha20-Poly1305. Already in the graph under moqui-vault.
+hpke = { workspace = true, optional = true, features = ["chacha"] }
 pulldown-cmark = { workspace = true }
 # HTML cleaned to the safe set (src/safe_html.rs), for the framework and the client alike.
 ammonia = { workspace = true }
@@ -56,7 +59,7 @@ webpki = { workspace = true, optional = true }
 # A lib-only program leaves this off. Phase 6 enables it on the crate that calls HTTP.
 http = ["dep:reqwest", "dep:bytes", "dep:rustls", "dep:rustls-platform-verifier", "dep:tokio"]
 # The age file format (src/age.rs).
-age = ["dep:hmac", "dep:hkdf", "dep:chacha20poly1305", "dep:curve25519-dalek"]
+age = ["dep:hmac", "dep:hkdf", "dep:chacha20poly1305", "dep:curve25519-dalek", "dep:hpke"]
 # AWS Signature Version 4 (src/sigv4.rs): the S3 client's and the seal's AWS KMS method's.
 sigv4 = ["dep:hmac", "dep:zeroize"]
 # An S3 client with SigV4 signing (src/s3.rs), for encrypted backups.

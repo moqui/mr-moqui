@@ -429,7 +429,7 @@ fn a_recovery_of_k_holders_combines_in_the_module_and_rewraps_to_the_new_key() {
     not_mine["held"] = shares[0].clone();
     assert!(call(&mut holders[1], &mut rng, not_mine).is_err());
     let mut forged = deliver.clone();
-    forged["session"]["ephemeral"] = made[1]["public"].as_str().unwrap()[..64].into();
+    forged["session"]["ephemeral"] = made[1]["public"].as_str().unwrap()[..2 * crate::hpke::PUBLIC_LEN].into();
     assert!(call(&mut holders[1], &mut rng, forged)
         .unwrap_err()
         .contains("signature"));

@@ -14,7 +14,7 @@
 
 //! Leases (plans/archive/Vault-Instances.md §3.7): operational items used on the server for one operation.
 //!
-//! 1. An operation asks ([`LeaseRegistry::ask`]): the server makes an ephemeral X25519 key pair, keeps its private half
+//! 1. An operation asks ([`LeaseRegistry::ask`]): the server makes an ephemeral hybrid key pair, keeps its private half
 //!    in this cluster member's memory only, and signs the lease with its lease key ([`key`]): the lease id, the vault
 //!    and key version, each item's id, type, binding and name, the operation, the cluster member, the time limit (at
 //!    most `vault@lease-max-hours`, 4) and the lease's public key. The row is written with its `VeLeaseRequested` event
@@ -929,7 +929,8 @@ pub(crate) fn approval_of(given: &Json) -> Result<Approval, LibError> {
     for row in rows {
         let item_id = row["item_id"].as_str().unwrap_or_default().to_string();
         let bytes = unhex(row["sealed"].as_str().unwrap_or_default()).map_err(refused)?;
-        if item_id.is_empty() || bytes.is_empty() || bytes.len() > 512 {
+        // an HPKE wrap of an item key: the encapsulated key, the key and its tag, with room to spare
+        if item_id.is_empty() || bytes.is_empty() || bytes.len() > moqui_vault::hpke::ENC_LEN + 512 {
             return Err(fail("Each sealed item key has its item_id and sealed key"));
         }
         sealed.push(SealedItemKey { item_id, sealed: bytes });

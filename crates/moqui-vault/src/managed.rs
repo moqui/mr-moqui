@@ -94,7 +94,7 @@ pub fn open_root(transit: &SecretKey, instance_id: &str, wrapped: &[u8]) -> Resu
     Ok(root)
 }
 
-fn reply_aad(instance_id: &str, ephemeral: &[u8; 32]) -> Vec<u8> {
+fn reply_aad(instance_id: &str, ephemeral: &[u8; hpke::PUBLIC_LEN]) -> Vec<u8> {
     crate::aead::associated_data(&[instance_id.as_bytes(), &ephemeral[..]])
 }
 
@@ -180,13 +180,13 @@ pub fn verify_proof(key: &VerifyingKey, link: &ProofLink<'_>, signature: &[u8]) 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsealKey {
     pub instance_id: String,
-    pub unseal_public: [u8; 32],
+    pub unseal_public: [u8; hpke::PUBLIC_LEN],
     pub expires: i64,
     pub signature: Vec<u8>,
 }
 
 impl UnsealKey {
-    fn parts(instance_id: &str, unseal_public: &[u8; 32], expires: i64) -> [Vec<u8>; 3] {
+    fn parts(instance_id: &str, unseal_public: &[u8; hpke::PUBLIC_LEN], expires: i64) -> [Vec<u8>; 3] {
         [
             instance_id.as_bytes().to_vec(),
             unseal_public.to_vec(),
@@ -196,7 +196,12 @@ impl UnsealKey {
 
     /// Signed with the instance's link key, taken until `expires`.
     #[must_use]
-    pub fn sign(link_key: &SigningKey, instance_id: &str, unseal_public: &[u8; 32], expires: i64) -> Self {
+    pub fn sign(
+        link_key: &SigningKey,
+        instance_id: &str,
+        unseal_public: &[u8; hpke::PUBLIC_LEN],
+        expires: i64,
+    ) -> Self {
         let signature = link_key
             .sign(
                 Statement::UnsealKey,
@@ -273,7 +278,7 @@ pub fn verify_rotation(
     pinned.verify(Statement::ProofRotated, &crate::names::refs(&parts), signature)
 }
 
-fn share_aad(instance_id: &str, unseal_public: &[u8; 32]) -> Vec<u8> {
+fn share_aad(instance_id: &str, unseal_public: &[u8; hpke::PUBLIC_LEN]) -> Vec<u8> {
     crate::aead::associated_data(&[instance_id.as_bytes(), &unseal_public[..]])
 }
 

@@ -15,10 +15,11 @@
 //! The organization recovery key (plans/archive/Vault-Instances.md §3.10, split k of n by the owner's decision of Nov 19,
 //! 2026).
 //!
-//! - A recovery key is a key pair of the personal key's shape: X25519 to wrap to and Ed25519 to sign. Both halves come
-//!   from one 32-byte seed by HKDF, and the seed is split into n Shamir shares, each HPKE-wrapped to one holder's
-//!   personal key and signed by the maker, then dropped: no place holds the whole key. Its public halves are signed by
-//!   the holder who made it ([`RecoveryKeyRecord`]); a client refuses one whose maker's key it has not checked.
+//! - A recovery key is a key pair of the personal key's shape: the hybrid key to wrap to and Ed25519 to sign. Both
+//!   halves come from one 32-byte seed by HKDF, and the seed is split into n Shamir shares, each HPKE-wrapped to one
+//!   holder's personal key and signed by the maker, then dropped: no place holds the whole key. Its public halves are
+//!   signed by the holder who made it ([`RecoveryKeyRecord`]); a client refuses one whose maker's key it has not
+//!   checked.
 //! - A vault with recovery on lists the recovery key in its member list as a manager
 //!   ([`crate::keyversion::recovery_member_id`]): the vault key is wrapped to it as to a member, by a manager who
 //!   checked the recovery key's maker, and every rotation wraps to it again.

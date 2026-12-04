@@ -754,7 +754,9 @@ fn the_https_listener_refuses_tls_12_when_the_conf_turns_it_off() {
 /// cryptography is the validated libraries', not the framework's own. The HTTPS listener's TLS runs on aws-lc-rs's
 /// provider, its cipher suites and key exchange groups exactly that provider's; the other primitives are the RustCrypto
 /// crates (`aes`, `cbc`, `des`, `md-5`, `sha1`, `sha2`, `hmac`, `hkdf`, `pbkdf2`, `aes-gcm`, `chacha20poly1305`,
-/// `p256`, `rsa`), `argon2`, `getrandom`, and `rustls` and `rcgen` on `aws-lc-rs`, each in Cargo.lock from crates.io;
+/// `p256`, `rsa`), `argon2`, `getrandom`, `hpke` with `ml-kem`, `x-wing` and `sha3` (the hybrid key exchange of the
+/// vault's wraps and of age's post-quantum recipient), and `rustls` and `rcgen` on `aws-lc-rs`, each in Cargo.lock from
+/// crates.io;
 /// and no source file of the workspace or its components holds the constants a hand-made SHA-1, SHA-2, MD5, AES or
 /// ChaCha would need (their round constants, initial values or S-box). aws-lc-rs is built without its FIPS feature, so
 /// this is not a FIPS 140-3 validated module, and `rsa` (0.10, constant time) signs with blinding. How each primitive
@@ -814,6 +816,11 @@ fn cryptography_comes_from_the_validated_libraries_and_none_is_home_made() {
         "rsa",
         "argon2",
         "getrandom",
+        // the hybrid key exchange of the vault's wraps and of an age file's post-quantum recipient
+        "hpke",
+        "ml-kem",
+        "x-wing",
+        "sha3",
     ] {
         let sources: Vec<&String> = packages
             .iter()

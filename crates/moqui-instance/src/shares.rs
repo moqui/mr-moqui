@@ -37,6 +37,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_vault::delivery::Delivery;
 use moqui_vault::fingerprint::KeyCheck;
+use moqui_vault::hpke::PUBLIC_LEN;
 use moqui_vault::managed::{self, UnsealKey};
 use moqui_vault::text::{hex, unhex};
 use serde_json::json;
@@ -58,7 +59,7 @@ const MAX_CHECKS: usize = 16;
 pub struct HolderKey {
     pub user_id: String,
     pub personal_key_id: String,
-    pub encrypt_public: [u8; 32],
+    pub encrypt_public: [u8; PUBLIC_LEN],
     pub verify_public: [u8; 32],
     pub checks: Vec<KeyCheck>,
 }
@@ -67,6 +68,14 @@ fn key32(text: &str) -> Option<[u8; 32]> {
     unhex(text)
         .ok()
         .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
+}
+
+/// A hybrid public key (`moqui_vault::hpke`) from its hex; none for one of another length, as a key from before the
+/// hybrid key exchange is.
+fn wrap_key(text: &str) -> Option<[u8; PUBLIC_LEN]> {
+    unhex(text)
+        .ok()
+        .and_then(|bytes| <[u8; PUBLIC_LEN]>::try_from(bytes.as_slice()).ok())
 }
 
 /// The members of `instance_id`'s environment's recovery group, now, with their active personal keys and the checks of
@@ -123,7 +132,7 @@ pub fn holders(facade: &EntityFacade, instance_id: &str) -> Result<Vec<HolderKey
             continue;
         };
         let (Some(encrypt_public), Some(verify_public)) = (
-            key32(&field(&key, "encryptPublic")),
+            wrap_key(&field(&key, "encryptPublic")),
             key32(&field(&key, "verifyPublic")),
         ) else {
             tracing::error!("Instances: the personal key of recovery holder {user_id} does not read; left out");
@@ -421,7 +430,7 @@ pub fn offer_unseal_key(
 pub fn unseal_key(facade: &EntityFacade, instance_id: &str) -> Result<Option<(UnsealKey, [u8; 32])>, LibError> {
     let (_, row) = require_holder(facade, instance_id)?;
     let (Some(unseal_public), Some(link_public)) = (
-        key32(&field(&row, "unsealKeyPublic")),
+        wrap_key(&field(&row, "unsealKeyPublic")),
         key32(&field(&row, "linkSignPublic")),
     ) else {
         return Ok(None);

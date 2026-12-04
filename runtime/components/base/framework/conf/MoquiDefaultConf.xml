@@ -415,7 +415,8 @@
 
     <!-- Backups of the embedded database (docs/Run-Deploy.md, Backups): scheduled true or false sets the nightly
         backup_EmbeddedDatabase_daily job running or paused at each boot (empty leaves it as it is); dir is where the
-        archives go (runtime/db/backup when empty); recipient, an age public key (age1..., as age-keygen prints), seals
+        archives go (runtime/db/backup when empty); recipient, an age public key (age1..., as age-keygen prints, or the
+        hybrid post-quantum age1pq1... of age-keygen -pq), seals
         each dump to it as it is written, as <name>.dump.age, which only its identity decrypts (moqui load-save with
         the identity option, or age -d), so a folder a cloud syncs holds no plain copy of the database (empty writes
         the dumps as they are; a physical backup is not sealed; SEC-CLI-114). Keep the identity apart from the

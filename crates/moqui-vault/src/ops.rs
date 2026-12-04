@@ -1194,7 +1194,7 @@ impl Session {
 pub struct DeviceSealed {
     pub personal_key_id: String,
     pub user_id: String,
-    /// Both public halves, encrypt then verify (64 bytes).
+    /// Both public halves, encrypt then verify (1248 bytes).
     pub public: Vec<u8>,
     /// When the memory ends, epoch millis: in the associated data.
     pub until: i64,

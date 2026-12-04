@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The personal key (plans/archive/Vault-Instances.md §3.5): an X25519 key pair to receive wraps and an Ed25519 key pair to
-//! sign what the member makes. The two private halves are wrapped together, by the key passphrase through Argon2id
-//! and by the recovery code through HKDF; the server stores both wraps and never sees either secret.
+//! The personal key (plans/archive/Vault-Instances.md §3.5): a hybrid (MLKEM768-X25519) key pair to receive wraps and an
+//! Ed25519 key pair to sign what the member makes. The two private halves are wrapped together, by the key passphrase
+//! through Argon2id and by the recovery code through HKDF; the server stores both wraps and never sees either secret.
 
 use zeroize::Zeroizing;
 
@@ -33,30 +33,41 @@ const RECOVERY_CODE_BYTES: usize = 32;
 const RECOVERY_SALT_LEN: usize = 16;
 const RECOVERY_INFO: &[u8] = b"moqui-vault personal recovery code";
 
+/// A personal key's two public halves together: the hybrid key to wrap to, then the Ed25519 key.
+pub const PERSONAL_PUBLIC_LEN: usize = hpke::PUBLIC_LEN + VERIFY_LEN;
+const VERIFY_LEN: usize = 32;
+/// Both halves of a personal key from before the hybrid key exchange: X25519 and Ed25519, 32 bytes each.
+const X25519_PERSONAL_PUBLIC_LEN: usize = 64;
+
 /// A personal key's two public halves, stored in the clear (`VaultPersonalKey`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PersonalPublic {
-    /// X25519, to wrap to.
+    /// Hybrid (MLKEM768-X25519), to wrap to.
     pub encrypt: hpke::PublicKey,
     /// Ed25519, to check what the member signs.
     pub verify: VerifyingKey,
 }
 
 impl PersonalPublic {
-    /// Both keys, encrypt then verify: 64 bytes, as signed statements and fingerprints carry them.
-    pub fn to_bytes(&self) -> [u8; 64] {
-        let mut out = [0u8; 64];
-        out[..32].copy_from_slice(self.encrypt.as_bytes());
-        out[32..].copy_from_slice(self.verify.as_bytes());
+    /// Both keys, encrypt then verify: 1248 bytes, as signed statements and fingerprints carry them.
+    pub fn to_bytes(&self) -> [u8; PERSONAL_PUBLIC_LEN] {
+        let mut out = [0u8; PERSONAL_PUBLIC_LEN];
+        out[..hpke::PUBLIC_LEN].copy_from_slice(self.encrypt.as_bytes());
+        out[hpke::PUBLIC_LEN..].copy_from_slice(self.verify.as_bytes());
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let Some((encrypt, verify)) = bytes.split_at_checked(32) else {
-            return Err(Error::Format("a personal public key is 64 bytes"));
+        if bytes.len() == X25519_PERSONAL_PUBLIC_LEN {
+            return Err(Error::Format(
+                "a personal key from before the hybrid key exchange (X25519 only): make the personal key again",
+            ));
+        }
+        let Some((encrypt, verify)) = bytes.split_at_checked(hpke::PUBLIC_LEN) else {
+            return Err(Error::Format("a personal public key is 1248 bytes"));
         };
-        if verify.len() != 32 {
-            return Err(Error::Format("a personal public key is 64 bytes"));
+        if verify.len() != VERIFY_LEN {
+            return Err(Error::Format("a personal public key is 1248 bytes"));
         }
         Ok(PersonalPublic {
             encrypt: hpke::PublicKey::from_bytes(encrypt)?,
@@ -80,7 +91,7 @@ impl PersonalKey {
         }
     }
 
-    /// The key from its private halves: the X25519 private key and the Ed25519 seed.
+    /// The key from its private halves: the hybrid private key (its seed) and the Ed25519 seed.
     pub fn from_secrets(encrypt: &Key32, sign_seed: &Key32) -> Self {
         PersonalKey {
             encrypt: hpke::SecretKey::from_key(encrypt.clone()),
@@ -90,7 +101,7 @@ impl PersonalKey {
 
     pub fn public(&self) -> PersonalPublic {
         PersonalPublic {
-            encrypt: self.encrypt.public().expect("a stored X25519 private key is 32 bytes"),
+            encrypt: self.encrypt.public().expect("a hybrid private key is its 32-byte seed"),
             verify: self.sign.verifying_key(),
         }
     }
@@ -103,7 +114,7 @@ impl PersonalKey {
         &self.sign
     }
 
-    /// The private halves, X25519 then the Ed25519 seed: what the wraps hold.
+    /// The private halves, the hybrid key's seed then the Ed25519 seed: what the wraps hold.
     fn private_bytes(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(Vec::with_capacity(64));
         out.extend_from_slice(self.encrypt.as_key().as_bytes());
@@ -279,7 +290,7 @@ pub fn device_wrap_key(device_key: &Key32, server_secret: &Key32, memory_id: &st
     kdf::hkdf_sha256(&ikm[..], memory_id.as_bytes(), DEVICE_INFO)
 }
 
-fn device_parts(personal_key_id: &str, public: &[u8; 64], memory: DeviceMemory<'_>) -> Vec<Vec<u8>> {
+fn device_parts(personal_key_id: &str, public: &[u8; PERSONAL_PUBLIC_LEN], memory: DeviceMemory<'_>) -> Vec<Vec<u8>> {
     let until = memory.until.to_be_bytes();
     names(personal_key_id, Purpose::PersonalDevice).parts(&[
         public,

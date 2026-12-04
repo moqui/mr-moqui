@@ -77,7 +77,7 @@ fn a_pairing_token_works_once_in_time_for_its_instance_only_and_pins_the_approve
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let (environment, verify) = rows(&facade, "pair");
-    let bundle_key = [7_u8; 32];
+    let bundle_key = [7_u8; moqui_vault::hpke::PUBLIC_LEN];
     instance(&facade, "pair-a", &environment, "token-a", 60_000);
     instance(&facade, "pair-b", &environment, "token-b", 60_000);
     instance(&facade, "pair-c", &environment, "token-c", -1_000);
@@ -152,9 +152,9 @@ fn a_pairing_code_is_made_for_instance_admin_only_and_pairs_once() {
         field_of(&facade, INSTANCE, "appInstanceId", "code-a", "pairingTokenHash"),
         hash(&code)
     );
-    let paired = sys(|| link::pair(&facade, &code, "fp-code", &[7; 32])).unwrap();
+    let paired = sys(|| link::pair(&facade, &code, "fp-code", &[7; moqui_vault::hpke::PUBLIC_LEN])).unwrap();
     assert_eq!(paired.app_instance_id, "code-a");
-    assert!(sys(|| link::pair(&facade, &code, "fp-code", &[7; 32])).is_err());
+    assert!(sys(|| link::pair(&facade, &code, "fp-code", &[7; moqui_vault::hpke::PUBLIC_LEN])).is_err());
 }
 
 #[test]
@@ -296,7 +296,15 @@ fn two_pairings_with_one_token_at_once_pair_once() {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 start.wait();
-                sys(|| link::pair(&facade, "token-race", &format!("fp-race-{n}"), &[7; 32])).is_ok()
+                sys(|| {
+                    link::pair(
+                        &facade,
+                        "token-race",
+                        &format!("fp-race-{n}"),
+                        &[7; moqui_vault::hpke::PUBLIC_LEN],
+                    )
+                })
+                .is_ok()
             })
         })
         .collect();

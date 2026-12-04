@@ -19,13 +19,14 @@ async function check(client, keyId, publicKey) {
     return client.keyCheckMake({ checked_key_id: keyId, checked_user_id: keyId.replace(/^pk-/, ""), checked_public: publicKey, fingerprint, checked_at: 1 });
 }
 
-test("the module in its worker makes the native known-answer vectors, the CFRG HPKE vector among them", async () => {
+test("the module in its worker makes the native known-answer vectors, the hybrid HPKE vector among them", async () => {
     await needModule();
     const made = await vault.vectors();
     const native = await nativeVectors();
     assert.deepEqual(made, native);
-    assert.equal(made.hpke_cfrg.computed_ct, made.hpke_cfrg.ct);
-    assert.equal(made.hpke_cfrg.computed_enc, made.hpke_cfrg.enc);
+    assert.equal(made.hpke_hybrid.opened, made.hpke_hybrid.pt);
+    assert.equal(made.hpke_hybrid.pkRm.length, 2 * 1216);
+    assert.equal(made.hpke_hybrid.enc.length, 2 * 1120);
 });
 
 test("an item seals and opens in the worker, and a lock forgets every key", async () => {

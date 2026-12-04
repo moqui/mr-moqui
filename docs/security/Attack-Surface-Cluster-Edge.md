@@ -231,7 +231,7 @@ plans/archive/Vault-Instances.md §4.4.
     address in 10 minutes. The secret is a provision's token or a System › Instances code (32 letters and digits from
     the OS's randomness, about 190 bits), kept only as its SHA-256 on the `AppInstance` row with a 15-minute end; the row
     is found by that hash and compared again in constant time, and the hash is cleared at its one use, an expired one
-    too. Every refusal is one message. Pairing pins the presented key and the instance's X25519 bundle key on the row,
+    too. Every refusal is one message. Pairing pins the presented key and the instance's hybrid (MLKEM768-X25519) bundle key on the row,
     replacing a key pinned before (a code is made only by INSTANCE_ADMIN, in the environment's group when it names one).
   - Role `U` (link): the key's SHA-256 must be an `AppInstance.linkKeyFingerprint`, read on a request worker by an
     indexed equality find; an unknown key is refused before any call, and nothing is written. Hello must come within

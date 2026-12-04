@@ -9,8 +9,9 @@ const B = "VAULTSPEC_B"
 const C = "VAULTSPEC_C"
 const PASSWORD = "Vault-spec-9!"
 const SERVICES = "org.moqui.security.VaultServices."
-// a personal key's two public halves (crates/moqui-vault testdata/vectors.json); the server stores them as given
-const PUBLIC = "8f63c2c1d2a100e62733fb8a2ec5eaee49f3f3bababb0b516420f603fa17a53d0bd139cd65f6d1c5088384c7efb564909f50ecc29f02250676690b4a69c7bc9d"
+// a personal key's two public halves: 1216 bytes of the hybrid (MLKEM768-X25519) key's length, then an Ed25519 key
+// (crates/moqui-vault testdata/vectors.json); the server stores them as given
+const PUBLIC = "ab".repeat(1216) + "0bd139cd65f6d1c5088384c7efb564909f50ecc29f02250676690b4a69c7bc9d"
 // the shape of a passphrase wrap at the Argon2id floor; the server keeps it and never opens it
 const WRAP = {m_kib: 65536, t: 3, p: 1, salt: "00".repeat(16), sealed: "ab".repeat(92)}
 const RUN = String(Date.now())
