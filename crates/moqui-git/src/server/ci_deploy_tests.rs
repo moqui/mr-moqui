@@ -1547,6 +1547,35 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
         );
     }
 
+    // a tag's commit is on the branch named (branch), else the default branch's
+    let feature = work.push(&fixture, &[("notes.txt", "a feature")], "feature");
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.create#GitRef",
+        &[
+            ("repositoryId", s("site")),
+            ("refName", s("v2")),
+            ("refType", s("tag")),
+            ("revision", s(&feature)),
+        ],
+    );
+    let tag_of = |branch: Option<&str>| {
+        let mut parameters = vec![
+            ("repositoryId", s("site")),
+            ("environment", s("prod")),
+            ("refName", s("refs/tags/v2")),
+        ];
+        if let Some(branch) = branch {
+            parameters.push(("branch", s(branch)));
+        }
+        call(&fixture, WRITER, &request, &parameters).1
+    };
+    let errors = tag_of(None);
+    assert!(errors.contains("is not on refs/heads/main"), "{errors}");
+    let errors = tag_of(Some("feature"));
+    assert!(errors.contains("refs/heads/feature is neither"), "{errors}");
+
     // an environment that fetches from elsewhere deploys a branch's head only
     ok(
         &fixture,

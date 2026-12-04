@@ -482,7 +482,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== deployments (docs/interfaces/Pipelines.md "Deployments", plans/Dogfood.md §8.6) ========== -->
     <service verb="request" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::request_git_deployment">
-        <description>Deploy the head of a branch to an environment of the repository, as the caller (the update right):
+        <description>Deploy a commit of a branch to an environment of the repository, as the caller (the update right):
+            its head, an older commit of it (commitId), or a tag's commit on it (refName refs/tags/..., plans/Dogfood.md
+            DG13), the older ones only to a target that fetches from this server (no cloneUrl, no managed instances):
             the environment's pipeline (requiredPipeline, which must have the deploy event) is queued for the commit
             with the deploy event, so the run check decides as for any run; when it passes the deployment waits for
             decide#GitDeployment if the environment requires approval or no branch rule protects the branch (an
@@ -491,14 +493,19 @@ along with this software (see the LICENSE.md file). If not, see
             attestation of the passed run posted to the target's Component-Deploy REST, signed with the token item of
             the environment's vault. A deploy that opens vault items waits for approval unless it has machine access,
             and approving it opens its lease. The branch must be protected or named by the environment's
-            allowedRefs; the target deploys the commit only while it is still the branch's head. A repository the
-            caller does not view is not found. The status deploy/[environment] of the commit follows each move.</description>
+            allowedRefs, and so must a tag; the deploy step's fetch token gives the target the branch at the commit,
+            so it deploys a private repository's and an older commit. A repository the caller does not view is not
+            found. The status deploy/[environment] of the commit follows each move.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="environment"><description>The environment's name, or environmentId</description></parameter>
             <parameter name="environmentId"/>
-            <parameter name="refName"><description>A branch, or refs/heads/...; the default branch when empty</description></parameter>
-            <parameter name="commitId"><description>When given, it must be the branch's head</description></parameter>
+            <parameter name="refName"><description>A branch, or refs/heads/...; the default branch when empty; or a tag,
+                refs/tags/..., whose commit deploys along branch</description></parameter>
+            <parameter name="branch"><description>For a tag: the branch its commit is on and deploys along; the default
+                branch when empty</description></parameter>
+            <parameter name="commitId"><description>When given, a commit of the branch: its head, or an older one; for a
+                tag, the tag's commit</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="deploymentId"/>
