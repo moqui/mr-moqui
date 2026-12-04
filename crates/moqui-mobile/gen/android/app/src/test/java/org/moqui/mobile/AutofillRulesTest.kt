@@ -63,5 +63,6 @@ class AutofillRulesTest {
     fun aPasswordGoesToRustAsItsUtf8Bytes() {
         assertArrayEquals("pä🔑ss".toByteArray(Charsets.UTF_8), AutofillRules.utf8("pä🔑ss".toCharArray()))
         assertArrayEquals(ByteArray(0), AutofillRules.utf8(CharArray(0)))
+        assertNull("an unpaired surrogate does not encode", AutofillRules.utf8(charArrayOf('a', '\uD83D', 'b')))
     }
 }

@@ -26,6 +26,7 @@ import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import org.json.JSONObject
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -151,12 +152,19 @@ class MoquiAutofillService : AutofillService() {
  * token the intent carries: no value goes through the OS. The activity reads it ([peek]) for as long as it is there,
  * again when it is made anew (a rotation, a theme or font change), and [drop]s it when the save is done or the person
  * leaves; one not dropped within [KEEP_MS] is cleared by a timer, whether or not the activity ever opened.
+ *
+ * A save in flight belongs to the token, not to an activity: its answer goes to the activity showing the token when it
+ * comes ([attach]), or waits for the next one made anew ([outcome]), so a rotation during a save neither loses its
+ * answer nor offers the choices again while it runs ([busy]).
  */
 object AutofillSave {
     private const val KEEP_MS = 10 * 60_000L
 
     private val held = HashMap<String, AutofillRules.Picked>()
     private val timer = Handler(Looper.getMainLooper())
+    private val inFlight = HashSet<String>()
+    private val outcomes = HashMap<String, JSONObject>()
+    private val shown = HashMap<String, WeakReference<AutofillActivity>>()
 
     @Synchronized
     fun hold(picked: AutofillRules.Picked): String {
@@ -170,10 +178,50 @@ object AutofillSave {
     @Synchronized
     fun peek(token: String): AutofillRules.Picked? = held[token]
 
+    /**
+     * The password of `token`'s sign-in as UTF-8 bytes, copied under the lock (so a [drop] cannot clear it half read);
+     * null when it is gone or does not encode. The caller clears the bytes.
+     */
+    @Synchronized
+    fun passwordBytes(token: String): ByteArray? = held[token]?.let { AutofillRules.utf8(it.password) }
+
     /** The sign-in of `token` gone, its password cleared. */
     @Synchronized
     fun drop(token: String) {
         held.remove(token)?.password?.fill('\u0000')
+        outcomes.remove(token)
+    }
+
+    /** The activity showing `token` now (each one made anew attaches itself). */
+    @Synchronized
+    fun attach(token: String, activity: AutofillActivity) {
+        shown[token] = WeakReference(activity)
+    }
+
+    @Synchronized
+    fun detach(token: String, activity: AutofillActivity) {
+        if (shown[token]?.get() === activity) shown.remove(token)
+    }
+
+    /** A save of `token` begun: false when one is already in flight. */
+    @Synchronized
+    fun begin(token: String): Boolean = inFlight.add(token)
+
+    /** Whether a save of `token` is in flight. */
+    @Synchronized
+    fun busy(token: String): Boolean = token in inFlight
+
+    /** The answer of a save that came while no activity showed `token`, taken once. */
+    @Synchronized
+    fun outcome(token: String): JSONObject? = outcomes.remove(token)
+
+    /** A save's answer, on the main thread: to the activity showing `token`, else kept for the next one. */
+    fun done(token: String, answer: JSONObject) {
+        val activity = synchronized(this) {
+            inFlight.remove(token)
+            shown[token]?.get().also { if (it == null) outcomes[token] = answer }
+        }
+        activity?.saved(answer)
     }
 }
 

@@ -105,6 +105,11 @@ class AutofillActivity : Activity() {
         }
         box.addView(list)
         setContentView(ScrollView(this).apply { addView(box) })
+        saveToken?.let { token ->
+            // a save in flight answers this activity now; one that answered while none showed is shown here
+            AutofillSave.attach(token, this)
+            AutofillSave.outcome(token)?.let { saved(it); if (isFinishing) return }
+        }
         load(true)
     }
 
@@ -128,7 +133,10 @@ class AutofillActivity : Activity() {
     override fun onDestroy() {
         // made anew (a rotation, a theme, a font size, a window resized): the save stays held for the new one; else
         // the person left (Not now, Back, the task gone) and the sign-in goes
-        if (!isChangingConfigurations) saveToken?.let { AutofillSave.drop(it) }
+        saveToken?.let { token ->
+            AutofillSave.detach(token, this)
+            if (!isChangingConfigurations) AutofillSave.drop(token)
+        }
         super.onDestroy()
     }
 
@@ -219,38 +227,57 @@ class AutofillActivity : Activity() {
         }
         if (matches.isEmpty() && (vaults == null || vaults.length() == 0)) note.text = "No vault is open to save in"
         list.addView(button(getString(R.string.autofill_save_not_now)) { finish() })
+        // a save begun before this activity was made anew: its choices wait for its answer
+        if (saveToken?.let { AutofillSave.busy(it) } == true) choices(false)
+    }
+
+    /** The choices of the list on or off: off while a save is in flight. */
+    private fun choices(on: Boolean) {
+        for (i in 0 until list.childCount) list.getChildAt(i).isEnabled = on
     }
 
     /**
      * The sign-in saved where the person picked: the password goes to Rust once, as its own UTF-8 bytes (never in a
-     * String or the JSON), cleared when the call returns; the held sign-in is dropped once it is saved.
+     * String or the JSON), read under [AutofillSave]'s lock here on the main thread (so a drop cannot clear it before
+     * the worker reads it) and cleared when the call returns. The answer goes to whichever activity shows the token
+     * then ([AutofillSave.done]), a rotation during the save included.
      */
     private fun save(vaultId: String, itemId: String) {
         val token = saveToken ?: return
         val picked = saving ?: run { note.text = "The sign-in to save is gone: submit the form again"; return }
+        val password = AutofillSave.passwordBytes(token)
+            ?: run { note.text = "The password could not be read: type it again and submit the form"; return }
+        if (!AutofillSave.begin(token)) { password.fill(0); return }
         val name = nameField?.text?.toString() ?: ""
         val username = usernameField?.text?.toString() ?: picked.username
+        val dir = Native.dataDir(this)
+        val main = android.os.Handler(mainLooper)
         // one save at a time: the choices wait for its answer
-        val enable = { on: Boolean -> for (i in 0 until list.childCount) list.getChildAt(i).isEnabled = on }
-        enable(false)
+        choices(false)
         Native.work {
-            val password = AutofillRules.utf8(picked.password)
             val answer = try {
-                JSONObject(Native.autofillSave(Native.dataDir(this), request, vaultId, itemId, name, username, password) ?: "{}")
+                Native.autofillSave(dir, request, vaultId, itemId, name, username, password)
+                    ?.let { JSONObject(it) }
+                    ?: JSONObject().put("error", "The save did not finish: try again")
+            } catch (err: Exception) {
+                JSONObject().put("error", "The save did not finish: try again")
             } finally {
                 password.fill(0)
             }
-            runOnUiThread {
-                if (answer.has("error")) {
-                    note.text = answer.optString("error")
-                    enable(true)
-                    return@runOnUiThread
-                }
-                AutofillSave.drop(token)
-                Toast.makeText(this, getString(R.string.autofill_saved), Toast.LENGTH_SHORT).show()
-                finish()
-            }
+            main.post { AutofillSave.done(token, answer) }
         }
+    }
+
+    /** A save's answer ([AutofillSave.done]): saved, the sign-in dropped and the activity done; else said, the choices back. */
+    fun saved(answer: JSONObject) {
+        if (answer.optBoolean("saved") && !answer.has("error")) {
+            saveToken?.let { AutofillSave.drop(it) }
+            Toast.makeText(this, getString(R.string.autofill_saved), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        note.text = answer.optString("error", "The save did not finish: try again")
+        choices(true)
     }
 
     /** An app's own sign-in not found: the vault's sign-ins, to add this app to one (§3.12, at its first fill). */

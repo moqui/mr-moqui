@@ -62,7 +62,14 @@ fn a_save_keeps_its_password_whole_and_cleans_the_rest() {
     assert_eq!(save.username, "ann@example.com");
     assert_eq!(save.password.as_str(), "p@ss wörd", "a password is kept whole");
     assert!(Save::password_of(vec![0xff, 0xfe]).is_none(), "not UTF-8");
-    for bad in [String::new(), "x".repeat(1001)] {
+    // a cleared array (NULs), a control character, a character an encoder replaced
+    for bad in [
+        String::new(),
+        "x".repeat(1001),
+        "\0\0\0\0".to_string(),
+        "pass\nword".to_string(),
+        "pa\u{fffd}ss".to_string(),
+    ] {
         assert!(Save::of("n", "u", Zeroizing::new(bad)).is_none());
     }
 }

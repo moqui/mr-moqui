@@ -3356,11 +3356,23 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
         "a response's authentication would need a response back"
     );
     // the held sign-in: read while the activity is made anew, dropped when the person leaves or saves, and by a timer
-    // whether or not the activity opened; its password to Rust as bytes apart from the JSON, cleared after
+    // whether or not the activity opened; its password to Rust as bytes apart from the JSON, read on the main thread
+    // under the holder's lock before the worker runs (a drop cannot clear it first), cleared after; the answer to
+    // whichever activity shows the token then
     assert!(picker.contains("AutofillSave.peek(") && !picker.contains("AutofillSave.take("));
-    assert!(picker.contains("if (!isChangingConfigurations) saveToken?.let { AutofillSave.drop(it) }"));
-    assert!(picker.contains("AutofillRules.utf8(picked.password)") && picker.contains("password.fill(0)"));
+    assert!(picker.contains("if (!isChangingConfigurations) AutofillSave.drop(token)"));
+    let picker_lexed = lex(&picker);
+    let save_fn = body_of(&picker_lexed, "private fun save(").expect("AutofillActivity.save");
+    let work_at = save_fn.find("Native.work {").expect("the save's worker");
+    assert!(save_fn[..work_at].contains("AutofillSave.passwordBytes(token)"));
+    assert!(
+        save_fn[work_at..].contains("password.fill(0)")
+            && save_fn[work_at..].contains("AutofillSave.done(token, answer)")
+    );
     assert!(!picker.contains("String(picked.password)"), "no String of the password");
+    assert!(
+        read(&kotlin.join("MoquiAutofillService.kt")).contains("held[token]?.let { AutofillRules.utf8(it.password) }")
+    );
     let holder = body_of(&service_source, "fun hold(").expect("AutofillSave.hold");
     assert!(holder.contains("timer.postDelayed({ drop(token) }, KEEP_MS)"));
     // a rotated app's signers newest first, so Rust pins the current key

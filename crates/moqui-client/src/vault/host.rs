@@ -935,7 +935,7 @@ impl Vaults {
         let mut value = json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
                                     "username": sign_in.username, "password": sign_in.password.as_str() },
                                 "uris": [site_entry(&sign_in.origin)] });
-        let body = Zeroizing::new(value.to_string());
+        let body = Zeroizing::new(moqui_vault::ops::shapes::to_text(&value));
         // the body's value cleared once it is text, as the text is when it goes
         moqui_vault::ops::shapes::scrub(&mut value);
         let sealed = self.call(
@@ -974,7 +974,7 @@ impl Vaults {
         moqui_vault::ops::shapes::scrub(&mut opened);
         let mut parsed: Value = serde_json::from_str(&text).map_err(|_| "the item does not read".to_string())?;
         change(&mut parsed);
-        let body = Zeroizing::new(parsed.to_string());
+        let body = Zeroizing::new(moqui_vault::ops::shapes::to_text(&parsed));
         // the parsed body's secrets (and a new password the change put there) cleared, as the text's are
         moqui_vault::ops::shapes::scrub(&mut parsed);
         let sealed = self.call(

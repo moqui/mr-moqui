@@ -250,10 +250,16 @@ pub(crate) struct Save {
 
 impl Save {
     /// A save of the name and username the person gave, clipped and of no control character, and the password whole
-    /// (`Native.autofillSave` hands it apart from the rest, as UTF-8 bytes it clears). `None` with no password, or one
-    /// too long to be one.
+    /// (`Native.autofillSave` hands it apart from the rest, as UTF-8 bytes it clears). `None` with no password, one too
+    /// long to be one, or one with a control character (a NUL among them: a cleared array is never saved over a real
+    /// password; a replaced character, U+FFFD, is refused too, as an encoding gone wrong).
     pub(crate) fn of(name: &str, username: &str, password: Zeroizing<String>) -> Option<Save> {
-        if password.is_empty() || password.chars().count() > SAVE_PASSWORD_MAX {
+        if password.is_empty()
+            || password.chars().count() > SAVE_PASSWORD_MAX
+            || password
+                .chars()
+                .any(|ch| ch.is_control() || ch == char::REPLACEMENT_CHARACTER)
+        {
             return None;
         }
         let text = |value: &str| -> String {

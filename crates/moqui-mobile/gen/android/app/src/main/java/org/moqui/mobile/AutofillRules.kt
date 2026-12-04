@@ -66,14 +66,23 @@ object AutofillRules {
     }
 
     /**
-     * A password's UTF-8 bytes for `Native.autofillSave`, made with no String of it and the encoder's buffer cleared;
-     * the caller clears the array it gets.
+     * A password's UTF-8 bytes for `Native.autofillSave`, made with no String of it into a buffer sized once (so no
+     * grown copy is left), which is cleared; null when it does not encode (an unpaired surrogate), which the caller
+     * says. The caller clears the array it gets.
      */
-    fun utf8(password: CharArray): ByteArray {
-        val encoded = Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(password))
-        val bytes = ByteArray(encoded.remaining())
-        encoded.get(bytes)
-        if (encoded.hasArray()) encoded.array().fill(0)
-        return bytes
+    fun utf8(password: CharArray): ByteArray? {
+        val encoder = Charsets.UTF_8.newEncoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        val buffer = ByteArray((encoder.maxBytesPerChar() * password.size).toInt().coerceAtLeast(1))
+        val out = java.nio.ByteBuffer.wrap(buffer)
+        try {
+            val encoded = encoder.encode(java.nio.CharBuffer.wrap(password), out, true)
+            if (encoded.isError) return null
+            if (encoder.flush(out).isError) return null
+            return buffer.copyOf(out.position())
+        } finally {
+            buffer.fill(0)
+        }
     }
 }
