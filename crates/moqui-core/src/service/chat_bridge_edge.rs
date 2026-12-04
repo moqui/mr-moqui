@@ -317,6 +317,42 @@ pub(super) fn both_refused(bridge_id: &str, node: &str) -> WebhookResponse {
     )
 }
 
+/// On an all-in-one node: the paired node that has bridge `bridge_id` beside the server's own `ChatBridge`, for a file
+/// request at host name `host`, so the media route refuses it as the webhook does ([`both_refused`]); none when one side
+/// has it, or the host is a pairing's own name, which serves only that pairing's copy (plans/archive/Edge-Node.md §10,
+/// plans/Edge-Node2.md §4.1). Logged when found.
+///
+/// # Errors
+///
+/// Returns the database's error.
+pub(super) fn media_held_by_both(
+    facade: &EntityFacade,
+    host: Option<&str>,
+    bridge_id: &str,
+) -> Result<Option<String>, LibError> {
+    let owner = transaction(facade, BRIDGE, TransactionAttribute::UseOrBegin, || {
+        if host_name_pairing(facade, host)?.is_some() {
+            return Ok(BridgeOwner::None);
+        }
+        let own = facade
+            .find(BRIDGE)?
+            .eq("chatBridgeId", Value::string(bridge_id))
+            .select_field("chatBridgeId")
+            .disable_authz()
+            .one()?
+            .is_some();
+        Ok(owner_of(own, replicated_bridge(facade, bridge_id, None)?))
+    })?;
+    let BridgeOwner::Both(node) = owner else {
+        return Ok(None);
+    };
+    tracing::error!(
+        "chat bridge {bridge_id} is both the server's own ChatBridge and one paired node {node} replicated; its files \
+         are refused until one side removes it"
+    );
+    Ok(Some(node))
+}
+
 /// A request to `/channels/{chatBridgeId}/webhook` on an edge node. See the module notes.
 pub(super) fn webhook(
     factory: &ExecutionContextFactory,

@@ -505,17 +505,63 @@ pub fn media_at(
     token: &str,
     now: i64,
 ) -> Option<MediaFile> {
+    match media_answer(factory, host, bridge_id, token, now) {
+        MediaAnswer::File(file) => Some(file),
+        MediaAnswer::HeldByBoth(_) | MediaAnswer::NotFound => None,
+    }
+}
+
+/// What the media route answers: the file, a refusal of a bridge both sides of an all-in-one node have (409), or not
+/// found, which also stands for a token that does not check out, so bridge ids cannot be probed.
+#[derive(Debug)]
+pub enum MediaAnswer {
+    File(MediaFile),
+    /// The bridge is the server's own and a paired node's too: the text to answer with.
+    HeldByBoth(String),
+    NotFound,
+}
+
+/// [`media_at`] with the all-in-one node's refusal: a bridge held by the server and a paired node is refused once a
+/// token checks out on either side, as its webhook is (plans/archive/Edge-Node.md §10).
+pub fn media_answer(
+    factory: &ExecutionContextFactory,
+    host: Option<&str>,
+    bridge_id: &str,
+    token: &str,
+    now: i64,
+) -> MediaAnswer {
     let settings = crate::edge::settings(factory);
     // an edge node serves the files its local node put there (chatMedia), by their own tokens
     if settings.edge_node() {
-        return super::edge::media(factory, host, bridge_id, token, now);
+        return super::edge::media(factory, host, bridge_id, token, now)
+            .map_or(MediaAnswer::NotFound, MediaAnswer::File);
     }
     // an all-in-one node (plans/archive/Edge-Node.md §10): a token of the server's own first, else a paired node's file
-    let own = own_media(factory, bridge_id, token, now);
-    if own.is_none() && settings.all_in_one() {
-        return super::edge::media(factory, host, bridge_id, token, now);
+    let mut file = own_media(factory, bridge_id, token, now);
+    if settings.all_in_one() {
+        if file.is_none() {
+            file = super::edge::media(factory, host, bridge_id, token, now);
+        }
+        if file.is_some() {
+            let held = factory
+                .entity()
+                .map(|facade| super::edge::media_held_by_both(&facade, host, bridge_id));
+            match held {
+                Some(Ok(Some(_))) => {
+                    return MediaAnswer::HeldByBoth(format!(
+                        "chat bridge {bridge_id} is held by both the server and a paired node"
+                    ))
+                }
+                Some(Ok(None)) => {}
+                Some(Err(error)) => {
+                    tracing::warn!("chat bridge {bridge_id}: whether a paired node also has it was not read: {error}");
+                    return MediaAnswer::NotFound;
+                }
+                None => return MediaAnswer::NotFound,
+            }
+        }
     }
-    own
+    file.map_or(MediaAnswer::NotFound, MediaAnswer::File)
 }
 
 /// [`media`] of the server's own messages.

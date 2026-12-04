@@ -176,6 +176,17 @@ fn the_paired_nodes_copy_is_read_for_the_owner() {
         BridgeOwner::Own
     );
     assert_eq!(bridge_owner(&facade, "NONE", false, &plain).unwrap(), BridgeOwner::None);
+    // the media route's check: a bridge the server has as well as a paired node is refused; one side's is not
+    assert_eq!(media_held_by_both(&facade, None, "LOCAL_BRIDGE").unwrap(), None);
+    let mut own = facade.make_value(BRIDGE).unwrap();
+    own.set("chatBridgeId", Value::string("LOCAL_BRIDGE"));
+    own.set("name", Value::string("the server's"));
+    own.create(&facade).unwrap();
+    assert_eq!(
+        media_held_by_both(&facade, Some("chat.server.example"), "LOCAL_BRIDGE").unwrap(),
+        Some("local-a".to_string())
+    );
+    assert_eq!(media_held_by_both(&facade, None, "NONE").unwrap(), None);
 }
 
 fn pair(facade: &EntityFacade, node: &str) {

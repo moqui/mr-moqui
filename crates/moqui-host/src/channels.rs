@@ -188,7 +188,7 @@ async fn media(
     let (done, answer) = tokio::sync::oneshot::channel();
     let submitted = factory.request_pool().try_submit(Arc::clone(&factory), move || {
         let now = jiff::Timestamp::now().as_millisecond();
-        let _ = done.send(moqui_core::service::chat_bridge::media_at(
+        let _ = done.send(moqui_core::service::chat_bridge::media_answer(
             &job_factory,
             host.as_deref(),
             &bridge,
@@ -201,7 +201,8 @@ async fn media(
         return state.guard.unavailable("the server is busy; try again");
     }
     match answer.await {
-        Ok(Some(file)) => {
+        Ok(moqui_core::service::chat_bridge::MediaAnswer::HeldByBoth(text)) => plain(409, &text),
+        Ok(moqui_core::service::chat_bridge::MediaAnswer::File(file)) => {
             let name: String = file
                 .file_name
                 .chars()
