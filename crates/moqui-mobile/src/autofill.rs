@@ -250,17 +250,23 @@ pub(crate) struct Save {
 
 impl Save {
     /// A save of the name and username the person gave, clipped and of no control character, and the password whole
-    /// (`Native.autofillSave` hands it apart from the rest, as UTF-8 bytes it clears). `None` with no password, one too
-    /// long to be one, or one with a control character (a NUL among them: a cleared array is never saved over a real
-    /// password; a replaced character, U+FFFD, is refused too, as an encoding gone wrong).
-    pub(crate) fn of(name: &str, username: &str, password: Zeroizing<String>) -> Option<Save> {
-        if password.is_empty()
-            || password.chars().count() > SAVE_PASSWORD_MAX
-            || password
-                .chars()
-                .any(|ch| ch.is_control() || ch == char::REPLACEMENT_CHARACTER)
+    /// (`Native.autofillSave` hands it apart from the rest, as UTF-8 bytes it clears), a tab or any other character
+    /// kept. Refused, each with its reason: no password, one too long to be one, and one with a NUL (a cleared array is
+    /// never saved over a real password) or U+FFFD (an encoding gone wrong).
+    pub(crate) fn of(name: &str, username: &str, password: Zeroizing<String>) -> Result<Save, String> {
+        if password.is_empty() {
+            return Err("Nothing to save: the form had no password".to_string());
+        }
+        if password.chars().count() > SAVE_PASSWORD_MAX {
+            return Err(format!(
+                "The password is longer than {SAVE_PASSWORD_MAX} characters: it was not saved"
+            ));
+        }
+        if password
+            .chars()
+            .any(|ch| ch == '\0' || ch == char::REPLACEMENT_CHARACTER)
         {
-            return None;
+            return Err("The password did not read whole: submit the form again".to_string());
         }
         let text = |value: &str| -> String {
             value
@@ -271,7 +277,7 @@ impl Save {
                 .trim()
                 .to_string()
         };
-        Some(Save {
+        Ok(Save {
             name: text(name),
             username: text(username),
             password,

@@ -49,6 +49,7 @@ class AutofillActivity : Activity() {
         const val EXTRA_SAVE = "org.moqui.mobile.AUTOFILL_SAVE"
         private const val STATE_NAME = "name"
         private const val STATE_USERNAME = "username"
+        private const val STATE_ERROR = "error"
     }
 
     private lateinit var request: String
@@ -70,6 +71,7 @@ class AutofillActivity : Activity() {
         intent.getStringExtra(EXTRA_SAVE)?.let { token ->
             saveToken = token
             if (AutofillSave.peek(token) == null) { finish(); return }
+            saveError = savedInstanceState?.getString(STATE_ERROR)
         }
         // the typed getParcelableExtra is Android 13's; the app runs from Android 11
         @Suppress("DEPRECATION")
@@ -128,6 +130,7 @@ class AutofillActivity : Activity() {
         super.onSaveInstanceState(outState)
         nameField?.let { outState.putString(STATE_NAME, it.text.toString()) }
         usernameField?.let { outState.putString(STATE_USERNAME, it.text.toString()) }
+        saveError?.let { outState.putString(STATE_ERROR, it) }
     }
 
     override fun onDestroy() {
@@ -229,6 +232,8 @@ class AutofillActivity : Activity() {
         list.addView(button(getString(R.string.autofill_save_not_now)) { finish() })
         // a save begun before this activity was made anew: its choices wait for its answer
         if (saveToken?.let { AutofillSave.busy(it) } == true) choices(false)
+        // a save that failed (here, or before the activity was made anew) stays said over the matches' note
+        saveError?.let { note.text = it }
     }
 
     /** The choices of the list on or off: off while a save is in flight. */
@@ -255,18 +260,23 @@ class AutofillActivity : Activity() {
         // one save at a time: the choices wait for its answer
         choices(false)
         Native.work {
-            val answer = try {
-                Native.autofillSave(dir, request, vaultId, itemId, name, username, password)
-                    ?.let { JSONObject(it) }
-                    ?: JSONObject().put("error", "The save did not finish: try again")
-            } catch (err: Exception) {
-                JSONObject().put("error", "The save did not finish: try again")
+            // the answer is posted whatever happens (an Error from the native call too), so the token never stays in
+            // flight with its choices off
+            var answer = JSONObject().put("error", "The save did not finish: try again")
+            try {
+                Native.autofillSave(dir, request, vaultId, itemId, name, username, password)?.let { answer = JSONObject(it) }
+            } catch (err: Throwable) {
+                android.util.Log.w("moqui-mobile", "Autofill: the save failed: ${err.javaClass.simpleName}")
             } finally {
                 password.fill(0)
+                val done = answer
+                main.post { AutofillSave.done(token, done) }
             }
-            main.post { AutofillSave.done(token, answer) }
         }
     }
+
+    /** The last save's error, said again over the save mode's note when the matches come after it (a remade activity). */
+    private var saveError: String? = null
 
     /** A save's answer ([AutofillSave.done]): saved, the sign-in dropped and the activity done; else said, the choices back. */
     fun saved(answer: JSONObject) {
@@ -276,7 +286,8 @@ class AutofillActivity : Activity() {
             finish()
             return
         }
-        note.text = answer.optString("error", "The save did not finish: try again")
+        saveError = answer.optString("error", "The save did not finish: try again")
+        note.text = saveError
         choices(true)
     }
 

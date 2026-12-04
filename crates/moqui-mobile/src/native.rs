@@ -354,10 +354,10 @@ pub(crate) fn autofill_save(
     request: &str,
     vault_id: &str,
     item_id: &str,
-    save: Option<crate::autofill::Save>,
+    save: Result<crate::autofill::Save, String>,
 ) -> String {
     let answer = (|| -> Result<serde_json::Value, String> {
-        let save = save.ok_or("Nothing to save: the form had no password")?;
+        let save = save?;
         let core = core_in(dir)?;
         let request = serde_json::from_str::<serde_json::Value>(request)
             .ok()
@@ -1382,13 +1382,15 @@ mod entries {
     ) -> JString<'caller> {
         env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
             let dir = client_dir(&data_dir.try_to_string(env)?);
-            let save = crate::autofill::Save::password_of(env.convert_byte_array(&password)?).and_then(|password| {
-                crate::autofill::Save::of(
-                    &name.try_to_string(env).unwrap_or_default(),
-                    &username.try_to_string(env).unwrap_or_default(),
-                    password,
-                )
-            });
+            let save = crate::autofill::Save::password_of(env.convert_byte_array(&password)?)
+                .ok_or_else(|| "The password did not read whole: submit the form again".to_string())
+                .and_then(|password| {
+                    crate::autofill::Save::of(
+                        &name.try_to_string(env).unwrap_or_default(),
+                        &username.try_to_string(env).unwrap_or_default(),
+                        password,
+                    )
+                });
             let answer = super::autofill_save(
                 &dir,
                 &request.try_to_string(env)?,

@@ -3365,9 +3365,13 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
     let save_fn = body_of(&picker_lexed, "private fun save(").expect("AutofillActivity.save");
     let work_at = save_fn.find("Native.work {").expect("the save's worker");
     assert!(save_fn[..work_at].contains("AutofillSave.passwordBytes(token)"));
+    // the bytes cleared and the answer posted in the worker's finally, an Error from the native call too, so the
+    // token never stays in flight
+    let finally_at = save_fn[work_at..].find("finally {").expect("the worker's finally") + work_at;
+    assert!(save_fn[work_at..].contains("catch (err: Throwable)"));
     assert!(
-        save_fn[work_at..].contains("password.fill(0)")
-            && save_fn[work_at..].contains("AutofillSave.done(token, answer)")
+        save_fn[finally_at..].contains("password.fill(0)")
+            && save_fn[finally_at..].contains("AutofillSave.done(token, done)")
     );
     assert!(!picker.contains("String(picked.password)"), "no String of the password");
     assert!(

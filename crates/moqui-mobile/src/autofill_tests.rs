@@ -56,21 +56,25 @@ fn a_request_names_a_package_its_certificates_and_a_site_only_a_browser_gives() 
 
 #[test]
 fn a_save_keeps_its_password_whole_and_cleans_the_rest() {
-    let password = Save::password_of("p@ss wörd".as_bytes().to_vec()).unwrap();
+    let password = Save::password_of("p@ss\twörd".as_bytes().to_vec()).unwrap();
     let save = Save::of(" My\u{7} bank ", "ann\n@example.com", password).unwrap();
     assert_eq!(save.name, "My bank");
     assert_eq!(save.username, "ann@example.com");
-    assert_eq!(save.password.as_str(), "p@ss wörd", "a password is kept whole");
+    assert_eq!(
+        save.password.as_str(),
+        "p@ss\twörd",
+        "a password is kept whole, a tab too"
+    );
     assert!(Save::password_of(vec![0xff, 0xfe]).is_none(), "not UTF-8");
-    // a cleared array (NULs), a control character, a character an encoder replaced
-    for bad in [
-        String::new(),
-        "x".repeat(1001),
-        "\0\0\0\0".to_string(),
-        "pass\nword".to_string(),
-        "pa\u{fffd}ss".to_string(),
+    // each refusal says why: none, too long, a cleared array (NULs) or a character an encoder replaced
+    for (bad, reason) in [
+        (String::new(), "no password"),
+        ("x".repeat(1001), "longer than 1000"),
+        ("\0\0\0\0".to_string(), "did not read whole"),
+        ("pa\u{fffd}ss".to_string(), "did not read whole"),
     ] {
-        assert!(Save::of("n", "u", Zeroizing::new(bad)).is_none());
+        let refused = Save::of("n", "u", Zeroizing::new(bad)).err().unwrap_or_default();
+        assert!(refused.contains(reason), "{refused}");
     }
 }
 

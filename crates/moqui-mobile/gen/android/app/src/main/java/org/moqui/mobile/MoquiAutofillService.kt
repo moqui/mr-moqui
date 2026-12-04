@@ -219,7 +219,8 @@ object AutofillSave {
     fun done(token: String, answer: JSONObject) {
         val activity = synchronized(this) {
             inFlight.remove(token)
-            shown[token]?.get().also { if (it == null) outcomes[token] = answer }
+            // kept for a remade activity only while the sign-in is held: a dropped token (Back, the timer) keeps nothing
+            shown[token]?.get().also { if (it == null && held.containsKey(token)) outcomes[token] = answer }
         }
         activity?.saved(answer)
     }
