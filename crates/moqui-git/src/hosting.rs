@@ -146,17 +146,22 @@ fn kind_of(mode: gix::objs::tree::EntryMode) -> &'static str {
 
 impl GitProvider {
     /// The branch a revision names, when it names one: empty or `HEAD` for the default branch, `refs/heads/<name>`, or
-    /// a short name that is a branch.
+    /// a short name that is a branch. A revision expression (`main~1`, `refs/heads/main^2`) names a commit, not a branch.
     fn branch_of(repo: &Repo, revision: &str) -> Result<Option<String>, Error> {
         let revision = revision.trim();
         if revision.is_empty() || revision == "HEAD" {
             return Ok(Some(repo.definition.branch.clone()));
         }
+        let full = if revision.starts_with("refs/") {
+            revision.to_string()
+        } else {
+            ops::branch_ref(revision)
+        };
+        if !full.starts_with("refs/heads/") || !valid_ref_name(&full) {
+            return Ok(None);
+        }
         if let Some(branch) = revision.strip_prefix("refs/heads/") {
             return Ok(Some(branch.to_string()));
-        }
-        if revision.starts_with("refs/") {
-            return Ok(None);
         }
         Ok(repo
             .store
