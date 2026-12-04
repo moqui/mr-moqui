@@ -1587,6 +1587,8 @@ module.exports = {
         shareFull() { return (this.shareBox.subject ? this.shareBox.subject + '\n' : '') + this.shareBox.text; },
         // the + menu's task, for a share
         shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
+        // a share's files of which one at least is of a type Files keeps (moqui-mobile share.rs FILE_TYPES)
+        shareFilesKept() { return this.shareBox.files.some((file) => file.files); },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
@@ -1750,9 +1752,12 @@ module.exports = {
         onShared(share) {
             const id = String(share.id || '');
             const files = Array.isArray(share.files) ? share.files.slice(0, 10).map((file) => ({
-                name: String((file && file.name) || ''), contentType: String((file && file.contentType) || ''), size: Number((file && file.size) || 0) })) : [];
+                name: String((file && file.name) || ''), contentType: String((file && file.contentType) || ''), size: Number((file && file.size) || 0),
+                files: !!(file && file.files === true) })) : [];
             if (!id || this.sharesTaken[id] || (!String(share.text || '').trim() && !files.length)) return;
             this.sharesTaken[id] = true;
+            // a share still open in the dialog is replaced: its copies go, as at a Cancel
+            if (this.shareBox.open) this.shareHidden();
             this.shareBox = { open: true, id, text: String(share.text || '').slice(0, 20000), subject: String(share.subject || '').slice(0, 300),
                 files, note: share.note === true, sent: false };
         },
@@ -1765,19 +1770,31 @@ module.exports = {
         },
         // the share's files sent by the app (moquiDesktop.shareSend) to Files or today's note
         shareSend(to) {
-            const desktop = host();
             const id = this.shareBox.id;
             this.shareBox.sent = true;
             this.shareBox.open = false;
+            this.shareSendId(id, to);
+        },
+        // a share's files sent; those that failed stay in the app (for 30 minutes), offered again by Retry until the
+        // person retries or discards them
+        shareSendId(id, to) {
+            const desktop = host();
             if (!desktop || !desktop.shareSend) { this.failed(t('This app does not send shared files')); return; }
             this.$q.notify({ message: t('Sending the shared files'), timeout: 2000 });
             Promise.resolve(desktop.shareSend(id, to)).then((done) => {
                 const failed = Array.isArray(done && done.failed) ? done.failed : [];
+                const skipped = Array.isArray(done && done.skipped) ? done.skipped : [];
+                const skippedText = skipped.length ? ' ' + t('Not kept in Files') + ': ' + skipped.map(String).join(', ') : '';
                 if (failed.length) {
-                    this.$q.notify({ type: 'negative', timeout: 8000,
-                        message: failed.map((file) => String(file.name) + ': ' + String(file.error)).join('; ') });
+                    this.$q.notify({ type: 'negative', timeout: 0, classes: 'm-shell-share-failed',
+                        message: failed.map((file) => String(file.name) + ': ' + String(file.error)).join('; ') + skippedText,
+                        actions: [
+                            { label: t('Retry'), color: 'white', handler: () => this.shareSendId(id, to) },
+                            { label: t('Discard'), color: 'white', handler: () => Promise.resolve(desktop.shareSend(id, 'drop')).catch(() => null) },
+                        ] });
                 } else {
-                    this.$q.notify({ type: 'positive', timeout: 4000, message: to === 'note' ? t("Kept in today's note") : t('Kept in your Files, in Shared') });
+                    this.$q.notify({ type: skipped.length ? 'warning' : 'positive', timeout: skipped.length ? 8000 : 4000,
+                        message: (to === 'note' ? t("Kept in today's note") : t('Kept in your Files, in Shared')) + skippedText });
                 }
             }, (err) => this.failed(err));
         },
@@ -3903,15 +3920,21 @@ module.exports = {
                                         return (_openBlock(), _createElementBlock("div", {
                                           key: index,
                                           class: "ellipsis"
-                                        }, _toDisplayString(file.name) + " (" + _toDisplayString(_ctx.shareSize(file.size)) + ")", 1))
-                                      }), 128))
+                                        }, _toDisplayString(file.name) + " (" + _toDisplayString(_ctx.shareSize(file.size)) + ")" + _toDisplayString(file.files ? '' : ' · ' + _ctx.t('not kept in Files')), 1))
+                                      }), 128)),
+                                      (!_ctx.shareFilesKept)
+                                        ? (_openBlock(), _createElementBlock("div", {
+                                            key: 0,
+                                            class: "m-muted m-shell-share-files-none"
+                                          }, _toDisplayString(_ctx.t('Files keeps images, PDFs, text and office documents.')), 1))
+                                        : _createCommentVNode("", true)
                                     ]),
                                     _: 1
                                   }))
                                 : _createCommentVNode("", true),
                               _createVNode(_component_q_list, null, {
                                 default: _withCtx(() => [
-                                  (_ctx.shareBox.files.length)
+                                  (_ctx.shareFilesKept)
                                     ? (_openBlock(), _createBlock(_component_q_item, {
                                         key: 0,
                                         clickable: "",

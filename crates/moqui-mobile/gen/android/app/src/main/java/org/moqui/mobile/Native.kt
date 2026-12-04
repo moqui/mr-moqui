@@ -97,6 +97,14 @@ object Native {
      */
     @JvmStatic external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
     /**
+     * A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`): to `itemId`'s password, or
+     * as a new one in `vaultId` when `itemId` is ""; the password apart from the JSON as UTF-8 bytes the caller clears.
+     * Answers `{"saved": true}` or `{"error"}`. Never on the main thread.
+     */
+    @JvmStatic external fun autofillSave(
+        dataDir: String, request: String, vaultId: String, itemId: String, name: String, username: String, password: ByteArray,
+    ): String?
+    /**
      * Download `revision` of an account's offline map package ([PackageDownloadWorker], plans/archive/Maps-Offline.md §2.4), on
      * the worker's thread: [PackageDownloadRules.DONE] when it ended (installed, refused, cancelled, stale), or
      * [PackageDownloadRules.RETRY] to be tried again from its kept part. `runner` is the work's id; on its `last` run a

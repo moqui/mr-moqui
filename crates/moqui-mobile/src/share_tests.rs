@@ -19,8 +19,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    clean_name, clean_type, files_of, multipart, note_body, note_fits, told, Kept, SharedFile, FILES_KEEP_MS,
-    FILES_MAX, FILE_MAX, KEEP_MS, KEPT_MAX, NOTE_IMAGE_MAX, TEXT_MAX,
+    clean_name, clean_type, files_keep, files_of, multipart, note_body, note_fits, told, Kept, SharedFile,
+    FILES_KEEP_MS, FILES_MAX, FILE_MAX, FILE_TYPES, KEEP_MS, KEPT_MAX, NOTE_IMAGE_MAX, TEXT_MAX,
 };
 
 /// A scratch share folder (`.../<name>/share`), empty.
@@ -193,6 +193,46 @@ fn images_fit_a_note_within_its_limits_and_go_as_its_files() {
     assert_eq!(body["images"][0]["url"], url);
     assert_eq!(body["images"][0]["data"], "AQID");
     assert_eq!(body["sourceTitle"], "photo.jpg");
+}
+
+/// Share to offers Files only for what `capture#File` keeps: its list of a shared file's types is this one.
+#[test]
+fn files_are_offered_only_for_the_types_the_server_keeps() {
+    let services =
+        include_str!("../../../runtime/components/base/framework/service/org/moqui/resource/FileServices.xml");
+    let capture = &services[services.find("<service verb=\"capture\" noun=\"File\">").unwrap()..];
+    let capture = &capture[..capture.find("</service>").unwrap()];
+    let server: Vec<&str> = capture
+        .split('\'')
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter(|pair| pair[1].trim_start().starts_with(": {extension"))
+        .map(|pair| pair[0])
+        .collect();
+    let mut ours: Vec<&str> = FILE_TYPES.to_vec();
+    let mut theirs = server.clone();
+    ours.sort_unstable();
+    theirs.sort_unstable();
+    theirs.dedup();
+    assert_eq!(ours, theirs, "share.rs FILE_TYPES and capture#File's types");
+    assert!(files_keep("image/heic") && !files_keep("video/mp4") && !files_keep("application/zip"));
+    assert!(!files_keep("application/octet-stream"));
+    let dir = share_dir("types");
+    let mut kept = Kept::default();
+    let shared = kept
+        .add(
+            "",
+            "",
+            vec![
+                file(&copy(&dir, "t1", 3), "video/mp4", 3),
+                file(&copy(&dir, "t2", 3), "application/pdf", 3),
+            ],
+            0,
+        )
+        .unwrap();
+    let shown = told(&shared);
+    assert_eq!(shown["files"][0]["files"], false, "a video is not kept in Files");
+    assert_eq!(shown["files"][1]["files"], true);
 }
 
 #[test]

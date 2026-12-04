@@ -245,7 +245,7 @@ feature("a shared file is kept in Shared by its own name, of a type on the list 
         noteSize == 13
         docx.path.startsWith("Shared/Report")
         docx.path.endsWith(".docx")
-        liar.error.includes("not the file it says")
+        liar.error.includes("The shared file is not the file it says")
         binary.error.includes("not the file it says")
         html.error.includes("not kept in Files")
         program.error.includes("not kept in Files")

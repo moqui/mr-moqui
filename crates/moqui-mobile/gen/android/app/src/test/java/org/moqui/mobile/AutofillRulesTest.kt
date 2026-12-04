@@ -58,4 +58,10 @@ class AutofillRulesTest {
         assertNull("no password, nothing to save", AutofillRules.pick(listOf(AutofillRules.USERNAME to "ann", AutofillRules.PASSWORD to null)))
         assertNull(AutofillRules.pick(listOf(AutofillRules.PASSWORD to "x".repeat(AutofillRules.PASSWORD_MAX + 1))))
     }
+
+    @Test
+    fun aPasswordGoesToRustAsItsUtf8Bytes() {
+        assertArrayEquals("pä🔑ss".toByteArray(Charsets.UTF_8), AutofillRules.utf8("pä🔑ss".toCharArray()))
+        assertArrayEquals(ByteArray(0), AutofillRules.utf8(CharArray(0)))
+    }
 }

@@ -55,6 +55,33 @@ pub(crate) const NOTE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp
 pub(crate) const NOTE_IMAGE_MAX: u64 = 2 * 1024 * 1024;
 pub(crate) const NOTE_IMAGES_MAX: usize = 20;
 pub(crate) const NOTE_ALL_MAX: u64 = 7 * 1024 * 1024;
+/// The types `capture#File` keeps of a shared file (its `SHARED` list, by their first bytes): Share to offers Files
+/// only for these, and sends no other.
+pub(crate) const FILE_TYPES: [&str; 18] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
+    "application/msword",
+    "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint",
+];
+
+/// Whether Files keeps a shared file of `content_type`.
+pub(crate) fn files_keep(content_type: &str) -> bool {
+    FILE_TYPES.contains(&content_type)
+}
 /// How long one file's upload may take.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 /// The longest file name kept, in characters.
@@ -271,7 +298,10 @@ pub(crate) fn told(shared: &Shared) -> Value {
     let files: Vec<Value> = shared
         .files
         .iter()
-        .map(|file| json!({ "name": file.name, "contentType": file.content_type, "size": file.size }))
+        .map(|file| {
+            json!({ "name": file.name, "contentType": file.content_type, "size": file.size,
+                    "files": files_keep(&file.content_type) })
+        })
         .collect();
     json!({ "id": shared.id, "text": shared.text, "subject": shared.subject, "files": files,
             "note": note_fits(&shared.files) })
@@ -445,8 +475,14 @@ pub(crate) fn send(core: &Client, id: u64, to: &str) -> Result<Value, String> {
         "files" => {
             let mut kept = Vec::new();
             let mut failed = Vec::new();
+            let mut skipped = Vec::new();
             let mut left = Vec::new();
             for file in &shared.files {
+                // a type Files does not keep is not sent; its copy goes with the share's
+                if !files_keep(&file.content_type) {
+                    skipped.push(json!(file.name));
+                    continue;
+                }
                 let sent = std::fs::read(&file.path)
                     .map_err(|err| format!("not read: {err}"))
                     .and_then(|bytes| {
@@ -472,7 +508,8 @@ pub(crate) fn send(core: &Client, id: u64, to: &str) -> Result<Value, String> {
                 }
             }
             moqui_lib::sync::lock(&KEPT).done(id, &left);
-            Ok(json!({ "kept": kept, "failed": failed }))
+            // a failed file stays for a Retry (the same call again) until FILES_KEEP_MS, or a drop
+            Ok(json!({ "kept": kept, "failed": failed, "skipped": skipped }))
         }
         other => Err(format!("Not a place to share to: {other}")),
     }

@@ -1474,7 +1474,7 @@ along with this software (see the LICENSE.md file). If not, see
             const extension = type.extension
             let bytes = null
             if (file != null && file !== '') {
-                if (file.size != null && Number(file.size) > MAX) { ec.message.addError(ec.l10n.localize('A capture is at most 20 MB')); return }
+                if (file.size != null && Number(file.size) > MAX) { ec.message.addError(ec.l10n.localize(shared ? 'A shared file is at most 20 MB' : 'A capture is at most 20 MB')); return }
                 try {
                     bytes = typeof file.getInputStream === 'function' ? file.getInputStream().readAllBytes()
                         : typeof file.readAllBytes === 'function' ? file.readAllBytes() : null
@@ -1482,10 +1482,10 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 try { bytes = StringUtilities.base64Decode(String(data || '')) } catch (err) { bytes = null }
             }
-            if (!bytes || !bytes.length) { ec.message.addError(ec.l10n.localize('Nothing to keep: the capture is empty')); return }
-            if (bytes.length > MAX) { ec.message.addError(ec.l10n.localize('A capture is at most 20 MB')); return }
+            if (!bytes || !bytes.length) { ec.message.addError(ec.l10n.localize(shared ? 'Nothing to keep: the shared file is empty' : 'Nothing to keep: the capture is empty')); return }
+            if (bytes.length > MAX) { ec.message.addError(ec.l10n.localize(shared ? 'A shared file is at most 20 MB' : 'A capture is at most 20 MB')); return }
             // the file's start says what it is: a PNG's signature, a PDF's header, and the others'
-            if (!type.is(bytes)) { ec.message.addError(ec.l10n.localize('The capture is not the file it says it is')); return }
+            if (!type.is(bytes)) { ec.message.addError(ec.l10n.localize(shared ? 'The shared file is not the file it says it is' : 'The capture is not the file it says it is')); return }
             const drive = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call()
             if (ec.message.hasError() || !drive.driveId) return
             driveId = drive.driveId

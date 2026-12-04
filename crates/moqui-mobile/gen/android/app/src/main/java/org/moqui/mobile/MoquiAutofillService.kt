@@ -9,6 +9,8 @@ import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
@@ -146,35 +148,32 @@ class MoquiAutofillService : AutofillService() {
 
 /**
  * A sign-in to save held in the app's process between the save request and [AutofillActivity]'s save mode, by a random
- * token the intent carries: no value goes through the OS. Each is taken once, and one not taken within
- * [KEEP_MS] is cleared.
+ * token the intent carries: no value goes through the OS. The activity reads it ([peek]) for as long as it is there,
+ * again when it is made anew (a rotation, a theme or font change), and [drop]s it when the save is done or the person
+ * leaves; one not dropped within [KEEP_MS] is cleared by a timer, whether or not the activity ever opened.
  */
 object AutofillSave {
     private const val KEEP_MS = 10 * 60_000L
 
-    private class Held(val picked: AutofillRules.Picked, val at: Long)
-
-    private val held = HashMap<String, Held>()
+    private val held = HashMap<String, AutofillRules.Picked>()
+    private val timer = Handler(Looper.getMainLooper())
 
     @Synchronized
     fun hold(picked: AutofillRules.Picked): String {
-        sweep()
         val token = UUID.randomUUID().toString()
-        held[token] = Held(picked, System.currentTimeMillis())
+        held[token] = picked
+        timer.postDelayed({ drop(token) }, KEEP_MS)
         return token
     }
 
+    /** The sign-in of `token`, left held; null when it was dropped or its time passed. */
     @Synchronized
-    fun take(token: String): AutofillRules.Picked? {
-        sweep()
-        return held.remove(token)?.picked
-    }
+    fun peek(token: String): AutofillRules.Picked? = held[token]
 
-    private fun sweep() {
-        val old = System.currentTimeMillis() - KEEP_MS
-        held.entries.removeAll { (_, entry) ->
-            (entry.at < old).also { gone -> if (gone) entry.picked.password.fill('\u0000') }
-        }
+    /** The sign-in of `token` gone, its password cleared. */
+    @Synchronized
+    fun drop(token: String) {
+        held.remove(token)?.password?.fill('\u0000')
     }
 }
 
@@ -245,12 +244,20 @@ object AutofillFields {
         node.inputType,
     )
 
-    /** The SHA-256 of `pkg`'s signing certificates (its current signers), lower-case hex; none when it is not found. */
+    /**
+     * The SHA-256 of `pkg`'s signing certificates, lower-case hex, the current signer first; none when it is not found.
+     * A rotated app's history comes oldest first from Android, so it is reversed: Rust pins an app it adds or saves to
+     * the first (src/autofill.rs), never a retired key, and matches an item by any of them.
+     */
     fun certificates(manager: PackageManager, pkg: String): List<String> = try {
         val info = manager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
         val signing = info.signingInfo ?: return emptyList()
-        val signers = if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
-        signers.orEmpty().map { signature ->
+        val signers = if (signing.hasMultipleSigners()) {
+            signing.apkContentsSigners.orEmpty().toList()
+        } else {
+            signing.signingCertificateHistory.orEmpty().reversed()
+        }
+        signers.map { signature ->
             MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
         }
     } catch (err: PackageManager.NameNotFoundException) {

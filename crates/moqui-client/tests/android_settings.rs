@@ -3355,7 +3355,17 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
         !fill.contains("response.setAuthentication("),
         "a response's authentication would need a response back"
     );
-    assert!(picker.contains("AutofillSave.take(token)") && picker.contains("call(\"save\", vaultId, itemId, body)"));
+    // the held sign-in: read while the activity is made anew, dropped when the person leaves or saves, and by a timer
+    // whether or not the activity opened; its password to Rust as bytes apart from the JSON, cleared after
+    assert!(picker.contains("AutofillSave.peek(") && !picker.contains("AutofillSave.take("));
+    assert!(picker.contains("if (!isChangingConfigurations) saveToken?.let { AutofillSave.drop(it) }"));
+    assert!(picker.contains("AutofillRules.utf8(picked.password)") && picker.contains("password.fill(0)"));
+    assert!(!picker.contains("String(picked.password)"), "no String of the password");
+    let holder = body_of(&service_source, "fun hold(").expect("AutofillSave.hold");
+    assert!(holder.contains("timer.postDelayed({ drop(token) }, KEEP_MS)"));
+    // a rotated app's signers newest first, so Rust pins the current key
+    assert!(read(&kotlin.join("MoquiAutofillService.kt"))
+        .contains("signing.signingCertificateHistory.orEmpty().reversed()"));
     // the vault key's prompt over the autofill's activity, before the app's own (kept in the background too)
     assert!(read(&kotlin.join("KeyVault.kt")).contains("promptActivity?.get() ?: CallManager.appActivity()"));
     // the names Rust exports, as Kotlin declares them
@@ -3364,10 +3374,15 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
     assert!(native.contains(
         "external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?"
     ));
+    assert!(
+        native.contains("external fun autofillSave(")
+            && native.contains("name: String, username: String, password: ByteArray,")
+    );
     let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
     for name in [
         "Java_org_moqui_mobile_Native_shared",
-        "Java_org_moqui_mobile_Native_autofill",
+        "Java_org_moqui_mobile_Native_autofill<",
+        "Java_org_moqui_mobile_Native_autofillSave<",
     ] {
         assert!(rust.contains(name), "{name}");
     }

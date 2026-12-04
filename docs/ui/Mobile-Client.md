@@ -919,22 +919,27 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   `SharedFiles`. `ShareRules` allows only another app's `content:` address: no `file:`, no provider of the app's own,
   none the app reads by its own permissions. It takes at most 10 files, each at most 20 MB (the server's limit), and
   60 MB in all. `src/share.rs` keeps the share and tells the shell's Share to its text and its files' names, types and
-  sizes, never their paths. Text goes to today's note in Knowledge, a task, a chat room or a mail. Files go to Files,
-  and images that fit (PNG, JPEG, WebP or GIF, each at most 2 MB, 7 MB in all) can go to today's note as its files.
-  The app sends them itself with the account's key (`share_send`, `moquiDesktop.shareSend`), never through the page.
-  Files go as a multipart upload to `/rest/s1/moqui/files/capture` (`capture#File` with `fileName`, kept in the
-  user's Files under Shared). A note's images go to `/rest/s1/moqui/wiki/capture` (`capture#WikiPage` `images`). A
-  copy is deleted once sent, on Cancel, or after 30 minutes. One that failed stays for that time.
+  sizes, never their paths. Text goes to today's note in Knowledge, a task, a chat room or a mail. Files go to Files
+  when their type is one it keeps (`share.rs` `FILE_TYPES`: images, PDF, text, office documents; Share to marks the
+  others and sends none of them), and images that fit (PNG, JPEG, WebP or GIF, each at most 2 MB, 7 MB in all) can go
+  to today's note as its files. The app sends them itself with the account's key (`share_send`,
+  `moquiDesktop.shareSend`), never through the page. Files go as a multipart upload to `/rest/s1/moqui/files/capture`
+  (`capture#File` with `fileName`, kept in the user's Files under Shared). A note's images go to
+  `/rest/s1/moqui/wiki/capture` (`capture#WikiPage` `images`). A copy is deleted once sent, on Cancel, when another
+  share replaces the dialog, or after 30 minutes. A file that failed stays for that time, offered again by Retry
+  (or Discard) on the failure's notice.
 - **Autofill service** (Android 11 and later). `MoquiAutofillService` answers one entry, a dataset whose
   authentication is `AutofillActivity`. That activity opens the vault from device memory (the key's prompt over it),
   lists what `src/autofill.rs` allows and answers the picked sign-in as the dataset that fills. The answer also
   names the password field to save (`SaveInfo`). The OS's save request reads the username and the password (a new
   password before the current one) from the request's screens. It holds them in the process by a token
-  (`AutofillSave`), and opens `AutofillActivity`'s save mode. There the person names the sign-in and, after the
-  unlock, updates a matching item's password or saves a new sign-in in an open vault (`Native.autofill` `save`:
-  `host_set_password`, `host_new_login`). A browser's sign-in is saved for its site (a known browser only), an app's
-  for `androidapp://<package>#sha256=<fingerprint>`. The password goes to Rust once and is cleared in Kotlin and in
-  Rust.
+  (`AutofillSave`, cleared by a timer after 10 minutes), and opens `AutofillActivity`'s save mode, which keeps it
+  while it is made anew (a rotation, a theme or font change). There the person names the sign-in (by default the
+  site Rust's rules give, else the app's label) and, after the unlock, updates a matching item's password or saves a
+  new sign-in in an open vault (`Native.autofillSave`: `host_set_password`, `host_new_login`). A browser's sign-in
+  is saved for its site (a known browser only), an app's for `androidapp://<package>#sha256=<fingerprint>` of its
+  current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
+  bytes, and is cleared in Kotlin and in Rust.
 
 ## Known gaps (MT1)
 

@@ -64,4 +64,16 @@ object AutofillRules {
         val username = filled.lastOrNull { it.first == USERNAME }?.second?.toString()?.trim()?.take(USERNAME_MAX) ?: ""
         return Picked(username, CharArray(password.length) { password[it] })
     }
+
+    /**
+     * A password's UTF-8 bytes for `Native.autofillSave`, made with no String of it and the encoder's buffer cleared;
+     * the caller clears the array it gets.
+     */
+    fun utf8(password: CharArray): ByteArray {
+        val encoded = Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(password))
+        val bytes = ByteArray(encoded.remaining())
+        encoded.get(bytes)
+        if (encoded.hasArray()) encoded.array().fill(0)
+        return bytes
+    }
 }

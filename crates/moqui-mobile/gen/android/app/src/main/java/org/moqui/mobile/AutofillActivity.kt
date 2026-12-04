@@ -36,7 +36,9 @@ import java.lang.ref.WeakReference
  *
  * Its save mode ([EXTRA_SAVE], the OS's save request): the sign-in typed is held in the process ([AutofillSave]); the
  * person names it, and after the unlock picks a vault for a new sign-in or a matching one whose password is updated
- * (src/autofill.rs `save`). The password is cleared when it is saved or the activity goes.
+ * (src/autofill.rs `save`). The sign-in stays held while the activity is made anew (a rotation, a theme or font
+ * change, a resized window); its password is cleared when it is saved, when the person leaves, or after
+ * [AutofillSave]'s time.
  */
 @RequiresApi(Build.VERSION_CODES.R)
 class AutofillActivity : Activity() {
@@ -45,12 +47,16 @@ class AutofillActivity : Activity() {
         const val EXTRA_USERNAME_ID = "org.moqui.mobile.AUTOFILL_USERNAME"
         const val EXTRA_PASSWORD_ID = "org.moqui.mobile.AUTOFILL_PASSWORD"
         const val EXTRA_SAVE = "org.moqui.mobile.AUTOFILL_SAVE"
+        private const val STATE_NAME = "name"
+        private const val STATE_USERNAME = "username"
     }
 
     private lateinit var request: String
     private var usernameId: AutofillId? = null
     private var passwordId: AutofillId? = null
-    private var saving: AutofillRules.Picked? = null
+    /** The save's token ([AutofillSave]), whose sign-in stays held while this activity is made anew. */
+    private var saveToken: String? = null
+    private val saving: AutofillRules.Picked? get() = saveToken?.let { AutofillSave.peek(it) }
     private var nameField: EditText? = null
     private var usernameField: EditText? = null
     private lateinit var list: LinearLayout
@@ -62,7 +68,8 @@ class AutofillActivity : Activity() {
         ObscuredTouches.refuse(window.decorView)
         request = intent.getStringExtra(EXTRA_REQUEST) ?: run { finish(); return }
         intent.getStringExtra(EXTRA_SAVE)?.let { token ->
-            saving = AutofillSave.take(token) ?: run { finish(); return }
+            saveToken = token
+            if (AutofillSave.peek(token) == null) { finish(); return }
         }
         // the typed getParcelableExtra is Android 13's; the app runs from Android 11
         @Suppress("DEPRECATION")
@@ -78,15 +85,17 @@ class AutofillActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(note) }
         saving?.let { picked ->
             val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 0, 32, 0) }
+            // what the person typed is kept over a remake of the activity (onSaveInstanceState); the name is filled
+            // when the matches say the site (showSave)
             nameField = EditText(this).apply {
                 hint = getString(R.string.autofill_save_name)
-                setText(defaultName())
+                setText(savedInstanceState?.getString(STATE_NAME) ?: "")
                 inputType = InputType.TYPE_CLASS_TEXT
                 importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
             }
             usernameField = EditText(this).apply {
                 hint = getString(R.string.autofill_save_username)
-                setText(picked.username)
+                setText(savedInstanceState?.getString(STATE_USERNAME) ?: picked.username)
                 inputType = InputType.TYPE_CLASS_TEXT
                 importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
             }
@@ -110,17 +119,26 @@ class AutofillActivity : Activity() {
         if (KeyVault.promptActivity?.get() === this) KeyVault.promptActivity = null
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        nameField?.let { outState.putString(STATE_NAME, it.text.toString()) }
+        usernameField?.let { outState.putString(STATE_USERNAME, it.text.toString()) }
+    }
+
     override fun onDestroy() {
-        saving?.password?.fill('\u0000')
-        saving = null
+        // made anew (a rotation, a theme, a font size, a window resized): the save stays held for the new one; else
+        // the person left (Not now, Back, the task gone) and the sign-in goes
+        if (!isChangingConfigurations) saveToken?.let { AutofillSave.drop(it) }
         super.onDestroy()
     }
 
-    /** A new sign-in's name: the browser's site, else the app's label, else its package. */
-    private fun defaultName(): String {
-        val json = try { JSONObject(request) } catch (err: Exception) { return "" }
-        json.optString("webDomain", "").takeIf { it.isNotBlank() && it != "null" }?.let { return it }
-        val pkg = json.optString("package", "")
+    /**
+     * A new sign-in's name: the site Rust's rules give (a known browser's, never a domain an app's own web view
+     * claims), else the app's label, else its package.
+     */
+    private fun defaultName(site: String?): String {
+        site?.let { return it }
+        val pkg = try { JSONObject(request).optString("package", "") } catch (err: Exception) { "" }
         return try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         } catch (err: Exception) {
@@ -184,6 +202,7 @@ class AutofillActivity : Activity() {
         if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
         val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
         note.text = getString(R.string.autofill_save) + (site?.let { " for $it" } ?: "")
+        nameField?.takeIf { it.text.isNullOrBlank() }?.setText(defaultName(site))
         val typed = saving?.username ?: ""
         val items = answer.optJSONArray("items")
         val matches = (0 until (items?.length() ?: 0)).map { items!!.getJSONObject(it) }
@@ -202,28 +221,32 @@ class AutofillActivity : Activity() {
         list.addView(button(getString(R.string.autofill_save_not_now)) { finish() })
     }
 
-    /** The sign-in saved where the person picked: the password goes to Rust once, then is cleared. */
+    /**
+     * The sign-in saved where the person picked: the password goes to Rust once, as its own UTF-8 bytes (never in a
+     * String or the JSON), cleared when the call returns; the held sign-in is dropped once it is saved.
+     */
     private fun save(vaultId: String, itemId: String) {
-        val picked = saving ?: return
+        val token = saveToken ?: return
+        val picked = saving ?: run { note.text = "The sign-in to save is gone: submit the form again"; return }
         val name = nameField?.text?.toString() ?: ""
         val username = usernameField?.text?.toString() ?: picked.username
         // one save at a time: the choices wait for its answer
         val enable = { on: Boolean -> for (i in 0 until list.childCount) list.getChildAt(i).isEnabled = on }
         enable(false)
         Native.work {
-            val body = JSONObject(request).put(
-                "save",
-                JSONObject().put("name", name).put("username", username).put("password", String(picked.password)),
-            ).toString()
-            val answer = call("save", vaultId, itemId, body)
+            val password = AutofillRules.utf8(picked.password)
+            val answer = try {
+                JSONObject(Native.autofillSave(Native.dataDir(this), request, vaultId, itemId, name, username, password) ?: "{}")
+            } finally {
+                password.fill(0)
+            }
             runOnUiThread {
                 if (answer.has("error")) {
                     note.text = answer.optString("error")
                     enable(true)
                     return@runOnUiThread
                 }
-                picked.password.fill('\u0000')
-                saving = null
+                AutofillSave.drop(token)
                 Toast.makeText(this, getString(R.string.autofill_saved), Toast.LENGTH_SHORT).show()
                 finish()
             }

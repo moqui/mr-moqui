@@ -13,10 +13,12 @@
  */
 
 //! The autofill service's requests as the native half reads them (plans/Autofill-Tools.md §3.12): a package Android
-//! allows and its certificates, and a site taken only from a known browser; a save's password taken out of its JSON,
-//! and the website or app a saved sign-in is for.
+//! allows and its certificates, and a site taken only from a known browser; a save's password kept whole, apart from
+//! its JSON, and the website or app a saved sign-in is for.
 
 use serde_json::json;
+
+use zeroize::Zeroizing;
 
 use super::{open_vaults, save_uri, Request, Save};
 
@@ -53,26 +55,15 @@ fn a_request_names_a_package_its_certificates_and_a_site_only_a_browser_gives() 
 }
 
 #[test]
-fn a_save_takes_the_password_out_of_the_request_and_cleans_the_rest() {
-    let mut json = json!({ "package": "com.example.app", "certificates": [APP],
-                           "save": { "name": " My\u{7} bank ", "username": "ann\n@example.com", "password": "p@ss word" } });
-    let save = Save::take(&mut json).unwrap();
+fn a_save_keeps_its_password_whole_and_cleans_the_rest() {
+    let password = Save::password_of("p@ss wörd".as_bytes().to_vec()).unwrap();
+    let save = Save::of(" My\u{7} bank ", "ann\n@example.com", password).unwrap();
     assert_eq!(save.name, "My bank");
     assert_eq!(save.username, "ann@example.com");
-    assert_eq!(save.password.as_str(), "p@ss word", "a password is kept whole");
-    assert_eq!(
-        json["save"]["password"],
-        serde_json::Value::Null,
-        "taken out of the JSON"
-    );
-    assert!(Request::of(&json).is_some(), "the rest is still the request");
-    for mut bad in [
-        json!({ "save": { "username": "ann" } }),
-        json!({ "save": { "password": "" } }),
-        json!({ "save": { "password": 12 } }),
-        json!({ "save": { "password": "x".repeat(1001) } }),
-    ] {
-        assert!(Save::take(&mut bad).is_none(), "{bad}");
+    assert_eq!(save.password.as_str(), "p@ss wörd", "a password is kept whole");
+    assert!(Save::password_of(vec![0xff, 0xfe]).is_none(), "not UTF-8");
+    for bad in [String::new(), "x".repeat(1001)] {
+        assert!(Save::of("n", "u", Zeroizing::new(bad)).is_none());
     }
 }
 
@@ -138,4 +129,27 @@ fn the_open_vaults_are_where_a_new_sign_in_goes() {
         vec![json!({ "vaultId": "v1", "name": "Personal" })]
     );
     assert!(open_vaults(&json!({ "open": false })).is_empty());
+}
+
+#[test]
+fn an_app_is_saved_with_its_current_signer_and_matched_by_any_of_its_history() {
+    // AutofillFields.certificates hands a rotated app's history newest first
+    let old = "00".repeat(32);
+    let request = Request::of(&json!({ "package": "com.example.app", "certificates": [APP, old] })).unwrap();
+    assert_eq!(
+        save_uri(&request).unwrap(),
+        format!("androidapp://com.example.app#sha256={APP}"),
+        "pinned to the current key, never a retired one"
+    );
+    for uri in [
+        format!("androidapp://com.example.app#sha256={APP}"),
+        format!("androidapp://com.example.app#sha256={old}"),
+    ] {
+        let item = moqui_vault::fill::ItemUri::new(uri, moqui_vault::fill::Match::Domain);
+        assert!(moqui_vault::fill::app::app_matches(
+            &item,
+            &request.package,
+            &request.certificates
+        ));
+    }
 }

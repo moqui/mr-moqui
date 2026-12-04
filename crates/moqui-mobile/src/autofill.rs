@@ -41,6 +41,9 @@ const CERTIFICATES_MAX: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
     pub(crate) package: String,
+    /// The app's signing certificates, its current signer first (`AutofillFields.certificates`: a rotated app's
+    /// history newest first), so an app added to an item or saved is pinned to its current key, never a retired one;
+    /// a match takes any of them (`fill::app::app_matches`).
     pub(crate) certificates: Vec<String>,
     pub(crate) web_domain: Option<String>,
     pub(crate) web_scheme: Option<String>,
@@ -246,21 +249,15 @@ pub(crate) struct Save {
 }
 
 impl Save {
-    /// The `save` of the service's JSON, taken out of it (so the password is not left in the JSON's own string): its
-    /// name and username clipped and of no control character, its password whole. `None` with no password, or one too
-    /// long to be one.
-    pub(crate) fn take(json: &mut Value) -> Option<Save> {
-        let password = match json["save"]["password"].take() {
-            Value::String(text) => Zeroizing::new(text),
-            _ => return None,
-        };
+    /// A save of the name and username the person gave, clipped and of no control character, and the password whole
+    /// (`Native.autofillSave` hands it apart from the rest, as UTF-8 bytes it clears). `None` with no password, or one
+    /// too long to be one.
+    pub(crate) fn of(name: &str, username: &str, password: Zeroizing<String>) -> Option<Save> {
         if password.is_empty() || password.chars().count() > SAVE_PASSWORD_MAX {
             return None;
         }
-        let text = |value: &Value| -> String {
+        let text = |value: &str| -> String {
             value
-                .as_str()
-                .unwrap_or("")
                 .chars()
                 .filter(|ch| !ch.is_control())
                 .take(SAVE_TEXT_MAX)
@@ -269,10 +266,22 @@ impl Save {
                 .to_string()
         };
         Some(Save {
-            name: text(&json["save"]["name"]),
-            username: text(&json["save"]["username"]),
+            name: text(name),
+            username: text(username),
             password,
         })
+    }
+
+    /// A password's UTF-8 bytes as a string, with no copy left behind: `None` (the bytes cleared) when they are not
+    /// UTF-8.
+    pub(crate) fn password_of(bytes: Vec<u8>) -> Option<Zeroizing<String>> {
+        match String::from_utf8(bytes) {
+            Ok(text) => Some(Zeroizing::new(text)),
+            Err(err) => {
+                let _ = Zeroizing::new(err.into_bytes());
+                None
+            }
+        }
     }
 }
 
