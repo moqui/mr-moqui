@@ -21,6 +21,8 @@ The steps (--steps picks some, in this order):
   save mode turned (the rotation) while it shows, "New sign-in in <vault>": the item is in the vault (read in the app);
 - save-update: on the sign-in page the filled password changed and the form sent; "Update the password of <item>": the
   item's new password is read in the app;
+- relock: with the app stopped, a fill opens the vault in the process the OS started for the service; a second fill
+  asks nothing; after the power button and the PIN the next fill asks for the finger again, the same process running;
 - share-text: a link shared to the app (`am start` SEND, as another app does): the shell's Share to, today's note: the
   note holds it (the server's REST);
 - share-image: a PNG in MediaStore shared by its content: address: Share to, Files: the file is in the user's Shared
@@ -609,6 +611,39 @@ def step_fill():
            f"{filled}; the clipboard's code {pasted} is the item's TOTP code")
 
 
+def fill_once(path):
+    """A fill on the site's sign-in page: the entry, the unlock when the vault is locked (whether it asked), the pick,
+    the form filled."""
+    chrome_open(path)
+    tap(autofill_entry())
+    prompted = unlock_in_activity()
+    tap(wait_node("the site's sign-in", r"^Walk site · walker$", 30, package=APP))
+    chrome.wait("the form filled", lambda: (form_values("#pass") or {}).get("#pass") or None, 20)
+    return prompted
+
+
+def step_relock():
+    """The vault opened in a process the OS started for the autofill alone locks with the phone's lock: filled once
+    (the finger), the power button and the PIN, then the next fill asks again, the same process still running."""
+    adb("shell", "am", "force-stop", APP)
+    first = fill_once("login.html?relock=1")
+    pid = w.app_pid()
+    again = fill_once("login.html?relock=2")
+    if not first or again:
+        fail(f"the first fill asks for the unlock and a second one at once does not (asked: {first}, {again})")
+    adb("shell", "input", "keyevent", "KEYCODE_POWER")
+    time.sleep(3)
+    keep("relock-screen-off", f"filled from the service's process {pid}; the power button pressed")
+    w.unlock_phone()
+    phone.wait("Chrome in front after the PIN", lambda: w.foreground_app() == CHROME or None, 20)
+    after = fill_once("login.html?relock=3")
+    if not after or w.app_pid() != pid:
+        fail(f"after the phone's lock the fill asks for the unlock again, in the same process (asked: {after}, process "
+             f"{pid} then {w.app_pid()})")
+    passed("relock", f"the app stopped; a fill opened the vault in the service's process {pid} (the finger), a second one "
+           "filled with no prompt; the power button and the PIN; the next fill asked for the finger again, the same process")
+
+
 def save_mode(wanted, rotate_once=False):
     """The OS's offer, Save, and AutofillActivity's save mode answered with `wanted` (the rotation first, once)."""
     offer, title = save_prompt()
@@ -917,7 +952,7 @@ def step_passkey():
 
 STEPS = [
     ("lock", step_lock), ("vault", step_vault), ("chrome", step_chrome), ("fill", step_fill), ("save-new", step_save_new),
-    ("save-update", step_save_update), ("share-text", step_share_text), ("share-image", step_share_image),
+    ("save-update", step_save_update), ("relock", step_relock), ("share-text", step_share_text), ("share-image", step_share_image),
     ("provider", step_provider), ("password-sheet", step_password_sheet), ("passkey", step_passkey),
     ("desktop-passkey", step_desktop_passkey),
 ]

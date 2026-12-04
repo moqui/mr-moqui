@@ -11,7 +11,8 @@
 #     and its key remembered on the phone; the app made Android's autofill service and Chrome set to "Autofill using
 #     another service"; with the app stopped, Chrome's sign-in form filled through "Sign in with MR Moqui" (the unlock by
 #     the finger, the pick), the code on the clipboard; a sign-up saved as a new sign-in from the OS's offer (the save
-#     screen turned while it shows) and a changed password saved over the item; a link shared to today's note and a PNG
+#     screen turned while it shows) and a changed password saved over the item; the vault locked by the phone's lock in
+#     the process the OS started for the service (the next fill asks again); a link shared to today's note and a PNG
 #     shared from the Files app to the user's Files, each checked on the server; then the app made the preferred
 #     Credential Manager service in Settings, a password through the provider's sheet (navigator.credentials.get), and a
 #     passkey made and used on http://localhost through its create and get sheets, the assertion verified here;
@@ -19,7 +20,7 @@
 # It needs mr-boss (and mr-mantle) in runtime/components/addon and Chrome on the emulator. Not part of ./moq test-all or
 # accept-all; run it when asked or when the walk changes (about 4 minutes once the server's data is saved):
 #   ./moq android emulator && ./moq android build --target x86_64 --apk
-#   scripts/android-autofill.sh [--steps lock,vault,chrome,fill,save-new,save-update,share-text,share-image,provider,
+#   scripts/android-autofill.sh [--steps lock,vault,chrome,fill,save-new,save-update,relock,share-text,share-image,provider,
 #       password-sheet,passkey,desktop-passkey] [--desktop-passkey FILE]
 # It wipes the app's data (pm clear) first, sets the PIN 1111 and at the end clears it (which removes the fingerprints),
 # leaves the app as Android's autofill service and preferred credential service and Chrome on "another service", and
