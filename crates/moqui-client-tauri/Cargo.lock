@@ -2073,6 +2073,7 @@ dependencies = [
  "encoding_rs",
  "foldhash",
  "getrandom 0.4.3",
+ "html5ever 0.40.1",
  "indexmap 2.14.2",
  "jiff 1.0.3",
  "junction",
@@ -2091,6 +2092,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tracing",
+ "url",
  "zip",
 ]
 
