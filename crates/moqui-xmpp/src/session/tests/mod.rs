@@ -827,6 +827,55 @@ async fn wants_geoloc(client: &mut Client, ver: &str) {
         .await;
 }
 
+/// A session that first asks for user location notifications is sent each share's last stored position
+/// (get#XmppLastPositions), as that share's push is, so a client that connects after a share's last report shows it; a
+/// later caps answer that still asks for it is not sent them again (plans/archive/Location-Sharing.md §3.6).
+#[tokio::test]
+async fn a_session_that_first_asks_for_user_location_is_sent_each_shares_last_position() {
+    let (server, fake) = server();
+    fake.state.lock().unwrap().location_last.insert(
+        "U2".to_string(),
+        vec![
+            json!({"shareId": "S9", "ownerUserId": "U1", "event": "position", "latitude": 48.8584,
+            "longitude": 2.2945, "accuracy": 12, "observedDate": 1_795_774_530_000_i64,
+            "thruDate": 1_900_000_000_000_i64}),
+        ],
+    );
+    let (mut jane, _) = sign_in(&server, "jane", JANE_PASSWORD, "laptop").await;
+    // wants_geoloc's steps, keeping what the caps answer brings back
+    let asked = jane
+        .send("<presence><c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='https://dino.im' ver='last1='/></presence>")
+        .await;
+    let id = find(&asked, "iq", ns::CLIENT).unwrap().attr("id").unwrap().to_string();
+    let mut got = jane
+        .send(&format!(
+            "<iq type='result' id='{id}'><query xmlns='http://jabber.org/protocol/disco#info'>\
+             <feature var='http://jabber.org/protocol/geoloc+notify'/></query></iq>"
+        ))
+        .await;
+    if find(&got, "message", ns::CLIENT).is_none() {
+        got = jane.pump().await;
+    }
+    let event = find(&got, "message", ns::CLIENT).unwrap_or_else(|| panic!("an event: {}", text_of(&got)));
+    assert_eq!(event.attr("from"), Some("john.doe@moqui.local"));
+    let item = event
+        .get_child("event", ns::PUBSUB_EVENT)
+        .and_then(|event| event.get_child("items", ns::PUBSUB_EVENT))
+        .filter(|items| items.attr("node") == Some(ns::GEOLOC))
+        .and_then(|items| items.get_child("item", ns::PUBSUB_EVENT))
+        .unwrap_or_else(|| panic!("a geoloc item: {}", text_of(&got)));
+    assert_eq!(item.attr("id"), Some("share-S9"));
+    let geoloc = item.get_child("geoloc", ns::GEOLOC).expect("its geoloc");
+    let field = |name: &str| geoloc.get_child(name, ns::GEOLOC).map(Element::text);
+    assert_eq!(field("lat").as_deref(), Some("48.8584"));
+    assert_eq!(field("lon").as_deref(), Some("2.2945"));
+    assert_eq!(fake.state.lock().unwrap().location_last_asked, ["U2"]);
+    // asked again with user location still among the client's interests: nothing asked or sent again
+    wants_geoloc(&mut jane, "last2=").await;
+    assert!(!text_of(&jane.pump().await).contains("geoloc"));
+    assert_eq!(fake.state.lock().unwrap().location_last_asked, ["U2"]);
+}
+
 fn geoloc_publish(id: &str, payload: &str) -> String {
     format!(
         "<iq type='set' id='{id}'><pubsub xmlns='http://jabber.org/protocol/pubsub'>\

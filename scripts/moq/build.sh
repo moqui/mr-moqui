@@ -518,6 +518,9 @@ ${deps}
 # The global allocator, as crates/moqui has it (src/main.rs); not on MSVC.
 [target.'cfg(not(target_env = \"msvc\"))'.dependencies]
 tikv-jemallocator = \"0.7\"
+# Its background threads on Linux (glibc), as crates/moqui/Cargo.toml has them.
+[target.'cfg(all(target_os = \"linux\", target_env = \"gnu\"))'.dependencies]
+tikv-jemallocator = { version = \"0.7\", features = [\"background_threads\"] }
 
 # Its own workspace: not a member of the repository's.
 [workspace]

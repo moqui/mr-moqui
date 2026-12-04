@@ -204,6 +204,7 @@ pub(crate) const LISTENER: &str = "gRPC";
 pub(crate) async fn serve(
     bound: Bound,
     guard: Arc<crate::guard::Guard>,
+    permits: Arc<tokio::sync::Semaphore>,
     listening: crate::http::Listening,
     stop: crate::http::StopSignal,
 ) {
@@ -228,6 +229,7 @@ pub(crate) async fn serve(
         listener,
         acceptor,
         guard,
+        permits,
         connections,
         ended_rx,
         Stopping {
@@ -294,17 +296,26 @@ struct Stopping {
 }
 
 /// Accept connections until `stopping` says to stop, each TLS handshake in a task of its own so a slow client does not
-/// hold up the others; each connection's socket fails once `ended` turns true. The port is let go as it stops.
+/// hold up the others; each connection's socket fails once `ended` turns true. The port is let go as it stops. Each
+/// connection holds one of `permits`, the web listeners' (`connections@max`), until it closes: past them no connection
+/// is accepted until one closes.
 async fn accept(
     listener: TcpListener,
     acceptor: Option<tokio_rustls::TlsAcceptor>,
     guard: Arc<crate::guard::Guard>,
+    permits: Arc<tokio::sync::Semaphore>,
     connections: tokio::sync::mpsc::Sender<std::io::Result<Connection>>,
     ended: tokio::sync::watch::Receiver<bool>,
     stopping: Stopping,
 ) {
     let Stopping { mut stop, freed } = stopping;
     loop {
+        let permit = tokio::select! {
+            _ = &mut stop => break,
+            permit = Arc::clone(&permits).acquire_owned() => permit,
+        };
+        // the permits are never closed; were they, the listener stops as at its stop
+        let Ok(permit) = permit else { break };
         let accepted = tokio::select! {
             _ = &mut stop => break,
             accepted = listener.accept() => accepted,
@@ -348,6 +359,7 @@ async fn accept(
                     guard,
                     activity,
                     _slot: slot,
+                    _permit: permit,
                 }))
                 .await;
         });
@@ -394,6 +406,8 @@ struct Connection {
     guard: Arc<crate::guard::Guard>,
     activity: Arc<crate::http::Activity>,
     _slot: crate::guard::ConnectionSlot,
+    /// Its place in `connections@max`, given back when the connection is dropped.
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl tonic::transport::server::Connected for Connection {

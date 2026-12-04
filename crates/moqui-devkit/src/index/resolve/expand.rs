@@ -155,6 +155,11 @@ pub(super) enum Mark<'a> {
         excludes: Vec<&'a str>,
         /// The parameters written before it: its fields merge into them, as Moqui merges in the order written.
         before: Vec<&'a str>,
+        /// The parameter it is inside (its dotted name), whose Map entries its fields are; none for one of the service's
+        /// own parameters.
+        parent: Option<&'a str>,
+        /// For one inside a parameter, the entries that parameter declares (dotted), which stay its own rows.
+        declared: Vec<&'a str>,
     },
     /// A view entity's `member-entity`.
     Member {
@@ -233,14 +238,20 @@ fn parse_mark(text: &str) -> Option<Mark<'_>> {
         (word != "-").then_some(word)
     }
     Some(match words.as_slice() {
-        ["auto-parameters", direction, entity, include, required, excludes, before] => Mark::AutoParameters {
-            direction,
-            entity: given(entity),
-            include,
-            required: *required == "true",
-            excludes: list(excludes),
-            before: list(before),
-        },
+        ["auto-parameters", direction, entity, include, required, excludes, before, rest @ ..]
+            if rest.is_empty() || rest.len() == 2 =>
+        {
+            Mark::AutoParameters {
+                direction,
+                entity: given(entity),
+                include,
+                required: *required == "true",
+                excludes: list(excludes),
+                before: list(before),
+                parent: rest.first().copied(),
+                declared: rest.get(1).map(|names| list(names)).unwrap_or_default(),
+            }
+        }
         ["member", alias, entity] => Mark::Member { alias, entity },
         ["member-rel", alias, from, relationship] => Mark::MemberRel {
             alias,
@@ -1003,7 +1014,9 @@ impl Resolver {
                 let noun = owner.rsplit_once('#').map(|(_, noun)| noun);
                 for direction in [ParamDirection::In, ParamDirection::Out] {
                     let mut visited = HashSet::from([owner.to_string()]);
-                    for param in self.full_params(owner, direction.as_str(), &mut visited, 0, noun) {
+                    let mut params = self.full_params(owner, direction.as_str(), &mut visited, 0, noun);
+                    params.extend(self.nested_auto_params(owner, direction.as_str(), noun));
+                    for param in params {
                         let spec = param.spec(direction);
                         if param.origin.is_empty() {
                             let summary = spec.summary();
@@ -1226,8 +1239,11 @@ impl Resolver {
                 required,
                 excludes,
                 before,
+                parent: None,
+                ..
             } = mark
             else {
+                // one inside a parameter gives that Map's entries, not the service's parameters (nested_auto_params)
                 continue;
             };
             if *of != direction {
@@ -1312,6 +1328,56 @@ impl Resolver {
         for (at, param) in declared.iter().enumerate() {
             if !merged[at] {
                 merge_into(&mut out, declared_full(param), param.given.as_deref());
+            }
+        }
+        out
+    }
+
+    /// The entries an `auto-parameters` inside a Map parameter of the service `service` gives that parameter (`row.name`),
+    /// by `include` and `exclude` as the service's own; an entry the parameter declares stays its own row. An
+    /// `auto-parameters` with no entity reads the entity of `noun`.
+    fn nested_auto_params(&self, service: &str, direction: &str, noun: Option<&str>) -> Vec<FullParam> {
+        let mut out: Vec<FullParam> = Vec::new();
+        for mark in self.marks_of(service) {
+            let Mark::AutoParameters {
+                direction: of,
+                entity,
+                include,
+                required,
+                excludes,
+                parent: Some(parent),
+                declared,
+                ..
+            } = mark
+            else {
+                continue;
+            };
+            if of != direction {
+                continue;
+            }
+            let Some(full) = entity.or(noun).and_then(|name| self.entity(name)) else {
+                continue;
+            };
+            for field in self.ordered_fields(&full) {
+                let take = match include {
+                    "pk" => field.pk,
+                    "nonpk" => !field.pk,
+                    _ => true,
+                };
+                let name = format!("{parent}.{}", field.name);
+                if !take || excludes.contains(&field.name.as_str()) || declared.contains(&name.as_str()) {
+                    continue;
+                }
+                let param = FullParam {
+                    name,
+                    kind: field.kind.clone(),
+                    required: required.to_string(),
+                    default: None,
+                    origin: "auto-parameters",
+                    stored: None,
+                    from: vec![format!("field:{full}.{}", field.name)],
+                };
+                merge_into(&mut out, param, None);
             }
         }
         out

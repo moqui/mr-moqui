@@ -110,7 +110,7 @@ pub(crate) struct ListenLimits {
     /// `request-timeout` (`webapp-list/webapp[webroot]/web-protection/requests@request-timeout`), default 300: from the request head to the response head, or the
     /// answer is 504. `/notws`, `/termws` and `/agentws` are exempt, and a response body, such as a long download, is sent after it.
     pub request: Option<Duration>,
-    /// `max` (`webapp-list/webapp[webroot]/web-protection/connections@max`), default 4096: connections served at once, HTTP and HTTPS together, upgraded
+    /// `max` (`webapp-list/webapp[webroot]/web-protection/connections@max`), default 4096: connections served at once, HTTP, HTTPS and the gRPC listener's together, upgraded
     /// WebSockets included until they close. Past it the listeners stop accepting until one closes.
     pub connections: usize,
     /// `shutdown-timeout` (`webapp-list/webapp[webroot]/web-protection/connections@shutdown-timeout`), default 30: after a stop, how long open connections may take to

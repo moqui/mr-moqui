@@ -61,6 +61,11 @@ example = { workspace = true, optional = true }
 # The global allocator (src/main.rs). tikv-jemallocator does not build for MSVC, which keeps the system's.
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { workspace = true }
+# On Linux (glibc) jemalloc's background threads purge freed memory while the process is idle, so the resident size
+# falls back after a large import (about 8 s where it otherwise stayed high until the allocator was busy again).
+# Not on macOS or musl, where jemalloc has no background threads.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+tikv-jemallocator = { workspace = true, features = ["background_threads"] }
 
 [lints]
 workspace = true

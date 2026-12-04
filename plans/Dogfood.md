@@ -1,10 +1,14 @@
 # Dogfood: the Moqui project's infrastructure on MR Moqui
 
-Nov 11, 2026 · Research and plan; nothing built. The decisions are in [§0](#0-decisions); the user made or confirmed
-most of them the same day, in two rounds (each row says so), and the rest are this plan's choices, each with its
-reason. The questions are in [§16](#16-risks-and-open-questions), six of them answered. The page-by-page design of the
-new app is the first phase's output (`mr-pass/plan/design-smithy.md`, [§13](#13-phases) DG0), and the Dev AIDE's part
-is [design-dev-aide §21](archive/design-dev-aide.md#21-dev-aide-with-a-group-server).
+Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 (Dec 4), each with its **Built** note
+in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
+moqui.org's cutover checklist; and DG12 to DG14, which carry what the built phases left (Smithy's page gaps, the
+framework's gaps, the walks). Written Nov 11, 2026 as research and plan; reviewed against the code Dec 4,
+2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of them on Nov 11, in two rounds (each
+row says so), and the rest are this plan's choices, each with its reason. The questions are in
+[§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md` (DG0), what is
+built of it is `pass/plan/implementation-smithy.md`, and the Dev AIDE's part is
+[design-dev-aide §21](archive/design-dev-aide.md#21-dev-aide-with-a-group-server).
 
 The Moqui project runs on other people's software today: GitHub for the repositories, Issues and pull requests, and
 for the `moqui-site` repository that holds the web site; Discourse for forum.moqui.org; Google Groups for the mailing
@@ -85,7 +89,7 @@ Contents: [0 decisions](#0-decisions) · [1 what moves](#1-what-moves) · [2 tod
 
 What is in each of these (the repositories and their sizes, the counts of issues and pull requests, the lists and
 their members, the Discourse plugins in use, the site's pages and URLs) is DG0's inventory. This plan does not guess
-them.
+them. DG0 named the tables (design-smithy §18.1, I1 to I5) and left them empty; they are filled in DG9 C.
 
 ---
 
@@ -99,58 +103,67 @@ them.
 | Code screens, internal | Repositories, Files, Commits, Branches, Tags, Activity, Settings, Compare, CommitDetail, merge requests with reviews and line comments, Git access. For internal users, and read only for a client. | `boss/screen/Projects/Code/`, `boss/plan/design-projects.md` §7 |
 | Work items | Tasks, milestones, releases, labels (`WorkEffortCategory`), Requests. Commits, branches, tags and merge requests link to them by key, by `Task:` trailers and by `Fixes`. A CSV import with a GitHub preset. | mr-mantle `WorkEffort*`, `mantle/service/Work.gitecas.xml`, `WorkGit.secas.xml`; `boss/plan/design-projects.md` §5 |
 | Forum | Categories, topics, tags, Q&A, polls, private conversations, trust levels, a review queue, watch levels, digests and mailing-list mode, reply by email, RSS, and a Discourse importer with redirects of the old URLs. Anonymous reading works without JavaScript. S1 to S3 are built. | `pass/screen/Forum/`, `mantle/service/mantle/forum/`, `pass/plan/design-forum.md`, `implementation-forum.md` |
-| Public sites | A `public-site` in the conf binds a host to a site with a mount for each app. Public accounts register, are invited, and sign in with a second factor or through a provider (GitHub among them). | `core/screen/public_site.rs`, `pass/docs/Deployment.md`, `mantle/entity/PublicEntities.xml` |
+| Public sites | A `public-site` in the conf binds a host to a site with a mount for each app. Public accounts register, are invited, and sign in with a second factor or through a provider (GitHub among them). | `core/screen/public_site.rs`, `pass/docs/Deployment.md`, `mantle/entity/public/PublicEntities.xml` |
 | Mail | An SMTP listener that can take port 25 itself and check SPF, DKIM, DMARC and ARC; mailbox polling; email ECA rules; signed outbound delivery. | `host/smtp.rs`, [Mail-Inbound](../docs/interfaces/Mail-Inbound.md) |
 | Containers | Services that create, start, stop and remove a container through the Docker Remote API, with `InstanceHost` and `InstanceHostType` rows that name a host type's services. A container image of the server. | `fw/service/org/moqui/dev/InstanceServices.xml`, `fw/entity/ServerEntities.xml`, `podman/` |
 | Tests | `moqui test --workers N` runs specs in N processes, each with its own database, and writes JUnit. | [Build-Test](../docs/Build-Test.md) |
 | Deploy | A component is fetched from git, previewed and deployed live, on one server or a cluster. | [Component-Deploy](../docs/tools/Component-Deploy.md) |
-| Dev AIDE | Working trees through the `git` command, Publish, the task panel over a Mantle or a `moqui-rest` source, a shared mode. It has no merge request, review or check screens, and a working tree does not know its hosted repository. Since Nov 14, 2026 ([§11](#11-dev-aide), design-dev-aide P11 to P13) it has them: a connection to a group server, the hosted repository of a working tree, merge requests, review threads and checks in the Workspace, the agreement's warning and Sign, the `hosting` tool and worktrees for agents. | [design-dev-aide](archive/design-dev-aide.md) |
+| Dev AIDE | Working trees through the `git` command, Publish, the task panel over a Mantle or a `moqui-rest` source, a shared mode. On Nov 11 it had no merge request, review or check screens, and a working tree did not know its hosted repository; since Nov 14, 2026 ([§11](#11-dev-aide), design-dev-aide P11 to P13) it has a connection to a group server, the hosted repository of a working tree, merge requests, review threads and checks in the Workspace, the agreement's warning and Sign, the `hosting` tool and worktrees for agents. | [design-dev-aide](archive/design-dev-aide.md), [Dev-AIDE](../docs/tools/Dev-AIDE.md) |
 | Group server | A production instance with BOSS that hosts a team's repositories, work items and LLM gateway. | [Run-Deploy](../docs/Run-Deploy.md#dev-instances-with-a-dev-group-server) |
 
 ---
 
 ## 3. Gaps
 
+What was missing on Nov 11, 2026, and where each gap stands on Dec 4. Most are closed by the phases of
+[§13](#13-phases); what is open is marked **Open**.
+
 **Framework** (each is an item of [§12](#12-framework-changes))
 
-- A request with no credentials always gets 401 (`git/server/mod.rs`), so a public repository cannot be cloned
-  anonymously.
-- A repository's address is one path segment, its `repositoryId` (`host/git_http.rs`). There are no groups.
+- A request with no credentials always got 401 (`git/server/mod.rs`), so a public repository could not be cloned
+  anonymously. Closed: F1, DG1.
+- A repository's address was one path segment, its `repositoryId` (`host/git_http.rs`), with no groups. Closed: F2
+  and Smithy's groups, DG1.
 - `SSH_GIT` is granted to ADMIN and BOSS's groups. A public account has only the automatic `ALL_USERS`, and a
-  permission granted to `ALL_USERS` counts only with a membership row, so a public account cannot use git over SSH.
-- No forks: a merge is between branches of one repository.
-- No push to another server.
-- No CI: statuses are posted by outside CI, and webhooks start it.
-- REST has the commit statuses. Merge requests, reviews and threads are services with no REST resource.
-- No ACME client: certificates come from outside, into `runtime/cert`.
-- Content blobs are in the database only. Build artifacts and caches would be too.
-- No code search.
+  permission granted to `ALL_USERS` counts only with a membership row, so a public account could not use git over SSH.
+  Closed: F3, `ssh-server@git-any-account`, DG2 (the grant itself is unchanged).
+- No forks: a merge was between branches of one repository. Closed: F4, DG4.
+- No push to another server. Closed: F6, push mirrors, DG8.
+- No CI: statuses were posted by outside CI, and webhooks started it. Closed: F7 and F8, DG5.
+- REST had the commit statuses only. Closed: F9 (Nov 14), merge requests, reviews, threads, pipelines and jobs in
+  `moqui.rest.xml`. **Open**: REST for deployments (DG13).
+- No ACME client: certificates came from outside, into `runtime/cert`. Closed: F10.
+- **Open**: content blobs are in the database only, and build artifacts and caches with them (F11, when their size
+  asks for it).
+- **Open**: no code search (F12, later).
 
 **Mantle**
 
-- No group or repository membership other than project roles.
-- No public projection of work items. The planned Client portal defines one for clients
-  (`boss/plan/impl-projects.md` §9), not built.
-- The forum's `PublicDiscussionLink` knows a product, an article and a case, not an issue or a repository.
-- `List-Id` is one per site (`mantle/service/mantle/forum/DeliveryWorker.js`); a list needs its own.
-- The forum's moderation knows a post, a topic and an account as targets. A repository or a group cannot be reported
-  or hidden.
-- A post that comes by mail does not bring the mail gateway's spam verdict to the forum's review.
-- No importer of an mbox into the forum, and none of GitHub's issues and pull requests.
-- The Discourse importer was rehearsed on a made-up backup only.
+- No group or repository membership other than project roles. Closed: DG1.
+- No public projection of work items. Closed for the public: `mantle.work.PublicProjectionServices`, DG3. The Client
+  portal that shares it (`boss/plan/impl-projects.md` §9) is still a plan.
+- The forum's `PublicDiscussionLink` knew a product, an article and a case. Closed: issue (DG3), merge request and
+  release (DG6, DG7).
+- `List-Id` was one per site (`mantle/service/mantle/forum/DeliveryWorker.js`). Closed: a list's own, DG6.
+- The forum's moderation knew a post, a topic and an account as targets. Closed: repository and group, DG6.
+- A post that came by mail did not bring the gateway's spam verdict to review. Closed: DG6.
+- No importer of an mbox, nor of GitHub's issues and pull requests. Closed: `importMbox` (DG6), the GitHub importer
+  (DG8).
+- **Open**: the Discourse importer was rehearsed on a made-up backup only (DG9 H).
 
 **mr-pass**
 
-- No app for code. The Account app has no screen for SSH keys and access tokens.
-- Forum pages build every link from the forum's own base, and the header shows the forum's navigation
-  (`pass/screen/Shared/View.js`), so they cannot yet be shown inside another app.
-- Members write rich text. Markdown is read only by the Discourse import.
-- No landing or documentation pages other than a Shop's.
+- No app for code, and no Account screen for SSH keys and access tokens. Closed: Smithy (DG1 to DG7), Account › Git
+  access (DG2).
+- Forum pages built every link from the forum's own base (`pass/screen/Shared/View.js`). Closed: a scope and a link
+  base, DG6.
+- Members wrote rich text only. Closed: Markdown as an authoring format, DG3.
+- No landing or documentation pages other than a Shop's. Closed: DG7.
 
-**Dev AIDE**: [§11](#11-dev-aide).
+**Dev AIDE**: [§11](#11-dev-aide), built.
 
-**Operations**: a provider, a server, backups off the machine, mail reputation for a new sending domain, monitoring,
-and a restore that has been tried.
+**Operations** (**Open**, DG9): a provider, a server, backups off the machine, mail reputation for a new sending
+domain, monitoring, and a restore that has been tried.
 
 ---
 
@@ -186,7 +199,7 @@ on every member.
 - **Backups.** The database backup, sent off the machine, is all of it. The GitHub mirror is a second copy of the
   code, not of the issues. DG9 restores a backup to a second machine before cutover. Run logs, artifacts and caches
   have a retention time, so they do not grow the database without end.
-- **Mail.** moqui.org has no mail server today. The server takes mail itself (`smtp_internet`) or through an edge
+- **Mail.** moqui.org has no mail server today. The server takes mail itself (`smtp-server@internet`) or through an edge
   node ([Edge-Node](archive/Edge-Node.md)), and signs what it sends. A list's mail at volume from a new domain needs its
   reputation built (question 11).
 - **Certificates.** System › Certificates gets each name's certificate by ACME (F10, built with Edge-Node2's E15), or
@@ -245,6 +258,9 @@ This section fixes its shape.
 
 - **Every write needs an account with a confirmed email address** (D17), signed in with a password and a second
   factor or through a provider whose address the site trusts. An account without one reads, and is asked to confirm.
+- A members-only repository is read by every active member of the site, as GitLab's "internal" is; Guest matters for
+  a private one only. On moqui.org a member is every registered account; on a dev shop's server, the people it
+  invited. Confirmed by the user, Dec 4, 2026 (design-smithy §21 question 1); it is what DG1 built.
 - The rows map to `AT_GIT_REPOSITORY`'s actions: view from Guest (or anyone, for a public repository), create and
   update from Developer, delete from Maintainer.
 - One Mantle check answers for the git server, the REST API and the pages: the rights of the Smithy membership rows
@@ -403,7 +419,8 @@ A file's page has Edit, for a text file under a size limit that is not kept in L
 
 The importer is built (`mantle/service/mantle/forum/ForumImport.js`, design-forum §18.1). What is left is in
 `pass/plan/implementation-forum.md`: a rehearsal on a real backup of forum.moqui.org, a decision for each plugin's
-data, and what is not carried (edit history, category watch levels). DG0 gets the backup and DG6 rehearses.
+data, and what is not carried (edit history, category watch levels). DG6 built the rest of this section and did not
+rehearse: the real backup and its import are DG9 H.
 
 ### 6.3 The mailing lists
 
@@ -431,7 +448,7 @@ to be undone, and it joins what is in place.
 
 | Where | What | Shared? |
 | --- | --- | --- |
-| Forum (Mantle, `mantle.forum`) | One review queue (held first posts, flags, classifier results, pending accounts) with claims, decisions, appeals and an audit of every action; rules by word, pattern and link; sanctions; trust levels with limits; rate limits; an optional classifier service (`pass_classifier_service`); a file scanner (`pass_scanner_service`). design-forum §10.1 | The layer |
+| Forum (Mantle, `mantle.forum`) | One review queue (held first posts, flags, classifier results, pending accounts) with claims, decisions, appeals and an audit of every action; rules by word, pattern and link; sanctions; trust levels with limits; rate limits; an optional classifier service (`pass@classifier-service`); a file scanner (`pass@scanner-service`). design-forum §10.1 | The layer |
 | BOSS Comms › Moderation | The same queue for internal moderators, over the same services (`boss/service/ironstone/comms/ModerationServices.xml`) | Yes, already |
 | Mail | The gateway's spam verdict (Rspamd, or the listener's own call to it) puts a message in Junk; a user's Spam and Not spam move it; a mail rule may mark spam ([Mail-Inbound](../docs/interfaces/Mail-Inbound.md)). Filtering in moqui itself is [Edge-Node](archive/Edge-Node.md)'s late phase | A signal, joined here |
 | Chat | A person's own block list (`XmppBlockedJid`). Rooms have no moderation ([Comms-Framework](archive/Comms-Framework.md)) | Nothing to join; left out |
@@ -551,19 +568,22 @@ A pipeline is defined in the repository, in `ci.xml` at its root, read at the co
 
 - **Drivers** (D19). An `InstanceHostType` names its services, so a driver is a set of services and the engine does
   not change. The first is the standard container API: the Docker Engine API, which Podman serves on its socket too
-  (`podman/README.md`: compose talks to the Podman API socket), over a Unix socket or TLS. The services that exist
-  speak it (`init#InstanceDocker` and the rest, API v1.24) over plain HTTP on loopback, and they start a server that
-  stays; F8 adds a run that ends, limits, and the socket and TLS. Kubernetes, AWS and other providers' APIs are
-  drivers for later. A **registered runner** is a long-lived machine that asks for jobs, for what a container cannot
-  be: macOS and Windows, which design-dev-aide's "Still open" says run nowhere today. Since Nov 21, 2026 Windows has a
-  GitHub runner (`.github/workflows/windows.yml`: `cargo lint` and the `test_cmd::` tests); macOS has none, and the
-  Dev AIDE's Windows checks run on neither yet (design-dev-aide §19, "Platforms").
+  (`podman/README.md`: compose talks to the Podman API socket), over a Unix socket or TLS. On Nov 11 the services
+  that existed spoke it over plain HTTP on loopback and started a server that stays. Built since: F8's run that ends
+  (`start#RunDocker`, `inspect#RunDocker`, `remove#RunDocker` and the cleanup, DG5), with limits, over a socket, HTTP
+  or TLS with a client certificate (plain HTTP to a host that is not local is refused), and the instances' own driver
+  (`init#InstanceContainer` and the rest, Vault-Instances M1), both on Docker Engine API v1.40. Kubernetes, AWS and
+  other providers' APIs are drivers for later. A **registered runner** is a long-lived machine that asks for jobs, for
+  what a container cannot be: macOS and Windows. Registered runners are built (DG5); none runs on Windows or macOS
+  yet. Since Nov 21, 2026 mr-moqui itself has a GitHub runner on Windows (`.github/workflows/windows.yml`: `cargo
+  lint`, the `test_cmd::` tests and, since Nov 25, the Dev AIDE's `confine::`, `vcs::` and `git::` tests); macOS has
+  none (design-dev-aide §19, "Platforms").
 - **Images** come from the files in `podman/`. The server's image is the one `podman/build.sh` makes today. The
-  runner's, `moqui-build`, is a second Containerfile beside `podman/Containerfile`, on the same Debian base: the
-  pinned Rust toolchain (`rust-toolchain.toml`), the embedded Postgres payload, and optionally Chromium and
-  OpenSearch; `build.sh` builds both. Whether a component's built-in pipeline (D11) can run in the server's image
-  with the component added, needing the binary and not the toolchain, is DG5's check. The engine does not build
-  images in the first version; a pool lists the images it allows.
+  runner's, `moqui-build`, is `podman/Containerfile.build` (built in DG5, `build.sh --build-image`), on the same
+  Debian base: the pinned Rust toolchain (`rust-toolchain.toml`), the embedded Postgres payload, and optionally
+  Chromium and OpenSearch. Whether a component's built-in pipeline (D11) can run in the server's image with the
+  component added, needing the binary and not the toolchain, was DG5's check and was not made: it is DG13's. The
+  engine does not build images in the first version; a pool lists the images it allows.
 - **Logs** are content blobs, written as they arrive and tailed to the page over the notification socket. JUnit is
   parsed: a run's page and the merge request list the tests that failed, with their files and lines.
 - **Caches** are keyed by the job's `key`, per repository and per protected or unprotected ref. `MOQ_SCCACHE=1` with
@@ -594,7 +614,7 @@ optionally Chromium and OpenSearch. Node is not needed.
 | A merge to main | `./moq test-all` |
 | Nightly, and before a release | `./moq accept-all --junit` |
 | A tag | the release's archives and image, uploaded as its assets |
-| macOS and Windows | the checks of design-dev-aide §19 "Platforms", on registered runners (until then, Windows: `cargo lint` and `cargo test -p moqui-host --lib test_cmd::` on GitHub's `windows-latest`, `.github/workflows/windows.yml`) |
+| macOS and Windows | the checks of design-dev-aide §19 "Platforms", on registered runners (until then, Windows: `cargo lint`, `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::` on GitHub's `windows-latest`, `.github/workflows/windows.yml`) |
 
 The suites' rules hold in CI as on a laptop: the regression suite on every change, acceptance only nightly and before
 a release, budgets not raised.
@@ -675,7 +695,7 @@ The Dev AIDE's additions are designed in [design-dev-aide §21](archive/design-d
 with their decisions (D20 to D22), framework changes (F17 to F19) and phases (P11 to P13). In short:
 
 - **A group server is a connection**: one record gives the token, the addons repository, the task source and the
-  gateway, where Run-Deploy lists four steps by hand.
+  gateway: Connect, in [Run-Deploy](../docs/Run-Deploy.md#each-dev-instance), where it was four steps by hand.
 - **A working tree knows its hosted repository**, by its origin's URL.
 - **Merge requests in the Workspace**: Publish opens one; push-to-review when the user may not push; Fork; check out a
   merge request; review threads in the diff and in the editor's gutter; approve.
@@ -696,20 +716,20 @@ them.
 
 | # | Change | Where |
 | --- | --- | --- |
-| F1 | Anonymous read: a request with no credentials is checked as the anonymous user, and gets 401 only when it may not view, so git still asks for a login on a private repository. Caps by client on anonymous clones, archives and diffs. | `git/server/mod.rs`, `host/git_http.rs`, `host/guard.rs` |
-| F2 | `GitRepository.repositoryPath`, unique, resolved over HTTP and SSH, with the old one-segment ids still found; clone URLs from it; on a public-site host, git requests at a page's URL (`…/info/refs`, `git-upload-pack`, `git-receive-pack`, `info/lfs`) go to the git handler; redirects after a rename. | `host/git_http.rs`, `host/ssh/git.rs`, `core/screen/public_site.rs`, `fw/entity/ResourceEntities.xml` |
-| F3 | Git over SSH by key for any account, when the conf says so, with the repository's check deciding the rest. Git access in PASS's Account app. | `host/ssh/server.rs`, `pass/screen/Account/` |
-| F4 | Forks: `forkOfRepositoryId`; objects shared with the parent (a `db` fork reads its network's rows, a `local` one its parent's objects); collection that keeps what any fork of the network reaches; `GitMergeRequest.sourceRepositoryId`, and merges across the two. | `git/db.rs`, `fs.rs`, `gc.rs`, `hosting.rs`, `merge.rs` |
-| F5 | Push-to-review: `refs/for/*` accepted from an account that may view, `refs/merge-requests/*` kept and fetched by name, push options for the title and the topic. The same for a commit made by the services, so a page's edit can be a proposal ([§5.7](#57-editing-a-file-on-its-page)). | `git/server/receive.rs`, `upload.rs`, `git/service/hosting.rs` |
-| F6 | `push#GitRepository`: a push client over HTTPS, and over SSH on `russh`; mirror rows; a queue and retries. | `git/`, `fw/service/Git.gitecas.xml` |
-| F7 | The CI engine: `ci.xml` and `mr-git-ci.xsd`, the records, the queue, job tokens, the runner's REST, logs and artifacts, `moqui ci-run`. | `git/`, `host/`, `fw/` |
-| F8 | Runner drivers: host type services for a run that ends (start with limits and an environment, remove, clean up); the Docker Engine API on Docker and on Podman, over a socket or TLS; the `moqui-build` image in `podman/`; registered runners. | `fw/service/org/moqui/dev/InstanceServices.xml`, `fw/entity/ServerEntities.xml` |
-| F9 | REST for repositories, merge requests, reviews, threads and pipeline runs, in OpenAPI, for the Dev AIDE and for anyone's tools. | `runtime/components/base/tools/service/moqui.rest.xml` |
+| F1 | Built (DG1, Nov 13). Anonymous read: a request with no credentials is checked as the anonymous user, and gets 401 only when it may not view, so git still asks for a login on a private repository. Caps by client on anonymous clones, archives and diffs. | `git/server/mod.rs`, `host/git_http.rs`, `host/guard.rs` |
+| F2 | Built (DG1, Nov 13). `GitRepository.repositoryPath`, unique, resolved over HTTP and SSH, with the old one-segment ids still found; clone URLs from it; on a public-site host, git requests at a page's URL (`…/info/refs`, `git-upload-pack`, `git-receive-pack`, `info/lfs`) go to the git handler; redirects after a rename. | `host/git_http.rs`, `host/ssh/git.rs`, `core/screen/public_site.rs`, `fw/entity/ResourceEntities.xml` |
+| F3 | Built (DG2, Nov 13; `ssh-server@git-any-account`). Git over SSH by key for any account, when the conf says so, with the repository's check deciding the rest. Git access in PASS's Account app. | `host/ssh/server.rs`, `pass/screen/Account/` |
+| F4 | Built (DG4, Nov 14). Forks: `forkOfRepositoryId`; objects shared with the parent (a `db` fork reads its network's rows, a `local` one its parent's objects); collection that keeps what any fork of the network reaches; `GitMergeRequest.sourceRepositoryId`, and merges across the two. | `git/db.rs`, `fs.rs`, `gc.rs`, `hosting.rs`, `merge.rs` |
+| F5 | Built (DG4, Nov 14). Push-to-review: `refs/for/*` accepted from an account that may view, `refs/merge-requests/*` kept and fetched by name, push options for the title and the topic. The same for a commit made by the services, so a page's edit can be a proposal ([§5.7](#57-editing-a-file-on-its-page)). | `git/server/receive.rs`, `upload.rs`, `git/service/hosting.rs` |
+| F6 | Built (DG8, Nov 14) as `push#GitMirror` and `push#GitRepositoryMirror` with `GitRepositoryMirror` rows: a push client over HTTPS, and over SSH on `russh`; mirror rows; a queue and retries. | `git/`, `fw/service/Git.gitecas.xml` |
+| F7 | Built (DG5, Nov 14; [Pipelines](../docs/interfaces/Pipelines.md)). The CI engine: `ci.xml` and `mr-git-ci.xsd`, the records, the queue, job tokens, the runner's REST, logs and artifacts, `moqui ci-run`. | `git/`, `host/`, `fw/` |
+| F8 | Built (DG5, Nov 14), except a runner on Windows or macOS. Runner drivers: host type services for a run that ends (start with limits and an environment, remove, clean up); the Docker Engine API on Docker and on Podman, over a socket or TLS; the `moqui-build` image in `podman/`; registered runners. | `fw/service/org/moqui/dev/InstanceServices.xml`, `fw/entity/ServerEntities.xml` |
+| F9 | Built (Nov 14, with the Dev AIDE's P11), except deployments (DG13). REST for repositories, merge requests, reviews, threads and pipeline runs, in OpenAPI, for the Dev AIDE and for anyone's tools. | `runtime/components/base/tools/service/moqui.rest.xml` |
 | F10 | Built (Nov 13, 2026, [Edge-Node2](archive/Edge-Node2.md#48-certificates-and-acme) E15): an ACME client used only from System › Certificates, for moqui.org and for a site's own host names (TLS-ALPN-01; HTTP-01 and wildcards not built). | `host/acme/`, `host/tls.rs` |
 | F11 | A file system or S3-like store behind content blobs, for artifacts, caches and LFS. In [Remaining-Work](Remaining-Work.md#git-and-git-hosting) already. moqui.org keeps them in the database (D16), with retention, so this waits until their size asks for it. | `crates/moqui-entity/src/resource/blob.rs` |
 | F12 | Later: code search over default branches. | |
 
-F1 to F3 are small and DG1 and DG2 need them. F4 and F7 are the large ones.
+F1 to F10 are built. F11 waits until the size of blobs asks for it, and F12 is later ([§15](#15-later)).
 
 ---
 
@@ -730,18 +750,111 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 | DG6 | The forum in Smithy and the lists: scope and link base, categories, `List-Id`, the mbox importer, the invitations; the moderation layer's part of [§6.4](#64-moderation-and-spam-one-layer) | mr-mantle, mr-pass | a list's archive and a real Discourse backup import on staging; a reply by mail to a list message is a post; mail the gateway marked as spam is held; a reported repository is hidden by its group's owner |
 | DG7 | The site: landing, Docs, Releases, the component directory, search, redirects | mr-pass, mr-mantle | the old links of moqui.org and forum.moqui.org in the inventory land where they should; `component-get` takes a component from the staging host |
 | DG8 | GitHub: F6 and the importer, rehearsed | mr-moqui, mr-mantle | every issue and pull request of one repository is on staging with its number, and its mirror on GitHub is current after each push |
-| DG9 | Production and cutover: the server from the `podman/` image, backups and a restore, a mail server for moqui.org (it has none today) with `security@`, certificates, monitoring; then the forum, the lists, and each repository | operations, docs | GitHub's issues are closed to new entries, the mirrors run, and the old forum and lists are read only |
+| DG9 | Production and cutover, in three parts ([below](#dg9-the-group-server-rehearsals-and-cutover)): G, the public group server as generic docs, an example conf and a restore drill; H, rehearsals on a staging instance against real services; C, moqui.org's cutover checklist, which waits on the user's decisions | mr-moqui docs, operations | G: Run-Deploy has the public group server and a restore has been tried. H: each rehearsal's result is in Testing-Needed. C: GitHub's issues are closed to new entries, the mirrors run, and the old forum and lists are read only |
 | DG10 | Deploy environments and the gate | mr-moqui | moqui.org deploys itself from a passed pipeline, with an approval |
+| DG11 | The Forgejo-compatible API: merge acetousk's `smithy-forgejo-api` branches (Nov 23, 2026). Built Dec 4 | mr-pass, mr-mantle | `tea` signs in with an access token and lists, opens and merges a pull request on a Smithy root site; `SmithyApi` and the Smithy specs pass |
+| DG12 | Smithy's page gaps: pinning, group avatars, a group's Releases, syntax highlighting, references in commit messages, attachments on an issue | mr-pass, mr-mantle | each in its regression spec, one render per screen per mode |
+| DG13 | The framework's gaps: REST for deployments, deploying a tag or a commit that is not the head, a group's environments, a private repository's fetch by the target, the per-node guards across a cluster, a runner for an image without `moqui`, D11's image check | mr-moqui, then mr-mantle and mr-pass | each in moqui-git's or moqui-devkit's tests, and Mantle's `SmithyDeployments` and `SmithyPipelines` |
+| DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced | mr-pass, mr-mantle | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
 
 - DG3, DG5 and DG6 do not depend on each other, and DG8's importer needs DG3 and DG4.
+- The open phases run in this order (DG11 is built): DG12 and DG13, which touch different files and may run at once;
+  DG14, which walks what they built; DG9 G; DG9 H with the user; DG9 C when the user decides. The plan is archived
+  after DG9 ([plans/README](README.md), "Archiving a document").
 - The Dev AIDE's P11 follows DG2 and DG4, and P12 follows DG5. All of them were built Nov 13 and 14, 2026, P11 to P13
   on Nov 14 (design-dev-aide §21).
 - DG1 alone is worth having: a public, read-only moqui.org over mirrors, before anything moves.
 - F10 and F11 are taken up when DG9 and DG5 need them, not before.
 
+**Open** (planned Dec 4, 2026, from the Built notes' "Not built" and "Not shown" lists below, checked against the
+code; the user's answers of the same day: plan every group of leftovers now, and DG9 as the generic part and
+rehearsals, with moqui.org's own cutover a checklist)
+
+**DG11: the Forgejo-compatible API.** Built Dec 4, 2026 (the Built note below).
+
+**DG12: Smithy's page gaps** (mr-pass, mr-mantle)
+- Pinning: a form that sets a group's repositories' `pinnedSequence` (`SmithySchema.js`); the Overview shows the
+  pinned ones already.
+- Group avatars: the reads give `avatarUrl` from the stored `avatarId` (`SmithyManage.js`; null today), shown on
+  Home, Explore and the group's header; an upload is checked by `pass@scanner-service`.
+- A group's Releases page: `findReleases` by group (`SmithySite.js` takes a repository only) and
+  `GroupDetail/Releases`.
+- Syntax highlighting of Files, a blob, Blame and diffs, on the server, so a public page needs no JavaScript. Look for
+  the highlighter the Markdown renderer uses for fenced code (D8) first, and add none if it serves.
+- References in commit messages: `#12` and `PROJ-12` are links on CommitDetail and Commits; an item the caller may
+  not see stays unnamed, by the projection's rule (`PublicProjectionServices`).
+- From DG11's review, in `script/SmithyApi.js`: the answer's links are always `https://` (`handle`'s `scheme`), so
+  they are wrong on a plain-HTTP host; and an anonymous request may cost many operations (a commit's `.diff` reads up
+  to 300 files one call each, and a list scans up to 1,000 rows in ten calls), held today only by the `all` rate limit
+  and the anonymous tarpit while per-client rules are on: lower the caps, or add a rate limit for `/api/v1/**` to
+  mr-pass's `web-protection`.
+- Attachments on an issue and a comment: the upload on the pages (Mantle's `fileIssue` takes `attachmentIds` since
+  DG3), checked by the scanner and limited by the gate.
+
+**DG13: the framework's gaps** (mr-moqui first, then Mantle's operations and PASS's pages)
+- REST for deployments: environments, request, decide, cancel and the list, in `moqui.rest.xml` beside F9's
+  resources, in the OpenAPI.
+- A tag, or a commit that is not its branch's head: `request#GitDeployment` and the attestation name the ref's kind,
+  the target's `allow` entries can name tags, and protected tags and `allowedRefs` decide.
+- A group's environments, which its repositories use (Smithy's part of an owner's environment); `GitCiEnvironment`
+  stays a repository's underneath.
+- A target fetches a private repository with a read credential for the deployment's commit alone that ends with it,
+  as a job token does; never an account's stored key.
+- The per-node guards of Git-Hosting's Limits held across a cluster: the reached-commit set, `review-max-refused` and
+  the fork and delete lock, each by rows or a lease as the mirror's and the deploy's claims are.
+- A runner for an image without `moqui`: a small static `ci-run`, built by `build.sh`, in Pipelines.
+- D11's check: whether the built-in pipeline runs in the server's image with the binary and no toolchain; if so, that
+  image is the default `builtin-image` for a component, and if not, Pipelines says why.
+- To Future-Plans: Windows and macOS registered runners (a machine of that platform), deploying the framework from a
+  pipeline (M3 deploys an image to managed instances by hand), and a sync with GitHub in both directions (§9).
+
+**DG14: walks and checks.** Acceptance specs, each run alone when written (`./moq accept <component> --spec Name`);
+the suites' rules hold.
+- `SmithyAccessWalk`: every operation against anonymous, a signed-in stranger and each role, on a public, a
+  members-only and a private repository (design-smithy §20 names it).
+- `SmithyPipelineWalk`: a push, its run, a job's log, the failed tests and the merge box, on the fake host type.
+- `SmithySiteWalk`: the landing, Docs at a ref, Releases, Search, `addons.xml` and the redirects.
+- `SmithyDeployWalk`: request, approve or refuse, cancel and the status, against a loopback target.
+- The phone width (390 px) of the pipeline, moderation and settings pages, inside these walks, not as a sweep.
+- Regression: one render of each of the scope's moderation pages (DG6 parses their routes only).
+- DG3's untraced readers of a confidential issue's task: CalDAV and the followers' notifications. A leak is fixed with
+  its regression spec. Universal search's hide rule is Remaining-Work's SEC-DAT-82 item.
+
+#### DG9: the group server, rehearsals and cutover
+
+The work stays general: it serves every topology ([§4](#4-topology-and-deployment)), and moqui.org is one site of it.
+
+**G, generic, in the repositories**
+- [Run-Deploy](../docs/Run-Deploy.md): a row for the public group server in the topology table, and a section beside
+  "Dev instances with a dev group server": its conf (registration, the create policy, `ssh-server@git-any-account`,
+  the anonymous caps, runner pools), its mail (lists, report addresses), backups and retention.
+- An example conf of a public group server beside the other topologies'.
+- A restore drill: a backup restored on a second instance, with its repositories (`db`), issues, forum and pipeline
+  history checked; Run-Deploy gives the steps.
+- [Contributions](../docs/dev/Contributions.md): the agreement status as the check for a repository hosted on
+  Smithy, the `gh` commands for one still on GitHub.
+
+**H, rehearsals on a staging instance.** Each needs a real service, so each is the user's to run or to approve; each
+result goes to [Testing-Needed](Testing-Needed.md).
+- `./moq test-framework` in a container on a second machine (DG5).
+- A deploy between two instances by the attested call over HTTP (DG10).
+- The GitHub importer against the live API: one small repository, then mr-moqui, against GitHub's counts; a GitHub
+  sign-in that claims a placeholder (DG8).
+- Push mirrors to GitHub over HTTPS and SSH, kept current after each push (DG8).
+- A real Discourse backup and a list's archive imported; mail through a real gateway, and its spam held (DG6).
+- `component-get` from the staging host (DG7); a real push through Smithy's gate and LFS check (DG2).
+- `tea` against the staging host: sign in with a token, list, open, review and merge a pull request (DG11).
+
+**C, moqui.org's cutover checklist.** Nothing here is built; each waits on the user.
+- The provider (any with Docker or Podman, D19), the mail server and `security@`, certificates (TLS-ALPN-01 today;
+  HTTP-01 is in Future-Plans), monitoring, and backups off the machine.
+- design-smithy §18's inventories I1 to I5, and questions 11, 13 and 14 of [§16](#16-risks-and-open-questions).
+- The order: the forum, the lists one at a time, then each repository ([§9](#9-github)'s cutover); the README's links
+  and the components' forum badges.
+
 **Built**
 
-- **DG0**, Nov 13, 2026: `mr-pass/plan/design-smithy.md`, reviewed against this plan and the code and revised. Its
+- **DG0**, Nov 13, 2026: `pass/plan/design-smithy.md`, reviewed against this plan and the code and revised. Its
   inventories of the outside systems (§18) are empty named tables, filled before DG9. It reads "members" visibility
   as the site's active members, which is its open question 1.
 - **DG1**, Nov 13, 2026: F1 and F2 ([Git-Hosting](../docs/interfaces/Git-Hosting.md) "No credentials" and
@@ -750,9 +863,10 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
   a commit, Compare, raw). Differences: a path is unique without case (`repositoryPathKey`) and a one-segment path
   is only a repository's own id; a push is never anonymous whatever a record allows; anonymous git jobs have a
   share of the pool (`anonymous-max-concurrent`); an old path answers with the repository, not an HTTP redirect.
-  Not built: blame and archive download (no framework service yet), syntax highlighting, the client walk. Not
-  shown: mirrors of GitHub on a staging host; the checks are a real `git` client against the test servers.
-- **DG2**, Nov 13, 2026: F3 (`ssh-server git-any-account`, with shares of the SSH sessions by user and by
+  Not built: blame and archive download (no framework service yet; built in DG2), syntax highlighting (DG12), the
+  client walk (built in DG2, `SmithyWalk`). Not shown: mirrors of GitHub on a staging host (DG9 H); the checks are a
+  real `git` client against the test servers.
+- **DG2**, Nov 13, 2026: F3 (`ssh-server@git-any-account`, with shares of the SSH sessions by user and by
   source), and the framework services Smithy needs: `delete#GitRepository`, `get#GitRepositoryUsage`, the pack's
   size in the pre-receive context, the LFS upload check (`lfs-upload-check-service`), the lists of an account's
   keys and tokens, a verified address recorded at a trusted provider's sign-in, `get#GitBlame` and `get#GitArchive`
@@ -798,7 +912,8 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
   guards is not checked; the forum's "day" was a second, so daily limits never applied (fixed,
   `ForumCore.dayKey`). Acceptance: `SmithyContribution` (its commits come by page saves and the proposal service;
   a real `git push` to a fork and to `refs/for/` is in the framework's git-client tests only). Not built: a
-  GitHub login recorded at sign-in, REST for these (P11), the per-node sets and guards across a cluster.
+  GitHub login recorded at sign-in (built in DG8, `SmithyGithubLink`), REST for these (built later on Nov 14, F9),
+  the per-node sets and guards across a cluster (DG13).
 - **DG5**, Nov 14, 2026: pipelines. Framework (F7, F8, [Pipelines](../docs/interfaces/Pipelines.md)): `ci.xml` with
   `mr-git-ci.xsd` and the built-in pipeline of a component; the records, the queue and its ServiceJobs, a
   `ci/<pipeline>/<job>` status for each job, job tokens that fetch their own commit alone, the runner REST and `moqui ci-run`
@@ -818,19 +933,19 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
   repository runs nothing and sends no webhook or mirror push (`check#Outbound`). Done when: a red run keeps the merge
   box closed in the engine's tests (the fake host type, real `git` pushes, the runner in the test's process) and
   Mantle's `SmithyPipelines` (a failed run's required context blocks the merge); one container on a real Docker or Podman socket is the opt-in
-  `ci_docker` test. Not built: deploys (DG10), a runner for an image without `moqui`, Windows
+  `ci_docker` test. Not built: deploys (built in DG10), a runner for an image without `moqui` (DG13), Windows
   registered runners, the `SmithyPipeline` walk, the phone-width check of the pages. Not shown: `test-framework` in a
   container on another machine, which waits for DG9's runner host.
 - **DG6**, Nov 14, 2026: the forum inside Smithy, the lists, and the moderation layer's part. Mantle: a group's or a
   repository's forum is a category its scope binds (`setScopeForum`), read by who views the group or repository; a
   list is a category in list mode with its own `List-Id`, `List-Post` and `List-Archive`; `importMbox` reads an
-  archive from `pass_import_dir` (threads by `Message-ID` and `References`, authors as profiles with no account and
+  archive from `pass@import-dir` (threads by `Message-ID` and `References`, authors as profiles with no account and
   no stored address, safe to run twice); `inviteListMembers`, with day limits by trust level; mail to a list from an
   address that is no account's is held, answered once and posted when the address is verified; a repository and a
   group are review targets (`reportSmithyTarget`, `hideSmithyTarget`); mail the gateway marked as spam is held; a
   group's report address files a confidential issue for an account and holds the message for its Owners otherwise;
   day limits for repositories, groups, forks and runs; `convertTopicToIssue`. Framework: `Authentication-Results`
-  counts only from an authserv-id in `smtp_authserv_id` ([Mail-Inbound](../docs/interfaces/Mail-Inbound.md)), and
+  counts only from an authserv-id in `smtp-server@authserv-id` ([Mail-Inbound](../docs/interfaces/Mail-Inbound.md)), and
   one list of reserved paths (`ec.web.reservedPaths`). PASS: the forum's own screens inside a group's and a
   repository's shell, by a scope and a link base in `Shared/View.js`; Settings › Forum with the list, the import and
   the invitations; the scope's moderation, Report and Hide; the held report's and held mail's pages. Differences: a
@@ -891,9 +1006,10 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 - **DG10**, Nov 14, 2026: deploy environments and the gate. Framework ([Pipelines](../docs/interfaces/Pipelines.md)
   "Deployments", [Component-Deploy](../docs/tools/Component-Deploy.md) "The gate"): a `GitCiEnvironment` names its
   target (`targetUrl`, https or http to a loopback IP literal), the secret the target issued (at least 32 characters,
-  encrypted, never read back and never sent), `cloneUrl`, `requiredPipeline`, `approvalRequired`, `allowedRefs` and
-  `dataTypes`; `request#GitDeployment` (a protected branch or one in `allowedRefs`, at its head) queues the required
-  pipeline with the deploy event through the engine, so the run check decides; when the run passes and an approver
+  encrypted, never read back and never sent; a vault item since M3), `cloneUrl`, `requiredPipeline`,
+  `approvalRequired`, `allowedRefs` and `dataTypes`; `request#GitDeployment` (a protected branch or one in
+  `allowedRefs`, at its head) queues the required pipeline with the deploy event through the engine, so the run check
+  decides; when the run passes and an approver
   (never the requester) has decided (`decide#GitDeployment`), the deploy step, claimed once, reads `component.xml` at
   the commit, asks the outbound check and posts a signed attestation (v2, HMAC-SHA256 over the repository URL,
   branch, commit, component, pipeline, run, environment, deployment, audience, data types and time) to the target's
@@ -909,19 +1025,44 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
   the gate's whole element is read once at start (restart class), since a reload must not turn it off; a bad
   signature and a server with no secret are one generic refusal, counted as a failed sign-in; addresses and the
   target's error text are a Maintainer's, and public statuses say only Deployed, failed, refused or cancelled; Smithy
-  has no approver groups. With an eye to [Vault-Instances](archive/Vault-Instances.md) §4.6, the token is read in one place
-  (`ci::deploy::target_token`) so it can become a vault item, and `decide#` stays the one approval step. Fixed on the
+  has no approver groups. With an eye to [Vault-Instances](archive/Vault-Instances.md) §4.6, the token was read in one
+  place so it could become a vault item, and `decide#` stays the one approval step. Since M3 (Nov 20, 2026) the
+  token is an operational vault item (`GitCiEnvironment.vaultId`), not an encrypted field, and an environment may
+  name an `InstanceEnvironment` that deploys over the manager link ([§8.6](#86-deploys)). Fixed on the
   way: `component-deploy` was left out of the conf merge, so a runtime conf could not turn the gate on; and inside a
   transaction with the cache on, a held insert was not seen by the conditional update that moved it (the frame's rows
   are now written before such SQL). Done when: in moqui-git's tests a request runs its pipeline and the step posts an
   attestation that a fake loopback target verifies (approval, refusal, cancel, a failed pipeline, an unprotected
   branch waiting, the step claimed once by four threads, the token in no request, answer or row); in moqui-devkit's
   the gate refuses unattested, stale, forged, altered, replayed and wrong-audience deploys and takes a good one;
-  Mantle's `SmithyDeployments`, PASS's `SmithyDeploy`. Not built: an owner's environment (a repository's only); a
-  private repository's fetch by the target; a tag or a commit that is not the branch's head; deploying the framework
-  (a new archive or image; it is not deployable here); the hosting REST for deployments. Not shown: a real deploy
+  Mantle's `SmithyDeployments`, PASS's `SmithyDeploy`. Not built (DG13 unless marked): an owner's environment (a
+  repository's only); a private repository's fetch by the target; a tag or a commit that is not the branch's head;
+  deploying the framework (a new archive or image; it is not deployable here; Future-Plans); the hosting REST for
+  deployments. Not shown (DG9 H): a real deploy
   between two instances, `deploy#AttestedComponent` over HTTP through its REST resource (it is called as that
   resource calls it, with no user), and moqui.org's demo and production environments, rehearsals for DG9.
+- **DG11**, Dec 4, 2026: the Forgejo-compatible API, acetousk's `smithy-forgejo-api` branches of Nov 23 merged in
+  mr-pass and mr-mantle (the author has signed `AUTHORS.md` in mr-moqui, mr-pass and mr-mantle; no conflicts with the
+  three weeks since). mr-pass: the `SmithyApi` filter (`script/SmithyApi.js`) on `/api/v1/*` answers where a site
+  mounts Smithy at `/` and passes every other request to the framework; it signs out any session and signs in only
+  `Authorization: token` or `Bearer` with an access token (`ec.user.loginUserKey(key, "git")`, a key of kind `token`);
+  each route calls the Facade operations the pages call, and `Facade.js` `checkLoginKey` lets an access token call
+  `SMITHY_API_OPERATIONS` only while the filter runs (`passSmithyApi`, cleared in `finally`); answers are `no-store`.
+  Routes: the server, repositories, pull requests (list, get, `.diff`, create, edit, merge, commits, files, reviews,
+  reviewers), issues, comments, labels, reactions, timeline, assignees, statuses, branches, git commits and contents,
+  paged by `limit` and `page` with `X-Total-Count` and `Link` (design-smithy §4.5). mr-mantle: `pulls/<n>` is a
+  compatibility form of `-/merge-requests/<n>`, the `html_url` the API gives. Fixed in the merge's review: a
+  members-only repository answers `internal: true` (it compared with a code Smithy does not have). Differences: an
+  access token, until now for git and the git REST, also writes issues, comments and merge requests through this API,
+  with its account's rights (Attack-Surface-Apps-PASS); through a remote PASS frontend the authority refuses access
+  tokens, so the API is local mode only. Done when: `SmithyApi` (sign-in and refusals, a private repository Not Found
+  to a stranger and to nobody, members-only as internal, merge requests made, paged, filtered, read, diffed,
+  commented and merged, a stranger's merge refused, the mount rule), with `ForumAccess`, `Smithy`, `SmithyAccess`,
+  `SmithyPaths` and `SmithyGithubImport` for the changed `checkLoginKey` and compatibility forms. Not built:
+  `pulls/{n}/update` (Smithy has no update of a branch from its target), labels on a merge request (Smithy's have
+  none), a user search by part of a name, a repository made under `user/`, binary contents, remote mode; to
+  Future-Plans with the rest when the plan is archived, unless cutover needs one. The review's two findings are in
+  DG12. Not shown: `tea` itself against a staging host (DG9 H).
 
 ---
 
@@ -942,16 +1083,19 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 - Acceptance walks, written with their phase: an outside contribution end to end (DG4), a pipeline end to end (DG5).
   No sweep of Smithy's screens in regression.
 
-**Docs** that change as phases are built:
+**Docs** that change as phases are built (done, Dec 4, 2026, unless marked):
 
-- [Run-Deploy](../docs/Run-Deploy.md): the public group server as a topology and a section; the dev group section,
-  whose "Not built" list shrinks.
+- [Run-Deploy](../docs/Run-Deploy.md): the public group server as a topology and a section (**open**, DG9 G); the
+  dev group section, whose "Not built" list shrinks.
 - [Git-Hosting](../docs/interfaces/Git-Hosting.md): anonymous read, paths, forks, push-to-review, mirrors, and its
   Limits.
-- A new guide for pipelines and runners; [Build-Test](../docs/Build-Test.md) links to it.
-- [Contributions](../docs/dev/Contributions.md): the check in place of the `gh` commands, and the guide's URL.
+- A guide for pipelines and runners, [Pipelines](../docs/interfaces/Pipelines.md); [Build-Test](../docs/Build-Test.md)
+  links to it.
+- [Contributions](../docs/dev/Contributions.md): the check in place of the `gh` commands, and the guide's URL
+  (**open**, DG9 G and C).
 - `pass/docs/Deployment.md`: Smithy as an app; `pass/README.md`.
-- The [README](../README.md)'s repository links, and the forum badges of the components' READMEs, at cutover.
+- The [README](../README.md)'s repository links, and the forum badges of the components' READMEs, at cutover
+  (**open**, DG9 C).
 - [Remaining-Work](Remaining-Work.md): each item built leaves it.
 
 ---
@@ -978,7 +1122,8 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 
 ## 16. Risks and open questions
 
-Each has what this plan proposes. An answer is added under its question with its date.
+Each has what this plan proposes. An answer is added under its question with its date. Open on Dec 4, 2026: 11, 13
+and 14, for DG9 C.
 
 1. **The hosting provider.** Not chosen. Proposed: DG0 compares three by [§4](#4-topology-and-deployment)'s list and
    by price, and DG5's first driver is `docker` on a rented machine, so the choice does not hold up CI.
@@ -1008,6 +1153,7 @@ Each has what this plan proposes. An answer is added under its question with its
      [§5.7](#57-editing-a-file-on-its-page)). It also commits to the branch itself where the account may push.
 6. **The pipeline file.** `ci.xml` with an XSD is Moqui's way and gets the editor's help; YAML is what people know
    from elsewhere. Proposed: `ci.xml` only.
+   - Settled Nov 13, 2026: taken as proposed (design-smithy §20), and built so in DG5.
 7. **Security reports.** Today a Google Group. Proposed: a confidential issue ([§5.5](#55-issues)), and
    `security@moqui.org` as an address that files one from any sender, the one address that takes mail from a
    non-member.
@@ -1018,16 +1164,23 @@ Each has what this plan proposes. An answer is added under its question with its
      from an unconfirmed sender waits as a held item the owners can read.
 8. **Who may create groups on moqui.org.** Proposed: personal repositories and forks for any verified account, with
    small quotas; a group by request, approved by an operator, for open source Moqui components.
+   - Settled Nov 13, 2026: taken as proposed (design-smithy §20); DG2 built the create policy as a site setting.
 9. **Issue numbers.** A number per repository beside the work item's key means two names for one item. Proposed: keep
    both; the number is what the public sees and the key what Projects shows, and each finds the item.
+   - Settled Nov 13, 2026: taken as proposed (design-smithy §20, `#n` an issue and `!n` a merge request), built in
+     DG3.
 10. **Open CI's cost and abuse.** Anyone's merge request can ask for minutes. Proposed: approval for a first
     contribution, a pool without secrets for outside runs, quotas, and no runs at all for a personal repository
     without a quota an operator gave.
+    - Settled in DG5 (Nov 14, 2026), with the user: as proposed, except that an approval is for one head and its
+      pusher, until every account whose code runs has had a merge request merged by another account.
 11. **Mail reputation.** A new domain that starts sending list mail at volume is throttled. Proposed: move the lists
     one at a time, smallest first, after the forum's own notifications have been sent from the domain for some weeks.
 12. **One person, two accounts.** A maintainer is an internal account in BOSS and a member in Smithy. Whether an
     internal account signs in to a PASS site as itself is DG0's check of design-forum §5.1; the plan assumes a
     maintainer's role in Smithy comes from the same party.
+    - Settled Nov 13, 2026 (design-smithy §20): a role is the party's, so a maintainer's internal and public accounts
+      hold the same role.
 13. **Trust in our own host.** A project hosted on its own software loses its tools when that software fails.
     Proposed: the GitHub mirror stays for the code, backups are restored on a schedule, and the runners and the
     server are on different machines.

@@ -84,15 +84,11 @@ A disk-backed archive in filesystem git waits on the [LFS placement item](#git-a
 
 | Area | Item | Source |
 |---|---|---|
-| Geo data | An import's retire step reads the scope's in-date `GeoPointAssoc`, `GeoPostalCode` and `GeoPostalCodePlace` rows whole in one transaction (about 150 MB for 100,000 codes): the peak of every import; page it as the removal is paged | `moqui-tools` `geo/load.rs` `Loader::retire`, [Maps §6.3](archive/Maps.md#63-extend-the-basic-geo-model) |
-| Memory | Freed memory stays in the process until the allocator is busy again (jemalloc without background threads): after a large import the resident size stays high while idle; `background_thread:true` returned it in about 8 s in the measurement | `crates/moqui/src/main.rs` |
-| Readiness | Small follow-ups of the archive-space and COG checks: a spec of Backups.js's date rule (`scheduled`, "Outside its dates"); coverage showing a next run past the job's `thruDate`; `COG_URL_PATTERN` allowing a backslash in the host where `originOf` does not; `spaceCheck` and `archiveSpace` sharing one archive predicate; stale comments above `embeddedOf` and in BackupServices.xml | `MapSources.js`, `Backups.js` |
-| Offline packages | A note at `service/call.rs` `sync_checked` that a nested call without `throwOnError` inside a checked call has its database text marked Unprocessable (OF3 fifth review) | `crates/moqui-core/src/service/call.rs` |
+| Memory | On macOS freed memory stays in the process until the allocator is busy again: jemalloc's background threads, which return it while idle, are on for Linux (glibc) builds only (`crates/moqui/Cargo.toml`), as jemalloc has none on macOS or musl; a macOS desktop app after a large import keeps its resident size high (`dirty_decay_ms` and `muzzy_decay_ms` are the other lever, not measured) | `crates/moqui/Cargo.toml`, `scripts/moq/build.sh` |
 | Live location | Guest links: the per-client rate limit on `/location/*/read` is untested, and BOSS ShareLocation.qvue's unmount, pagehide and timer paths have no browser spec (LL6 reviews, 2026-11-27) | `runtime/components/addon/mr-mantle/service/mantle/other/LocationRecordShares.js`, mr-boss `screen/Maintenance/WorkOrders/ShareLocation.qvue` |
-| Live location | Chat links (`ChatLiveShare`): a failed `dropChatLinks` leaves an orphaned link (harmless, the revoke skips ended shares); no spec of a removal after the live location message has disappeared (LL4 review, 2026-11-27) | `runtime/components/base/framework/service/org/moqui/maps/LocationShares.js`, `chat/ChatLocation.js` |
+| Live location | Chat links (`ChatLiveShare`): no spec of a removal after the live location message has disappeared (LL4 review, 2026-11-27); a failed `dropChatLinks` now keeps its share for the next clean | `runtime/components/base/framework/service/org/moqui/maps/LocationShares.js`, `chat/ChatLocation.js` |
 | Offline packages | The account's Devices list shows each device's packages (`MapPackageDownload` records each download's device and revision; nothing shows it yet) | [Maps-Offline §4](archive/Maps-Offline.md#4-licensing-and-privacy) |
 | Live location | Monitor shows counts of live shares (the plan's rule "Monitor shows counts only"; nothing in Monitor reads them yet) | [Location-Sharing §1](archive/Location-Sharing.md#1-rules) |
-| Live location | XMPP: a contact whose client connects after a share's last position gets no last `geoloc` item until the next report | `crates/moqui-xmpp/src/session/pep.rs`, `LocationShares.js` |
 
 ## Chat and presence
 
@@ -168,7 +164,7 @@ Guides [Git-Hosting](../docs/interfaces/Git-Hosting.md), [Revision-Management](.
 | Transport | SSH and `file://` fetches run the system `ssh` and `git-upload-pack`; an in-process SSH transport over `russh` (already linked for the SSH server) would drop that | same |
 | Formats | SHA-1 repositories only; no submodules, tags as versions, or signed commits | same |
 | Hosting | Merges reading `.gitattributes` (merge drivers); revision expressions (`main~1`); merge request notifications are the app's (Mantle and BOSS topics); no `GitUpdate` is spared for a `git://` write now that the framework's own rules listen to writes | `resource/git/hosting.rs`, `service/git_hosting.rs` |
-| CI | Deployments: an owner's environment (a repository's only), a private repository's fetch by the target, a tag or a commit that is not its branch's head, deploying the framework (a new archive or image), the hosting REST for deployments, and a target managed through [Vault-Instances](archive/Vault-Instances.md) (an `InstanceEnvironment`); no deploy has run between two real instances, nor `deploy#AttestedComponent` over HTTP. A runner for an image without the `moqui` binary; Windows registered runners; log tailing across a cluster. The container driver has an opt-in test against a real Docker or Podman socket; no pipeline has run on a second machine | [Pipelines, Not built](../docs/interfaces/Pipelines.md#not-built) |
+| CI | Deployments: an owner's environment (a repository's only), a private repository's fetch by the target, a tag or a commit that is not its branch's head, deploying the framework (a new archive or image), and the hosting REST for deployments ([Dogfood](Dogfood.md#13-phases) DG13); no deploy has run between two real instances, nor `deploy#AttestedComponent` over HTTP. A runner for an image without the `moqui` binary; Windows registered runners; log tailing across a cluster. The container driver has an opt-in test against a real Docker or Podman socket; no pipeline has run on a second machine | [Pipelines, Not built](../docs/interfaces/Pipelines.md#not-built) |
 | Hosting | Not served: partial clone (`filter blob:none`), `report-status-v2`, `push-cert`, the dumb HTTP protocol | `resource/git/server/` |
 | Hosting | `SSH_GIT` is granted to ADMIN only. A permission granted to ALL_USERS counts only with a membership row (as in Java, pinned by `service/eca.rs`), so a grant for every user needs a group of its own; `ssh-server git-any-account` gives git by key to any account without it ([Git-Hosting](../docs/interfaces/Git-Hosting.md)) | `framework/data/SecurityTypeData.xml` |
 | Storage | A `db` delta chain is read a level of bases per query; on Postgres a recursive CTE could read a cold chain in one | `resource/git/db.rs` |
@@ -208,19 +204,14 @@ The activity-based review of the framework apps ([UI-Refinement](archive/UI-Refi
 | Walks of the screens built after the review, none yet looked at in a browser (at 1920 in light and dark, and at 390): System's Operations, Access, Data, Settings, Audit and Integrations areas, the System and Tools homes, Conf's merged view and editor, Constitution, LLM Evals and Traces, Terminal sessions; Tools' Database jobs, activity and settings, ETL, Load and the REST API; Dashboards' Analysis, Drill, Playlists, Schedules, report delivery and wall display; Gallery's Nav cards; the sign-in and error pages | the inventory's "not walked here" rows, [UI-Refinement](archive/UI-Refinement.md#activity-inventory-and-screen-mapping) |
 | The access-limited walk: a System user with `MONITOR_*` permissions and no System administration, and one without dataset access, through Monitor's trace, context, compare and export paths. `MONITOR_APP` is gone (Monitor is part of `SYSTEM_APP` since Tools-Fancy P1), so this is what the review's "Monitor-only actor" now means | [UI-Refinement](archive/UI-Refinement.md#remaining-coverage-and-next-bounded-review-choices) item 4 |
 | Coverage the review left pending: the chat terminal UI; encrypted chat and devices (B07); successful media and provider flows (B08 to B11); the deeper administration groups (S03 to S16); dashboard Git sync (D08); Dev AIDE DA-02, DA-11 and DA-13 to DA-15; Gallery G02, G04, G09 and G10 by keyboard and at phone width; QVue and TUI twins with real controls | [Coverage ledger](archive/UI-Refinement.md#coverage-ledger), [Activity-level closure ledger](archive/UI-Refinement.md#activity-level-closure-ledger) |
-| Charts and flame graphs repaint only when the dark mode changes (`themeDark`), so a change between two color schemes of the same mode leaves a chart's canvas in the old colors until it draws again | UI-025; the chart component in `webroot/screen/webroot/js/WebrootVue.qvt.js`, `m-report-panel` in `WebrootReport.js` |
 
 ## Screens, client and shell
 
 | Item | Source |
 |---|---|
-| Full-page Chromium screenshots can crop the right edge by the scrollbar width: the clip uses content width before capture hides the scrollbar and reflows. Actual DOM/frame bounds and viewport companion images distinguish this artifact from product overflow; the generic full-page capture width still needs correction | `crates/moqui-host/src/test_client/browser.rs`; Accounting P5b1 F99 |
-| Client locator clicks use the union bounding rectangle; a wrapped inline link's center can fall between text fragments and hit its surrounding element. Select a visible client-rectangle hit point generically. Accounting attempt links use a rectangular block target and verify the actual hit without forced clicks | `crates/moqui-host/src/test_client/locate.js`; Accounting P5b2a F107 |
-| `columns type="mobile"` is chosen when the page loads (width at most 600 px, or the Quasar platform), not on resize; the style guide defines phone by width | gallery finding F22; `WebrootVue.qvt.js` |
 | A server-static `qjs`/`qvue` component is cached and not remounted on a query-only navigation (`m-subscreens-active`); a component whose state is in the URL must watch `$root.currentParameters`. Decide: remount on a search change, or keep the documented watcher | gallery finding F30 |
 | A `type="none"` transition response to a JSON request carries no messages (as Java), so a background form relies on `background-message`; answering the messages JSON on a `none` response would let the transition's own `<message>` show | gallery finding F3; `screen/render.rs` |
-| The gallery's Editor archetype uses `text-area editor-type="md"`, and its label says the co-editing component is not built; `m-coedit` exists (IronStone Notes and Knowledge use it), so the Editor should use it | `example/screen/Gallery/Editor.xml` |
-| `m-html-view` treats a `//` image as https and opens every link (a `mailto:` too) in a new window rather than handing it to the composer; the html render mode shows the HTML cleaned to the safe set (no styles, no images but `data:`) at a fixed height | M3 and M5 framework |
+| `html-view` in the html render mode shows the HTML cleaned to the safe set (no styles, no images but `data:`) at a fixed height | M3 and M5 framework |
 | `container-split` keeps its pane widths per id; it has no collapse of the side, no keyboard resize (Quasar's separator takes none) and no list-detail focus handling (Escape back to the list). The wizard's step form is found in the DOM (the first `m-form` of the step outside a list or a dialog), so a step with two forms that should both post has to use one; the wizard does not save a draft itself (each step's transition does) | M4 framework |
 | `sri.getShellProviders` is kept per session for up to ten minutes: a grant changed by an admin, or a quick-create or key target screen that changes, shows in another session at once and in the same one after that time (the app root screens are checked every time) | `screen/cache.rs` |
 
@@ -307,7 +298,6 @@ items) and say how apps plug into the framework in §1.5. The framework items th
 | Item | Source |
 |---|---|
 | No login flow: calls run with authorization disabled, except renders (`crates/moqui-browser/src/host.rs`) | [Wasm, Status](archive/Wasm.md) |
-| No lock between tabs: without pthreads the WasmFS OPFS backend opens a file through its async access handle, so a second tab opens and writes the database the first has open (`cargo test -p moqui-host --test it -- wasm_browser` warns), and two writers can corrupt the SQLite file. A Web Locks (`navigator.locks`) lock per database name in the worker would make the second tab wait or refuse | same |
 
 ## Tests
 
@@ -335,22 +325,18 @@ items) and say how apps plug into the framework in §1.5. The framework items th
   `./moq trust-dev-cert --system` also changes the user's NSS stores, and `--system --untrust` removes the root from
   them too, while on macOS `--system` touches only the System keychain: decide whether that is wanted and say so in
   `moq help trust-dev-cert`.
-- **Left from the high-level review** ([High-Level-Review](archive/High-Level-Review.md), archived): the opt-in gRPC
-  listener has admission and a TLS deadline but no total connection cap (the family of HL-027 and HL-031); TURN reads
-  its UDP sockets by polling on its main thread, though its TCP and TLS connections are now tasks (HL-031); a job run
-  whose lock is lost or overdue has its scripts interrupted, but Rust code it calls runs on (HL-026);
-  `service/jobs.rs` is about 1,750 lines without its tests, `LockPlan` the next seam to split out; an `entity-create`
-  of an existing primary key inside a tx-commit rule did not fail on the in-memory test driver (noticed while testing
-  HL-025, not looked into).
+- **Left from the high-level review** ([High-Level-Review](archive/High-Level-Review.md), archived): TURN reads its UDP
+  sockets by polling on its main thread, though its TCP and TLS connections are now tasks (HL-031); a job run whose
+  lock is lost or overdue has its scripts interrupted and calls no more services, but Rust code that calls no service
+  runs on to its end (HL-026); `service/jobs.rs` is about 1,750 lines without its tests, `LockPlan` the next seam to
+  split out; an `entity-create` of an existing primary key inside a tx-commit rule did not fail on the in-memory test
+  driver (noticed while testing HL-025): the driver (`moqui-entity` `testing.rs`) knows no primary keys, so a
+  duplicate insert is kept; giving it the entities' keys needs a whole run of the unit tests to fix what it exposes.
 - **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, the QZ signer, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
 
 ## Java functionality review
 
 The entity and service modules ([EntityService-Parity-Review](archive/EntityService-Parity-Review.md)) and the screen and web parts ([ScreenWeb-Parity-Review](archive/ScreenWeb-Parity-Review.md)) were reviewed phase by phase against their Java sources, with the accepted differences in [Parity-Diffs](Parity-Diffs.md). The rest of [Parity-Mapping](Parity-Mapping.md) (moqui-lib, moqui-db, context and resources, user and session, transactions and drivers, script and templates, search, notifications and cluster, mail and the tool components, tooling, browser host) has had no phase review yet; the threads to carry through one are [Parity-Mapping, Cross-cutting threads](Parity-Mapping.md#cross-cutting-threads).
-
-- **Nested `auto-parameters`** (found by the Dev AIDE's index work, [design-dev-aide §18](archive/design-dev-aide.md#18-phases)): an
-  `auto-parameters` inside a `<parameter>` (a Map's fields from an entity) is not expanded; `define::parse_parameter`
-  takes only the nested `parameter` elements, so such a Map parameter has no fields to validate or document.
 
 ## Related documents
 [Future-Plans](Future-Plans.md) (digest of the unbuilt [proposals](proposals/)), [Testing-Needed](Testing-Needed.md) (live and platform checks, and tests to write), [Performance-Summary](Performance-Summary.md) (the next phase), [Parity-Mapping](Parity-Mapping.md) and [Parity-Diffs](Parity-Diffs.md) (reference for the review). The index is [README](README.md).
