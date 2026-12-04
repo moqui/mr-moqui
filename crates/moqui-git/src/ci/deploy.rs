@@ -111,6 +111,8 @@ pub struct Requested {
 /// (`refs/tags/...`) asked for, when one was (plans/Dogfood.md DG13).
 #[derive(Clone, Copy, Debug)]
 pub struct Along<'a> {
+    /// The repository deployed: the environment may be its owner's (a group's, with no repository of its own).
+    pub repository_id: &'a str,
     pub ref_name: &'a str,
     pub commit_id: &'a str,
     pub tag: Option<&'a str>,
@@ -136,7 +138,7 @@ pub fn request(
     let (ref_name, commit_id) = (along.ref_name, along.commit_id);
     let _rows = crate::rows_guard();
     let approval = super::is_yes(environment, "approvalRequired") || !protected;
-    let repository = field(environment, "repositoryId").unwrap_or_default();
+    let repository = along.repository_id.to_string();
     let pipeline = field(environment, "requiredPipeline").unwrap_or_default();
     let mut row = EntityValue::make(entity, DEPLOYMENT)?;
     row.set_sequenced_id_primary(entity)?;

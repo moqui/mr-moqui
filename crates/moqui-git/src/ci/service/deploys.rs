@@ -42,15 +42,21 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     Ok(())
 }
 
-/// The environment a deployment is asked for: by `environmentId`, else by its `environment` name, of the repository.
+/// The environment a deployment is asked for: by `environmentId`, else by its `environment` name, of the repository,
+/// or of its owner (`ownerId`, the application's with authorization disabled: a group's environments, which a repository
+/// with none of that name uses, DG13).
 fn environment_of(facade: &EntityFacade, parameters: &Parameters, repository: &str) -> Option<EntityValue> {
+    let owner = text(parameters, "ownerId").filter(|_| authz_disabled());
     let _rows = crate::rows_guard();
     let found = match (text(parameters, "environmentId"), text(parameters, "environment")) {
         (Some(id), _) => one(facade, CI_ENVIRONMENT, "environmentId", &id)
             .ok()
             .flatten()
-            .filter(|row| field(row, "repositoryId").as_deref() == Some(repository)),
-        (None, Some(name)) => crate::ci::trust::environment_named(facade, repository, None, &name)
+            .filter(|row| match field(row, "repositoryId") {
+                Some(own) => own == repository,
+                None => owner.is_some() && field(row, "ownerId") == owner,
+            }),
+        (None, Some(name)) => crate::ci::trust::environment_named(facade, repository, owner.as_deref(), &name)
             .ok()
             .flatten(),
         (None, None) => {
@@ -204,6 +210,7 @@ fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out
         facade,
         &environment,
         &deploy::Along {
+            repository_id: &repository,
             ref_name: &ref_name,
             commit_id: &commit.to_string(),
             tag: tag_ref.as_deref(),

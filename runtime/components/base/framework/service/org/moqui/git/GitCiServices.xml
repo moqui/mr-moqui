@@ -500,6 +500,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repositoryId" required="true"/>
             <parameter name="environment"><description>The environment's name, or environmentId</description></parameter>
             <parameter name="environmentId"/>
+            <parameter name="ownerId"><description>With authorization disabled only (the application's): the owner whose
+                environment of that name a repository with none of its own uses (a group's environments, DG13)</description></parameter>
             <parameter name="refName"><description>A branch, or refs/heads/...; the default branch when empty; or a tag,
                 refs/tags/..., whose commit deploys along branch</description></parameter>
             <parameter name="branch"><description>For a tag: the branch its commit is on and deploys along; the default

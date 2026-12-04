@@ -567,7 +567,9 @@ branch (`refName`, the default branch when empty), protected or named by `allowe
 commit must be; the tag too must be protected or named by `allowedRefs` (`refs/tags/v*`), and the deployment records
 it (`tagName`). A commit that is not the branch's head deploys only to a target that fetches from this server (no
 `cloneUrl`, no `InstanceEnvironment`): Component-Deploy fetches a branch, and the deploy step's fetch token gives it the
-branch at that commit (below). It writes a `GitDeployment`
+branch at that commit (below). An owner's environment (`ownerId`, a group's) serves a repository with none of that
+name when the application asks with the owner (authorization disabled): Smithy passes a repository's top-level group,
+whose Owner keeps the group's environments (DG13). It writes a `GitDeployment`
 (`requested`, with `approvalRequired` Y when the environment requires approval or no branch rule protects the branch)
 and queues `requiredPipeline` for the commit with the `deploy` event through the engine's queue, as the requester, so
 the run check decides trust and approval as for any run (`waiting-pipeline`; `failed` at once when the commit has no
@@ -879,7 +881,7 @@ container through the driver's services, inspects it, and removes it.
 
 ## Not built
 
-- **Deployments**: an owner's environment (a repository's only); a tag's or an older commit to a target that fetches
+- **Deployments**: a tag's or an older commit to a target that fetches
   from elsewhere (a `cloneUrl`) or to managed instances (their rollback is to recorded versions); building a framework
   archive
   or image, which a framework deployment only reports as not deployable here (a new image is deployed to managed

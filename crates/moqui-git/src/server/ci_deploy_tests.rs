@@ -1599,3 +1599,87 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
     );
     assert!(errors.contains("deploys a branch's"), "{errors}");
 }
+
+/// DG13: an owner's environment (a group's, which the application keeps) is used by a repository with none of that
+/// name, when the application asks with the owner (authorization disabled); a caller with authorization on names no
+/// owner, so finds none.
+#[test]
+fn a_repository_deploys_to_its_owners_environment_when_the_application_asks() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let (fixture, _base, _work, commit) = site("ci-deploy-owner");
+    let (target, _received) = fake_target(TOKEN);
+    const OWNER: &str = "group:SITE_GROUP";
+    let as_application = |name: &str, parameters: &[(&str, Value)]| {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let parameters: BTreeMap<String, Value> = parameters
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone()))
+            .collect();
+        let out = moqui_core::service::sync(name, &parameters).unwrap();
+        let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
+            let text = ec.message().errors_text().join("\n");
+            ec.message().clear();
+            text
+        })
+        .unwrap_or_default();
+        (out, errors)
+    };
+    let (stored, errors) = as_application(
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("ownerId", s(OWNER)),
+            ("name", s("stage")),
+            ("targetUrl", s(&target)),
+            ("requiredPipeline", s("release")),
+            ("allowedRefs", s("main")),
+        ],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    let owners = to_plain_string(&stored["environmentId"]);
+    token_vault(&fixture, &owners, TOKEN, "owner");
+    let request = format!("{DEPLOYMENTS}.request#GitDeployment");
+    // a caller with authorization on: no owner, so no environment of that name
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        &request,
+        &[
+            ("repositoryId", s("site")),
+            ("environment", s("stage")),
+            ("ownerId", s(OWNER)),
+        ],
+    );
+    assert!(errors.contains("no such environment"), "{errors}");
+    // the application, with the owner: the owner's environment, by name and by id
+    let (out, errors) = as_application(
+        &request,
+        &[
+            ("repositoryId", s("site")),
+            ("environment", s("stage")),
+            ("ownerId", s(OWNER)),
+        ],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    let row = deployment(&fixture, &to_plain_string(&out["deploymentId"]));
+    assert_eq!(
+        (
+            text(&row, "environmentId"),
+            text(&row, "repositoryId"),
+            text(&row, "commitId")
+        ),
+        (owners.clone(), "site".to_string(), commit.clone())
+    );
+    let (_, errors) = as_application(
+        &request,
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&owners)),
+            ("ownerId", s("group:ANOTHER")),
+        ],
+    );
+    assert!(errors.contains("no such environment"), "{errors}");
+}
