@@ -335,6 +335,31 @@ def push_record():
         return {}
 
 
+# The shell's one-time offers at a first start, each closed so it covers no later step: the phone APK's "Two MR Moqui
+# apps" when the default APK is installed too, and the contacts sync's offer on a server with mr-mantle.
+ONE_TIME_OFFERS = {"Two MR Moqui apps": "OK", "Contacts on this phone": "Not now"}
+
+
+def dismiss_offers(wait=10):
+    """Close the one-time offers that show within `wait` seconds (more than one may come, one after another): the
+    titles closed."""
+    closed = []
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        nodes = screen_nodes()
+        title = next((n["text"] for n in nodes if n["text"] in ONE_TIME_OFFERS), None)
+        if title:
+            button = next((n for n in nodes if n["text"] == ONE_TIME_OFFERS[title] and n["package"] == APP), None)
+            if button:
+                tap(button)
+                closed.append(title)
+                time.sleep(1)
+                deadline = max(deadline, time.time() + 3)
+                continue
+        time.sleep(1)
+    return closed
+
+
 @step("sign-in")
 def sign_in_step():
     w.start_app()
@@ -342,7 +367,9 @@ def sign_in_step():
     asked = answer_first_ask()
     desktop_ready()
     state["account"] = (w.shell_state() or {}).get("current")
-    note = f"signed in as {PHONE_USER} at {SERVER}: {w.shell_state()}; the desktop as {PHONE_USER}; asked: {asked}"
+    other_app = dismiss_offers()
+    note = (f"signed in as {PHONE_USER} at {SERVER}: {w.shell_state()}; the desktop as {PHONE_USER}; asked: {asked}"
+            f"; one-time offers closed: {other_app}")
     if opts.ntfy:
         # the local ntfy server's endpoint, taken by the app and registered with the server (the app registers its
         # distributor at its start: started again once signed in)
@@ -1285,6 +1312,7 @@ def call_voicemail():
     front()
     shell_go("/qapps/Comms/Calls/Dialer")
     phone.wait("the Dialer's voicemail key", "!!document.querySelector('.m-dialer-voicemail')", 20)
+    dismiss_offers(5)
     key = wait_node("the keypad's 1 with voicemail", r"^1, hold for voicemail$", 10, package=APP)
     adb("logcat", "-c", check=False)
     adb("shell", "input", "swipe", str(key["x"]), str(key["y"]), str(key["x"]), str(key["y"]), "1200")
@@ -1300,7 +1328,10 @@ def call_voicemail():
     tap(wait_node("the keypad's 1", r"^1, hold for voicemail$", 10, package=APP))
     time.sleep(1)
     typed = phone.evaluate("document.querySelector('.q-page-container input').value")
-    ok = (bool(placed["telecom"]) or placed["none"] is True) and placed["typed"] == "" and typed == "1"
+    # the emulator's network ends a call to its voicemail number at once (DIALING, then a remote NORMAL disconnect), so
+    # a call the app placed on the SIM counts though Telecom holds none 3 s later
+    went = bool(placed["telecom"]) or "A call went on a SIM" in placed["log"]
+    ok = (went or placed["none"] is True) and placed["typed"] == "" and typed == "1"
     (passed if ok else differs)("call-voicemail", json.dumps({"long 1": placed, "tap types": typed}))
 
 
