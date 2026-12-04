@@ -26,6 +26,7 @@ use super::conf::{LlmConf, Prices, ProtocolId, ReasoningLevel, Tier, ToolMode};
 use super::registry::{self, Registry, Source, Verdict, VerdictSource, Want};
 use super::run::state::{RunState, TRANSITIONS};
 use super::usage::{self, CallRecord, CallSource, Usage};
+use moqui_core::context::ErrorKind;
 use moqui_core::entity::EntityFacade;
 use moqui_core::testing;
 
@@ -326,6 +327,28 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         .unwrap_err()
         .to_string()
         .contains("no model is bound"));
+    // a model a caller names is refused by its kind, which a client does not retry: not there, or disabled
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_model("nope", ReasoningLevel::None).unwrap_err()),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        ErrorKind::of(
+            &registry
+                .resolve_model("hosted-sonnet", ReasoningLevel::None)
+                .unwrap_err()
+        ),
+        ErrorKind::Conflict
+    );
+    // what the configuration names is its administrator's to fix, a fault: no binding, a model left without a name
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("classify").unwrap_err()),
+        ErrorKind::General
+    );
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("title").unwrap_err()),
+        ErrorKind::General
+    );
     // a tier: fast is db-model (unnamed is not usable), thorough has only the disabled sonnet, so a balanced one
     assert_eq!(registry.resolve_tier(Tier::Fast).unwrap().model.id, "db-model");
     assert_eq!(registry.resolve_tier(Tier::Thorough).unwrap().model.id, "local-qwen");
@@ -422,6 +445,11 @@ fn a_feature_falls_back_when_its_model_cannot_take_a_call() {
         error.contains("model local-qwen is disabled")
             && error.contains("endpoint hosted of model hosted-sonnet is disabled"),
         "{error}"
+    );
+    // a disabled model and endpoint reached through a binding: the configuration's, so a fault
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("assist").unwrap_err()),
+        ErrorKind::General
     );
 }
 

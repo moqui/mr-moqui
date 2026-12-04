@@ -1535,7 +1535,7 @@ fn an_app_action_of_a_rule_runs_the_service_its_enumeration_names() {
 #[test]
 fn a_removed_account_is_deleted_by_its_owner_only() {
     let _lock = moqui_core::user::session::cookie_property_lock();
-    let (ctx, facade) = setup();
+    let (ctx, facade) = setup_inline();
     let _entered = ctx.enter();
     install_with(None);
     user(&facade, "bob");
@@ -1565,6 +1565,7 @@ fn a_removed_account_is_deleted_by_its_owner_only() {
     assert_eq!(shown[0].get("canDelete"), Some(&Value::Bool(true)));
     assert_eq!(get(&shown[0], "level"), "0");
     assert_eq!(get(&shown[0], "keptMessageCount"), "2");
+    assert_eq!(shown[0].get("isDeleting"), Some(&Value::Bool(false)));
     let one_access = ok(
         "get#EmailAccountAccess",
         &[
@@ -1591,7 +1592,15 @@ fn a_removed_account_is_deleted_by_its_owner_only() {
     // its owner deletes it with its mail
     login("alice");
     let deleted = ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
-    assert_eq!(out_number(&deleted, "deletedMessageCount"), 2);
+    assert_eq!(out_number(&deleted, "deletingMessageCount"), 2);
+    // its mail and the account go once the call commits, on a service worker: until then it is listed as being deleted,
+    // and deleting it again (a purge that stopped or was lost) queues the purge again
+    let deleting = listed(true);
+    assert_eq!(deleting[0].get("isDeleting"), Some(&Value::Bool(true)));
+    assert!(!get(&deleting[0], "purgeRequestedDate").is_empty());
+    let again = ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
+    assert_eq!(out_number(&again, "deletingMessageCount"), 2);
+    assert_eq!(ctx.factory().run_pending(), 2);
     assert!(rows(&facade, ACCOUNT, &[("emailAccountId", &account)]).is_empty());
     assert!(rows(&facade, MESSAGE, &[("emailAccountId", &account)]).is_empty());
     assert!(listed(true).is_empty());

@@ -161,6 +161,8 @@ fn a_blame_past_its_limits_is_refused() {
     let binary = put(&store, "main", "bin.dat", b"\0\x01\x02", 400);
     let refused = blame(&store, &binary, &path("bin.dat"), LIMITS).unwrap_err();
     assert!(refused.message().contains("binary"), "{}", refused.message());
+    // a file that cannot be blamed is a refusal a client does not retry
+    assert_eq!(refused.kind(), ErrorKind::Unprocessable);
 }
 
 #[test]
@@ -222,4 +224,6 @@ fn a_blame_is_refused_past_its_lines_and_its_time() {
         "{}",
         refused.message()
     );
+    // the time is the server's to keep, a fault: another try may finish
+    assert_eq!(refused.kind(), ErrorKind::General);
 }

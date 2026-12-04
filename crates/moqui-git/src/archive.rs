@@ -41,7 +41,7 @@ use sha2::Digest;
 use super::ops;
 use super::store::GitStore;
 use super::{GitProvider, Repo};
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 use moqui_core::resource::source::SourceReader;
 
 /// An archive file is removed this long after its last use.
@@ -203,10 +203,10 @@ fn walk(
     let count = |counted: &mut usize| -> Result<(), Error> {
         *counted += 1;
         if *counted > limits.max_entries {
-            return Err(Error::new(format!(
-                "the archive would hold more than {} entries",
-                limits.max_entries
-            )));
+            return Err(Error::of_kind(
+                ErrorKind::Unprocessable,
+                format!("the archive would hold more than {} entries", limits.max_entries),
+            ));
         }
         Ok(())
     };
@@ -219,21 +219,28 @@ fn walk(
         let mut below = Vec::new();
         for entry in &entries {
             let Some(name) = entry_name(&entry.filename) else {
-                return Err(Error::new(format!(
-                    "the tree has an entry an archive cannot hold: {prefix}{}",
-                    String::from_utf8_lossy(&entry.filename).escape_default()
-                )));
+                return Err(Error::of_kind(
+                    ErrorKind::Unprocessable,
+                    format!(
+                        "the tree has an entry an archive cannot hold: {prefix}{}",
+                        String::from_utf8_lossy(&entry.filename).escape_default()
+                    ),
+                ));
             };
             if !names.insert(name) {
-                return Err(Error::new(format!("the tree names {prefix}{name} more than once")));
+                return Err(Error::of_kind(
+                    ErrorKind::Unprocessable,
+                    format!("the tree names {prefix}{name} more than once"),
+                ));
             }
             let path = format!("{prefix}{name}");
             let what = match entry.mode.kind() {
                 EntryKind::Tree => {
                     if depth + 1 > MAX_DEPTH {
-                        return Err(Error::new(format!(
-                            "the tree is deeper than {MAX_DEPTH} directories at {path}"
-                        )));
+                        return Err(Error::of_kind(
+                            ErrorKind::Unprocessable,
+                            format!("the tree is deeper than {MAX_DEPTH} directories at {path}"),
+                        ));
                     }
                     below.push((entry.oid, format!("{path}/"), depth + 1));
                     continue;
@@ -264,10 +271,10 @@ fn walk(
             if matches!(what, What::File { .. }) {
                 walked.content_bytes = walked.content_bytes.saturating_add(size_of(&entry.oid)?);
                 if walked.content_bytes > limits.max_bytes {
-                    return Err(Error::new(format!(
-                        "the archive would hold more than {} bytes",
-                        limits.max_bytes
-                    )));
+                    return Err(Error::of_kind(
+                        ErrorKind::Unprocessable,
+                        format!("the archive would hold more than {} bytes", limits.max_bytes),
+                    ));
                 }
             }
             walked.entries.push(Entry {

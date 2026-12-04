@@ -1,10 +1,15 @@
 //! Running totals of the metrics this server received (OTLP and scrape targets), for the Prometheus text on `/metrics`.
 //! Received points are deltas once decoded, so a sum or histogram series adds them up since start and a gauge keeps its
-//! last value. Series are keyed by the decoder's fingerprint and bounded; a series past the bound is counted, not kept.
+//! last value. An exponential histogram series merges its deltas into one exponential histogram at scale 0 or coarser,
+//! which `/metrics` writes as classic power-of-two buckets ([`super::exponential::Histogram::classic`]); its sum is known
+//! only while every point carried one (OTLP's sum is optional), and once one did not, `_sum` is left out rather than
+//! written short of the observations `_count` holds. Series are keyed
+//! by the decoder's fingerprint and bounded; a series past the bound is counted, not kept.
 use std::collections::{BTreeMap, HashMap};
 
 use moqui_lib::object::{to_plain_string, Value};
 
+use super::exponential::Histogram;
 use crate::entity::document::Document;
 
 /// Received series kept for `/metrics`.
@@ -29,6 +34,8 @@ pub struct Series {
     pub count: u64,
     pub bounds: Vec<f64>,
     pub buckets: Vec<u64>,
+    /// An exponential histogram's population since start (its kind is [`Kind::Histogram`], with no bounds or buckets).
+    pub(super) exponential: Option<Histogram>,
 }
 
 #[derive(Default)]
@@ -69,15 +76,31 @@ fn label_name(key: &str) -> String {
 }
 
 impl Received {
-    /// Add the points of decoded `otel_metrics` documents. Exponential histograms are left out.
+    /// Add the points of decoded `otel_metrics` documents. A point that cannot be added (an exponential histogram that
+    /// does not parse or overflows, a histogram whose shape changed) is counted in [`Self::overflow`].
     pub fn record(&mut self, documents: &[Document]) {
         for document in documents {
-            let kind = match (text(document, "aggregation").as_str(), document.get("monotonic")) {
+            let aggregation = text(document, "aggregation");
+            let kind = match (aggregation.as_str(), document.get("monotonic")) {
                 ("sum", Some(Value::Bool(false))) => Kind::UpDown,
                 ("sum", _) => Kind::Counter,
                 ("gauge", _) => Kind::Gauge,
-                ("histogram", _) => Kind::Histogram,
+                ("histogram" | "exponential_histogram", _) => Kind::Histogram,
                 _ => continue,
+            };
+            // scale 0 at the finest, so the bounds written are powers of two and stay the same from scrape to scrape
+            let exponential = (aggregation == "exponential_histogram").then(|| {
+                let point = document.get("exponential_histogram").map(moqui_lib::json::to_json);
+                let mut histogram = Histogram::parse(&point.unwrap_or_default())?;
+                histogram.coarsen(0)?;
+                Ok::<_, moqui_lib::error::Error>(histogram)
+            });
+            let exponential = match exponential.transpose() {
+                Ok(exponential) => exponential,
+                Err(_) => {
+                    self.overflow += 1;
+                    continue;
+                }
             };
             let key = text(document, "series_fingerprint");
             let name = text(document, "name");
@@ -121,6 +144,7 @@ impl Received {
                         count: 0,
                         buckets: vec![0; buckets.len()],
                         bounds: bounds.clone(),
+                        exponential: None,
                     },
                 );
             }
@@ -134,6 +158,19 @@ impl Received {
                     }
                 }
                 Kind::Counter | Kind::UpDown => series.value += number(document.get("sum")).unwrap_or(0.0),
+                Kind::Histogram if exponential.is_some() || series.exponential.is_some() => {
+                    // a classic point to an exponential series or the other way is a changed shape
+                    let merged = match (&series.exponential, exponential) {
+                        (_, None) => None,
+                        (None, Some(point)) if series.count == 0 && series.bounds.is_empty() => Some(point),
+                        (None, Some(_)) => None,
+                        (Some(total), Some(point)) => total.merge(&point).ok(),
+                    };
+                    match merged {
+                        Some(merged) => series.exponential = Some(merged),
+                        None => self.overflow += 1,
+                    }
+                }
                 Kind::Histogram => {
                     if bounds != series.bounds || buckets.len() != series.buckets.len() {
                         self.overflow += 1;
@@ -202,6 +239,41 @@ mod tests {
         assert_eq!(received.series["h"].buckets, [4, 2]);
         assert_eq!(received.series["c"].labels["service_name"], "worker");
         assert_eq!(received.series["c"].labels["source"], "edge");
+    }
+
+    /// An exponential histogram's deltas merge at scale 0 whatever their own scale, and its classic buckets are
+    /// cumulative: the negative buckets and the zero count are in every bound above them.
+    #[test]
+    fn exponential_deltas_merge_across_a_scale_change() {
+        let mut received = Received::default();
+        let point = |histogram: serde_json::Value| {
+            document(&[
+                ("series_fingerprint", Value::string("e")),
+                ("name", Value::string("rpc.duration")),
+                ("aggregation", Value::string("exponential_histogram")),
+                ("exponential_histogram", moqui_lib::json::from_json(&histogram)),
+            ])
+        };
+        // (1, 2] in two buckets at scale 1, then (2, 4] and [-2, -1) at scale 0
+        received.record(&[point(serde_json::json!({"scale":1,"count":4,"zeroCount":1,"sum":5.0,
+            "positive":{"offset":0,"bucketCounts":[1,2]}}))]);
+        received.record(&[point(serde_json::json!({"scale":0,"count":6,"sum":7.0,
+            "positive":{"offset":1,"bucketCounts":[4]},"negative":{"offset":0,"bucketCounts":[2]}}))]);
+        let series = &received.series["e"];
+        assert_eq!(series.kind, Kind::Histogram);
+        let histogram = series.exponential.as_ref().unwrap();
+        assert_eq!((histogram.count(), histogram.sum()), (10, Some(12.0)));
+        assert_eq!(histogram.classic().unwrap(), [(-1.0, 2), (0.0, 3), (2.0, 6), (4.0, 10)]);
+        // a classic point to the exponential series is a changed shape, and one that does not parse is counted too
+        let mut classic = point(serde_json::json!({}));
+        classic.insert("aggregation".into(), Value::string("histogram"));
+        received.record(&[classic, point(serde_json::json!({"count":1}))]);
+        assert_eq!(received.overflow, 2);
+        assert_eq!(received.series["e"].exponential.as_ref().unwrap().count(), 10);
+        // a point with no sum leaves the series' sum unknown from then on
+        received.record(&[point(serde_json::json!({"count":1,"zeroCount":1}))]);
+        let histogram = received.series["e"].exponential.as_ref().unwrap();
+        assert_eq!((histogram.count(), histogram.sum()), (11, None));
     }
 
     #[test]

@@ -135,19 +135,24 @@ pub(super) fn send_template(
     if !email_message_id.is_empty() {
         update_ready(facade, &email_message_id, &body, &body_text)?;
     }
-    let Some(server) = find_one(facade, SERVER, "emailServerId", &server_id)? else {
+    // a captured send is captured with no server at all, as through a server with no host
+    let server = find_one(facade, SERVER, "emailServerId", &server_id)?;
+    if server.is_none() && !capturing() {
         return fail_with(
             format!("No EmailServer record found for EmailTemplate {template_id}"),
             &email_message_id,
         );
-    };
+    }
     if headers.from_address.is_empty() {
         return fail_with(
             format!("From address is empty for EmailTemplate {template_id}"),
             &email_message_id,
         );
     }
-    let host = field_text(&server, "smtpHost");
+    let host = server
+        .as_ref()
+        .map(|server| field_text(server, "smtpHost"))
+        .unwrap_or_default();
     if host.is_empty() {
         // a captured send is captured whatever the server (the SYSTEM server has no host): deliver keeps it
         if !capturing() {
@@ -194,7 +199,10 @@ pub(super) fn send_template(
     };
     if !filter_recipients(
         &mut letter,
-        &field_text(&server, "allowedToDomains"),
+        &server
+            .as_ref()
+            .map(|server| field_text(server, "allowedToDomains"))
+            .unwrap_or_default(),
         &email_message_id,
         false,
     ) {
@@ -235,9 +243,19 @@ pub(super) fn send_template(
             }
         }
     }
-    if let Err(err) = deliver(facade, &letter, &server, &email_message_id, true) {
+    let delivered = match &server {
+        Some(server) => deliver(facade, &letter, server, &email_message_id, true),
+        // no server is reached only when capturing, which keeps the letter
+        None => {
+            captured(&letter);
+            Ok(())
+        }
+    };
+    if let Err(err) = delivered {
         note_message(format!("Error sending email: {err}"));
-        let outcome = delivery_outcome(&server, &err);
+        let outcome = server
+            .as_ref()
+            .map_or("retryable", |server| delivery_outcome(server, &err));
         record_send_failure(facade, &email_message_id, &err, outcome);
         let mut out = ids(&email_message_id, "");
         out.insert("deliveryOutcome".into(), Value::string(outcome));
@@ -317,12 +335,18 @@ pub(super) fn send_message(
             server_id = field_text(&account, "emailServerId");
         }
     }
-    let Some(server) = find_one(facade, SERVER, "emailServerId", &server_id)? else {
+    // a client message's missing server is the user's to fix, as its server with no host is; any other send is
+    // captured with no server at all, as through a server with no host
+    let server = find_one(facade, SERVER, "emailServerId", &server_id)?;
+    if server.is_none() && (client || !capturing()) {
         return refuse(format!(
             "No Email Server record found for Email Message {email_message_id}"
         ));
-    };
-    let host = field_text(&server, "smtpHost");
+    }
+    let host = server
+        .as_ref()
+        .map(|server| field_text(server, "smtpHost"))
+        .unwrap_or_default();
     if host.is_empty() {
         // a client message names its own server, so one with no host is the user's to fix; any other send is captured
         // whatever the server (the SYSTEM server has no host): deliver keeps it
@@ -395,7 +419,10 @@ pub(super) fn send_message(
     };
     if !filter_recipients(
         &mut letter,
-        &field_text(&server, "allowedToDomains"),
+        &server
+            .as_ref()
+            .map(|server| field_text(server, "allowedToDomains"))
+            .unwrap_or_default(),
         &email_message_id,
         true,
     ) {
@@ -420,8 +447,18 @@ pub(super) fn send_message(
     // a client message is signed only as its account's own address on an account hosted here (SEC-MAIL-82); system
     // mail as before
     let signs = !client || client_signs(facade, &account_id, &letter.from_address);
-    if let Err(err) = deliver(facade, &letter, &server, &email_message_id, signs) {
-        let outcome = delivery_outcome(&server, &err);
+    let delivered = match &server {
+        Some(server) => deliver(facade, &letter, server, &email_message_id, signs),
+        // no server is reached only for a message other than a client's when capturing, which keeps the letter
+        None => {
+            captured(&letter);
+            Ok(())
+        }
+    };
+    if let Err(err) = delivered {
+        let outcome = server
+            .as_ref()
+            .map_or("retryable", |server| delivery_outcome(server, &err));
         // a client message's result is the mail client's to write (record#SendResult, which keeps the outcome too): its
         // row may be locked by the transaction this runs in
         if !client {

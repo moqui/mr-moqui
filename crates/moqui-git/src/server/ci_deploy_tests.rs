@@ -330,6 +330,21 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
     );
     // DG13: a commit of the branch may be older than its head; one that is not on it is refused
     assert!(errors.contains("is not on refs/heads/main"), "{errors}");
+    // the branch and the tag are refs themselves: a revision expression would make an ancestor the branch's head
+    for (ref_name, branch) in [
+        ("main~1", None),
+        ("refs/tags/v1^1", None),
+        ("refs/tags/v1", Some("main~1")),
+    ] {
+        let mut parameters = vec![
+            ("repositoryId", s("site")),
+            ("environment", s("prod")),
+            ("refName", s(ref_name)),
+        ];
+        parameters.extend(branch.map(|branch| ("branch", s(branch))));
+        let (_, errors) = call(&fixture, WRITER, &request, &parameters);
+        assert!(errors.contains("is not a branch or tag name"), "{ref_name}: {errors}");
+    }
 
     let id = requested_and_run(&fixture, "success");
     let row = deployment(&fixture, &id);

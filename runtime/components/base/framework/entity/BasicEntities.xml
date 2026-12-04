@@ -1016,6 +1016,9 @@ along with this software (see the LICENSE.md file). If not, see
             parties it matches (ErfAllMatches) or only when a user links it (ErfLinkedOnly); by kind when empty: external
             accounts file only what is linked, hosted and shared accounts every match</description></field>
         <field name="statusId" type="id"/>
+        <field name="purgeRequestedDate" type="date-time"><description>When delete#EmailAccount removed it with its mail
+            (EasRemoved, deleteLocalCopies): its mail is being deleted (purge#RemovedAccount), which ends with the account.
+            Still there later, the purge failed or was lost (a restart), and its owner deletes it again</description></field>
         <field name="lastSyncDate" type="date-time"/>
         <field name="lastSyncError" type="text-long"/>
         <field name="syncIntervalMinutes" type="number-integer"><description>How often the sync job syncs the account;

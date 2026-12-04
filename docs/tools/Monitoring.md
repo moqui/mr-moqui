@@ -214,7 +214,17 @@ After them come the metrics received over OTLP and from scrape targets: sums and
 (a monotonic sum is a `_total` counter), gauges at their last value, each labelled by its attributes and
 `service_name`, `service_instance_id` and `source`. At most 5,000 received series are kept; a series past that, or a
 family named like one of this server's own (so scraping this server's own `/metrics` adds nothing), is left out and
-counted in `moqui_telemetry_received_series_dropped_total`. Exponential histograms are not on it. It has the same
+counted in `moqui_telemetry_received_series_dropped_total`. A received exponential histogram is merged at scale 0 and
+written as a classic histogram, since the text format has no native ones: an `le` at the top of each populated bucket,
+a power of two (`2^(i+1)` for positive bucket `i`, `-2^i` for negative bucket `i`, the zero threshold, `0`, for the
+zeros), so the set only grows while the producer's scale is 0 or finer; past 160 populated buckets the series is
+downscaled until it has at most 160 bounds. Each count is cumulative and counts only buckets wholly at or below its
+bound, so the negative buckets and the zero count are in every bound above them and no bound counts a larger value; an
+observation of exactly `-2^i`, which shares its bucket with values above it, is counted from the next bound up. A bound
+below 1e-4 or from 1e21 is written with an exponent (`5e-324`, `1e+300`). `+Inf` equals `_count`. `_sum` is written
+while every point of the series carried a sum (OTLP's sum is optional): once one did not, the total is unknown and
+`_sum` is left out rather than written short. A point that does not parse, overflows, or changes a series between
+classic and exponential is counted in the same dropped total. It has the same
 address gate as `/health`, and a public site never takes either path.
 
 **Pull.** Monitor › Checks holds two kinds of pulled telemetry, run by ServiceJobs each minute; each target or check

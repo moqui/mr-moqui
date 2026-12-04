@@ -207,7 +207,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                     "usable",
                     Value::string(match registry.usable(&conf.id, false) {
                         Ok(_) => "yes".to_string(),
-                        Err(reason) => reason,
+                        Err(unusable) => unusable.reason,
                     }),
                 ),
             ])

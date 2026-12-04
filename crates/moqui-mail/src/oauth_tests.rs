@@ -79,11 +79,16 @@ fn setup() -> (ExecutionContext, EntityFacade) {
 
 /// [`setup`] with the conf text `conf`.
 fn setup_with(conf: &str) -> (ExecutionContext, EntityFacade) {
-    let ctx = ExecutionContextFactory::test_context_in(
-        conf,
-        moqui_core::service::ServicePools::idle(),
-        moqui_core::context::framework_dir(),
-    );
+    setup_pools(conf, moqui_core::service::ServicePools::idle())
+}
+
+/// [`setup`] with async work queued for [`ExecutionContextFactory::run_pending`].
+fn setup_inline() -> (ExecutionContext, EntityFacade) {
+    setup_pools("", moqui_core::service::ServicePools::inline())
+}
+
+fn setup_pools(conf: &str, pools: moqui_core::service::ServicePools) -> (ExecutionContext, EntityFacade) {
+    let ctx = ExecutionContextFactory::test_context_in(conf, pools, moqui_core::context::framework_dir());
     let facade = moqui_core::testing::open();
     facade.assume_db_tables();
     facade.set_crypt(
@@ -1405,7 +1410,7 @@ fn remove_sign_out_and_a_password_revoke_the_sign_in() {
     let _serial = serial();
     let _lock = moqui_core::user::session::cookie_property_lock();
     let _properties = Properties::set();
-    let (ctx, facade) = setup();
+    let (ctx, facade) = setup_inline();
     let _entered = ctx.enter();
     install();
     user(&facade, "alice");
@@ -1451,6 +1456,8 @@ fn remove_sign_out_and_a_password_revoke_the_sign_in() {
         assert_eq!(form["token_type_hint"], "refresh_token");
         assert_eq!(form["client_id"], CLIENT);
     }
+    // its mail, the account and its server go on a service worker once the removal commits (purge#RemovedAccount)
+    assert!(ctx.factory().run_pending() >= 1);
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     assert!(facade
         .find(SERVER)

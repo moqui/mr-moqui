@@ -979,7 +979,9 @@ fn run_pipeline(parameters: &Parameters, facade: &EntityFacade) -> Out {
         Some(name) => crate::ops::branch_ref(&name),
         None => crate::ops::branch_ref(&repo.definition.branch),
     };
-    if !(ref_name.starts_with("refs/heads/") || ref_name.starts_with("refs/tags/")) {
+    // the ref itself, never a revision expression (refs/tags/v1~1): the run is trusted, and given the protected
+    // secrets, by its ref name, so its commit must be that ref's
+    if !crate::hosting::valid_ref_name(&ref_name) {
         add_error("a pipeline runs for a branch or a tag");
         return none();
     }

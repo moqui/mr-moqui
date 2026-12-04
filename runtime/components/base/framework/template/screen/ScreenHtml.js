@@ -938,12 +938,20 @@
             return { title, html: "<a" + A({ href: item.disabled ? "#" : item.url }) + ">" + img + e(title) + "</a>" };
         };
 
+        // a menu group (the item's group, a menu-group): the first of a run of items that share one is preceded by a caption, as the
+        // browser's and the terminal's drawers draw it; a plain list item with no link (a list's items stay list items)
+        const groupCaption = (items, index) => {
+            const group = items[index].group;
+            if (!group || (index > 0 && items[index - 1].group === group)) return "";
+            return '<li class="menu-group">' + e(group) + "</li>";
+        };
+
         const popupMenu = (n, moveTo) => {
             const menuId = at(n, "id") || "subscreensMenu";
             const title = ec.resource.expand(at(n, "title") || sri.getActiveScreenDef().getDefaultMenuName() || "Menu", "");
             let out = "<details" + A({ id: menuId, class: "menu", "data-move-to": at(n, "header-menus-id") || moveTo }) + "><summary>" + e(title) + " <i class=\"fa fa-chevron-right\"></i></summary><ul>";
-            sri.getMenuItems().forEach((item) => {
-                out += "<li" + A({ class: item.inPath ? "active" : null }) + ">" + menuLink(item).html + "</li>";
+            sri.getMenuItems().forEach((item, index, items) => {
+                out += groupCaption(items, index) + "<li" + A({ class: item.inPath ? "active" : null }) + ">" + menuLink(item).html + "</li>";
             });
             w(out + "</ul></details>\n");
         };
@@ -961,9 +969,9 @@
             if (sri.activeInCurrentMenu) {
                 const items = sri.getMenuItems();
                 let out = "<nav" + A({ id: at(n, "id") || null, class: "tabs" }) + "><ul>";
-                items.forEach((item) => {
+                items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
-                    out += "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
+                    out += groupCaption(items, index) + "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
                         (item.disabled ? e(title) : '<a href="' + e(item.url) + '">' + e(L(item.title)) + "</a>") + "</li>";
                 });
                 w(out + "</ul></nav>\n");
@@ -1012,8 +1020,9 @@
             w("<div" + A({ id: at(n, "id") ? at(n, "id") + "-tabpanel" : null, class: "tabpanel" }) + ">");
             if (items.length > 1 && displayMenu) {
                 w("<nav" + A({ id: at(n, "id") ? menuId : null, class: "tabs", "data-dynamic": isDynamic ? at(n, "id") + "-active" : null }) + "><ul>");
-                items.forEach((item) => {
+                items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
+                    w(groupCaption(items, index));
                     const url = isDynamic ? sri.buildUrl(item.name).addParameter("lastStandalone", "true").getUrlWithParams() : null;
                     w("<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + "><a" + A({ href: item.disabled ? "#" : item.url, "data-load-url": isDynamic ? url : null }) + ">" + e(title) + "</a></li>");
                 });
@@ -1683,6 +1692,27 @@
             if (sign === 0) return "neutral";
             return (good === "down" ? sign < 0 : sign > 0) ? "good" : "bad";
         };
+        // A number-card's sparkline as an inline svg, decoration beside the value it shows (aria-hidden): the numbers with commas, a
+        // place that is empty, null or not a number a gap that keeps its position (as the qvt m-number-card reads them), the path as
+        // moqui.sparklinePath draws it in a box 100 wide and 24 high (MoquiLib.js); nothing under two numbers.
+        const sparkline = (text) => {
+            if (!text) return "";
+            const values = String(text).split(",").map((part) => (part.trim() === "" || part.trim() === "null" ? null : Number(part)))
+                .map((value) => (value !== null && Number.isFinite(value) ? value : null));
+            const numbers = values.filter((value) => value !== null);
+            if (numbers.length < 2) return "";
+            const min = Math.min(...numbers), max = Math.max(...numbers);
+            let open = false;
+            const path = values.map((value, index) => {
+                if (value === null) { open = false; return ""; }
+                const point = (100 * index / Math.max(1, values.length - 1)).toFixed(2) + "," + (max === min ? 12 : 22 - 20 * (value - min) / (max - min)).toFixed(2);
+                const command = open ? "L" : "M";
+                open = true;
+                return command + point;
+            }).join(" ");
+            return '<svg class="number-card-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
+                '<path d="' + path + '" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg>';
+        };
         // status-bar: the stages as chips (moqui-html.css .status-bar, the color of each in data-color) and each transition the
         // user may take as a form that posts it with the new status, the next stage the primary button, as ScreenQvt.js.
         const idList = (text) => {
@@ -1730,7 +1760,7 @@
             w(out + "</div>\n");
         };
 
-        // A number-card as plain markup: the title, the value and the delta, the whole card a link when it has one. The icon is
+        // A number-card as plain markup: the title, the value, the delta and the sparkline, the whole card a link when it has one. The icon is
         // CSS classes, or a Quasar icon name in the Material Symbols font (icon above).
         const numberCard = (n) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
@@ -1748,6 +1778,7 @@
                 '<span class="number-card-title">' + e(value(x(at(n, "title")))) + "</span>" +
                 '<strong class="number-card-value">' + e(value(xn(at(n, "value")))) + "</strong>" +
                 (delta ? '<span class="number-card-delta" data-tone="' + deltaTone(delta, at(n, "delta-good")) + '">' + e(delta) + "</span>" : "") +
+                sparkline(value(xn(at(n, "sparkline")))) +
                 "</" + tag + ">\n");
         };
 
