@@ -311,8 +311,8 @@ const TEXT_MAX: usize = 64;
 /// opens with it filled in for the person to call (`{state: dialer, emergency: true}`). Any other number goes on its SIM
 /// line (`placed`), or the page places its provider or Moqui call as now (`goOn`); `{state: refused, reason}` when it is not placed (`noNumber`: not a number the
 /// phone calls, a name; `noSim`; or Android's). With `{open: "callScreen"}` (the shell's call bar) the carrier call's
-/// screen opens: `{state: shown}`. With `{voicemail: true, line}` (the Dialer's long 1) the SIM's voicemail is called
-/// ([`voicemail_with`]).
+/// screen opens: `{state: shown}`. With `{voicemail: true, line}` and no number (the Dialer's long 1 with nothing typed)
+/// the SIM's voicemail is called ([`dial_or_voicemail`]).
 ///
 /// # Errors
 ///
@@ -328,26 +328,48 @@ pub fn dial(account: Option<&str>, args: &Value) -> Result<Value, String> {
         #[cfg(not(target_os = "android"))]
         return Ok(refused("noCall"));
     }
-    if args.get("voicemail").and_then(Value::as_bool) == Some(true) {
-        #[cfg(target_os = "android")]
-        return voicemail_with(args, android::voicemail);
-        // the desktop has no SIM
-        #[cfg(not(target_os = "android"))]
-        return voicemail_with(args, |_| Ok(refused("noSim").to_string()));
-    }
     #[cfg(target_os = "android")]
     {
-        dial_with(args, android::place)
+        dial_or_voicemail(args, android::place, android::voicemail)
     }
     #[cfg(not(target_os = "android"))]
-    dial_with(args, |_, sub_id| {
-        // the desktop has no SIM and no emergency dialer: what Kotlin answers for a number that is not an emergency one
-        Ok(if sub_id >= 0 {
-            refused("noSim").to_string()
-        } else {
-            json!({ "state": "goOn" }).to_string()
-        })
-    })
+    dial_or_voicemail(
+        args,
+        |_, sub_id| {
+            // the desktop has no SIM and no emergency dialer: what Kotlin answers for a number that is not an emergency
+            // one
+            Ok(if sub_id >= 0 {
+                refused("noSim").to_string()
+            } else {
+                json!({ "state": "goOn" }).to_string()
+            })
+        },
+        // the desktop has no SIM
+        |_| Ok(refused("noSim").to_string()),
+    )
+}
+
+/// [`dial`]'s choice: a Call with anything typed goes to `place` ([`dial_with`]) whatever else came with it, so an
+/// emergency number always reaches its check; `{voicemail: true}` is the SIM's voicemail ([`voicemail_with`]) only with
+/// no number.
+///
+/// # Errors
+///
+/// `place` or `voicemail` failed, or its answer is not JSON.
+pub fn dial_or_voicemail(
+    args: &Value,
+    place: impl FnOnce(&str, i64) -> Result<String, String>,
+    voicemail: impl FnOnce(i64) -> Result<String, String>,
+) -> Result<Value, String> {
+    let typed = args
+        .get("number")
+        .and_then(Value::as_str)
+        .is_some_and(|number| !number.trim().is_empty());
+    if !typed && args.get("voicemail").and_then(Value::as_bool) == Some(true) {
+        voicemail_with(args, voicemail)
+    } else {
+        dial_with(args, place)
+    }
 }
 
 /// [`dial`]'s rule with the native `place(number, subId)`: every text that may be a number reaches it (so its emergency
@@ -386,7 +408,7 @@ pub fn dial_with(args: &Value, place: impl FnOnce(&str, i64) -> Result<String, S
 /// [`dial`] with `{voicemail: true, line}` (the Dialer's long 1) and the native `voicemail(subId)`: the voicemail number
 /// of the SIM of a SIM line, else of the default voice SIM (-1), which `SimCalls.voicemail` places on that SIM through
 /// `SimCalls.place` (its emergency check first, as for every call). Its answer is `place`'s, or `{state: refused,
-/// reason: noSim | noVoicemail}`. A number the page sent with it is not called.
+/// reason: noSim | noVoicemail}`. Used only with no number ([`dial_or_voicemail`]).
 ///
 /// # Errors
 ///

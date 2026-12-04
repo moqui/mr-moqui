@@ -1995,28 +1995,40 @@ fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
 
 /// A chat notification's Reply from the shade (Android 15 and later), as a SIM text's above: Android drops the app's
 /// cancel while a direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`), so the room's notification
-/// stayed after a reply (the A3 walk over a local ntfy server). The Reply clears the room with `replied`: the
-/// notification is posted again without that flag (`endReply`, in the lock of the posts), and the cancel comes after
-/// Android has posted it, back in the lock, where a newer message posted meanwhile keeps it; a repost of a room with
-/// nothing posted here does the same before its cancel.
+/// stayed after a reply (the A3 walk over a local ntfy server). What follows the Reply (the room's clear or repost, a
+/// failed reply's notice) and the receiver's finish go through `ChatNotifications.afterReply`: the notification is
+/// posted again without that flag (`endReply`, in the lock of the posts), and the work runs a moment later on a
+/// scheduled thread of its own, so the clear's cancel holds, a newer message posted meanwhile keeps the notification (the
+/// clear's own rule), and no thread of the app's (`Native.work`) waits.
 #[test]
 fn a_chat_notification_goes_after_its_reply_on_android_15() {
     let java = android().join("app/src/main/java/org/moqui/mobile");
     let receiver = lex(&read(&java.join("ChatActionReceiver.kt")));
     let reply = body_of(&receiver, "REPLY -> {").expect("the Reply's branch");
-    assert!(
-        reply.contains("ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 }, replied = true)"),
-        "the Reply clears the room as replied"
+    let after = reply
+        .find("ChatNotifications.afterReply(app, account, room) {")
+        .expect("what follows the Reply goes through afterReply");
+    for wanted in [
+        "ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })",
+        "ChatNotifications.repost(app, account, room)",
+        "ChatNotifications.replyFailed(",
+        "pending.finish()",
+    ] {
+        assert!(reply[after..].contains(wanted), "{wanted} is not in afterReply's work");
+    }
+    assert_eq!(
+        reply.matches("pending.finish()").count(),
+        1,
+        "the receiver finishes once, after the work"
     );
     let chats = lex(&read(&java.join("ChatNotifications.kt")));
-    let clear = body_of(&chats, "fun clear(").expect("ChatNotifications.clear");
-    let reposted = clear
-        .find("if (replied && synchronized(pending) { endReply(context, tag) }) Thread.sleep(REPOST_MS)")
-        .expect("posted again, then the wait, after a reply");
-    let cancelled = clear
-        .find("manager(context).cancel(tag, ROOM_ID)")
-        .expect("the room's cancel");
-    assert!(reposted < cancelled, "the cancel comes after the post again");
+    assert!(!chats.code.contains("Thread.sleep("), "no thread waits for Android's post");
+    let later = body_of(&chats, "fun afterReply(").expect("ChatNotifications.afterReply");
+    let reposted = later.find("endReply(context, tag)").expect("posted again first");
+    let scheduled = later
+        .find("later.schedule(Runnable { work() }, REPOST_MS")
+        .expect("the work put off");
+    assert!(reposted < scheduled);
     let end = body_of(&chats, "fun endReply(").expect("ChatNotifications.endReply");
     assert!(
         end.contains("VERSION_CODES.VANILLA_ICE_CREAM"),
@@ -2024,11 +2036,6 @@ fn a_chat_notification_goes_after_its_reply_on_android_15() {
     );
     assert!(end.contains("LIFETIME_EXTENDED.inv()") && end.contains("manager.notify(tag, ROOM_ID, again)"));
     assert!(chats.code.contains("LIFETIME_EXTENDED = 0x10000"));
-    let repost = body_of(&chats, "fun repost(").expect("ChatNotifications.repost");
-    let again = repost
-        .find("endReply(context, tag)")
-        .expect("a repost with nothing to post: posted again first");
-    assert!(again < repost.find("cancel(tag, ROOM_ID)").expect("then cancelled"));
 }
 
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog

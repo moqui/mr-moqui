@@ -438,11 +438,56 @@ fn the_long_1_calls_the_voicemail_of_the_sim_line_picked_or_the_default_sim() {
     .unwrap();
     assert_eq!(none["reason"], "noVoicemail");
     assert!(voicemail_with(&json!({ "voicemail": true }), |_| Ok("not json".to_string())).is_err());
-    // the desktop has no SIM: nothing is placed, whatever number came with it
-    assert_eq!(
-        dial(None, &json!({ "voicemail": true, "number": "911" })).unwrap()["reason"],
-        "noSim"
-    );
+    // the desktop has no SIM
+    assert_eq!(dial(None, &json!({ "voicemail": true })).unwrap()["reason"], "noSim");
+}
+
+/// The emergency rule over voicemail (plans/Comms-Messaging2.md §3, Emergency numbers): anything typed goes to `place`,
+/// whose emergency check comes first, whatever else came with it; `voicemail` is asked only with no number.
+#[test]
+fn a_number_with_voicemail_still_reaches_place_and_voicemail_needs_no_number() {
+    for number in ["911", " 112 ", "+18015550142"] {
+        let mut placed = None;
+        let answer = dial_or_voicemail(
+            &json!({ "voicemail": true, "number": number, "line": { "kind": "sim", "subId": 2 } }),
+            |number, _| {
+                placed = Some(number.to_string());
+                Ok(json!({ "state": "placed", "emergency": true }).to_string())
+            },
+            |_| panic!("voicemail with a number typed: {number}"),
+        )
+        .unwrap();
+        assert_eq!(answer["state"], "placed");
+        assert_eq!(placed.as_deref(), Some(number.trim()));
+    }
+    for args in [
+        json!({ "voicemail": true }),
+        json!({ "voicemail": true, "number": "  " }),
+    ] {
+        let mut asked = false;
+        dial_or_voicemail(
+            &args,
+            |number, _| panic!("place with no number: {number:?}"),
+            |_| {
+                asked = true;
+                Ok(json!({ "state": "placed" }).to_string())
+            },
+        )
+        .unwrap();
+        assert!(asked, "{args}");
+    }
+    // without voicemail, as before
+    let mut placed = false;
+    dial_or_voicemail(
+        &json!({ "number": "911" }),
+        |_, _| {
+            placed = true;
+            Ok(json!({ "state": "placed", "emergency": true }).to_string())
+        },
+        |_| panic!("voicemail not asked for"),
+    )
+    .unwrap();
+    assert!(placed);
 }
 
 #[test]

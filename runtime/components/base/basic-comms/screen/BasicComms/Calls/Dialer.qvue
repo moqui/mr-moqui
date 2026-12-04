@@ -27,8 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     Moqui call when the person picked is a user; the default from the merged log, the host's sim_lines), every Call goes
     to the host first (sim_dial: a SIM call or an emergency number is placed there, at once and with no server; else the
     page goes on as above), and Recents merge the phone's call log with the server's calls (dialRecents and the host's
-    sim_call_log), a page at a time by time. There a long 1 calls the SIM's voicemail (sim_dial with voicemail, on the
-    SIM line picked, else the default voice SIM). -->
+    sim_call_log), a page at a time by time. There a long 1 with nothing typed calls the SIM's voicemail (sim_dial with
+    voicemail, on the SIM line picked, else the default voice SIM); after digits it is a press of 1. -->
 <template><div class="m-dialer column q-gutter-sm" :class="compact ? 'q-pa-sm' : 'q-pa-md'" :style="compact ? '' : 'max-width:420px'">
     <div v-if="!compact" class="text-h6">{{t('Dialer')}}</div>
     <q-banner v-if="noConnection" dense rounded class="m-tonal text-warning m-dialer-offline">{{t('Calls need a connection to the server: try again when it is back.')}}</q-banner>
@@ -331,7 +331,15 @@ module.exports = {
             this.holdEnd();
             this.held = false;
             if (!this.voicemailKey(key)) return;
-            this.holdTimer = setTimeout(() => { this.holdTimer = null; this.held = true; this.voicemail(); }, 600);
+            // voicemail only with nothing typed, as a phone's own dialer: after digits (9, 1, then the last 1 held) the hold
+            // is a press of 1, typed here (a touch held long may bring no click), so 911 is never turned into voicemail
+            this.holdTimer = setTimeout(() => {
+                this.holdTimer = null;
+                const typed = !!(this.text || '').trim();
+                if (typed) this.press('1');
+                this.held = true;
+                if (!typed) this.voicemail();
+            }, 600);
         },
         holdEnd() { if (this.holdTimer) { clearTimeout(this.holdTimer); this.holdTimer = null; } },
         // the SIM line picked, else the default voice SIM (the host's); the host places it, an emergency check first

@@ -72,17 +72,24 @@ object SimCallRules {
 
     private fun has(capabilities: Int, capability: Int) = capabilities and capability != 0
 
-    /** A call as the screen weighs it: its state, and whether it is a part of a conference (`Call.getParent`). */
-    data class Shown(val state: Int, val part: Boolean = false)
+    /**
+     * A call as the screen weighs it: its state, whether it is a part of a conference that is still there
+     * (`Call.getParent`), and whether it is an emergency call.
+     */
+    data class Shown(val state: Int, val part: Boolean = false, val emergency: Boolean = false)
+
+    /** Whether a call in [state] is being placed (dialing, connecting, new, pulled). */
+    fun dialing(state: Int) = state == STATE_DIALING || state == STATE_CONNECTING || state == STATE_NEW || state == STATE_PULLING_CALL
 
     /**
-     * Which of [calls] the screen shows, its index (-1 for none): a ringing one, else the live one, else any not ended,
-     * else the first. A part of a conference never shows while its conference is there: the conference does, its parts
-     * listed.
+     * Which of [calls] the screen shows, its index (-1 for none): a ringing one, else an emergency call being placed
+     * (its screen at once, before a live call), else the live one, else any not ended, else the first. A part of a
+     * conference never shows while its conference is there: the conference does, its parts listed.
      */
     fun current(calls: List<Shown>): Int {
         val whole = calls.indices.filter { !calls[it].part }.ifEmpty { calls.indices.toList() }
         return whole.firstOrNull { ringing(calls[it].state) }
+            ?: whole.firstOrNull { calls[it].emergency && dialing(calls[it].state) }
             ?: whole.firstOrNull { calls[it].state == STATE_ACTIVE }
             ?: whole.firstOrNull { !ended(calls[it].state) }
             ?: whole.firstOrNull()
@@ -125,7 +132,7 @@ object SimCallRules {
         if (state == STATE_SELECT_PHONE_ACCOUNT) return Controls(end = true, pickSim = true)
         val live = state == STATE_ACTIVE
         val held = state == STATE_HOLDING
-        val dialing = state == STATE_DIALING || state == STATE_CONNECTING || state == STATE_NEW || state == STATE_PULLING_CALL
+        val dialing = dialing(state)
         return Controls(
             end = true,
             mute = live || dialing || held,
@@ -168,6 +175,12 @@ object SimCallRules {
         !number.isNullOrBlank() -> number.trim()
         else -> withheld
     }
+
+    /**
+     * Whether a long 1 on the keypad calls voicemail: only with nothing typed, as Android's own dialer; after digits
+     * (9, 1, then the last 1 held) the hold is a press of 1, so an emergency number is never turned into voicemail.
+     */
+    fun longOneCallsVoicemail(typed: String): Boolean = typed.isBlank()
 
     /** The keys of the in-call keypad that send a tone. */
     fun dtmf(key: Char): Boolean = key in '0'..'9' || key == '*' || key == '#'

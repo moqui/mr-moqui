@@ -99,11 +99,25 @@ object SimCallStore {
         call.state
     }
 
-    private fun shown(): List<SimCallRules.Shown> = calls.map { SimCallRules.Shown(state(it), it.parent != null) }
+    /**
+     * Whether [call] is a part of a conference that is still here: its parent is one of [calls] and not ended (a part
+     * left after its conference ended is a call of its own again).
+     */
+    private fun isPart(call: Call): Boolean {
+        val parent = call.parent ?: return false
+        return calls.any { it === parent } && !SimCallRules.ended(state(parent))
+    }
+
+    /** The calls as [SimCallRules.current] weighs them; whether one is an emergency call is asked only while it dials. */
+    private fun shown(): List<SimCallRules.Shown> = calls.map { call ->
+        val state = state(call)
+        val context = app
+        SimCallRules.Shown(state, isPart(call), SimCallRules.dialing(state) && context != null && emergency(context, call))
+    }
 
     /**
-     * The call the screen shows ([SimCallRules.current]): a ringing one, else the live one, else any not ended; after
-     * Merge the conference Telecom made, never one of its parts.
+     * The call the screen shows ([SimCallRules.current]): a ringing one, else an emergency call being placed, else the
+     * live one, else any not ended; after Merge the conference Telecom made, never one of its parts.
      */
     fun current(): Call? = calls.getOrNull(SimCallRules.current(shown()))
 
@@ -111,7 +125,7 @@ object SimCallStore {
     fun count(): Int = SimCallRules.count(shown())
 
     /** The other call than [call], when there are two; never a part of a conference. */
-    fun other(call: Call?): Call? = calls.firstOrNull { it !== call && it.parent == null && !SimCallRules.ended(state(it)) }
+    fun other(call: Call?): Call? = calls.firstOrNull { it !== call && !isPart(it) && !SimCallRules.ended(state(it)) }
 
     /** Whether [call] is a conference: Telecom's parent of the calls merged (`PROPERTY_CONFERENCE`, or its parts). */
     fun conference(call: Call): Boolean =
@@ -139,8 +153,15 @@ object SimCallStore {
         return if (handle.scheme == "tel") handle.schemeSpecificPart.orEmpty() else ""
     }
 
-    /** Whether [call] is an emergency call: Telecom's emergency callback mode, the network's word, or its number. */
-    fun emergency(context: Context, call: Call): Boolean {
+    /**
+     * Whether [call] is an emergency call: Telecom's emergency callback mode, the network's word, or its number; a
+     * conference is one when any of its parts is (an emergency callback merged with another call).
+     */
+    fun emergency(context: Context, call: Call): Boolean =
+        emergencyOne(context, call) || parts(call).any { emergencyOne(context, it) }
+
+    /** Whether [call] alone is an emergency call (for a conference, [emergency] asks each of its parts too). */
+    private fun emergencyOne(context: Context, call: Call): Boolean {
         val details = call.details ?: return false
         if (details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE)) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&

@@ -943,9 +943,10 @@ dropped on an emergency call's screen (the overlay defence is below Android 12 o
 Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
 `moqui-screening`); `SimDialActivity` hands DIAL to the shell's Dialer through `/dial?nonce=` with an account, else
 shows its own keypad; the role after the app's dialog. The Dialer's lines and Recents are `sim_lines` and
-`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`). A long 1 on either keypad calls the SIM's
-voicemail (the shell's Dialer through `sim_dial` with `{voicemail: true, line}`, on the SIM line picked or the default
-voice SIM; `SimCalls.voicemail`, which places it through `place`).
+`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`). A long 1 on either keypad with nothing typed
+calls the SIM's voicemail (the shell's Dialer through `sim_dial` with `{voicemail: true, line}`, on the SIM line picked
+or the default voice SIM; `SimCalls.voicemail`, which places it through `place`); after digits it is a press of 1, and
+`sim_dial` with a number always goes to `place`, so 9, 1, then a held 1 is 911.
 
 ## The phone APK
 
@@ -980,7 +981,10 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   makes it, which puts the plugins' libraries in `gen/android`'s settings) and `./gradlew
   :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` there: the plugins' Kotlin
   compiled against the public SDK (cargo builds only their Rust; a system API once broke the phone APK's build) and
-  `SimCallRulesTest`. That part is skipped without a JDK or an Android SDK, or with `ANDROID_CHECK_GRADLE=0`.
+  `SimCallRulesTest`. That part is skipped without a JDK or an Android SDK, or with `ANDROID_CHECK_GRADLE=0`. The
+  script puts the two Gradle files back as they were when it ends, and a default `./moq android build` writes them
+  again (its build script marked changed) when they still name a SIM plugin, so the default APK never merges the
+  plugins.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the

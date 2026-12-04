@@ -150,7 +150,11 @@ class SimDialActivity : Activity() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 when (key) {
                     '0' -> setOnLongClickListener { press("+"); true }
-                    '1' -> setOnLongClickListener { voicemail(); true }
+                    // voicemail only with nothing typed: a hold after digits (9, 1, then 1 held) types the 1
+                    '1' -> setOnLongClickListener {
+                        if (SimCallRules.longOneCallsVoicemail(number)) voicemail() else press("1")
+                        true
+                    }
                 }
             }
             grid.addView(view, GridLayout.LayoutParams().apply {

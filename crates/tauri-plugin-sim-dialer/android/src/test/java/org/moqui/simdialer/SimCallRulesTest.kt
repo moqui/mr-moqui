@@ -90,6 +90,26 @@ class SimCallRulesTest {
     }
 
     @Test
+    fun anEmergencyCallBeingPlacedShowsBeforeALiveCallAndAMergedEmergencyCallbackStaysTheConference() {
+        val live = SimCallRules.Shown(SimCallRules.STATE_ACTIVE)
+        val emergencyDialing = SimCallRules.Shown(SimCallRules.STATE_DIALING, emergency = true)
+        assertEquals(1, SimCallRules.current(listOf(live, emergencyDialing)))
+        assertEquals(1, SimCallRules.current(listOf(live, SimCallRules.Shown(SimCallRules.STATE_CONNECTING, emergency = true))))
+        // another call being placed waits behind the live one
+        assertEquals(0, SimCallRules.current(listOf(live, SimCallRules.Shown(SimCallRules.STATE_DIALING))))
+        // a ring still comes first
+        assertEquals(2, SimCallRules.current(listOf(live, emergencyDialing, SimCallRules.Shown(SimCallRules.STATE_RINGING))))
+    }
+
+    @Test
+    fun aLongOneCallsVoicemailOnlyWithNothingTyped() {
+        assertTrue(SimCallRules.longOneCallsVoicemail(""))
+        // 9, 1, then the last 1 held: a press of 1, so 911 is placed, never voicemail
+        assertFalse(SimCallRules.longOneCallsVoicemail("91"))
+        assertFalse(SimCallRules.longOneCallsVoicemail("1"))
+    }
+
+    @Test
     fun aCallWaitingForItsSimOffersTheSimsAndEnd() {
         val waiting = SimCallRules.controls(SimCallRules.STATE_SELECT_PHONE_ACCOUNT, hold, false, 1, false, false)
         assertEquals(SimCallRules.Controls(end = true, pickSim = true), waiting)
