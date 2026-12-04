@@ -357,7 +357,12 @@ pub(crate) fn passkey(dir: &Path, op: &str, request: &str, vault_id: &str, item_
         return crate::passkey::allowlist();
     }
     match core_in(dir) {
-        Ok(core) => crate::passkey::call(&core, op, request, vault_id, item_id).to_string(),
+        Ok(core) => {
+            // the device memory keys, as for the autofill: a process the OS started for the provider alone had none,
+            // and its Unlock closed with the vault still locked
+            crate::keystore::set_vault_memory_keys(&core, dir);
+            crate::passkey::call(&core, op, request, vault_id, item_id).to_string()
+        }
         Err(err) => serde_json::json!({ "error": err, "domError": crate::passkey::NOT_ALLOWED }).to_string(),
     }
 }
