@@ -209,8 +209,18 @@ pub(crate) fn server_config(store: impl Into<Arc<CertStore>>) -> Result<rustls::
 
 /// [`server_config`] on any resolver of the store's certificates (its own only: [`CertStore::without_self_signed`]).
 fn config_on(store: Arc<dyn ResolvesServerCert>) -> Result<rustls::ServerConfig, Error> {
+    config_with(store, tls12_enabled())
+}
+
+/// [`config_on`] with TLS 1.2 beside 1.3 (rustls's default versions) or TLS 1.3 alone.
+fn config_with(store: Arc<dyn ResolvesServerCert>, tls12: bool) -> Result<rustls::ServerConfig, Error> {
+    let versions: &[&rustls::SupportedProtocolVersion] = if tls12 {
+        rustls::DEFAULT_VERSIONS
+    } else {
+        &[&rustls::version::TLS13]
+    };
     let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|err| Error::new(format!("could not set up the HTTPS listener: {err}")))?
         .with_no_client_auth()
         .with_cert_resolver(store);
@@ -219,6 +229,13 @@ fn config_on(store: Arc<dyn ResolvesServerCert>) -> Result<rustls::ServerConfig,
     // still gets AES-256-GCM when it offers both (SEC-WEB-88, ASVS v5.0.0-12.1.2)
     config.ignore_client_order = true;
     Ok(config)
+}
+
+/// The webroot webapp's `tls12`: TLS 1.2 beside 1.3 on the HTTPS listener and on TURN's and XMPP's TLS, which take its
+/// settings; on unless `false`. TLS 1.2 has no hybrid post-quantum key exchange, so with it off no connection is
+/// without one a client could have asked for.
+pub(crate) fn tls12_enabled() -> bool {
+    !moqui_core::context::conf_env::webroot_setting("tls12").eq_ignore_ascii_case("false")
 }
 
 /// The webroot webapp's `http2`: HTTP/2 on the HTTPS listener, on unless `false`.

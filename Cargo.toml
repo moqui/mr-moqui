@@ -257,8 +257,9 @@ mail-auth = { version = "0.16", default-features = false, features = ["aws-lc-rs
 # The DNS resolver mail-auth queries through, configured here (moqui-mail `dns`: MX, TXT, A and AAAA, for the MTA and
 # E10's DNS checks), and moqui-sip's SRV lookups of trunk hosts. Its defaults are system-config and the Tokio runtime.
 hickory-resolver = "0.26"
-# Direct so IMAP and POP3 can build a ClientConfig on aws-lc. ring stays off.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+# Direct so IMAP and POP3 can build a ClientConfig on aws-lc. ring stays off. prefer-post-quantum puts the hybrid
+# X25519MLKEM768 key exchange first for every TLS 1.3 listener and client; without it the group is offered last.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
 webpki-roots = "1"
 # The OS trust store for the desktop client's sockets (crates/moqui-client), as reqwest's rustls verifies its requests with.
 # Already in the graph under reqwest. On Android it needs its JVM init (rustls_platform_verifier::android).

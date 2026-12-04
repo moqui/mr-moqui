@@ -1341,6 +1341,14 @@ factories, and what the build leaves out. The report is a warning when something
 The instance purpose also has a line of its own once the properties are set (`Instance purpose dev (from the conf),
 node role all`).
 
+### TLS versions and key exchange
+
+The HTTPS listener speaks TLS 1.3 and TLS 1.2, and in TLS 1.3 prefers the hybrid post-quantum key exchange
+X25519MLKEM768 (rustls's `prefer-post-quantum`), as the framework's own TLS clients and other listeners do: a
+recorded session then needs both X25519 and ML-KEM-768 broken to be read later. TLS 1.2 has no hybrid key exchange;
+`moqui_conf__webapp_list__webapp__WEBROOT__tls12=false` refuses it, on TURN's and XMPP's TLS too, once no client
+needs it.
+
 ### HTTP/2
 
 The HTTPS listener offers HTTP/2 and HTTP/1.1 by ALPN, so browsers and other clients that speak HTTP/2 use it; the
