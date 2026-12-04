@@ -25626,6 +25626,13 @@ module.exports = {
             return true;
         },
         composeToMailbox() { this.compose({ contactListId: this.params.mailbox }); },
+        // a mailto: link in a message (m-html-view's compose): a new message to its address with its subject
+        composeMailto(mail) {
+            const query = {};
+            if (mail && mail.to) query.to = mail.to;
+            if (mail && mail.subject) query.subject = mail.subject;
+            this.compose(query);
+        },
         reply(message, all) {
             if (!message) return;
             if (message.store === 'email') this.compose({ replyToEmailMessageId: message.emailMessageId, replyAll: all ? 'true' : 'false' });
@@ -29164,8 +29171,9 @@ module.exports = {
                                                           "images-bar": _ctx.remoteImages,
                                                           "cid-map": _ctx.cidMap(item.message),
                                                           title: item.message.subject || _ctx.t('Message'),
-                                                          onShowImages: $event => (_ctx.onShowImages(item.message))
-                                                        }, null, 8, ["html", "text", "allow-remote", "images-bar", "cid-map", "title", "onShowImages"]),
+                                                          onShowImages: $event => (_ctx.onShowImages(item.message)),
+                                                          onCompose: _ctx.composeMailto
+                                                        }, null, 8, ["html", "text", "allow-remote", "images-bar", "cid-map", "title", "onShowImages", "onCompose"]),
                                                         (_ctx.remoteImages && _ctx.trustOffer === item.message.key && item.message.from && item.message.from.address)
                                                           ? (_openBlock(), _createElementBlock("div", {
                                                               key: 3,
