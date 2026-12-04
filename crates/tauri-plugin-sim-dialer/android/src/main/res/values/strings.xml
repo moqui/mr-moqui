@@ -4,7 +4,7 @@
 <resources>
     <string name="simdialer_label">Phone</string>
     <string name="simdialer_role_title">Make MR Moqui your phone app?</string>
-    <string name="simdialer_role_reason">MR Moqui answers and places every call on this phone, the SIM\'s too. Emergency calls always go to the carrier through Android\'s own emergency dialer.</string>
+    <string name="simdialer_role_reason">MR Moqui answers and places every call on this phone, the SIM\'s too. Emergency calls always go straight to the carrier, never through a server.</string>
     <string name="simdialer_continue">Continue</string>
     <string name="simdialer_cancel">Cancel</string>
     <string name="simdialer_channel_ring">Incoming calls</string>

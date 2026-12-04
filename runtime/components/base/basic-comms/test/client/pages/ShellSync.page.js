@@ -122,6 +122,11 @@ const MD5_KINDS = MD4_KINDS.concat(["chat-edit", "chat-redact", "chat-react", "p
 const ops = [];
 const listeners = [];
 const host = { kinds: { clientApi: 3, kinds: MD4_KINDS, internalSend: false }, added: [], retried: [], discarded: [], pendingOpen: null };
+// the SIM texts' stand-in (window.moquiDesktop.sim below): one thread, shown once a test holds the role
+const simSent = Date.now() - 60000;
+const simHost = { held: false,
+    threads: [{ threadId: 1, key: "+16505551212", numbers: ["+16505551212"], snippet: "Hello from the network", date: simSent, unreadCount: 0, subId: 1, outgoing: false }],
+    messages: { 1: [{ id: "s:1", date: simSent, text: "Hello from the network", outgoing: false, status: "received", sender: "+16505551212", files: [] }] } };
 const tell = (event) => listeners.slice().forEach((fn) => fn(event || { kind: "changed" }));
 const opOf = (id) => ops.find((op) => op.id === id);
 // an operation moved on by the host (its state, error, refusal or conflict), and the pages told
@@ -182,7 +187,18 @@ window.moquiDesktop = {
     outbox, drafts,
     signOut: () => Promise.resolve(),
     openRemote: () => Promise.resolve(),
-    setCounts() {}, setPresence() {}, storageScope: "a1"
+    setCounts() {}, setPresence() {}, storageScope: "a1",
+    // the phone APK's SIM texts: not the texting app (no threads listed) until a test makes it so (simHost.held)
+    sim: Object.freeze({
+        state: () => Promise.resolve({ sms: { built: true, held: simHost.held, lost: false, syncAccount: null }, dialer: { built: false } }),
+        threads: () => Promise.resolve({ threads: simHost.held ? simHost.threads : [] }),
+        thread: (args) => Promise.resolve({ messages: simHost.messages[String(args.threadId)] || [], more: false }),
+        read: () => Promise.resolve({ read: true }),
+        send: () => Promise.resolve({ reasonCode: "standIn" }),
+        remove: () => Promise.resolve({ deleted: true }),
+        lines: () => Promise.resolve({ lines: [] }),
+        callLog: () => Promise.resolve({ calls: [] })
+    })
 };
 
 // the shell, mounted once; open(path) shows a bundled screen as a link from the host does
@@ -2346,5 +2362,34 @@ test("a live location's card (plans/archive/Location-Sharing.md §3.5): its posi
     await until(() => !client.topicListeners["locationShare:LS1"], "the topic let go");
     assert.ok(vm.events.some((event) => Number(event.eventSeq) === 40));
     delete answers["/apps/BasicComms/Chat/liveLocation"];
+});
+test("a compose from the phone (sms: and smsto: links): to a thread's number it opens that thread with the compose's text; two in a row to numbers with no thread each put their own text in the composer", async () => {
+    await openRoom();
+    simHost.held = true;
+    try {
+        // the app's word that its threads changed: Chat reads them again
+        moqui.sim.told("threads", {});
+        const composer = () => document.querySelector(".q-page-container textarea");
+        const pane = () => document.querySelector(".m-chat-sim-thread");
+        const page = () => (pane() ? pane().textContent : "");
+        const compose = async (number, body) => {
+            root.setUrl("/qapps/BasicComms/Chat?" + moqui.objToSearch({ simTo: number, simText: body }));
+            return until(() => composer() && composer().value === body && composer(), "the composer with " + JSON.stringify(body)
+                + " (it has " + JSON.stringify(composer() ? composer().value : null) + ")");
+        };
+        await until(() => document.body.textContent.includes("+16505551212"), "the phone's thread listed");
+        await compose("+16505551212", "From a smsto link");
+        await until(() => pane() && pane().dataset.simThread === "sim:1" && page().includes("Hello from the network"), "the thread's pane with its message");
+        assert.ok(!page().includes("No messages yet"), "the thread, not a new one: " + page().slice(0, 300));
+        await compose("+16505559001", "The first link's text");
+        await until(() => pane() && pane().dataset.simThread === "sim:new" && page().includes("No messages yet"), "a new thread");
+        // the second kept the first's text before (sim:new both times; seen on the emulator)
+        await compose("+16505559002", "The second link's text");
+        await until(() => page().includes("6505559002"), "the new thread to the second number");
+    } finally {
+        simHost.held = false;
+        moqui.sim.told("threads", {});
+        root.setUrl("/qapps/BasicComms/Chat?chatRoomId=R1");
+    }
 });
 })();

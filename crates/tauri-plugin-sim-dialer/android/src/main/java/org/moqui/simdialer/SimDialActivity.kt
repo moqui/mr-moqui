@@ -254,7 +254,7 @@ class SimDialActivity : Activity() {
         }
     }
 
-    /** What [SimCalls.place] answered: placed, or the phone's own emergency dialer opened, ends the keypad. */
+    /** What [SimCalls.place] answered: placed, or the phone's own dialer opened with the number, ends the keypad. */
     private fun answered(answer: String) {
         when {
             answer.contains("\"placed\"") || answer.contains("\"dialer\"") -> finish()

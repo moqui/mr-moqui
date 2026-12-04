@@ -92,4 +92,16 @@ class SimCallRulesTest {
         assertFalse(SimCallRules.keepScreenOn(SimCallRules.STATE_ACTIVE, false))
         assertFalse(SimCallRules.keepScreenOn(SimCallRules.STATE_DISCONNECTED, true))
     }
+
+    @Test
+    fun anEmergencyNumberGoesToTheSystemDialerFirstAndNeverToThisApp() {
+        val own = "org.moqui.phone"
+        assertEquals(
+            listOf("com.android.dialer", "com.example.dialer", "com.other"),
+            SimCallRules.dialerCandidates(own, "com.android.dialer", "com.example.dialer", listOf(own, "com.android.dialer", "com.other")),
+        )
+        // this app holding the role: the system's dialer, then the others, never this app
+        assertEquals(listOf("com.android.dialer"), SimCallRules.dialerCandidates(own, "com.android.dialer", own, listOf(own)))
+        assertEquals(emptyList<String>(), SimCallRules.dialerCandidates(own, null, own, listOf(own)))
+    }
 }

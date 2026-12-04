@@ -39,9 +39,11 @@ config = _Config()
 results = []
 
 
-def setup(adb_path, serial, evidence, ui_dump=None):
-    """The walk's adb, device and evidence directory. Refuses a device that is not an emulator: the walks clear the app's
-    data, turn the network off and on, set a screen lock and force Doze."""
+def setup(adb_path, serial, evidence, ui_dump=None, app=None):
+    """The walk's adb, device and evidence directory, and the app's id when it is not APP's (the phone APK's
+    org.moqui.phone). Refuses a device that is not an emulator: the walks clear the app's data, turn the network off and
+    on, set a screen lock and force Doze."""
+    global APP
     if not serial.startswith("emulator-") and os.environ.get("MOQUI_WALK_ANY_DEVICE") != "1" \
             and os.environ.get("MOQUI_MD6_ANY_DEVICE") != "1":
         raise SystemExit(f"{serial} is not an emulator: the walk turns the network off and on, sets and clears a screen "
@@ -50,6 +52,8 @@ def setup(adb_path, serial, evidence, ui_dump=None):
     config.adb, config.serial, config.evidence = adb_path, serial, evidence
     if ui_dump:
         config.ui_dump = ui_dump
+    if app:
+        APP = app
     config.started = time.time()
     os.makedirs(evidence, exist_ok=True)
     config.step_no = len(os.listdir(evidence))
@@ -64,7 +68,7 @@ def fail(text):
 
 
 def adb(*command, check=True, timeout=90):
-    done = subprocess.run([config.adb, "-s", config.serial, *command], capture_output=True, text=True, timeout=timeout)
+    done = subprocess.run([config.adb, "-s", config.serial, *command], capture_output=True, text=True, errors="replace", timeout=timeout)
     if check and done.returncode != 0:
         fail(f"adb {' '.join(command)}: {done.stderr.strip() or done.stdout.strip()}")
     return done.stdout
@@ -248,6 +252,8 @@ def vm(name):
 
 
 def screen_nodes():
+    # the last dump removed first: a dump that fails ("could not get idle state") must not leave the screen before it
+    adb("shell", "rm", "-f", config.ui_dump, check=False)
     adb("shell", "uiautomator", "dump", config.ui_dump, check=False)
     raw = adb("exec-out", "cat", config.ui_dump, check=False)
     try:
@@ -363,7 +369,7 @@ def kill_app():
 
 
 def start_app():
-    out = adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
+    out = adb("shell", "am", "start", "-W", "-n", f"{APP}/org.moqui.mobile.MainActivity")
     time.sleep(2)
     phone.connect()
     return out

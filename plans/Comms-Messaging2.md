@@ -536,9 +536,9 @@ sketch), since it must work with no account, no network and a locked phone.
   library's loading. Rust hands every number to `place` whatever the line (one that does not parse is no SIM; a SIM
   line's subscription goes only with a dial number), so nothing refuses before the check.
 - When Android does not place it (the phone APK installed but the role not held, so no `CALL_PHONE`; no Telecom; any
-  failure), the phone's own emergency dialer opens with the number, which needs no permission:
-  `TelecomManager.createLaunchEmergencyDialerIntent(number)` from Android 10, else `ACTION_DIAL` `tel:` to a dialer that
-  is not this app. `sim_dial` answers `{state: dialer, emergency: true}` and the Dialer says the phone's own emergency
+  failure), the phone's own dialer opens with the number, which needs no permission: `ACTION_DIAL` `tel:` to the
+  default dialer when another app holds the role, else the system's dialer (Android 10+), else any dialer that is not
+  this app (`TelecomManager.createLaunchEmergencyDialerIntent` is a system API, which an app cannot call). `sim_dial` answers `{state: dialer, emergency: true}` and the Dialer says the phone's own emergency
   dialer opened.
 - The callback: for 30 minutes after an emergency call (noted when placed, handed to the emergency dialer, or added to
   the in-call service) and whenever Telecom says emergency callback mode or the network's emergency word, the screening

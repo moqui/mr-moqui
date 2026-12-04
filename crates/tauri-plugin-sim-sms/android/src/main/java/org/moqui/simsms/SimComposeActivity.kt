@@ -55,8 +55,13 @@ class SimComposeActivity : Activity() {
             else -> return
         }
         val nonce = if (numbers.isNotEmpty() && SimSmsNative.ensure(this)) {
+            // each number as the threads' keys have it (E.164 with the SIM's country), so Chat opens the thread the
+            // number has (a link's 6505551212 is the thread +16505551212), not an empty new one
             val list = JSONArray()
-            numbers.take(20).forEach { list.put(it) }
+            numbers.take(20).forEach { number ->
+                val addr = SimProvider.addr(this, number, null)
+                list.put(if (addr.isNull("e164")) number else addr.getString("e164"))
+            }
             SimSmsNative.compose(JSONObject().put("numbers", list).put("text", text.take(4000)).toString())
         } else {
             null

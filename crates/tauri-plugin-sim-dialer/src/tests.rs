@@ -392,7 +392,7 @@ fn an_emergency_number_reaches_place_with_any_line_a_bad_line_or_none() {
     })
     .unwrap();
     assert_eq!(named["reason"], "noNumber");
-    // Android refused (no CALL_PHONE without the role): the phone's own emergency dialer opened, which the page shows
+    // Android refused (no CALL_PHONE without the role): the phone's own dialer opened with the number, which the page shows
     let dialer = dial_with(&json!({ "number": "112" }), |_, _| {
         Ok(json!({ "state": "dialer", "emergency": true }).to_string())
     })
