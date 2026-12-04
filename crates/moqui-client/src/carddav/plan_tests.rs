@@ -40,6 +40,8 @@ struct Fake {
     tick: RefCell<u32>,
     /// The id a PUT's photo is kept under (`X-MOQUI-ID`), as Mantle gives a new photo one.
     photo_id: RefCell<Option<String>>,
+    /// A PUT answers no `ETag`, as a server does when it stored the card otherwise than sent.
+    no_etag: RefCell<bool>,
 }
 
 impl Fake {
@@ -174,7 +176,7 @@ impl Dav for Fake {
         self.bump(&parent_of(href));
         Ok(Answer {
             status: if current.is_some() { 204 } else { 201 },
-            etag: Some(etag),
+            etag: (!*self.no_etag.borrow()).then_some(etag),
         })
     }
 
@@ -372,6 +374,23 @@ fn a_phone_edit_add_and_delete_go_up() {
     // the uploads' own etags are not fetched back
     assert!(plan.cards.is_empty(), "{:#?}", plan.cards);
     assert_eq!(plan.groups_update[0].ctag, fake.books.borrow()[0].ctag);
+}
+
+/// A PUT answered with no `ETag` (Mantle stored the card otherwise than sent: its company the person's next one): the
+/// card is fetched back in the same sync, so the phone has what the server keeps.
+#[test]
+fn a_put_answered_with_no_etag_is_fetched_back() {
+    let fake = Fake::new();
+    fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{MINE}a.vcf"));
+    ann.dirty = true;
+    ann.rows = name_rows("Annie");
+    *fake.no_etag.borrow_mut() = true;
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.stats.uploaded, 1);
+    let card = written(&plan, &format!("{MINE}a.vcf"));
+    assert_eq!(card.etag, fake.cards.borrow()[&format!("{MINE}a.vcf")].0);
 }
 
 /// The phone's apply of a plan's `clean` when the user edited each contact during the sync (`VERSION` moved on): the

@@ -1083,6 +1083,39 @@ impl Outgoing<'_> {
         }
     }
 
+    /// Our edit of `target` taken by the Mac at `at`: the time of the message's last edit (its mapping's
+    /// `lastEditOriginDate`, moved only forward), so an older edit from the iPhone coming later is stale
+    /// (`process#InboundItem`), whether it comes before this edit's own echo or after. A failure is logged.
+    fn edited_at(&self, target: &str, at: i64) {
+        let Some(facade) = current_facade() else { return };
+        let result = facade
+            .find("moqui.chat.ChatEventExternal")
+            .and_then(|find| {
+                find.eq("chatBridgeId", Value::string(self.id()))
+                    .eq("externalRoomId", Value::string(&self.request.external_room_id))
+                    .eq("externalEventId", Value::string(target))
+                    .disable_authz()
+                    .list()
+            })
+            .and_then(|rows| {
+                for row in rows.values() {
+                    let last = row.get("lastEditOriginDate").and_then(moqui_core::user::value_millis);
+                    if last.is_none_or(|last| at > last) {
+                        let mut row = row.clone();
+                        row.set("lastEditOriginDate", moqui_core::user::stamp_value(at));
+                        row.update(&facade)?;
+                    }
+                }
+                Ok(())
+            });
+        if let Err(error) = result {
+            tracing::warn!(
+                "iMessage bridge {}: the edit time of {target} was not kept: {error}",
+                self.id()
+            );
+        }
+    }
+
     /// A tapback (`add`), or its removal: through the Private API, one of iMessage's six.
     fn tapback(&self, add: bool) -> DeliveryOutcome {
         if !self.private_usable() {
@@ -1182,6 +1215,7 @@ impl Outgoing<'_> {
                         .get("dateEdited")
                         .and_then(Json::as_i64)
                         .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond());
+                    self.edited_at(target, at);
                     format!("{target}:e:{at}")
                 },
             },

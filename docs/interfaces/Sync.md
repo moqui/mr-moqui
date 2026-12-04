@@ -123,8 +123,11 @@ priority, percent, start, due) and `set#TaskStatus` along the task's status flow
 (`mantle.party.ContactDavServices`): each contact book the user may view, as vCard 3.0 from `export#Contacts`; a personal
 book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names, the
 emails, phones, addresses and websites, and a person's company and title, ORG and TITLE, which are the person's
-`PrtContact` relationship to the organization and its `relationshipName`: another company or none ends it, and an
-employee relationship to the company is never changed by a card. A deleted card leaves the book and is deleted when it is
+`PrtContact` relationship to the organization and its `relationshipName`: only the relationship the card was made from
+follows it (a person's other organizations stay), another company or none ends it, and an employee relationship to the
+company is never changed by a card. A card stored otherwise than sent (its company's name in the stored case, the
+person's next organization once the card left out its ORG) is answered with no ETag, so the client fetches it again;
+the phone's client does. A deleted card leaves the book and is deleted when it is
 in no other of the user's books), a shared book is read only. A department (ORG's second part, Android's
 `Organization` department) is not carried: Mantle has no field for it; the card's UID and name are kept in `ContactBookParty.davUid` and `davName`. The entity
 tags hash the rows each text is made of; the ctag the tags.

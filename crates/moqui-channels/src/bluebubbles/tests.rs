@@ -1421,7 +1421,7 @@ fn the_owners_edits_and_unsend_from_the_iphone_are_hers() {
 
 /// alice's edit and unsend from here come back from the Mac as echoes, never a second time, also an edit whose webhook
 /// comes before its send answers (by its words, or by its send under way, claimed or waiting to retry, when the words are
-/// a later edit's); an older iPhone edit come late is stale behind ours; her edit and unsend on the iPhone of messages
+/// a later edit's); an older iPhone edit come late, before our edit's echo, is stale behind ours; her edit and unsend on the iPhone of messages
 /// sent from here come in as hers, an edit of other words too while one of ours stays uncertain.
 #[test]
 fn our_own_edit_and_unsend_are_taken_once() {
@@ -1450,22 +1450,24 @@ fn our_own_edit_and_unsend_are_taken_once() {
     };
     edit("<p>See you soon</p>");
     bed.deliver();
-    bed.webhook("updated-message", &remote, &secret());
-    bed.webhook("updated-message", &remote, &secret());
-    assert_eq!(count("CetEdit"), 1);
-    // an older edit of the iPhone's, come late: stale behind ours
-    let ours_at = bed.fake.message(&remote)["dateEdited"].as_i64().unwrap();
+    // an older edit of the iPhone's, come after ours was taken and before its echo: stale behind ours
+    let ours = bed.fake.message(&remote);
     bed.fake.change(&remote, |message| {
         message["text"] = json!("Old words");
-        message["dateEdited"] = json!(ours_at - 10_000);
+        message["dateEdited"] = json!(ours["dateEdited"].as_i64().unwrap() - 10_000);
     });
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 1);
+    // then our own edit's echo, twice
+    bed.fake.change(&remote, |message| *message = ours.clone());
+    bed.webhook("updated-message", &remote, &secret());
     bed.webhook("updated-message", &remote, &secret());
     assert_eq!(count("CetEdit"), 1);
     // the Mac's webhook before the send answers
     edit("<p>See you at 6</p>");
     bed.fake.change(&remote, |message| {
         message["text"] = json!("See you at 6");
-        message["dateEdited"] = json!(now() - 30_000);
+        message["dateEdited"] = json!(now() + 500);
     });
     bed.webhook("updated-message", &remote, &secret());
     bed.deliver();
