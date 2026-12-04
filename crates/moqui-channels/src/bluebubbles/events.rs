@@ -498,8 +498,8 @@ impl<'a> Inbound<'a> {
     /// edit (`dateEdited`; `bb:<guid>:e:<dateEdited>`, an `edit` item `<guid>:e:<dateEdited>`), each about `<guid>`:
     /// Stored or Failed, Left when it has neither. `owner_echo`: the owner's own, made on the iPhone or the Mac. An edit
     /// or unsend this server sent has a delivery's remote id of these same ids (`deliver`), kept as the network id of its
-    /// event, so `ingest#Event` takes it as an echo; an edit whose webhook came before its send answered finds the
-    /// message's words already its own, and changes nothing (`process#InboundItem`).
+    /// event, so `ingest#Event` takes it as an echo; one whose webhook came before its send answered is an echo by that
+    /// send still under way, or an edit by the message's words already its own (`process#InboundItem`).
     fn change(&self, message: &Json, guid: &str, external: &str, sender: &str, owner_echo: bool) -> Taken {
         let (transaction, mut item) = if millis(message, "dateRetracted").is_some() {
             (
@@ -583,12 +583,13 @@ impl<'a> Inbound<'a> {
             Ok(None) => return Taken::Left,
             Err(()) => return Taken::Failed,
         }
-        // a send of ours whose answer was lost: its echo, kept as that message's, not the owner's own a second time
+        let own = self.own_id();
+        // a send of ours whose answer was lost: its echo, kept as that message's, not the owner's own a second time; an
+        // edit or unsend of it made since on the iPhone or the Mac is still the owner's
         if let Some((room_id, seq)) = self.uncertain_send(message, &external) {
             self.keep_ours(&room_id, seq, &external, guid);
-            return Taken::Left;
+            return self.change(message, guid, &external, &own, true);
         }
-        let own = self.own_id();
         let Some(item) = self.message_item(message, guid, &external, &own, true) else {
             return Taken::Left;
         };

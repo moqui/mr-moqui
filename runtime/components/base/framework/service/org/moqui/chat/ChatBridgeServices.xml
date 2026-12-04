@@ -614,15 +614,31 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 const targetEvent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', target.eventSeq).one()
                 if (!targetEvent) { reject('noMapping', 'What it is about is gone'); return }
-                if (type === 'edit') {
-                    // an edit older than the last one applied changes nothing
-                    if (originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
-                        outcome = 'stale'; return }
-                    if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender edits a message'); return }
-                    // the owner's edit made here, come back before its send answered with its network id: the words are
-                    // already these, so it changes nothing
+                // an edit older than the last one applied changes nothing
+                if (type === 'edit' && originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
+                    outcome = 'stale'; return }
+                // an edit or delete made here (by the owner, or by another user through the owner's account), come back on the
+                // owner's account before its send answered with its network id: an echo. Known by this bridge's delivery of an
+                // edit or delete of the target still in flight (claimed, uncertain, or accepted with no id or this one), else
+                // by an edit's words, already the message's. Checked before the sender is, as another user's change comes
+                // back as the owner's; an echo of an edit keeps its time, so an older edit coming later is stale
+                if (ownerActorId && (type === 'edit' || type === 'redaction')) {
+                    const changeSeqs = Array.from(ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId)
+                            .condition(type === 'edit' ? 'editsEventSeq' : 'relatesToEventSeq', Number(target.eventSeq))
+                            .condition('eventTypeEnumId', type === 'edit' ? 'CetEdit' : 'CetRedaction').selectField('eventSeq').list())
+                            .map((row) => Number(row.eventSeq))
+                    const inFlight = changeSeqs.length > 0 && Array.from(ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatBridgeId', chatBridgeId)
+                            .condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', changeSeqs).list())
+                            .some((row) => row.statusEnumId === 'CdsUncertain' || (row.statusEnumId === 'CdsPending' && !!row.leaseOwner)
+                                || (row.statusEnumId === 'CdsAccepted' && (!row.remoteEventId || row.remoteEventId === externalEventId)))
                     const words = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
-                    if (ownerActorId && words(targetEvent.bodyText) === words(text)) { outcome = 'echo'; return }
+                    if (inFlight || (type === 'edit' && words(targetEvent.bodyText) === words(text))) {
+                        if (type === 'edit' && originMillis != null) { target.set('lastEditOriginDate', new Date(originMillis)); target.update() }
+                        outcome = 'echo'; return
+                    }
+                }
+                if (type === 'edit') {
+                    if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender edits a message'); return }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.edit#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
                         body: htmlOf(text), ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return

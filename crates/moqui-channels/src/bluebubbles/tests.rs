@@ -1420,7 +1420,8 @@ fn the_owners_edits_and_unsend_from_the_iphone_are_hers() {
 }
 
 /// alice's edit and unsend from here come back from the Mac as echoes, never a second time, also an edit whose webhook
-/// comes before its send answers; her edit and unsend on the iPhone of messages sent from here come in as hers.
+/// comes before its send answers (by its words, or by its send under way when the words are a later edit's); her edit and
+/// unsend on the iPhone of messages sent from here come in as hers.
 #[test]
 fn our_own_edit_and_unsend_are_taken_once() {
     let bed = bed();
@@ -1476,6 +1477,30 @@ fn our_own_edit_and_unsend_are_taken_once() {
         2,
         "her iPhone's edit is not sent back"
     );
+    // two quick edits: the Mac tells of the first while its send is under way, with the second's words already here
+    edit("<p>Half past 7</p>");
+    edit("<p>Quarter to 8</p>");
+    let lease = |owner: Value| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatBridgeDelivery")
+            .unwrap()
+            .eq("chatRoomId", text(&room))
+            .eq("statusEnumId", text("CdsPending"))
+            .update_all([("leaseOwner".to_string(), owner)])
+            .unwrap();
+    };
+    lease(text("another-node"));
+    bed.fake.change(&remote, |message| {
+        message["text"] = json!("Half past 7");
+        message["dateEdited"] = json!(now() + 2_000);
+    });
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 5);
+    let messages = bed.messages(&room);
+    assert!(messages[1].1.contains("Quarter to 8"), "{messages:?}");
+    lease(Value::Null);
+    bed.deliver();
     login("alice");
     ok(
         "org.moqui.chat.ChatServices.redact#Message",
@@ -2048,8 +2073,8 @@ fn a_message_that_keeps_failing_is_left_after_three_rounds() {
     assert_eq!(bed.bridge_field("syncCursor"), t.to_string());
 }
 
-/// A send whose answer was lost is uncertain; the Mac's copy of it, found by its words, room and time, is that message's
-/// echo, not the owner's own message a second time.
+/// A send whose answer was lost is uncertain; the Mac's copy of it, found by its tempGuid, is that message's echo, not the
+/// owner's own message a second time, and its edit on the iPhone since is the owner's.
 #[test]
 fn the_echo_of_an_uncertain_send_is_not_a_second_message() {
     let bed = bed();
@@ -2059,9 +2084,22 @@ fn the_echo_of_an_uncertain_send_is_not_a_second_message() {
     let seq = bed.send("alice", &room, "<p>Lost on the way</p>", &[]);
     bed.deliver();
     assert_eq!(bed.delivery(&room, seq).0, "CdsUncertain");
+    // edited on the iPhone since: the edit is still the owner's
+    let copy = bed.fake.state.lock().unwrap().messages.last().unwrap()["guid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    bed.fake.change(&copy, |message| {
+        message["text"] = json!("Lost, then found");
+        message["dateEdited"] = json!(now() + MINUTE);
+    });
     bed.round_at(5 * MINUTE);
     let messages = bed.messages(&room);
     assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[1].1.contains("Lost, then found") && messages[1].3,
+        "{messages:?}"
+    );
     assert_eq!(
         bed.count(
             "moqui.chat.ChatEventExternal",
