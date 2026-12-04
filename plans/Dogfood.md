@@ -2,7 +2,8 @@
 
 Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 to DG14 (Dec 4), each with its **Built**
 note in [§13](#13-phases), and DG9 G, the generic group server (Dec 4). Open: DG9 H, rehearsals on a staging instance
-against real services, and DG9 C, moqui.org's cutover checklist, both the user's. Written Nov 11, 2026 as research and
+against real services, deferred Dec 4 to a Linux host (the user's call: not on the Mac this was built on), and DG9 C,
+moqui.org's cutover checklist, both the user's. Written Nov 11, 2026 as research and
 plan; reviewed against the code Dec 4, 2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of
 them on Nov 11, in two rounds (each row says so), and the rest are this plan's choices, each with its reason. The
 questions are in [§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md`
@@ -792,8 +793,10 @@ The work stays general: it serves every topology ([§4](#4-topology-and-deployme
 - [Contributions](../docs/dev/Contributions.md): the agreement status as the check for a repository hosted on
   Smithy, the `gh` commands for one still on GitHub.
 
-**H, rehearsals on a staging instance.** Each needs a real service, so each is the user's to run or to approve; each
-result goes to [Testing-Needed](Testing-Needed.md).
+**H, rehearsals on a staging instance.** Deferred Dec 4, 2026, to be done on a Linux host rather than the Mac DG0 to
+DG14 were built on (the user's call). Each needs a real service, so each is the user's to run or to approve; each
+result goes to [Testing-Needed](Testing-Needed.md). Start there with `scripts/restore-drill.sh`, then the rehearsals in
+this order or as the services come.
 - `./moq test-framework` in a container on a second machine (DG5).
 - A deploy between two instances by the attested call over HTTP (DG10).
 - The GitHub importer against the live API: one small repository, then mr-moqui, against GitHub's counts; a GitHub
