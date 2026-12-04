@@ -178,7 +178,10 @@ message pushes of its own SIM rooms, and sends it the room's clear when its user
 and the origin date of the newest SIM text read (`simReadDate`, epoch ms, the date of its `s:`/`m:<_id>:<date>` id).
 The app hands it to its SIM texts (`moqui-mobile` `push.rs`, a `simClear`), which mark the phone's thread of that key
 read up to that date, and cancel its notification only when nothing newer is unread: a clear comes at normal priority,
-maybe minutes late, and a text that came meanwhile (a code) stays unread and notified.
+maybe minutes late, and a text that came meanwhile (a code) stays unread and notified. A fetched MMS is dated by when
+it came to the phone (its PDU's Date is its `date_sent`), so one sent before the read but fetched after it stays
+unread. A room with no SIM text read gets no such clear. The cutoff is a date, so a text the phone posted late (held
+while offline, or by the import) that is older than one already read is marked read with it.
 
 A text with a one-time code (a word of one and 4 to 8 digits) is hidden on a secure lock screen, and its notification
 has Copy code, which puts the code on the clipboard marked sensitive.
@@ -262,12 +265,16 @@ front.
 A compose from Android (an `sms:` link, Share) opens `<root>/Chat?simTo=<numbers, by commas>&simText=<text>`: the SIM
 thread of those numbers with the text in its composer; a synced room of them with the text as its draft (never sent by
 itself); else a new thread, `sim:new`, which its first send makes on the phone. Pictures and videos shared into it
-(`SEND` with `EXTRA_STREAM`) are copied by the plugin on a thread of its own (at most 5, 10 MB in all; only another
-app's `content:` address, never one the app reads by its own rights: an authority with a user id, the app's own
-providers, or the SMS, MMS, contacts and call log providers) and named by `simFiles` (its ids), in the composer of that
+(`SEND` with `EXTRA_STREAM`) are copied by the plugin on a thread of its own, under a small "Getting what you shared"
+card with Cancel, given up after 60 seconds (said plainly; at most 5, 10 MB in all; only another app's `content:`
+address, never one the app reads by its own rights: an authority with a user id, the app's own providers, a provider
+whose read permission the app holds, or the SMS, MMS, contacts and call log providers) and named by `simFiles` (its
+ids), in the composer of that
 thread, each picture by its thumbnail (`thread({shared})`), or, shared with no number, of the SIM thread the user opens
 next. A conversation kept on the server (the sync on) does not take them: the page says the picture was not attached.
-The plugin keeps them a day at most, 30 MB in all, and removes one once its send is taken.
+The plugin keeps them a day at most, 30 MB in all (a new share removes the oldest to make room), removes one once its
+send is taken, and refuses a second send of one while the first goes (`sending`). A file the page kept in the app's
+store for a send goes after the send, taken or refused (the page saves it again for another try).
 
 ## Not confirmed
 

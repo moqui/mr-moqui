@@ -1473,18 +1473,19 @@ fn a_send_with_files_takes_them_from_the_store_and_goes_as_an_mms() {
     let ctx = ctx(&host, &phone, &store, "s");
     let args = json!({ "threadId": 7, "numbers": ["+15550001111"], "text": "look", "subId": 1,
         "files": [{ "file": "f-1", "name": "dog.jpg", "contentType": "image/jpeg" }] });
-    let (files, _) = entry::files_of(&ctx, Some(ACCOUNT), &args).unwrap();
+    let files = entry::files_of(&ctx, Some(ACCOUNT), &args).unwrap();
     assert_eq!(
         files,
         [("image/jpeg".to_string(), "dog.jpg".to_string(), vec![7u8; 1000])]
     );
-    // a refusal (no number) leaves the file for the page to send again
+    // a refusal (no number) removes the store's copy: the page keeps its file and saves it again with its next try
     let refused = json!({ "numbers": [], "text": "look", "files": [{ "file": "f-1", "name": "dog.jpg", "contentType": "image/jpeg" }] });
     assert_eq!(
         entry::send_files(&ctx, Some(ACCOUNT), &refused),
         json!({ "reasonCode": "noNumber" })
     );
-    assert!(host.files.lock().unwrap().contains_key("f-1"));
+    assert!(!host.files.lock().unwrap().contains_key("f-1"));
+    host.files.lock().unwrap().insert("f-1".to_string(), vec![7u8; 1000]);
     let sent = entry::send_files(&ctx, Some(ACCOUNT), &args);
     assert_eq!(sent["threadId"], 8);
     let mms = phone.mms.lock().unwrap().clone();
@@ -1497,10 +1498,7 @@ fn a_send_with_files_takes_them_from_the_store_and_goes_as_an_mms() {
     let many = json!({ "files": vec![json!({ "file": "f-1" }); entry::FILES_MAX + 1] });
     assert_eq!(entry::files_of(&ctx, Some(ACCOUNT), &many), Err("noFile".to_string()));
     assert_eq!(entry::files_of(&ctx, None, &args), Err("noFile".to_string()));
-    assert_eq!(
-        entry::files_of(&ctx, None, &json!({ "text": "hi" })),
-        Ok((Vec::new(), Vec::new()))
-    );
+    assert_eq!(entry::files_of(&ctx, None, &json!({ "text": "hi" })), Ok(Vec::new()));
     // a file over the carrier's limit that is no picture is refused
     host.files
         .lock()
@@ -1512,7 +1510,10 @@ fn a_send_with_files_takes_them_from_the_store_and_goes_as_an_mms() {
         entry::send_files(&ctx, Some(ACCOUNT), &video),
         json!({ "reasonCode": "mediaTooLarge" })
     );
-    assert!(host.files.lock().unwrap().contains_key("f-2"), "kept after a refusal");
+    assert!(
+        !host.files.lock().unwrap().contains_key("f-2"),
+        "the store's copy goes after a refusal too"
+    );
 }
 
 #[test]
@@ -1646,7 +1647,11 @@ fn a_picture_shared_into_a_compose_is_kept_by_its_id_and_sent_once() {
         json!({ "reasonCode": "noNumber" })
     );
     let args = json!({ "numbers": ["+15550001111"], "text": "", "files": [{ "shared": id }] });
-    let (files, _) = entry::files_of(&ctx, None, &args).unwrap();
+    // a second send of it while one goes (the composer shown again) is refused, and the first goes on
+    assert!(share::claim(&[id.to_string()]));
+    assert_eq!(entry::send_files(&ctx, None, &args), json!({ "reasonCode": "sending" }));
+    share::release(&[id.to_string()]);
+    let files = entry::files_of(&ctx, None, &args).unwrap();
     assert_eq!(
         files,
         [("image/jpeg".to_string(), "cat.jpg".to_string(), vec![9u8; 64])]
@@ -1675,6 +1680,15 @@ fn the_shared_files_keep_within_their_cap_and_go_after_a_day() {
         "past the cap: left out"
     );
     assert!(small.exists(), "the one left out stays for the Kotlin to remove");
+    // a later share makes room by removing the oldest
+    let later = share::compose_in(
+        &store,
+        &json!({ "numbers": ["+15550001111"], "files": [{ "path": small.to_string_lossy() }] }),
+    );
+    assert_eq!(later["files"].as_array().map(Vec::len), Some(1), "room made: {later}");
+    assert!(!small.exists());
+    let first = payload["files"][0].as_str().unwrap();
+    assert!(share::read(&store, first).is_none(), "the oldest removed");
     // a day old: swept
     let shared = dir.join("sim-sms").join("shared");
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);

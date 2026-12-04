@@ -532,19 +532,22 @@ object SimProvider {
 
     /**
      * A fetched MMS (`SimSmsNative.mmsDownloaded`'s answer) written to the inbox with its addresses and parts, in
-     * place of its notification: its row id.
+     * place of its notification: its row id. As AOSP does, its `date` is when it came here (written once, so its event
+     * id `m:<_id>:<date>` and an import of it again stay the same) and the PDU's Date its `date_sent`: a message sent
+     * before a read elsewhere but fetched after it stays unread by that read's cutoff.
      */
     fun writeRetrieved(context: Context, fetched: JSONObject, notificationId: Long, subId: Int?): Long? {
         val from = fetched.optString("from", "").takeIf { it.isNotEmpty() && it != "null" }
         val to = jsonStrings(fetched.optJSONArray("to"))
         val cc = jsonStrings(fetched.optJSONArray("cc"))
         val people = listOfNotNull(from) + to + cc
-        val date = if (fetched.isNull("date")) System.currentTimeMillis() else fetched.optLong("date")
+        val arrived = System.currentTimeMillis()
+        val sent = if (fetched.isNull("date")) arrived else fetched.optLong("date")
         val values = ContentValues().apply {
             put("m_type", M_RETRIEVE_CONF)
             put("msg_box", 1)
-            put("date", date / 1000)
-            put("date_sent", date / 1000)
+            put("date", arrived / 1000)
+            put("date_sent", sent / 1000)
             put("read", 0)
             put("seen", 0)
             put("v", 0x12)

@@ -590,7 +590,7 @@ pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 /// MMS with its pictures scaled to the carrier's limit, and removed from where they were only once Android took the
 /// send): `{id, threadId}`, or
 /// `{reasonCode}` when it was not sent (`noNumber`, `noReply`, `empty`, `tooManyRecipients`, `mediaTooLarge`,
-/// `noFile`, ...).
+/// `noFile`, `sending` for a shared file another send has now, ...).
 ///
 /// # Errors
 ///
@@ -605,56 +605,60 @@ pub const FILES_MAX: usize = 10;
 /// A file of a send: its content type, name and bytes.
 pub(crate) type SendFile = (String, String, Vec<u8>);
 
-/// A file of a page's send and where it came from, removed there once the send is taken.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Source {
-    /// The account's store (`file_save`'s name).
-    Store(String),
-    /// The shared files (its id).
-    Shared(String),
-}
-
-/// A page's send with its files: read where they are, sent, and removed from there only once Android took the send
-/// (a refusal, `mediaTooLarge` or `noNumber`, leaves them for the page to send again).
+/// A page's send with its files: read where they are and sent. The account store's copies go either way (the page
+/// saves its file again for another try); a shared file goes only once Android took the send (a refusal,
+/// `mediaTooLarge` or `noNumber`, leaves it for the page to send again), and is held while it goes (`sending` for a
+/// second send of it meanwhile).
 pub(crate) fn send_files(ctx: &Ctx<'_>, account: Option<&str>, args: &Value) -> Value {
-    let (files, sources) = match files_of(ctx, account, args) {
-        Ok(found) => found,
-        Err(reason) => return json!({ "reasonCode": reason }),
+    // the shared files of this send, held while it goes: a second send of one (the composer shown again meanwhile) is
+    // refused until this one is answered
+    let shared: Vec<String> = args["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file["shared"].as_str().map(str::to_string))
+        .collect();
+    if !shares::claim(&shared) {
+        return json!({ "reasonCode": "sending" });
+    }
+    let answer = match files_of(ctx, account, args) {
+        Ok(files) => send_with(ctx, args, files),
+        Err(reason) => json!({ "reasonCode": reason }),
     };
-    let answer = send_with(ctx, args, files);
-    if answer["reasonCode"].is_null() {
-        for source in sources {
-            match source {
-                Source::Store(name) => {
-                    if let Some(account) = account {
-                        ctx.host.remove_file(account, &name);
-                    }
-                }
-                Source::Shared(id) => shares::remove(ctx.store, &id),
+    let taken = answer["reasonCode"].is_null();
+    // a send taken removes its files; a refused one removes the store's copies (the page keeps the file and saves it
+    // again with its next try) and leaves the shared ones, which only the app has
+    if let Some(account) = account {
+        for file in args["files"].as_array().into_iter().flatten() {
+            if let Some(name) = file["file"]
+                .as_str()
+                .filter(|name| !name.is_empty() && name.len() <= 255)
+            {
+                ctx.host.remove_file(account, name);
             }
         }
     }
+    if taken {
+        for id in &shared {
+            shares::remove(ctx.store, id);
+        }
+    }
+    shares::release(&shared);
     answer
 }
 
 /// The files of a page's send (`files`), read from `account`'s store or the shared files and left there: `(content
-/// type, name, bytes)` and where each came from; `noFile` for one neither has, or a list that is not one.
-pub(crate) fn files_of(
-    ctx: &Ctx<'_>,
-    account: Option<&str>,
-    args: &Value,
-) -> Result<(Vec<SendFile>, Vec<Source>), String> {
+/// type, name, bytes)`; `noFile` for one neither has, or a list that is not one.
+pub(crate) fn files_of(ctx: &Ctx<'_>, account: Option<&str>, args: &Value) -> Result<Vec<SendFile>, String> {
     let listed = match &args["files"] {
-        Value::Null => return Ok((Vec::new(), Vec::new())),
+        Value::Null => return Ok(Vec::new()),
         Value::Array(listed) if listed.len() <= FILES_MAX => listed,
         _ => return Err("noFile".to_string()),
     };
     let mut files = Vec::with_capacity(listed.len());
-    let mut sources = Vec::with_capacity(listed.len());
     for file in listed {
         if let Some(id) = file["shared"].as_str() {
             files.push(shares::read(ctx.store, id).ok_or("noFile")?);
-            sources.push(Source::Shared(id.to_string()));
             continue;
         }
         let account = account.ok_or("noFile")?;
@@ -675,9 +679,8 @@ pub(crate) fn files_of(
         let stored = stored.ok_or("noFile")?;
         let bytes = ctx.host.file_bytes(account, stored).ok_or("noFile")?;
         files.push((content_type, name, bytes));
-        sources.push(Source::Store(stored.to_string()));
     }
-    Ok((files, sources))
+    Ok(files)
 }
 
 /// A send of text alone (a notification's Reply, `RESPOND_VIA_MESSAGE`).

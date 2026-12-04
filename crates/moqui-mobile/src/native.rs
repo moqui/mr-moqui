@@ -368,15 +368,22 @@ fn with_push_keys(core: &Client, record: &mut PushRecord, again: Option<&str>) -
     changed
 }
 
-/// Change the push record under the lock, keeping it when `change` says it changed.
+/// Change the push record under the lock, keeping it when `change` says it changed. A registration it let go (a
+/// UnifiedPush endpoint gone, an account signed out, the token forgotten) is told to the phone APK's SIM texts after.
 fn change_record(dir: &Path, change: impl FnOnce(&mut PushRecord) -> bool) {
-    let _one = moqui_lib::sync::lock(&PUSH);
-    let mut record = PushRecord::load(dir);
-    if change(&mut record) {
+    let (before, after) = {
+        let _one = moqui_lib::sync::lock(&PUSH);
+        let mut record = PushRecord::load(dir);
+        let before = record.clone();
+        if !change(&mut record) {
+            return;
+        }
         if let Err(err) = record.save(dir) {
             log::error!("Push: the push record was not kept: {err}");
         }
-    }
+        (before, record)
+    };
+    tell_registration_changes(&before, &after);
 }
 
 /// A token from Firebase: kept, and registered with each account signed in.
@@ -472,9 +479,12 @@ pub(crate) fn register_push(core: &Client, dir: &Path, again: Option<&str>) -> b
     if !network_ready() {
         return false;
     }
-    let (before, accounts) = {
+    // the record as this round found it: an account registered or let go by the round (a registration forgotten and
+    // made again counts as neither) is told to the phone APK's SIM texts once, at its end
+    let (loaded, before, accounts) = {
         let _one = moqui_lib::sync::lock(&PUSH);
-        let mut record = PushRecord::load(dir);
+        let loaded = PushRecord::load(dir);
+        let mut record = loaded.clone();
         let mut changed = again.is_some_and(|id| record.forget(id));
         changed |= with_push_keys(core, &mut record, again);
         if changed {
@@ -482,16 +492,18 @@ pub(crate) fn register_push(core: &Client, dir: &Path, again: Option<&str>) -> b
                 log::error!("Push: the push record was not kept: {err}");
             }
         }
-        (record, asked(core))
+        (loaded, record, asked(core))
     };
     if !before.pending(&accounts) {
+        tell_registration_changes(&loaded, &before);
         return true;
     }
     let mut done = before.clone();
     if !done.register(&accounts, &ProxyPoster(core)) {
+        tell_registration_changes(&loaded, &before);
         return false;
     }
-    let (pending, changed) = {
+    let record = {
         let _one = moqui_lib::sync::lock(&PUSH);
         let mut record = PushRecord::load(dir);
         if record.merge(&before, &done) {
@@ -499,13 +511,19 @@ pub(crate) fn register_push(core: &Client, dir: &Path, again: Option<&str>) -> b
                 log::error!("Push: the registrations were not kept: {err}");
             }
         }
-        (record.pending(&accounts), registration_changes(&before, &record))
+        record
     };
-    // an account registered or let go here: the phone APK's SIM texts tell its server whether it can push this phone
+    tell_registration_changes(&loaded, &record);
+    !record.pending(&accounts)
+}
+
+/// The accounts registered or let go between `before` and `after` ([`registration_changes`]) told to the phone APK's
+/// SIM texts, which check in again with the one their texts sync to (its `pushService`). Called with no lock held.
+fn tell_registration_changes(before: &PushRecord, after: &PushRecord) {
+    let changed = registration_changes(before, after);
     if !changed.is_empty() {
         crate::sim::push_changed(&changed);
     }
-    !pending
 }
 
 /// The accounts whose registration `after` has and `before` had not, or the other way.

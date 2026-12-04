@@ -45,6 +45,10 @@ class SimComposeActivity : Activity() {
             return
         }
         val app = applicationContext
+        // what the copy is doing shows, with Cancel; past SHARE_TIMEOUT_MS it is given up, which is said
+        setContentView(progressView())
+        val giveUp = Runnable { drop(R.string.sim_sms_share_timed_out) }
+        main.postDelayed(giveUp, SHARE_TIMEOUT_MS)
         thread(name = "sim-compose-share") {
             val files = try {
                 shared(given)
@@ -53,14 +57,71 @@ class SimComposeActivity : Activity() {
                 JSONArray()
             }
             runOnUiThread {
-                if (isDestroyed) {
+                main.removeCallbacks(giveUp)
+                if (dropped || isDestroyed) {
                     removeCopies(files)
                     return@runOnUiThread
                 }
                 handOff(given, files)
+                if (skipped > 0) say(R.string.sim_sms_share_skipped)
                 finish()
             }
             sweepCopies(app)
+        }
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** The share given up (Cancel, or the time out): the copy stops at its next read and keeps nothing. */
+    @Volatile private var dropped = false
+
+    /** How many of a share's files were left out (refused, not a picture or video, past the bytes, not read). */
+    @Volatile private var skipped = 0
+
+    private fun drop(message: Int) {
+        if (dropped) return
+        dropped = true
+        say(message)
+        finish()
+    }
+
+    private fun say(message: Int) {
+        android.widget.Toast.makeText(applicationContext, getString(message), android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    /** A small card over the app shared from: a spinner, what it does, and Cancel. */
+    private fun progressView(): android.view.View {
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val card = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(0xF0303030.toInt())
+            addView(android.widget.ProgressBar(context).apply { isIndeterminate = true })
+            addView(
+                android.widget.TextView(context).apply {
+                    text = getString(R.string.sim_sms_share_getting)
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setPadding(pad, 0, pad, 0)
+                },
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            addView(
+                android.widget.Button(context).apply {
+                    text = getString(R.string.sim_sms_share_cancel)
+                    setOnClickListener { drop(R.string.sim_sms_share_cancelled) }
+                },
+            )
+        }
+        return android.widget.FrameLayout(this).apply {
+            addView(
+                card,
+                android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.BOTTOM,
+                ),
+            )
         }
     }
 
@@ -154,19 +215,25 @@ class SimComposeActivity : Activity() {
         var total = 0L
         for (uri in streams(intent).take(SimShareRules.FILES_MAX)) {
             val authority = uri.authority
-            val provider = authority?.takeIf { !it.contains('@') }?.let {
+            val info = authority?.takeIf { !it.contains('@') }?.let {
                 try {
-                    packageManager.resolveContentProvider(it, 0)?.packageName
+                    packageManager.resolveContentProvider(it, 0)
                 } catch (err: Exception) {
                     null
                 }
             }
-            if (SimShareRules.refused(uri.scheme, authority, packageName, provider)) {
+            val provider = info?.packageName
+            if (SimShareRules.refused(uri.scheme, authority, packageName, provider, holdsReadPermission(info, uri))) {
                 Log.w(SimSmsNative.TAG, "A shared address is refused: ${uri.scheme}://$authority")
+                skipped++
                 continue
             }
+            if (dropped) break
             val type = (contentResolver.getType(uri) ?: "").lowercase()
-            if (!SimShareRules.takes(type)) continue
+            if (!SimShareRules.takes(type)) {
+                skipped++
+                continue
+            }
             val name = (
                 try {
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -186,7 +253,7 @@ class SimComposeActivity : Activity() {
                             val read = input.read(buffer)
                             if (read < 0) break
                             copied += read
-                            if (total + copied > SimShareRules.TOTAL_MAX) return@use -1L
+                            if (dropped || total + copied > SimShareRules.TOTAL_MAX) return@use -1L
                             output.write(buffer, 0, read)
                         }
                         copied
@@ -197,6 +264,7 @@ class SimComposeActivity : Activity() {
                 -1L
             }
             if (size < 0) {
+                if (!dropped) skipped++
                 file.delete()
                 continue
             }
@@ -207,6 +275,18 @@ class SimComposeActivity : Activity() {
             )
         }
         return out
+    }
+
+    /**
+     * Whether the app itself holds the read permission of the provider `info` for `uri`: its `readPermission`, or the
+     * read permission of a path permission that matches the address's path.
+     */
+    private fun holdsReadPermission(info: android.content.pm.ProviderInfo?, uri: Uri): Boolean {
+        info ?: return false
+        val path = uri.path ?: ""
+        val permissions = listOfNotNull(info.readPermission) +
+            (info.pathPermissions ?: emptyArray()).filter { it.match(path) }.mapNotNull { it.readPermission }
+        return permissions.any { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
     }
 
     /** A picture's preview for the composer: a JPEG of at most [THUMB_SIDE] px as a data URL; null when it does not read. */
@@ -248,6 +328,8 @@ class SimComposeActivity : Activity() {
 
     private companion object {
         const val SHARED_DIR = "sim-sms-shared"
+        /** How long a share's copy may take (a cloud provider downloads first) before it is given up. */
+        const val SHARE_TIMEOUT_MS = 60_000L
         /** The longest side of a picture's preview. */
         const val THUMB_SIDE = 160
     }

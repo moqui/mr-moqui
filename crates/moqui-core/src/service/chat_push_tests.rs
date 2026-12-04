@@ -712,6 +712,26 @@ fn a_sim_rooms_phone_gets_no_message_push_but_the_clear() {
     ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
     run(bed.now + 2_000);
     assert!(!devices(&bed.net.take()).contains("BOB-PHONE"));
+    // a room with no SIM text read (its only ones the desktop's, waiting for the phone): no clear, which would read
+    // nothing on the phone
+    for id in ["SIMX1", "SIMX2", "SIMX3"] {
+        update(
+            &bed.facade,
+            "moqui.chat.ChatEventExternal",
+            &[("chatEventExternalId", id)],
+            &[("externalEventId", text(&format!("pending:{id}")))],
+        );
+    }
+    login("alice");
+    send(&bed.room, "<p>Again</p>", &[]);
+    run(bed.now + 3_000);
+    bed.net.take();
+    login("bob");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 4_000);
+    let clears = bed.net.take();
+    assert!(devices(&clears).contains("BOB-WEB"));
+    assert!(!devices(&clears).contains("BOB-PHONE"));
 }
 
 /// A SIM text's origin date is the third part of its external id (`s:<_id>:<date>`, `m:<_id>:<date>:2`); another id

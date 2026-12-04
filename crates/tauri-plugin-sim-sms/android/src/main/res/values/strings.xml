@@ -18,4 +18,9 @@
     <string name="sim_sms_mms_held">Picture message: tap Download in the conversation</string>
     <string name="sim_sms_copy_code">Copy code</string>
     <string name="sim_sms_code_copied">Code copied</string>
+    <string name="sim_sms_share_getting">Getting what you shared…</string>
+    <string name="sim_sms_share_cancel">Cancel</string>
+    <string name="sim_sms_share_cancelled">Share cancelled: nothing was attached</string>
+    <string name="sim_sms_share_timed_out">What you shared took too long to get: nothing was attached</string>
+    <string name="sim_sms_share_skipped">Some of what you shared was not attached: a text takes pictures and videos from other apps, up to 10 MB in all</string>
 </resources>

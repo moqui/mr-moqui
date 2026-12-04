@@ -1832,7 +1832,7 @@ fn clean(worker: &Worker, facade: &EntityFacade, now: i64) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SimClear {
     room: String,
-    read_date: Option<i64>,
+    read_date: i64,
 }
 
 /// Queue a clear of the room for the device, merged into its pending clear of the room that no worker holds. A SIM
@@ -1851,9 +1851,7 @@ fn queue_clear(
         "tag": room_tag(room_id)});
     if let Some(sim) = sim {
         payload["simRoom"] = sim.room.clone().into();
-        if let Some(date) = sim.read_date {
-            payload["simReadDate"] = date.into();
-        }
+        payload["simReadDate"] = sim.read_date.into();
     }
     let payload = payload.to_string();
     let open = facade
@@ -2078,7 +2076,8 @@ fn sim_read_date(facade: &EntityFacade, room_id: &str, bridge: &str, seq: i64) -
 }
 
 /// The push registrations of `user`'s phones whose SIM texts room `room_id` is ([`sim_phone_rooms`]), not disabled,
-/// each with what its clear of the read at `seq` names ([`SimClear`]).
+/// each with what its clear of the read at `seq` names ([`SimClear`]). A phone with no SIM text read in the room (only
+/// texts from the desktop that wait for it) gets no clear: it would read nothing.
 fn sim_phone_devices(
     facade: &EntityFacade,
     user: &str,
@@ -2090,7 +2089,9 @@ fn sim_phone_devices(
         .into_iter()
         .filter(|phone| phone.owner == user)
     {
-        let read_date = sim_read_date(facade, room_id, &phone.bridge, seq)?;
+        let Some(read_date) = sim_read_date(facade, room_id, &phone.bridge, seq)? else {
+            continue;
+        };
         rooms.insert(
             phone.login_key,
             SimClear {

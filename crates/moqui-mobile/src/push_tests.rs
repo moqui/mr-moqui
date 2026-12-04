@@ -28,13 +28,23 @@ fn rfc_keys() -> PushKeys {
 fn a_clear_names_its_sim_room_only_when_it_is_a_clear_with_a_key() {
     use serde_json::json;
     assert_eq!(
-        sim_clear_of(&json!({ "kind": "clear", "chatRoomId": "R1", "simRoom": "+15550001111" })).as_deref(),
-        Some("+15550001111")
+        sim_clear_of(
+            &json!({ "kind": "clear", "chatRoomId": "R1", "simRoom": "+15550001111", "simReadDate": 1_796_000_005_000_i64 })
+        ),
+        Some(json!({ "simRoom": "+15550001111", "simReadDate": 1_796_000_005_000_i64 }))
     );
     assert_eq!(
-        sim_clear_of(&json!({ "kind": "clear", "simRoom": "x:t-mobile & co" })).as_deref(),
-        Some("x:t-mobile & co")
+        sim_clear_of(&json!({ "kind": "clear", "simRoom": "x:t-mobile & co" })),
+        Some(json!({ "simRoom": "x:t-mobile & co" }))
     );
+    // a date that is no positive whole number is left out
+    for date in [json!(0), json!(-5), json!("1796000005000"), json!(1.5)] {
+        assert_eq!(
+            sim_clear_of(&json!({ "kind": "clear", "simRoom": "+15550001111", "simReadDate": date })),
+            Some(json!({ "simRoom": "+15550001111" })),
+            "{date}"
+        );
+    }
     // a plain chat clear, a message, an empty, long or odd key: none
     assert_eq!(sim_clear_of(&json!({ "kind": "clear", "chatRoomId": "R1" })), None);
     assert_eq!(
@@ -53,6 +63,29 @@ fn a_clear_names_its_sim_room_only_when_it_is_a_clear_with_a_key() {
     );
     // handed on only where the SIM texts are built; never a panic either way
     route_sim_clear("a", &json!({ "kind": "clear", "chatRoomId": "R1" }));
+}
+
+/// A SIM room's clear as the server sends it (sealed, opened for the account) reaches the plugin's `on_push` with its
+/// key and the date read up to, which the plugin's `clear_in` needs (without the date it reads nothing).
+#[test]
+fn a_sim_rooms_clear_reaches_the_plugin_with_its_key_and_date() {
+    use serde_json::json;
+    let opened = json!({ "v": 1, "kind": "clear", "chatRoomId": "100001", "lastReadEventSeq": 5, "tag": "room-100001",
+        "simRoom": "+16505551212", "simReadDate": 1_796_368_998_457_i64, "pushId": "P1", "account": "a" });
+    let mut handed = None;
+    route_sim_clear_to("a", &opened, |account, kind, json| handed = Some((account, kind, json)));
+    let (account, kind, json) = handed.expect("handed to the plugin");
+    assert_eq!((account.as_str(), kind), ("a", "simClear"));
+    assert_eq!(
+        crate::sim::plugin_argument(kind, &json),
+        Some(json!({ "simRoom": "+16505551212", "simReadDate": 1_796_368_998_457_i64 }))
+    );
+    // a plain chat clear is no one's but the app's
+    let mut none = true;
+    route_sim_clear_to("a", &json!({ "kind": "clear", "chatRoomId": "100001" }), |_, _, _| {
+        none = false
+    });
+    assert!(none);
 }
 
 #[test]

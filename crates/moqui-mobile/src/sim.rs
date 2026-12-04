@@ -592,12 +592,7 @@ pub(crate) fn push_changed(accounts: &[String]) {
 /// A push of a `sim` kind for `account`, opened with its keys (`json`, its text): the SIM texts' plugin's; dropped
 /// (logged) in a build without it, or for a kind that is not one.
 pub(crate) fn plugin_push(account: &str, kind: &str, json: &str) {
-    if !kind.starts_with("sim") || kind.len() > 32 || !kind.bytes().all(|c| c.is_ascii_alphanumeric()) {
-        log::warn!("Push: a plugin's push of a kind that is not one; dropped");
-        return;
-    }
-    let Ok(opened) = serde_json::from_str::<Value>(json) else {
-        log::warn!("Push: a {kind} push that is not JSON; dropped");
+    let Some(opened) = plugin_argument(kind, json) else {
         return;
     };
     #[cfg(feature = "sim-sms")]
@@ -606,6 +601,22 @@ pub(crate) fn plugin_push(account: &str, kind: &str, json: &str) {
     {
         let _ = opened;
         log::info!("Push: a {kind} push of {account}, in a build without the SIM texts; dropped");
+    }
+}
+
+/// What a plugin's push of `kind` hands the plugin (its `on_push` argument): its JSON, for a kind that is one (`sim`
+/// and letters, at most 32); none (logged) otherwise.
+pub(crate) fn plugin_argument(kind: &str, json: &str) -> Option<Value> {
+    if !kind.starts_with("sim") || kind.len() > 32 || !kind.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        log::warn!("Push: a plugin's push of a kind that is not one; dropped");
+        return None;
+    }
+    match serde_json::from_str::<Value>(json) {
+        Ok(opened) => Some(opened),
+        Err(_) => {
+            log::warn!("Push: a {kind} push that is not JSON; dropped");
+            None
+        }
     }
 }
 

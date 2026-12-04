@@ -226,32 +226,52 @@ pub(crate) fn keys_for(
 /// The SIM room a chat clear names (`{kind: clear, simRoom}`, plans/Comms-Messaging2.md §2): the server sends the phone
 /// of a synced SIM room the room's clear when its user reads it elsewhere, with the room's key (`+<E.164>`, `x:<sender>`,
 /// `g:<hash>`), which the SIM texts take to mark the thread read and cancel its notification. None for any other push.
-pub(crate) fn sim_clear_of(opened: &serde_json::Value) -> Option<String> {
+pub(crate) fn sim_clear_of(opened: &serde_json::Value) -> Option<serde_json::Value> {
     if opened.get("kind").and_then(serde_json::Value::as_str) != Some("clear") {
         return None;
     }
     let key = opened.get("simRoom")?.as_str()?;
-    (!key.is_empty() && key.len() <= 64 && key.bytes().all(|c| c.is_ascii_graphic() || c == b' '))
-        .then(|| key.to_string())
+    if key.is_empty() || key.len() > 64 || !key.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
+        return None;
+    }
+    // the origin date of the newest SIM text read (epoch ms), up to which the thread is read: a positive number only
+    let mut clear = serde_json::json!({ "simRoom": key });
+    if let Some(date) = opened
+        .get("simReadDate")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|date| *date > 0)
+    {
+        clear["simReadDate"] = date.into();
+    }
+    Some(clear)
 }
 
-/// A push opened for `account`: a SIM room's clear ([`sim_clear_of`]) is also handed to the SIM texts, as a `simClear`
-/// push of the plugin's, on a thread of its own (it reads the phone's threads); the app's own notifications take the
-/// chat clear as they do any other. Nothing in a build without the SIM texts.
+/// A push opened for `account`: a SIM room's clear ([`sim_clear_of`], its key and the date read up to) is also handed
+/// to the SIM texts, as a `simClear` push of the plugin's, on a thread of its own (it reads the phone's threads); the
+/// app's own notifications take the chat clear as they do any other. Nothing in a build without the SIM texts.
 pub(crate) fn route_sim_clear(account: &str, opened: &serde_json::Value) {
-    let Some(key) = sim_clear_of(opened) else {
-        return;
-    };
     if !crate::sim::SMS_BUILT {
         return;
     }
-    let json = serde_json::json!({ "simRoom": key }).to_string();
-    let account = account.to_string();
-    let handed = std::thread::Builder::new()
-        .name("sim-clear".to_string())
-        .spawn(move || crate::sim::plugin_push(&account, "simClear", &json));
-    if let Err(err) = handed {
-        log::warn!("Push: a SIM room's clear was not handed on: {err}");
+    route_sim_clear_to(account, opened, |account, kind, json| {
+        let handed = std::thread::Builder::new()
+            .name("sim-clear".to_string())
+            .spawn(move || crate::sim::plugin_push(&account, kind, &json));
+        if let Err(err) = handed {
+            log::warn!("Push: a SIM room's clear was not handed on: {err}");
+        }
+    });
+}
+
+/// [`route_sim_clear`]'s hand-off, to `hand` (`account`, the plugin's kind and its JSON, as `Native.pluginPush` takes
+/// them): only for a SIM room's clear.
+pub(crate) fn route_sim_clear_to(
+    account: &str,
+    opened: &serde_json::Value,
+    hand: impl FnOnce(String, &'static str, String),
+) {
+    if let Some(clear) = sim_clear_of(opened) {
+        hand(account.to_string(), "simClear", clear.to_string());
     }
 }
 

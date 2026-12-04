@@ -2018,11 +2018,18 @@ fn a_shared_file_is_read_only_from_another_apps_content_address() {
     let activity = lex(&read(&java.join("SimComposeActivity.kt")));
     let shared = body_of(&activity, "private fun shared(").expect("SimComposeActivity.shared");
     let resolved = shared
-        .find("packageManager.resolveContentProvider(it, 0)?.packageName")
-        .expect("the provider's package resolved");
+        .find("packageManager.resolveContentProvider(it, 0)")
+        .expect("the provider resolved");
     let guard = shared
-        .find("SimShareRules.refused(uri.scheme, authority, packageName, provider)")
+        .find("SimShareRules.refused(uri.scheme, authority, packageName, provider, holdsReadPermission(info, uri))")
         .expect("the rules' guard");
+    let held = body_of(&activity, "private fun holdsReadPermission(").expect("SimComposeActivity.holdsReadPermission");
+    assert!(
+        held.contains("info.readPermission")
+            && held.contains("pathPermissions")
+            && held.contains("checkSelfPermission("),
+        "a provider whose read permission the app holds is refused"
+    );
     let stream = shared.find("openInputStream(uri)").expect("the stream read");
     assert!(resolved < guard && guard < stream, "the guard comes before the read");
     assert!(
@@ -2032,7 +2039,7 @@ fn a_shared_file_is_read_only_from_another_apps_content_address() {
     let rules = lex(&read(&java.join("SimShareRules.kt")));
     let refused = body_of(&rules, "fun refused(").expect("SimShareRules.refused");
     for check in [
-        "scheme != \"content\"",
+        "scheme != \"content\" || heldPermission",
         "name.contains('@')",
         "providerPackage == ownPackage",
         "name in OWN_PERMISSION_AUTHORITIES",
@@ -2058,6 +2065,11 @@ fn a_shared_file_is_read_only_from_another_apps_content_address() {
         "the files are copied on the thread"
     );
     assert!(!created[..worker].contains("shared("), "never on the main thread");
+    assert!(
+        created.contains("main.postDelayed(giveUp, SHARE_TIMEOUT_MS)")
+            && activity.code.contains("SHARE_TIMEOUT_MS = 60_000L"),
+        "the copy is given up after a minute"
+    );
     // Copy code takes the code from the action's data, which a fill-in cannot change, never from an extra
     let receiver = lex(&read(&java.join("SimSentReceiver.kt")));
     assert!(receiver
