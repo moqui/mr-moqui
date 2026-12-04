@@ -400,7 +400,7 @@ last saved as, and the users whose changes are in no version yet.
   save, so a service that adds to an open page goes through its document: `CollabServices.append#CollabMarkdown`
   appends a markdown text to the page open on this server (the user's right to change it checked), gives its update to
   the editors and keeps it for the next save; `appended` false tells the caller to write the page itself. A capture
-  from the desktop app does this (`WikiServices.capture#WikiPage`, [Autofill-Tools §3.10](../../plans/Autofill-Tools.md#310-capture-and-the-commons-tools)).
+  from the desktop app does this (`WikiServices.capture#WikiPage`, [Autofill-Tools §3.10](../../plans/archive/Autofill-Tools.md#310-capture-and-the-commons-tools)).
 - **Versions.** The page's text is written only as a version (`update#WikiPage`, as an editor): on Save with a note
   (`org.moqui.resource.CollabServices.save#CollabDocument`), after two minutes without an edit on database files, and when the
   last editor leaves (a note names the editors). The state is written a second and a half after an edit, merged with what

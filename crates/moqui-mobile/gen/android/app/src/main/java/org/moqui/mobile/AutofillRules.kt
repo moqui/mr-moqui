@@ -5,7 +5,7 @@ package org.moqui.mobile
 import android.text.InputType
 
 /**
- * The autofill service's field rules (plans/Autofill-Tools.md §3.12), apart from Android's views so the JVM tests check
+ * The autofill service's field rules (plans/archive/Autofill-Tools.md §3.12), apart from Android's views so the JVM tests check
  * them: which kind a field is, by its autofill hints, then a web field's attributes, then its input type; and what a
  * save request holds, its username and password (a new password over the current one, as a change of password form
  * has both).

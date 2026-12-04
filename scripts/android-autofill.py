@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
-"""The autofill service, the share target and the Credential Manager provider on the phone (plans/Autofill-Tools.md
+"""The autofill service, the share target and the Credential Manager provider on the phone (plans/archive/Autofill-Tools.md
 §3.12, §3.13, AT7 and AT8; docs/ui/Mobile-Client.md, Share and autofill), over the app's WebView and Chrome's DevTools sockets and Android's
 own UI (uiautomator), as scripts/android-autofill.sh runs it once the server half (mr-boss's acceptance spec
 VaultAndroidFixtures: vault.droid with a password and single-use codes) serves and the app is installed with its data

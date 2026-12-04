@@ -44,7 +44,7 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 
 /**
- * The Credential Manager provider's activity (plans/Autofill-Tools.md §3.12, §3.13), each entry's pending intent of
+ * The Credential Manager provider's activity (plans/archive/Autofill-Tools.md §3.12, §3.13), each entry's pending intent of
  * [MoquiCredentialProviderService]: no WebView, its own task, not exported. It opens the vault from device memory when
  * it is locked (the biometric or the lock screen, [KeyVault], asked over this activity), as the autofill's activity
  * does, and answers the OS:

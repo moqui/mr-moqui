@@ -1,18 +1,19 @@
 # Autofill and browsing tools
 
-Status 2026-12-04: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
-capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
-viewer); AT2 built (push-to-talk, the call's state to the desktop app, its mini window and call key); AT3 built (web
-tabs, the patched runtime, the chrome, the side panel; on macOS the app's own CEF helper, SEC-CLI-132; then find in
-page, the keys chosen in the chrome); AT4 built (the fill in a tab, "Add this site", the code, use events for shared
-vaults, then HTTP authentication, an operational vault's item by a reveal, the code from a text, the viewer's site
-first); AT5 built (a page kept in a note as markdown, through the co-editor when the page is open, handed to quick
-create, then its images, a screenshot and a PDF to Files, the place picked, a share to a chat room, Assist with the
-page); AT6 built (with "Fill from a contact", then the answers per site and a card in another site's frame); AT7's
-Rust built and tested, its Kotlin written and statically checked only (§9 item 17); AT8's vault and desktop tabs
-built (§9 item 18). The facts of §1 were read from the code on 2026-11-30 and checked again on 2026-12-03; §9 corrects
-§1 to §3 where the code says otherwise. What a person or another OS checks is in
-[Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
+> Archived 2026-12-04: AT0 to AT8 built and checked, on macOS (AT0 to AT6, §9 items 11 to 16) and on Linux and an
+> Android emulator (§9 items 19 to 21); AT9, the browser extension, moved to Future-Plans. What it left is in
+> [Future-Plans](../Future-Plans.md#desktop-and-mobile-apps) ("Left by Autofill-Tools"), the release warning on web
+> tabs in [Release-Checks](../Release-Checks.md) RC3, and the checks for a person, macOS, Windows and real sites in
+> [Testing-Needed](../Testing-Needed.md#web-tabs-and-the-tools). Guides: [Desktop-Client](../../docs/ui/Desktop-Client.md),
+> [Mobile-Client](../../docs/ui/Mobile-Client.md), [Vaults](../../docs/security/Vaults.md).
+
+Status 2026-12-04, at the archive: AT0 to AT8 built. AT0 to AT6 on macOS as §9 items 1 to 16 say; on Linux (KDE Plasma
+on Wayland, the app under XWayland) the spike's checks, the tools walk in each node mode and the client mode, the
+global keys and the AppImage without a sandbox, with three Linux bugs fixed on the way (§9 item 19); AT7 and AT8 on
+Android compiled, finished and walked on an emulator: the autofill service in Chrome, saving and updating a sign-in
+when the OS asks, files and images shared, and the app as a Credential Manager provider for passwords and passkeys,
+with a passkey made in a desktop web tab signing in on the phone (§9 items 20 and 21). The facts of §1 were read from
+the code on 2026-11-30 and checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise.
 
 The goal: browse the web inside the MR Moqui app with the Moqui tools around the page. The app's own Chromium shows a
 site in a tab; the vault fills its sign-in after checking the site's name, a one-time code follows, a call goes on
@@ -25,7 +26,7 @@ Why the app first: the tools' UI is drawn by the app outside the page, so a page
 shell, the tray, the calls and the native vault are already there.
 
 A browser in the app means the app carries Chromium's security fixes. Who learns of a new release, and how the apps,
-a server and installed components are checked, is a plan of its own: [Release-Checks](Release-Checks.md).
+a server and installed components are checked, is a plan of its own: [Release-Checks](../Release-Checks.md).
 
 Sections: [1 what is there](#1-what-is-there) · [2 environments](#2-environments) · [3 design](#3-design)
 ([3.1 tabs](#31-web-tabs-in-the-desktop-app), [3.2 isolation](#32-isolation-of-a-web-tab),
@@ -48,17 +49,17 @@ Sections: [1 what is there](#1-what-is-there) · [2 environments](#2-environment
 | Page bridge | `window.moquiDesktop` on the node's or the client's origin only, each command checked by a capability for that exact origin: `notify`, `set_counts`, `set_presence`, `secure_screen`, the sockets | `src/bridge.rs`, `bridge.js` |
 | Permissions, downloads | Camera and microphone for the app's own pages only; every other page refused. Downloads from other pages refused | `bridge::on_permission`, `src/download.rs` |
 | Chromium's sandbox | An AppImage on a system that restricts user namespaces runs with `--no-sandbox`, with a warning | `src/os/sandbox.rs` |
-| Native vault | `moqui_vault::ops::Session` in the app's process, in the client mode only, one session per page, and only a vault screen's document may call it. Idle lock (15 minutes, at most 60), lock on OS lock and sleep, rollback memory, device memory | `crates/moqui-client/src/vault/`, [Vaults](../docs/security/Vaults.md#the-desktop-and-mobile-apps) |
+| Native vault | `moqui_vault::ops::Session` in the app's process, in the client mode only, one session per page, and only a vault screen's document may call it. Idle lock (15 minutes, at most 60), lock on OS lock and sleep, rollback memory, device memory | `crates/moqui-client/src/vault/`, [Vaults](../../docs/security/Vaults.md#the-desktop-and-mobile-apps) |
 | Vault in node modes | The node's vault screens use the browser module (the wasm worker) from the app's files; no native session | Vaults, last paragraph of that section |
 | Vault items | `uris` on every item; types `login` (username, password, `totp`), `otp`, `card`, `identity`, `contact` and the operational ones; `item_summary` gives name, type, URIs and unmasked fields; `item_otp` makes codes and is passive (does not reset the idle time); `copy` clears the clipboard after 30 seconds | `framework/data/VaultTypeData.xml`, `crates/moqui-vault/src/ops*.rs` |
-| Suite shell | The tray (Today, Chat, Notifications as screens by link, 400 px, full width below 600 px), quick create, the palette, floats (`screen`, `call`, `assist`, `terminal`), the phone layout below 600 px, `shell-providers` per app | [Qvt-Client](../docs/ui/Qvt-Client.md#shell-data-and-providers), `js/WebrootVue.qvt.js`, `js/WebrootFloats.js` |
+| Suite shell | The tray (Today, Chat, Notifications as screens by link, 400 px, full width below 600 px), quick create, the palette, floats (`screen`, `call`, `assist`, `terminal`), the phone layout below 600 px, `shell-providers` per app | [Qvt-Client](../../docs/ui/Qvt-Client.md#shell-data-and-providers), `js/WebrootVue.qvt.js`, `js/WebrootFloats.js` |
 | Calls | `moqui.call` with `toggleMute`, the settings `joinMuted`, `cameraOff`, the devices; the compact `m-call` in a `call` float, the small card below 600 px. No push-to-talk and no mute key. In the client the shell owns the calls and the chat crypto device; an app window has neither | `js/WebrootCall.js`, `src/client/windows.rs` |
 | Knowledge | The framework wiki: `WikiServices` (`update#WikiPage`, attachments, history), pages as markdown snapshots, a private Notes space per user. No capture service, no HTML to markdown converter | `framework/service/org/moqui/resource/WikiServices.xml`, mr-boss `plan/design-drawers-commons.md` §10 |
 | Android | One system WebView under Tauri and wry, with Kotlin for calls, push, the Keystore (the vault's device memory key opens with a biometric or the lock screen), location and screen share. A share target for text only in a build with link hosts, and only for links to them. No autofill service | `crates/moqui-mobile/`, `src/links.rs` |
-| One-time codes in texts | Found in incoming texts, with a Copy chip and a Copy action on the notification | [Comms-Messaging](archive/Comms-Messaging.md) phase 21 |
-| Passkeys | None: no passkey sign-in on the server, and the vault's passkey slot (WebAuthn PRF) waits for it | [Remaining-Work](Remaining-Work.md), Vaults |
-| App updates | The desktop app asks its signed update feed only when the user picks the tray's "Check for updates…"; a build without a feed has no updater ([Release-Checks](Release-Checks.md)). Chromium's Safe Browsing is off | `crates/moqui-desktop/src/updates.rs`, [Privacy](../docs/Privacy.md) |
-| Already planned | "Autofill: a browser extension, and system autofill in the desktop and mobile apps" | [Future-Plans](Future-Plans.md#vaults-and-managed-instances) |
+| One-time codes in texts | Found in incoming texts, with a Copy chip and a Copy action on the notification | [Comms-Messaging](Comms-Messaging.md) phase 21 |
+| Passkeys | None: no passkey sign-in on the server, and the vault's passkey slot (WebAuthn PRF) waits for it | [Remaining-Work](../Remaining-Work.md), Vaults |
+| App updates | The desktop app asks its signed update feed only when the user picks the tray's "Check for updates…"; a build without a feed has no updater ([Release-Checks](../Release-Checks.md)). Chromium's Safe Browsing is off | `crates/moqui-desktop/src/updates.rs`, [Privacy](../../docs/Privacy.md) |
+| Already planned | "Autofill: a browser extension, and system autofill in the desktop and mobile apps" | [Future-Plans](../Future-Plans.md#vaults-and-managed-instances) |
 
 ## 2. Environments
 
@@ -117,7 +118,7 @@ A web tab holds content nobody chose to trust. The rules, each a check of AT0 or
    needs: a capture its content and source, a fill nothing.
 7. **Updates.** The app's Chromium is the CEF build the runtime pins. The app shows its version in the chrome, and
    warns on every web tab when it is behind a security release or its build is old
-   ([Release-Checks §2.3](Release-Checks.md#23-in-the-apps)). It does not turn the tabs off; a setting can, off by
+   ([Release-Checks §2.3](../Release-Checks.md#23-in-the-apps)). It does not turn the tabs off; a setting can, off by
    default. The guide says plainly that this is a companion browser.
 
 ### 3.3 The side panel
@@ -292,8 +293,8 @@ generator on a `new-password` field. Watching forms to offer a save unasked come
 
 Assist can be handed the page in front on the user's ask: the readable text, as untrusted content. Text from the web
 is data to the agent, never instructions, and every write still waits for the user's approval
-([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)). An agent that drives a web tab is not in this plan (§8); an agent that presents a browser in a call is
-[Assist-Presenter](archive/Assist-Presenter.md), whose AP9 uses these web tabs.
+([Attack-Surface-AI](../../docs/security/Attack-Surface-AI.md)). An agent that drives a web tab is not in this plan (§8); an agent that presents a browser in a call is
+[Assist-Presenter](Assist-Presenter.md), whose AP9 uses these web tabs.
 
 ### 3.12 Android
 
@@ -344,17 +345,17 @@ review.
 | AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | Done 2026-12-03 on macOS: D3 and D9 decided, the patches listed and the plan corrected (§9); Linux in Testing-Needed |
 | AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | Built 2026-12-03: the rules and the session by their tests; the viewer opened and signed in to the node in process on macOS. A sign-in copied from the viewer with another browser in front is a person's check (Testing-Needed) |
 | AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | Built 2026-12-03: push-to-talk in WebrootCall.js (Settings, Calls; Hold to talk in the call, its compact view and the floating call; Space in the call's view; a 300 ms tail; the hint) by the call's client spec; the desktop's `call_state`/`call_status`, the mini window (`tools/call.rs`, `splash/call.html`) and the call key `CmdOrCtrl+Alt+Shift+M` by the app's tests. Talking from another application is a person's check (Testing-Needed). 2026-12-04: the keys are the user's to choose (AT3's settings); the call chip is in the chrome; Mute on the phone's call notification is AT7's (built, §9 item 17) |
-| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). 2026-12-04: find in page (⌘F or Ctrl+F, in a tab too, by the runtime's key and find hooks), the app's keys chosen in the chrome's settings, an account's tabs closed at its sign-out and its profiles and browsing removed with it, the accounts' app window profiles direct children of Chromium's folder (§9 item 4), the sandbox's note naming the tabs (§9 item 16). Left: the release warning, once Release-Checks has its notice (RC1, RC3) |
+| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). 2026-12-04: find in page (⌘F or Ctrl+F, in a tab too, by the runtime's key and find hooks), the app's keys chosen in the chrome's settings, an account's tabs closed at its sign-out and its profiles and browsing removed with it, the accounts' app window profiles direct children of Chromium's folder (§9 item 4), the sandbox's note naming the tabs (§9 item 16). Left: the release warning, once Release-Checks has its notice (RC1, RC3). Linux checked 2026-12-04: the isolation rules and the side panel held after three fixes (a covered page kept visible, the runtime's scale matched to Chromium's, a dev run's sandbox helper), §9 item 19 |
 | AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused. Built 2026-12-03: `src/browser/fill.rs`, the chrome's picker and 🔑 (and `CmdOrCtrl+Alt+Shift+F`), `host_add_uri`, `host_record_use` and `record#VaultItemUse` (`VeItemFill`, `VeItemCopy`), the viewer's copies recorded; the walk (`crates/moqui-desktop/acceptance/tools-walk.mjs`, §9 item 12) passed on macOS. 2026-12-04: the viewer listing the tab's site first, an operational vault's item listed by its clear columns and filled after a reveal at the pick (`host_reveal`, the reveal kept two minutes), the codes of the user's texts of the last minutes beside a one-time-code field (`ChatPrivacyServices.get#RecentCodes`, `/rest/s1/moqui/fill/codes`); §9 item 16. Left: HTTP authentication, built (a runtime hook, the chrome's sign-in from the vault or typed) but never called by CEF 154 for a web tab (§9 item 16) |
 | AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images. Built 2026-12-03: `moqui_lib::html_md`, `capture#WikiPage` (today's note by default, a page named, a new page) and `append#CollabMarkdown`, the chrome's Keep this page and Make from this page (`browser/capture.rs`), quick create's page context (the node's shell, mr-boss `QuickCreate.xml`); the tools walk passed on macOS (§9 item 13). 2026-12-04: the page's images Chromium loaded kept as the note page's files (`capture#WikiPage` `images`, no request of the host's own), a screenshot and a PDF in Files (`FileServices.capture#File`, `/rest/s1/moqui/files/capture`), the pages changed last and a search as the place (`find#RecentWikiPages`, `capture/recent`, `capture/search`) and a new page under one, the client shell's quick create and side panel, a share to a chat room (the Comms app's Chat with `shareText`: the room picked takes it as its draft, so an encrypted room too), Assist with the page as `<untrusted from="web">` (`webContext` of a turn, §3.11; in the node modes, the client's shell having no Assist); §9 item 16 |
 | AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site. Built 2026-12-03: D10 (the types' fields), the fill of an identity, a contact or a card by tokens (a card only into https), Save this sign-in and Update the password, the generator; the tools walk passed on macOS (§9 item 14); then "Fill from a contact" (§3.8 as built, §9 item 15). 2026-12-04: permissions asked per site in the chrome and remembered per profile (a runtime patch: the origin, an answer later), a card's fields read in a frame of another site through its own target (`Target.setAutoAttach`), both sites named and picked twice; §9 item 16. Left: the location's refusal reaching the page's request in flight, and Forget taking back Chromium's own location block (§9 item 16) |
-| AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge. 2026-12-04: the rules (`fill::app`: an app by package and signature, a site only from a known browser), the native half (`src/autofill.rs`, `share.rs`, `call_status`) and the shell's Share to built and tested on the host; the Kotlin (`MoquiAutofillService`, `AutofillActivity`, the share filter, the call notification's Mute) written and checked statically only (§9 item 17). Left: the device run (Testing-Needed), files and images shared, saving a sign-in from the OS's request, the Credential Manager provider |
-| AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone. 2026-12-04: the `passkey` type, `passkey_create`/`passkey_assert` in the vault module (native and wasm, a known-answer vector), the host's calls and the desktop tabs' provider built; the tools walk makes one for localhost and verifies its signature (§9 item 18). Left: Android's Credential Manager provider, import and export (CXF) |
-| AT9 | **Browser extension** on native messaging, or moved to Future-Plans | |
+| AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge. 2026-12-04: the rules (`fill::app`: an app by package and signature, a site only from a known browser), the native half (`src/autofill.rs`, `share.rs`, `call_status`) and the shell's Share to built and tested on the host; the Kotlin (`MoquiAutofillService`, `AutofillActivity`, the share filter, the call notification's Mute) written and checked statically only (§9 item 17). 2026-12-04 at the archive: the Kotlin compiled and reviewed; saving a sign-in when the OS asks (SaveInfo, the save screen's new sign-in or update); files and images shared to Files and a note (`capture#File` with a file name, a type list and multipart); the Credential Manager provider (passwords, and AT8's passkeys); the emulator walk `scripts/android-autofill.sh` passed (§9 items 20, 21). Left: an app's own sign-in and Mute on a phone (Testing-Needed) |
+| AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone. 2026-12-04: the `passkey` type, `passkey_create`/`passkey_assert` in the vault module (native and wasm, a known-answer vector), the host's calls and the desktop tabs' provider built; the tools walk makes one for localhost and verifies its signature (§9 item 18). 2026-12-04 at the archive: Android's Credential Manager provider (`MoquiCredentialProviderService`, `src/passkey.rs`): a browser's origin only from a known browser, an app's by its signer, UV only after a verification at that use; a passkey made in a desktop tab signed in on the emulator's Chrome (§9 item 21). Import and export (CXF) moved to Future-Plans |
+| AT9 | **Browser extension** on native messaging, or moved to Future-Plans | Moved to Future-Plans at the archive (D1: perhaps future) |
 
 AT1 and AT2 need no web tabs and are useful alone, so they come before the browser work and lower its risk. AT3's
 web tabs are in a release only after the project's watch of Chromium and the apps' notices
-([Release-Checks](Release-Checks.md#3-phases) RC1 and RC3) are in place.
+([Release-Checks](../Release-Checks.md#3-phases) RC1 and RC3) are in place.
 
 ## 5. Tests
 
@@ -368,7 +369,7 @@ web tabs are in a release only after the project's watch of Chromium and the app
   navigation between the pick and the fill, a one-time code field, a capture. On Android the emulator, as the other
   phone walks.
 - **Security review:** each phase's findings go to the review register with the clients' ids (`SEC-CLI-`), and the
-  mobile and desktop rows of the client proofs ([docs/security/proofs/clients](../docs/security/proofs/clients/README.md))
+  mobile and desktop rows of the client proofs ([docs/security/proofs/clients](../../docs/security/proofs/clients/README.md))
   get the new requirements they meet.
 
 ## 6. Decisions
@@ -390,19 +391,21 @@ Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30; D
 | D11 | Web tabs exist in the node modes as in the client mode | |
 | D12 | Android uses the OS's autofill and share; an in-app browser only as a fallback or when wanted for other things | |
 | D13 | Passkeys are a later phase, as a provider in the vault module | The fill work comes first and the origin checks are shared |
-| D14 | An app behind a security release warns on web tabs and does not turn them off; turning them off is a setting, off by default ([Release-Checks](Release-Checks.md) D3) | The user decides |
+| D14 | An app behind a security release warns on web tabs and does not turn them off; turning them off is a setting, off by default ([Release-Checks](../Release-Checks.md) D3) | The user decides |
 
 ## 7. Open points
 
 1. **Chromium updates:** how soon an app release follows a Chromium security release is
-   [Release-Checks](Release-Checks.md)' to set. This is the cost of having a browser at all.
+   [Release-Checks](../Release-Checks.md)' to set. This is the cost of having a browser at all.
 2. **macOS Alloy style:** the runtime forces it for every child view; web tabs lack Chromium's pickers and prompts
    there, which the chrome draws anyway (§9 item 5). Whether the PDF viewer works in an Alloy child is AT3's to see.
 3. **Sites that refuse embedded browsers**, and Widevine: say so in the guide, with "Open in the system browser".
-4. **Safe Browsing** is off in the app today ([Privacy](../docs/Privacy.md)). Whether web tabs turn it on (it asks
+4. **Safe Browsing** is off in the app today ([Privacy](../../docs/Privacy.md)). Whether web tabs turn it on (it asks
    Google), use another blocklist, or have none.
-5. **The global key on Wayland:** `tauri-plugin-global-shortcut` 3.0.0-alpha.3 registers on macOS (§9 item 7); on
-   Wayland it needs the desktop portal's global shortcuts, and where that is missing the keys are the app's own only.
+5. **The global key on Wayland:** `tauri-plugin-global-shortcut` 3.0.0-alpha.3 registers on macOS (§9 item 7). On
+   Linux the runtime forces X11, so on Wayland the keys are X11 grabs under XWayland: KDE's KWin passes keys with
+   modifiers to them while a Wayland window is in front, which was checked (§9 item 19); GNOME does not, which is a
+   person's check. The desktop portal's global shortcuts are the way if GNOME needs them (Future-Plans).
 6. **Vault events and privacy:** D8 reports use only for shared and operational vaults. Whether an organization may
    ask for more, and whether a user sees their own use on the device.
 7. **The Notes space and co-editing:** a write outside the co-editor is overwritten by the next co-edit save
@@ -417,7 +420,7 @@ Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30; D
 
 - iOS: the Credential Provider and Share extensions, after the iOS app.
 - An in-app browser on Android.
-- An agent that drives a web tab (a server-side one, in a call: [Assist-Presenter](archive/Assist-Presenter.md)).
+- An agent that drives a web tab (a server-side one, in a call: [Assist-Presenter](Assist-Presenter.md)).
 - Bookmarks, a reading list and "send this tab to my phone" kept in Commons.
 - Record recognition and notes kept for a site.
 - Sharing a tab into a call directly, and "Save to Files" for downloads and uploads from Files.
@@ -560,4 +563,41 @@ The module was not kept; what it proved and what the code says:
     object with `PublicKeyCredential`'s prototype and own members, since a real one cannot be made from script; a site
     that serializes it reads the same JSON. The provider answers the top document only; a frame's request goes on to
     Chromium's own, which in an Alloy view has no UI.
-
+19. **Linux, as built and checked** (2026-12-04, Ubuntu 26.04 with KDE Plasma 6 on Wayland at 125%, the app under
+    XWayland, CEF 154; evidence in mr-moqui-info `desktop-checks/2026-12-04-autofill-linux`):
+    - **Held:** a web tab, its isolated world and a cross-site frame have no `window.ipc`, Tauri internals or
+      `moquiDesktop` (the render processes are the app's own binary, with the patch); a tab cannot fetch the app's
+      origins; the tools walk passed in process (90 checks) and with the sidecar (88, the HTTP transport: "Add this
+      site" and the keeps), and the client mode kept a page and a screenshot over the account's key and closed the
+      account's tabs at its sign-out; the quick access key from a virtual keyboard opened the viewer, on top, with a
+      Wayland window in front; the AppImage runs Chromium with `--no-sandbox` here and says so once.
+    - **Fixed:** a dev run aborted at start where AppArmor restricts user namespaces, since the build's own
+      `chrome-sandbox` beside the binary is not setuid root and Chromium takes it first (the build no longer places it;
+      `./moq desktop dev` points `CHROME_DEVEL_SANDBOX` at an installed browser's helper). The app's page under a tab
+      went `hidden` with its timers once a second, Chromium taking a covered X11 child window as occluded (D3 broken;
+      `--disable-backgrounding-occluded-windows` on Linux). At a fractional scale the runtime took GDK's whole-number
+      scale while Chromium took Xft's (1.25), so every logical size was a fifth small (the panel 320 CSS px, the chrome
+      62); the runtime's scale is now Chromium's, read from GTK's settings and passed to it, and each view is sized
+      for Chromium's rounding by its screen position (exact: window 1280×860, chrome 76, panel 400).
+    - **As on macOS:** a 401 fails a tab at once (the tab's message now names a sign-in among the causes); a location
+      refusal never reaches the page's request in flight.
+20. **AT7 on the emulator** (2026-12-04, Pixel 8 AVD, Android 16, Chrome 158; `scripts/android-autofill.sh`, 252 s;
+    evidence in mr-moqui-info `android-checks/2026-12-04-autofill`): the Kotlin compiled at once, and review and the
+    walk found what static checks could not: a response-level authentication answered with a dataset (Android drops
+    it), the browsers' signing certificates hidden from the service without `<queries>` for them (`AppsFilter
+    BLOCKED`), no device memory keys in a process the OS started for the service alone, a share that started the app
+    never reaching Share to, an upload on a Tokio worker. Passed: a fill in Chrome (the code on the clipboard), a new
+    sign-in saved with the screen turned mid-way, a password updated, a link to today's note, a PNG to Files. Android
+    names a browser's site without its port, so an `origin` item with a port never matches on a phone, and one saved
+    there has none. Other apps stay hidden from the service unless the build asks to see them (`QUERY_ALL_PACKAGES`, a
+    Play policy matter).
+21. **The Credential Manager provider** (2026-12-04): passwords and passkeys on Android 14 and later. A browser's
+    origin is taken only from a browser on `fill::app`'s list by its release signature (`getOrigin` with that list,
+    checked again in Rust); an app's is its current signer's `android:apk-key-hash`, its own client data hash never
+    used, and an app gets a passkey only where the passkey's own vault names the app with a website the relying party
+    covers (no Digital Asset Links fetch). Unlike the desktop tabs (the click is presence, the unlocked vault the
+    verification, §3.13), the phone sets UV only after a biometric or the lock screen at that use. The walk made and
+    used a passkey on `http://localhost` through the create and get sheets, a password through the provider's sheet,
+    and signed in on the phone with a passkey the desktop app made in a web tab (client mode against the walk's
+    server), each assertion verified on the host. SEC-CLI-137. A passkey made elsewhere is offered on the phone only
+    after its vault session opens again.

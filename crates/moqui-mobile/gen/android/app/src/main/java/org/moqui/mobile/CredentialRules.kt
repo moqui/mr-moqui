@@ -4,7 +4,7 @@ package org.moqui.mobile
 
 /**
  * The Credential Manager provider's rules apart from Android's classes, so the JVM tests check them
- * (plans/Autofill-Tools.md §3.12, §3.13): what an entry's pending intent carries and its request code, an entry's
+ * (plans/archive/Autofill-Tools.md §3.12, §3.13): what an entry's pending intent carries and its request code, an entry's
  * words, the hex of a client data hash, and which WebAuthn error a refusal is.
  * What may be answered to whom is Rust's (src/passkey.rs).
  */

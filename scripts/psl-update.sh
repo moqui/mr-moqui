@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Refresh the Public Suffix List the vault's fill rules read (crates/moqui-vault/data/public_suffix_list.dat,
-# plans/Autofill-Tools.md §3.4; MPL-2.0, kept unmodified: plans/archive/License-Review.md, Data compiled into the
+# plans/archive/Autofill-Tools.md §3.4; MPL-2.0, kept unmodified: plans/archive/License-Review.md, Data compiled into the
 # binary). It comes from publicsuffix.org only, as the list asks, and replaces the file whole when it reads as the
 # list (its MPL header and its ICANN section); the fill tests run after.
 #   scripts/psl-update.sh            download, check and replace it, then run the fill tests

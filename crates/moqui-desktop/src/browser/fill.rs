@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Fill in a web tab (plans/Autofill-Tools.md §3.4, §3.6): on the user's act in the chrome (its key button, or the
+//! Fill in a web tab (plans/archive/Autofill-Tools.md §3.4, §3.6): on the user's act in the chrome (its key button, or the
 //! fill key), the host finds the sign-in fields of the tab in front, in an isolated world of each frame of the page's
 //! own site, so the page's scripts neither see nor change what is done there; it reads the top document's and the
 //! frame's origins from Chromium (`Page.getFrameTree`), never from the page; the picker lists the host session's

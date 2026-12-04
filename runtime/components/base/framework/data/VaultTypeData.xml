@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="VfMultiLine" enumTypeId="VaultFieldKind" enumCode="multi-line" description="Multi-line text" sequenceNum="5"/>
     <moqui.basic.Enumeration enumId="VfDate" enumTypeId="VaultFieldKind" enumCode="date" description="Date" sequenceNum="6"/>
     <moqui.basic.Enumeration enumId="VfFileName" enumTypeId="VaultFieldKind" enumCode="file-name" description="File name" sequenceNum="7"/>
-    <!-- a passkey's private key, wrapped by the vault module under its item key (plans/Autofill-Tools.md §3.13): never shown,
+    <!-- a passkey's private key, wrapped by the vault module under its item key (plans/archive/Autofill-Tools.md §3.13): never shown,
         typed or generated -->
     <moqui.basic.Enumeration enumId="VfPasskey" enumTypeId="VaultFieldKind" enumCode="passkey" description="Passkey key" sequenceNum="8"/>
 
@@ -89,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="VeHeaderChanged" enumTypeId="VaultEventType" description="Vault renamed" sequenceNum="32"/>
     <!-- a rotation's new revision of an item, deposited by the manager (plans/archive/Vault-Instances.md §4.7) -->
     <moqui.basic.Enumeration enumId="VeItemRotated" enumTypeId="VaultEventType" description="Item rotated at its source" sequenceNum="33"/>
-    <!-- a member's client filled or copied an item of a vault others share (plans/Autofill-Tools.md §3.4) -->
+    <!-- a member's client filled or copied an item of a vault others share (plans/archive/Autofill-Tools.md §3.4) -->
     <moqui.basic.Enumeration enumId="VeItemFill" enumTypeId="VaultEventType" description="Item filled into a site" sequenceNum="34"/>
     <moqui.basic.Enumeration enumId="VeItemCopy" enumTypeId="VaultEventType" description="Item value copied" sequenceNum="35"/>
 
@@ -135,7 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
     </moqui.security.vault.VaultItemType>
     <moqui.security.vault.VaultItemType vaultItemTypeId="card" description="Card" sequenceNum="4">
         <!-- the fields a payment form names by its autocomplete tokens (cc-name, cc-type, cc-number, cc-exp-month,
-            cc-exp-year, cc-csc: plans/Autofill-Tools.md D10) -->
+            cc-exp-year, cc-csc: plans/archive/Autofill-Tools.md D10) -->
         <fields fieldName="cardholder" label="Name on card" fieldKindEnumId="VfText" masked="N" sequenceNum="1"/>
         <fields fieldName="brand" label="Brand" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
         <fields fieldName="number" label="Number" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="3"/>
@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
         <fields fieldName="username" label="Username" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
         <fields fieldName="password" label="Password or token" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="3"/>
     </moqui.security.vault.VaultItemType>
-    <!-- a passkey (plans/Autofill-Tools.md §3.13): made by the vault module when a site asks the desktop app for one
+    <!-- a passkey (plans/archive/Autofill-Tools.md §3.13): made by the vault module when a site asks the desktop app for one
         (passkey_create), its private key wrapped in the body and used only by the module (passkey_assert); its
         website is https://<rpId> -->
     <moqui.security.vault.VaultItemType vaultItemTypeId="passkey" description="Passkey" sequenceNum="14">

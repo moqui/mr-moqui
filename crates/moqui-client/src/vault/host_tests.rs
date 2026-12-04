@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The host's vault session (plans/Autofill-Tools.md §3.5): it reads the ciphertexts itself, keeps summaries and no
+//! The host's vault session (plans/archive/Autofill-Tools.md §3.5): it reads the ciphertexts itself, keeps summaries and no
 //! secret, opens one item's field when asked, finds sign-ins by site, and locks as a page's session does.
 
 use std::path::PathBuf;

@@ -3,7 +3,7 @@
 package org.moqui.mobile
 
 /**
- * What a share to the app may bring ([SharedFiles], plans/Autofill-Tools.md §3.12), apart from Android so the JVM tests
+ * What a share to the app may bring ([SharedFiles], plans/archive/Autofill-Tools.md §3.12), apart from Android so the JVM tests
  * check it. The app reads a shared address with its own rights, so it would be a confused deputy for any provider it
  * reads by its own permissions or owns: refused are any scheme but `content:`, an authority with a user id
  * (`0@<authority>`, which names another user's or the app's own provider past a prefix check), the app's own providers

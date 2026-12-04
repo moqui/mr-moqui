@@ -23,10 +23,10 @@
 //! `outbox_`, `draft_` and `file_save` commands are the client's outbox and drafts, granted to both, each for the
 //! calling window's account. The `vault_` commands are the vault module the app runs natively for the app windows' pages
 //! (plans/archive/Vault-Instances.md V5), granted to the app windows only. The `viewer_` commands are the quick viewer's
-//! (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
+//! (src/tools/viewer.rs, plans/archive/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
 //! `call_status` are the main window's page's report of its call (src/tools/call.rs), granted with the bridge's; the
 //! `call_mini_` commands are the call's mini window's, granted to its own webview alone. The `browser_` commands are
-//! the web tabs' chrome's (src/browser/chrome.rs, plans/Autofill-Tools.md §3.1), granted to its own webview alone.
+//! the web tabs' chrome's (src/browser/chrome.rs, plans/archive/Autofill-Tools.md §3.1), granted to its own webview alone.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

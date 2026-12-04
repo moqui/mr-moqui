@@ -227,7 +227,7 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
 
 /// The app's capabilities name webviews, not windows: Tauri grants a command when either label matches, so a child
 /// webview in the main window or an app window (a web tab, `web-<n>`) gets none of their commands
-/// (plans/Autofill-Tools.md §3.2 rule 2).
+/// (plans/archive/Autofill-Tools.md §3.2 rule 2).
 #[test]
 fn a_child_webview_of_an_app_window_resolves_to_no_command() {
     use std::collections::BTreeMap;

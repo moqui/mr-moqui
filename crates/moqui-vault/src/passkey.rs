@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The vault as a passkey provider (plans/Autofill-Tools.md §3.13, AT8): a WebAuthn authenticator whose credentials
+//! The vault as a passkey provider (plans/archive/Autofill-Tools.md §3.13, AT8): a WebAuthn authenticator whose credentials
 //! are `passkey` items. The private key (ES256, P-256) is made in the module and kept in the item's body wrapped under
 //! the item key with its own purpose ([`Purpose::PasskeyKey`]), so the body may be opened, listed and edited (its
 //! name, its notes) like any item's while the key never leaves the module: only [`create`] and [`assert`] unwrap it.

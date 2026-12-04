@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The vault as a passkey provider in a web tab (plans/Autofill-Tools.md §3.13, AT8). At each document's start a
+//! The vault as a passkey provider in a web tab (plans/archive/Autofill-Tools.md §3.13, AT8). At each document's start a
 //! script in the page's main world ([`WRAPPER`]) wraps `navigator.credentials.create` and `get`: a request for an
 //! ES256 public-key credential of the top document goes to the host by a DevTools binding ([`BINDING`]); anything else
 //! (another algorithm, a frame, conditional mediation) goes on to Chromium's own.
@@ -387,7 +387,7 @@ fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&
     let rest = host.rest()?;
     let kind = if ask.create { "webauthn.create" } else { "webauthn.get" };
     let (client_json, hash) = client_data(kind, &ask.challenge, &ask.origin);
-    // plans/Autofill-Tools.md §3.13: in a desktop tab the user's click in the chrome is the presence and the vault
+    // plans/archive/Autofill-Tools.md §3.13: in a desktop tab the user's click in the chrome is the presence and the vault
     // unlocked in the app the verification, so the passkey says the user was verified (the phone asks for a biometric
     // or the lock screen at the use instead: crates/moqui-mobile/src/passkey.rs)
     let user_verified = true;

@@ -912,7 +912,7 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
 
 ## Share and autofill
 
-[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7).
+[Autofill-Tools §3.12](../../plans/archive/Autofill-Tools.md#312-android) (AT7).
 
 - **Share target.** Every build takes `SEND` of text, images and any file, and `SEND_MULTIPLE` of images and files
   (`MainActivity.shared`). Files are copied to the app's cache (`cache/share`) on a thread of their own by
@@ -941,7 +941,7 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
   bytes, and is cleared in Kotlin and in Rust.
 - **Credential Manager provider** (Android 14 and later; [Autofill-Tools
-  §3.13](../../plans/Autofill-Tools.md#313-passkeys), `androidx.credentials:credentials` 1.6.0, Apache-2.0).
+  §3.13](../../plans/archive/Autofill-Tools.md#313-passkeys), `androidx.credentials:credentials` 1.6.0, Apache-2.0).
   `MoquiCredentialProviderService` answers the OS's sign-in sheet and save sheet. It is declared with
   `BIND_CREDENTIAL_PROVIDER_SERVICE` and `res/xml/credential_provider.xml` (passwords and passkeys), and is on only
   from API 34 (`values-v34/bools.xml`). The sign-in sheet gets the autofill's password matches for the app or the
@@ -1138,7 +1138,7 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   debug APK, a `./moq build` binary (or `MOQUI_WALK_PACKAGE=debug`) and python3's websocket-client; the server's log is
   `target/location-walk/server.log`.
 - `scripts/android-autofill.sh` (+ `.py`): the autofill service, the share target and the Credential Manager provider
-  ([Autofill-Tools §3.12, §3.13](../../plans/Autofill-Tools.md#312-android)). It runs on the emulator when asked, not
+  ([Autofill-Tools §3.12, §3.13](../../plans/archive/Autofill-Tools.md#312-android)). It runs on the emulator when asked, not
   in `./moq test-all` or `accept-all`, and takes about 4 minutes. It serves mr-boss's `VaultAndroidFixtures` on
   `127.0.0.1:18092` and the desktop tools walk's test site on `8621`/`8622`, both through `adb reverse`. It makes the
   app Android's autofill service and sets Chrome to "Autofill using another service". The walk fills Chrome's sign-in

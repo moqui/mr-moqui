@@ -1706,7 +1706,7 @@ module.exports = {
         }
     },
     methods: {
-        // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
         // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
         onBrowse(event) {
             const detail = (event && event.detail) || {};
@@ -1722,7 +1722,7 @@ module.exports = {
                 if (back) this.setUrl(back);
             }
         },
-        // a web tab's page as the context of quick create (the desktop app's chrome, plans/Autofill-Tools.md §3.10): the kind
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
         // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
         onPageContext(event) {
             const detail = (event && event.detail) || {};

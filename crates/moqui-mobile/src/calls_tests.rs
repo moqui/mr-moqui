@@ -587,7 +587,7 @@ fn the_native_call_tells_the_page_its_audio_picture_in_picture_and_hold() {
     assert_eq!(tell_script("eval", "{}"), None);
 }
 
-/// plans/Autofill-Tools.md §3.9 (AT7): a headset's or a hardware key's press and release talk through the page's
+/// plans/archive/Autofill-Tools.md §3.9 (AT7): a headset's or a hardware key's press and release talk through the page's
 /// push-to-talk, as the desktop's call key does; anything but a boolean is nothing.
 #[test]
 fn a_press_and_release_talk_through_the_page() {

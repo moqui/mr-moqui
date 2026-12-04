@@ -570,7 +570,7 @@ pub(crate) fn call_state(
     Ok(())
 }
 
-/// The shell's call `callSessionId`'s microphone (plans/Autofill-Tools.md §3.9, AT7): the call's notification shows
+/// The shell's call `callSessionId`'s microphone (plans/archive/Autofill-Tools.md §3.9, AT7): the call's notification shows
 /// Mute or Unmute by it ([`call_notice`]). The shell's only.
 #[tauri::command(async)]
 pub(crate) fn call_status(

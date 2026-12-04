@@ -1,4 +1,4 @@
-// Something read on the web kept in a page (org.moqui.resource.WikiServices capture#WikiPage, plans/Autofill-Tools.md
+// Something read on the web kept in a page (org.moqui.resource.WikiServices capture#WikiPage, plans/archive/Autofill-Tools.md
 // §3.10): with no page named it goes to today's note in the user's notes space, made on first use, and a second
 // capture follows the first; a page named takes it as a new version, and a new page is made under its parent; the
 // source's title is one line of text, its link kept only for http or https; another user's notes are not changed. A
@@ -192,7 +192,7 @@ feature("a screenshot or a PDF is kept in the user's Files, and nothing else is"
     }
 })
 
-// a file another app shared to the phone's app (plans/Autofill-Tools.md §3.12, moqui-mobile share.rs), sent as a
+// a file another app shared to the phone's app (plans/archive/Autofill-Tools.md §3.12, moqui-mobile share.rs), sent as a
 // multipart upload (file) or in base64 (data)
 feature("a shared file is kept in Shared by its own name, of a type on the list whose first bytes say it is one", {
     when() {

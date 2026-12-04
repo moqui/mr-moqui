@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Android autofill service's native half (plans/Autofill-Tools.md §3.12, AT7): the Kotlin `MoquiAutofillService`
+//! The Android autofill service's native half (plans/archive/Autofill-Tools.md §3.12, AT7): the Kotlin `MoquiAutofillService`
 //! hands each request here as JSON (the app's package, the SHA-256 of its signing certificates the package manager
 //! reports, the web domain a browser names), and the rules of `moqui_vault::fill` decide what may be filled, through the
 //! current account's host vault session (`moqui_client::vault::host`, the same as the desktop's tools). The session

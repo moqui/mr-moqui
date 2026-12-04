@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The autofill service and the share target on the emulator (plans/Autofill-Tools.md §3.12, AT7; docs/ui/Mobile-Client.md,
+# The autofill service and the share target on the emulator (plans/archive/Autofill-Tools.md §3.12, AT7; docs/ui/Mobile-Client.md,
 # Share and autofill):
 #   - the server half: mr-boss's acceptance spec VaultAndroidFixtures (vault.droid, with a password and single-use codes)
 #     run by `moqui test --serve` on a scratch database, served on 127.0.0.1:$port, which the app reaches through

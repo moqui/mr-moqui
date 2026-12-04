@@ -154,7 +154,7 @@ The attributes are in `mr-moqui-conf.xsd` and
 
 ## The app's tools
 
-`src/tools/` ([Autofill-Tools](../../plans/Autofill-Tools.md)): the app's own pages and commands beside the pages it
+`src/tools/` ([Autofill-Tools](../../plans/archive/Autofill-Tools.md)): the app's own pages and commands beside the pages it
 shows, never a server's page.
 
 - **The host's vault session** (`tools/host.rs`, §3.5): `moqui_client::vault::host` run for the page label `host`, so it
@@ -180,7 +180,7 @@ shows, never a server's page.
 
 ## Web tabs
 
-`src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
+`src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/archive/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
 pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its
 `browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
 IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no

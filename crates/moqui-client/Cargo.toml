@@ -32,7 +32,7 @@ mdns-sd = { workspace = true }
 # The account's mesh radio (feature mesh, src/mesh).
 moqui-mesh = { workspace = true, optional = true }
 # The vault module run natively for the pages (src/vault/, plans/archive/Vault-Instances.md V5): ops::Session, randomness from
-# the OS; the fill rules for the host's session (src/vault/host.rs, plans/Autofill-Tools.md §3.4, §3.5).
+# the OS; the fill rules for the host's session (src/vault/host.rs, plans/archive/Autofill-Tools.md §3.4, §3.5).
 moqui-vault = { workspace = true, features = ["std", "json", "fill"] }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }

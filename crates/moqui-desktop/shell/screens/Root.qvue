@@ -261,7 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The notification check (plans/archive/Comms-Messaging.md §7.6): what the device says of its notifications (the host's
         pushCheck), each item with its fix, and a test notification through the server's full push path (pushTest) with
         the time it took to arrive. -->
-    <!-- Share to (plans/Autofill-Tools.md §3.12): a text another app shared to the phone's app (moqui-mobile share.rs), to
+    <!-- Share to (plans/archive/Autofill-Tools.md §3.12): a text another app shared to the phone's app (moqui-mobile share.rs), to
         today's note in Knowledge, a task, a chat room or a mail; its files and images to Files, or images to today's
         note, sent by the app itself (moquiDesktop.shareSend), never through this page; nothing goes anywhere until the
         person picks, and a Cancel deletes the app's copies -->
@@ -905,7 +905,7 @@ module.exports = {
         }
     },
     methods: {
-        // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
         // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
         onBrowse(event) {
             const detail = (event && event.detail) || {};
@@ -921,7 +921,7 @@ module.exports = {
                 if (back) this.setUrl(back);
             }
         },
-        // a web tab's page as the context of quick create (the desktop app's chrome, plans/Autofill-Tools.md §3.10): the kind
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
         // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
         onPageContext(event) {
             const detail = (event && event.detail) || {};

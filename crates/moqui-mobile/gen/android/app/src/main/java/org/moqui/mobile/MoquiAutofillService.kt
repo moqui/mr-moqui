@@ -31,7 +31,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * The vault's autofill service (plans/Autofill-Tools.md §3.12, AT7). The OS hands it the fields of the app in front
+ * The vault's autofill service (plans/archive/Autofill-Tools.md §3.12, AT7). The OS hands it the fields of the app in front
  * and, for a browser, the site's domain; it answers one entry, "Sign in with MR Moqui", whose authentication is
  * [AutofillActivity]: the vault opens there (device memory, a biometric or the lock screen) and the person picks the
  * sign-in. No value is in this answer: the rules (which items fill this app or site) are Rust's (src/autofill.rs), and

@@ -115,7 +115,7 @@ Without the variable, the app has no such filter and takes no web link.
 
 ### Share and autofill
 
-[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7). The Kotlin of both compiles and its rules
+[Autofill-Tools §3.12](../../plans/archive/Autofill-Tools.md#312-android) (AT7). The Kotlin of both compiles and its rules
 have JVM tests (`ShareRules`, `AutofillRules`); it has not yet run on a device (Testing-Needed). Details:
 [Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill).
 

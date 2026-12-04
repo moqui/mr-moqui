@@ -321,7 +321,7 @@ impl Poster for ProxyPoster<'_> {
     }
 }
 
-/// The autofill service's call `op` (plans/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
+/// The autofill service's call `op` (plans/archive/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
 /// `unlock`, `others` or `addApp`, with the request's JSON and an item; answers JSON, `{"error"}` when refused.
 pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item_id: &str) -> String {
     let core = match core_in(dir) {

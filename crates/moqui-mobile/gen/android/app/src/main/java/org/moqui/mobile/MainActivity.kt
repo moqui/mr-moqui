@@ -152,7 +152,7 @@ class MainActivity : TauriActivity() {
   /** What another app shared to this one: in a build with link hosts (README "Links to the app") a text's first link
    *  to one of the hosts goes on as the link opened (VIEW), before tao reads the intent; any other text, and the files
    *  and images (copied to the cache on a thread of their own, [SharedFiles]), go to the shell's Share to
-   *  (plans/Autofill-Tools.md §3.12, src/share.rs). */
+   *  (plans/archive/Autofill-Tools.md §3.12, src/share.rs). */
   private fun shared(intent: Intent?) {
     if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""

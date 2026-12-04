@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What a web tab's page or server asks of the user, answered in the chrome, never in the page (plans/Autofill-Tools.md
+//! What a web tab's page or server asks of the user, answered in the chrome, never in the page (plans/archive/Autofill-Tools.md
 //! §3.1, §3.6): a permission (the camera, the microphone, the location), asked per site with its origin, answered
 //! once, for the site or blocked for the site, and kept in the profile ([`store::permissions`]; a private tab keeps
 //! nothing); a server's HTTP authentication, answered from the vault's sign-ins for that exact origin or typed; a

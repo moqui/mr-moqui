@@ -180,7 +180,7 @@
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/mesh_usb_devices" />
-            <!-- Text, links, images and files any app shares (plans/Autofill-Tools.md §3.12, src/share.rs): the shell's
+            <!-- Text, links, images and files any app shares (plans/archive/Autofill-Tools.md §3.12, src/share.rs): the shell's
                 Share to; a link to one of a build's own hosts still opens as a link (MainActivity.shared). The files are
                 copied by SharedFiles within ShareRules' limits, from another app's content: address only. -->
             <intent-filter>
@@ -198,7 +198,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The vault's autofill service (plans/Autofill-Tools.md §3.12, src/autofill.rs): bound by the OS only; from Android 11,
+        <!-- The vault's autofill service (plans/archive/Autofill-Tools.md §3.12, src/autofill.rs): bound by the OS only; from Android 11,
             where the vault's device memory key opens (values-v30/bools.xml). -->
         <service
             android:name=".MoquiAutofillService"
@@ -221,7 +221,7 @@
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.autofill"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
-        <!-- The vault as a Credential Manager provider of passwords and passkeys (plans/Autofill-Tools.md §3.12, §3.13,
+        <!-- The vault as a Credential Manager provider of passwords and passkeys (plans/archive/Autofill-Tools.md §3.12, §3.13,
             src/passkey.rs): bound by the OS only; from Android 14 (values-v34/bools.xml). -->
         <service
             android:name=".MoquiCredentialProviderService"

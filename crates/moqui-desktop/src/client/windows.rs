@@ -128,7 +128,7 @@ const APP_PERMISSIONS: [&str; 23] = [
 /// as local, so a capability names the webviews: the main window's shows only the shell, and an app window's only the
 /// server's pages (each window's navigation stays on its origin, `goes`). A webview label and not a window label,
 /// since Tauri grants a command when either matches and a window may hold a child webview, a web tab
-/// (plans/Autofill-Tools.md §3.2 rule 2).
+/// (plans/archive/Autofill-Tools.md §3.2 rule 2).
 pub(crate) fn capabilities() -> [(&'static str, CapabilityBuilder); 2] {
     let shell = SHELL_PERMISSIONS.iter().fold(
         CapabilityBuilder::new("client-shell").local(true).webview("main"),
@@ -518,7 +518,7 @@ pub(crate) fn shell_window(app: &AppHandle) -> tauri::Result<()> {
 
 /// The folder, under Chromium's (`<cache>/<identifier>/cef`), of the profile of `account`'s app windows: relative, so
 /// the runtime keeps it under its own folder (tauri-runtime-cef's `data_directory`), and a direct child of it, as
-/// Chromium makes no profile in a nested folder (it gives the webview one that keeps nothing: plans/Autofill-Tools.md
+/// Chromium makes no profile in a nested folder (it gives the webview one that keeps nothing: plans/archive/Autofill-Tools.md
 /// §9 item 4). An account id is a host name's letters, digits, dots and dashes and a hash
 /// (`moqui_client::account::account_id`), one plain folder name.
 pub(crate) fn profile_dir(account: &str) -> PathBuf {

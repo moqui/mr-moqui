@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Android Credential Manager provider's native half (plans/Autofill-Tools.md §3.12, §3.13; Android 14 and
+//! The Android Credential Manager provider's native half (plans/archive/Autofill-Tools.md §3.12, §3.13; Android 14 and
 //! later): the Kotlin `MoquiCredentialProviderService` and `CredentialActivity` hand each request here as JSON (the
 //! calling app's package and the SHA-256 of its signing certificates, the origin a privileged browser set, its
 //! clientDataHash, and the WebAuthn request JSON), and the vault's passwords and passkeys are answered through the

@@ -14,7 +14,7 @@
 
 //! A share kept for the shell: clean and clipped, at most a few, told again while fresh, each with an id the shell
 //! takes once; its files taken only from the share folder within the caps, their copies deleted when sent, dropped or
-//! stale, and sent as a multipart upload or a note's images (plans/Autofill-Tools.md §3.12).
+//! stale, and sent as a multipart upload or a note's images (plans/archive/Autofill-Tools.md §3.12).
 
 use std::path::{Path, PathBuf};
 

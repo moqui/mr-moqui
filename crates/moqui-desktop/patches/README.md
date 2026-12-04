@@ -22,7 +22,7 @@ and for an open-ended range it was told no length.
 - `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
   fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
 
-Web tabs show content nobody chose to trust ([Autofill-Tools §3.2](../../../plans/Autofill-Tools.md#32-isolation-of-a-web-tab),
+Web tabs show content nobody chose to trust ([Autofill-Tools §3.2](../../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
 SEC-CLI-131). The published runtime gives every webview Tauri's initialization scripts (the invoke key among them),
 an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI schemes and the drag-drop bridge.
 
@@ -42,7 +42,7 @@ an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI s
 - `src/lib.rs`: `chromium_version()`, the Chromium of the CEF build, which the chrome shows.
 
 The chrome answers what a web tab's page or server asks of the user, and takes its own keys before the page
-([Autofill-Tools §3.1, §3.6](../../../plans/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)). The published
+([Autofill-Tools §3.1, §3.6](../../../plans/archive/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)). The published
 runtime gives the application no key hook, no find results, a permission handler that is told no origin and must
 answer at once, and no HTTP authentication callback.
 
