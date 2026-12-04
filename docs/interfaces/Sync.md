@@ -121,9 +121,16 @@ days): a new to-do is `create#SimpleTask` assigned to the user, a change goes th
 priority, percent, start, due) and `set#TaskStatus` along the task's status flow (a move the flow has not is refused with
 409; a reopened to-do goes to the first open status the flow allows), and a delete ends the user's assignment. Not carried: attendees a client writes, and the instances a client removes from a series. CardDAV
 (`mantle.party.ContactDavServices`): each contact book the user may view, as vCard 3.0 from `export#Contacts`; a personal
-book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names and the
-emails, phones, addresses and websites, a deleted card leaves the book and is deleted when it is in no other of the user's
-books), a shared book is read only; the card's UID and name are kept in `ContactBookParty.davUid` and `davName`. The entity
+book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names, the
+emails, phones, addresses and websites, and a person's company and title, ORG and TITLE, which are the person's
+`PrtContact` relationship to the organization and its `relationshipName`: only the relationship the card was made from
+follows it (a person's other organizations stay), another company or none ends it, and an employee relationship to the
+company is never changed by a card. A card stored otherwise than sent (its company's name in the stored case, the
+person's next organization once the card left out its ORG) is answered with no ETag, so the client fetches it again;
+the phone's client does. A deleted card leaves the book and is deleted when it is
+in no other of the user's books), a shared book is read only. A department (ORG's second part, Android's
+`Organization` department) has no Mantle field: the card's reading (`read#ContactRows`, as a contact import) folds it
+into the title after a comma ("Engineer, Sales"), and the card comes back with it there; the card's UID and name are kept in `ContactBookParty.davUid` and `davName`. The entity
 tags hash the rows each text is made of; the ctag the tags.
 
 **PHOTO.** The vCard reader and writer are `moqui_lib::pim::vcard`, shared with the phone's client. A card's PHOTO reads
@@ -164,7 +171,8 @@ password of its own (plans/Comms-Messaging2.md §4; the phone's side is [Mobile-
   hour to live, collapse key `contactsChanged`. mr-mantle's contact feed sends it for the books' sync devices
   (the real-time DataFeed MantleContactDav, documents MantleContactCard and MantleContactBookShare;
   `ContactDavServices.notify#ContactSyncDevices`: the books' owner, share users and group members with a current
-  carddav password whose device key is live).
+  carddav password whose device key is live). A deleted share, whose document names no user, wakes its user's or group's
+  devices through the entity ECA `ContactBookShareDeleteSync`.
 - A ring's push carries a phone leg's caller as `callerNumber` (E.164), and a chat push an outside sender's E.164
   number as `senderAddress`, each in the sealed or encrypted part only, so the app names and shows them from the phone's
   contacts.

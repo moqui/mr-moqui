@@ -20,7 +20,10 @@
 //!    book is PUT with `If-Match` its etag; a new one (no source id) at `<book><uuid>.vcf` with `If-None-Match: *`, in
 //!    its group's book or else the default book (the first writable one the home lists); a deleted one is DELETEd with
 //!    `If-Match`. A 412 or 404 is a conflict the server wins: the card is fetched again (a deleted one comes back). A
-//!    403, or a dirty or deleted raw contact of a read-only book, is put back the same way.
+//!    403, or a dirty or deleted raw contact of a read-only book, is put back the same way. A PUT answered with no
+//!    `ETag` (the server stored the card otherwise than sent) keeps [`NO_ETAG`], which no server's tag matches, and the
+//!    card is fetched back in this sync over its raw contact, guarded by its `VERSION`; when that fetch fails or an edit
+//!    made during the sync wins, the next PUT is refused (412) and the server's card wins.
 //! 3. Each book: skipped when its ctag is the one kept and nothing was uploaded to it; else its etags are listed, a
 //!    card new or with another etag is fetched (multiget, at most [`MULTIGET`] hrefs a request), and a raw contact
 //!    whose href the server no longer lists is deleted on the phone.
@@ -41,6 +44,10 @@ use super::rows::{self, Row};
 
 /// The most hrefs one multiget names.
 pub const MULTIGET: usize = 100;
+
+/// The etag kept for a card whose PUT was answered with no `ETag`: a server's tag is never this, so a later PUT of the
+/// raw contact before the card is fetched again is refused (412) and the server's card wins.
+pub const NO_ETAG: &str = "no-etag";
 
 /// The most bytes of a display photo sent as it is; a larger one is sent as Android's thumbnail.
 pub const MAX_PHOTO_BYTES: usize = 512 * 1024;
@@ -562,7 +569,11 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
             match dav.put(&href, &text, Condition::IfNoneMatch) {
                 Ok(answer) if is_success(answer.status) => {
                     out.stats.uploaded += 1;
-                    let etag = answer.etag.unwrap_or_default();
+                    let etag = answer.etag.filter(|etag| !etag.is_empty()).unwrap_or_else(|| {
+                        // stored otherwise than sent: fetched back now, guarded by its VERSION
+                        work.refetch(&target, &href, false);
+                        NO_ETAG.to_string()
+                    });
                     etag_now.insert(contact.id, etag.clone());
                     uploaded_from.insert(href.clone(), (contact.id, contact.version));
                     out.clean.push(Clean {
@@ -626,7 +637,11 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
         match dav.put(&href, &text, condition) {
             Ok(answer) if is_success(answer.status) => {
                 out.stats.uploaded += 1;
-                let etag = answer.etag.unwrap_or_default();
+                let etag = answer.etag.filter(|etag| !etag.is_empty()).unwrap_or_else(|| {
+                    // stored otherwise than sent: fetched back now, guarded by its VERSION
+                    work.refetch(&book, &href, false);
+                    NO_ETAG.to_string()
+                });
                 etag_now.insert(contact.id, etag.clone());
                 uploaded_from.insert(href.clone(), (contact.id, contact.version));
                 out.clean.push(Clean {

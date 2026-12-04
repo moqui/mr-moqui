@@ -1083,6 +1083,32 @@ impl Outgoing<'_> {
         }
     }
 
+    /// Our edit of `target` taken by the Mac at `at` (its `dateEdited`): the time of the message's last edit (its
+    /// mapping's `lastEditOriginDate`), so an older edit from the iPhone coming later is stale (`process#InboundItem`),
+    /// whether it comes before this edit's own echo or after. Moved only forward, in one conditional update, so a newer
+    /// edit's time written at the same moment stays. A failure is logged.
+    fn edited_at(&self, target: &str, at: i64) {
+        use moqui_core::entity::Condition;
+        let Some(facade) = current_facade() else { return };
+        let result = facade.find("moqui.chat.ChatEventExternal").and_then(|find| {
+            find.eq("chatBridgeId", Value::string(self.id()))
+                .eq("externalRoomId", Value::string(&self.request.external_room_id))
+                .eq("externalEventId", Value::string(target))
+                .condition(Condition::or(vec![
+                    Condition::is_null("lastEditOriginDate"),
+                    Condition::less("lastEditOriginDate", moqui_core::user::stamp_value(at)),
+                ]))
+                .disable_authz()
+                .update_all([("lastEditOriginDate".to_string(), moqui_core::user::stamp_value(at))])
+        });
+        if let Err(error) = result {
+            tracing::warn!(
+                "iMessage bridge {}: the edit time of {target} was not kept: {error}",
+                self.id()
+            );
+        }
+    }
+
     /// A tapback (`add`), or its removal: through the Private API, one of iMessage's six.
     fn tapback(&self, add: bool) -> DeliveryOutcome {
         if !self.private_usable() {
@@ -1178,10 +1204,12 @@ impl Outgoing<'_> {
                 remote_event_id: if unsend {
                     format!("{target}:u")
                 } else {
-                    let at = answer
-                        .get("dateEdited")
-                        .and_then(Json::as_i64)
-                        .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond());
+                    let answered = answer.get("dateEdited").and_then(Json::as_i64).filter(|at| *at > 0);
+                    // the Mac's own time only: this server's clock is not the Mac's
+                    if let Some(at) = answered {
+                        self.edited_at(target, at);
+                    }
+                    let at = answered.unwrap_or_else(|| jiff::Timestamp::now().as_millisecond());
                     format!("{target}:e:{at}")
                 },
             },

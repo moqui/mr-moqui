@@ -40,6 +40,8 @@ struct Fake {
     tick: RefCell<u32>,
     /// The id a PUT's photo is kept under (`X-MOQUI-ID`), as Mantle gives a new photo one.
     photo_id: RefCell<Option<String>>,
+    /// A PUT answers no `ETag`, as a server does when it stored the card otherwise than sent.
+    no_etag: RefCell<bool>,
 }
 
 impl Fake {
@@ -174,7 +176,7 @@ impl Dav for Fake {
         self.bump(&parent_of(href));
         Ok(Answer {
             status: if current.is_some() { 204 } else { 201 },
-            etag: Some(etag),
+            etag: (!*self.no_etag.borrow()).then_some(etag),
         })
     }
 
@@ -372,6 +374,53 @@ fn a_phone_edit_add_and_delete_go_up() {
     // the uploads' own etags are not fetched back
     assert!(plan.cards.is_empty(), "{:#?}", plan.cards);
     assert_eq!(plan.groups_update[0].ctag, fake.books.borrow()[0].ctag);
+}
+
+/// A PUT answered with no `ETag` (Mantle stored the card otherwise than sent: its company the person's next one), of a
+/// changed card and of a new one: each is fetched back in the same sync over its raw contact, guarded by its `VERSION`
+/// (an edit made during the sync wins there), and keeps [`super::NO_ETAG`] until then, so when that fetch does not
+/// land the next PUT is refused (412) and the server's card wins.
+#[test]
+fn a_put_answered_with_no_etag_is_fetched_back_guarded_by_its_version() {
+    let fake = Fake::new();
+    let ann_href = format!("{MINE}a.vcf");
+    fake.card(&ann_href, "\"1\"", "Ann");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &ann_href);
+    ann.dirty = true;
+    ann.version = 4;
+    ann.rows = name_rows("Annie");
+    let ann_id = ann.id;
+    local.contacts.push(LocalContact {
+        id: 7,
+        version: 2,
+        dirty: true,
+        rows: name_rows("Neo"),
+        ..LocalContact::default()
+    });
+    *fake.no_etag.borrow_mut() = true;
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.stats.uploaded, 2);
+    for (id, version) in [(ann_id, 4), (7, 2)] {
+        let clean = plan.clean.iter().find(|clean| clean.id == id).unwrap();
+        assert_eq!(clean.etag, super::NO_ETAG);
+        let card = written(&plan, &clean.source_id);
+        assert_eq!(
+            (card.id, card.version, card.clear_dirty),
+            (Some(id), Some(version), false),
+            "{card:#?}"
+        );
+        assert_eq!(card.etag, fake.cards.borrow()[&clean.source_id].0);
+    }
+    // the fetch did not land (an edit during the sync won): the next PUT is refused and the server's card wins
+    *fake.no_etag.borrow_mut() = false;
+    let ann = contact_mut(&mut local, &ann_href);
+    ann.etag = Some(super::NO_ETAG.to_string());
+    ann.rows = name_rows("Annie again");
+    let again = super::plan(&fake, &local).unwrap();
+    assert_eq!(again.stats.conflicts, 1, "{:#?}", again.stats);
+    assert!(fake.cards.borrow()[&ann_href].1.contains("FN:Annie\r\n"));
+    assert!(written(&again, &ann_href).clear_dirty);
 }
 
 /// The phone's apply of a plan's `clean` when the user edited each contact during the sync (`VERSION` moved on): the

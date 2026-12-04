@@ -22,7 +22,9 @@
 //! - our own (`isFromMe`): a guid that is a send's of this server is our echo, left, and its `dateDelivered`,
 //!   `dateRead` and error are `note#DeliveryReceipt`; another is held (the webhook usually comes before the send
 //!   returns its guid) until it is [`HOLD_MILLIS`] old, then it was sent on the iPhone or the Mac and is the owner's
-//!   (`ownerEcho`); its edits and unsends are left;
+//!   (`ownerEcho`); an edit or unsend of either made on the iPhone or the Mac is the owner's too, with the ids of
+//!   another person's (one this server sent is a delivery's remote id, so an echo), and an unsend of a message never
+//!   taken is left;
 //! - a tapback: `IMessageServices.receive#Tapback`, deduped by the tapback's own guid;
 //! - a group's new name: `ensure#Room` renames its room;
 //! - a text the Mac passes on from the paired iPhone (an `SMS;` or `RCS;` chat, a handle whose service is SMS): left,
@@ -478,13 +480,7 @@ impl<'a> Inbound<'a> {
             if !self.known(&external, guid) {
                 return Taken::Left;
             }
-            let item = json!({"itemId": guid, "type": "redaction", "externalRoomId": external,
-                "externalEventId": format!("{guid}:u"), "externalUserId": sender, "relatesToExternalEventId": guid});
-            return if self.ingest(&format!("bb:{guid}:u"), vec![item]) {
-                Taken::Stored
-            } else {
-                Taken::Failed
-            };
+            return self.change(message, guid, &external, &sender, false);
         }
         let Some(item) = self.message_item(message, guid, &external, &sender, false) else {
             return Taken::Left;
@@ -492,21 +488,51 @@ impl<'a> Inbound<'a> {
         if !self.ingest(&format!("bb:{guid}"), vec![item]) {
             return Taken::Failed;
         }
-        if let Some(at) = millis(message, "dateEdited") {
-            let text = Self::words_of(message);
-            if !text.is_empty() {
-                let item = json!({"itemId": format!("{guid}:e"), "type": "edit", "externalRoomId": external,
-                    "externalEventId": format!("{guid}:e:{at}"), "externalUserId": sender,
-                    "relatesToExternalEventId": guid, "text": text, "originDate": at});
-                if !self.ingest(&format!("bb:{guid}:e:{at}"), vec![item]) {
-                    return Taken::Failed;
-                }
-            }
+        match self.change(message, guid, &external, &sender, false) {
+            Taken::Failed => Taken::Failed,
+            _ => Taken::Stored,
         }
-        Taken::Stored
     }
 
-    /// One of the owner's messages on the Mac: our echo (its receipts kept), held, or the owner's own.
+    /// A message's unsend (`dateRetracted`; transaction `bb:<guid>:u`, a `redaction` item `<guid>:u`), else its latest
+    /// edit (`dateEdited`; `bb:<guid>:e:<dateEdited>`, an `edit` item `<guid>:e:<dateEdited>`), each about `<guid>`:
+    /// Stored or Failed, Left when it has neither. `owner_echo`: the owner's own, made on the iPhone or the Mac. An edit
+    /// or unsend this server sent has a delivery's remote id of these same ids (`deliver`), kept as the network id of its
+    /// event, so `ingest#Event` takes it as an echo; one whose webhook came before its send answered is an echo by that
+    /// send still under way, or an edit by the message's words already its own (`process#InboundItem`).
+    fn change(&self, message: &Json, guid: &str, external: &str, sender: &str, owner_echo: bool) -> Taken {
+        let (transaction, mut item) = if millis(message, "dateRetracted").is_some() {
+            (
+                format!("bb:{guid}:u"),
+                json!({"itemId": guid, "type": "redaction", "externalRoomId": external,
+                    "externalEventId": format!("{guid}:u"), "externalUserId": sender, "relatesToExternalEventId": guid}),
+            )
+        } else if let Some(at) = millis(message, "dateEdited") {
+            let text = Self::words_of(message);
+            if text.is_empty() {
+                return Taken::Left;
+            }
+            (
+                format!("bb:{guid}:e:{at}"),
+                json!({"itemId": format!("{guid}:e"), "type": "edit", "externalRoomId": external,
+                    "externalEventId": format!("{guid}:e:{at}"), "externalUserId": sender,
+                    "relatesToExternalEventId": guid, "text": text, "originDate": at}),
+            )
+        } else {
+            return Taken::Left;
+        };
+        if owner_echo {
+            item["ownerEcho"] = Json::Bool(true);
+        }
+        if self.ingest(&transaction, vec![item]) {
+            Taken::Stored
+        } else {
+            Taken::Failed
+        }
+    }
+
+    /// One of the owner's messages on the Mac: our echo (its receipts kept), held, or the owner's own; then its edit or
+    /// unsend made on the iPhone or the Mac, the owner's, whichever sent the message.
     fn ours(
         &self,
         message: &Json,
@@ -517,6 +543,7 @@ impl<'a> Inbound<'a> {
         from_webhook: bool,
     ) -> Taken {
         let error = message.get("error").and_then(Json::as_i64).unwrap_or(0);
+        let external = room.external_id();
         if self.ours_sent(guid) {
             if error != 0 {
                 self.receipt(
@@ -525,49 +552,65 @@ impl<'a> Inbound<'a> {
                     Some(format!("The Mac could not send it (error {error})")),
                     None,
                 );
-            } else {
-                if let Some(at) = millis(message, "dateDelivered") {
-                    self.receipt(guid, "delivered", None, Some(at));
-                }
-                if let Some(at) = millis(message, "dateRead") {
-                    self.receipt(guid, "read", None, Some(at));
-                }
+                return Taken::Left;
             }
-            return Taken::Left;
+            if let Some(at) = millis(message, "dateDelivered") {
+                self.receipt(guid, "delivered", None, Some(at));
+            }
+            if let Some(at) = millis(message, "dateRead") {
+                self.receipt(guid, "read", None, Some(at));
+            }
+            return self.change(message, guid, &external, &self.own_id(), true);
         }
         // sent elsewhere and failed there: nothing of it to show
-        if error != 0 || millis(message, "dateRetracted").is_some() {
+        if error != 0 {
+            return Taken::Left;
+        }
+        // taken before: only its edit or unsend is new
+        if self.known(&external, guid) {
+            return self.change(message, guid, &external, &self.own_id(), true);
+        }
+        // unsent before it was ever taken: nothing of it to show
+        if millis(message, "dateRetracted").is_some() {
             return Taken::Left;
         }
         let created = millis(message, "dateCreated").unwrap_or(0);
         if from_webhook || self.now.saturating_sub(created) < HOLD_MILLIS {
             return Taken::Held;
         }
-        let external = room.external_id();
         match self.ensure(room, chat, chat_guid, None) {
             Ok(Some(_)) => {}
             Ok(None) => return Taken::Left,
             Err(()) => return Taken::Failed,
         }
-        // a send of ours whose answer was lost: its echo, kept as that message's, not the owner's own a second time
+        let own = self.own_id();
+        // a send of ours whose answer was lost: its echo, kept as that message's, not the owner's own a second time; an
+        // edit or unsend of it made since on the iPhone or the Mac is still the owner's
         if let Some((room_id, seq)) = self.uncertain_send(message, &external) {
-            self.keep_ours(&room_id, seq, &external, guid);
-            return Taken::Left;
+            if !self.keep_ours(&room_id, seq, &external, guid) {
+                return Taken::Left;
+            }
+            return self.change(message, guid, &external, &own, true);
         }
-        let own = self
-            .inner
-            .known_info(self.id(), self.config)
-            .and_then(|info| info.detected_imessage)
-            .map(|address| address_id(&address))
-            .unwrap_or_else(|| "me".to_string());
         let Some(item) = self.message_item(message, guid, &external, &own, true) else {
             return Taken::Left;
         };
-        if self.ingest(&format!("bb:{guid}"), vec![item]) {
-            Taken::Stored
-        } else {
-            Taken::Failed
+        if !self.ingest(&format!("bb:{guid}"), vec![item]) {
+            return Taken::Failed;
         }
+        match self.change(message, guid, &external, &own, true) {
+            Taken::Failed => Taken::Failed,
+            _ => Taken::Stored,
+        }
+    }
+
+    /// The owner's address on the bridge: the Mac's iMessage account, else `me`.
+    fn own_id(&self) -> String {
+        self.inner
+            .known_info(self.id(), self.config)
+            .and_then(|info| info.detected_imessage)
+            .map(|address| address_id(&address))
+            .unwrap_or_else(|| "me".to_string())
     }
 
     /// The local message (room, eventSeq) of an uncertain send of this bridge (its answer was lost, so its guid is not
@@ -640,8 +683,9 @@ impl<'a> Inbound<'a> {
         })
     }
 
-    /// Keep `guid` as the Mac's id of our message (room, eventSeq), so a repeat, a tapback or a reply finds it.
-    fn keep_ours(&self, room_id: &str, seq: i64, external: &str, guid: &str) {
+    /// Keep `guid` as the Mac's id of our message (room, eventSeq), so a repeat, a tapback or a reply finds it: whether it
+    /// was kept (a failure is logged).
+    fn keep_ours(&self, room_id: &str, seq: i64, external: &str, guid: &str) -> bool {
         let now = moqui_core::user::stamp_value(self.now);
         let result = self
             .facade
@@ -659,11 +703,17 @@ impl<'a> Inbound<'a> {
                 row.create_if_missing(self.facade)
             });
         match result {
-            Ok(_) => tracing::info!(
-                "iMessage bridge {}: {guid} is the echo of {room_id}::{seq}, whose send was uncertain",
-                self.id()
-            ),
-            Err(error) => tracing::warn!("iMessage bridge {}: {guid} was not kept: {error}", self.id()),
+            Ok(_) => {
+                tracing::info!(
+                    "iMessage bridge {}: {guid} is the echo of {room_id}::{seq}, whose send was uncertain",
+                    self.id()
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!("iMessage bridge {}: {guid} was not kept: {error}", self.id());
+                false
+            }
         }
     }
 

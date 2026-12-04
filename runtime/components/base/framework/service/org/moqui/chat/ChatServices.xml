@@ -3064,9 +3064,12 @@ along with this software (see the LICENSE.md file). If not, see
             fetched again unless the sender removed them. A poll is not edited. A message that went to a bridge whose adapter
             cannot carry edits is not edited (reasonCode bridgeUnsupported). senderActorId (authorization disabled only) is an
             external actor editing its own message from its network (no edit window, no mentions), sourceChatBridgeId the
-            bridge it came from. In an encrypted room (C7) the edit is encrypted, the Megolm ciphertext of the new content, with
-            mentionUserIdList in the clear, as send#Message has them (a plaintext body: reasonCode encryptedRoom; encrypted in
-            a plain room: notEncrypted); nothing is indexed and no link preview is fetched.</description>
+            bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the bridge owner's local actor
+            editing their own message from another app of theirs (an iMessage edit on their iPhone, no edit window), which
+            came in on sourceChatBridgeId and does not go back to it. In an encrypted room (C7) the edit is encrypted, the
+            Megolm ciphertext of the new content, with mentionUserIdList in the clear, as send#Message has them (a plaintext
+            body: reasonCode encryptedRoom; encrypted in a plain room: notEncrypted); nothing is indexed and no link preview is
+            fetched.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
@@ -3074,6 +3077,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="roomUrl"/>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
         </in-parameters>
@@ -3097,16 +3101,22 @@ along with this software (see the LICENSE.md file). If not, see
                     sender_key: typeof value.sender_key === 'string' ? value.sender_key : null, device_id: typeof value.device_id === 'string' ? value.device_id : null}
                 return JSON.stringify(kept).length > 131072 ? null : kept
             }
-            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only
+            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only; or
+            // the bridge owner's own actor (ownerEcho), their edit from another app of theirs
             let externalActor = null
+            let ownerUserId = null
             if (senderActorId) {
                 if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
-                externalActor = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
-                if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
+                const actorRow = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
+                if (ownerEcho === true && actorRow && actorRow.userId && sourceChatBridgeId) ownerUserId = actorRow.userId
+                else externalActor = actorRow
+                if (!ownerUserId && (!externalActor || externalActor.userId)) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
-            const me = externalActor ? null : ec.user.userId
-            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            const me = externalActor ? null : (ownerUserId || ec.user.userId)
+            const ownEcho = !!ownerUserId
+            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 const roomRow = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
@@ -3119,7 +3129,7 @@ along with this software (see the LICENSE.md file). If not, see
                     roomName: roomRow.roomName ?? null, visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null,
                     recordId: roomRow.recordId ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
+                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
                 if (ec.message.hasError()) return
             }
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
@@ -3133,10 +3143,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (original.viewOnce === 'Y') { ec.message.addError(ec.l10n.localize('A view-once photo is not edited')); return }
             if (parse(original.contentJson).rich) { ec.message.addError(ec.l10n.localize('A card is not edited: delete it and send another')); return }
             const windowMinutes = Number(ec.factory.getConfValue('chat@edit-window-minutes') || 1440)
-            if (!externalActor && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
+            if (!externalActor && !ownEcho && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
                 ec.message.addError(ec.l10n.localize('This message is too old to edit')); return }
-            // a bridge that cannot carry the change refuses it before it is made
-            if (!externalActor) {
+            // a bridge that cannot carry the change refuses it before it is made (not one made on that bridge's network)
+            if (!externalActor && !ownEcho) {
                 const support = ec.service.sync().name('org.moqui.chat.ChatServices.check#BridgeSupport').parameters({chatRoomId: chatRoomId,
                     eventSeq: eventSeq, operation: 'edit'}).call()
                 if (support && support.supported === false) { reasonCode = support.reasonCode
@@ -3253,8 +3263,11 @@ along with this software (see the LICENSE.md file). If not, see
             reason}). A thread reply leaves its thread's count, and its thread's last reply is the last one that stands. A
             message that went to a bridge whose adapter cannot carry deletes is not deleted (reasonCode bridgeUnsupported).
             senderActorId (authorization disabled only) is an external actor deleting its own message from its network,
-            sourceChatBridgeId the bridge it came from. senderUserId (authorization disabled only) deletes as that local
-            user, their own message (a mesh report its sender's filing replaces, MeshServices.file#DirectMessages).</description>
+            sourceChatBridgeId the bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the
+            bridge owner's local actor deleting their own message from another app of theirs (an iMessage unsend on their
+            iPhone), which came in on sourceChatBridgeId and does not go back to it. senderUserId (authorization disabled only)
+            deletes as that local user, their own message (a mesh report its sender's filing replaces,
+            MeshServices.file#DirectMessages).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
@@ -3262,6 +3275,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="senderActorId"/>
             <parameter name="senderUserId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="redactionEventSeq" type="Integer"/>
@@ -3276,17 +3290,23 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             redactionEventSeq = null; reasonCode = null
-            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only
+            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only; or
+            // the bridge owner's own actor (ownerEcho), their delete from another app of theirs
             let externalActor = null
+            let ownerUserId = null
             if (senderActorId) {
                 if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
-                externalActor = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
-                if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
+                const actorRow = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
+                if (ownerEcho === true && actorRow && actorRow.userId && sourceChatBridgeId) ownerUserId = actorRow.userId
+                else externalActor = actorRow
+                if (!ownerUserId && (!externalActor || externalActor.userId)) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
             if (senderUserId && senderUserId !== ec.user.userId && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
-            const me = externalActor ? null : (senderUserId || ec.user.userId)
-            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            const me = externalActor ? null : (ownerUserId || senderUserId || ec.user.userId)
+            const ownEcho = !!ownerUserId
+            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 const roomRow = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
@@ -3308,9 +3328,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!original || original.eventTypeEnumId !== 'CetMessage') { ec.message.addError(`Message ${eventSeq} not found in the room`); return }
             if (original.redactedDate) return
             const own = externalActor ? original.senderActorId === externalActor.chatActorId : original.senderUserId === me
-            if (!own && !access.canModerate) { ec.message.addError(ec.l10n.localize('You may delete only your own messages')); return }
-            // a bridge that cannot carry the change refuses it before it is made
-            if (!externalActor) {
+            if (!own && (ownEcho || !access.canModerate)) { ec.message.addError(ec.l10n.localize('You may delete only your own messages')); return }
+            // a bridge that cannot carry the change refuses it before it is made (not one made on that bridge's network)
+            if (!externalActor && !ownEcho) {
                 const support = ec.service.sync().name('org.moqui.chat.ChatServices.check#BridgeSupport').parameters({chatRoomId: chatRoomId,
                     eventSeq: eventSeq, operation: 'delete'}).call()
                 if (support && support.supported === false) { reasonCode = support.reasonCode
