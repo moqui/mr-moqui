@@ -974,9 +974,9 @@ License: Apache-2.0. Source: npm `material-icons@1.13.14`.
    limitations under the License.
 ```
 
-## Material Symbols Outlined (Google) 0.47.6
+## Material Symbols Outlined (Google) 0.49.0
 
-License: Apache-2.0. Source: npm `@material-symbols/font-400@0.47.6`.
+License: Apache-2.0. Source: npm `@material-symbols/font-400@0.49.0`.
 
 ```text
 --- LICENSE ---

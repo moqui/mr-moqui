@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "28023579586d206e0f680f4e5b89e013aa81ab8d114aeb7720370d89304cbe90"
+    "sha256": "c3fa13c39d23eed66c84829b4a1504d61c6bff3fbff194ac01146032981dfb99"
   },
   "libraries": [
     {
@@ -393,11 +393,11 @@
     {
       "id": "material-symbols",
       "name": "Material Symbols Outlined (Google)",
-      "version": "0.47.6",
+      "version": "0.49.0",
       "license": "Apache-2.0",
-      "source": "https://registry.npmjs.org/@material-symbols/font-400/-/font-400-0.47.6.tgz",
-      "npm": "@material-symbols/font-400@0.47.6",
-      "tarballIntegrity": "sha512-T+v1rDipz/fMhsg3sUazUKU4OQp9shj8sM/GsNvx3Drm1s0BqUkeR7S33MaO8Q89TnuKzEUpIU9xB48mqQr3Fw==",
+      "source": "https://registry.npmjs.org/@material-symbols/font-400/-/font-400-0.49.0.tgz",
+      "npm": "@material-symbols/font-400@0.49.0",
+      "tarballIntegrity": "sha512-YsA/RA+URng6sO/WLA4cHdCPEelcA1Bez8jt3mMG0Nxutv7ttoVtlJkxcWNt8HGXbyiFmADSwnZCvYyKQTHHgg==",
       "files": [
         {
           "path": "material-symbols/outlined.css",
@@ -408,8 +408,8 @@
         {
           "path": "material-symbols/material-symbols-outlined.woff2",
           "from": "material-symbols-outlined.woff2",
-          "size": 492196,
-          "sha256": "b80bfde9ea6756c14a7c69af85903f465dd24688a161df3a64028f9aa20da151"
+          "size": 494500,
+          "sha256": "f4c7dc17d171eba47af4052f7bffd1c35ac6d24ac7db21a52c1f981cf52ab4a1"
         }
       ]
     },
