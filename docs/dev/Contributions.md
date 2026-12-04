@@ -3,11 +3,31 @@
 How code from a pull request gets into an mr-* repository. Every repository has an `AUTHORS.md` with a Copyright
 Waiver and a Grant of Patent License, and each has a list of signatures. Its Contributing section is the policy for
 contributors: we accept code only from people who have signed, and from an account that has not signed we may take
-the ideas but not the code. This page is for maintainers, and for the agents working for them.
+the ideas but not the code. This page is for maintainers, and for the agents working for them. A pull request is a
+merge request on a Smithy site; the rules are the same.
 
 ## Is it signed?
 
-Check every pull request, in the repository it is for (each repository has its own `AUTHORS.md`):
+Where the repository is hosted decides how to check it.
+
+### On Smithy
+
+A repository on a Smithy site (mr-pass) with the agreement required (its group's or its own Settings, Agreement) checks
+it for every merge request: the commit status `agreement/authors` of the merge request's head, which the branch rules
+require, so the merge box refuses an unsigned one. It applies the rule below: the merge request's author and the
+author of each of its commits have a line in both lists of `AUTHORS.md`, at the target branch or in the merge request
+itself, each line added by a commit of that account. An account is known by its confirmed addresses, and for history
+imported from GitHub by its linked GitHub login; the committer is not looked at. The merge request's page says who is
+missing what, with a link that opens `AUTHORS.md` to sign. A bot's merge request waits (`pending`) while its operator
+is not confirmed.
+
+The check is the answer: a green `agreement/authors` is signed, a red one is not. Read the commit that added a signature
+(the `git log -S` below) when a line looks like someone else's.
+
+### On GitHub
+
+For a repository still on GitHub, check every pull request in the repository it is for (each repository has its own
+`AUTHORS.md`):
 
 ```sh
 gh pr view <n> --json author,commits --jq '[.author.login] + [.commits[].authors[].login] | unique'

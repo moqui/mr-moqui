@@ -17,6 +17,7 @@ and the build packages are in [Build-Test](Build-Test.md).
   - deployments: [One production server](#one-production-server), [Cluster](#cluster),
     [PASS servers with a BOSS server or cluster](#pass-servers-with-a-boss-server-or-cluster),
     [Dev instances with a dev group server](#dev-instances-with-a-dev-group-server),
+    [A public group server](#a-public-group-server),
     [A local server with an edge node](#a-local-server-with-an-edge-node), [An all-in-one node](#an-all-in-one-node),
     [Managed instances](#managed-instances);
   - reference: [Components](#components), [Moving from Moqui Java](#moving-from-moqui-java),
@@ -200,6 +201,7 @@ by the prefix of each part (`./moq r-p` is `run-production`).
 | Cluster | More capacity, or a member that can fail | [`conf/local-cluster/`](../runtime/conf/local-cluster/README.md) | Enterprise (`--enterprise`) | One external Postgres for all members | [Cluster](#cluster) |
 | PASS servers with a BOSS server or cluster | Public sites (forum, members) with no business data on the public machines | [`conf/pass/`](../runtime/conf/pass/README.md) | PASS: any server package, Lite is the smallest. BOSS: Maximal or Enterprise | Each PASS server its own; BOSS its own | [PASS](#pass-servers-with-a-boss-server-or-cluster) |
 | Dev instances with a dev group server | A team: shared repositories, tasks and models | [`conf/dev-group/`](../runtime/conf/dev-group/README.md) | Laptops: Dev. Group server: Maximal or Enterprise | Each its own | [Dev group](#dev-instances-with-a-dev-group-server) |
+| A public group server | An open-source project's or a community's git hosting, issues, merge requests, pipelines, forum and lists, open to the public; a dev group server too | [`conf/public-group/`](../runtime/conf/public-group/README.md) | Maximal with mr-boss and mr-pass; Enterprise as a cluster. Runners on another machine | Embedded Postgres, or an external server; repositories are rows of the content database | [Public group server](#a-public-group-server) |
 | Public demo server | The apps for anyone to try with the `john.doe` login | `conf/` (`MoquiDemoConf.xml`) | Maximal (`--release`) | Embedded Postgres, restored on a schedule | [Public demo server](#public-demo-server) |
 | A local server with an edge node | A server in the office, behind a firewall or a changing address, with a public presence: web access, mail, chat webhooks, public sites | [`conf/edge/`](../runtime/conf/edge/README.md) | Local: Maximal or Enterprise. Edge node: Maximal | Each its own; the edge node keeps only the link's queue and copies | [A local server with an edge node](#a-local-server-with-an-edge-node) |
 | An all-in-one node | A public server, with its own users, apps and data, that is also the edge node of one local node (a desktop or office node), so no second cloud instance is needed | [`conf/all-in-one/`](../runtime/conf/all-in-one/README.md) | Server: Maximal. Local: Maximal or Enterprise | Each its own; the server also keeps the local node's queue and copies | [An all-in-one node](#an-all-in-one-node) |
@@ -2724,6 +2726,103 @@ hand a database to someone else, send a `./moq save-db` save and the matching `m
   only gets the dev instance a key of the user's account there). Point both at one external OIDC provider, or keep
   separate accounts.
 - OAuth or OIDC tokens for MCP and A2A; they take login keys and app passwords.
+
+## A public group server
+
+An open-source project or a community hosts its own code where its members talk: Smithy, mr-pass's git hosting app, at
+the root of a host, with public, members-only and private repositories, issues, merge requests, pipelines, releases,
+docs and a component directory; the Forum and its mailing lists beside it; BOSS Projects for the maintainers, whose
+issues are Projects work items; and the same server as the dev group server of its developers' dev instances
+([above](#dev-instances-with-a-dev-group-server)). It is one production instance, and a cluster only when one is not
+enough.
+
+```
+ visitors, members   https://code.example.org        Smithy at /, Forum, Account     the public site
+ git clients         https, ssh (keys only)          hosted db repositories          framework
+ maintainers         https://code.example.org/qapps  BOSS Projects, System           internal accounts
+ dev instances       git, /rest, /llm                as a dev group server
+ runners             another machine's Docker or Podman API, calling back over https
+ mail                port 25                         lists, replies, security reports
+```
+
+It runs `conf/public-group/MoquiPublicGroupConf.xml`, whose comments say what each setting does; the `.env` names and
+the commands are in [runtime/conf/public-group](../runtime/conf/public-group/README.md). Smithy's pages, rules and
+site settings are mr-pass's [Deployment, Smithy app](../runtime/components/addon/mr-pass/docs/Deployment.md#smithy-app).
+
+A dev shop's group server is the same software with other answers: registration closed or by invitation, every group
+private or members-only, the agreement check off, runners on the shop's own host, and no import. Its staff work in BOSS
+Projects; Smithy serves its clients and partners.
+
+### The server
+
+1. Run BOSS and PASS: `./moq component-get mr-boss mr-pass` (which brings mr-mantle), on Maximal, with
+   `conf/public-group/MoquiPublicGroupConf.xml`. Set it up as in [One production server](#one-production-server),
+   with its certificate by ACME (System › Certificates) or in `cert/`.
+2. **The site.** Create the site and store its mounts at the authority, which is this instance
+   (`mantle.public.SiteServices.create#Site` and `store#Mounts`: Smithy at `/`, Forum at `/forum`, Account at `/account`,
+   as the conf's `public-site` names them). Smithy at the root makes a repository's page URL its clone address too, and
+   takes every path no other mount takes, so the site's table of old paths answers a move's old addresses.
+3. **Accounts.** Registration, sign-in and the confirmed address every write needs are the Account app's settings;
+   configure the outbound mail first, since an account confirms its address by mail. The site's owners set who may
+   create groups, repositories and forks, the default quotas and the runner minutes on `/-/site`.
+4. **Git.** Repositories made on Smithy's pages are `db` repositories: their objects, refs and LFS files are rows and
+   blobs of the content database, so a copy of the database is a copy of the code. HTTPS clones work as soon as HTTPS
+   does. The conf opens git over SSH to every account by its key (`ssh-server@git-any-account`), lets only a registered
+   key log in (`ssh-server@access` `key`) and gives a public account's key no SFTP drives (`dav-server@sftp-drives`); the
+   anonymous clones of public repositories have a share of the git threads (`git-server@anonymous-max-concurrent`).
+   On a cluster, every member serves `/git` and SSH.
+5. **Pipelines** ([Pipelines](interfaces/Pipelines.md)): runners always on a machine other than the server's, an
+   `InstanceHost` for each with its Docker or Podman API open to the server only, the `moqui-build` image there, and
+   `git-ci@server-url` the address they call back. Make the runner pools (System, or
+   `org.moqui.git.GitCiServices.store#RunnerPool`): a trusted one for a project's own branches and an untrusted one for
+   outside runs, which get no secrets. A run's log, artifacts and caches are kept `git-ci@log-retention-days`,
+   `artifact-retention-days` and `cache-retention-days`, then the daily `expire#RunData` removes them.
+6. **Mail.** The server takes mail from the internet on port 25 and delivers its own (the MTA in moqui, DKIM-signed;
+   [Mail-Inbound](interfaces/Mail-Inbound.md)), or an edge node does it for it ([A local server with an edge
+   node](#a-local-server-with-an-edge-node)). The forum's lists, a reply by mail and a group's security report address
+   are mr-pass's [Mail, accounts, and media](../runtime/components/addon/mr-pass/docs/Deployment.md#mail-accounts-and-media).
+   A list's mail at volume from a new domain needs the domain's reputation built first.
+7. **Backups.** The database is the whole instance: the repositories, issues, forum, run logs and artifacts are in it.
+   The nightly job dumps both databases ([Backups](#backups)); seal them to an age recipient
+   (`database-backup@recipient`) and send them off the machine with the job's mirror. Keep the seal's recovery bundle
+   (`moqui operator export-seal`) and `.env` offline, apart from the backups: the encrypted fields and stored secrets of
+   a restored database read only with them. Try a restore before you need one ([A restore drill](#a-restore-drill)).
+
+### A restore drill
+
+`scripts/restore-drill.sh` dumps one instance's databases as the nightly job does, restores the dumps into a second,
+empty runtime and checks there that what the first one had is read back:
+
+```sh
+./moq build
+scripts/restore-drill.sh                     # mr-pass's RestoreDrillSource, then RestoreDrillCheck
+KEEP=1 scripts/restore-drill.sh              # keep the dumps and the second runtime to look at
+```
+
+1. The source, a fresh scratch instance kept after its run, runs `RestoreDrillSource` (mr-pass's acceptance suite): a
+   Smithy site with a `db` repository of two commits, an issue, a topic in its group's forum and a pipeline run whose
+   job log is stored in the content database. `moqui save-db` then dumps its `moqui` database and the content database
+   beside it, in the custom format the nightly job writes (the job's own service skips in a test process, which has no
+   embedded cluster of its own). Its seal (`db/seal.json`) and `.env` are kept with the dumps.
+2. The second runtime has the same components and conf, the source's seal and `.env`, and no database. `moqui
+   load-save` makes its cluster and restores both dumps.
+3. `RestoreDrillCheck` runs on it with `--db existing` and reads the repository's commits and files, the issue, the
+   topic and the run's log through Smithy's operations. Where nothing was restored (a run of the whole acceptance
+   suite) it is skipped.
+
+What the drill shows besides the data: a restored database reads its encrypted fields and stored secrets only with the
+keys of the instance it came from. A test runtime's dev seal is a file, which the drill copies; a production server's
+are in its seal, so keep the recovery bundle (`moqui operator export-seal FILE`, [Sealed start](#sealed-start)) offline
+beside the backups. On a real server, by hand: put the bundle on the second machine's clean runtime (`moqui operator
+init --from FILE`, then `moqui operator unseal --recovery`), with the dumps (and the age identity, for sealed ones),
+stop its server, `moqui load-save runtime/db/embedded <moqui-...dump>` (`--identity <file>` for a sealed one; the
+content dump of the same name beside it is restored too), start it, and open the repositories, an issue, the forum and a
+pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
+index the data again on the second instance. Another component's drill names its own specs:
+`scripts/restore-drill.sh <component> <source-spec> <check-spec>`.
+
+**Not built**: code search, and a file system or S3-like store behind the content blobs (F12 and F11 of
+[Dogfood](../plans/Dogfood.md#12-framework-changes)); a restore of an incremental archive in the drill (only the dumps).
 
 ## Managed instances
 

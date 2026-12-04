@@ -61,6 +61,8 @@ literal.
   stack.
 - **An unset name is null.** It does not throw. `if (unset)` is false, and `typeof unset` is `"object"`.
 - **A bare assignment writes the top frame.** `<set field="total" from="5"/>` is `total = 5;`.
+- **A function is not a value of the stack.** `<set field="fmt" from="v => ..."/>` fails with "a function cannot be
+  kept as a value"; a helper is a `const` in a `<script>`, which the elements after it see.
 - **`context` is the stack**, the same object as `ec.context`: `context.total`, `context.put(name, value)`,
   `context.containsKey(name)`.
 - **A list or map read by name is tracked.** A change to it in place (`items.push(x)`, `map.key = value`) is written
