@@ -114,6 +114,8 @@ pub(super) fn backup_embedded_database(
     };
     let mut outcome = runner(&request)?;
     let remote_id = param_text(parameters, "systemMessageRemoteId");
+    // the mirror's error is kept as an error, so it is recorded by its kind: a remote that did not answer is a fault
+    let mut mirror_error = None;
     let mirrored = if remote_id.is_empty() {
         "N".to_string()
     } else {
@@ -121,12 +123,18 @@ pub(super) fn backup_embedded_database(
             Ok(flag) => flag,
             Err(err) => {
                 outcome.errors.push(err.to_string());
+                mirror_error = Some(err);
                 "N".to_string()
             }
         }
     };
-    for error in &outcome.errors {
-        add_error(error.clone());
+    // the backup's own errors are failures of the work (a file not written, a rotation that failed): faults
+    let own = outcome.errors.len() - usize::from(mirror_error.is_some());
+    for error in &outcome.errors[..own] {
+        ExecutionContext::with_current(|ctx| ctx.message().add_fault(error.clone()));
+    }
+    if let Some(err) = &mirror_error {
+        crate::service::util::add_caught(err);
     }
     Ok(outcome_map(&outcome, &mirrored))
 }
@@ -307,12 +315,12 @@ fn mirror_options(parameters: &BTreeMap<String, Value>) -> Result<MirrorOptions,
         "" => None,
         "sftp" => Some(Transport::Sftp),
         "s3" => Some(Transport::S3),
-        other => return Err(LibError::new(format!("mirrorTransport is {other:?}; it is sftp or s3"))),
+        other => return Err(bad_parameter(format!("mirrorTransport is {other:?}; it is sftp or s3"))),
     };
     let recipient = param_text(parameters, "mirrorRecipient").trim().to_string();
     let recipient = if flag_param(parameters, "mirrorEncrypt") {
         if recipient.is_empty() {
-            return Err(LibError::new(
+            return Err(bad_parameter(
                 "mirrorEncrypt is on and mirrorRecipient is empty; set it to an age recipient (age1...)",
             ));
         }
@@ -321,6 +329,11 @@ fn mirror_options(parameters: &BTreeMap<String, Value>) -> Result<MirrorOptions,
         None
     };
     Ok(MirrorOptions { transport, recipient })
+}
+
+/// A mirror parameter the call got wrong: a refusal, recorded as one ([`backup_embedded_database`]).
+fn bad_parameter(text: impl Into<String>) -> LibError {
+    crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, text).into()
 }
 
 fn mirror(

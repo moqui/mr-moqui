@@ -26,7 +26,7 @@ use moqui_core::rust_service;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::hosting::{none, Out, Parameters};
-use super::{add_error, count, out, provider_and_id, text};
+use super::{add_caught, add_error, count, out, provider_and_id, text};
 use crate::mirror::{self, GIT_REPOSITORY_MIRROR};
 use crate::{rows_guard, GitProvider};
 
@@ -358,12 +358,12 @@ fn push_mirror_now(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
         Ok(false) => {}
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     }
     if let Err(err) = provider.request_mirror_push(&mirror_id) {
-        add_error(err.message());
+        add_caught(err.message(), &err);
         return none();
     }
     Ok(out([("queued", Value::Bool(true))]))
@@ -393,7 +393,7 @@ fn run_mirrors(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             ),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -408,7 +408,7 @@ fn queue_mirror_pushes(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     match provider.request_mirror_pushes(&id) {
         Ok(queued) => Ok(out([("queuedCount", count(queued))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -465,7 +465,10 @@ fn fetch_refs(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             ),
         ])),
         Err(err) => {
-            add_error(crate::server::smart_http::redact(err.message(), password.as_deref()));
+            add_caught(
+                crate::server::smart_http::redact(err.message(), password.as_deref()),
+                &err,
+            );
             none()
         }
     }

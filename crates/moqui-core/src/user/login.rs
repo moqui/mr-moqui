@@ -1595,7 +1595,10 @@ pub const KEY_SCOPES: [&str; 4] = ["gateway", ACCESS_TOKEN_SCOPE, "tasks", "term
 /// Returns an error for a scope not in [`KEY_SCOPES`], when nobody is logged in, or when a write fails.
 pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
     if !KEY_SCOPES.contains(&scope) {
-        return Err(Error::new(format!("{scope} is not a scope a key is made for")));
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            format!("{scope} is not a scope a key is made for"),
+        ));
     }
     let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Err(Error::of_kind(
@@ -1626,7 +1629,10 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
 /// authority or that does not exist, or when a write fails.
 pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<String, Error> {
     if !KEY_SCOPES.contains(&scope) {
-        return Err(Error::new(format!("{scope} is not a scope a key is made for")));
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            format!("{scope} is not a scope a key is made for"),
+        ));
     }
     let Some(maker) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Err(Error::of_kind(
@@ -1638,12 +1644,16 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
     let device = if device.is_empty() { scope.to_string() } else { device };
     if user_id != maker {
         if !super::has_permission("ADMIN_LOGIN_AS")? {
-            return Err(Error::new(format!(
-                "a key of {user_id} signs in as that account: making one needs ADMIN_LOGIN_AS"
-            )));
+            return Err(Error::of_kind(
+                crate::context::ErrorKind::Unauthorized,
+                format!("a key of {user_id} signs in as that account: making one needs ADMIN_LOGIN_AS"),
+            ));
         }
         if let Some(reason) = super::held_beyond(user_id)? {
-            return Err(Error::new(format!("no key of {user_id} is made for you: {reason}")));
+            return Err(Error::of_kind(
+                crate::context::ErrorKind::Unauthorized,
+                format!("no key of {user_id} is made for you: {reason}"),
+            ));
         }
         let exists = {
             let _authz = without_authz();
@@ -1654,7 +1664,10 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
                 > 0
         };
         if !exists {
-            return Err(Error::new(format!("there is no user account {user_id}")));
+            return Err(Error::of_kind(
+                crate::context::ErrorKind::NotFound,
+                format!("there is no user account {user_id}"),
+            ));
         }
         tracing::info!(
             target: "moqui.monitor.audit",
