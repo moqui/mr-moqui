@@ -1601,5 +1601,13 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     Ok(saved)
 }
 
+/// The rooms, their events and the stood-in access answers are the process's: every test that uses them (the
+/// document tests and the text tests) takes this one turn, not a lock of its own module's.
+#[cfg(test)]
+pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests;
