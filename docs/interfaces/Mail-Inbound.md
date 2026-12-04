@@ -372,6 +372,25 @@ is kept as a replica conflict (System › Edge Clients › Domains). Mail out is
 published in each domain, and only for the sending node's own domains. Delivery gives each local node with mail due an
 even share of the sessions, and the queue's size cap holds for each local node alone.
 
+## External accounts: the sync window
+
+An external account's sync (`EmailClientServices.sync#EmailAccount`, `crates/moqui-mail/src/sync.rs`) brings only the
+mail of its sync window, `EmailAccount.syncWindowDays` (empty or 0 for all mail; a sign-in's new account has 365,
+[Mail-OAuth](Mail-OAuth.md)), at most `email-client@sync-batch` messages a session, newest first.
+
+- **IMAP**: the server's dates, `SEARCH SINCE` the window's first day on a folder's first sync and on its new UIDs after.
+- **POP3** has no search and no server-side date, so the sync reads each new message's header (`TOP n 0`; a message
+  already synced, by its UIDL, is not read again), newest first, after its size (`LIST n`: one over
+  `email-client@max-message-size` is skipped and counted with no TOP). A message's arrival is the date of its topmost
+  `Received:` field, the receiving server's (the counterpart of IMAP's INTERNALDATE), else its `Date:`, the sender's; a
+  message with neither, or whose dates do not parse, is taken as inside the window. A message that arrived before the
+  window is skipped, not an end: a message dated long ago does not hide the mail below it. Ten such messages in a row
+  end the scan, as arrival times are in order but for a few out of place (a relay's clock, a message delivered again),
+  so a session reads at most ten headers past the window's mail. A skipped message stays new and is read again at the
+  next sync. A server that answers `TOP` with `-ERR` (TOP is optional in RFC 1939) gets no window: its new mail is
+  fetched whatever its age, with a warning. A connection that fails during the scan fails the sync, as any POP3 error
+  does.
+
 ## What it does not do
 
 No `AUTH` (the allow-list is the gateway's identity), no client certificates, no relaying: it takes mail only for its own

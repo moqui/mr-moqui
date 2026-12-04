@@ -1391,41 +1391,63 @@ fn pop3_fetches_by_uidl_and_deletes_only_when_told() {
     assert_eq!(pop.uidls(), vec!["u1".to_string(), "u2".to_string()]);
 }
 
-/// POP3 within the account's sync window: the Date of each new message by `TOP n 0`, newest first, and the new mail
-/// ends at the first one sent before the window; one with no Date is taken as inside it. A message already synced is
-/// not read again, and one before the window is never retrieved.
+/// POP3 within the account's sync window: each new message's arrival by `TOP n 0`, newest first, its topmost Received
+/// else its Date, one with neither taken as inside the window. A message that arrived before the window is skipped, not
+/// an end: one whose sender dated it long ago but that arrived now is fetched, and one dated old above the window's mail
+/// does not hide it; ten older in a row end the scan. A message over the largest size is skipped with no TOP. A message
+/// already synced is not read again, and one before the window is never retrieved.
 #[test]
 fn pop3_fetches_only_the_mail_in_the_sync_window() {
     let _lock = moqui_core::user::session::cookie_property_lock();
-    let (ctx, facade) = setup();
+    let (ctx, facade) = setup_with(r#"<moqui-conf><email-client max-message-size="2000"/></moqui-conf>"#);
     let _entered = ctx.enter();
     install();
     alice(&facade);
-    let dated = |id: &str, days_ago: i64| {
-        let date = jiff::Timestamp::from_millisecond(moqui_core::service::util::now_millis() - days_ago * 86_400_000)
+    let date = |days_ago: i64| {
+        jiff::Timestamp::from_millisecond(moqui_core::service::util::now_millis() - days_ago * 86_400_000)
             .unwrap()
             .strftime("%a, %d %b %Y %H:%M:%S +0000")
-            .to_string();
-        mail(
-            &format!("<{id}@example.com>"),
-            "x@example.com",
-            "alice@example.com",
-            id,
-            "",
-            id,
+            .to_string()
+    };
+    // Date days_ago, and with received_ago a Received of that many days ago
+    let dated = |id: &str, days_ago: i64, received_ago: Option<i64>, body: &str| {
+        let received = received_ago
+            .map(|days| format!("Received: from relay.example.com by mx.example.com; {}\n", date(days)))
+            .unwrap_or_default();
+        format!(
+            "{received}{}",
+            mail(
+                &format!("<{id}@example.com>"),
+                "x@example.com",
+                "alice@example.com",
+                id,
+                "",
+                body
+            )
         )
-        .replace("Mon, 19 Oct 2026 10:00:00 +0000", &date)
+        .replace("Mon, 19 Oct 2026 10:00:00 +0000", &date(days_ago))
     };
     let pop = FakePop::start();
-    // the server's order, oldest first: one before the window, one in it, one with no Date
-    pop.add("old", &dated("old", 60));
-    pop.add("recent", &dated("recent", 5));
-    let undated: String = dated("undated", 0)
+    // the server's order, oldest first: one dated in the window past ten before it (never read), the ten, then one in
+    // the window, one dated long ago that arrived yesterday, one with no date, one dated before the window above them
+    // all, and one over the largest size
+    pop.add("beyond", &dated("beyond", 2, None, "b"));
+    for index in 2..=11 {
+        pop.add(
+            &format!("before{index}"),
+            &dated(&format!("before{index}"), 40 + index, None, "o"),
+        );
+    }
+    pop.add("recent", &dated("recent", 5, None, "r"));
+    pop.add("forwarded", &dated("forwarded", 90, Some(1), "f"));
+    let undated: String = dated("undated", 0, None, "u")
         .lines()
         .filter(|line| !line.starts_with("Date:"))
         .map(|line| format!("{line}\n"))
         .collect();
     pop.add("undated", &undated);
+    pop.add("stale", &dated("stale", 45, None, "s"));
+    pop.add("huge", &dated("huge", 1, None, &"h".repeat(3000)));
     let account = out_text(
         &ok(
             "create#EmailAccount",
@@ -1442,17 +1464,44 @@ fn pop3_fetches_only_the_mail_in_the_sync_window() {
         "emailAccountId",
     );
     let out = sync(&account);
-    assert_eq!(out_number(&out, "newCount"), 2, "{out:?}");
-    assert!(by_message_id(&facade, &account, "<recent@example.com>").is_some());
-    assert!(by_message_id(&facade, &account, "<undated@example.com>").is_some());
-    assert!(by_message_id(&facade, &account, "<old@example.com>").is_none());
+    assert_eq!(out_number(&out, "newCount"), 3, "{out:?}");
+    assert_eq!(out_number(&out, "skippedCount"), 1, "{out:?}");
+    for id in ["recent", "forwarded", "undated"] {
+        assert!(
+            by_message_id(&facade, &account, &format!("<{id}@example.com>")).is_some(),
+            "{id}"
+        );
+    }
+    for id in ["stale", "before11", "beyond", "huge"] {
+        assert!(
+            by_message_id(&facade, &account, &format!("<{id}@example.com>")).is_none(),
+            "{id}"
+        );
+    }
     assert_eq!(out_number(&sync(&account), "newCount"), 0);
     let log = pop.log.lock().unwrap().clone();
     let count = |line: &str| log.iter().filter(|entry| *entry == line).count();
-    assert_eq!(count("TOP 3 0"), 1, "a synced message is not read again: {log:?}");
-    assert_eq!(count("TOP 2 0"), 1, "{log:?}");
-    assert_eq!(count("TOP 1 0"), 2, "{log:?}");
-    assert_eq!(count("RETR 1"), 0, "{log:?}");
+    // the size first: the one over it is never read by TOP
+    assert!(count("LIST 16") > 0, "{log:?}");
+    assert_eq!(count("TOP 16 0"), 0, "{log:?}");
+    let position = |line: &str| log.iter().position(|entry| entry == line).unwrap();
+    assert!(position("LIST 15") < position("TOP 15 0"), "{log:?}");
+    // a synced message is not read again; one before the window is, at each sync, until ten in a row end the scan
+    assert_eq!(count("TOP 14 0"), 1, "{log:?}");
+    assert_eq!(count("TOP 13 0"), 1, "{log:?}");
+    assert_eq!(count("TOP 15 0"), 2, "{log:?}");
+    assert_eq!(count("TOP 3 0"), 2, "{log:?}");
+    assert_eq!(count("TOP 2 0"), 1, "the second sync's run of ten ends at 3: {log:?}");
+    assert_eq!(count("TOP 1 0"), 0, "{log:?}");
+    for number in [1, 2, 15] {
+        assert_eq!(count(&format!("RETR {number}")), 0, "{log:?}");
+    }
+
+    // a server that answers TOP with -ERR has no window: what is new is fetched
+    pop.refuse_top.store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = sync(&account);
+    assert_eq!(out_number(&out, "newCount"), 12, "{out:?}");
+    assert!(by_message_id(&facade, &account, "<beyond@example.com>").is_some());
 }
 
 /// SEC-MAIL-85: a message over `email-client` `max-message-size`, by the size the server gives (IMAP RFC822.SIZE, POP3

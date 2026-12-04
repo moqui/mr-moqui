@@ -49,7 +49,7 @@
 //! UID and skipped; a folder that fails is logged and the others go on; a sign-in the server refuses marks the account
 //! EasAuthFailed with `lastSyncError` and ends only that account's sync, as does an OAuth sign-in whose refresh token
 //! the provider refuses ([`super::oauth`]; such an account signs in with XOAUTH2). A POP3 account is fetch-only into the Inbox,
-//! by UIDL, newest first and within the account's sync window by each new message's Date (`TOP n 0`, [`pop_window`]),
+//! by UIDL, newest first and within the account's sync window by each new message's arrival (`TOP n 0`, [`pop_select`]),
 //! deleting from the server only when its EmailServer says so (`storeDelete`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -3268,33 +3268,97 @@ pub(super) fn after_new_mail(account_id: &str, ids: &[String]) {
 
 // ---- POP3 ----
 
-/// The account's sync window on POP3, which has no server-side date: the `Date:` header of each new message
-/// (`TOP n 0`), newest first, up to the batch, and the new mail ends at the first one sent before `start` (the IMAP
-/// sync's `SEARCH SINCE`). A message with no Date it can read is taken as inside the window. A server that does not
-/// answer TOP (it is optional in RFC 1939) gets no window: what is new is fetched, as before.
-fn pop_window(pop: &mut Pop3, unknown: &mut Vec<(u32, String)>, start: i64, batch: usize, account_id: &str) {
-    for index in 0..unknown.len().min(batch) {
-        let (number, uidl) = &unknown[index];
-        let head = match pop.top(*number, 0) {
-            Ok(head) => head,
-            Err(err) => {
-                tracing::warn!(
-                    account = %account_id,
-                    "POP3 TOP {number} of account {account_id} failed, its new mail is fetched with no sync window: {}",
-                    err.message()
-                );
-                return;
-            }
+/// How many new POP3 messages in a row, newest first, that arrived before the sync window end the scan for one session.
+/// Arrival times are in order but for a few out of place (a relay's clock, a message delivered again, one with no
+/// Received whose Date is the sender's), so one or two older messages are skipped and the scan goes on; ten in a row is
+/// the mail before the window, and stopping there keeps the TOPs of a session to the new mail and ten more.
+const POP_OLDER_RUN: usize = 10;
+
+/// When a POP3 message arrived, from its header (`TOP n 0`): the date of its topmost dated `Received:` (the receiving
+/// server's, as IMAP's INTERNALDATE), else its `Date:` (the sender's); None with neither.
+fn pop_arrival(head: &[u8]) -> Option<i64> {
+    let message = mail_parser::MessageParser::default().parse_headers(head)?;
+    let received = message.all_received().find_map(|received| received.date());
+    received
+        .or_else(|| message.date())
+        .map(|date| date.to_timestamp().saturating_mul(1000))
+}
+
+/// What [`pop_select`] chose of the new POP3 mail.
+struct PopSelection {
+    /// The messages to fetch, newest first: number and UIDL.
+    picked: Vec<(u32, String)>,
+    /// The size `LIST n` gave of each one it asked.
+    sizes: HashMap<u32, Option<u64>>,
+    /// The new mail there is, for the progress.
+    pending: usize,
+}
+
+/// The new POP3 mail of one session (`unknown`, newest first), at most `batch`, the size `LIST n` gave of each it asked
+/// (so the fetch does not ask again), and how much new mail there is. With the account's sync window (`window`, its
+/// start; POP3 has no server-side date, so the IMAP sync's `SEARCH SINCE` is done here) each message's size comes
+/// first, so one over the largest size is left to the fetch to skip with no TOP, then its arrival by `TOP n 0`
+/// ([`pop_arrival`]): one that arrived before the window is skipped, and [`POP_OLDER_RUN`] of them in a row end the
+/// scan. A message with no date it can read is taken as inside the window. A server that answers TOP with -ERR (TOP is
+/// optional in RFC 1939) gets no window: what is new is fetched, as before. A connection that fails ends the sync.
+fn pop_select(
+    pop: &mut Pop3,
+    unknown: Vec<(u32, String)>,
+    window: Option<i64>,
+    batch: usize,
+    host: &str,
+    account_id: &str,
+) -> Result<PopSelection, SyncFailure> {
+    let mut sizes = HashMap::new();
+    let Some(start) = window else {
+        let pending = unknown.len();
+        let mut picked = unknown;
+        picked.truncate(batch);
+        return Ok(PopSelection { picked, sizes, pending });
+    };
+    let max_message = super::inbound::max_message();
+    let mut picked = Vec::new();
+    let mut older_run = 0;
+    let mut rest = unknown.into_iter();
+    while picked.len() < batch {
+        let Some((number, uidl)) = rest.next() else {
+            break;
         };
-        let sent = mail_parser::MessageParser::default()
-            .parse_headers(&head)
-            .and_then(|message| message.date().map(|date| date.to_timestamp().saturating_mul(1000)));
-        if sent.is_some_and(|millis| millis < start) {
-            tracing::debug!(account = %account_id, "POP3 message {uidl} and older are before the sync window");
-            unknown.truncate(index);
-            return;
+        let size = pop
+            .size(number)
+            .map_err(|err| SyncFailure::Connect(format!("POP3 LIST {number} on {host}: {}", err.message())))?;
+        sizes.insert(number, size);
+        if size.is_some_and(|size| size > max_message) {
+            picked.push((number, uidl));
+            continue;
         }
+        let head = pop
+            .top(number, 0)
+            .map_err(|err| SyncFailure::Connect(format!("POP3 TOP {number} on {host}: {}", err.message())))?;
+        let Some(head) = head else {
+            tracing::warn!(
+                account = %account_id,
+                "POP3 server {host} does not answer TOP: the new mail of account {account_id} is fetched with no sync window"
+            );
+            picked.push((number, uidl));
+            let room = batch.saturating_sub(picked.len());
+            picked.extend(rest.by_ref().take(room));
+            break;
+        };
+        if pop_arrival(&head).is_some_and(|millis| millis < start) {
+            older_run += 1;
+            if older_run >= POP_OLDER_RUN {
+                tracing::debug!(account = %account_id, "POP3 message {uidl} and older are before the sync window");
+                let pending = picked.len();
+                return Ok(PopSelection { picked, sizes, pending });
+            }
+            continue;
+        }
+        older_run = 0;
+        picked.push((number, uidl));
     }
+    let pending = picked.len() + rest.len();
+    Ok(PopSelection { picked, sizes, pending })
 }
 
 fn pop_sync(
@@ -3352,17 +3416,12 @@ fn pop_sync(
     let mut unknown: Vec<(u32, String)> = listing.into_iter().filter(|(_, uidl)| !known.contains(uidl)).collect();
     unknown.sort_by_key(|item| std::cmp::Reverse(item.0));
     let batch = usize::try_from(property_number("sync-batch", 500)).unwrap_or(500);
-    if let Some(days) = account.window_days {
-        pop_window(
-            &mut pop,
-            &mut unknown,
-            now_millis() - days * 86_400_000,
-            batch,
-            &account.id,
-        );
-    }
-    let pending = unknown.len();
-    unknown.truncate(batch);
+    let window = account.window_days.map(|days| now_millis() - days * 86_400_000);
+    let PopSelection {
+        picked: unknown,
+        mut sizes,
+        pending,
+    } = pop_select(&mut pop, unknown, window, batch, &server.host, &account.id)?;
     progress.new_mail(unknown.len(), pending, known.len());
     let mut new_ids = Vec::new();
     let max_message = super::inbound::max_message();
@@ -3374,9 +3433,12 @@ fn pop_sync(
                 break;
             }
         }
-        let size = pop
-            .size(number)
-            .map_err(|err| SyncFailure::Connect(format!("POP3 LIST {number} on {}: {}", server.host, err.message())))?;
+        let size = match sizes.remove(&number) {
+            Some(size) => size,
+            None => pop.size(number).map_err(|err| {
+                SyncFailure::Connect(format!("POP3 LIST {number} on {}: {}", server.host, err.message()))
+            })?,
+        };
         if let Some(size) = size.filter(|size| *size > max_message) {
             tracing::warn!(
                 account = %account.id,

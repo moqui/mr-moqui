@@ -857,10 +857,14 @@ impl Pop3 {
         Ok(answer.split_whitespace().nth(2).and_then(|size| size.parse().ok()))
     }
 
-    /// `TOP n lines`: one message's header and the first `lines` lines of its body (RFC 1939).
-    pub(super) fn top(&mut self, number: u32, lines: u32) -> Result<Vec<u8>, Error> {
-        self.command(&format!("TOP {number} {lines}"))?;
-        self.read_dot()
+    /// `TOP n lines`: one message's header and the first `lines` lines of its body (RFC 1939); None when the server
+    /// answers -ERR (TOP is optional), an error when the connection fails.
+    pub(super) fn top(&mut self, number: u32, lines: u32) -> Result<Option<Vec<u8>>, Error> {
+        let answer = self.exchange(&format!("TOP {number} {lines}"))?;
+        if !answer.starts_with("+OK") {
+            return Ok(None);
+        }
+        self.read_dot().map(Some)
     }
 
     /// `RETR`: one message as it is on the server.
