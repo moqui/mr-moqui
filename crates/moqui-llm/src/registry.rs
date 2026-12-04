@@ -33,6 +33,7 @@ use super::conf::{
     ReasoningLevel, ReasoningReplay, Secret, Tier, ToolMode,
 };
 use super::{decimal_of, flag_of, int_of, text_of};
+use moqui_core::context::ErrorKind;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 const LLM_ENDPOINT: &str = "moqui.llm.LlmEndpoint";
@@ -82,6 +83,54 @@ pub struct Model {
 pub struct Binding {
     pub conf: BindConf,
     pub source: Source,
+}
+
+/// Why a model cannot take a call, and the kind of answer that is (MD5-5): a model, binding or tier with nothing there is
+/// `NotFound` and one turned off (disabled, or not local where only a local one will do) `Conflict`, refusals a client
+/// does not retry; a configuration left incomplete (no provider model name, an endpoint that is not configured or has no
+/// url) is a fault for an administrator to fix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unusable {
+    pub kind: ErrorKind,
+    pub reason: String,
+}
+
+impl Unusable {
+    fn of(kind: ErrorKind, reason: String) -> Self {
+        Self { kind, reason }
+    }
+
+    fn fault(reason: String) -> Self {
+        Self::of(ErrorKind::General, reason)
+    }
+
+    /// The kind of two reasons together, a model's and its fallback's: a fault when either is one, else the refusal
+    /// they share, else `Conflict`.
+    fn both(first: ErrorKind, second: ErrorKind) -> ErrorKind {
+        if first == ErrorKind::General || second == ErrorKind::General {
+            ErrorKind::General
+        } else if first == second {
+            first
+        } else {
+            ErrorKind::Conflict
+        }
+    }
+
+    /// The reason as an error of its kind.
+    #[track_caller]
+    fn error(self) -> Error {
+        if self.kind == ErrorKind::General {
+            Error::new(self.reason)
+        } else {
+            crate::refused(self.kind, self.reason)
+        }
+    }
+}
+
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
 }
 
 /// Where a provider call goes: the endpoint, the model on it and the reasoning level, and for a feature, the feature and
@@ -436,39 +485,53 @@ impl Registry {
             .collect()
     }
 
-    pub fn usable(&self, model_id: &str, local_only: bool) -> Result<(&Model, &Endpoint), String> {
+    /// The model `model_id` and its endpoint, when they can take a call.
+    ///
+    /// # Errors
+    ///
+    /// Why they cannot, with the kind of refusal that is ([`Unusable`]).
+    pub fn usable(&self, model_id: &str, local_only: bool) -> Result<(&Model, &Endpoint), Unusable> {
         let model = self
             .models
             .get(model_id)
-            .ok_or_else(|| format!("model {model_id} is not configured"))?;
+            .ok_or_else(|| Unusable::of(ErrorKind::NotFound, format!("model {model_id} is not configured")))?;
         if model.conf.disabled {
-            return Err(format!("model {model_id} is disabled"));
+            return Err(Unusable::of(
+                ErrorKind::Conflict,
+                format!("model {model_id} is disabled"),
+            ));
         }
         if model.conf.name.is_empty() {
-            return Err(format!("model {model_id} has no provider model name"));
+            return Err(Unusable::fault(format!("model {model_id} has no provider model name")));
         }
         let endpoint = self.endpoints.get(&model.conf.endpoint).ok_or_else(|| {
-            format!(
+            Unusable::fault(format!(
                 "model {model_id} names endpoint {}, which is not configured",
                 model.conf.endpoint
-            )
+            ))
         })?;
         if endpoint.conf.disabled {
-            return Err(format!("endpoint {} of model {model_id} is disabled", endpoint.conf.id));
+            return Err(Unusable::of(
+                ErrorKind::Conflict,
+                format!("endpoint {} of model {model_id} is disabled", endpoint.conf.id),
+            ));
         }
         if endpoint.conf.url.is_empty() && endpoint.conf.protocol != ProtocolId::Fake {
-            return Err(format!("endpoint {} of model {model_id} has no url", endpoint.conf.id));
+            return Err(Unusable::fault(format!(
+                "endpoint {} of model {model_id} has no url",
+                endpoint.conf.id
+            )));
         }
         if local_only && !endpoint.conf.local {
-            return Err(format!(
-                "endpoint {} of model {model_id} is not local",
-                endpoint.conf.id
+            return Err(Unusable::of(
+                ErrorKind::Conflict,
+                format!("endpoint {} of model {model_id} is not local", endpoint.conf.id),
             ));
         }
         Ok((model, endpoint))
     }
 
-    fn target(&self, model_id: &str, reasoning: ReasoningLevel, local_only: bool) -> Result<Target, String> {
+    fn target(&self, model_id: &str, reasoning: ReasoningLevel, local_only: bool) -> Result<Target, Unusable> {
         let (model, endpoint) = self.usable(model_id, local_only)?;
         Ok(Target {
             endpoint: endpoint.conf.clone(),
@@ -485,7 +548,7 @@ impl Registry {
     ///
     /// Returns an error saying why the model cannot take a call.
     pub fn resolve_model(&self, model_id: &str, reasoning: ReasoningLevel) -> Result<Target, Error> {
-        self.target(model_id, reasoning, false).map_err(Error::new)
+        self.target(model_id, reasoning, false).map_err(Unusable::error)
     }
 
     /// The model bound to `feature`, else its fallback.
@@ -560,7 +623,7 @@ impl Registry {
         if let Some(model_id) = want.model {
             return self
                 .target(model_id, want.reasoning.unwrap_or_default(), want.local_only)
-                .map_err(Error::new);
+                .map_err(Unusable::error);
         }
         if let Some(feature) = want.feature {
             let Some(binding) = self.bindings.get(feature) else {
@@ -569,7 +632,10 @@ impl Registry {
                         feature: None,
                         ..want.clone()
                     }),
-                    None => Err(Error::new(format!("no model is bound to feature {feature}"))),
+                    None => Err(crate::refused(
+                        ErrorKind::NotFound,
+                        format!("no model is bound to feature {feature}"),
+                    )),
                 };
             };
             let reasoning = want.reasoning.unwrap_or(binding.conf.reasoning);
@@ -587,12 +653,18 @@ impl Registry {
                         target.fell_back_from = Some(binding.conf.model.clone());
                         Ok(target)
                     }
-                    Err(second) => Err(Error::new(format!(
-                        "feature {feature} has no usable model: {first}; fallback {second}"
-                    ))),
+                    Err(second) => Err(Unusable {
+                        kind: Unusable::both(first.kind, second.kind),
+                        reason: format!("feature {feature} has no usable model: {first}; fallback {second}"),
+                    }
+                    .error()),
                 };
             }
-            return Err(Error::new(format!("feature {feature} has no usable model: {first}")));
+            return Err(Unusable {
+                kind: first.kind,
+                reason: format!("feature {feature} has no usable model: {first}"),
+            }
+            .error());
         }
         let tier = want.tier.unwrap_or_default();
         let reasoning = want.reasoning.unwrap_or_default();
@@ -605,9 +677,14 @@ impl Registry {
         let model = usable(Some(tier))
             .or_else(|| usable(Some(Tier::Balanced)))
             .or_else(|| usable(None))
-            .ok_or_else(|| Error::new(format!("no usable model for tier {}", tier.as_str())))?;
+            .ok_or_else(|| {
+                crate::refused(
+                    ErrorKind::NotFound,
+                    format!("no usable model for tier {}", tier.as_str()),
+                )
+            })?;
         self.target(&model.conf.id, reasoning, want.local_only)
-            .map_err(Error::new)
+            .map_err(Unusable::error)
     }
 }
 
