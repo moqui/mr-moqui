@@ -76,8 +76,9 @@
         if (data.error || (data.errors && data.errors.length)) throw Error(String(data.error || data.errors));
         return data;
     }
+    // The converter (mermaid-to-excalidraw) lays a diagram out with its own pele and answers element skeletons: it needs
+    // no Mermaid and puts nothing in the page.
     board.converter = async () => {
-        await moqui.mermaid.load();
         await moqui.loadScript(base + "converter.js", null, () => !!root.MoquiBoardMermaid);
         return root.MoquiBoardMermaid;
     };
@@ -414,7 +415,7 @@
                 try {
                     const source = this.source;
                     const previous = this.api.getSceneElements().find(e => e.id === this.editingFrame);
-                    const converted = await (await board.converter()).parseMermaidToExcalidraw(source, {securityLevel:"strict", startOnLoad:false});
+                    const converted = await (await board.converter()).parseMermaidToExcalidraw(source);
                     const E = root.MoquiBoardEditor;
                     const children = E.convertToExcalidrawElements(converted.elements);
                     if (!children.length) throw Error(this.t("The diagram is empty"));

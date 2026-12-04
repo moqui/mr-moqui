@@ -4761,8 +4761,8 @@
         {
           "path": "excalidraw/converter.js",
           "from": "build",
-          "size": 62106,
-          "sha256": "f4c15056ee12f4b37892ae934f232788996a4373edfe709db945ed88d4dcc27b"
+          "size": 797811,
+          "sha256": "e4c1327b260ede57602b8d16477568042dcc4feb5751e55ea39197dcf7951e0b"
         },
         {
           "path": "excalidraw/fonts/Assistant/Assistant-Bold.woff2",
@@ -6392,8 +6392,8 @@
         {
           "path": "excalidraw/NOTICES.txt",
           "from": "build",
-          "size": 73297,
-          "sha256": "33fa0df53a11c5ccae5ef84ce1e78882e3b3efa38af61455ebdc2f1227b03463"
+          "size": 75244,
+          "sha256": "6d7c5102437b3d5e1cbeead21c57d1c71b6810b2e22788ac1421df007d07a2ed"
         }
       ]
     }

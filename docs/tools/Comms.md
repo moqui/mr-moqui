@@ -716,8 +716,8 @@ share](../ui/Desktop-Client.md#screen-share)).
 The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md); what stays true of it:
 
 - **Libraries.** Boards are [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT), bundled with React and loaded
-  only on a board (`webroot/build/whiteboard`, `libs/excalidraw`); its Mermaid import is mermaid-to-excalidraw, on the
-  shell's Mermaid. Annotation over a share or an image is [drauu](https://github.com/antfu/drauu) (MIT). tldraw was
+  only on a board (`webroot/build/whiteboard`, `libs/excalidraw`); its Mermaid import is mermaid-to-excalidraw, which
+  lays a diagram out with its own [pele](https://github.com/obsidianmd/pele) (MIT), not the shell's Mermaid. Annotation over a share or an image is [drauu](https://github.com/antfu/drauu) (MIT). tldraw was
   refused (a production license key, a watermark without one) and draw.io (an iframe app, not a framework). Excalidraw's
   embeddables, AI, public library site, own collaboration UI and anything fetched from outside the server are off; an
   element that runs a page (`iframe`, `embeddable`, a magic frame, generated HTML) is refused by the server and the page.
