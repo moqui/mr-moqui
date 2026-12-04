@@ -101,6 +101,8 @@ along with this software (see the LICENSE.md file). If not, see
             If sendNow=true (default) will attempt to send it immediately (though asynchronously),
             otherwise the message will be picked up the next time the send#ProducedSystemMessages service runs.</description>
         <implements service="org.moqui.impl.SystemMessageServices.produce#AckSystemMessage"/>
+        <!-- declared, as an undeclared in-parameter is dropped before the actions run -->
+        <in-parameters><parameter name="sendNow" type="Boolean" default="true"/></in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.service.message.SystemMessage" value-field="origMessage"/>
             <if condition="!systemMessageRemoteId"><set field="systemMessageRemoteId" from="origMessage.get('systemMessageRemoteId')"/></if>
