@@ -967,8 +967,9 @@ from a number on a Blocked list is kept but not notified, its thread under Spam 
 on the phone fetches the Blocked list's copy again at once (`sim_state` `refreshScreening`). Taking the role first
 warns that RCS chats on this SIM fall back to SMS and MMS. With Texts on the server on, each thread syncs as a room, and
 a text written on the desktop goes out through the phone (a `simSend` push, or the 15-minute job). A read on the
-desktop or the web clears the SIM thread's notification on the phone and marks it read: the server's clear of a SIM
-room names the room's key (`simRoom`), which `src/push.rs` hands the plugin as a `simClear`. Chat reads the SIM threads
+desktop or the web marks the SIM thread read on the phone up to the newest text read there, and clears its notification
+when nothing newer is unread: the server's clear of a SIM room names the room's key (`simRoom`) and that text's date
+(`simReadDate`), which `src/push.rs` hands the plugin as a `simClear`. Chat reads the SIM threads
 through `moquiDesktop.sim` (threads, thread, send with pictures and videos, read, remove) and hears
 `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`. A person's card on the
 phone offers "Text from this phone's SIM" for a number with no synced SIM room.

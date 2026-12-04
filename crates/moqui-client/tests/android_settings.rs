@@ -2006,22 +2006,58 @@ fn the_phone_apk_names_the_default_apk_to_its_kotlin() {
 }
 
 /// A picture or video shared into a SIM compose (`SEND`'s `EXTRA_STREAM`) is read only from another app's `content:`
-/// address: a `file:` address, or one of the app's own providers (its FileProviders are under its package name), could
-/// name the app's own private files and send them by MMS.
+/// address. The app reads it with its own rights, so it would be a confused deputy: a `file:` address, an authority
+/// with a user id (`0@<package>.fileprovider` passes a prefix check), a provider Android resolves to the app's own
+/// package, or one the app reads only by its own permissions (SMS, MMS, contacts, the call log) could send the app's
+/// private files or the user's texts by MMS. `SimShareRules` refuses those (its JVM tests check each), before the
+/// read; the copy runs on a thread of its own (a cloud provider downloads first: never on the main thread), within an
+/// MMS's few files and bytes.
 #[test]
 fn a_shared_file_is_read_only_from_another_apps_content_address() {
     let java = sim_sms_main().join("java/org/moqui/simsms");
     let activity = lex(&read(&java.join("SimComposeActivity.kt")));
     let shared = body_of(&activity, "private fun shared(").expect("SimComposeActivity.shared");
+    let resolved = shared
+        .find("packageManager.resolveContentProvider(it, 0)?.packageName")
+        .expect("the provider's package resolved");
     let guard = shared
-        .find("uri.scheme != \"content\" || (uri.authority ?: \"\").startsWith(packageName)) continue")
-        .expect("the content-only guard");
+        .find("SimShareRules.refused(uri.scheme, authority, packageName, provider)")
+        .expect("the rules' guard");
     let stream = shared.find("openInputStream(uri)").expect("the stream read");
-    assert!(guard < stream, "the guard comes before the read");
+    assert!(resolved < guard && guard < stream, "the guard comes before the read");
     assert!(
-        shared.contains("FILE_MAX") && shared.contains("FILES_MAX"),
+        shared.contains("SimShareRules.TOTAL_MAX") && shared.contains("SimShareRules.FILES_MAX"),
         "a share's size and count are capped"
     );
+    let rules = lex(&read(&java.join("SimShareRules.kt")));
+    let refused = body_of(&rules, "fun refused(").expect("SimShareRules.refused");
+    for check in [
+        "scheme != \"content\"",
+        "name.contains('@')",
+        "providerPackage == ownPackage",
+        "name in OWN_PERMISSION_AUTHORITIES",
+    ] {
+        assert!(refused.contains(check), "SimShareRules.refused has no {check}");
+    }
+    for authority in [
+        "\"mms\"",
+        "\"sms\"",
+        "\"mms-sms\"",
+        "\"com.android.contacts\"",
+        "\"contacts\"",
+        "\"call_log\"",
+    ] {
+        assert!(rules.code.contains(authority), "{authority} is not refused");
+    }
+    let created = body_of(&activity, "override fun onCreate(").expect("SimComposeActivity.onCreate");
+    let worker = created
+        .find("thread(name = \"sim-compose-share\")")
+        .expect("the copy's thread");
+    assert!(
+        created[worker..].contains("shared(given)"),
+        "the files are copied on the thread"
+    );
+    assert!(!created[..worker].contains("shared("), "never on the main thread");
     // Copy code takes the code from the action's data, which a fill-in cannot change, never from an extra
     let receiver = lex(&read(&java.join("SimSentReceiver.kt")));
     assert!(receiver

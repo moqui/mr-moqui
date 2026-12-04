@@ -29,6 +29,7 @@
 //! - `state.rs`: the state file (the install's id, the sync's account, the queue, the sends in flight);
 //! - `queue.rs`, `import.rs`: the texts for the server, live and imported, fed to the outbox a few at a time;
 //! - `send.rs`: the server's deliveries taken and sent once, and the phone's own sends;
+//! - `share.rs`: the files Android shared into a compose, kept a day under ids the `/sim` link names;
 //! - [`phone`]: what the crate asks of its Kotlin (the provider, `SmsManager`, the role), by JNI on Android.
 //!
 //! Without the host (a test, the desktop) every entry point answers `{unavailable: true}`.
@@ -45,6 +46,7 @@ pub mod pdu;
 pub mod phone;
 mod queue;
 mod send;
+mod share;
 pub mod state;
 
 use std::path::PathBuf;
@@ -56,8 +58,8 @@ use tauri as _;
 
 pub use entry::{
     acknowledge, delete, host, import, init, lines, notify_resp, on_compose, on_delivered, on_mms_downloaded,
-    on_mms_push, on_mms_sent, on_outgoing, on_push, on_received, on_refresh_screening, on_reply, on_sent, on_take,
-    read, role_answered, role_request, send, state, sync_set, thread, threads,
+    on_mms_push, on_mms_sent, on_outgoing, on_push, on_push_changed, on_received, on_refresh_screening, on_reply,
+    on_sent, on_take, read, role_answered, role_request, send, state, sync_set, thread, threads,
 };
 pub(crate) use entry::{check_in, Ctx};
 
@@ -170,9 +172,12 @@ pub trait SimHost: Send + Sync {
     /// copy there was. Makes requests, so never on the main thread.
     fn refresh_screening(&self);
 
-    /// A file the page kept in `account`'s store for a send (`file_save`, by the name it answered): its bytes, taken
-    /// (the file is removed); none for a name the store does not have.
-    fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>>;
+    /// A file the page kept in `account`'s store for a send (`file_save`, by the name it answered): its bytes, the file
+    /// left there; none for a name the store does not have.
+    fn file_bytes(&self, account: &str, name: &str) -> Option<Vec<u8>>;
+
+    /// That file removed from `account`'s store, once its send was taken (a failure is logged).
+    fn remove_file(&self, account: &str, name: &str);
 
     /// Whether `account`'s server can push this phone (it is registered with a push service, Firebase or UnifiedPush):
     /// without one the phone takes what the desktop sent only at its start, at the front and every 15 minutes, which

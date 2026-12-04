@@ -112,18 +112,27 @@ class SimSentReceiver : BroadcastReceiver() {
         val file = File(intent.getStringExtra("file") ?: return)
         val subId = intent.getIntExtra("subId", -1).takeIf { it >= 0 }
         val byHand = intent.getBooleanExtra("byHand", false)
+        // the notification's transaction (an m-notifyresp-ind answers it)
+        val notified = intent.getStringExtra("transactionId") ?: ""
         try {
             if (code != Activity.RESULT_OK || !file.exists()) {
-                failed(context, rowId, 192)
+                failed(context, rowId, 192, subId, notified, byHand)
                 return
             }
             val fetched = JSONObject(SimSmsNative.mmsDownloaded(file.readBytes()) ?: "{}")
             if (!fetched.optBoolean("ok")) {
-                failed(context, rowId, fetched.optInt("status", 224).takeIf { it >= 192 } ?: 224)
+                failed(context, rowId, fetched.optInt("status", 224).takeIf { it >= 192 } ?: 224, subId, notified, byHand)
                 return
             }
             val id = SimProvider.writeRetrieved(context, fetched, rowId, subId) ?: return
-            SimSms.acknowledge(context, subId, intent.getStringExtra("transactionId") ?: "", byHand = byHand)
+            if (byHand) {
+                // a fetch by hand is answered by an m-acknowledge-ind of the M-Retrieve.conf's own Transaction-ID, and
+                // none when it has none (as AOSP's RetrieveTransaction)
+                val retrieved = if (fetched.isNull("transactionId")) "" else fetched.optString("transactionId")
+                SimSms.acknowledge(context, subId, retrieved, byHand = true)
+            } else {
+                SimSms.acknowledge(context, subId, notified)
+            }
             val row = SimProvider.rowJson(context, "mms", id) ?: return
             val answer = SimSmsNative.received(row.toString())
             val notify = answer?.let { JSONObject(it).optBoolean("notify", true) } ?: true
@@ -133,9 +142,14 @@ class SimSentReceiver : BroadcastReceiver() {
         }
     }
 
-    /** A fetch failed: the row kept failed to download (Retry), and the page told (Rust's received, not notified). */
-    private fun failed(context: Context, rowId: Long, status: Int) {
+    /**
+     * A fetch failed: the row kept failed to download (Retry), and the page told (Rust's received, not notified). An
+     * automatic fetch's notification is answered Deferred (as AOSP does), so a later Retry's m-acknowledge-ind answers a
+     * deferred transaction.
+     */
+    private fun failed(context: Context, rowId: Long, status: Int, subId: Int?, transactionId: String, byHand: Boolean) {
         SimProvider.setNotificationFailed(context, rowId, status)
+        if (!byHand) SimSms.acknowledge(context, subId, transactionId, deferred = true)
         SimProvider.rowJson(context, "mms", rowId)?.let { SimSmsNative.received(it.toString()) }
     }
 }

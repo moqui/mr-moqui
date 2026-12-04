@@ -491,14 +491,40 @@ pub(crate) fn register_push(core: &Client, dir: &Path, again: Option<&str>) -> b
     if !done.register(&accounts, &ProxyPoster(core)) {
         return false;
     }
-    let _one = moqui_lib::sync::lock(&PUSH);
-    let mut record = PushRecord::load(dir);
-    if record.merge(&before, &done) {
-        if let Err(err) = record.save(dir) {
-            log::error!("Push: the registrations were not kept: {err}");
+    let (pending, changed) = {
+        let _one = moqui_lib::sync::lock(&PUSH);
+        let mut record = PushRecord::load(dir);
+        if record.merge(&before, &done) {
+            if let Err(err) = record.save(dir) {
+                log::error!("Push: the registrations were not kept: {err}");
+            }
         }
+        (record.pending(&accounts), registration_changes(&before, &record))
+    };
+    // an account registered or let go here: the phone APK's SIM texts tell its server whether it can push this phone
+    if !changed.is_empty() {
+        crate::sim::push_changed(&changed);
     }
-    !record.pending(&accounts)
+    !pending
+}
+
+/// The accounts whose registration `after` has and `before` had not, or the other way.
+pub(crate) fn registration_changes(before: &PushRecord, after: &PushRecord) -> Vec<String> {
+    let mut changed: Vec<String> = after
+        .registered
+        .keys()
+        .filter(|account| !before.registered.contains_key(*account))
+        .chain(
+            before
+                .registered
+                .keys()
+                .filter(|account| !after.registered.contains_key(*account)),
+        )
+        .cloned()
+        .collect();
+    changed.sort();
+    changed.dedup();
+    changed
 }
 
 /// [`register_push`], and when an account is still not registered, the native code's retry worker scheduled

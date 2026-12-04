@@ -157,7 +157,7 @@ object SimProvider {
     }
 
     private val SMS_COLUMNS = arrayOf("_id", "thread_id", "address", "body", "date", "type", "status", "read", "sub_id")
-    private val MMS_COLUMNS = arrayOf("_id", "thread_id", "date", "msg_box", "m_type", "read", "sub_id", "retr_st", "sub", "st")
+    private val MMS_COLUMNS = arrayOf("_id", "thread_id", "date", "msg_box", "m_type", "read", "sub_id", "retr_st", "sub", "st", "date_sent")
 
     /** An SMS row of the cursor as JSON. */
     private fun smsRow(context: Context, cursor: Cursor, recipients: JSONArray?): JSONObject {
@@ -207,7 +207,9 @@ object SimProvider {
         if (mType == M_NOTIFICATION_IND.toLong()) {
             // not fetched yet: held for the user's Download, being fetched, or failed (or no answer for long) with Retry
             val held = cursor.long("st") == ST_HELD
-            val stale = System.currentTimeMillis() / 1000 - (cursor.long("date") ?: 0L) > DOWNLOAD_STALE_S
+            // the fetch's start: a notification's date_sent (a fetch by hand sets it), else its date
+            val started = maxOf(cursor.long("date") ?: 0L, cursor.long("date_sent") ?: 0L)
+            val stale = System.currentTimeMillis() / 1000 - started > DOWNLOAD_STALE_S
             val failed = (cursor.long("retr_st") ?: 0L) >= 192L || (!held && stale)
             status = if (failed) "downloadFailed" else if (held) "notDownloaded" else "downloading"
             text = context.getString(
@@ -496,14 +498,17 @@ object SimProvider {
         )
     }
 
-    /** A notification being fetched (again): its failure and hold cleared, its date now (for the stale check). */
+    /**
+     * A notification being fetched (again): its failure and hold cleared, the fetch's start in its `date_sent` (seconds;
+     * a notification has none of its own) for the stale check, so its `date`, and its place in the thread, stay.
+     */
     fun setDownloading(context: Context, id: Long) {
         context.contentResolver.update(
             Uri.withAppendedPath(MMS, id.toString()),
             ContentValues().apply {
                 put("st", ST_DOWNLOADING)
                 putNull("retr_st")
-                put("date", System.currentTimeMillis() / 1000)
+                put("date_sent", System.currentTimeMillis() / 1000)
             },
             null, null,
         )
@@ -617,6 +622,26 @@ object SimProvider {
         val args = arrayOf(threadId.toString())
         context.contentResolver.update(Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)", args)
         context.contentResolver.update(Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)", args)
+    }
+
+    /**
+     * A thread's rows dated up to `until` (epoch ms; an MMS's date is in seconds) read and seen: the server's clear of a
+     * read elsewhere, which a newer text must outlast. How many of its rows are unread still.
+     */
+    fun markReadUntil(context: Context, threadId: Long, until: Long): Int {
+        val values = ContentValues().apply {
+            put("read", 1)
+            put("seen", 1)
+        }
+        context.contentResolver.update(
+            Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND date <= ? AND (read = 0 OR seen = 0)",
+            arrayOf(threadId.toString(), until.toString()),
+        )
+        context.contentResolver.update(
+            Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND date <= ? AND (read = 0 OR seen = 0)",
+            arrayOf(threadId.toString(), (until / 1000).toString()),
+        )
+        return unreadOf(context, threadId)
     }
 
     /** A thread deleted (its texts and pictures). */

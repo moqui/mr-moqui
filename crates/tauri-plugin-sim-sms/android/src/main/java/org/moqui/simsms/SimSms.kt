@@ -97,6 +97,13 @@ object SimSms {
                     SimNotifications.cancel(context, threadId)
                     JSONObject()
                 }
+                "markReadUntil" -> {
+                    val threadId = args.getLong("threadId")
+                    val unread = SimProvider.markReadUntil(context, threadId, args.getLong("until"))
+                    // the notification goes only when nothing newer than the read is unread (a code that came since stays)
+                    if (unread == 0) SimNotifications.cancel(context, threadId)
+                    JSONObject().put("unread", unread)
+                }
                 "deleteThread" -> {
                     val threadId = args.getLong("threadId")
                     SimProvider.deleteThread(context, threadId)

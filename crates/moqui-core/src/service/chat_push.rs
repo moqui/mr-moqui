@@ -97,6 +97,7 @@ const STATUS: &str = "moqui.security.UserStatus";
 const PREFERENCE: &str = "moqui.security.UserPreference";
 const MAPPING: &str = "moqui.chat.ChatRoomBridge";
 const BRIDGE: &str = "moqui.chat.ChatBridge";
+const EXTERNAL: &str = "moqui.chat.ChatEventExternal";
 /// The bridge type of a phone's SIM texts (plans/Comms-Messaging2.md §2).
 const SIM_BRIDGE: &str = "CbtSim";
 
@@ -1825,8 +1826,18 @@ fn clean(worker: &Worker, facade: &EntityFacade, now: i64) {
 
 // ---- read on another device, acknowledgements ----
 
+/// What a SIM room's phone is told of a read (plans/Comms-Messaging2.md §2): the room's key on its SIM bridge (the
+/// thread) and the origin date of the newest SIM text read (epoch ms, the date of its `s:`/`m:<id>:<date>` external
+/// id), so a text that came after it stays unread there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SimClear {
+    room: String,
+    read_date: Option<i64>,
+}
+
 /// Queue a clear of the room for the device, merged into its pending clear of the room that no worker holds. A SIM
-/// room's phone gets the room's key on its SIM bridge (`simRoom`), so its SIM texts mark that thread read.
+/// room's phone gets the room's key on its SIM bridge (`simRoom`) and the date of the newest SIM text read
+/// (`simReadDate`), so its SIM texts mark that thread read up to it; both in the sealed payload only.
 fn queue_clear(
     facade: &EntityFacade,
     user: &str,
@@ -1834,12 +1845,15 @@ fn queue_clear(
     room_id: &str,
     seq: i64,
     now: i64,
-    sim_room: Option<&str>,
+    sim: Option<&SimClear>,
 ) -> Result<(), LibError> {
     let mut payload = json!({"v": 1, "kind": "clear", "chatRoomId": room_id, "lastReadEventSeq": seq,
         "tag": room_tag(room_id)});
-    if let Some(key) = sim_room {
-        payload["simRoom"] = key.into();
+    if let Some(sim) = sim {
+        payload["simRoom"] = sim.room.clone().into();
+        if let Some(date) = sim.read_date {
+            payload["simReadDate"] = date.into();
+        }
     }
     let payload = payload.to_string();
     let open = facade
@@ -1950,8 +1964,9 @@ fn queue_read_clear(
                 .update_all([("clearedDate".to_string(), stamp(now))])?;
         }
         // the phone of a SIM room was sent none of its pushes, and clears the thread's notification on the read: its
-        // clear names the room's key on the phone's SIM bridge
-        let sim_rooms: HashMap<String, String> = sim_phone_devices(facade, &user, room_id)?.into_iter().collect();
+        // clear names the room's key on the phone's SIM bridge and the newest SIM text read
+        let sim_rooms: HashMap<String, SimClear> =
+            sim_phone_devices(facade, &user, room_id, seq)?.into_iter().collect();
         devices.extend(sim_rooms.keys().cloned());
         if devices.is_empty() {
             continue;
@@ -1961,15 +1976,7 @@ fn queue_read_clear(
             if newer_unread(facade, device, room_id, seq)? {
                 continue;
             }
-            queue_clear(
-                facade,
-                &user,
-                device,
-                room_id,
-                seq,
-                now,
-                sim_rooms.get(device).map(String::as_str),
-            )?;
+            queue_clear(facade, &user, device, room_id, seq, now, sim_rooms.get(device))?;
             clears += 1;
         }
     }
@@ -1984,13 +1991,22 @@ fn queue_read_clear(
 fn sim_phones(facade: &EntityFacade, room_id: &str) -> Result<HashSet<(String, String)>, LibError> {
     Ok(sim_phone_rooms(facade, room_id)?
         .into_iter()
-        .map(|(owner, key, _)| (owner, key))
+        .map(|phone| (phone.owner, phone.login_key))
         .collect())
 }
 
-/// [`sim_phones`] with the room's key on each bridge (the mapping's `externalRoomId`: the other number, `x:<sender>`
-/// or `g:<hash>`), which names the phone's thread.
-fn sim_phone_rooms(facade: &EntityFacade, room_id: &str) -> Result<Vec<(String, String, String)>, LibError> {
+/// A SIM bridge mapped to a room: its owner, the device key that last posted from the phone, the room's key on it (the
+/// mapping's `externalRoomId`: the other number, `x:<sender>` or `g:<hash>`, which names the phone's thread) and the
+/// bridge.
+struct SimPhone {
+    owner: String,
+    login_key: String,
+    room: String,
+    bridge: String,
+}
+
+/// [`sim_phones`] with the room's key on each bridge, and the bridge.
+fn sim_phone_rooms(facade: &EntityFacade, room_id: &str) -> Result<Vec<SimPhone>, LibError> {
     let rooms: BTreeMap<String, String> = facade
         .find(MAPPING)?
         .eq("chatRoomId", Value::string(room_id))
@@ -2021,20 +2037,68 @@ fn sim_phone_rooms(facade: &EntityFacade, room_id: &str) -> Result<Vec<(String, 
         .values()
         .iter()
         .filter_map(|row| {
-            let room = rooms.get(&text_of(row, "chatBridgeId")?)?.clone();
-            Some((text_of(row, "ownerUserId")?, text_of(row, "deviceLoginKey")?, room))
+            let bridge = text_of(row, "chatBridgeId")?;
+            Some(SimPhone {
+                owner: text_of(row, "ownerUserId")?,
+                login_key: text_of(row, "deviceLoginKey")?,
+                room: rooms.get(&bridge)?.clone(),
+                bridge,
+            })
         })
         .collect())
 }
 
+/// The origin date (epoch ms) of a SIM text's external id, `s:<_id>:<date>` or `m:<_id>:<date>[:2]`; none for another.
+fn sim_event_date(external_id: &str) -> Option<i64> {
+    let mut parts = external_id.split(':');
+    let kind = parts.next()?;
+    let _row = parts.next()?;
+    let date = parts.next()?;
+    ((kind == "s" || kind == "m") && !date.is_empty() && date.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| date.parse().ok())
+        .flatten()
+}
+
+/// The origin date of the newest SIM text of room `room_id` on `bridge` up to the read at `seq`: the most recent of its
+/// last 20 external ids, in or out; none when it has none.
+fn sim_read_date(facade: &EntityFacade, room_id: &str, bridge: &str, seq: i64) -> Result<Option<i64>, LibError> {
+    Ok(facade
+        .find(EXTERNAL)?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("chatBridgeId", Value::string(bridge))
+        .condition(Condition::less_equal("eventSeq", Value::I64(seq)))
+        .order_by("eventSeq", true)
+        .limit(20)
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "externalEventId").as_deref().and_then(sim_event_date))
+        .max())
+}
+
 /// The push registrations of `user`'s phones whose SIM texts room `room_id` is ([`sim_phone_rooms`]), not disabled,
-/// each with the room's key on its bridge.
-fn sim_phone_devices(facade: &EntityFacade, user: &str, room_id: &str) -> Result<Vec<(String, String)>, LibError> {
-    let rooms: HashMap<String, String> = sim_phone_rooms(facade, room_id)?
+/// each with what its clear of the read at `seq` names ([`SimClear`]).
+fn sim_phone_devices(
+    facade: &EntityFacade,
+    user: &str,
+    room_id: &str,
+    seq: i64,
+) -> Result<Vec<(String, SimClear)>, LibError> {
+    let mut rooms: HashMap<String, SimClear> = HashMap::new();
+    for phone in sim_phone_rooms(facade, room_id)?
         .into_iter()
-        .filter(|(owner, _, _)| owner == user)
-        .map(|(_, key, room)| (key, room))
-        .collect();
+        .filter(|phone| phone.owner == user)
+    {
+        let read_date = sim_read_date(facade, room_id, &phone.bridge, seq)?;
+        rooms.insert(
+            phone.login_key,
+            SimClear {
+                room: phone.room,
+                read_date,
+            },
+        );
+    }
     if rooms.is_empty() {
         return Ok(Vec::new());
     }

@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 
 use crate::phone::{self, Phone, Row};
 use crate::state::{self, Store};
-use crate::{import as imports, keys, pdu, queue, send as sends, SimHost};
+use crate::{import as imports, keys, pdu, queue, send as sends, share as shares, SimHost};
 
 /// The host, once moqui-mobile installed it.
 static HOST: OnceLock<Arc<dyn SimHost>> = OnceLock::new();
@@ -131,6 +131,7 @@ pub(crate) fn refused(answer: Result<Value, String>) -> Result<Value, String> {
 /// (every 15 minutes too) and the queue fed.
 pub(crate) fn start(ctx: &Ctx<'_>) {
     sends::on_start(ctx);
+    shares::sweep(ctx.store);
     read_lines(ctx);
     let account = ctx.store.read().sync_account;
     ctx.phone.schedule(false, account.is_some());
@@ -517,7 +518,8 @@ const PICTURES_PAGE_MAX: usize = 6 * 1024 * 1024;
 /// `sim_thread`: a page of a thread's messages, `{threadId, before, limit}`: `{messages: [{id, date, text, outgoing,
 /// status, sender, subId, files: [{contentType, name, dataUrl}]}], more}`, oldest first; `subId` the SIM it came or
 /// went on (a dual-SIM phone shows it); a picture as a `data:` URL (null past its size, or past the page's); `status`
-/// as [`Row::status`], so an MMS not fetched shows Download or Retry.
+/// as [`Row::status`], so an MMS not fetched shows Download or Retry. With `{shared: [id]}`, the composer's previews of
+/// files Android shared into a compose instead: `{shared: [{id, name, contentType, thumb}]}`.
 ///
 /// # Errors
 ///
@@ -528,6 +530,10 @@ pub fn thread(account: Option<&str>, args: &Value) -> Result<Value, String> {
 }
 
 pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    // the composer's previews of the files Android shared into a compose: {shared: [{id, name, contentType, thumb}]}
+    if let Some(ids) = args["shared"].as_array() {
+        return Ok(json!({ "shared": shares::previews(ctx.store, ids) }));
+    }
     let thread = thread_arg(args).ok_or("A thread's messages need its threadId")?;
     let limit = limit_arg(args, 50, 200);
     let rows = ctx.phone.messages(thread, before_arg(args), limit)?;
@@ -581,7 +587,8 @@ pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 /// `sim_send`: a text on the SIM, `{threadId, numbers, text, subId, files}` (`threadId` null for a new thread; `files`
 /// at most [`FILES_MAX`] of `[{file, name, contentType}]`, each kept in the account's store by the page first, by
 /// `file_save`'s name, or `[{shared}]`, a file Android shared into a compose (its id on the `/sim` link); sent as an
-/// MMS with its pictures scaled to the carrier's limit): `{id, threadId}`, or
+/// MMS with its pictures scaled to the carrier's limit, and removed from where they were only once Android took the
+/// send): `{id, threadId}`, or
 /// `{reasonCode}` when it was not sent (`noNumber`, `noReply`, `empty`, `tooManyRecipients`, `mediaTooLarge`,
 /// `noFile`, ...).
 ///
@@ -589,32 +596,65 @@ pub(crate) fn thread_in(ctx: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 ///
 /// The native code failed.
 pub fn send(account: Option<&str>, args: &Value) -> Result<Value, String> {
-    Ok(with_ctx(|ctx| match files_of(ctx, account, args) {
-        Ok(files) => send_with(ctx, args, files),
-        Err(reason) => json!({ "reasonCode": reason }),
-    })
-    .unwrap_or_else(unavailable))
+    Ok(with_ctx(|ctx| send_files(ctx, account, args)).unwrap_or_else(unavailable))
 }
 
 /// The most files of a page's send.
 pub const FILES_MAX: usize = 10;
 
-/// The files of a page's send (`files`), taken from `account`'s store or the shared files: `(content type, name,
-/// bytes)`; `noFile` for one neither has, or a list that is not one.
+/// A file of a send: its content type, name and bytes.
+pub(crate) type SendFile = (String, String, Vec<u8>);
+
+/// A file of a page's send and where it came from, removed there once the send is taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// The account's store (`file_save`'s name).
+    Store(String),
+    /// The shared files (its id).
+    Shared(String),
+}
+
+/// A page's send with its files: read where they are, sent, and removed from there only once Android took the send
+/// (a refusal, `mediaTooLarge` or `noNumber`, leaves them for the page to send again).
+pub(crate) fn send_files(ctx: &Ctx<'_>, account: Option<&str>, args: &Value) -> Value {
+    let (files, sources) = match files_of(ctx, account, args) {
+        Ok(found) => found,
+        Err(reason) => return json!({ "reasonCode": reason }),
+    };
+    let answer = send_with(ctx, args, files);
+    if answer["reasonCode"].is_null() {
+        for source in sources {
+            match source {
+                Source::Store(name) => {
+                    if let Some(account) = account {
+                        ctx.host.remove_file(account, &name);
+                    }
+                }
+                Source::Shared(id) => shares::remove(ctx.store, &id),
+            }
+        }
+    }
+    answer
+}
+
+/// The files of a page's send (`files`), read from `account`'s store or the shared files and left there: `(content
+/// type, name, bytes)` and where each came from; `noFile` for one neither has, or a list that is not one.
 pub(crate) fn files_of(
     ctx: &Ctx<'_>,
     account: Option<&str>,
     args: &Value,
-) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+) -> Result<(Vec<SendFile>, Vec<Source>), String> {
     let listed = match &args["files"] {
-        Value::Null => return Ok(Vec::new()),
+        Value::Null => return Ok((Vec::new(), Vec::new())),
         Value::Array(listed) if listed.len() <= FILES_MAX => listed,
         _ => return Err("noFile".to_string()),
     };
     let mut files = Vec::with_capacity(listed.len());
+    let mut sources = Vec::with_capacity(listed.len());
     for file in listed {
         if let Some(id) = file["shared"].as_str() {
-            files.push(take_shared(ctx.store, id).ok_or("noFile")?);
+            files.push(shares::read(ctx.store, id).ok_or("noFile")?);
+            sources.push(Source::Shared(id.to_string()));
             continue;
         }
         let account = account.ok_or("noFile")?;
@@ -632,12 +672,12 @@ pub(crate) fn files_of(
             })
             .unwrap_or_else(|| "application/octet-stream".to_string());
         let name: String = file["name"].as_str().unwrap_or("file").chars().take(100).collect();
-        let bytes = stored
-            .and_then(|stored| ctx.host.take_file(account, stored))
-            .ok_or("noFile")?;
+        let stored = stored.ok_or("noFile")?;
+        let bytes = ctx.host.file_bytes(account, stored).ok_or("noFile")?;
         files.push((content_type, name, bytes));
+        sources.push(Source::Store(stored.to_string()));
     }
-    Ok(files)
+    Ok((files, sources))
 }
 
 /// A send of text alone (a notification's Reply, `RESPOND_VIA_MESSAGE`).
@@ -746,11 +786,17 @@ pub fn on_push(account: &str, kind: &str, json: &Value) {
     }
 }
 
-/// The server's clear of a synced SIM room read elsewhere (`{simRoom}`): the phone's thread of that key read, which
-/// cancels its notification. Whether a thread was.
+/// The server's clear of a synced SIM room read elsewhere (`{simRoom, simReadDate}`): the phone's thread of that key read
+/// up to the newest SIM text read there (its origin date, epoch ms), its notification cancelled only when nothing newer
+/// is unread. A clear comes at normal priority, maybe minutes late, so a text that came after the read (a code) stays
+/// unread and notified. Whether a thread was read.
 pub(crate) fn clear_in(ctx: &Ctx<'_>, json: &Value) -> bool {
     let Some(key) = json["simRoom"].as_str().filter(|key| !key.is_empty()) else {
         log::info!("SIM texts: a clear names no room");
+        return false;
+    };
+    let Some(until) = json["simReadDate"].as_i64().filter(|date| *date > 0) else {
+        log::info!("SIM texts: a clear names no SIM text read");
         return false;
     };
     let own = ctx.store.read().own_numbers();
@@ -767,8 +813,8 @@ pub(crate) fn clear_in(ctx: &Ctx<'_>, json: &Value) -> bool {
         if keys::room_of(&people, &own).is_none_or(|room| room.key != key) {
             continue;
         }
-        match ctx.phone.mark_read(thread.thread_id) {
-            Ok(()) => cleared = true,
+        match ctx.phone.mark_read_until(thread.thread_id, until) {
+            Ok(_) => cleared = true,
             Err(err) => log::warn!("SIM texts: thread {} was not read for a clear: {err}", thread.thread_id),
         }
     }
@@ -990,96 +1036,44 @@ pub fn on_refresh_screening() {
 }
 
 /// A compose Android handed the app (`SENDTO`, `SEND`; `{numbers, text, files}`, `files` the pictures and videos of a
-/// `SEND`, each `{path, name, contentType}` copied by the Kotlin): the nonce of its `/sim` link, or none. The files are
-/// kept as the crate's shared files ([`share_files`]), which the link names by their ids.
+/// `SEND`, each `{path, name, contentType, thumb}` copied by the Kotlin): the nonce of its `/sim` link, or none. The files
+/// are kept as the crate's shared files (`share.rs`), which the link names by their ids; a link not taken removes them.
 pub fn on_compose(json: &Value) -> Option<String> {
     let host = HOST.get()?;
     let store = STORE.get_or_init(|| Store::open(&host.data_dir()));
-    host.keep_link(&compose_in(store, json))
-}
-
-/// The shared files' directory: `<id>` the bytes and `<id>.json` its `{name, contentType}`.
-fn shared_dir(store: &Store) -> std::path::PathBuf {
-    store.dir().join("shared")
-}
-
-/// How long a shared file not sent is kept.
-const SHARED_MS: i64 = 86_400_000;
-
-/// A compose's payload for the link: its numbers and text as given, and its files moved into the shared files under new
-/// ids (`files: [id]`). The shared files of a day ago go.
-pub(crate) fn compose_in(store: &Store, json: &Value) -> Value {
-    let mut payload = json!({ "numbers": json["numbers"], "text": json["text"] });
-    let ids = share_files(store, json["files"].as_array().map_or(&[][..], Vec::as_slice));
-    if !ids.is_empty() {
-        payload["files"] = json!(ids);
-    }
-    payload
-}
-
-/// Each file (`{path, name, contentType}`, at most [`FILES_MAX`]) moved into the shared files: their ids. One that does
-/// not move is left out (logged).
-fn share_files(store: &Store, files: &[Value]) -> Vec<String> {
-    let dir = shared_dir(store);
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let old = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| i64::try_from(age.as_millis()).unwrap_or(i64::MAX) > SHARED_MS);
-            if old {
-                let _ = std::fs::remove_file(entry.path());
-            }
+    let payload = shares::compose_in(store, json);
+    let nonce = host.keep_link(&payload);
+    if nonce.is_none() {
+        for id in payload["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            shares::remove(store, id);
         }
     }
-    let mut ids = Vec::new();
-    for file in files.iter().take(FILES_MAX) {
-        let Some(path) = file["path"].as_str().filter(|path| !path.is_empty()) else {
-            continue;
-        };
-        let mut bytes = [0u8; 16];
-        if getrandom::fill(&mut bytes).is_err() {
-            continue;
-        }
-        let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        let meta = json!({ "name": file["name"].as_str().unwrap_or("file").chars().take(100).collect::<String>(),
-            "contentType": file["contentType"].as_str().unwrap_or("application/octet-stream") });
-        let moved = std::fs::create_dir_all(&dir)
-            .and_then(|()| {
-                std::fs::rename(path, dir.join(&id))
-                    .or_else(|_| std::fs::copy(path, dir.join(&id)).and_then(|_| std::fs::remove_file(path)))
-            })
-            .and_then(|()| std::fs::write(dir.join(format!("{id}.json")), meta.to_string()));
-        match moved {
-            Ok(()) => ids.push(id),
-            Err(err) => log::warn!("SIM texts: a shared file was not kept: {err}"),
-        }
-    }
-    ids
+    nonce
 }
 
-/// A shared file by its id (32 hex digits), taken: `(content type, name, bytes)`; none for an id that is not one.
-fn take_shared(store: &Store, id: &str) -> Option<(String, String, Vec<u8>)> {
-    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
+/// The push registration of `account` changed (moqui-mobile registered this phone with its server, or let it go): with
+/// the sync on for that account, the check-in again, so its `pushService` (the room's line "Your phone checks every 15
+/// minutes") follows. Makes a request: on a thread of its own.
+pub fn on_push_changed(account: &str) {
+    let account = account.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("sim-sms-push-changed".to_string())
+        .spawn(move || {
+            with_ctx(|ctx| {
+                if ctx.store.read().sync_account.as_deref() != Some(account.as_str()) {
+                    return;
+                }
+                if let Err(err) = check_in(ctx, &account, None) {
+                    log::warn!("SIM texts: no check-in after the push registration changed: {err}");
+                }
+            });
+        });
+    if let Err(err) = spawned {
+        log::warn!("SIM texts: the check-in after a push registration change did not run: {err}");
     }
-    let dir = shared_dir(store);
-    let id = id.to_ascii_lowercase();
-    let bytes = std::fs::read(dir.join(&id)).ok()?;
-    let meta: Value = std::fs::read(dir.join(format!("{id}.json")))
-        .ok()
-        .and_then(|text| serde_json::from_slice(&text).ok())
-        .unwrap_or(Value::Null);
-    let _ = std::fs::remove_file(dir.join(&id));
-    let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
-    Some((
-        meta["contentType"]
-            .as_str()
-            .unwrap_or("application/octet-stream")
-            .to_string(),
-        meta["name"].as_str().unwrap_or("file").to_string(),
-        bytes,
-    ))
 }

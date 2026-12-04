@@ -266,6 +266,13 @@ pub trait Phone: Send + Sync {
     ///
     /// No such row waiting in that thread, or the native code failed.
     fn download(&self, row_id: i64, thread_id: i64) -> Result<(), String>;
+    /// A thread's rows dated up to `until` (epoch ms) read and seen in the provider, and its notification cancelled when
+    /// none of its rows is unread then: how many are unread still.
+    ///
+    /// # Errors
+    ///
+    /// The provider did not answer.
+    fn mark_read_until(&self, thread_id: i64, until: i64) -> Result<i64, String>;
     /// A thread deleted from the provider (and its notification).
     ///
     /// # Errors

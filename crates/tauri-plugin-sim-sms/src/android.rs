@@ -290,6 +290,11 @@ impl Phone for AndroidPhone {
         call("download", &json!({ "rowId": row_id, "threadId": thread_id })).map(|_| ())
     }
 
+    fn mark_read_until(&self, thread_id: i64, until: i64) -> Result<i64, String> {
+        call("markReadUntil", &json!({ "threadId": thread_id, "until": until }))
+            .map(|answer| answer["unread"].as_i64().unwrap_or(0))
+    }
+
     fn delete_thread(&self, thread_id: i64) -> Result<(), String> {
         call("deleteThread", &json!({ "threadId": thread_id })).map(|_| ())
     }

@@ -255,17 +255,21 @@ impl PhoneHost {
         crate::screening::screened_in(&self.dir, &self.signed_in(), number)
     }
 
-    /// A file the page kept in `account`'s store for a send (`file_save`'s name): its bytes, and the file removed.
-    pub(crate) fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>> {
+    /// A file the page kept in `account`'s store for a send (`file_save`'s name): its bytes, the file left there.
+    pub(crate) fn file_bytes(&self, account: &str, name: &str) -> Option<Vec<u8>> {
         let core = self.core().ok()?;
-        core.with_store(account, |store| {
-            let bytes = store.read_file(name)?;
-            if let Err(err) = store.remove_file(name) {
-                log::warn!("SIM texts: a sent file was not removed from the store: {err}");
-            }
-            Some(bytes)
-        })
-        .flatten()
+        core.with_store(account, |store| store.read_file(name)).flatten()
+    }
+
+    /// That file removed from `account`'s store, once its send was taken.
+    pub(crate) fn remove_file(&self, account: &str, name: &str) {
+        let Ok(core) = self.core() else {
+            return;
+        };
+        let removed = core.with_store(account, |store| store.remove_file(name));
+        if let Some(Err(err)) = removed {
+            log::warn!("SIM texts: a sent file was not removed from the store: {err}");
+        }
     }
 
     /// The Blocked list's copy fetched again from each account's server.
@@ -355,8 +359,12 @@ impl tauri_plugin_sim_sms::SimHost for PhoneHost {
         PhoneHost::refresh_screening(self);
     }
 
-    fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>> {
-        PhoneHost::take_file(self, account, name)
+    fn file_bytes(&self, account: &str, name: &str) -> Option<Vec<u8>> {
+        PhoneHost::file_bytes(self, account, name)
+    }
+
+    fn remove_file(&self, account: &str, name: &str) {
+        PhoneHost::remove_file(self, account, name);
     }
 
     fn push_service(&self, account: &str) -> bool {
@@ -568,6 +576,17 @@ pub(crate) fn lines(account: Option<&str>, args: &Value) -> Result<Value, String
         let _ = (account, args);
         Ok(unavailable())
     }
+}
+
+/// The push registration of these accounts changed (registered with their servers, or let go): the SIM texts' plugin
+/// checks in again with the one its texts sync to, so its `pushService` follows. Nothing in a build without it.
+pub(crate) fn push_changed(accounts: &[String]) {
+    #[cfg(feature = "sim-sms")]
+    for account in accounts {
+        tauri_plugin_sim_sms::on_push_changed(account);
+    }
+    #[cfg(not(feature = "sim-sms"))]
+    let _ = accounts;
 }
 
 /// A push of a `sim` kind for `account`, opened with its keys (`json`, its text): the SIM texts' plugin's; dropped

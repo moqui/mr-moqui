@@ -262,7 +262,8 @@ along with this software (see the LICENSE.md file). If not, see
                 :can-go-back="stacked && !single" :link-base="linkBase" :rooms="rooms" :first-message="firstMessage && firstMessage.roomId === roomId ? firstMessage.body : ''"
                 @back="closeRoom" @thread="setThread" @changed="scheduleRooms" @left="onLeft" @read="onRoomRead" @first-sent="firstMessage = null"></chat-room>
         <!-- a SIM thread on the phone (sim:<threadId>, plans/Comms-Messaging2.md §2): its messages from the phone, never the server -->
-        <chat-sim-thread v-else-if="roomId && loaded && simOpen" :key="'thread:' + roomId" :room-id="roomId" :room="simRoom" :draft="simDraft && simDraft.roomId === roomId ? simDraft.text : ''"
+        <chat-sim-thread v-else-if="roomId && loaded && simOpen" :key="'thread:' + roomId" :room-id="roomId" :room="simRoom"
+                :draft="simDraft && (simDraft.roomId === roomId || simDraft.roomId === '*') ? simDraft.text : ''"
                 :draft-files="simDraft && (simDraft.roomId === roomId || simDraft.roomId === '*') ? simDraft.files || [] : []" @sent="onSimSent"
                 :ready="simLoaded" :can-go-back="stacked && !single" @back="closeRoom" @changed="loadSimRooms" @read="onRoomRead" @deleted="onLeft" @created="onSimCreated"></chat-sim-thread>
         <!-- a dm link to people with no direct chat (the palette's People to message): an unsaved message; the direct chat is
@@ -6175,8 +6176,11 @@ const simThreadTemplate = `
             </template>
         </template>
     </div>
+    <!-- what goes with the text: each picture by its thumbnail (so a shared file is seen before it goes), a video by its name -->
     <div v-if="room && !unavailable && attached.length" class="row q-px-sm q-pt-xs q-gutter-xs m-chat-sim-attached">
-        <q-chip v-for="(file, at) in attached" :key="at" dense removable icon="sym_o_image" @remove="attached.splice(at, 1)">{{file.label}}</q-chip>
+        <q-chip v-for="(file, at) in attached" :key="at" dense removable :icon="file.thumb ? undefined : isVideo(file) ? 'sym_o_movie' : 'sym_o_image'"
+                :data-shared="file.shared ? 'yes' : 'no'" @remove="unattach(at)">
+            <q-avatar v-if="file.thumb" rounded><img :src="file.thumb" :alt="file.label"></q-avatar>{{file.label}}</q-chip>
     </div>
     <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer">
         <q-btn v-if="!noReply" flat round dense icon="sym_o_attach_file" class="m-chat-sim-attach" :aria-label="t('Add a picture or video')" @click="pick">
@@ -6223,19 +6227,40 @@ const chatSimThread = {
         room(value, old) { if (value && !old && !this.messages.length) this.load(); },
         // another compose from the phone to this thread (a second sms: link, two new threads in a row on sim:new): its text
         draft(text) { if (text) this.text = text; },
-        draftFiles(files) { if (files && files.length) this.attached = this.sharedOf(files); }
+        draftFiles(files) { if (files && files.length) { this.attached = this.sharedOf(files); this.preview(); } }
     },
     methods: {
         t,
         timeText,
         statusText(message) { return moqui.chat.sim.statusText(message); },
         simLabel(subId) { return moqui.chat.sim.simLabel(this.lines, subId); },
-        sharedOf(files) { return (files || []).map((one, at) => ({ shared: one.shared, label: fill(t('Shared file {count}'), { count: at + 1 }) })); },
+        sharedOf(files) {
+            return (files || []).map((one, at) => ({ shared: one.shared, label: fill(t('Shared file {count}'), { count: at + 1 }), contentType: '', thumb: null }));
+        },
+        // the files Android shared: their names, types and thumbnails from the app (sim_thread's shared)
+        preview() {
+            const ids = this.attached.filter((one) => one.shared).map((one) => one.shared);
+            if (!ids.length) return;
+            moqui.chat.sim.sharedPreviews(ids).then((found) => {
+                found.forEach((one) => {
+                    const file = this.attached.find((it) => it.shared === one.id);
+                    if (file) Object.assign(file, { label: one.name || file.label, contentType: one.contentType, thumb: one.thumb });
+                });
+                // a shared file gone (a day old, or sent) is left out
+                this.attached = this.attached.filter((it) => !it.shared || found.some((one) => one.id === it.shared));
+            });
+        },
+        isVideo(file) { return /^video\//i.test((file.file ? file.file.type : file.contentType) || ''); },
         pick() { const input = this.$refs.picker; if (input) { input.value = ''; input.click(); } },
-        // pictures and videos to send with the text, at most 10
+        // pictures and videos to send with the text, at most 10; a picture shows by its thumbnail
         picked(event) {
             const files = Array.from((event.target && event.target.files) || []).filter((file) => /^(image|video)\//i.test(file.type || ''));
-            files.slice(0, Math.max(0, 10 - this.attached.length)).forEach((file) => this.attached.push({ file, label: file.name || t('Picture') }));
+            files.slice(0, Math.max(0, 10 - this.attached.length)).forEach((file) => this.attached.push({ file, label: file.name || t('Picture'),
+                thumb: /^image\//i.test(file.type) ? URL.createObjectURL(file) : null }));
+        },
+        unattach(at) {
+            const [gone] = this.attached.splice(at, 1);
+            if (gone && gone.file && gone.thumb) URL.revokeObjectURL(gone.thumb);
         },
         // a picture message not fetched, fetched now (Download, or Retry after it failed)
         download(message) {
@@ -6304,16 +6329,19 @@ const chatSimThread = {
             kept.then((files) => moqui.chat.sim.send(this.room, body, { subId: this.dual ? this.sendSub : null,
                 files: files.concat(attached.filter((one) => one.shared).map((one) => ({ shared: one.shared }))) }), () => ({ reasonCode: 'noFile' })).then((out) => {
                 this.sending = false;
-                if (attached.some((one) => one.shared)) this.$emit('sent');
                 if (!out.sent) {
                     local.status = 'failed';
                     if (out.reasonCode !== 'unavailable') this.text = this.text || body;
                     if (out.reasonCode === 'mediaTooLarge') moqui.notifyMessages([{ type: 'warning', message: t('The picture or video is too large for a text') }]);
                     else if (out.reasonCode === 'noFile') moqui.notifyMessages([{ type: 'warning', message: t('The picture or video could not be read') }]);
-                    // a picked file goes back to the composer; a shared one was taken
-                    if (out.reasonCode !== 'unavailable') this.attached = this.attached.concat(attached.filter((one) => one.file));
+                    // a refused send leaves its files where they were (the app removes them only once a send is taken): back
+                    // to the composer
+                    if (out.reasonCode !== 'unavailable') this.attached = this.attached.concat(attached);
                     return;
                 }
+                // the shared files went with it: no other thread takes them
+                if (attached.some((one) => one.shared)) this.$emit('sent');
+                attached.forEach((one) => { if (one.file && one.thumb) URL.revokeObjectURL(one.thumb); });
                 local.status = 'sent';
                 if (this.room.simNew) { this.$emit('created', out); return; }
                 this.$emit('changed');
@@ -6335,6 +6363,7 @@ const chatSimThread = {
     mounted() {
         this.load();
         moqui.chat.sim.lines().then((lines) => { this.lines = lines; });
+        this.preview();
         this.offChanged = moqui.chat.on('simChanged', () => { clearTimeout(this.reloadTimer); this.reloadTimer = setTimeout(() => this.load(), 300); });
         this.onVisible = () => { if (document.visibilityState === 'visible') this.load(); };
         document.addEventListener('visibilitychange', this.onVisible);
@@ -6766,10 +6795,15 @@ module.exports = {
         openSimCompose(numbers, text, shared) {
             const list = numbers.map((number) => String(number).trim()).filter((number) => number).slice(0, 20);
             const files = (shared || []).filter((id) => /^[0-9a-f]{32}$/i.test(id)).slice(0, 10).map((id) => ({ shared: id }));
+            // A share with no number: its text and files wait for the SIM thread the user opens next. With the texts on the
+            // server the threads are rooms of the server, whose composer takes no file the app keeps: that is said plainly.
             if (!list.length && files.length && moqui.chat && moqui.chat.sim) {
-                this.simDraft = { roomId: '*', text, files };
-                moqui.notifyMessages([{ type: 'info', message: t('Open a conversation on this phone to send it') }]);
                 this.replaceRoom(null);
+                moqui.chat.sim.state().then((state) => {
+                    if (state && state.sms && state.sms.syncAccount) { this.sharedNotAttached(); return; }
+                    this.simDraft = { roomId: '*', text, files };
+                    moqui.notifyMessages([{ type: 'info', message: t('Open a conversation on this phone to send it') }]);
+                });
                 return;
             }
             if (!list.length || !moqui.chat || !moqui.chat.sim) { this.replaceRoom(null); return; }
@@ -6777,13 +6811,15 @@ module.exports = {
                 if (String(this.params.simTo || '') !== numbers.join(',')) return;
                 const found = moqui.chat.sim.roomFor(this.rooms.concat(this.simSpam), list);
                 if (found && !found.simThreadId) {
-                    // a synced room: the text as its draft, never sent by itself
+                    // a synced room: the text as its draft, never sent by itself; a shared file is not attached there (its
+                    // composer takes a file of the phone's gallery, not one the app keeps), which is said
                     if (text) {
                         const key = draftPrefix() + found.chatRoomId;
                         const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                         storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
                         this.readDrafts();
                     }
+                    if (files.length) this.sharedNotAttached();
                     this.replaceRoom(found.chatRoomId);
                     return;
                 }
@@ -6795,6 +6831,11 @@ module.exports = {
         },
         // the shared files of a compose went with a send: no other thread takes them
         onSimSent() { if (this.simDraft && this.simDraft.files && this.simDraft.files.length) this.simDraft = null; },
+        // shared pictures or videos that a conversation on the server cannot take from the app: said, never lost quietly
+        sharedNotAttached() {
+            moqui.notifyMessages([{ type: 'warning', timeout: 10000,
+                message: t('The shared picture or video was not attached: this conversation is kept on the server. Attach it there with the paper clip.') }]);
+        },
         // a new SIM thread's first text went: its thread, once the phone lists it, in place of the new one
         onSimCreated(out) {
             const numbers = this.simNew ? this.simNew.simNumbers : [];

@@ -28,7 +28,8 @@ The design is [plans/Comms-Messaging2.md](../../plans/Comms-Messaging2.md) §2.
 - **Services:** `org.moqui.chat.SimServices` (`Sim.js`): `store#SimBridge`, `receive#SimItems`, `get#SimOutbox`,
   `get#SimFile` and `finish#SimSend` are the phone's own (`/qapps`); `ensure#Room` and `check#SimPhone` are internal.
 - **Push:** `send#WebPush` kind `simSend` (`fcm.rs`, `web_push.rs`); `chat_push.rs` leaves the phone out of its own
-  rooms' message pushes and sends it their clears, each naming the room's key (`simRoom`).
+  rooms' message pushes and sends it their clears, each naming the room's key (`simRoom`) and the newest SIM text read
+  (`simReadDate`).
 - **Settings:** `chat@sim-sync` (`true`) and `chat@sim-send-wait-hours` (`72`) ([Run-Deploy](../Run-Deploy.md)).
 
 ## Connect
@@ -41,7 +42,8 @@ signed in, turns the sync on:
   the SIM's in the check-in, and leaves it out of a group's key;
 - the phone posts `simBridge` with its install id, its name, its SIM lines and whether it has a push service, and
   starts the import;
-- the phone posts `simBridge` again at each start, as a check-in.
+- the phone posts `simBridge` again at each start, as a check-in, and when its push registration with that server comes
+  or goes (so `pushService` follows).
 
 The row's Import again posts every thread again from the start: what the server has already is a duplicate it drops.
 
@@ -172,9 +174,11 @@ may send it again. A late `sent` from the phone still accepts it.
 
 The phone notifies of its own texts. So the push worker leaves the bridge's phone (its `deviceLoginKey`) out of the
 message pushes of its own SIM rooms, and sends it the room's clear when its user reads the room elsewhere. That clear
-(`kind` clear, the server's room id) also names the room's key on the phone's bridge (`simRoom`): the app hands it to
-its SIM texts (`moqui-mobile` `push.rs`, a `simClear`), which mark the phone's thread of that key read and cancel its
-notification.
+(`kind` clear, the server's room id) also names, in its sealed part, the room's key on the phone's bridge (`simRoom`)
+and the origin date of the newest SIM text read (`simReadDate`, epoch ms, the date of its `s:`/`m:<_id>:<date>` id).
+The app hands it to its SIM texts (`moqui-mobile` `push.rs`, a `simClear`), which mark the phone's thread of that key
+read up to that date, and cancel its notification only when nothing newer is unread: a clear comes at normal priority,
+maybe minutes late, and a text that came meanwhile (a code) stays unread and notified.
 
 A text with a one-time code (a word of one and 4 to 8 digits) is hidden on a secure lock screen, and its notification
 has Copy code, which puts the code on the clipboard marked sensitive.
@@ -190,8 +194,8 @@ The phone APK's `sim-sms` plugin (`crates/tauri-plugin-sim-sms`) is the default 
   PDUs made and read in the plugin's Rust;
 - a received MMS downloads by itself; on mobile data it waits for Download when the phone check's "Picture messages on
   mobile data" is off (on by default, kept in the plugin's state; the MMSC is told it is deferred). One that does not
-  download stays as failed, with Retry. A Download or Retry fetches it again and tells the MMSC with an
-  m-acknowledge-ind;
+  download stays as failed, with Retry, and the MMSC is told it is deferred. A Download or Retry fetches it again and
+  answers with an m-acknowledge-ind of the fetched message's own Transaction-ID (none when it has none);
 - the phone APK's first start beside the default APK says to remove that one, so notifications do not come twice; the
   phone check says so until it has gone. The last sign-out while MR Moqui is still the texting app (or the phone app)
   says so, with Change, which opens Android's default apps settings: no app can give a role back by itself;
@@ -246,8 +250,8 @@ shows none:
 | `importAgain()` | | `{state: started, threads}` or `{state: off}` |
 | `lines()` | | `{simList: [{subId, slot, carrier, number, countryIso}]}`, `number` empty for a SIM that says none and was given none |
 | `threads({limit})` | `limit` 200 | `{threads: [{threadId, key, numbers, snippet, date, unreadCount, subId, outgoing, blocked}]}`: `key` the room key above, `numbers` the other members' keys, `date` epoch ms, `outgoing` the last message is the user's, `blocked` a number on a Blocked list |
-| `thread({threadId, before, limit})` | `before` epoch ms or null, `limit` 50 | `{messages: [{id, date, text, outgoing, status, sender, subId, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed, or for an MMS not fetched downloading, notDownloaded (Download) or downloadFailed (Retry); `sender` a group member's key; `subId` its SIM, which a dual-SIM phone shows; a picture only as a `data:image/...;base64,` URL |
-| `send({threadId, numbers, text, subId, files})` | `threadId` null for a new thread; `subId` the composer's pick on a dual-SIM phone; `files` at most 10, `[{file, name, contentType}]` kept first in the app's store (`drafts.saveFile`) or `[{shared}]` shared from Android, sent as an MMS | `{id, threadId}`, or `{reasonCode}` (`mediaTooLarge`, `noFile`, ...) |
+| `thread({threadId, before, limit})`, or `thread({shared})` | `before` epoch ms or null, `limit` 50; `shared` the ids of files shared into a compose | `{shared: [{id, name, contentType, thumb}]}` for `shared`, else `{messages: [{id, date, text, outgoing, status, sender, subId, files: [{contentType, name, dataUrl}]}], more}`: `status` received, sending, sent, delivered or failed, or for an MMS not fetched downloading, notDownloaded (Download) or downloadFailed (Retry); `sender` a group member's key; `subId` its SIM, which a dual-SIM phone shows; a picture only as a `data:image/...;base64,` URL |
+| `send({threadId, numbers, text, subId, files})` | `threadId` null for a new thread; `subId` the composer's pick on a dual-SIM phone; `files` at most 10, `[{file, name, contentType}]` kept first in the app's store (`drafts.saveFile`) or `[{shared}]` shared from Android, sent as an MMS, and removed only once the send is taken (a refusal leaves them) | `{id, threadId}`, or `{reasonCode}` (`mediaTooLarge`, `noFile`, ...) |
 | `read({threadId})` | also `{threadId, download: "m:<id>"}` (Download, Retry) and `{mmsMobileData}` | anything |
 | `remove({threadId})` | | `{deleted: true}` |
 
@@ -258,8 +262,12 @@ front.
 A compose from Android (an `sms:` link, Share) opens `<root>/Chat?simTo=<numbers, by commas>&simText=<text>`: the SIM
 thread of those numbers with the text in its composer; a synced room of them with the text as its draft (never sent by
 itself); else a new thread, `sim:new`, which its first send makes on the phone. Pictures and videos shared into it
-(`SEND` with `EXTRA_STREAM`) are copied by the plugin and named by `simFiles` (its ids), in the composer of that thread,
-or, shared with no number, of the SIM thread the user opens next.
+(`SEND` with `EXTRA_STREAM`) are copied by the plugin on a thread of its own (at most 5, 10 MB in all; only another
+app's `content:` address, never one the app reads by its own rights: an authority with a user id, the app's own
+providers, or the SMS, MMS, contacts and call log providers) and named by `simFiles` (its ids), in the composer of that
+thread, each picture by its thumbnail (`thread({shared})`), or, shared with no number, of the SIM thread the user opens
+next. A conversation kept on the server (the sync on) does not take them: the page says the picture was not attached.
+The plugin keeps them a day at most, 30 MB in all, and removes one once its send is taken.
 
 ## Not confirmed
 
@@ -277,7 +285,7 @@ once and no address fetched.
 one item's, a text or a file), and a post whose items were partly rejected kept as done.
 
 `cargo test -p moqui-core --lib chat_push`: the phone left out of its room's message pushes and sent the clear, which
-names the room's key; the
+names the room's key and the newest SIM text read (not one past the read); the
 `simSend` push's fields, priority, time to live and collapse key.
 
 `basic-comms/test/BasicCommsSim.spec.js`: `simBridge` (a device key's alone, the same bridge after a new key,

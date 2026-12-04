@@ -187,3 +187,19 @@ fn a_unifiedpush_endpoint_is_https_or_in_a_debug_build_the_phones_own_loopback()
     assert!(!endpoint_taken("http://localhost:18680/upAbc?up=1", false));
     assert!(!endpoint_taken("http://127.0.0.1:18680/upAbc?up=1", false));
 }
+
+/// The accounts whose push registration came or went in a registration round: the phone APK's SIM texts check in again
+/// with each (its `pushService`), and with none other.
+#[test]
+fn a_registration_round_names_the_accounts_registered_or_let_go() {
+    let mut before = PushRecord::default();
+    before.registered.insert("a".to_string(), "P1".to_string());
+    before.registered.insert("b".to_string(), "P2".to_string());
+    let mut after = before.clone();
+    assert!(registration_changes(&before, &after).is_empty());
+    after.registered.remove("b");
+    after.registered.insert("c".to_string(), "P3".to_string());
+    // a changed registration id of one still registered says nothing new of its push service
+    after.registered.insert("a".to_string(), "P9".to_string());
+    assert_eq!(registration_changes(&before, &after), ["b", "c"]);
+}

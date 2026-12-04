@@ -1761,6 +1761,15 @@
                 return Promise.all((list || []).map((file) => Promise.resolve(drafts.saveFile(file, file.name)).then((stored) => ({ file: String(stored),
                     name: String(file.name || "file"), contentType: String(file.type || "application/octet-stream") }))));
             },
+            // the files Android shared into a compose (their ids on the link, simFiles), for the composer: [{id, name,
+            // contentType, thumb}], thumb a picture's small JPEG as data, never an address; one gone is left out
+            sharedPreviews(ids) {
+                const list = (ids || []).map(String).filter((id) => /^[0-9a-f]{32}$/.test(id));
+                if (!list.length) return Promise.resolve([]);
+                return chat.sim.ask("thread", { shared: list }).then((out) => (out && Array.isArray(out.shared) ? out.shared : []).filter((one) => one && one.id)
+                    .map((one) => ({ id: String(one.id), name: String(one.name || ""), contentType: String(one.contentType || ""),
+                        thumb: /^data:image\/jpeg;base64,/.test(String(one.thumb || "")) ? String(one.thumb) : null })));
+            },
             read(threadId) { return chat.sim.ask("read", { threadId: String(threadId) }); },
             // an MMS not fetched fetched now by hand (Download, Retry): its message id (m:<id>) in the thread
             download(threadId, messageId) { return chat.sim.ask("read", { threadId: String(threadId), download: String(messageId) }); },

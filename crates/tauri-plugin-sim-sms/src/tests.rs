@@ -202,9 +202,14 @@ impl SimHost for FakeHost {
 
     fn refresh_screening(&self) {}
 
-    fn take_file(&self, account: &str, name: &str) -> Option<Vec<u8>> {
+    fn file_bytes(&self, account: &str, name: &str) -> Option<Vec<u8>> {
         assert_eq!(account, ACCOUNT);
-        self.files.lock().unwrap().remove(name)
+        self.files.lock().unwrap().get(name).cloned()
+    }
+
+    fn remove_file(&self, account: &str, name: &str) {
+        assert_eq!(account, ACCOUNT);
+        self.files.lock().unwrap().remove(name);
     }
 
     fn push_service(&self, _account: &str) -> bool {
@@ -234,6 +239,9 @@ struct FakePhone {
     /// Threads read (`mark_read`), and MMS fetched by hand (row, thread).
     read: Mutex<Vec<i64>>,
     downloads: Mutex<Vec<(i64, i64)>>,
+    /// Threads read up to a date (`mark_read_until`), and how many rows each has unread past it.
+    read_until: Mutex<Vec<(i64, i64)>>,
+    unread_after: HashMap<i64, i64>,
 }
 
 impl Phone for FakePhone {
@@ -360,6 +368,11 @@ impl Phone for FakePhone {
     fn mark_read(&self, thread_id: i64) -> Result<(), String> {
         self.read.lock().unwrap().push(thread_id);
         Ok(())
+    }
+
+    fn mark_read_until(&self, thread_id: i64, until: i64) -> Result<i64, String> {
+        self.read_until.lock().unwrap().push((thread_id, until));
+        Ok(self.unread_after.get(&thread_id).copied().unwrap_or(0))
     }
 
     fn download(&self, row_id: i64, thread_id: i64) -> Result<(), String> {
@@ -1460,24 +1473,34 @@ fn a_send_with_files_takes_them_from_the_store_and_goes_as_an_mms() {
     let ctx = ctx(&host, &phone, &store, "s");
     let args = json!({ "threadId": 7, "numbers": ["+15550001111"], "text": "look", "subId": 1,
         "files": [{ "file": "f-1", "name": "dog.jpg", "contentType": "image/jpeg" }] });
-    let files = entry::files_of(&ctx, Some(ACCOUNT), &args).unwrap();
+    let (files, _) = entry::files_of(&ctx, Some(ACCOUNT), &args).unwrap();
     assert_eq!(
         files,
         [("image/jpeg".to_string(), "dog.jpg".to_string(), vec![7u8; 1000])]
     );
-    let sent = entry::send_with(&ctx, &args, files);
+    // a refusal (no number) leaves the file for the page to send again
+    let refused = json!({ "numbers": [], "text": "look", "files": [{ "file": "f-1", "name": "dog.jpg", "contentType": "image/jpeg" }] });
+    assert_eq!(
+        entry::send_files(&ctx, Some(ACCOUNT), &refused),
+        json!({ "reasonCode": "noNumber" })
+    );
+    assert!(host.files.lock().unwrap().contains_key("f-1"));
+    let sent = entry::send_files(&ctx, Some(ACCOUNT), &args);
     assert_eq!(sent["threadId"], 8);
     let mms = phone.mms.lock().unwrap().clone();
     assert_eq!(mms.len(), 1);
     assert_eq!(mms[0].sub_id, Some(1));
     assert_eq!(mms[0].parts[0].content_type, "image/jpeg");
     assert!(phone.texts.lock().unwrap().is_empty());
-    // taken once: the same name again, a list too long or no account is noFile
+    // removed once sent: the same name again, a list too long or no account is noFile
     assert_eq!(entry::files_of(&ctx, Some(ACCOUNT), &args), Err("noFile".to_string()));
     let many = json!({ "files": vec![json!({ "file": "f-1" }); entry::FILES_MAX + 1] });
     assert_eq!(entry::files_of(&ctx, Some(ACCOUNT), &many), Err("noFile".to_string()));
     assert_eq!(entry::files_of(&ctx, None, &args), Err("noFile".to_string()));
-    assert_eq!(entry::files_of(&ctx, None, &json!({ "text": "hi" })), Ok(Vec::new()));
+    assert_eq!(
+        entry::files_of(&ctx, None, &json!({ "text": "hi" })),
+        Ok((Vec::new(), Vec::new()))
+    );
     // a file over the carrier's limit that is no picture is refused
     host.files
         .lock()
@@ -1485,11 +1508,11 @@ fn a_send_with_files_takes_them_from_the_store_and_goes_as_an_mms() {
         .insert("f-2".to_string(), vec![1u8; 400 * 1024]);
     let video = json!({ "numbers": ["+15550001111"], "text": "",
         "files": [{ "file": "f-2", "name": "a.mp4", "contentType": "video/mp4" }] });
-    let files = entry::files_of(&ctx, Some(ACCOUNT), &video).unwrap();
     assert_eq!(
-        entry::send_with(&ctx, &video, files),
+        entry::send_files(&ctx, Some(ACCOUNT), &video),
         json!({ "reasonCode": "mediaTooLarge" })
     );
+    assert!(host.files.lock().unwrap().contains_key("f-2"), "kept after a refusal");
 }
 
 #[test]
@@ -1538,9 +1561,10 @@ fn an_mms_not_fetched_waits_on_mobile_data_when_asked_and_is_fetched_by_hand() {
 }
 
 #[test]
-fn a_clear_from_the_server_reads_the_thread_of_its_room_and_settings_open_for_the_role() {
+fn a_clear_from_the_server_reads_the_thread_of_its_room_up_to_its_date_and_settings_open_for_the_role() {
     let dir = scratch();
     let host = FakeHost::new(dir.clone());
+    let read_at = NOW - 60_000;
     let phone = FakePhone {
         threads: vec![
             ThreadInfo {
@@ -1562,13 +1586,25 @@ fn a_clear_from_the_server_reads_the_thread_of_its_room_and_settings_open_for_th
     let ctx = ctx(&host, &phone, &store, "s");
     assert!(entry::clear_in(
         &ctx,
-        &json!({ "simRoom": "g:0e6a7e662ea405b9a42edd35a0841a99" })
+        &json!({ "simRoom": "g:0e6a7e662ea405b9a42edd35a0841a99", "simReadDate": read_at })
     ));
-    assert!(entry::clear_in(&ctx, &json!({ "simRoom": "+15550001111" })));
-    assert_eq!(*phone.read.lock().unwrap(), [8, 7]);
-    assert!(!entry::clear_in(&ctx, &json!({ "simRoom": "+15550003333" })));
+    assert!(entry::clear_in(
+        &ctx,
+        &json!({ "simRoom": "+15550001111", "simReadDate": read_at })
+    ));
+    // up to the newest text read there, never the whole thread: a newer text (a code) stays unread and notified
+    assert_eq!(*phone.read_until.lock().unwrap(), [(8, read_at), (7, read_at)]);
+    assert!(phone.read.lock().unwrap().is_empty());
+    assert!(!entry::clear_in(
+        &ctx,
+        &json!({ "simRoom": "+15550003333", "simReadDate": read_at })
+    ));
     assert!(!entry::clear_in(&ctx, &json!({ "chatRoomId": "R1" })));
-    assert_eq!(phone.read.lock().unwrap().len(), 2);
+    assert!(
+        !entry::clear_in(&ctx, &json!({ "simRoom": "+15550001111" })),
+        "no date: nothing read"
+    );
+    assert_eq!(phone.read_until.lock().unwrap().len(), 2);
     assert!(host.told.lock().unwrap().iter().any(|what| what == "simChanged"));
     // the last sign-out's Change: Android's default apps settings, with no role dialog
     assert_eq!(
@@ -1587,25 +1623,69 @@ fn a_picture_shared_into_a_compose_is_kept_by_its_id_and_sent_once() {
     // the Kotlin's copy of a SEND's EXTRA_STREAM, outside the crate's directory
     let copied = dir.join("cache-copy");
     std::fs::write(&copied, [9u8; 64]).unwrap();
-    let payload = entry::compose_in(
+    let thumb = "data:image/jpeg;base64,AAAA";
+    let payload = share::compose_in(
         &store,
         &json!({ "numbers": [], "text": "",
-            "files": [{ "path": copied.to_string_lossy(), "name": "cat.jpg", "contentType": "image/jpeg" },
+            "files": [{ "path": copied.to_string_lossy(), "name": "cat.jpg", "contentType": "image/jpeg", "thumb": thumb },
                 { "path": dir.join("gone").to_string_lossy(), "name": "x.jpg", "contentType": "image/jpeg" }] }),
     );
     let ids = payload["files"].as_array().unwrap();
     assert_eq!(ids.len(), 1, "a file that is not there is left out: {payload}");
     assert!(!copied.exists(), "moved, not copied");
     let id = ids[0].as_str().unwrap();
+    // the composer's preview: the picture's thumbnail and name
+    assert_eq!(
+        entry::thread_in(&ctx, &json!({ "shared": [id, "0123456789abcdef0123456789abcdef"] })).unwrap(),
+        json!({ "shared": [{ "id": id, "name": "cat.jpg", "contentType": "image/jpeg", "thumb": thumb }] })
+    );
+    // a refused send leaves it; a send taken removes it
+    let refused = json!({ "numbers": [], "text": "", "files": [{ "shared": id }] });
+    assert_eq!(
+        entry::send_files(&ctx, None, &refused),
+        json!({ "reasonCode": "noNumber" })
+    );
     let args = json!({ "numbers": ["+15550001111"], "text": "", "files": [{ "shared": id }] });
-    let files = entry::files_of(&ctx, None, &args).unwrap();
+    let (files, _) = entry::files_of(&ctx, None, &args).unwrap();
     assert_eq!(
         files,
         [("image/jpeg".to_string(), "cat.jpg".to_string(), vec![9u8; 64])]
     );
-    assert_eq!(entry::send_with(&ctx, &args, files)["threadId"], 8);
-    // taken once; an id that is no id is refused
+    assert_eq!(entry::send_files(&ctx, None, &args)["threadId"], 8);
     assert_eq!(entry::files_of(&ctx, None, &args), Err("noFile".to_string()));
     let bad = json!({ "files": [{ "shared": "../state.json" }] });
     assert_eq!(entry::files_of(&ctx, None, &bad), Err("noFile".to_string()));
+}
+
+#[test]
+fn the_shared_files_keep_within_their_cap_and_go_after_a_day() {
+    let dir = scratch();
+    let store = synced(&dir);
+    let big = dir.join("big");
+    std::fs::write(&big, vec![0u8; usize::try_from(share::SHARED_MAX_BYTES).unwrap() - 10]).unwrap();
+    let small = dir.join("small");
+    std::fs::write(&small, [1u8; 64]).unwrap();
+    let payload = share::compose_in(
+        &store,
+        &json!({ "numbers": ["+15550001111"], "files": [{ "path": big.to_string_lossy() }, { "path": small.to_string_lossy() }] }),
+    );
+    assert_eq!(
+        payload["files"].as_array().map(Vec::len),
+        Some(1),
+        "past the cap: left out"
+    );
+    assert!(small.exists(), "the one left out stays for the Kotlin to remove");
+    // a day old: swept
+    let shared = dir.join("sim-sms").join("shared");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    for entry in std::fs::read_dir(&shared).unwrap().flatten() {
+        std::fs::File::options()
+            .write(true)
+            .open(entry.path())
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    share::sweep(&store);
+    assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 0);
 }

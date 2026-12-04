@@ -2225,6 +2225,13 @@ test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and net
         const files = [{ file: "f-1", name: "dog.jpg", contentType: "image/jpeg" }];
         assert.deepEqual(await sim.send(rows[0], "", { files, subId: 2 }), { sent: true, id: "s:99:5000", threadId: null });
         assert.deepEqual(asked.filter((call) => call[0] === "send")[1][1], { threadId: "11", numbers: ["+15553331001"], text: "", subId: 2, files });
+        // a picture shared into a compose: its preview from the app, a thumbnail only as data
+        window.moquiDesktop.sim.thread = (args) => Promise.resolve(args.shared ? { shared: [
+            { id: "0123456789abcdef0123456789abcdef", name: "cat.jpg", contentType: "image/jpeg", thumb: "data:image/jpeg;base64,AAAA" },
+            { id: "fedcba9876543210fedcba9876543210", name: "a.mp4", contentType: "video/mp4", thumb: "https://example.com/x.jpg" }] } : {});
+        assert.deepEqual((await sim.sharedPreviews(["0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210", "../x"])).map((one) => [one.name, one.thumb]),
+            [["cat.jpg", "data:image/jpeg;base64,AAAA"], ["a.mp4", null]]);
+        assert.deepEqual(await sim.sharedPreviews(["../x"]), []);
         // a blocked number's thread: a row of Spam & blocked, not the rail
         const split = sim.splitRooms(sim.threadRooms([{ threadId: "15", key: "+15553331005", numbers: ["+15553331005"], date: 500, blocked: true }].concat(threads), [], "ann"));
         assert.deepEqual(split.spamRooms.map((room) => [room.chatRoomId, room.filtered]), [["sim:15", "blocked"]]);
