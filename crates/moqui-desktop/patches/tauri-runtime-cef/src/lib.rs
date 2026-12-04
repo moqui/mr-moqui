@@ -36,6 +36,9 @@ mod sandbox;
 /// Helpers for the Chromium command line the runtime hands to CEF.
 mod switches;
 mod tauri_ext;
+// MR Moqui patch: the application's hooks into a web content browser (patches/README.md)
+mod web_hooks;
+pub use web_hooks::*;
 mod webview;
 pub use devtools::{DevToolsMessageIdExhausted, allocate_devtools_message_id};
 pub use frame::{FrameEvent, FrameEventHandler, FrameEventKind};

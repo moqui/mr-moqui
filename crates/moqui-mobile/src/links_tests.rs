@@ -29,7 +29,10 @@ fn only_a_link_to_a_host_of_the_build_is_the_pages() {
     assert!(!is_page_link(&url("https://example.com:8443/a"), &hosts));
     assert!(!is_page_link(&url("javascript:alert(1)"), &hosts));
     assert!(!is_page_link(&url("org.moqui.mobile:/sso?code=1"), &hosts));
-    assert!(!is_page_link(&url(&format!("https://example.com/{}", "a".repeat(LINK_MAX))), &hosts));
+    assert!(!is_page_link(
+        &url(&format!("https://example.com/{}", "a".repeat(LINK_MAX))),
+        &hosts
+    ));
     // a build with no hosts takes none
     assert!(!is_page_link(&url("https://example.com/a"), &[]));
 }

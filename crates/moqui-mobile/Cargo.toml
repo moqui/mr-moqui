@@ -23,6 +23,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 moqui-client = { path = "../moqui-client", features = ["mesh"] }
 moqui-mesh = { path = "../moqui-mesh", default-features = false }
 moqui-client-tauri = { path = "../moqui-client-tauri" }
+# The fill rules of the autofill service (src/autofill.rs, plans/Autofill-Tools.md §3.12): an app by its package and signature
+moqui-vault = { path = "../moqui-vault", features = ["fill"] }
+zeroize = "1.9"
 # http: PublicOnly, the resolver of the web request and the media relay (src/web.rs)
 moqui-lib = { path = "../moqui-lib", features = ["http"] }
 # The same Tauri as the desktop app; here on the wry runtime (the platform WebView), which tauri::mobile_entry_point

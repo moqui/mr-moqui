@@ -14,6 +14,8 @@ type CefOsEvent<'a> = Option<&'a mut cef::sys::MSG>;
 wrap_keyboard_handler! {
   pub struct TauriCefKeyboardHandler {
     devtools_enabled: bool,
+    // MR Moqui patch: the application's key hook of a web content browser
+    key_hook: Option<std::sync::Arc<crate::WebKeyHook>>,
   }
 
   impl KeyboardHandler {
@@ -24,6 +26,15 @@ wrap_keyboard_handler! {
       _os_event: CefOsEvent<'_>,
       _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
     ) -> ::std::os::raw::c_int {
+      // MR Moqui patch: the application sees a web content browser's key first, and may take it from the page
+      if let (Some(hook), Some(event)) = (&self.key_hook, event) {
+        if hook(&crate::WebKey::from_cef(event)) {
+          if let Some(is_keyboard_shortcut) = _is_keyboard_shortcut {
+            *is_keyboard_shortcut = 1;
+          }
+          return 1;
+        }
+      }
       // If devtools is disabled, block devtools keyboard shortcuts.
       if !self.devtools_enabled {
         let Some(event) = event else {

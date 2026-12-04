@@ -18,6 +18,8 @@ mod context_menu;
 mod display;
 mod download;
 mod drag;
+// MR Moqui patch: a find's results to the application (web content)
+mod find;
 mod frame;
 mod keyboard;
 mod life_span;
@@ -25,6 +27,7 @@ mod load;
 mod permission;
 // MR Moqui patch
 pub use permission::grant_next_desktop_capture;
+pub(crate) use permission::allow_media_settings;
 mod process;
 
 use command::{TauriCefCommandHandler, TauriCefCommandHandlerArgs};
@@ -87,6 +90,8 @@ wrap_with_args! {
     // MR Moqui patch: the webview's `CefWebviewAttributes::web_content` and `request_filter`, which its popups keep.
     web_content: bool,
     request_filter: Option<Arc<crate::WebRequestFilter>>,
+    // MR Moqui patch: the application's hooks of a web content browser, which its popups keep
+    web_hooks: Option<Arc<crate::WebContentHooks>>,
     initial_url: Option<String>,
     devtools_enabled: bool,
     zoom_hotkeys_enabled: bool,
@@ -140,8 +145,15 @@ wrap_with_args! {
             self.context.certificate_errors
           },
           request_filter: self.request_filter.clone(),
+          auth_hook: self.web_hooks.as_ref().and_then(|hooks| hooks.auth.clone()),
         },
       ))
+    }
+
+    // MR Moqui patch: a find's results go to the application
+    fn find_handler(&self) -> Option<FindHandler> {
+      let hook = self.web_hooks.as_ref().and_then(|hooks| hooks.find_result.clone())?;
+      Some(find::TauriCefFindHandler::new(hook))
     }
 
     fn life_span_handler(&self) -> Option<LifeSpanHandler> {
@@ -162,6 +174,7 @@ wrap_with_args! {
       let family = self.popup_family.clone();
       let web_content = self.web_content;
       let request_filter = self.request_filter.clone();
+      let web_hooks = self.web_hooks.clone();
       let create_popup: Arc<life_span::PopupClientFactory> = Arc::new(move |opener, state| {
         let events = state.clone();
         TauriCefBrowserClient::build(TauriCefBrowserClientArgs {
@@ -171,6 +184,7 @@ wrap_with_args! {
           label: label.clone(),
           web_content,
           request_filter: request_filter.clone(),
+          web_hooks: web_hooks.clone(),
           initial_url: None,
           devtools_enabled,
           zoom_hotkeys_enabled,
@@ -270,7 +284,10 @@ wrap_with_args! {
     }
 
     fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-      Some(TauriCefKeyboardHandler::new(self.devtools_enabled))
+      Some(TauriCefKeyboardHandler::new(
+        self.devtools_enabled,
+        self.web_hooks.as_ref().and_then(|hooks| hooks.key.clone()),
+      ))
     }
 
     fn command_handler(&self) -> Option<CommandHandler> {
@@ -287,6 +304,7 @@ wrap_with_args! {
     fn permission_handler(&self) -> Option<PermissionHandler> {
       Some(TauriCefPermissionHandler::new(
         self.handlers.permission_request_handler.clone(),
+        self.web_hooks.as_ref().and_then(|hooks| hooks.permission.clone()),
       ))
     }
 

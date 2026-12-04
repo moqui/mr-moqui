@@ -570,6 +570,41 @@ pub(crate) fn call_state(
     Ok(())
 }
 
+/// The shell's call `callSessionId`'s microphone (plans/Autofill-Tools.md §3.9, AT7): the call's notification shows
+/// Mute or Unmute by it ([`call_notice`]). The shell's only.
+#[tauri::command(async)]
+pub(crate) fn call_status(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    call_session_id: String,
+    muted: bool,
+    push_to_talk: bool,
+    talking: bool,
+) -> Result<(), String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let id = crate::calls::call_id(&call_session_id).ok_or("Not a call id")?;
+    let notice = call_notice(muted, push_to_talk, talking);
+    #[cfg(target_os = "android")]
+    crate::android::page_call_mute(id, notice)?;
+    #[cfg(not(target_os = "android"))]
+    log::info!("The call {id}'s notification: {notice}");
+    Ok(())
+}
+
+/// What the call's notification offers for the microphone: `unmute` while it is muted, `mute` while it is on, `none`
+/// with push-to-talk (a notification's button cannot be held; the call's screen has Hold to talk).
+pub(crate) fn call_notice(muted: bool, push_to_talk: bool, _talking: bool) -> &'static str {
+    match (push_to_talk, muted) {
+        (true, _) => "none",
+        (false, true) => "unmute",
+        (false, false) => "mute",
+    }
+}
+
 /// A call's name as a car or a watch shows it: one line, at most 80 characters, no control characters.
 pub(crate) fn call_name(name: Option<&str>) -> String {
     clip(name.unwrap_or(""), 80).trim().to_string()

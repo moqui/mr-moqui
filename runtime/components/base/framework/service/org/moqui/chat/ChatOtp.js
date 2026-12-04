@@ -141,6 +141,33 @@ function keep(p) {
   return { kept: true }
 }
 
+/**
+ * get#RecentCodes (plans/Autofill-Tools.md §3.7): the codes found in texts to the caller's rooms in the last `minutes`
+ * (10 by default, 1 to 30), newest first, at most 5, for the desktop's code fill to offer beside a one-time-code field.
+ * Only the caller's own rooms, which they have not left; a redacted message or one gone by its expiry is not answered.
+ */
+function recent(p) {
+  const minutes = Math.min(30, Math.max(1, Number(p.minutes) || 10))
+  const since = new Date(Number(ec.user.nowTimestamp) - minutes * 60000)
+  const rooms = Array.from(find(MEMBER).condition('userId', ec.user.userId).condition('leftDate', null).selectField('chatRoomId').list())
+    .map((row) => row.chatRoomId)
+  if (!rooms.length) return { codeList: [] }
+  const rows = find(EVENT).condition('chatRoomId', 'in', rooms).condition('eventTypeEnumId', 'CetMessage').condition('senderUserId', null)
+    .condition('redactedDate', null).condition('sentDate', '>=', since).orderBy('-sentDate').limit(50).list()
+  const now = Number(ec.user.nowTimestamp)
+  const codes = []
+  for (const row of Array.from(rows)) {
+    if (codes.length >= 5) break
+    if (row.expireDate && Number(row.expireDate) <= now) continue
+    const otp = parse(row.contentJson).otp
+    if (!otp || !otp.code) continue
+    const room = find('moqui.chat.ChatRoom').condition('chatRoomId', row.chatRoomId).selectField('roomName').one()
+    codes.push({ code: String(otp.code), chatRoomId: row.chatRoomId, eventSeq: Number(row.eventSeq),
+      roomName: (room && room.roomName) || '', sentDate: Number(row.sentDate) })
+  }
+  return { codeList: codes }
+}
+
 /** set#RoomScreenSecure: the caller's own choice to block screenshots in an encrypted room they are in. */
 function roomScreen(p) {
   const member = find(MEMBER).condition({ chatRoomId: p.chatRoomId, userId: ec.user.userId }).condition('leftDate', null).forUpdate(true).one()
@@ -150,7 +177,7 @@ function roomScreen(p) {
   return { screenSecure: member.screenSecure === 'Y' }
 }
 
-const operations = { detect: detectOp, mark, keep, roomScreen }
+const operations = { detect: detectOp, mark, keep, recent, roomScreen }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown chat privacy operation ' + op)

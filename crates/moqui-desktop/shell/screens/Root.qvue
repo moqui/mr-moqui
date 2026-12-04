@@ -261,6 +261,25 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The notification check (plans/archive/Comms-Messaging.md §7.6): what the device says of its notifications (the host's
         pushCheck), each item with its fix, and a test notification through the server's full push path (pushTest) with
         the time it took to arrive. -->
+    <!-- Share to (plans/Autofill-Tools.md §3.12): a text another app shared to the phone's app (moqui-mobile share.rs), to
+        today's note in Knowledge, a task, a chat room or a mail; nothing goes anywhere until the person picks -->
+    <q-dialog v-model="shareBox.open">
+        <q-card class="m-shell-share" style="min-width: 300px; max-width: 520px">
+            <q-card-section class="text-h6">{{t('Share to')}}</q-card-section>
+            <q-card-section class="q-pt-none text-caption ellipsis-3-lines m-shell-share-text">{{shareBox.subject ? shareBox.subject + ': ' : ''}}{{shareBox.text}}</q-card-section>
+            <q-list>
+                <q-item clickable class="m-shell-share-note" @click="shareToNote"><q-item-section avatar><q-icon name="sym_o_edit_note"></q-icon></q-item-section>
+                    <q-item-section>{{t("Today's note in Knowledge")}}</q-item-section></q-item>
+                <q-item v-if="shareTaskItem" clickable class="m-shell-share-task" @click="shareToTask"><q-item-section avatar><q-icon name="sym_o_task_alt"></q-icon></q-item-section>
+                    <q-item-section>{{t('A task')}}</q-item-section></q-item>
+                <q-item v-if="componentOf('chat')" clickable class="m-shell-share-chat" @click="shareTo('/Chat', { shareText: shareFull })"><q-item-section avatar><q-icon name="sym_o_chat"></q-icon></q-item-section>
+                    <q-item-section>{{t('A chat room')}}</q-item-section></q-item>
+                <q-item v-if="componentOf('compose')" clickable class="m-shell-share-mail" @click="shareTo('/Inbox/Compose', { subject: shareBox.subject, body: shareBox.text })"><q-item-section avatar><q-icon name="sym_o_mail"></q-icon></q-item-section>
+                    <q-item-section>{{t('A mail')}}</q-item-section></q-item>
+            </q-list>
+            <q-card-actions align="right"><q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn></q-card-actions>
+        </q-card>
+    </q-dialog>
     <q-dialog v-model="pushBox.open">
         <q-card class="m-shell-push-check">
             <q-card-section class="text-h6">{{t('Notifications on this device')}}</q-card-section>
@@ -449,7 +468,10 @@ module.exports = {
             // and whether the server's start page waits for the server (offline, goHome)
             startReplaced: null, startWaiting: false,
             // what the client's screens ask of m-qapps-root's: the quick-create dialog (here its screen opens in an app window)
-            quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false,
+            quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false, browseLeft: null,
+            // a share from another app (moqui.sim.told 'shared'): its id, text and subject; the ids taken, so a share told
+            // again at a load opens once
+            shareBox: { open: false, id: null, text: '', subject: '' }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false, assistOn: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
@@ -723,6 +745,10 @@ module.exports = {
                 this.callsOn ? { key: 'dialer', view: 'dialer', icon: 'sym_o_dialpad', label: t('Dialer'), link: this.commsLink + '/Calls/Dialer' } : null]
                 .filter((item) => item && this.componentOf(item.view));
         },
+        // a share's whole text: its subject and its text
+        shareFull() { return (this.shareBox.subject ? this.shareBox.subject + '\n' : '') + this.shareBox.text; },
+        // the + menu's task, for a share
+        shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
@@ -840,9 +866,40 @@ module.exports = {
         }
     },
     methods: {
+        // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
+        onBrowse(event) {
+            const detail = (event && event.detail) || {};
+            if (detail.column) {
+                const item = detail.tab ? this.commsItems.find((one) => one.key === detail.tab) : null;
+                if (item && this.view !== item.view) {
+                    if (this.browseLeft == null) this.browseLeft = this.view ? location.pathname + location.search : '';
+                    this.setUrl(item.link);
+                }
+            } else if (this.browseLeft != null) {
+                const back = this.browseLeft;
+                this.browseLeft = null;
+                if (back) this.setUrl(back);
+            }
+        },
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/Autofill-Tools.md §3.10): the kind
+        // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
+        onPageContext(event) {
+            const detail = (event && event.detail) || {};
+            const url = String(detail.url || '');
+            if (!/^https?:\/\//i.test(url)) return;
+            const item = this.quickCreateItems.find((one) => one.kind === detail.open);
+            if (!item) { this.$q.notify({ type: 'info', message: t('No app here makes one of those'), timeout: 6000 }); return; }
+            const params = { pageUrl: url };
+            if (detail.title) params.pageTitle = String(detail.title).slice(0, 300);
+            if (detail.text) params.pageText = String(detail.text).slice(0, 4000);
+            const search = moqui.objToSearch(params);
+            host().openRemote(this.getLinkPath(item.url + (item.url.indexOf('?') > 0 ? '&' : '?') + search)).catch((err) => this.failed(err));
+        },
         // what the phone APK's host tells the page (moqui.sim.told, as a moqui-sim-told event): a carrier call's state
         onSimTold(event) {
             const told = event && event.detail;
+            if (told && told.what === 'shared') { this.onShared(told.json || {}); return; }
             if (!told || told.what !== 'simCall') return;
             const call = told.json || {};
             this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
@@ -850,6 +907,39 @@ module.exports = {
             this.simCallNow = Date.now();
             if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
             if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
+        },
+        // a text another app shared: the Share to dialog, once for each share
+        onShared(share) {
+            const id = String(share.id || '');
+            if (!id || this.sharesTaken[id] || !String(share.text || '').trim()) return;
+            this.sharesTaken[id] = true;
+            this.shareBox = { open: true, id, text: String(share.text).slice(0, 20000), subject: String(share.subject || '').slice(0, 300) };
+        },
+        // the share's first web address, as its source
+        shareLink() { const found = /https?:\/\/[^\s<>"]+/i.exec(this.shareBox.text); return found ? found[0] : ''; },
+        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text
+        shareToNote() {
+            const text = this.shareBox.text.replace(/[\\`*_\[\]<>#|]/g, (c) => '\\' + c);
+            const params = { markdown: text, sourceTitle: this.shareBox.subject || t('Shared'), sourceUrl: this.shareLink() };
+            this.shareBox.open = false;
+            moqui.request('/rest/s1/moqui/wiki/capture', { method: 'POST', params }).then(() => {
+                this.$q.notify({ type: 'positive', message: t("Kept in today's note"), timeout: 4000 });
+            }, (err) => this.failed(err));
+        },
+        // a task of the share: the + menu's task in an app window, the share as its page context
+        shareToTask() {
+            const item = this.shareTaskItem;
+            if (!item) return;
+            const params = { pageTitle: this.shareBox.subject || this.shareBox.text.slice(0, 120), pageText: this.shareBox.text.slice(0, 4000) };
+            const link = this.shareLink();
+            if (link) params.pageUrl = link;
+            this.shareBox.open = false;
+            host().openRemote(this.getLinkPath(item.url + (item.url.indexOf('?') > 0 ? '&' : '?') + moqui.objToSearch(params))).catch((err) => this.failed(err));
+        },
+        // a comms screen of this shell with the share as its parameters (Chat's shareText, Compose's subject and body)
+        shareTo(path, params) {
+            this.shareBox.open = false;
+            this.setUrl(this.commsLink + path + '?' + moqui.objToSearch(params));
         },
         // the call bar's tap: the call's own screen
         openSimCall() {
@@ -1426,6 +1516,11 @@ module.exports = {
         if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
         this.onSimToldEvent = (event) => this.onSimTold(event);
         window.addEventListener('moqui-sim-told', this.onSimToldEvent);
+        // the desktop app's web tabs: the side panel (moqui-browse) and a page for quick create (moqui-page-context)
+        this.onBrowseEvent = (event) => this.onBrowse(event);
+        this.onPageContextEvent = (event) => this.onPageContext(event);
+        window.addEventListener('moqui-browse', this.onBrowseEvent);
+        window.addEventListener('moqui-page-context', this.onPageContextEvent);
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
         // my presence on the tray, as m-qapps-root hands it
@@ -1446,6 +1541,8 @@ module.exports = {
     },
     unmounted() {
         if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
+        if (this.onBrowseEvent) window.removeEventListener('moqui-browse', this.onBrowseEvent);
+        if (this.onPageContextEvent) window.removeEventListener('moqui-page-context', this.onPageContextEvent);
         if (this.simCallTimer) clearInterval(this.simCallTimer);
         clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);

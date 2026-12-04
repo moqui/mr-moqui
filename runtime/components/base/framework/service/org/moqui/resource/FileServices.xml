@@ -1415,6 +1415,60 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="capture" noun="File">
+        <description>A screenshot or a PDF of a web page the desktop app made (plans/Autofill-Tools.md §3.10) kept in the
+            user's personal drive, in its Captures folder, named by the page's title and the time; refused past the
+            drive's quota, as upload#Resource counts. At most 20 MB, a PNG or a PDF only. Out: driveId, path.</description>
+        <in-parameters>
+            <parameter name="contentType" required="true"><description>image/png or application/pdf</description></parameter>
+            <parameter name="data" required="true"><description>The bytes, in base64</description></parameter>
+            <parameter name="title" allow-html="any"><description>The page's title, as it has it</description></parameter>
+            <parameter name="sourceUrl"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const EXTENSIONS = {'image/png': 'png', 'application/pdf': 'pdf'}
+            const extension = EXTENSIONS[String(contentType || '').toLowerCase()]
+            if (!extension) { ec.message.addError(ec.l10n.localize('A capture is a PNG or a PDF')); return }
+            let bytes
+            try { bytes = StringUtilities.base64Decode(String(data || '')) } catch (err) { bytes = null }
+            if (!bytes || !bytes.length) { ec.message.addError(ec.l10n.localize('Nothing to keep: the capture is empty')); return }
+            if (bytes.length > 20 * 1024 * 1024) { ec.message.addError(ec.l10n.localize('A capture is at most 20 MB')); return }
+            // the file's start says what it is: a PNG's signature, a PDF's header
+            const png = [0x89, 0x50, 0x4e, 0x47].every((b, i) => bytes[i] === b)
+            const pdf = [0x25, 0x50, 0x44, 0x46].every((b, i) => bytes[i] === b)
+            if (extension === 'png' ? !png : !pdf) { ec.message.addError(ec.l10n.localize('The capture is not the file it says it is')); return }
+            const drive = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call()
+            if (ec.message.hasError() || !drive.driveId) return
+            driveId = drive.driveId
+            // a name of the title's words alone (no path, no #, no control character), and the time
+            const words = String(title || sourceUrl || ec.l10n.localize('Web page')).replace(/[\u0000-\u001f\u007f\/\\#?:*"<>|]+/g, ' ')
+                .replace(/\s+/g, ' ').trim().slice(0, 80) || ec.l10n.localize('Web page')
+            path = 'Captures/' + words + ' ' + ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HHmmss') + '.' + extension
+            const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId, path}).call()
+            if (!access.drive || !access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
+            const root = access.drive.rootLocation.replace(/\/+$/, '')
+            if (access.drive.quotaBytes != null) {
+                const used = ec.resource.getTreeSize(root) + Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
+                    .parameter('userId', access.drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0)
+                if (used + bytes.length > access.drive.quotaBytes) {
+                    ec.message.addError(ec.l10n.localize('Save refused: it would pass the quota of drive') +
+                        ` ${access.drive.driveName} (${access.drive.quotaBytes} bytes; ${used} used, ${bytes.length} more)`)
+                    return
+                }
+            }
+            const note = ec.l10n.localize('Captured') + ': ' + String(title || sourceUrl || '').replace(/[\u0000-\u001f\u007f<>&"]+/g, ' ').trim().slice(0, 200)
+            ec.resource.putContent(`${root}/${path}`, bytes, note)
+            const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
+            recent.setFields({userId: ec.user.userId, driveId, path, lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
+            recent.createOrUpdate()
+            ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId, pathList: [path]}).disableAuthz().call()
+        ]]></script></actions>
+    </service>
+
     <service verb="create" noun="Folder">
         <description>A new folder in a folder of a drive (on a git drive with a .gitkeep, as git keeps no empty folder).
             Edit permission.</description>

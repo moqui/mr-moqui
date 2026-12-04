@@ -616,6 +616,27 @@ and year, D10), a card only into an https frame of an https page. A form's sign-
 generated password (`generate_password`: 20 characters of the OS's random source, every class) goes only into the
 form's new-password fields.
 
+An operational vault's items are listed to a member with its reveal role by their clear columns alone (name, type,
+binding); a pick of one is `reveal#VaultItem` (a `VeReveal`), and its body is held for two minutes for the fill and
+its code, then dropped (`host_reveal`). An item is never changed from here.
+
+On Android (§3.12) the autofill service asks the same session through `src/autofill.rs`: an app matches an item only
+by a URI `androidapp://<package>#sha256=<signing certificate>`, and a site only when a known browser, by its release
+signature, names it (`moqui_vault::fill::app`).
+
+### Passkeys
+
+A `passkey` item (§3.13) is a WebAuthn credential the vault makes when a site asks the desktop app's web tab for one:
+the site (`rpId`), the user, the credential id and the user handle in its fields, and its ES256 private key (P-256)
+made in the module and kept in the body wrapped under the item key with its own purpose (`passkey-key`). The vault
+screens and `item_open` see only the wrap; `passkey_create` makes the key and answers what the site gets (the `none`
+attestation, the authenticator data with the flags of a present, verified user of a synced vault and a zero counter),
+and `passkey_assert` signs an assertion for the item's own relying party alone. When an item key is made again (its
+first write after a key-version change) `item_seal` rewraps the key from the old item key, and refuses a passkey body
+it cannot rewrap, so no key the module did not make is planted. A passkey copied to another vault does not open there.
+The host checks the relying party against the origin Chromium reports (`fill::rp_id_valid`) and makes the client data
+itself. The known-answer vectors have one (`passkey`), which the browser module answers too.
+
 ## Tests and vectors
 
 `cargo test -p moqui-vault` runs the crate's tests, one for each refusal above, and compares the known-answer

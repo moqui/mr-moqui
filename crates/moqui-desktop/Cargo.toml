@@ -42,6 +42,9 @@ moqui-lib = { path = "../moqui-lib", features = ["age"] }
 moqui-client = { path = "../moqui-client" }
 # The client's Tauri glue the mobile app shares: the shell's commands, the outbox and drafts commands, the schemes' answer.
 moqui-client-tauri = { path = "../moqui-client-tauri" }
+# The fill's rules (plans/Autofill-Tools.md §3.4), already linked through moqui-client: a site's name as people read it, the
+# passkeys' relying party check.
+moqui-vault = { path = "../moqui-vault", features = ["fill"] }
 # The client's device keys in the OS key store (src/client/keystore.rs): keyring-core, with the store of each OS below,
 # as keyring 4 advises an app that picks its stores.
 keyring-core = "1"

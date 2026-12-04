@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::site::{ascii_host, parse, parse_item, punycode};
+use super::site::{ascii_host, parse, parse_item, punycode, unicode_host};
 use super::suffix::{public_suffix, registrable_domain};
 use super::*;
 
@@ -74,6 +74,12 @@ fn a_name_outside_ascii_is_punycode() {
         assert_eq!(punycode(label).as_deref(), Some(encoded), "{label}");
     }
     assert_eq!(ascii_host("Bücher.Example.").as_deref(), Some("xn--bcher-kva.example"));
+    // and back, for the chrome to show beside the ASCII form; a label that does not decode stays
+    assert_eq!(unicode_host("xn--bcher-kva.example"), "bücher.example");
+    assert_eq!(unicode_host("login.xn--e1afmkfd.xn--55qx5d"), "login.пример.公司");
+    assert_eq!(unicode_host("xn--mnchen-3ya.de"), "münchen.de");
+    assert_eq!(unicode_host("xn--!!.example"), "xn--!!.example");
+    assert_eq!(unicode_host("example.com"), "example.com");
     assert_eq!(ascii_host("EXAMPLE.com").as_deref(), Some("example.com"));
     for bad in ["", ".", "a b.com", "a..com", "exa<mple.com"] {
         assert_eq!(ascii_host(bad), None, "{bad:?}");
@@ -274,4 +280,104 @@ fn an_item_s_uris_are_strings_or_objects_with_a_mode() {
         ]
     );
     assert!(item_uris(&serde_json::json!("https://a.example")).is_empty());
+}
+
+const CHROME: &str = "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83";
+const APP_CERT: &str = "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233";
+
+/// §3.12: an app is matched by its package and its signing certificate's fingerprint, never by its name alone; the
+/// URI the service adds names both.
+#[test]
+fn an_app_is_matched_by_its_package_and_signature() {
+    use super::app::{app_matches, app_uri, for_app, parse_app_uri};
+    let uri = app_uri("com.bank.app", &APP_CERT.to_uppercase()).unwrap();
+    assert_eq!(uri, format!("androidapp://com.bank.app#sha256={APP_CERT}"));
+    assert_eq!(
+        parse_app_uri(&uri),
+        Some(("com.bank.app".to_string(), Some(APP_CERT.to_string())))
+    );
+    for bad in [
+        ("bank", APP_CERT),
+        ("com.bank.app", "abcd"),
+        ("1com.bank", APP_CERT),
+        ("com..bank", APP_CERT),
+    ] {
+        assert_eq!(app_uri(bad.0, bad.1), None, "{bad:?}");
+    }
+    let certs = vec![APP_CERT.to_string()];
+    let item = |uri: &str| ItemUri::new(uri, Match::Domain);
+    assert!(app_matches(&item(&uri), "com.bank.app", &certs));
+    // another signer of the same package, another package, a URI with no fingerprint, never: nothing
+    assert!(!app_matches(&item(&uri), "com.bank.app", &[CHROME.to_string()]));
+    assert!(!app_matches(&item(&uri), "com.bank.app2", &certs));
+    assert!(!app_matches(&item("androidapp://com.bank.app"), "com.bank.app", &certs));
+    assert!(!app_matches(&ItemUri::new(&uri, Match::Never), "com.bank.app", &certs));
+    assert!(!app_matches(&item("https://bank.example"), "com.bank.app", &certs));
+    let items = vec![
+        vec![item("https://bank.example")],
+        vec![item("https://bank.example"), item(&uri)],
+    ];
+    let found = for_app("com.bank.app", &certs, &items);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].item, found[0].uri.as_str()), (1, uri.as_str()));
+}
+
+/// §3.12: a web domain is taken only from a known browser signed by its own release key; any other app's, or a
+/// browser's package with another signer, is ignored and the app itself is matched.
+#[test]
+fn a_site_is_taken_only_from_a_known_browser() {
+    use super::app::{app_uri, for_request, trusted_web_domain};
+    let chrome = vec![CHROME.to_lowercase().replace(':', "")];
+    assert_eq!(
+        trusted_web_domain("com.android.chrome", &chrome, Some("Login.Bank.Example")).as_deref(),
+        Some("login.bank.example")
+    );
+    assert_eq!(
+        trusted_web_domain("com.android.chrome", &[APP_CERT.to_string()], Some("bank.example")),
+        None
+    );
+    assert_eq!(trusted_web_domain("com.evil.app", &chrome, Some("bank.example")), None);
+    assert_eq!(trusted_web_domain("com.android.chrome", &chrome, None), None);
+    let bank = vec![ItemUri::new("https://bank.example", Match::Domain)];
+    let evil_app = vec![ItemUri::new(app_uri("com.evil.app", APP_CERT).unwrap(), Match::Domain)];
+    let items = vec![bank, evil_app];
+    let in_chrome = for_request("com.android.chrome", &chrome, Some("login.bank.example"), None, &items);
+    assert_eq!(in_chrome.iter().map(|c| c.item).collect::<Vec<_>>(), [0]);
+    // the evil app says it shows the bank: it gets its own item, never the bank's
+    let certs = vec![APP_CERT.to_string()];
+    let evil = for_request("com.evil.app", &certs, Some("bank.example"), None, &items);
+    assert_eq!(evil.iter().map(|c| c.item).collect::<Vec<_>>(), [1]);
+    for browser in super::app::KNOWN_BROWSERS {
+        assert!(super::app::valid_package(browser.package), "{}", browser.package);
+        assert!(
+            browser.signatures.iter().all(|s| super::app::fingerprint(s).is_some()),
+            "{}",
+            browser.package
+        );
+    }
+}
+
+/// §3.13: a relying party id is the page's host or a parent domain that is not a public suffix, on https or on
+/// localhost; never another site, a public suffix or an IP address.
+#[test]
+fn a_relying_party_id_is_the_page_s_host_or_a_parent_domain_of_it() {
+    use super::rp_id_valid;
+    for (origin, rp, ok) in [
+        ("https://login.example.com", "example.com", true),
+        ("https://login.example.com", "login.example.com", true),
+        ("https://example.com:8443", "example.com", true),
+        ("https://login.bank.co.uk", "bank.co.uk", true),
+        ("http://localhost:8622", "localhost", true),
+        ("https://login.example.com", "evil.com", false),
+        ("https://example.com", "login.example.com", false),
+        ("https://notexample.com", "example.com", false),
+        ("https://login.bank.co.uk", "co.uk", false),
+        ("https://me.github.io", "github.io", false),
+        ("http://example.com", "example.com", false),
+        ("http://127.0.0.1:8621", "127.0.0.1", false),
+        ("https://10.0.0.1", "10.0.0.1", false),
+        ("https://xn--bcher-kva.example", "bücher.example", true),
+    ] {
+        assert_eq!(rp_id_valid(origin, rp), ok, "{origin} {rp}");
+    }
 }

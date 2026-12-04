@@ -42,9 +42,10 @@ val defaultAppId = buildEnv("MOQUI_ANDROID_DEFAULT_APP_ID") ?: "org.moqui.mobile
 
 // The web hosts whose links the app opens (crates/moqui-mobile/README.md "Links to the app"): MOQUI_ANDROID_LINK_HOSTS,
 // host names apart by commas, none by default. With some, Android offers the app for an http or https link to one of
-// them ("Open with") and as a share target for text that holds one ("Share"); the link goes to the server page
+// them ("Open with"), and a shared text that holds one goes on as that link; the link goes to the server page
 // (src/links.rs, which takes the same list at compile time). src/main's manifest names none: the build makes the
-// manifest with the filters (linksManifest) and merges it.
+// manifest with the filter (linksManifest) and merges it. The share target for text is src/main's, in every build
+// (src/share.rs).
 val hostName = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 val linkHosts = (buildEnv("MOQUI_ANDROID_LINK_HOSTS") ?: "").split(',').map { it.trim().lowercase() }
     .filter { it.isNotEmpty() }.distinct()
@@ -65,11 +66,6 @@ if (linkHosts.isNotEmpty()) {
                 <data android:scheme="https" />
                 <data android:scheme="http" />
 $hosts
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
     </application>

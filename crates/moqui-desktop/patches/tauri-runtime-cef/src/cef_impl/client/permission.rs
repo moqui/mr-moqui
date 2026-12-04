@@ -207,6 +207,8 @@ enum AppDecision {
 wrap_permission_handler! {
   pub struct TauriCefPermissionHandler {
     permission_request_handler: Option<Arc<PermissionRequestHandler>>,
+    // MR Moqui patch: a web content browser's requests, with their origin, to the application, answered later
+    web_ask: Option<Arc<crate::WebPermissionHook>>,
   }
 
   impl PermissionHandler {
@@ -219,6 +221,26 @@ wrap_permission_handler! {
       callback: Option<&mut MediaAccessCallback>,
     ) -> ::std::os::raw::c_int {
       let host = browser_host(browser);
+
+      // MR Moqui patch: web content asks the application, with the origin; it never captures the desktop
+      if let Some(hook) = &self.web_ask {
+        let Some(callback) = callback else {
+          return 0;
+        };
+        if grants_desktop_capture(requested_permissions) {
+          callback.cont(0);
+          return 1;
+        }
+        let kinds = kinds_of(requested_permissions, media_permission_kind);
+        hook(Arc::new(crate::WebPermissionAsk::media(
+          origin_text(requesting_origin),
+          kinds,
+          callback.clone(),
+          requested_permissions,
+          host,
+        )));
+        return 1;
+      }
 
       match self.decide(requested_permissions, media_permission_kind) {
         // Answer for the application, whatever the runtime style: neither Chrome's
@@ -303,6 +325,20 @@ wrap_permission_handler! {
       callback: Option<&mut PermissionPromptCallback>,
     ) -> ::std::os::raw::c_int {
       let host = browser_host(browser);
+
+      // MR Moqui patch: web content asks the application, with the origin
+      if let Some(hook) = &self.web_ask {
+        let Some(callback) = callback else {
+          return 0;
+        };
+        let kinds = kinds_of(requested_permissions, permission_kind);
+        hook(Arc::new(crate::WebPermissionAsk::prompt(
+          origin_text(_requesting_origin),
+          kinds,
+          callback.clone(),
+        )));
+        return 1;
+      }
 
       match self.decide(requested_permissions, permission_kind) {
         // Answer for the application, whatever the runtime style, and without
@@ -404,6 +440,33 @@ impl TauriCefPermissionHandler {
 /// capture included.
 fn grants_desktop_capture(requested: u32) -> bool {
   requested & DESKTOP_CAPTURE != 0
+}
+
+/// MR Moqui patch: the kinds of a request, each once.
+fn kinds_of(requested: u32, kind: fn(u32) -> PermissionKind) -> Vec<PermissionKind> {
+  let mut kinds: Vec<PermissionKind> = Vec::new();
+  for permission in requested_permissions(requested) {
+    let one = kind(permission);
+    if !kinds.contains(&one) {
+      kinds.push(one);
+    }
+  }
+  kinds
+}
+
+/// MR Moqui patch: a requesting origin as text (empty when CEF gave none).
+fn origin_text(origin: Option<&CefString>) -> String {
+  origin.map(ToString::to_string).unwrap_or_default()
+}
+
+/// MR Moqui patch: the content settings of granted camera and microphone capture written for `origin`, as the media
+/// path does for an `Allow` (a web content ask granted to be remembered).
+pub(crate) fn allow_media_settings(host: Option<&BrowserHost>, origin: &str, granted: u32) {
+  if origin.is_empty() {
+    return;
+  }
+  let origin = CefString::from(origin);
+  allow_content_settings(host, Some(&origin), &media_content_settings(granted));
 }
 
 /// The individual permission types set in a CEF request bitmask.

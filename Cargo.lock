@@ -5343,6 +5343,7 @@ dependencies = [
  "hkdf",
  "hmac 0.13.0",
  "hpke",
+ "p256",
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",

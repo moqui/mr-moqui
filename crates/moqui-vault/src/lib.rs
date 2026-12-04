@@ -54,6 +54,8 @@ pub mod names;
 #[cfg(any(test, feature = "json"))]
 pub mod ops;
 pub mod otp;
+#[cfg(any(test, feature = "json", feature = "test-vectors"))]
+pub mod passkey;
 pub mod personal;
 pub mod recovery;
 pub mod rng;

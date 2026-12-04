@@ -225,32 +225,64 @@ pub(crate) async fn viewer_restore(app: AppHandle, webview: Webview) -> Result<V
     .await
 }
 
-/// The items for `query`; with none, all of them. Each without a secret.
+/// The items for `query`; with none, all of them. Each without a secret. The sign-ins for the site of the web tab in
+/// front come first, marked `site` (plans/Autofill-Tools.md §3.7), with the site named.
 #[tauri::command]
 pub(crate) async fn viewer_list(app: AppHandle, webview: Webview, query: Option<String>) -> Result<Value, String> {
     caller(&webview)?;
     blocking(move || {
         let host = host(&app)?;
-        let items: Vec<Value> = host
-            .vaults()
-            .host_search(&host.account, query.as_deref().unwrap_or(""))
-            .iter()
-            .map(moqui_client::vault::host::HostItem::to_json)
+        let found = host.vaults().host_search(&host.account, query.as_deref().unwrap_or(""));
+        let front = crate::browser::front_url(&app);
+        let for_site: Vec<(String, String)> = front
+            .as_deref()
+            .map(|url| host.vaults().host_matches(&host.account, url, url))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(item, _)| (item.vault_id, item.item_id))
             .collect();
-        Ok(json!({ "items": items }))
+        let site = front.as_deref().and_then(crate::browser::fill::origin_of);
+        Ok(json!({ "items": site_first(found, &for_site), "site": site }))
     })
     .await
 }
 
+/// `found` with the items of `for_site` (vault and item ids) first, each marked `site`, in their order otherwise.
+pub(crate) fn site_first(found: Vec<moqui_client::vault::host::HostItem>, for_site: &[(String, String)]) -> Vec<Value> {
+    let (mut first, rest): (Vec<_>, Vec<_>) = found.into_iter().partition(|item| {
+        for_site
+            .iter()
+            .any(|(vault, id)| *vault == item.vault_id && *id == item.item_id)
+    });
+    first.sort_by_key(|item| {
+        for_site
+            .iter()
+            .position(|(vault, id)| *vault == item.vault_id && *id == item.item_id)
+    });
+    first
+        .iter()
+        .map(|item| {
+            let mut shown = item.to_json();
+            shown["site"] = json!(true);
+            shown
+        })
+        .chain(rest.iter().map(moqui_client::vault::host::HostItem::to_json))
+        .collect()
+}
+
 /// The value of an item's field: an unmasked one from its summary, a masked one opened for this one use.
+/// An operational item's value is read by a reveal (recorded by the server) at this use (AT4).
 fn field_value(host: &Host, vault_id: &str, item_id: &str, field: &str) -> Result<Zeroizing<String>, String> {
-    let shown = host
+    let mut item = host
         .vaults()
-        .host_items(&host.account)
-        .into_iter()
-        .find(|item| item.vault_id == vault_id && item.item_id == item_id)
-        .ok_or("The vault is locked, or has no such item")?
-        .shown[field]
+        .host_item(&host.account, vault_id, item_id)
+        .ok_or("The vault is locked, or has no such item")?;
+    if item.operational {
+        item = host
+            .vaults()
+            .host_reveal(&host.account, host.rest()?, vault_id, item_id)?;
+    }
+    let shown = item.shown[field]
         .as_str()
         .map(|value| Zeroizing::new(value.to_string()));
     match shown {
@@ -273,6 +305,7 @@ pub(crate) async fn viewer_copy(
     blocking(move || {
         let host = host(&app)?;
         let value = if field == "code" {
+            reveal_if_operational(&host, &vault_id, &item_id)?;
             let code = host.vaults().host_code(&host.account, &vault_id, &item_id)?;
             Zeroizing::new(code["code"].as_str().unwrap_or("").to_string())
         } else {
@@ -342,9 +375,23 @@ pub(crate) async fn viewer_code(
     caller(&webview)?;
     blocking(move || {
         let host = host(&app)?;
+        reveal_if_operational(&host, &vault_id, &item_id)?;
         host.vaults().host_code(&host.account, &vault_id, &item_id)
     })
     .await
+}
+
+/// An operational item revealed for this use when its body is not held (AT4).
+fn reveal_if_operational(host: &Host, vault_id: &str, item_id: &str) -> Result<(), String> {
+    let operational = host
+        .vaults()
+        .host_item(&host.account, vault_id, item_id)
+        .is_some_and(|item| item.operational && !item.revealed);
+    if operational {
+        host.vaults()
+            .host_reveal(&host.account, host.rest()?, vault_id, item_id)?;
+    }
+    Ok(())
 }
 
 /// Open the vault screen in the app's window, on the item when one is named.

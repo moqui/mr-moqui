@@ -1288,7 +1288,10 @@ module.exports = {
             // and whether the server's start page waits for the server (offline, goHome)
             startReplaced: null, startWaiting: false,
             // what the client's screens ask of m-qapps-root's: the quick-create dialog (here its screen opens in an app window)
-            quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false,
+            quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false, browseLeft: null,
+            // a share from another app (moqui.sim.told 'shared'): its id, text and subject; the ids taken, so a share told
+            // again at a load opens once
+            shareBox: { open: false, id: null, text: '', subject: '' }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false, assistOn: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
@@ -1562,6 +1565,10 @@ module.exports = {
                 this.callsOn ? { key: 'dialer', view: 'dialer', icon: 'sym_o_dialpad', label: t('Dialer'), link: this.commsLink + '/Calls/Dialer' } : null]
                 .filter((item) => item && this.componentOf(item.view));
         },
+        // a share's whole text: its subject and its text
+        shareFull() { return (this.shareBox.subject ? this.shareBox.subject + '\n' : '') + this.shareBox.text; },
+        // the + menu's task, for a share
+        shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
@@ -1679,9 +1686,40 @@ module.exports = {
         }
     },
     methods: {
+        // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
+        onBrowse(event) {
+            const detail = (event && event.detail) || {};
+            if (detail.column) {
+                const item = detail.tab ? this.commsItems.find((one) => one.key === detail.tab) : null;
+                if (item && this.view !== item.view) {
+                    if (this.browseLeft == null) this.browseLeft = this.view ? location.pathname + location.search : '';
+                    this.setUrl(item.link);
+                }
+            } else if (this.browseLeft != null) {
+                const back = this.browseLeft;
+                this.browseLeft = null;
+                if (back) this.setUrl(back);
+            }
+        },
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/Autofill-Tools.md §3.10): the kind
+        // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
+        onPageContext(event) {
+            const detail = (event && event.detail) || {};
+            const url = String(detail.url || '');
+            if (!/^https?:\/\//i.test(url)) return;
+            const item = this.quickCreateItems.find((one) => one.kind === detail.open);
+            if (!item) { this.$q.notify({ type: 'info', message: t('No app here makes one of those'), timeout: 6000 }); return; }
+            const params = { pageUrl: url };
+            if (detail.title) params.pageTitle = String(detail.title).slice(0, 300);
+            if (detail.text) params.pageText = String(detail.text).slice(0, 4000);
+            const search = moqui.objToSearch(params);
+            host().openRemote(this.getLinkPath(item.url + (item.url.indexOf('?') > 0 ? '&' : '?') + search)).catch((err) => this.failed(err));
+        },
         // what the phone APK's host tells the page (moqui.sim.told, as a moqui-sim-told event): a carrier call's state
         onSimTold(event) {
             const told = event && event.detail;
+            if (told && told.what === 'shared') { this.onShared(told.json || {}); return; }
             if (!told || told.what !== 'simCall') return;
             const call = told.json || {};
             this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
@@ -1689,6 +1727,39 @@ module.exports = {
             this.simCallNow = Date.now();
             if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
             if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
+        },
+        // a text another app shared: the Share to dialog, once for each share
+        onShared(share) {
+            const id = String(share.id || '');
+            if (!id || this.sharesTaken[id] || !String(share.text || '').trim()) return;
+            this.sharesTaken[id] = true;
+            this.shareBox = { open: true, id, text: String(share.text).slice(0, 20000), subject: String(share.subject || '').slice(0, 300) };
+        },
+        // the share's first web address, as its source
+        shareLink() { const found = /https?:\/\/[^\s<>"]+/i.exec(this.shareBox.text); return found ? found[0] : ''; },
+        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text
+        shareToNote() {
+            const text = this.shareBox.text.replace(/[\\`*_\[\]<>#|]/g, (c) => '\\' + c);
+            const params = { markdown: text, sourceTitle: this.shareBox.subject || t('Shared'), sourceUrl: this.shareLink() };
+            this.shareBox.open = false;
+            moqui.request('/rest/s1/moqui/wiki/capture', { method: 'POST', params }).then(() => {
+                this.$q.notify({ type: 'positive', message: t("Kept in today's note"), timeout: 4000 });
+            }, (err) => this.failed(err));
+        },
+        // a task of the share: the + menu's task in an app window, the share as its page context
+        shareToTask() {
+            const item = this.shareTaskItem;
+            if (!item) return;
+            const params = { pageTitle: this.shareBox.subject || this.shareBox.text.slice(0, 120), pageText: this.shareBox.text.slice(0, 4000) };
+            const link = this.shareLink();
+            if (link) params.pageUrl = link;
+            this.shareBox.open = false;
+            host().openRemote(this.getLinkPath(item.url + (item.url.indexOf('?') > 0 ? '&' : '?') + moqui.objToSearch(params))).catch((err) => this.failed(err));
+        },
+        // a comms screen of this shell with the share as its parameters (Chat's shareText, Compose's subject and body)
+        shareTo(path, params) {
+            this.shareBox.open = false;
+            this.setUrl(this.commsLink + path + '?' + moqui.objToSearch(params));
         },
         // the call bar's tap: the call's own screen
         openSimCall() {
@@ -2265,6 +2336,11 @@ module.exports = {
         if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
         this.onSimToldEvent = (event) => this.onSimTold(event);
         window.addEventListener('moqui-sim-told', this.onSimToldEvent);
+        // the desktop app's web tabs: the side panel (moqui-browse) and a page for quick create (moqui-page-context)
+        this.onBrowseEvent = (event) => this.onBrowse(event);
+        this.onPageContextEvent = (event) => this.onPageContext(event);
+        window.addEventListener('moqui-browse', this.onBrowseEvent);
+        window.addEventListener('moqui-page-context', this.onPageContextEvent);
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => this.offerContactsSync(), 3000);
         // my presence on the tray, as m-qapps-root hands it
@@ -2285,6 +2361,8 @@ module.exports = {
     },
     unmounted() {
         if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
+        if (this.onBrowseEvent) window.removeEventListener('moqui-browse', this.onBrowseEvent);
+        if (this.onPageContextEvent) window.removeEventListener('moqui-page-context', this.onPageContextEvent);
         if (this.simCallTimer) clearInterval(this.simCallTimer);
         clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);
@@ -3643,6 +3721,144 @@ module.exports = {
                                     flat: "",
                                     "no-caps": "",
                                     label: _ctx.t('Close')
+                                  }, null, 8, ["label"]), [
+                                    [_directive_close_popup]
+                                  ])
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["modelValue", "onUpdate:modelValue"]),
+                      _createVNode(_component_q_dialog, {
+                        modelValue: _ctx.shareBox.open,
+                        "onUpdate:modelValue": $event => ((_ctx.shareBox.open) = $event)
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_card, {
+                            class: "m-shell-share",
+                            style: {"min-width":"300px","max-width":"520px"}
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_card_section, { class: "text-h6" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Share to')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_section, { class: "q-pt-none text-caption ellipsis-3-lines m-shell-share-text" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.shareBox.subject ? _ctx.shareBox.subject + ': ' : '') + _toDisplayString(_ctx.shareBox.text), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_list, null, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_item, {
+                                    clickable: "",
+                                    class: "m-shell-share-note",
+                                    onClick: _ctx.shareToNote
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_icon, { name: "sym_o_edit_note" })
+                                        ]),
+                                        _: 1
+                                      }),
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t("Today's note in Knowledge")), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"]),
+                                  (_ctx.shareTaskItem)
+                                    ? (_openBlock(), _createBlock(_component_q_item, {
+                                        key: 0,
+                                        clickable: "",
+                                        class: "m-shell-share-task",
+                                        onClick: _ctx.shareToTask
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('A task')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"]))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.componentOf('chat'))
+                                    ? (_openBlock(), _createBlock(_component_q_item, {
+                                        key: 1,
+                                        clickable: "",
+                                        class: "m-shell-share-chat",
+                                        onClick: $event => (_ctx.shareTo('/Chat', { shareText: _ctx.shareFull }))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, { name: "sym_o_chat" })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('A chat room')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"]))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.componentOf('compose'))
+                                    ? (_openBlock(), _createBlock(_component_q_item, {
+                                        key: 2,
+                                        clickable: "",
+                                        class: "m-shell-share-mail",
+                                        onClick: $event => (_ctx.shareTo('/Inbox/Compose', { subject: _ctx.shareBox.subject, body: _ctx.shareBox.text }))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, { name: "sym_o_mail" })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('A mail')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"]))
+                                    : _createCommentVNode("", true)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_actions, { align: "right" }, {
+                                default: _withCtx(() => [
+                                  _withDirectives(_createVNode(_component_q_btn, {
+                                    flat: "",
+                                    "no-caps": "",
+                                    label: _ctx.t('Cancel')
                                   }, null, 8, ["label"]), [
                                     [_directive_close_popup]
                                   ])
@@ -11254,6 +11470,8 @@ module.exports = {
             // the phone's SIM threads, read once the rooms are (simLoaded), merged into rooms as sim:<threadId> rows; a compose
             // from the phone (simTo, simText): a new thread to its numbers (sim:new) and the text it starts with
             simLoaded: false, simNew: null, simDraft: null,
+            // a share into a room (shareText): the text, and the room picked, whose draft it becomes
+            share: { open: false, text: '', roomId: null },
             loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
@@ -11649,6 +11867,7 @@ module.exports = {
             if (p.dm) { this.openDirectLink(String(p.dm).split(','), p.dmName ? String(p.dmName) : ''); return; }
             if (p.recordEntity && p.recordId) { this.openRecordRoom(p.recordEntity, p.recordId); return; }
             if (p.simTo) { this.openSimCompose(String(p.simTo).split(','), p.simText ? String(p.simText) : ''); return; }
+            if (p.shareText) { this.share = { open: true, text: String(p.shareText).slice(0, 4000), roomId: null }; return; }
             this.roomId = p.chatRoomId || null;
             this.seq = p.eventSeq ? Number(p.eventSeq) : null;
             this.thread = p.thread ? Number(p.thread) : null;
@@ -11689,6 +11908,18 @@ module.exports = {
                 this.simNew = null;
                 if (made) this.replaceRoom(made.chatRoomId); else this.closeRoom();
             });
+        },
+        // a share's text as the draft of the room picked (never sent by itself), and that room opened in place of the share link
+        putShare() {
+            const roomId = this.share.roomId;
+            const text = this.share.text;
+            if (!roomId) return;
+            const key = draftPrefix() + roomId;
+            const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+            this.readDrafts();
+            this.share = { open: false, text: '', roomId: null };
+            this.replaceRoom(roomId);
         },
         // the single-room mode with no chatRoomId: the first room of the user's (their order: pinned, then the latest)
         openFirstRoom() {
@@ -13616,6 +13847,45 @@ module.exports = {
                         _createVNode(_component_q_inner_loading, {
                           showing: _ctx.browse.loading
                         }, null, 8, ["showing"])
+                      ]),
+                      _: 1
+                    }, 8, ["modelValue", "onUpdate:modelValue", "title"]),
+                    _createVNode(_component_m_dialog, {
+                      modelValue: _ctx.share.open,
+                      "onUpdate:modelValue": $event => ((_ctx.share.open) = $event),
+                      title: _ctx.t('Share to a room'),
+                      width: "520"
+                    }, {
+                      default: _withCtx(() => [
+                        _createElementVNode("div", { class: "q-mb-sm text-caption ellipsis-3-lines m-chat-share-text" }, _toDisplayString(_ctx.share.text), 1),
+                        _createVNode(_component_m_drop_down, {
+                          modelValue: _ctx.share.roomId,
+                          "onUpdate:modelValue": $event => ((_ctx.share.roomId) = $event),
+                          name: "chatShareRoom",
+                          "server-search": "",
+                          "server-min-length": 0,
+                          "options-load-init": "",
+                          "options-url": _ctx.url('forwardRooms'),
+                          label: _ctx.t('To')
+                        }, null, 8, ["modelValue", "onUpdate:modelValue", "options-url", "label"]),
+                        _createElementVNode("div", { class: "row q-gutter-sm q-mt-md" }, [
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "primary",
+                            icon: "sym_o_edit_note",
+                            label: _ctx.t('Put it in the room'),
+                            disable: !_ctx.share.roomId,
+                            onClick: _ctx.putShare
+                          }, null, 8, ["label", "disable", "onClick"]),
+                          _withDirectives(_createVNode(_component_q_btn, {
+                            flat: "",
+                            "no-caps": "",
+                            label: _ctx.t('Cancel')
+                          }, null, 8, ["label"]), [
+                            [_directive_close_popup]
+                          ])
+                        ])
                       ]),
                       _: 1
                     }, 8, ["modelValue", "onUpdate:modelValue", "title"])

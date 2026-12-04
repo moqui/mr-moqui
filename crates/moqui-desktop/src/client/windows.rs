@@ -507,24 +507,62 @@ pub(crate) fn shell_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// The folder, under Chromium's (`<cache>/<identifier>/cef`), of the profile of `account`'s app windows: relative, so
-/// the runtime keeps it under its own folder (tauri-runtime-cef's `data_directory`). An account id is a host name's
-/// letters, digits, dots and dashes and a hash (`moqui_client::account::account_id`), one plain folder name.
+/// the runtime keeps it under its own folder (tauri-runtime-cef's `data_directory`), and a direct child of it, as
+/// Chromium makes no profile in a nested folder (it gives the webview one that keeps nothing: plans/Autofill-Tools.md
+/// §9 item 4). An account id is a host name's letters, digits, dots and dashes and a hash
+/// (`moqui_client::account::account_id`), one plain folder name.
 pub(crate) fn profile_dir(account: &str) -> PathBuf {
-    Path::new(PROFILES).join(account)
+    PathBuf::from(format!("{PROFILE_PREFIX}{account}"))
 }
 
-/// The folder under Chromium's that holds the accounts' profiles ([`profile_dir`]).
-const PROFILES: &str = "accounts";
+/// The start of the folder name of an account's app windows' profile ([`profile_dir`]).
+const PROFILE_PREFIX: &str = "account-";
+/// The folder that held the accounts' profiles before: Chromium made none in it, so it never kept anything.
+const OLD_PROFILES: &str = "accounts";
 
-/// The profiles under `root` (Chromium's folder, [`PROFILES`] in it) of accounts no longer in `kept`.
+/// The folders under `root` (Chromium's folder) of accounts no longer in `kept`: their app windows' profiles
+/// ([`profile_dir`]) and their web tabs' (`browser::guard::profile_dir`), and the old nested folder of profiles.
+/// The node's web profile, a file, and any other folder stay.
 pub(crate) fn old_profiles(root: &Path, kept: &[String]) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root.join(PROFILES)) else {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let web_kept: Vec<String> = kept.iter().map(|id| crate::browser::guard::profile_dir(id)).collect();
+    let node = crate::browser::guard::profile_dir("node");
+    let mut old: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                return false;
+            };
+            match name.strip_prefix(PROFILE_PREFIX) {
+                Some(account) => !kept.iter().any(|id| id == account),
+                None if name.starts_with("web-") => name != node && !web_kept.contains(&name),
+                None => name == OLD_PROFILES,
+            }
+        })
+        .map(|entry| entry.path())
+        .collect();
+    old.sort();
+    old
+}
+
+/// The web tabs' history, bookmarks and site answers (`browser/<id>/` of the app's config folder) of accounts no
+/// longer in `kept`; the node's stay.
+pub(crate) fn old_browser_folders(root: &Path, kept: &[String]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut old: Vec<PathBuf> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| !kept.iter().any(|id| entry.file_name().to_str() == Some(id.as_str())))
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name != "node" && !kept.iter().any(|id| id == name))
+        })
         .map(|entry| entry.path())
         .collect();
     old.sort();
@@ -541,7 +579,12 @@ pub(crate) fn forget_old_profiles(app: &AppHandle, kept: &[String]) {
             return;
         }
     };
-    for old in old_profiles(&root, kept) {
+    let browser = crate::browser::root(app);
+    let old_browsing = browser
+        .as_deref()
+        .map(|root| old_browser_folders(root, kept))
+        .unwrap_or_default();
+    for old in old_profiles(&root, kept).into_iter().chain(old_browsing) {
         match std::fs::remove_dir_all(&old) {
             Ok(()) => tracing::info!(
                 "The browser profile of a removed account was deleted: {}",
@@ -643,6 +686,8 @@ pub(crate) fn close_remotes(app: &AppHandle, account: Option<&str>) {
             let _ = window.destroy();
         }
     }
+    // the account's web tabs close with its windows: its profile's cookies go with the account (AT3)
+    crate::browser::close_profile_tabs(app, account);
 }
 
 /// An app window closed: its sockets go, and it is no longer the account's. Its vault session locks, as a browser's

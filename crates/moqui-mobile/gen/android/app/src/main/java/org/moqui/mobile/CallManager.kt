@@ -425,6 +425,25 @@ object CallManager {
     @JvmStatic
     fun pageCallState(id: String, state: String) = pageCallState(id, state, "")
 
+    /** What the call's notification offers for its microphone, as the page last said (`mute`, `unmute`, `none`). */
+    private val muteNotices = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun muteNotice(id: String): String = muteNotices[id] ?: "none"
+
+    /**
+     * The page's microphone of call `id` changed (src/commands.rs call_status, AT7): its notification shows Mute or
+     * Unmute by it, made again when it changed.
+     */
+    @JvmStatic
+    fun pageCallMute(id: String, notice: String) {
+        if (notice !in listOf("mute", "unmute", "none")) return
+        if (muteNotices.put(id, notice) == notice) return
+        onMain {
+            val context = appContext ?: return@onMain
+            if (calls[id] != null) CallService.refresh(context)
+        }
+    }
+
     /**
      * [pageCallState] with the call's name (with `joined`: the room or the other people, which a car or a watch shows).
      * `video` and `voice` for a call not here yet are kept for it (they may come before its `joined`); `screen` and

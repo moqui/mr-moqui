@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The vault's autofill service (MoquiAutofillService.kt, plans/Autofill-Tools.md §3.12): no settings screen of its own;
+    the vault's settings are the app's. -->
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android" />

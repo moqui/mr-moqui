@@ -41,6 +41,12 @@ object KeyVault {
     private const val TAG = "moqui-keyvault"
     private const val AUTH_ALIAS = "org.moqui.mobile.vault-memory"
 
+    /**
+     * An activity of the app's own that asks for the vault key while the app's screen is not shown: the autofill's
+     * unlock (AutofillActivity, plans/Autofill-Tools.md §3.12), while it is in front.
+     */
+    @Volatile var promptActivity: java.lang.ref.WeakReference<android.app.Activity>? = null
+
     private fun key(alias: String = ALIAS): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
@@ -182,7 +188,7 @@ object KeyVault {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authenticated(cipher: Cipher): Cipher? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
-        val activity = CallManager.appActivity() ?: run {
+        val activity: android.app.Activity = CallManager.appActivity() ?: promptActivity?.get() ?: run {
             Log.i(TAG, "No prompt for the vault key: the app's screen is not shown")
             return null
         }

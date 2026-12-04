@@ -47,6 +47,8 @@ const FILL_SOURCES: &str = "moqui/fill/sources";
 const CONTACTS_MAX: u64 = 10;
 /// The longest search sent.
 const CONTACT_QUERY_MAX: usize = 100;
+/// The codes found in the user's texts of the last minutes (`ChatPrivacyServices.get#RecentCodes`, §3.7).
+const TEXT_CODES: &str = "moqui/fill/codes";
 
 /// Finds the fields in an isolated world of a frame and keeps them there (its globals are not the page's): the
 /// password (current, not new), the username (by its token, else the text field before the password in its form,
@@ -161,6 +163,22 @@ impl Found {
         self.tokens.iter().any(|token| token.starts_with("cc-"))
     }
 
+    /// What a frame of another site may fill: a card's fields alone, nothing of a sign-in or a person's details.
+    pub(crate) fn card_only(self) -> Found {
+        Found {
+            user: false,
+            pass: false,
+            otp: false,
+            fresh: 0,
+            tokens: self
+                .tokens
+                .into_iter()
+                .filter(|token| token.starts_with("cc-"))
+                .collect(),
+            focused: self.focused,
+        }
+    }
+
     /// The form takes a person's details: a field named by a profile token.
     pub(crate) fn profile(&self) -> bool {
         self.tokens.iter().any(|token| !token.starts_with("cc-"))
@@ -196,74 +214,128 @@ pub(crate) struct Scan {
     pub(crate) top_url: String,
     pub(crate) context: i64,
     pub(crate) found: Found,
+    /// The DevTools session of the frame's own target, for a frame of another site in a process of its own (a
+    /// payment provider's card frame): its fields are read and filled through it.
+    pub(crate) session: Option<String>,
     at: std::time::Instant,
 }
 
 /// The DevTools requests waiting for their answers, by message id.
 type Waiting = Arc<Mutex<HashMap<i32, Sender<Result<Value, String>>>>>;
 
+/// The DevTools sessions of a tab's frames that are targets of their own (out-of-process frames of other sites), by
+/// their target id, which is the frame's id.
+type Sessions = Arc<Mutex<HashMap<String, String>>>;
+
+/// What a tab's DevTools observer keeps: the requests waiting, the frames' sessions, and the runtime's other
+/// events' listeners (a passkey request, §3.13).
+#[derive(Clone, Default)]
+pub(crate) struct Observed {
+    waiting: Waiting,
+    sessions: Sessions,
+    pub(crate) events: Arc<Mutex<Vec<EventListener>>>,
+}
+
+/// A listener of a tab's DevTools events: the method and its params.
+pub(crate) type EventListener = Arc<dyn Fn(&str, &Value) + Send + Sync>;
+
 /// The fills' state: each tab's DevTools observer, and the scans by id.
 #[derive(Default)]
 pub(crate) struct Fills {
-    observed: Mutex<HashMap<String, Waiting>>,
+    observed: Mutex<HashMap<String, Observed>>,
     scans: Mutex<HashMap<u64, Scan>>,
     next: Mutex<u64>,
 }
 
-/// A tab's DevTools: requests sent and their answers waited for, off the main thread.
+/// A tab's DevTools: requests sent and their answers waited for, off the main thread; in the tab's own target, or in
+/// the session of one of its frames' targets.
+#[derive(Clone)]
 pub(crate) struct Devtools {
     webview: Webview,
-    waiting: Waiting,
+    observed: Observed,
+    session: Option<String>,
 }
 
 impl Devtools {
     fn of(app: &AppHandle, webview: Webview) -> Result<Devtools, String> {
         let fills = app.state::<Fills>();
-        let mut observed = moqui_lib::sync::lock(&fills.observed);
-        let waiting = match observed.get(webview.label()) {
-            Some(waiting) => Arc::clone(waiting),
-            None => {
-                let waiting: Waiting = Arc::default();
-                let answers = Arc::clone(&waiting);
-                webview
-                    .on_dev_tools_protocol(move |message| {
-                        if let DevToolsProtocol::MethodResult {
-                            message_id,
-                            success,
-                            result,
-                        } = message
-                        {
-                            if let Some(sender) = moqui_lib::sync::lock(&answers).remove(&message_id) {
-                                let answer = if success {
-                                    serde_json::from_slice(&result).map_err(|err| err.to_string())
-                                } else {
-                                    Err(String::from_utf8_lossy(&result).into_owned())
-                                };
-                                let _ = sender.send(answer);
-                            }
-                        }
-                    })
-                    .map_err(|err| format!("the tab has no DevTools protocol: {err}"))?;
-                observed.insert(webview.label().to_string(), Arc::clone(&waiting));
-                waiting
+        let (observed, new) = {
+            let mut kept = moqui_lib::sync::lock(&fills.observed);
+            match kept.get(webview.label()) {
+                Some(observed) => (observed.clone(), false),
+                None => {
+                    let observed = Observed::default();
+                    let seen = observed.clone();
+                    webview
+                        .on_dev_tools_protocol(move |message| observe(&seen, message))
+                        .map_err(|err| format!("the tab has no DevTools protocol: {err}"))?;
+                    kept.insert(webview.label().to_string(), observed.clone());
+                    (observed, true)
+                }
             }
         };
-        Ok(Devtools { webview, waiting })
+        let devtools = Devtools {
+            webview,
+            observed,
+            session: None,
+        };
+        if new {
+            // the frames of other sites in processes of their own are targets of their own: their sessions come in
+            // Target.attachedToTarget, on the same connection (flat)
+            match devtools.call(
+                "Target.setAutoAttach",
+                json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }),
+            ) {
+                Ok(_) => {}
+                Err(err) => tracing::debug!("The tab's frames are not attached: {err}"),
+            }
+        }
+        Ok(devtools)
+    }
+
+    /// The same tab's DevTools in the session of a frame's target (`None`: the tab's own).
+    pub(crate) fn in_session(&self, session: Option<String>) -> Devtools {
+        Devtools {
+            session,
+            ..self.clone()
+        }
+    }
+
+    /// Listen to the tab's DevTools events (a passkey request's binding, §3.13), for as long as the tab is there.
+    pub(crate) fn listen(&self, listener: EventListener) {
+        moqui_lib::sync::lock(&self.observed.events).push(listener);
+    }
+
+    /// The sessions of the tab's frame targets: `(target id, session id)`.
+    pub(crate) fn sessions(&self) -> Vec<(String, String)> {
+        moqui_lib::sync::lock(&self.observed.sessions)
+            .iter()
+            .map(|(target, session)| (target.clone(), session.clone()))
+            .collect()
+    }
+
+    /// The session of frame `frame`'s own target, if it has one.
+    pub(crate) fn session_of(&self, frame: &str) -> Option<String> {
+        moqui_lib::sync::lock(&self.observed.sessions).get(frame).cloned()
     }
 
     /// Send `method` and wait for its answer; never on the main thread.
-    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+    pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = allocate_devtools_message_id().map_err(|err| err.to_string())?;
         let (sender, answer) = std::sync::mpsc::channel();
-        moqui_lib::sync::lock(&self.waiting).insert(id, sender);
-        let message = json!({ "id": id, "method": method, "params": params }).to_string();
+        moqui_lib::sync::lock(&self.observed.waiting).insert(id, sender);
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = &self.session {
+            message["sessionId"] = json!(session);
+        }
+        let message = message.to_string();
         let sent = self.webview.send_dev_tools_message(message.as_bytes());
         let answered = sent.map_err(|err| err.to_string()).and_then(|()| {
             answer
                 .recv_timeout(TIMEOUT)
                 .map_err(|_| "the page did not answer".to_string())?
         });
-        moqui_lib::sync::lock(&self.waiting).remove(&id);
+        moqui_lib::sync::lock(&self.observed.waiting).remove(&id);
         answered.map_err(|err| format!("{method}: {err}"))
     }
 
@@ -294,9 +366,77 @@ impl Devtools {
     }
 }
 
+/// A message of a tab's DevTools: a result to its waiting request, a frame's target attached or gone, an event to
+/// its listeners.
+fn observe(observed: &Observed, message: DevToolsProtocol) {
+    match message {
+        DevToolsProtocol::MethodResult {
+            message_id,
+            success,
+            result,
+        } => {
+            if let Some(sender) = moqui_lib::sync::lock(&observed.waiting).remove(&message_id) {
+                let answer = if success {
+                    serde_json::from_slice(&result).map_err(|err| err.to_string())
+                } else {
+                    Err(String::from_utf8_lossy(&result).into_owned())
+                };
+                let _ = sender.send(answer);
+            }
+        }
+        DevToolsProtocol::Event { method, params } => {
+            let params: Value = serde_json::from_slice(&params).unwrap_or(Value::Null);
+            match method.as_str() {
+                "Target.attachedToTarget" if params["targetInfo"]["type"] == json!("iframe") => {
+                    if let (Some(target), Some(session)) =
+                        (params["targetInfo"]["targetId"].as_str(), params["sessionId"].as_str())
+                    {
+                        moqui_lib::sync::lock(&observed.sessions).insert(target.to_string(), session.to_string());
+                    }
+                }
+                "Target.detachedFromTarget" => {
+                    if let Some(session) = params["sessionId"].as_str() {
+                        moqui_lib::sync::lock(&observed.sessions).retain(|_, kept| kept != session);
+                    }
+                }
+                _ => {}
+            }
+            let listeners = moqui_lib::sync::lock(&observed.events).clone();
+            for listener in listeners {
+                listener(&method, &params);
+            }
+        }
+        // a reply of a frame target's session comes only raw (CEF classifies the tab's own): delivered by its id
+        DevToolsProtocol::Message(raw) => {
+            let Ok(message) = serde_json::from_slice::<Value>(&raw) else {
+                return;
+            };
+            let (Some(id), true) = (message["id"].as_i64(), message["sessionId"].is_string()) else {
+                return;
+            };
+            let Ok(id) = i32::try_from(id) else {
+                return;
+            };
+            if let Some(sender) = moqui_lib::sync::lock(&observed.waiting).remove(&id) {
+                let answer = if message["error"].is_object() {
+                    Err(message["error"].to_string())
+                } else {
+                    Ok(message["result"].clone())
+                };
+                let _ = sender.send(answer);
+            }
+        }
+    }
+}
+
 pub(crate) fn tab_devtools(app: &AppHandle, tab: u32) -> Result<Devtools, String> {
     let webview = super::webview_of(app, tab).ok_or("No such tab")?;
     Devtools::of(app, webview)
+}
+
+/// The DevTools of a scan's frame: the tab's, or its frame's own target's session.
+fn scan_devtools(app: &AppHandle, scan: &Scan) -> Result<Devtools, String> {
+    Ok(tab_devtools(app, scan.tab)?.in_session(scan.session.clone()))
 }
 
 /// Scan the tab in front: its frames of the page's own site, for sign-in fields; then what the host session has for
@@ -306,22 +446,46 @@ pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
         .front
         .ok_or("No web tab is in front")?;
     let devtools = tab_devtools(app, tab)?;
-    let frames = devtools.frames()?;
+    let mut frames = devtools.frames()?;
     let top = frames.first().cloned().ok_or("The page has no frame")?;
+    // a frame in a process of its own (another site's) is not in the page target's tree: its own target's root frame
+    for (target, session) in devtools.sessions() {
+        if frames.iter().any(|frame| frame.id == target) {
+            continue;
+        }
+        match devtools.in_session(Some(session)).frames() {
+            Ok(theirs) => frames.extend(theirs.into_iter().take(1)),
+            Err(err) => tracing::debug!("A frame target of the tab was not read: {err}"),
+        }
+    }
     let mut scanned = Vec::new();
     let mut contexts = Vec::new();
     for (at, frame) in frames.iter().enumerate() {
-        // a frame of another site gets no sign-in (§3.4): it is not even looked into
-        if !moqui_client::vault::host::same_site(&top.url, &frame.url) {
-            continue;
-        }
-        let Ok(context) = devtools.world(&frame.id) else {
+        // a frame of another site gets no sign-in and no details (§3.4): only its card fields are looked at (a
+        // payment provider's frame), through its own target when it is in a process of its own; the fill then wants
+        // both https
+        let cross_site = !moqui_client::vault::host::same_site(&top.url, &frame.url);
+        let session = if cross_site {
+            devtools.session_of(&frame.id).or_else(|| {
+                // a target attached just now may still be on its way
+                std::thread::sleep(Duration::from_millis(200));
+                devtools.session_of(&frame.id)
+            })
+        } else {
+            None
+        };
+        let frame_devtools = devtools.in_session(session.clone());
+        let Ok(context) = frame_devtools.world(&frame.id) else {
             continue;
         };
-        match devtools.evaluate(context, FIND_SCRIPT) {
+        match frame_devtools.evaluate(context, FIND_SCRIPT) {
             Ok(found) => {
-                scanned.push((at, Found::from_json(&found)));
-                contexts.push((at, context));
+                let mut found = Found::from_json(&found);
+                if cross_site {
+                    found = found.card_only();
+                }
+                scanned.push((at, found));
+                contexts.push((at, context, session));
             }
             Err(err) => tracing::debug!("A frame of the tab was not scanned: {err}"),
         }
@@ -334,7 +498,10 @@ pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
         .find(|(i, _)| *i == at)
         .map(|(_, f)| f.clone())
         .unwrap_or_default();
-    let context = contexts.iter().find(|(i, _)| *i == at).map_or(0, |(_, c)| *c);
+    let (context, session) = contexts
+        .iter()
+        .find(|(i, _, _)| *i == at)
+        .map_or((0, None), |(_, c, session)| (*c, session.clone()));
     let frame = frames[at].clone();
     let fills = app.state::<Fills>();
     let id = {
@@ -348,6 +515,7 @@ pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
         top_url: top.url.clone(),
         context,
         found,
+        session,
         at: std::time::Instant::now(),
     };
     let answer = picker(app, id, &scan);
@@ -363,11 +531,12 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
     let vaults = host.vaults();
     let status = vaults.host_status(&host.account);
     let site = origin_of(&scan.frame.url);
+    // a one-time-code field: the codes of the user's recent texts beside it, as with the vault locked (§3.7)
+    let text_codes = if scan.found.otp { text_codes(app) } else { Vec::new() };
     if status["open"] != json!(true) {
         // a contact of the apps fills with the vault locked (§3.8)
-        return Ok(
-            json!({ "found": true, "scan": id, "locked": true, "site": site, "fields": { "tokens": scan.found.tokens } }),
-        );
+        return Ok(json!({ "found": true, "scan": id, "locked": true, "site": site,
+                          "fields": { "tokens": scan.found.tokens, "otp": scan.found.otp }, "textCodes": text_codes }));
     }
     let matches: Vec<Value> = vaults
         .host_matches(&host.account, &scan.top_url, &scan.frame.url)
@@ -405,6 +574,12 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
         Vec::new()
     };
     let card_secure = scan.top_url.starts_with("https://") && scan.frame.url.starts_with("https://");
+    // a card's frame of another site (a payment provider's): both sites named, and the user asked (§3.4)
+    let card_frame = (!moqui_client::vault::host::same_site(&scan.top_url, &scan.frame.url)).then(|| {
+        let origin = |url: &str| origin_of(url).unwrap_or_default();
+        json!({ "top": super::site::site_names(&origin(&scan.top_url)),
+                "frame": super::site::site_names(&origin(&scan.frame.url)) })
+    });
     // where a sign-in may be saved: the vaults open here
     let open_vaults: Vec<Value> = status["vaults"]
         .as_array()
@@ -419,7 +594,7 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
                  "user": scan.found.user, "pass": scan.found.pass, "otp": scan.found.otp, "tokens": scan.found.tokens,
                  "fresh": scan.found.fresh },
                "matches": matches, "others": others, "profiles": profiles, "cards": cards, "cardSecure": card_secure,
-               "vaults": open_vaults }),
+               "vaults": open_vaults, "textCodes": text_codes, "cardFrame": card_frame }),
     )
 }
 
@@ -432,10 +607,16 @@ fn kept_scan(app: &AppHandle, id: u64) -> Result<Scan, String> {
 }
 
 /// The frame the scan checked, read again: still there, still the same document (§3.4, checked again at the fill).
+/// The top document from the tab's own target; a frame of its own target from that target's.
 fn checked_again(devtools: &Devtools, scan: &Scan) -> Result<(), String> {
-    let now = devtools.frames()?;
+    let now = devtools.in_session(None).frames()?;
     let top_same = now.first().is_some_and(|top| top.url == scan.top_url);
-    let frame_same = now
+    let in_frame = if devtools.session.is_some() {
+        devtools.frames()?
+    } else {
+        now
+    };
+    let frame_same = in_frame
         .iter()
         .any(|frame| frame.id == scan.frame.id && frame.loader == scan.frame.loader && frame.url == scan.frame.url);
     if top_same && frame_same {
@@ -459,12 +640,24 @@ pub(crate) fn fill(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> R
     let scan = kept_scan(app, id)?;
     let host = host(app)?;
     let vaults = host.vaults();
+    // an operational item's websites are known only from its body: revealed at this pick (recorded by the server),
+    // then checked against the frame as any other (AT4)
+    let operational = vaults
+        .host_item(&host.account, vault_id, item_id)
+        .is_some_and(|item| item.operational);
+    if operational {
+        vaults.host_reveal(&host.account, host.rest()?, vault_id, item_id)?;
+    }
     let (item, candidate) = vaults
         .host_matches(&host.account, &scan.top_url, &scan.frame.url)
         .into_iter()
         .find(|(item, _)| item.vault_id == vault_id && item.item_id == item_id)
-        .ok_or("That item is not for this site: add the site to it first")?;
-    let devtools = tab_devtools(app, scan.tab)?;
+        .ok_or(if operational {
+            "That operational item is not for this site"
+        } else {
+            "That item is not for this site: add the site to it first"
+        })?;
+    let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
     let username = item.shown["username"].as_str().unwrap_or("").to_string();
     if scan.found.user && !username.is_empty() {
@@ -497,7 +690,7 @@ pub(crate) fn fill_code(app: &AppHandle, id: u64, vault_id: &str, item_id: &str)
         .ok_or("That item is not for this site")?;
     let code = vaults.host_code(&host.account, vault_id, item_id)?;
     let text = code["code"].as_str().ok_or("The item has no code")?.to_string();
-    let devtools = tab_devtools(app, scan.tab)?;
+    let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
     let field = if scan.found.otp { "otp" } else { "pass" };
     if scan.found.otp {
@@ -506,6 +699,52 @@ pub(crate) fn fill_code(app: &AppHandle, id: u64, vault_id: &str, item_id: &str)
         devtools.call("Input.insertText", json!({ "text": text }))?;
     }
     Ok(json!({ "filled": true, "remainingMs": code["remaining_ms"] }))
+}
+
+/// The codes found in the user's texts of the last minutes, newest first: `{code, roomName, sentDate}`, the room
+/// and the time for the user to tell them apart. None when the server is not reached.
+fn text_codes(app: &AppHandle) -> Vec<Value> {
+    let asked = host(app).and_then(|host| {
+        host.rest()?
+            .send_rest("GET", TEXT_CODES, None)
+            .map_err(|err| err.to_string())
+    });
+    match asked {
+        Ok(answer) => answer["codeList"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter(|one| one["code"].as_str().is_some_and(is_code))
+            .map(|one| json!({ "code": one["code"], "roomName": one["roomName"], "sentDate": one["sentDate"] }))
+            .collect(),
+        Err(err) => {
+            tracing::debug!("No codes from texts: {err}");
+            Vec::new()
+        }
+    }
+}
+
+/// A one-time code as texts carry it: 4 to 8 digits (ChatOtp.js).
+pub(crate) fn is_code(text: &str) -> bool {
+    (4..=8).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Fill a code from a text into the scan's code field: only one the server answers for the user's texts now, so the
+/// chrome types nothing else; the frame read again first.
+pub(crate) fn fill_text_code(app: &AppHandle, id: u64, code: &str) -> Result<Value, String> {
+    let scan = kept_scan(app, id)?;
+    if !scan.found.otp {
+        return Err("The page has no field for a one-time code".to_string());
+    }
+    let known = text_codes(app).iter().any(|one| one["code"].as_str() == Some(code));
+    if !known {
+        return Err("That code is no longer among your recent texts".to_string());
+    }
+    let devtools = scan_devtools(app, &scan)?;
+    checked_again(&devtools, &scan)?;
+    insert(&devtools, &scan, "otp", code)?;
+    Ok(json!({ "filled": true }))
 }
 
 /// Add the scan's site to the item (a new revision of it, §3.4), then fill it.
@@ -602,7 +841,10 @@ pub(crate) fn fill_profile(app: &AppHandle, id: u64, vault_id: &str, item_id: &s
     if item.item_type == "card" && !(secure(&scan.top_url) && secure(&scan.frame.url)) {
         return Err("A card fills only a secure (https) page".to_string());
     }
-    let devtools = tab_devtools(app, scan.tab)?;
+    if item.item_type != "card" && !moqui_client::vault::host::same_site(&scan.top_url, &scan.frame.url) {
+        return Err("A frame of another site gets no details: only a card, with both sites named".to_string());
+    }
+    let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
     // a field the summary shows, else opened from the item: a card's number and code, and any field whose name the
     // vault takes for a secret's (a postal code)
@@ -701,7 +943,7 @@ pub(crate) fn record_token_value(record: &Value, token: &str) -> Option<String> 
 /// item: checked again first, then each field by its token.
 pub(crate) fn fill_record(app: &AppHandle, id: u64, record: &Value) -> Result<Value, String> {
     let scan = kept_scan(app, id)?;
-    let devtools = tab_devtools(app, scan.tab)?;
+    let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
     let filled = fill_tokens(&devtools, &scan, &|token| record_token_value(record, token))?;
     if filled == 0 {
@@ -747,7 +989,7 @@ fn fresh_script(at: usize) -> String {
 /// the matching item's password changed. The form is read again from the document the scan checked.
 pub(crate) fn save_sign_in(app: &AppHandle, id: u64, vault_id: &str, item_id: Option<&str>) -> Result<Value, String> {
     let scan = kept_scan(app, id)?;
-    let devtools = tab_devtools(app, scan.tab)?;
+    let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
     let read = devtools.evaluate(scan.context, READ_SIGN_IN)?;
     let password = zeroize::Zeroizing::new(read["password"].as_str().unwrap_or("").to_string());
@@ -794,7 +1036,7 @@ pub(crate) fn generate(app: &AppHandle, id: u64) -> Result<Value, String> {
     if scan.found.fresh == 0 {
         return Err("The form has no new-password field".to_string());
     }
-    let devtools = tab_devtools(app, scan.tab)?;
+    let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
     let password = moqui_client::vault::host::generate_password(20);
     let mut typed = 0;

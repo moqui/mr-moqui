@@ -486,6 +486,14 @@
         callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
             name: name ? String(name) : null })
             .catch((err) => console.info("The call state was not told to the app", err)),
+        // the call's microphone (WebrootCall.js hostStatus, plans/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
+        // the call's notification shows Mute or Unmute by it
+        callStatus: (callSessionId, status) => {
+            const given = status || {};
+            return shellAsk("call_status", { callSessionId: String(callSessionId || ""), muted: given.muted === true,
+                pushToTalk: given.pushToTalk === true, talking: given.talking === true })
+                .catch(() => null);
+        },
         // whether the call screen answers this call by itself: once, for the call the user answered on the phone
         takeAnswer: (callSessionId) => shellAsk("call_take_answer", { callSessionId: String(callSessionId || "") })
             .then((taken) => taken === true, () => false),

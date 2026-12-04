@@ -39,6 +39,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod autofill;
 mod calls;
 mod commands;
 mod contacts;
@@ -55,6 +56,7 @@ mod radio;
 mod scheme;
 mod screen;
 mod screening;
+mod share;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod signin;
 mod sim;
@@ -187,6 +189,7 @@ pub fn run() {
             commands::web_request,
             commands::media_session,
             commands::fullscreen_orientation,
+            commands::call_status,
             commands::opened_links,
             commands::site_sign_in,
             commands::sim_state,
@@ -367,6 +370,8 @@ fn shell_webview(app: &AppHandle, host: &Arc<MobileHost>) -> tauri::Result<()> {
             if payload.url().origin().ascii_serialization() == SHELL_ORIGIN {
                 load_host.shell_loaded(payload.url());
                 log::info!("moqui-mobile: the shell loaded");
+                // a share that came before the shell was ready (src/share.rs)
+                share::shell_loaded();
             }
         }
     })

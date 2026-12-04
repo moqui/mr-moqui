@@ -96,14 +96,22 @@ along with this software (see the LICENSE.md file). If not, see
         <authz artifactAuthzId="MOQUI_API_TERMINAL_USERS" userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     </artifactGroups>
     <!-- A page kept from the web (the desktop's Keep this page, plans/Autofill-Tools.md §3.10): any signed-in user;
-        capture#WikiPage checks the right to change the page named, and today's note is the user's own. The capture path
-        alone: the wiki's other REST reads stay MOQUI_API's. -->
+        capture#WikiPage checks the right to change the page named, and today's note is the user's own; capture/recent
+        and capture/search answer only pages the user may view. The capture path alone: the wiki's other REST reads stay
+        MOQUI_API's. -->
     <artifactGroups artifactGroupId="MOQUI_API_WIKI_CAPTURE" description="Moqui Tools REST API: a page kept from the web">
         <artifacts artifactTypeEnumId="AT_REST_PATH" inheritAuthz="Y" artifactName="/moqui/wiki/capture"/>
         <authz artifactAuthzId="MOQUI_API_WIKI_CAPTURE_USERS" userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     </artifactGroups>
+    <!-- A screenshot or a PDF of a web page kept in the user's own Files (the desktop's Keep this page): any signed-in user;
+        capture#File writes only to the caller's personal drive, within its quota -->
+    <artifactGroups artifactGroupId="MOQUI_API_FILES_CAPTURE" description="Moqui Tools REST API: a page kept in Files">
+        <artifacts artifactTypeEnumId="AT_REST_PATH" inheritAuthz="Y" artifactName="/moqui/files/capture"/>
+        <authz artifactAuthzId="MOQUI_API_FILES_CAPTURE_USERS" userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    </artifactGroups>
     <!-- A person's details for a form (the desktop's "Fill from a contact"): any signed-in user; the service answers only what
-        the fill-source providers of the apps the user may open answer them (org.moqui.ui.ShellServices.get#FillRecords) -->
+        the fill-source providers of the apps the user may open answer them (org.moqui.ui.ShellServices.get#FillRecords);
+        and the codes of the user's own recent texts (fill/codes, ChatPrivacyServices.get#RecentCodes) -->
     <artifactGroups artifactGroupId="MOQUI_API_FILL" description="Moqui Tools REST API: the details for a form">
         <artifacts artifactTypeEnumId="AT_REST_PATH" inheritAuthz="Y" artifactName="/moqui/fill"/>
         <authz artifactAuthzId="MOQUI_API_FILL_USERS" userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>

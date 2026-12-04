@@ -21,8 +21,9 @@
 //! direct child of the runtime's cache folder, or off the record for a private tab); the runtime's `web_content`
 //! (no initialization script, no IPC in any frame, none of the app's schemes, no drag-drop bridge, certificate errors
 //! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, not the node's
-//! loopback port); its permissions refused; its new windows tabs. Its label is in no capability. Where Chromium runs
-//! without its sandbox, or the user turned them off, there are no web tabs and links go to the system browser.
+//! loopback port); its permissions asked per site in the chrome ([`site`]); its new windows tabs. Its label is in no
+//! capability. Where Chromium runs without its sandbox, or the user turned them off, there are no web tabs and links go
+//! to the system browser.
 //!
 //! While a web tab is in front, the app's own webview is covered by it, or shown as a column at the right (the side
 //! panel, D3): the same page, so the same session, call and crypto device. The shell hears it is a column
@@ -32,13 +33,15 @@ pub(crate) mod capture;
 pub(crate) mod chrome;
 pub(crate) mod fill;
 pub(crate) mod guard;
+pub(crate) mod passkey;
+pub(crate) mod site;
 pub(crate) mod store;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewBuilder, WebviewUrl};
 use tauri_runtime_cef::{FrameEvent, FrameEventKind, WebviewBuilderCefExt};
 
@@ -161,12 +164,26 @@ pub(crate) struct Tab {
     pub(crate) zoom: f64,
     /// What the page asked for and was refused (camera, location, …), for the chrome to say.
     pub(crate) refused: Vec<String>,
+    /// A find in the page, while its row is open.
+    pub(crate) find: Option<Find>,
+}
+
+/// A find in a tab's page: what is looked for, and Chromium's count so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Find {
+    pub(crate) text: String,
+    pub(crate) count: i32,
+    pub(crate) active: i32,
 }
 
 impl Tab {
     fn to_json(&self) -> Value {
+        let find = self
+            .find
+            .as_ref()
+            .map(|find| json!({ "text": find.text, "count": find.count, "active": find.active }));
         json!({ "id": self.id, "url": self.url, "title": self.title, "private": self.private, "loading": self.loading,
-                "failed": self.failed, "zoom": self.zoom, "refused": self.refused })
+                "failed": self.failed, "zoom": self.zoom, "refused": self.refused, "find": find })
     }
 }
 
@@ -197,6 +214,17 @@ pub(crate) fn label_of(id: u32) -> String {
 
 pub(crate) fn browser(app: &AppHandle) -> &Browser {
     app.state::<Browser>().inner()
+}
+
+/// The address of the web tab in front, as its frame events last told it (never a webview's getter, which waits on
+/// the main thread): the quick viewer lists the items for its site first (plans/Autofill-Tools.md §3.7).
+pub(crate) fn front_url(app: &AppHandle) -> Option<String> {
+    let tabs = moqui_lib::sync::lock(&browser(app).tabs);
+    let front = tabs.front?;
+    tabs.tabs
+        .iter()
+        .find(|tab| tab.id == front && !tab.url.is_empty())
+        .map(|tab| tab.url.clone())
 }
 
 /// The browser's folder under the app's config folder.
@@ -280,6 +308,13 @@ pub(crate) fn open(app: &AppHandle, url: &Url, private: bool) -> Result<u32, Str
         .size(LogicalSize::new(size.width, (size.height - CHROME_HEIGHT).max(1.0)));
     let webview = window.add_child(builder).map_err(|err| err.to_string())?;
     let _ = webview.set_auto_resize(false);
+    if !private {
+        // the grants the user forgot since a tab of the profile was last open are taken back in it
+        site::profile_opened(app, &webview, &profile);
+    }
+    // the vault as the tab's passkey provider (§3.13), off this thread: it waits on the tab's DevTools
+    let installing = app.clone();
+    std::thread::spawn(move || passkey::install(&installing, id));
     {
         let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
         tabs.tabs.push(Tab {
@@ -293,6 +328,7 @@ pub(crate) fn open(app: &AppHandle, url: &Url, private: bool) -> Result<u32, Str
             failed: None,
             zoom: 1.0,
             refused: Vec::new(),
+            find: None,
         });
         tabs.front = Some(id);
         tabs.expanded = false;
@@ -343,7 +379,8 @@ fn tab_builder(
             NewWindowResponse::Deny
         })
         .on_download(on_download)
-        .on_permission_request(on_permission)
+        // keys before the page, a find's results, permission requests by their site, HTTP authentication (§3.1)
+        .web_hooks(site::hooks(app, label))
         .on_document_title_changed(move |webview, title| {
             changed(&titles, webview.label(), |tab| {
                 tab.title = crate::bridge::clip(&title, 300)
@@ -371,7 +408,10 @@ fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
                 tab.url = url.to_string();
                 tab.failed = None;
                 tab.refused.clear();
+                tab.find = None;
             });
+            // what waited for another site goes, and a grant given once for it is taken back
+            site::tab_moved(app, label, Some(&url.origin().ascii_serialization()));
             record(app, label);
         }
         FrameEventKind::NavigationFailed { url } => changed(app, label, |tab| {
@@ -417,24 +457,6 @@ fn request_allowed_here(webview: &Webview, url: &Url) -> bool {
     guard::request_allowed(url, node_port(webview.app_handle()))
 }
 
-/// A web tab's permissions are refused, and the chrome says what the page asked for (§3.1; asking per site is AT6's).
-fn on_permission(webview: Webview, kind: PermissionKind) -> PermissionResponse {
-    let what = match kind {
-        PermissionKind::Camera => "the camera",
-        PermissionKind::Microphone => "the microphone",
-        PermissionKind::DisplayCapture => "the screen",
-        PermissionKind::Geolocation => "your location",
-        PermissionKind::Notifications => "notifications",
-        _ => "a permission",
-    };
-    changed(webview.app_handle(), webview.label(), |tab| {
-        if !tab.refused.iter().any(|asked| asked == what) {
-            tab.refused.push(what.to_string());
-        }
-    });
-    PermissionResponse::Deny
-}
-
 /// The tab of `label`, as it is now.
 pub(crate) fn tab_of(app: &AppHandle, label: &str) -> Option<Tab> {
     moqui_lib::sync::lock(&browser(app).tabs)
@@ -463,6 +485,9 @@ pub(crate) fn webview_of(app: &AppHandle, id: u32) -> Option<Webview> {
 
 /// Close web tab `id`; the tab before it comes in front, or the app when it was the last.
 pub(crate) fn close(app: &AppHandle, id: u32) {
+    // what waited for the tab goes, and a grant given once is taken back while its webview is still there
+    site::tab_moved(app, &label_of(id), None);
+    passkey::tab_closed(app, id);
     if let Some(webview) = webview_of(app, id) {
         let _ = webview.close();
     }
@@ -481,6 +506,29 @@ pub(crate) fn close(app: &AppHandle, id: u32) {
         }
     }
     relayout(app);
+}
+
+/// Close the web tabs of `profile` (an account signed out or switched away from), or of every account (`None`); the
+/// node's stay. Off the caller's thread: a close lays the window out again, which asks the window.
+pub(crate) fn close_profile_tabs(app: &AppHandle, profile: Option<&str>) {
+    let ids: Vec<u32> = moqui_lib::sync::lock(&browser(app).tabs)
+        .tabs
+        .iter()
+        .filter(|tab| match profile {
+            Some(profile) => tab.profile == profile,
+            None => tab.profile != "node",
+        })
+        .map(|tab| tab.id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for id in ids {
+            close(&handle, id);
+        }
+    });
 }
 
 /// Bring web tab `id` in front, or the app with none.
@@ -610,8 +658,14 @@ pub(crate) fn state(app: &AppHandle) -> Value {
     };
     let settings = root(app).map(|root| store::settings(&root)).unwrap_or_default();
     let expanded = moqui_lib::sync::lock(&browser(app).tabs).expanded;
+    // what the tab in front asks of the user: a permission, a sign-in (§3.1)
+    let mut asks = front.map_or_else(
+        || json!({ "permissions": [], "auths": [] }),
+        |id| site::state_of(app, &label_of(id)),
+    );
+    asks["passkeys"] = json!(front.map(|id| passkey::state_of(app, id)).unwrap_or_default());
     json!({ "tabs": tabs, "front": front, "panel": panel, "expanded": expanded, "settings": settings.to_json(),
-            "chromium": tauri_runtime_cef::chromium_version() })
+            "chromium": tauri_runtime_cef::chromium_version(), "asks": asks, "sandboxed": crate::os::sandbox::web_tabs_allowed() })
 }
 
 #[cfg(test)]

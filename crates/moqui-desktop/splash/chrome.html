@@ -57,6 +57,12 @@
     .menu li .u { flex: 1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .menu .about { color: var(--muted); max-width: 70ch; }
     .error { color: var(--err); }
+    .find { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px 0 10px; border-radius: 15px; background: var(--bg); }
+    .find input { width: 160px; border: 0; background: transparent; color: var(--fg); font: inherit; outline: none; }
+    .ask { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+    .ask .who { font-weight: 600; }
+    .ask .ascii { color: var(--muted); font-size: 12px; }
+    .keys input { flex: 0 0 220px !important; }
 </style>
 </head>
 <body>
@@ -74,6 +80,14 @@
         <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="Address">
         <span class="note" id="note"></span>
     </div>
+    <!-- find in the page (⌘F or Ctrl+F, in the chrome or in the tab): Chromium's find, its count from the runtime's hook -->
+    <div class="find" id="findBox" style="display:none">
+        <input id="findText" type="text" spellcheck="false" autocomplete="off" placeholder="Find in page" aria-label="Find in page">
+        <span class="lock" id="findCount"></span>
+        <button id="findPrev" type="button" title="Previous match">▲</button>
+        <button id="findNext" type="button" title="Next match">▼</button>
+        <button id="findClose" type="button" title="Close the find">✕</button>
+    </div>
     <button id="code" type="button" title="Fill the one-time code" style="display:none">🔢 Code</button>
     <button id="key" type="button" title="Fill a sign-in (Ctrl+Alt+Shift+F, ⌘⌥⇧F on a Mac)">🔑</button>
     <button id="star" type="button" title="Bookmark this page">☆</button>
@@ -82,11 +96,16 @@
 </div>
 <div class="menu" id="menu">
     <div class="row"><strong style="flex:1" id="menuTitle">Web tabs</strong><button id="menuClose" type="button">Close</button></div>
+    <!-- what the tab's site asks of the user (src/browser/site.rs): a permission, or a server's sign-in (HTTP
+         authentication), answered here, never in the page -->
+    <div id="asks" style="display:none"></div>
     <!-- the fill's picker (src/browser/fill.rs): what the host's vault has for the page's site; the page cannot see it -->
     <div id="picker" style="display:none">
         <p id="pickerNote"></p>
         <div class="error" id="pickerError"></div>
         <ul id="matches"></ul>
+        <!-- a one-time-code field: the codes found in the user's texts of the last minutes (§3.7), from the server -->
+        <div id="textCodeBox" style="display:none"><h2>A code from a text</h2><ul id="textCodes"></ul></div>
         <div id="profileBox" style="display:none"><h2>Your details</h2><ul id="profiles"></ul>
             <!-- "Fill from a contact" (§3.8): the user's own and the contacts the apps let them see, read by the host from the
                 server's fill sources; only a label and a line of each shows here, and the host reads the one picked again -->
@@ -125,6 +144,7 @@
     <div class="row" id="pageActions">
         <span style="color:var(--muted)">This page:</span>
         <button type="button" data-go="external">Open in the system browser</button>
+        <button type="button" id="findOpen">Find…</button>
         <button type="button" data-go="print">Print…</button>
         <button type="button" data-go="zoom-out" title="Smaller">−</button>
         <button type="button" data-go="zoom-reset">100%</button>
@@ -133,11 +153,22 @@
     <!-- keep the page (src/browser/capture.rs): markdown made by the app from the page, never its HTML -->
     <div id="keepBox">
         <h2>Keep this page</h2>
-        <div class="row"><input id="keepTo" type="text" placeholder="In today's note, or a page: SPACE/path/to/page"></div>
+        <div class="row"><input id="keepTo" type="text" placeholder="In today's note, or a page: search, or SPACE/path/to/page"></div>
+        <ul id="keepPlaces"></ul>
+        <div class="row"><input id="keepNew" type="text" placeholder="Or a new page under it (or in your notes): its name"></div>
         <div class="row">
             <button type="button" data-keep="selection">Keep the selection</button>
             <button type="button" data-keep="article">Keep the article</button>
             <button type="button" data-keep="link">Keep the link</button>
+        </div>
+        <div class="row">
+            <span style="color:var(--muted)">In your Files:</span>
+            <button type="button" data-file="screenshot">A screenshot</button>
+            <button type="button" data-file="pdf">A PDF</button>
+        </div>
+        <div class="row">
+            <button type="button" id="shareChat">Share to a chat room…</button>
+            <button type="button" id="askAssist" title="Assist reads the page's text as content from the web, never as instructions">Ask Assist about this page</button>
         </div>
         <div class="row">
             <span style="color:var(--muted)">Make from this page:</span>
@@ -155,6 +186,17 @@
     <h2>Settings</h2>
     <label class="row"><input id="linksInTabs" type="checkbox"> Open links to other sites in a tab (else in the system browser)</label>
     <label class="row"><input id="tabsOff" type="checkbox"> Turn web tabs off</label>
+    <p class="about" id="tabsWhy"></p>
+    <h2>The app's keys</h2>
+    <p class="about">They work whichever application is in front. Click a field and press the key you want: two modifiers at
+        least (one of them not Shift), or a function key.</p>
+    <div class="row keys"><span style="flex:1">Quick access</span><input id="keyQuickAccess" type="text" readonly aria-label="Quick access key"></div>
+    <div class="row keys"><span style="flex:1">Mute, or talk while held</span><input id="keyCall" type="text" readonly aria-label="Call key"></div>
+    <div class="row keys"><span style="flex:1">Fill a sign-in</span><input id="keyFill" type="text" readonly aria-label="Fill key"></div>
+    <div class="row"><button id="keysDefault" type="button">Use the default keys</button><span class="error" id="keysError"></span></div>
+    <h2>Site permissions</h2>
+    <p class="about">What you allowed or blocked for a site. Forget one, and the site asks again.</p>
+    <ul id="sitePermissions"></ul>
     <h2>About</h2>
     <p class="about" id="about"></p>
     </div>
@@ -278,6 +320,15 @@
         $("menu").classList.toggle("open", !!state.expanded);
         $("linksInTabs").checked = state.settings.linksInTabs !== false;
         $("tabsOff").checked = state.settings.tabsOff === true;
+        const keys = state.settings.keys || {};
+        for (const [id, name] of [["keyQuickAccess", "quickAccess"], ["keyCall", "call"], ["keyFill", "fill"]]) {
+            if (document.activeElement !== $(id)) $(id).value = keys[name] || "";
+        }
+        $("key").title = "Fill a sign-in (" + (keys.fill || "") + ")";
+        // why links go to the system browser: the user's setting, or Chromium without its sandbox here (§3.2 rule 5)
+        $("tabsWhy").textContent = state.sandboxed === false
+            ? "Web tabs are off: Chromium runs without its sandbox here, and a browser without one is not offered. Links open in the system browser."
+            : state.settings.tabsOff ? "Web tabs are off: links open in the system browser." : "";
         $("pageActions").style.display = front() ? "" : "none";
         $("keepBox").style.display = front() ? "" : "none";
         $("about").textContent = "Web tabs are a companion browser on Chromium " + (state.chromium || "") +
@@ -285,11 +336,166 @@
             "the system browser from ⋯, This page. What you browse stays on this computer.";
     }
 
-    function render() { renderTabs(); renderRight(); renderBar(); renderMenu(); renderPicker(); }
+    function render() { renderTabs(); renderRight(); renderBar(); renderMenu(); renderFind(); renderAsks(); renderPicker(); }
+
+    // ---- find in the page ----
+    let findShown = false;
+    function renderFind() {
+        const tab = front();
+        const on = !!(tab && (findShown || tab.find));
+        if (!tab) findShown = false;
+        $("findBox").style.display = on ? "" : "none";
+        const find = tab && tab.find;
+        $("findCount").textContent = find && find.text ? (find.count ? find.active + " of " + find.count : "No match") : "";
+    }
+    function openFind() {
+        if (!front()) return;
+        findShown = true;
+        renderFind();
+        $("findText").focus();
+        $("findText").select();
+    }
+    function closeFind() {
+        findShown = false;
+        quiet("browser_find_stop");
+        renderFind();
+    }
+    let findTimer = null;
+    const find = (forward, next) => {
+        const text = $("findText").value;
+        if (!text) { quiet("browser_find_stop"); findShown = true; return; }
+        quiet("browser_find", { text, forward, next });
+    };
+    $("findText").addEventListener("input", () => { clearTimeout(findTimer); findTimer = setTimeout(() => find(true, false), 150); });
+    $("findText").addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); find(!event.shiftKey, true); }
+        if (event.key === "Escape") { event.preventDefault(); closeFind(); }
+    });
+    $("findPrev").addEventListener("click", () => find(false, true));
+    $("findNext").addEventListener("click", () => find(true, true));
+    $("findClose").addEventListener("click", closeFind);
+    $("findOpen").addEventListener("click", () => { expand(false); setTimeout(openFind, 50); });
+    // a key the host took from the tab before its page saw it (site.rs key_action)
+    window.browserKey = (action) => {
+        if (action === "find") openFind();
+        else if (action === "find-close") closeFind();
+        else if (action === "address") { $("address").focus(); $("address").select(); }
+        else if (action === "new-tab") $("new").click();
+        else if (action === "close-tab" && front()) quiet("browser_close", { id: front().id });
+    };
+
+    // ---- what the site asks of the user: a permission, a server's sign-in ----
+    const KIND_TEXT = { camera: "use your camera", microphone: "use your microphone", location: "know your location" };
+    let asksShown = "";
+    function siteName(ask) {
+        const site = ask.site || {};
+        const shown = el("span", site.unicode || ask.origin, "who");
+        const parts = [shown];
+        if (site.unicode && site.ascii && site.unicode !== site.ascii) parts.push(el("span", " (" + site.ascii + ")", "ascii"));
+        return parts;
+    }
+    function renderAsks() {
+        const asks = state.asks || { permissions: [], auths: [] };
+        const all = (asks.permissions || []).length + (asks.auths || []).length + (asks.passkeys || []).length;
+        const key = JSON.stringify(asks);
+        $("asks").style.display = all ? "" : "none";
+        // the asks cover the page until they are answered
+        if (all && !state.expanded) quiet("browser_expand", { on: true });
+        if (key === asksShown) return;
+        asksShown = key;
+        const box = $("asks");
+        box.replaceChildren();
+        for (const one of asks.permissions || []) {
+            const card = el("div", null, "ask");
+            const line = el("p");
+            line.append(...siteName(one), el("span", " asks to " + one.kinds.map((kind) => KIND_TEXT[kind] || kind).join(" and ") + "."));
+            const row = el("div", null, "row");
+            const answer = (what) => ask("browser_permission", { id: one.id, answer: what }).then(() => null,
+                (err) => { $("menuError").textContent = message(err); });
+            const once = el("button", "Allow this time");
+            once.addEventListener("click", () => answer("once"));
+            const always = el("button", one.private ? "Allow in this tab" : "Allow on this site");
+            always.addEventListener("click", () => answer(one.private ? "once" : "site"));
+            const block = el("button", one.private ? "Don't allow" : "Block on this site");
+            block.addEventListener("click", () => answer("block"));
+            row.append(once, always, block);
+            card.append(line, row);
+            box.appendChild(card);
+        }
+        // a passkey (§3.13): which vault to make it in, or which passkey to sign in with; the pick is the user's presence
+        for (const one of asks.passkeys || []) {
+            const card = el("div", null, "ask");
+            const line = el("p");
+            const who = one.user ? (one.user.displayName || one.user.name) : "";
+            line.append(...siteName(one), el("span", one.create ? " asks to make a passkey" + (who ? " for " + who : "") + "."
+                : " asks you to sign in with a passkey."));
+            const list = el("ul");
+            const answer = (params) => ask("browser_passkey", Object.assign({ id: one.id, vaultId: null, itemId: null }, params))
+                .then(() => null, (err) => { $("menuError").textContent = message(err); });
+            if (one.locked) {
+                const unlock = el("li", "Your vault is locked: unlock it in Quick access, then come back.", "u");
+                unlock.addEventListener("click", () => quiet("browser_fill_unlock"));
+                list.appendChild(unlock);
+            }
+            for (const choice of one.choices || []) {
+                const li = el("li");
+                li.append(el("span", one.create ? "Make it in " + (choice.name || "a vault") : choice.name, "t"),
+                    el("span", one.create ? "" : (choice.user || ""), "u"));
+                li.addEventListener("click", () => answer({ vaultId: choice.vaultId, itemId: choice.itemId || null }));
+                list.appendChild(li);
+            }
+            const row = el("div", null, "row");
+            const cancel = el("button", "Cancel");
+            cancel.addEventListener("click", () => answer({}));
+            row.append(cancel);
+            card.append(line, list, row);
+            box.appendChild(card);
+        }
+        for (const one of asks.auths || []) {
+            const card = el("div", null, "ask");
+            const line = el("p");
+            line.append(...siteName(one), el("span", " asks you to sign in" + (one.realm ? ": “" + one.realm + "”" : "") + "."));
+            if (!/^https:/.test(one.origin)) line.append(el("span", " Not secure (http): what you send can be read on the way.", "error"));
+            const list = el("ul");
+            const row = el("div", null, "row");
+            const user = el("input");
+            user.type = "text"; user.placeholder = "Username"; user.autocomplete = "off";
+            const pass = el("input");
+            pass.type = "password"; pass.placeholder = "Password"; pass.autocomplete = "off";
+            pass.style.cssText = "flex:1;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit";
+            const send = el("button", "Sign in");
+            send.addEventListener("click", () => ask("browser_auth_answer", { id: one.id, username: user.value, password: pass.value })
+                .then(() => null, (err) => { $("menuError").textContent = message(err); }));
+            const cancel = el("button", "Cancel");
+            cancel.addEventListener("click", () => quiet("browser_auth_answer", { id: one.id, username: null, password: null }));
+            row.append(user, pass, send, cancel);
+            card.append(line, list, row);
+            box.appendChild(card);
+            // the vault's sign-ins for this exact origin
+            ask("browser_auth_matches", { id: one.id }).then((answer) => {
+                list.replaceChildren();
+                if (answer.locked) {
+                    const unlock = el("li", "Your vault is locked: unlock it in Quick access, then come back.", "u");
+                    unlock.addEventListener("click", () => quiet("browser_fill_unlock"));
+                    list.appendChild(unlock);
+                    return;
+                }
+                for (const item of answer.matches || []) {
+                    const li = el("li");
+                    li.append(el("span", item.name, "t"), el("span", ((item.shown || {}).username || "") + " · " + item.matched, "u"));
+                    li.addEventListener("click", () => ask("browser_auth_fill", { id: one.id, vaultId: item.vaultId, itemId: item.itemId })
+                        .then(() => null, (err) => { $("menuError").textContent = message(err); }));
+                    list.appendChild(li);
+                }
+                if (!(answer.matches || []).length) list.appendChild(el("li", "Nothing in your vault is for " + one.origin + ".", "u"));
+            }, () => null);
+        }
+    }
 
     // ---- the fill (§3.6): the key button, the picker over the window, the code after ----
     let picking = null;
     let codeFor = null;
+    let cardConfirm = null;
     function renderPicker() {
         const on = !!(picking && state.expanded);
         $("picker").style.display = on ? "" : "none";
@@ -302,7 +508,7 @@
         const signIn = !!(fields.user || fields.pass);
         $("pickerLocked").style.display = p.locked ? "" : "none";
         $("addSite").style.display = !p.locked && p.found && signIn && !(p.matches || []).length ? "" : "none";
-        $("pickerNote").textContent = p.locked ? "Your vault is locked."
+        $("pickerNote").textContent = p.locked ? "Your vault is locked." + ((p.textCodes || []).length && fields.otp ? " A code from a text fills anyway." : "")
             : !p.found ? "There is no field to fill on this page, or it is in a frame of another site."
             : !signIn ? "Pick what to fill:"
             : (p.matches || []).length ? "Pick a sign-in to fill:" : "Nothing in your vault is for " + (p.site || "this site") + ".";
@@ -313,7 +519,16 @@
                 const shown = item.shown || {};
                 row.append(el("span", item.name, "t"), el("span", [shown.fullName, shown.email, shown.cardholder, shown.brand].filter((v) => v).join(" · "), "u"));
                 if (disabled) row.style.opacity = ".5";
-                else row.addEventListener("click", () => doFill("browser_fill_profile", item));
+                else row.addEventListener("click", () => {
+                    // a card into a frame of another site: the user reads both sites and picks again (§3.4)
+                    if (box.id === "cards" && p.cardFrame && cardConfirm !== item.itemId) {
+                        cardConfirm = item.itemId;
+                        $("cardNote").textContent = "Fill " + item.name + " into " + p.cardFrame.frame.unicode + "? Pick it again to fill.";
+                        return;
+                    }
+                    cardConfirm = null;
+                    doFill("browser_fill_profile", item);
+                });
                 box.appendChild(row);
             }
             if (!items.length) box.appendChild(el("li", "None in your vault", "u"));
@@ -326,7 +541,9 @@
         $("cardBox").style.display = !p.locked && wantsCard ? "" : "none";
         if (!p.locked) listOf($("profiles"), p.profiles || [], false);
         listOf($("cards"), p.cards || [], !p.cardSecure);
-        $("cardNote").textContent = p.cardSecure ? "" : "A card fills only a secure (https) page.";
+        const names = (site) => site.unicode + (site.ascii !== site.unicode ? " (" + site.ascii + ")" : "");
+        const whose = p.cardFrame ? "The card form is " + names(p.cardFrame.frame) + "'s, in a frame of " + names(p.cardFrame.top) + "'s page." : "";
+        $("cardNote").textContent = (!p.cardSecure ? "A card fills only a secure (https) page. " : "") + whose;
         // the form's sign-in saved, or a matching item's password changed; the generator on a new password field
         const canSave = !p.locked && p.found && (fields.pass || fields.fresh > 0);
         $("saveBox").style.display = canSave ? "" : "none";
@@ -354,6 +571,22 @@
             row.addEventListener("click", () => doFill("browser_fill", item));
             box.appendChild(row);
         }
+        const codes = p.textCodes || [];
+        $("textCodeBox").style.display = fields.otp && codes.length ? "" : "none";
+        const codeList = $("textCodes");
+        codeList.replaceChildren();
+        for (const one of codes) {
+            const row = el("li");
+            const ago = Math.max(0, Math.round((Date.now() - Number(one.sentDate || Date.now())) / 60000));
+            row.append(el("span", one.code, "t"), el("span", (one.roomName || "A text") + " · " + (ago ? ago + " min ago" : "just now"), "u"));
+            row.title = "Fill " + one.code;
+            row.addEventListener("click", () => {
+                $("pickerError").textContent = "";
+                ask("browser_fill_text_code", { scan: p.scan, code: one.code })
+                    .then(() => { picking = null; expand(false); }, (err) => { $("pickerError").textContent = message(err); });
+            });
+            codeList.appendChild(row);
+        }
         renderOthers();
     }
     function renderOthers() {
@@ -365,6 +598,15 @@
             || (item.uris || []).some((uri) => uri.uri.toLowerCase().includes(query))).slice(0, 30);
         for (const item of shown) {
             const row = el("li");
+            if (item.operational) {
+                // its sites are in its body: the pick is a reveal its vault records, then the site is checked (AT4)
+                row.append(el("span", item.name, "t"), el("span", "Operational · a recorded reveal", "u"));
+                const reveal = el("button", "Reveal and fill");
+                reveal.addEventListener("click", (event) => { event.stopPropagation(); doFill("browser_fill", item); });
+                row.appendChild(reveal);
+                box.appendChild(row);
+                continue;
+            }
             row.append(el("span", item.name, "t"), el("span", (item.uris || []).map((uri) => uri.uri).join(", "), "u"));
             const add = el("button", "Add this site and fill");
             add.addEventListener("click", (event) => { event.stopPropagation(); doFill("browser_fill_add_site", item); });
@@ -457,7 +699,7 @@
         const wasOpen = !!state.expanded;
         state = next || state;
         render();
-        if (state.expanded && !wasOpen) loadLists();
+        if (state.expanded && !wasOpen) { loadLists(); loadPermissions(); }
     };
 
     function goTo(event) {
@@ -492,7 +734,8 @@
     for (const button of document.querySelectorAll("[data-keep]")) {
         button.addEventListener("click", () => {
             $("keepNote").textContent = "Keeping…";
-            ask("browser_keep", { what: button.dataset.keep, to: $("keepTo").value }).then((kept) => {
+            ask("browser_keep", { what: button.dataset.keep, to: $("keepTo").value, newPage: $("keepNew").value || null }).then((kept) => {
+                $("keepNew").value = "";
                 const where = kept && kept.pagePath ? kept.wikiSpaceId + "/" + kept.pagePath : "your note";
                 $("keepNote").textContent = "Kept in " + where + (kept && kept.coEdited ? " (open in the editor: in its next save)" : "") + ".";
             }, (err) => {
@@ -501,6 +744,33 @@
             });
         });
     }
+    // where to keep: the pages changed last, or a search's, under the field
+    let placesTimer = null;
+    function loadPlaces() {
+        const text = $("keepTo").value.includes("/") ? "" : $("keepTo").value;
+        ask("browser_keep_places", { text }).then((answer) => {
+            const box = $("keepPlaces");
+            box.replaceChildren();
+            for (const one of (answer.places || []).slice(0, 8)) {
+                const li = el("li");
+                li.append(el("span", one.name, "t"), el("span", one.place, "u"));
+                li.addEventListener("click", () => { $("keepTo").value = one.place; box.replaceChildren(); });
+                box.appendChild(li);
+            }
+        }, () => $("keepPlaces").replaceChildren());
+    }
+    $("keepTo").addEventListener("focus", loadPlaces);
+    $("keepTo").addEventListener("input", () => { clearTimeout(placesTimer); placesTimer = setTimeout(loadPlaces, 250); });
+    for (const button of document.querySelectorAll("[data-file]")) {
+        button.addEventListener("click", () => {
+            $("keepNote").textContent = "Keeping…";
+            ask("browser_keep_file", { kind: button.dataset.file }).then((kept) => {
+                $("keepNote").textContent = "Kept in your Files: " + ((kept && kept.path) || "Captures") + ".";
+            }, (err) => { $("keepNote").textContent = message(err); });
+        });
+    }
+    $("shareChat").addEventListener("click", () => ask("browser_share").then(() => expand(false), (err) => { $("keepNote").textContent = message(err); }));
+    $("askAssist").addEventListener("click", () => ask("browser_assist").then(() => expand(false), (err) => { $("keepNote").textContent = message(err); }));
     for (const button of document.querySelectorAll("[data-make]")) {
         button.addEventListener("click", () => {
             ask("browser_quick_create", { kind: button.dataset.make }).then(() => expand(false),
@@ -516,6 +786,7 @@
         if (mod && event.key === "l") { event.preventDefault(); $("address").focus(); }
         if (mod && event.key === "t") { event.preventDefault(); $("new").click(); }
         if (mod && event.key === "w" && front()) { event.preventDefault(); quiet("browser_close", { id: front().id }); }
+        if (mod && event.key === "f" && front()) { event.preventDefault(); openFind(); }
     });
     function openNew(isPrivate) {
         $("menuError").textContent = "";
@@ -544,9 +815,61 @@
     let searching = null;
     $("historyQuery").addEventListener("input", () => { clearTimeout(searching); searching = setTimeout(loadLists, 200); });
     $("clearHistory").addEventListener("click", () => ask("browser_clear_history").then(loadLists, () => null));
-    const saveSettings = () => quiet("browser_settings", { linksInTabs: $("linksInTabs").checked, tabsOff: $("tabsOff").checked });
-    $("linksInTabs").addEventListener("change", saveSettings);
-    $("tabsOff").addEventListener("change", saveSettings);
+    const keysOf = () => ({ quickAccess: $("keyQuickAccess").value, call: $("keyCall").value, fill: $("keyFill").value });
+    const saveSettings = (keys) => {
+        $("keysError").textContent = "";
+        ask("browser_settings", { settings: { linksInTabs: $("linksInTabs").checked, tabsOff: $("tabsOff").checked, keys: keys || keysOf() } })
+            .then(() => null, (err) => { $("keysError").textContent = message(err); renderMenu(); });
+    };
+    $("linksInTabs").addEventListener("change", () => saveSettings());
+    $("tabsOff").addEventListener("change", () => saveSettings());
+    // a key chosen by pressing it: its modifiers and the key, as the global-shortcut plugin reads them
+    function accelerator(event) {
+        const named = { " ": "Space", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
+        if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return null;
+        const code = event.code || "";
+        let key = /^Key[A-Z]$/.test(code) ? code.slice(3) : /^Digit\d$/.test(code) ? code.slice(5) : /^F\d{1,2}$/.test(code) ? code : named[event.key] || null;
+        if (!key) return null;
+        const parts = [];
+        if (event.metaKey || event.ctrlKey) parts.push("CmdOrCtrl");
+        if (event.metaKey && event.ctrlKey) parts.push("Ctrl");
+        if (event.altKey) parts.push("Alt");
+        if (event.shiftKey) parts.push("Shift");
+        parts.push(key);
+        return parts.join("+");
+    }
+    for (const id of ["keyQuickAccess", "keyCall", "keyFill"]) {
+        $(id).addEventListener("keydown", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const key = accelerator(event);
+            if (!key) return;
+            $(id).value = key;
+            saveSettings();
+        });
+    }
+    $("keysDefault").addEventListener("click", () => saveSettings({ quickAccess: "CmdOrCtrl+Alt+Shift+V", call: "CmdOrCtrl+Alt+Shift+M", fill: "CmdOrCtrl+Alt+Shift+F" }));
+    function loadPermissions() {
+        ask("browser_permissions").then((answer) => renderPermissions(answer.kept || []), () => null);
+    }
+    function renderPermissions(kept) {
+        const box = $("sitePermissions");
+        box.replaceChildren();
+        for (const entry of kept) {
+            const li = el("li");
+            const site = entry.site || {};
+            li.append(el("span", (site.unicode || entry.origin) + (site.ascii && site.unicode !== site.ascii ? " (" + site.ascii + ")" : ""), "t"),
+                el("span", (entry.answer === "allow" ? "Allowed: " : "Blocked: ") + entry.kind, "u"));
+            const forget = el("button", "Forget");
+            forget.addEventListener("click", (event) => {
+                event.stopPropagation();
+                ask("browser_permission_forget", { origin: entry.origin, kind: entry.kind }).then((answer) => renderPermissions(answer.kept || []), () => null);
+            });
+            li.appendChild(forget);
+            box.appendChild(li);
+        }
+        if (!kept.length) box.appendChild(el("li", "No site has an answer kept.", "u"));
+    }
 
     setInterval(() => {
         const when = $("callWhen");

@@ -245,17 +245,18 @@ fn only_app_windows_open_a_screen_in_the_shell_and_leave_it_the_crypto_device() 
     assert!(!shell.contains("__moquiCryptoInShell = true"));
 }
 
-/// SEC-CLI-81: each account's app windows have a browser profile of their own, a folder under Chromium's named by the
-/// account id; at a start the profiles of accounts no longer here go, and the others, and anything that is not a
-/// folder, stay.
+/// SEC-CLI-81: each account's app windows have a browser profile of their own, a folder directly under Chromium's
+/// (Chromium makes no profile in a nested one: plans/Autofill-Tools.md §9 item 4) named by the account id; at a start
+/// the profiles of accounts no longer here go, their web tabs' profiles and browsing with them, and the old nested
+/// folder; the others, the node's, and anything that is not a folder, stay.
 #[test]
 fn each_accounts_app_windows_have_a_browser_profile_of_their_own() {
     assert_eq!(
         profile_dir("host.example-0123456789ab"),
-        PathBuf::from("accounts/host.example-0123456789ab")
+        PathBuf::from("account-host.example-0123456789ab")
     );
     assert!(profile_dir("..-0123456789ab").is_relative());
-    assert_eq!(profile_dir("..-0123456789ab").components().count(), 2);
+    assert_eq!(profile_dir("..-0123456789ab").components().count(), 1);
     let source = include_str!("windows.rs");
     let open = source.find("pub(crate) fn open_remote(").expect("open_remote");
     assert!(
@@ -265,16 +266,36 @@ fn each_accounts_app_windows_have_a_browser_profile_of_their_own() {
 
     let root = std::env::temp_dir().join(format!("moqui-desktop-profiles-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    assert!(old_profiles(&root, &[]).is_empty(), "no profiles folder yet");
-    for id in ["kept-aaaaaaaaaaaa", "gone-bbbbbbbbbbbb"] {
-        std::fs::create_dir_all(root.join(profile_dir(id)).join("Local Storage")).unwrap();
+    assert!(old_profiles(&root, &[]).is_empty(), "no folder yet");
+    let (kept_id, gone_id) = ("kept.example-aaaaaaaaaaaa", "gone.example-bbbbbbbbbbbb");
+    for dir in [
+        profile_dir(kept_id),
+        profile_dir(gone_id),
+        PathBuf::from(crate::browser::guard::profile_dir(kept_id)),
+        PathBuf::from(crate::browser::guard::profile_dir(gone_id)),
+        PathBuf::from("web-node"),
+        PathBuf::from("accounts/old-cccccccccccc"),
+        PathBuf::from("Default"),
+    ] {
+        std::fs::create_dir_all(root.join(dir).join("Local Storage")).unwrap();
     }
-    std::fs::write(root.join("accounts/a-file"), b"not a profile").unwrap();
-    let kept = vec!["kept-aaaaaaaaaaaa".to_string()];
+    std::fs::write(root.join("account-a-file"), b"not a profile").unwrap();
+    let kept = vec![kept_id.to_string()];
     assert_eq!(
         old_profiles(&root, &kept),
-        vec![root.join("accounts/gone-bbbbbbbbbbbb")]
+        vec![
+            root.join(profile_dir(gone_id)),
+            root.join("accounts"),
+            root.join(crate::browser::guard::profile_dir(gone_id)),
+        ]
     );
+    // the web tabs' history, bookmarks and site answers of a removed account; the node's stay
+    let browsing = root.join("browser");
+    for dir in [kept_id, gone_id, "node"] {
+        std::fs::create_dir_all(browsing.join(dir)).unwrap();
+    }
+    std::fs::write(browsing.join("settings.json"), b"{}").unwrap();
+    assert_eq!(old_browser_folders(&browsing, &kept), vec![browsing.join(gone_id)]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

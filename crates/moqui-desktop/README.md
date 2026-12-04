@@ -164,7 +164,8 @@ shows, never a server's page.
   vault REST is reached in process (`InProcess::request`) or on the sidecar's loopback port. A key the node no longer
   takes is forgotten. The node modes' sessions lock on the computer's lock and sleep as the client's do.
 - **The quick viewer** (`tools/viewer.rs`, `splash/viewer.html`, §3.7): the tray's "Quick access…" or the global key
-  (`CmdOrCtrl+Alt+Shift+V`, `tools/keys.rs`) shows a small window on top of the other applications: sign in (node
+  (`CmdOrCtrl+Alt+Shift+V` by default; the app's keys are chosen in the chrome's settings, `tools/keys.rs`) shows a small
+  window, with the sign-ins for the web tab in front's site first, on top of the other applications: sign in (node
   modes), unlock with the vault key's passphrase, device memory or a vault's own password, then search the open
   personal vaults' items, copy a username, password or code (the host copies; the clipboard is cleared after 30
   seconds if it still holds it), show a password while Show is held, and open an item in the vault screen. Its
@@ -184,7 +185,11 @@ pages in child webviews `web-<n>` of the main window, under the chrome (`browser
 `browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
 IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
 `*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
-or incognito for a private tab), its permissions refused and its new windows tabs. On macOS the render processes are the
+or incognito for a private tab) and its new windows tabs. The runtime's hooks (`web_hooks`, `browser/site.rs`) give the
+chrome a tab's keys before the page (⌘F or Ctrl+F finds, ⌘L, ⌘T, ⌘W), the find's count, its permission requests with
+their origin (camera, microphone and location asked in the chrome, answered once, for the site or blocked, kept in the
+profile's `permissions.json`; anything else refused) and a server's HTTP authentication (the vault's sign-ins for that
+origin, or typed). An account's tabs close when it signs out. On macOS the render processes are the
 helper apps, whose executable is `cef-helper/`, the bundler's helper with the patch's renderer half (no `window.ipc` in
 a tab), which the bundle step builds in place of the bundler's (`scripts/cef-helper-cargo.sh`, SEC-CLI-132). The layout (`browser::layout`)
 covers the app's webview under the tab in front, never hides it, or shows it as a 400 px column (the shell hears
@@ -200,10 +205,17 @@ the values typed by `Input.insertText` after the frame and its document are read
 the matches the host session's (`host_matches`), a site added by `host_add_uri`, a shared vault's use recorded by
 `host_record_use`. A details or card form's fields are found by their autocomplete tokens and filled from an identity,
 a contact or a card (`token_value`, a `<select>` by its option); a form's sign-in is saved (`save_sign_in`) and a new
-password generated (`generate`). Keeping a page (`browser/capture.rs`, §3.10): the selection's or the page's HTML read in an isolated world of the top
+password generated (`generate`). An operational vault's item is listed by its clear columns and revealed at the
+pick (`host_reveal`); a card's fields are read in a frame of another site through its own target (both sites named);
+a one-time-code field is offered the codes of the user's recent texts (`moqui/fill/codes`). The vault is the tab's
+passkey provider (`browser/passkey.rs`, §3.13): a script in the page's main world wraps `navigator.credentials` and
+asks by a DevTools binding; the origin is Chromium's, the relying party checked, the pick the chrome's, the key the
+vault module's. Keeping a page (`browser/capture.rs`, §3.10): the selection's or the page's HTML read in an isolated world of the top
 document, made markdown in the host (`moqui_lib::html_md`, the article picked), sent with the account's key to
-`/rest/s1/moqui/wiki/capture` (`capture#WikiPage`, the host transport's `send_rest`); the page as quick create's context
-by `moqui-page-context` to the app's page.
+`/rest/s1/moqui/wiki/capture` (`capture#WikiPage`, the host transport's `send_rest`) with the images the tab loaded, to
+today's note, a page changed last or found (`capture/recent`, `capture/search`) or a new page; a screenshot or a PDF to
+Files (`moqui/files/capture`); the page as quick create's context by `moqui-page-context`, to Assist by
+`moqui-assist-context`, and shared to a chat room through the Comms app's Chat (`shareText`).
 
 The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop dev` (node in process,
 `MOQUI_DESKTOP_DEVTOOLS_PORT=9333`) against its own site (`acceptance/site/`, two origins); run it alone.

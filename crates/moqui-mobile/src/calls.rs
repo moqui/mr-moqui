@@ -226,8 +226,13 @@ pub(crate) fn tell_script(what: &str, json: &str) -> Option<String> {
         "audio" if value.is_object() => ("setHostAudio", value.to_string()),
         "pip" if value.is_boolean() => ("setHostPip", value.to_string()),
         "mute" if value.is_boolean() => ("setHostMute", value.to_string()),
-        // picture-in-picture's Mute: the page's microphone on or off
+        // picture-in-picture's Mute and the call notification's: the page's microphone on or off
         "muteToggle" if value.is_boolean() => ("toggleMute", String::new()),
+        // push-to-talk from a headset's or a hardware key's press and release (plans/Autofill-Tools.md §3.9)
+        "talk" if value.is_boolean() => (
+            "hostAction",
+            if value.as_bool() == Some(true) { "\"talk-down\"" } else { "\"talk-up\"" }.to_string(),
+        ),
         // the native screen share's leg ended (its connection lost, the capture stopped): the page lets its leg go
         "screen" if value.is_object() => ("nativeScreen", value.to_string()),
         "hold" => {

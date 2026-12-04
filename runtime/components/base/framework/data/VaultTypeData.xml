@@ -49,6 +49,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="VfMultiLine" enumTypeId="VaultFieldKind" enumCode="multi-line" description="Multi-line text" sequenceNum="5"/>
     <moqui.basic.Enumeration enumId="VfDate" enumTypeId="VaultFieldKind" enumCode="date" description="Date" sequenceNum="6"/>
     <moqui.basic.Enumeration enumId="VfFileName" enumTypeId="VaultFieldKind" enumCode="file-name" description="File name" sequenceNum="7"/>
+    <!-- a passkey's private key, wrapped by the vault module under its item key (plans/Autofill-Tools.md §3.13): never shown,
+        typed or generated -->
+    <moqui.basic.Enumeration enumId="VfPasskey" enumTypeId="VaultFieldKind" enumCode="passkey" description="Passkey key" sequenceNum="8"/>
 
     <!-- §3.13; the lease, machine access, recovery and reveal events are written from V2 and V4 -->
     <moqui.basic.EnumerationType enumTypeId="VaultEventType" description="Vault event"/>
@@ -194,6 +197,17 @@ along with this software (see the LICENSE.md file). If not, see
         <fields fieldName="registry" label="Registry" fieldKindEnumId="VfUrl" masked="N" sequenceNum="1"/>
         <fields fieldName="username" label="Username" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
         <fields fieldName="password" label="Password or token" fieldKindEnumId="VfSecret" masked="Y" sequenceNum="3"/>
+    </moqui.security.vault.VaultItemType>
+    <!-- a passkey (plans/Autofill-Tools.md §3.13): made by the vault module when a site asks the desktop app for one
+        (passkey_create), its private key wrapped in the body and used only by the module (passkey_assert); its
+        website is https://<rpId> -->
+    <moqui.security.vault.VaultItemType vaultItemTypeId="passkey" description="Passkey" sequenceNum="14">
+        <fields fieldName="rpId" label="Site" fieldKindEnumId="VfText" masked="N" sequenceNum="1"/>
+        <fields fieldName="userName" label="User" fieldKindEnumId="VfText" masked="N" sequenceNum="2"/>
+        <fields fieldName="userDisplayName" label="Shown as" fieldKindEnumId="VfText" masked="N" sequenceNum="3"/>
+        <fields fieldName="credentialId" label="Credential" fieldKindEnumId="VfText" masked="N" sequenceNum="4"/>
+        <fields fieldName="userHandle" label="User handle" fieldKindEnumId="VfText" masked="N" sequenceNum="5"/>
+        <fields fieldName="privateKey" label="Key" fieldKindEnumId="VfPasskey" masked="Y" sequenceNum="6"/>
     </moqui.security.vault.VaultItemType>
     <moqui.security.vault.VaultItemType vaultItemTypeId="recovery-code" description="Recovery codes" sequenceNum="12">
         <fields fieldName="service" label="For" fieldKindEnumId="VfText" masked="N" sequenceNum="1"/>

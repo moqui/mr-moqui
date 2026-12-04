@@ -78,7 +78,8 @@ pub(crate) fn first_time(dir: &Path) -> bool {
 /// What the user is told.
 pub(crate) const NOTE: &str = "This system restricts the user namespaces Chromium's sandbox needs, and an AppImage cannot \
      carry the sandbox's helper, so MR Moqui's window runs here without Chromium's process sandbox: a flaw in a page it \
-     shows would reach your files. The .deb package keeps the sandbox. This note shows once.";
+     shows would reach your files. Web tabs are off for that reason, and links to other sites open in the system \
+     browser. The .deb package keeps the sandbox. This note shows once.";
 
 /// Tell the user once, when this run's Chromium has no sandbox, in a dialog of the OS; logged every run.
 pub(crate) fn warn_once(app: &AppHandle) {
@@ -114,9 +115,24 @@ mod tests {
         assert!(unsandboxed(true, false, None, Some(0)));
         assert!(unsandboxed(true, false, Some(1), Some(65536)));
         assert!(!unsandboxed(true, false, Some(0), Some(65536)));
-        assert!(!unsandboxed(true, false, None, None), "no evidence of a restriction is none");
-        assert!(!unsandboxed(true, true, Some(1), None), "a helper named by CHROME_DEVEL_SANDBOX keeps it");
-        assert!(!unsandboxed(false, false, Some(1), Some(0)), "a .deb has the setuid helper");
+        assert!(
+            !unsandboxed(true, false, None, None),
+            "no evidence of a restriction is none"
+        );
+        assert!(
+            !unsandboxed(true, true, Some(1), None),
+            "a helper named by CHROME_DEVEL_SANDBOX keeps it"
+        );
+        assert!(
+            !unsandboxed(false, false, Some(1), Some(0)),
+            "a .deb has the setuid helper"
+        );
+    }
+
+    /// §3.2 rule 5: the note says the web tabs are off and where links go.
+    #[test]
+    fn the_note_says_web_tabs_are_off() {
+        assert!(super::NOTE.contains("Web tabs are off") && super::NOTE.contains("system browser"));
     }
 
     /// The note shows once a config directory.

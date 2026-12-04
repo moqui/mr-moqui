@@ -208,6 +208,10 @@ fn what_the_tabs_keep_stays_small_and_on_the_computer() {
     let off = store::Settings {
         links_in_tabs: false,
         tabs_off: true,
+        keys: store::Keys {
+            fill: "Ctrl+Alt+P".to_string(),
+            ..store::Keys::default()
+        },
     };
     store::save_settings(&dir, &off);
     assert_eq!(store::settings(&dir), off);
@@ -572,4 +576,80 @@ fn a_contact_of_the_apps_fills_by_the_same_tokens() {
                 "detail": "mary@example.com · +1 555 010-0161 · Springfield" })
     );
     assert!(!rows[1].to_string().contains("Elm Street"));
+}
+
+/// §3.7: a code from a text is typed only as texts carry one, 4 to 8 digits; anything else the server might answer is
+/// not offered.
+#[test]
+fn a_code_from_a_text_is_digits_only() {
+    for code in ["4821", "663344", "12345678"] {
+        assert!(super::fill::is_code(code), "{code}");
+    }
+    for not in ["", "123", "123456789", "12 34", "abcd", "1234\n", "١٢٣٤"] {
+        assert!(!super::fill::is_code(not), "{not:?}");
+    }
+}
+
+/// §3.4: a frame of another site keeps only its card fields from a scan: no sign-in, no code, no person's details.
+#[test]
+fn a_frame_of_another_site_is_read_for_a_card_alone() {
+    let found = fill::Found {
+        user: true,
+        pass: true,
+        otp: true,
+        focused: true,
+        tokens: vec![
+            "email".to_string(),
+            "cc-number".to_string(),
+            "cc-exp".to_string(),
+            "name".to_string(),
+        ],
+        fresh: 2,
+    };
+    let card = found.card_only();
+    assert!(!card.user && !card.pass && !card.otp && card.fresh == 0 && card.focused);
+    assert_eq!(card.tokens, ["cc-number", "cc-exp"]);
+    assert!(card.card() && !card.profile());
+}
+
+/// §3.10: a share is the page's title, its address and the selection quoted; the images kept are those the page
+/// loaded, found in every frame's resources; a text handed to Assist is cut at a character's end.
+#[test]
+fn a_share_and_the_page_s_images_and_text_are_what_the_page_has() {
+    assert_eq!(
+        capture::share_text("https://example.com/a", " A page ", "one\ntwo"),
+        "A page\nhttps://example.com/a\n\n> one\n> two\n"
+    );
+    assert_eq!(
+        capture::share_text("https://example.com/a", "", ""),
+        "https://example.com/a"
+    );
+    let tree = json!({ "frame": { "id": "F1" }, "resources": [
+            { "url": "https://example.com/a.png", "mimeType": "image/PNG" },
+            { "url": "https://example.com/s.js", "mimeType": "text/javascript" } ],
+        "childFrames": [{ "frame": { "id": "F2" }, "resources": [{ "url": "https://cdn.example/b.jpg", "mimeType": "image/jpeg" }] }] });
+    assert_eq!(
+        capture::resources(&tree),
+        [
+            (
+                "F1".to_string(),
+                "image/png".to_string(),
+                "https://example.com/a.png".to_string()
+            ),
+            (
+                "F1".to_string(),
+                "text/javascript".to_string(),
+                "https://example.com/s.js".to_string()
+            ),
+            (
+                "F2".to_string(),
+                "image/jpeg".to_string(),
+                "https://cdn.example/b.jpg".to_string()
+            ),
+        ]
+    );
+    assert_eq!(capture::clip_bytes("ééé", 3), "é");
+    assert_eq!(capture::clip_bytes("abc", 10), "abc");
+    let script = capture::assist_script("https://example.com/", "T", "text");
+    assert!(script.starts_with("window.dispatchEvent(new CustomEvent(\"moqui-assist-context\""));
 }

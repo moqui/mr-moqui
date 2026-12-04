@@ -10,7 +10,12 @@
 // user's own details and from a contact of the apps (§3.8, "Fill from a contact": the demo's Mary Doe, john.doe's personal
 // contact), and another user's personal contact is refused; a generated password is
 // saved as a new sign-in and updates the old one; then the page kept in today's note (its article as markdown, never its HTML), and handed to
-// quick create as a task. An acceptance walk, run alone:
+// quick create as a task. Then (AT3 to AT8 leftovers): a find counts a word; a site's location request is blocked,
+// remembered and forgotten; a kept
+// article's image becomes the note page's file; a screenshot and a PDF go to Files; a card frame of another site is
+// named with both sites and refused over http; a share opens Chat with the page; Assist takes the page as content from
+// the web; a passkey made in the vault for localhost signs in there (the walk verifies the ES256 signature), and
+// 127.0.0.1 may not ask for localhost's. An acceptance walk, run alone:
 //
 //   MOQUI_DESKTOP_DEVTOOLS_PORT=9333 MOQUI_DESKTOP_NODE=in-process ./moq desktop dev
 //   node crates/moqui-desktop/acceptance/tools-walk.mjs
@@ -40,8 +45,11 @@ const check = (ok, what, detail) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // the test site, on both origins
+// a 1×1 PNG, the picture page's image
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const serve = (port) => http.createServer((req, res) => {
     const name = path.basename(new URL(req.url, "http://x").pathname) || "login.html";
+    if (name === "dot.png") { res.writeHead(200, { "Content-Type": "image/png" }); res.end(PNG); return; }
     const file = path.join(SITE, name);
     if (!file.startsWith(SITE) || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -322,7 +330,136 @@ async function main() {
     shell.close();
     check(/"show":true/.test(dialog) && dialog.includes("pageTitle=") && dialog.includes("article.html"), "quick create opened with the page", dialog);
 
+    await leftovers(c, made);
     c.close();
+}
+
+const browserState = async (c) => (await c.invoke("browser_state")).ok || {};
+const frontTab = (state) => (state.tabs || []).find((one) => one.id === state.front) || {};
+async function until(read, ok, ms) {
+    let last;
+    for (let waited = 0; waited < (ms || 8000); waited += 250) {
+        last = await read();
+        if (ok(last)) return last;
+        await sleep(250);
+    }
+    return last;
+}
+
+async function leftovers(c, made) {
+    // §3.1: find in the page, its count from Chromium; the find ends
+    check((await c.invoke("browser_open", { address: A + "/find.html", private: false })).ok, "a tab to find in");
+    await sleep(1500);
+    check(!(await c.invoke("browser_find", { text: "needle", forward: true, next: false })).err, "a find started");
+    const found = await until(() => browserState(c), (s) => (frontTab(s).find || {}).count === 3);
+    check((frontTab(found).find || {}).count === 3, "the find counts the word three times", frontTab(found).find);
+    await c.invoke("browser_find_stop");
+    check(!frontTab(await browserState(c)).find, "the find ended");
+
+    // §3.1, AT6: a site's request is asked in the chrome with its origin; blocked, it is remembered; forgotten, asked again
+    // an answer an earlier run left is forgotten first
+    await c.invoke("browser_permission_forget", { origin: A, kind: "location" });
+    check((await c.invoke("browser_open", { address: A + "/geo.html", private: false })).ok, "a tab that asks for the location");
+    let state = await until(() => browserState(c), (s) => ((s.asks || {}).permissions || []).length > 0);
+    const asked = ((state.asks || {}).permissions || [])[0] || {};
+    check(asked.origin === A && (asked.kinds || []).includes("location"), "the chrome asks, naming the site", asked);
+    check(!(await c.invoke("browser_permission", { id: asked.id, answer: "block" })).err, "blocked on the site");
+    // a blocked site is not asked again, its answer kept for it; then forgotten. (CEF 154 does not hand the page's
+    // location request the refusal, and keeps the location's own block where Forget cannot reach it: §9 item 16.)
+    await c.invoke("browser_go", { id: state.front, action: "reload" });
+    await sleep(2000);
+    state = await browserState(c);
+    check(!((state.asks || {}).permissions || []).length, "a blocked site is not asked again", state.asks);
+    const kept = (await c.invoke("browser_permissions")).ok || {};
+    check((kept.kept || []).some((e) => e.origin === A && e.kind === "location" && e.answer === "block"), "the answer is kept for the site", kept);
+    let t;
+    const forgot = (await c.invoke("browser_permission_forget", { origin: A, kind: "location" })).ok || {};
+    check(!(forgot.kept || []).some((e) => e.origin === A && e.kind === "location"), "forgotten, the answer is no longer kept", forgot);
+
+    // §3.10: an article's image the page loaded kept as the note page's file; a screenshot and a PDF in Files
+    check((await c.invoke("browser_open", { address: A + "/picture.html", private: false })).ok, "a tab on an article with a picture");
+    await sleep(1500);
+    const pictured = await c.invoke("browser_keep", { what: "article", to: "", newPage: null });
+    check(pictured.ok && pictured.ok.imagesKept === 1, "its image is kept as the page's file", pictured);
+    const shot = await c.invoke("browser_keep_file", { kind: "screenshot" });
+    check(shot.ok && String(shot.ok.path).startsWith("Captures/Walk picture ") && String(shot.ok.path).endsWith(".png"), "a screenshot in Files", shot);
+    const pdf = await c.invoke("browser_keep_file", { kind: "pdf" });
+    check(pdf.ok && String(pdf.ok.path).endsWith(".pdf"), "a PDF in Files", pdf);
+    const places = (await c.invoke("browser_keep_places", { text: "" })).ok || {};
+    check((places.places || []).length > 0, "the pages changed last offered as places", places);
+
+    // §3.4, AT6: a card frame of another site, read through its own target, named with both sites; refused over http
+    check((await c.invoke("browser_open", { address: A + "/cardframe.html", private: false })).ok, "a checkout with a card frame of another site");
+    await sleep(2000);
+    const cardScan = (await c.invoke("browser_fill_scan")).ok || {};
+    check(cardScan.found && cardScan.cardFrame && cardScan.cardFrame.frame.ascii === "localhost" && cardScan.cardFrame.top.ascii === "127.0.0.1",
+        "the card frame is found and both sites named", cardScan.cardFrame || cardScan);
+    check(cardScan.cardSecure === false && !(cardScan.fields || {}).pass, "no card over http, no sign-in in the frame", cardScan.fields);
+    const framedCard = await c.invoke("browser_fill_profile", { scan: cardScan.scan, vaultId: made.vaultId, itemId: made.cardId });
+    check(framedCard.err && framedCard.err.includes("secure"), "the card is refused over http", framedCard);
+
+    // §3.10: Share opens the Comms app's Chat with the page; Assist takes the page as content from the web
+    check((await c.invoke("browser_open", { address: A + "/article.html?share=1", private: false })).ok, "a tab to share");
+    await sleep(1500);
+    check(!(await c.invoke("browser_share")).err, "shared to a chat room");
+    await sleep(2500);
+    let shell = await node();
+    const shared = await shell.ev("location.pathname + location.search");
+    shell.close();
+    check(String(shared).includes("/Chat") && decodeURIComponent(String(shared)).includes("article.html?share=1"), "Chat opened with the page as its share", shared);
+    await c.invoke("browser_select", { id: state.front });
+    check((await c.invoke("browser_open", { address: A + "/article.html?assist=1", private: false })).ok, "a tab for Assist");
+    await sleep(1500);
+    const assisted = await c.invoke("browser_assist");
+    check(!assisted.err, "the page handed to Assist", assisted);
+    await sleep(1500);
+    shell = await node();
+    const web = await shell.ev("moqui.assist ? JSON.stringify(moqui.assist.state.webContext) : 'no assist'");
+    shell.close();
+    check(String(web).includes("article.html?assist=1") && String(web).includes("walk"), "Assist holds the page as a chip for the next message", String(web).slice(0, 200));
+
+    // §3.13, AT8: a passkey for localhost made in the vault, then a sign-in with it, verified here as a relying party would
+    check((await c.invoke("browser_open", { address: B + "/passkey.html", private: false })).ok, "a relying party's page");
+    await sleep(2500);
+    t = await tab(B + "/passkey.html");
+    await t.ev("window.makeKey(), true");
+    state = await until(() => browserState(c), (s) => ((s.asks || {}).passkeys || []).length > 0);
+    const make = ((state.asks || {}).passkeys || [])[0] || {};
+    check(make.create && make.rpId === "localhost" && (make.choices || []).some((v) => v.vaultId === made.vaultId), "the chrome asks where to make the passkey", make);
+    check(!(await c.invoke("browser_passkey", { id: make.id, vaultId: made.vaultId, itemId: null })).err, "made in the walk's vault");
+    const created = await until(() => t.ev("window.__made"), (m) => m);
+    check(created && created.id && created.algorithm === -7 && created.isCredential, "the page has an ES256 credential", created);
+    const createData = created && created.clientDataJSON ? JSON.parse(Buffer.from(created.clientDataJSON, "base64url").toString()) : {};
+    const challenge = await t.ev("window.challenge");
+    check(createData.type === "webauthn.create" && createData.origin === B && createData.challenge === challenge, "its client data names the origin Chromium reports", createData);
+    await t.ev(`window.useKey(${JSON.stringify(created && created.id)}), true`);
+    state = await until(() => browserState(c), (s) => ((s.asks || {}).passkeys || []).length > 0);
+    const use = ((state.asks || {}).passkeys || [])[0] || {};
+    const pick = (use.choices || [])[0] || {};
+    check(!use.create && pick.itemId, "the chrome offers the passkey for the site", use);
+    await c.invoke("browser_passkey", { id: use.id, vaultId: pick.vaultId, itemId: pick.itemId });
+    const used = await until(() => t.ev("window.__used"), (u) => u);
+    check(used && used.id === created.id && used.userHandle === Buffer.from("walker-1").toString("base64url"), "signed in with it", used);
+    if (used && used.signature && created && created.publicKey) {
+        const { createHash, verify } = await import("node:crypto");
+        const authData = Buffer.from(used.authenticatorData, "base64url");
+        const clientData = Buffer.from(used.clientDataJSON, "base64url");
+        const signed = Buffer.concat([authData, createHash("sha256").update(clientData).digest()]);
+        const good = verify("sha256", signed, { key: Buffer.from(created.publicKey, "base64url"), format: "der", type: "spki" },
+            Buffer.from(used.signature, "base64url"));
+        check(good, "the assertion verifies with the credential's public key");
+        check(authData.subarray(0, 32).equals(createHash("sha256").update("localhost").digest()) && (authData[32] & 0x05) === 0x05,
+            "its authenticator data names localhost, the user present and verified");
+        check(JSON.parse(clientData.toString()).type === "webauthn.get", "a get's client data");
+    }
+    t.close();
+    check((await c.invoke("browser_open", { address: A + "/passkey.html", private: false })).ok, "a lookalike asks for localhost's passkey");
+    await sleep(2500);
+    t = await tab(A + "/passkey.html");
+    await t.ev(`window.makeKey("localhost"), true`);
+    const lookalike = await until(() => t.ev("window.__made"), (m) => m);
+    check(lookalike && lookalike.error === "SecurityError", "refused: 127.0.0.1 is not localhost", lookalike);
+    t.close();
 }
 
 try {

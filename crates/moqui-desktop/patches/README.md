@@ -40,3 +40,24 @@ an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI s
   request whose certificate does not validate, whatever the runtime's policy, and keep the request filter, run in a
   resource request handler before the drag-drop bridge's.
 - `src/lib.rs`: `chromium_version()`, the Chromium of the CEF build, which the chrome shows.
+
+The chrome answers what a web tab's page or server asks of the user, and takes its own keys before the page
+([Autofill-Tools §3.1, §3.6](../../../plans/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)). The published
+runtime gives the application no key hook, no find results, a permission handler that is told no origin and must
+answer at once, and no HTTP authentication callback.
+
+- `src/web_hooks.rs` (new), `src/tauri_ext.rs`, `src/webview.rs`: `WebviewBuilderCefExt::web_hooks(WebContentHooks)`
+  for a webview and its popups: `key` (a key before the page, `true` takes it), `find_result`, `permission` (a
+  `WebPermissionAsk` with the requesting origin and kinds, answered `allow(remember)` or `refuse()` now or later; dropped
+  unanswered it is refused) and `auth` (a `WebAuthAsk` with the origin, realm, scheme and whether a proxy asks,
+  answered `answer(user, password)` or `cancel()`; dropped, cancelled). `Webview::find`, `stop_finding` and
+  `reset_permissions` (a grant's content settings back to ask, on the UI thread `with_webview` runs on), and
+  `content_settings_of`.
+- `src/cef_impl/client/keyboard.rs`: `on_pre_key_event` asks the key hook first.
+- `src/cef_impl/client/find.rs` (new), `src/cef_impl/client/mod.rs`: a `FindHandler` to the find hook.
+- `src/cef_impl/client/permission.rs`: with a permission hook, both entry points hand it the ask with the origin, and
+  desktop capture is refused to web content. On the prompt path an allow is `ACCEPT` and a refusal `DENY` (the page
+  hears it at once; `DISMISS` can leave its request unanswered), both of which Chromium stores for the origin, so the
+  application takes them back with `reset_permissions` when the user forgets the answer.
+- `src/cef_impl/request_handler.rs`: `auth_credentials` hands the auth hook the ask; with none it cancels, as
+  published.

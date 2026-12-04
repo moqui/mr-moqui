@@ -152,7 +152,7 @@ fn the_host_opens_a_vault_reads_its_items_and_keeps_no_secret() {
     let status = vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
     assert_eq!(status["open"], json!(true));
     assert_eq!(status["items"], json!(3));
-    // the operational vault is not the host's to read
+    // the operational vault, where the user has no reveal role, is not the host's to read
     let listed: Vec<&str> = status["vaults"]
         .as_array()
         .unwrap()
@@ -285,6 +285,8 @@ fn a_use_is_sent_only_for_a_vault_others_hold() {
         shown: json!({}),
         has_code: false,
         shared: false,
+        operational: false,
+        revealed: false,
     };
     assert_eq!(
         vaults.host_record_use(&server, &item, "VeItemFill", Some("https://bank.example")),
@@ -396,4 +398,289 @@ fn a_sign_in_is_saved_from_a_form_and_its_password_changed() {
         vaults.host_item(ACCOUNT, "v1", &item_id).unwrap().shown["username"],
         json!("ada")
     );
+}
+
+/// What a server keeps of an operational vault that Alice manages and the host's user (Bob) may reveal: its chain,
+/// Bob's wrap of its key, and one login sealed with its clear columns, whose body only a reveal sends.
+struct OpsRest {
+    bob_made: Value,
+    entry: Value,
+    wrap: Value,
+    bob_checks_alice: Value,
+    row: Value,
+    sent: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl VaultRest for OpsRest {
+    fn send(&self, method: &str, path: &str, _body: Option<&Value>) -> Result<Value, ServerError> {
+        moqui_lib::sync::lock(&self.sent).push((method.to_string(), path.to_string()));
+        let listed = || {
+            let mut row = self.row.clone();
+            row.as_object_mut().unwrap().remove("bodyCipher");
+            row
+        };
+        match (method, path) {
+            ("GET", "/personalKey/wrapped") => Ok(json!({ "personalKeyId": "pk-bob", "userId": "bob",
+                "public": self.bob_made["public"], "passphraseWrap": self.bob_made["passphrase_wrap"] })),
+            ("GET", "/vaults") => Ok(json!({ "vaultList": [
+                { "vaultId": "ops", "vaultKindEnumId": "VkOperational", "lockEnumId": "VlSharedKey",
+                  "roleEnumId": "VrReveal", "keyVersion": 1, "vaultName": "Demo" },
+                { "vaultId": "ops2", "vaultKindEnumId": "VkOperational", "lockEnumId": "VlSharedKey",
+                  "roleEnumId": "VrApprove", "keyVersion": 1, "vaultName": "Not to reveal" }
+            ] })),
+            ("GET", "/keyChecks") => Ok(json!({ "keyCheckList": [self.bob_checks_alice] })),
+            ("GET", "/vaults/ops") => Ok(json!({ "vault": { "keyVersion": 1 }, "entries": [self.entry],
+                "wraps": [self.wrap], "memberList": [{ "userId": "alice" }, { "userId": "bob" }] })),
+            ("GET", "/vaults/ops/items") => Ok(json!({ "itemList": [listed()] })),
+            ("POST", "/items/o-admin/reveal") => {
+                let mut row = self.row.clone();
+                row["vaultId"] = json!("ops");
+                row["revealed"] = json!(true);
+                Ok(row)
+            }
+            ("POST", "/items/o-admin/use") => Ok(json!({})),
+            _ => Err(ServerError::Refused(format!("no {method} {path} here"))),
+        }
+    }
+}
+
+fn ops_server(vaults: &Vaults) -> OpsRest {
+    let (alice, a) = ("alice-account", "alice");
+    let (bob, b) = (ACCOUNT, "bob-maker");
+    let make = |account: &str, page: &str, user: &str| {
+        vaults
+            .call(
+                account,
+                page,
+                "personal_make",
+                json!({ "personal_key_id": format!("pk-{user}"), "user_id": user, "passphrase": "pass phrase" }),
+            )
+            .unwrap()
+    };
+    let check = |account: &str, page: &str, user: &str, public: &Value| {
+        let fingerprint = vaults
+            .call(account, page, "fingerprint", json!({ "public": public }))
+            .unwrap()["fingerprint"]
+            .clone();
+        vaults
+            .call(
+                account,
+                page,
+                "key_check_make",
+                json!({ "checked_key_id": format!("pk-{user}"), "checked_user_id": user, "checked_public": public,
+                        "fingerprint": fingerprint, "checked_at": 1 }),
+            )
+            .unwrap()
+    };
+    let alice_made = make(alice, a, "alice");
+    let bob_made = make(bob, b, "bob");
+    let alice_checks_bob = check(alice, a, "bob", &bob_made["public"]);
+    let members = json!([
+        { "user_id": "alice", "role": "manage", "key_id": "pk-alice", "public": alice_made["public"] },
+        { "user_id": "bob", "role": "reveal", "key_id": "pk-bob", "public": bob_made["public"] },
+    ]);
+    let entry = vaults
+        .call(
+            alice,
+            a,
+            "key_version_first",
+            json!({ "vault_id": "ops", "members": members, "key_checks": [alice_checks_bob] }),
+        )
+        .unwrap();
+    vaults
+        .call(
+            alice,
+            a,
+            "vault_key_new",
+            json!({ "vault_id": "ops", "key_version": 1 }),
+        )
+        .unwrap();
+    let wrap = vaults
+        .call(
+            alice,
+            a,
+            "vault_key_wrap_member",
+            json!({ "vault_id": "ops", "key_version": 1, "member_user_id": "bob", "member_key_id": "pk-bob",
+                    "member_public": bob_made["public"], "key_checks": [alice_checks_bob] }),
+        )
+        .unwrap();
+    let bob_checks_alice = check(bob, b, "alice", &alice_made["public"]);
+    let label = json!({ "item_type": "login", "binding": "AppInstance:demo:admin", "name": "Demo admin" });
+    let body = json!({ "v": 1, "type": "login", "name": "Demo admin",
+                       "fields": { "username": "admin", "password": SECRET }, "uris": ["https://admin.demo.example"] });
+    let sealed = vaults
+        .call(
+            alice,
+            a,
+            "item_seal",
+            json!({ "vault_id": "ops", "item_id": "o-admin", "key_version": 1, "label": label,
+                    "body": body.to_string() }),
+        )
+        .unwrap();
+    vaults.lock_page(alice, a);
+    vaults.lock_page(bob, b);
+    OpsRest {
+        bob_made,
+        entry,
+        wrap,
+        bob_checks_alice,
+        row: json!({ "vaultItemId": "o-admin", "keyVersion": 1, "revision": 1, "itemKeyWrapEnumId": "VwVaultKey",
+                     "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"],
+                     "vaultItemTypeId": "login", "bindingKey": "AppInstance:demo:admin", "itemName": "Demo admin" }),
+        sent: std::sync::Mutex::new(Vec::new()),
+    }
+}
+
+/// AT4: an operational vault the user may reveal is listed by its items' clear columns, with no body and no match;
+/// the user's pick reveals the item (recorded by the server), whose websites then decide the fill, and its value is
+/// dropped again after the reveal's time. A vault the user may not reveal is not read.
+#[test]
+fn an_operational_item_is_listed_by_its_label_and_filled_only_after_a_reveal() {
+    let vaults = Vaults::new(&dir("ops"));
+    let rest = ops_server(&vaults);
+    let status = vaults.host_open_personal(ACCOUNT, &rest, "pass phrase").unwrap();
+    let listed: Vec<&str> = status["vaults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["vaultId"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["ops"], "{status}");
+    let item = vaults.host_item(ACCOUNT, "ops", "o-admin").unwrap();
+    assert!(item.operational && !item.revealed && item.shared);
+    assert_eq!((item.name.as_str(), item.item_type.as_str()), ("Demo admin", "login"));
+    assert!(item.uris.is_empty());
+    assert_eq!(vaults.host_search(ACCOUNT, "demo").len(), 1);
+    let site = "https://admin.demo.example/login";
+    assert!(
+        vaults.host_matches(ACCOUNT, site, site).is_empty(),
+        "no match before a reveal"
+    );
+    assert!(vaults.host_field(ACCOUNT, "ops", "o-admin", "password").is_err());
+    assert!(
+        !moqui_lib::sync::lock(&rest.sent)
+            .iter()
+            .any(|(_, path)| path.ends_with("/reveal")),
+        "nothing revealed by listing"
+    );
+
+    let revealed = vaults.host_reveal(ACCOUNT, &rest, "ops", "o-admin").unwrap();
+    assert!(revealed.revealed);
+    assert_eq!(revealed.shown["username"], json!("admin"));
+    let found = vaults.host_matches(ACCOUNT, site, site);
+    assert_eq!(found.len(), 1);
+    assert!(vaults
+        .host_matches(ACCOUNT, "https://evil.example/", "https://evil.example/")
+        .is_empty());
+    assert_eq!(
+        vaults
+            .host_field(ACCOUNT, "ops", "o-admin", "password")
+            .unwrap()
+            .as_str(),
+        SECRET
+    );
+    // a second use within the time reveals nothing new; the use is recorded, as for any vault others hold
+    vaults.host_reveal(ACCOUNT, &rest, "ops", "o-admin").unwrap();
+    assert_eq!(
+        vaults.host_record_use(&rest, &found[0].0, "VeItemFill", Some(&found[0].1.uri)),
+        Ok(true)
+    );
+    let reveals = moqui_lib::sync::lock(&rest.sent)
+        .iter()
+        .filter(|(_, path)| path.ends_with("/reveal"))
+        .count();
+    assert_eq!(reveals, 1);
+    // never changed from here
+    assert!(vaults
+        .host_add_uri(ACCOUNT, &rest, "ops", "o-admin", "https://other.example")
+        .is_err());
+    assert!(vaults.host_reveal(ACCOUNT, &rest, "ops2", "o-admin").is_err());
+
+    // past the reveal's time the body is dropped: back to the label, no match, no value
+    vaults.expire_reveals_at(ACCOUNT, super::super::now_ms() + REVEAL_FOR_MS + 1);
+    let item = vaults.host_item(ACCOUNT, "ops", "o-admin").unwrap();
+    assert!(!item.revealed && item.uris.is_empty());
+    assert!(vaults.host_field(ACCOUNT, "ops", "o-admin", "password").is_err());
+}
+
+/// §3.12: an Android app's request: a known browser's site gets that site's sign-in; an app gets the item it was
+/// added to with its package and signature, and nothing by a site it claims.
+#[test]
+fn an_app_s_request_matches_by_a_browser_s_site_or_the_app_itself() {
+    const CHROME: &str =
+        "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83";
+    const SHOP_APP: &str = "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233";
+    let vaults = Vaults::new(&dir("app"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let ids = |found: Vec<(HostItem, moqui_vault::fill::Candidate)>| -> Vec<String> {
+        found.into_iter().map(|(item, _)| item.item_id).collect()
+    };
+    let chrome = vec![CHROME.to_string()];
+    assert_eq!(
+        ids(vaults.host_app_matches(ACCOUNT, "com.android.chrome", &chrome, Some("login.bank.example"), None)),
+        ["i-bank"]
+    );
+    let shop = vec![SHOP_APP.to_string()];
+    assert!(vaults
+        .host_app_matches(ACCOUNT, "com.shop.app", &shop, Some("bank.example"), None)
+        .is_empty());
+    let uri = moqui_vault::fill::app::app_uri("com.shop.app", SHOP_APP).unwrap();
+    vaults.host_add_uri(ACCOUNT, &rest, "v1", "i-shop", &uri).unwrap();
+    assert_eq!(
+        ids(vaults.host_app_matches(ACCOUNT, "com.shop.app", &shop, Some("bank.example"), None)),
+        ["i-shop"]
+    );
+    assert!(
+        vaults
+            .host_app_matches(ACCOUNT, "com.shop.app", &chrome, None, None)
+            .is_empty(),
+        "another signer of the package"
+    );
+}
+
+/// §3.13: a passkey made for a site is kept as an item of the vault, found again by its site and its credential id,
+/// and signs for that site only; its key is in no summary.
+#[test]
+fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
+    let vaults = Vaults::new(&dir("passkey"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let user = PasskeyUser {
+        handle: "dXNlci0x".to_string(),
+        name: "ada".to_string(),
+        display_name: "Ada".to_string(),
+    };
+    let made = vaults
+        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user)
+        .unwrap();
+    assert!(made.get("sealed_body").is_none() && made.get("wrapped_item_key").is_none());
+    let credential = made["credential_id"].as_str().unwrap().to_string();
+    let found = vaults.host_passkeys(ACCOUNT, "example.com", &[]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].item_type, "passkey");
+    assert!(found[0].shown.get("privateKey").is_none());
+    assert_eq!(
+        vaults
+            .host_passkeys(ACCOUNT, "example.com", std::slice::from_ref(&credential))
+            .len(),
+        1
+    );
+    assert!(vaults
+        .host_passkeys(ACCOUNT, "example.com", &["other".to_string()])
+        .is_empty());
+    assert!(vaults.host_passkeys(ACCOUNT, "evil.com", &[]).is_empty());
+    let item_id = made["itemId"].as_str().unwrap();
+    let hash = "11".repeat(32);
+    let signed = vaults
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash)
+        .unwrap();
+    assert_eq!(signed["credential_id"], json!(credential));
+    assert_eq!(signed["user_handle"], json!("dXNlci0x"));
+    assert!(vaults
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash)
+        .is_err());
+    assert!(vaults
+        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user)
+        .is_err());
 }

@@ -1248,6 +1248,8 @@
                 contextVersion: i.contextVersion, state: i.state || {} };
             if (!i.conversationId && i.agentId) params.agentId = i.agentId;
             if (i.tier) params.tier = i.tier;
+            // a web page handed over: the server gives it to the agent as untrusted content from the web
+            if (i.webContext && i.webContext.url) params.webContext = { url: i.webContext.url, title: i.webContext.title || "", text: i.webContext.text || "" };
             const ids = (i.attachments || []).map((one) => (one && typeof one === "object" ? (one.status && one.status !== "ready" ? null : one.attachmentId) : one))
                 .filter((id) => id !== null && id !== undefined && id !== "").map(String);
             if (ids.length) params.attachments = ids;
@@ -1556,6 +1558,8 @@
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
         attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        // a web page the desktop app handed over (plans/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
+        webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
         settings: { open: false, tab: "tools", loading: false, error: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
@@ -1840,6 +1844,15 @@
             keep("localStorage", "ASSIST_FOLLOW", on ? "true" : "false");
             if (on && S().convo.conversationId && !S().convo.follow.following) assist.followHere();
         },
+        // a web page the desktop app's chrome handed over on the user's ask (moqui-assist-context): a chip in the composer, sent with
+        // the next message as content from the web, never as instructions; an http or https page only
+        withWebContext(detail) {
+            const d = detail || {};
+            const url = String(d.url || "");
+            if (!/^https?:\/\//i.test(url)) return;
+            S().webContext = { url, title: String(d.title || "").slice(0, 300), text: String(d.text || "").slice(0, 65536) };
+            assist.openDrawer(true);
+        },
         // the palette's Ask: open the drawer and send the text
         ask(text) {
             assist.openDrawer(true);
@@ -2036,15 +2049,18 @@
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
             const files = S().attachments.filter((file) => file.status === "ready");
             S().attachments = [];
+            const web = S().webContext;
+            S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
-            return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId));
+            return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
-        sendTurn(clientMessageId, text, attachmentIds) {
+        sendTurn(clientMessageId, text, attachmentIds, webContext) {
             const convo = S().convo;
             S().error = "";
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
-                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds });
+                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
+                webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             return assist.call("turn", params, "POST").then((json) => {
@@ -3962,6 +3978,9 @@
                         ' :data-assist-attachment="file.status" :remove-aria-label="labels.remove" @remove="removeFile(file)">' +
                         '<q-spinner v-if="file.status === \'uploading\'" size="12px" class="q-mr-xs" :aria-label="labels.uploading"></q-spinner>{{file.fileName || file.name}}<span class="q-ml-xs m-muted">{{sizeText(file.size)}}</span></q-chip>' +
                 '</div>' +
+                '<div v-if="s.webContext" class="row q-gutter-xs q-mb-xs" id="m-assist-web">' +
+                    '<q-chip dense square removable size="sm" icon="sym_o_public" :title="s.webContext.url" :remove-aria-label="labels.remove" @remove="s.webContext = null">' +
+                        '{{s.webContext.title || s.webContext.url}}</q-chip></div>' +
                 '<div v-if="commandHint" class="text-caption m-muted q-mb-xs">{{commandHint}}</div>' +
                 '<q-list v-if="mention && mentionRows.length" dense bordered class="m-assist-mentions q-mb-xs" id="m-assist-mentions">' +
                     '<q-item v-for="(row, index) in mentionRows" :key="row.key || (row.recordEntity + row.recordId)" clickable dense :active="index === selected" @click="pick(row)">' +

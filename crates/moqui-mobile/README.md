@@ -103,14 +103,31 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 
 A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) takes web links to those hosts:
 
-- Android offers the app for an http or https link to one of them ("Open with"), and as a share target for text.
-- A shared text's first link to one of the hosts opens; text without one opens only the app.
+- Android offers the app for an http or https link to one of them ("Open with").
+- A shared text's first link to one of the hosts opens as that link; any other shared text goes to the shell's Share to
+  ([Share and autofill](#share-and-autofill)).
 - The link goes to the server page, not to the browser. The page takes it with `moquiDesktop.links.on(fn)`: `fn`
   gets each link's URL, also the links that came before the page loaded (at most 4 are kept).
 - The page opens the link itself. The app checks only the scheme (http or https), the host (exactly one of the list),
   the port and that the link has no user or password.
 
 Without the variable, the app has no such filter and takes no web link.
+
+### Share and autofill
+
+[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7). The Kotlin of both was written and checked
+statically (`crates/moqui-client/tests/android_settings.rs`), not yet run on a device (Testing-Needed).
+
+- **Share target:** every build takes text any app shares (`text/plain`); it is kept (`src/share.rs`) and the shell's
+  Share to offers today's note in Knowledge, a task, a chat room (Chat's draft) and a mail. Files and images are not
+  taken yet.
+- **Autofill service** (Android 11 and later, where the vault's device memory key opens): `MoquiAutofillService`
+  answers the OS one entry, "Sign in with MR Moqui", whose `AutofillActivity` opens the vault from device memory (a
+  biometric or the lock screen), lists what the rules allow (`src/autofill.rs` over `moqui_vault::fill::app`: an app by
+  its package and signing certificate, a site only from a known browser) and fills the pick. An app with no sign-in
+  can be added to one. An item's code goes to the clipboard marked sensitive.
+- **Calls:** the call's notification has Mute or Unmute by the page's microphone (`call_status`); none with
+  push-to-talk, whose Hold to talk is on the call's screen.
 - The start screen is the whole app: the shell shows no account menu. The server's page must offer sign-out.
 
 ## The phone APK

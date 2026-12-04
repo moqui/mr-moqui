@@ -186,6 +186,23 @@ pub(crate) fn page_call_state(id: &str, state: &str, name: &str) -> Result<(), S
     })
 }
 
+/// The call's notification shows `notice` (`mute`, `unmute` or `none`) for its microphone (`CallManager.pageCallMute`,
+/// AT7).
+pub(crate) fn page_call_mute(id: &str, notice: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.CallManager"))?;
+        let id = env.new_string(id)?;
+        let notice = env.new_string(notice)?;
+        env.call_static_method(
+            &class,
+            jni_str!("pageCallMute"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&id), JValue::Object(&notice)],
+        )?;
+        Ok(())
+    })
+}
+
 /// The page that had the calls goes (another page, a reload, an account switch): the native calls it joined end
 /// (`CallManager.pageGone`); a ring, or a call answered on the phone and not joined yet, stays.
 pub(crate) fn calls_page_gone() -> Result<(), String> {

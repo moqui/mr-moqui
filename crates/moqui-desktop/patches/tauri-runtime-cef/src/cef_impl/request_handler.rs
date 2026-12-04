@@ -180,9 +180,43 @@ wrap_with_args! {
     web_content_process_terminate_handler: Option<Arc<tauri_runtime::webview::OnWebContentProcessTerminateHandler>>,
     certificate_errors: crate::CertificateErrorPolicy,
     request_filter: Option<Arc<crate::WebRequestFilter>>,
+    // MR Moqui patch: a web content browser's HTTP authentication, to the application
+    auth_hook: Option<Arc<crate::WebAuthHook>>,
   }
 
   impl RequestHandler {
+    /// MR Moqui patch: a server's (or a proxy's) request for HTTP authentication, answered by the application's hook
+    /// later; with none, cancelled at once, as the published runtime did.
+    fn auth_credentials(
+      &self,
+      _browser: Option<&mut Browser>,
+      origin_url: Option<&CefString>,
+      is_proxy: ::std::os::raw::c_int,
+      host: Option<&CefString>,
+      port: ::std::os::raw::c_int,
+      realm: Option<&CefString>,
+      scheme: Option<&CefString>,
+      callback: Option<&mut AuthCallback>,
+    ) -> ::std::os::raw::c_int {
+      let (Some(hook), Some(callback)) = (&self.auth_hook, callback) else {
+        return 0;
+      };
+      let text = |value: Option<&CefString>| value.map(ToString::to_string).unwrap_or_default();
+      let origin = url::Url::parse(&text(origin_url))
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_default();
+      hook(Arc::new(crate::WebAuthAsk::new(
+        origin,
+        text(host),
+        port,
+        text(realm),
+        text(scheme),
+        is_proxy != 0,
+        callback.clone(),
+      )));
+      1
+    }
+
     /// Answers a TLS certificate that does not validate, per
     /// [`CertificateErrorPolicy`](crate::CertificateErrorPolicy).
     ///

@@ -52,6 +52,7 @@
     "allow-push-test",
     "allow-open-external",
     "allow-call-state",
+    "allow-call-status",
     "allow-screen-start",
     "allow-screen-offer",
     "allow-screen-key",

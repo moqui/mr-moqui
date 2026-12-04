@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The tools walk's site permission: the page asks for the location at load, and keeps what it was answered. -->
+<html><head><meta charset="utf-8"><title>Walk location</title></head><body><p id="out">asking</p><script>
+window.__geo = null;
+navigator.geolocation.getCurrentPosition(
+  (p) => { window.__geo = { ok: true }; document.getElementById("out").textContent = "allowed"; },
+  (e) => { window.__geo = { error: e.code }; document.getElementById("out").textContent = "refused " + e.code; },
+  { timeout: 60000 });
+</script></body></html>

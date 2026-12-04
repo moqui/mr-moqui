@@ -20,12 +20,12 @@ std = ["dep:getrandom"]
 wasm = ["test-vectors", "json"]
 # ops::Session, the module's JSON calls, natively: the moqui command's vault client and the test client's `vault`
 # member drive it as the browser does, and the server reads the records' JSON shapes (ops::shapes).
-json = ["dep:serde_json"]
+json = ["dep:serde_json", "dep:p256"]
 # The fill rules (fill, plans/Autofill-Tools.md §3.4) with the Public Suffix List they read
 # (data/public_suffix_list.dat, MPL-2.0, unmodified): the desktop and mobile apps, not the browser module.
 fill = ["std"]
 # rng::TestRng, the fixed stream the known-answer vectors are made with. Never a key's source.
-test-vectors = ["dep:serde_json"]
+test-vectors = ["dep:serde_json", "dep:p256"]
 
 [dependencies]
 aes-gcm = { workspace = true, features = ["zeroize"] }
@@ -37,6 +37,9 @@ hkdf.workspace = true
 # One-time codes (otp): HMAC-SHA1 as authenticators make them, beside SHA-256 and SHA-512.
 hmac.workspace = true
 hpke.workspace = true
+# Passkeys (passkey, plans/Autofill-Tools.md §3.13): ES256 on P-256, with the module's own random source; local, not
+# the workspace entry, whose std and pem the wasm build leaves out.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"], optional = true }
 # The vectors and the wasm module's JSON calls.
 serde_json = { workspace = true, optional = true }
 sha1.workspace = true
@@ -46,6 +49,8 @@ zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# the passkey module and the ops are built for the tests with no feature on
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
 
 [lints]
 workspace = true

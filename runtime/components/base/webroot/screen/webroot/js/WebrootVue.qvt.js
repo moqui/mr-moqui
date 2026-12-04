@@ -10674,6 +10674,9 @@
                 const item = detail.open ? this.quickCreateItems.find((one) => one.kind === detail.open) : null;
                 if (item) this.openQuickCreate(item);
             },
+            onAssistContext(event) {
+                if (moqui.assist && moqui.assist.withWebContext) moqui.assist.withWebContext((event && event.detail) || {});
+            },
             onBrowse(event) {
                 const detail = (event && event.detail) || {};
                 if (detail.column) {
@@ -11395,6 +11398,8 @@
             root.addEventListener("moqui-browse", this.onBrowse);
             // a web tab's page as quick create's context (the desktop app's chrome, plans/Autofill-Tools.md §3.10)
             root.addEventListener("moqui-page-context", this.onPageContext);
+            // a web tab's page handed to Assist (§3.11): a chip of its composer, sent as content from the web
+            root.addEventListener("moqui-assist-context", this.onAssistContext);
             this.shellPollTimer = setInterval(() => this.pollShellCounts(), 5 * 60 * 1000);
             // the PWA's service worker and Web Push (js/WebrootPush.js); notification permission is asked only from the
             // account menu's toggle, a user's click. Not in an app around the page (window.moquiDesktop): it shows the
@@ -11419,6 +11424,7 @@
             root.document.removeEventListener("keydown", this.onShellKeydown);
             root.removeEventListener("moqui-browse", this.onBrowse);
             root.removeEventListener("moqui-page-context", this.onPageContext);
+            root.removeEventListener("moqui-assist-context", this.onAssistContext);
             clearInterval(this.shellPollTimer);
             clearTimeout(this.indicatorTimer);
             clearTimeout(this.indicatorDebounce);

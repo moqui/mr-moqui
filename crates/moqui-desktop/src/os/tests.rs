@@ -42,5 +42,8 @@ fn the_comms_app_comes_from_the_nodes_conf() {
     let root = super::conf_comms_root(&runtime).expect("the runtime's conf names a Comms app");
     assert!(crate::bridge::comms_root_valid(&root), "{root}");
     let commands = include_str!("../../build.rs");
-    assert!(!commands.contains("\"set_comms_root\""), "a page has no command to set it");
+    assert!(
+        !commands.contains("\"set_comms_root\""),
+        "a page has no command to set it"
+    );
 }

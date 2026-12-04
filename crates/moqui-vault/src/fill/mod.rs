@@ -26,6 +26,7 @@
 //! - The host passes the origins Chromium (or the OS) reports, never what the page says, reads them again just before
 //!   it fills, and fills only on the person's act.
 
+pub mod app;
 pub mod site;
 pub mod suffix;
 
@@ -158,6 +159,27 @@ pub fn card(top_url: &str, frame_url: &str) -> Option<CardFrame> {
     }
     let cross_site = !same_site(&top, &frame);
     Some(CardFrame { top, frame, cross_site })
+}
+
+/// Whether a page at `origin_url` may use the relying party id `rp_id` (WebAuthn, "relying party identifier"): the
+/// page's host itself, or a parent domain of it that is not a public suffix; on https, or http on `localhost` (as
+/// browsers allow for development). Never an IP address. The host takes the origin from the browser, never the page
+/// (plans/Autofill-Tools.md §3.13).
+pub fn rp_id_valid(origin_url: &str, rp_id: &str) -> bool {
+    let Some((page, _)) = site::parse(origin_url) else {
+        return false;
+    };
+    let Some(rp) = site::ascii_host(rp_id) else {
+        return false;
+    };
+    let secure = page.scheme == "https" || (page.scheme == "http" && page.host == "localhost");
+    if !secure || site::is_ip(&page.host) || site::is_ip(&rp) {
+        return false;
+    }
+    if page.host == rp {
+        return true;
+    }
+    page.host.ends_with(&format!(".{rp}")) && suffix::registrable_domain(&rp).is_some()
 }
 
 /// Whether one URI of an item matches the frame: its rank and whether the origin is `http`.

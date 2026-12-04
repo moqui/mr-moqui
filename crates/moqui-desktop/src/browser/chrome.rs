@@ -30,7 +30,7 @@ use super::{guard, store};
 pub(crate) const CHROME: &str = "chrome";
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 26] = [
+pub(crate) const PERMISSIONS: [&str; 40] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -48,6 +48,7 @@ pub(crate) const PERMISSIONS: [&str; 26] = [
     "allow-browser-fill-scan",
     "allow-browser-fill",
     "allow-browser-fill-code",
+    "allow-browser-fill-text-code",
     "allow-browser-fill-add-site",
     "allow-browser-fill-unlock",
     "allow-browser-fill-profile",
@@ -57,6 +58,19 @@ pub(crate) const PERMISSIONS: [&str; 26] = [
     "allow-browser-fill-contact",
     "allow-browser-keep",
     "allow-browser-quick-create",
+    "allow-browser-find",
+    "allow-browser-find-stop",
+    "allow-browser-permission",
+    "allow-browser-permissions",
+    "allow-browser-permission-forget",
+    "allow-browser-auth-matches",
+    "allow-browser-auth-fill",
+    "allow-browser-auth-answer",
+    "allow-browser-keep-places",
+    "allow-browser-keep-file",
+    "allow-browser-share",
+    "allow-browser-assist",
+    "allow-browser-passkey",
 ];
 
 /// What a page's actions in the chrome do to the tab in front.
@@ -315,20 +329,31 @@ pub(crate) async fn browser_clear_history(app: AppHandle, webview: Webview) -> R
 
 /// The browser's settings: links in tabs or the system browser, and web tabs off. Turned off, every tab closes.
 #[tauri::command]
-pub(crate) async fn browser_settings(
-    app: AppHandle,
-    webview: Webview,
-    links_in_tabs: bool,
-    tabs_off: bool,
-) -> Result<Value, String> {
+pub(crate) async fn browser_settings(app: AppHandle, webview: Webview, settings: Value) -> Result<Value, String> {
     caller(&webview)?;
     let root = super::root(&app).ok_or("No config folder")?;
-    let settings = store::Settings {
-        links_in_tabs,
-        tabs_off,
-    };
+    let before = store::settings(&root);
+    // a key the user typed that may not be one is refused with its reason, not kept as its default
+    for name in ["quickAccess", "call", "fill"] {
+        if let Some(key) = settings["keys"][name].as_str() {
+            crate::tools::keys::valid(key)?;
+        }
+    }
+    let settings = store::Settings::from_json(&settings);
+    let keys = &settings.keys;
+    if keys.quick_access == keys.call || keys.call == keys.fill || keys.fill == keys.quick_access {
+        return Err("Each of the app's keys is a key of its own".to_string());
+    }
     store::save_settings(&root, &settings);
-    if tabs_off {
+    if settings.keys != before.keys {
+        let (handle, keys) = (app.clone(), settings.keys.clone());
+        waiting(move || {
+            crate::tools::keys::reregister(&handle, &keys);
+            Ok(())
+        })
+        .await?;
+    }
+    if settings.tabs_off {
         let ids: Vec<u32> = moqui_lib::sync::lock(&super::browser(&app).tabs)
             .tabs
             .iter()
@@ -394,6 +419,18 @@ pub(crate) async fn browser_fill_code(
     waiting(move || super::fill::fill_code(&app, scan, &vault_id, &item_id)).await
 }
 
+/// Fill a code from one of the user's recent texts into the page's one-time-code field (§3.7).
+#[tauri::command]
+pub(crate) async fn browser_fill_text_code(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    code: String,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::fill_text_code(&app, scan, &code)).await
+}
+
 /// Add the page's site to an item, then fill it (the picker's "Add this site to the item").
 #[tauri::command]
 pub(crate) async fn browser_fill_add_site(
@@ -436,10 +473,44 @@ pub(crate) fn fill_key(app: &AppHandle) {
 /// Keep the tab in front (§3.10): `what` is `selection`, `article` or `link`; `to` a page (`SPACE/path`), or empty for
 /// today's note.
 #[tauri::command]
-pub(crate) async fn browser_keep(app: AppHandle, webview: Webview, what: String, to: String) -> Result<Value, String> {
+pub(crate) async fn browser_keep(
+    app: AppHandle,
+    webview: Webview,
+    what: String,
+    to: String,
+    new_page: Option<String>,
+) -> Result<Value, String> {
     caller(&webview)?;
     let what = super::capture::What::parse(&what).ok_or("Keep a selection, an article or a link")?;
-    waiting(move || super::capture::keep(&app, what, &to)).await
+    waiting(move || super::capture::keep(&app, what, &to, new_page.as_deref())).await
+}
+
+/// Where to keep a page: the pages changed last, or a search's.
+#[tauri::command]
+pub(crate) async fn browser_keep_places(app: AppHandle, webview: Webview, text: String) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::capture::places(&app, &text)).await
+}
+
+/// A screenshot or a PDF of the tab in front, kept in the user's Files.
+#[tauri::command]
+pub(crate) async fn browser_keep_file(app: AppHandle, webview: Webview, kind: String) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::capture::to_files(&app, &kind)).await
+}
+
+/// Share the tab in front to a chat room (the app's Chat, with a draft).
+#[tauri::command]
+pub(crate) async fn browser_share(app: AppHandle, webview: Webview) -> Result<(), String> {
+    caller(&webview)?;
+    waiting(move || super::capture::to_chat(&app)).await
+}
+
+/// Hand the tab in front to Assist as untrusted content from the web (§3.11).
+#[tauri::command]
+pub(crate) async fn browser_assist(app: AppHandle, webview: Webview) -> Result<(), String> {
+    caller(&webview)?;
+    waiting(move || super::capture::to_assist(&app)).await
 }
 
 /// The tab in front as the context of a new task, event or note in the app's quick create.
@@ -502,4 +573,139 @@ pub(crate) async fn browser_fill_save(
 pub(crate) async fn browser_fill_generate(app: AppHandle, webview: Webview, scan: u64) -> Result<Value, String> {
     caller(&webview)?;
     waiting(move || super::fill::generate(&app, scan)).await
+}
+
+/// Find `text` in the tab in front (§3.1): forward or back, `next` on to the next match of the same text; the count
+/// comes back through the runtime's find hook into the tab's state. An empty text clears the find.
+#[tauri::command]
+pub(crate) async fn browser_find(
+    app: AppHandle,
+    webview: Webview,
+    text: String,
+    forward: bool,
+    next: bool,
+) -> Result<(), String> {
+    caller(&webview)?;
+    let text = crate::bridge::clip(&text, 500);
+    let id = moqui_lib::sync::lock(&super::browser(&app).tabs)
+        .front
+        .ok_or("No web tab is in front")?;
+    let tab = super::webview_of(&app, id).ok_or("No such tab")?;
+    super::changed(&app, &super::label_of(id), |kept| {
+        let same = kept.find.as_ref().is_some_and(|find| find.text == text);
+        if !same {
+            kept.find = Some(super::Find {
+                text: text.clone(),
+                ..super::Find::default()
+            });
+        }
+    });
+    tab.with_webview(move |platform| {
+        if let Some(cef) = platform.downcast_ref::<tauri_runtime_cef::Webview>() {
+            cef.find(&text, forward, next);
+        }
+    })
+    .map_err(|err| err.to_string())
+}
+
+/// End the find in the tab in front: its row closes and its selection is cleared.
+#[tauri::command]
+pub(crate) async fn browser_find_stop(app: AppHandle, webview: Webview) -> Result<(), String> {
+    caller(&webview)?;
+    let Some(id) = moqui_lib::sync::lock(&super::browser(&app).tabs).front else {
+        return Ok(());
+    };
+    super::changed(&app, &super::label_of(id), |tab| tab.find = None);
+    if let Some(tab) = super::webview_of(&app, id) {
+        tab.with_webview(|platform| {
+            if let Some(cef) = platform.downcast_ref::<tauri_runtime_cef::Webview>() {
+                cef.stop_finding();
+            }
+        })
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+/// The user's answer to a site's permission request: `once`, `site` or `block`.
+#[tauri::command]
+pub(crate) async fn browser_permission(
+    app: AppHandle,
+    webview: Webview,
+    id: u64,
+    answer: String,
+) -> Result<(), String> {
+    caller(&webview)?;
+    super::site::answer_permission(&app, id, &answer)
+}
+
+/// The answers kept for the sites in the profile now (the settings' "Site permissions").
+#[tauri::command]
+pub(crate) async fn browser_permissions(app: AppHandle, webview: Webview) -> Result<Value, String> {
+    caller(&webview)?;
+    let profile = super::profile(&app);
+    Ok(json!({ "kept": super::site::kept(&app, &profile) }))
+}
+
+/// Forget a site's answer: it is asked again.
+#[tauri::command]
+pub(crate) async fn browser_permission_forget(
+    app: AppHandle,
+    webview: Webview,
+    origin: String,
+    kind: String,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    let profile = super::profile(&app);
+    super::site::forget(&app, &profile, &origin, &kind)?;
+    Ok(json!({ "kept": super::site::kept(&app, &profile) }))
+}
+
+/// The vault's sign-ins for a server's request for HTTP authentication (§3.6).
+#[tauri::command]
+pub(crate) async fn browser_auth_matches(app: AppHandle, webview: Webview, id: u64) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::site::auth_matches(&app, id)).await
+}
+
+/// Answer a request for HTTP authentication with a sign-in of the vault for its origin.
+#[tauri::command]
+pub(crate) async fn browser_auth_fill(
+    app: AppHandle,
+    webview: Webview,
+    id: u64,
+    vault_id: String,
+    item_id: String,
+) -> Result<(), String> {
+    caller(&webview)?;
+    waiting(move || super::site::auth_fill(&app, id, &vault_id, &item_id)).await
+}
+
+/// Answer a request for HTTP authentication with what the user typed, or cancel it (no username).
+#[tauri::command]
+pub(crate) async fn browser_auth_answer(
+    app: AppHandle,
+    webview: Webview,
+    id: u64,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<(), String> {
+    caller(&webview)?;
+    let password = zeroize::Zeroizing::new(password.unwrap_or_default());
+    let typed = username.as_deref().map(|username| (username, password.as_str()));
+    super::site::auth_answer(&app, id, typed)
+}
+
+/// The user's answer to a site's passkey request (§3.13): a vault to make it in, or a passkey to sign in with; none
+/// cancels.
+#[tauri::command]
+pub(crate) async fn browser_passkey(
+    app: AppHandle,
+    webview: Webview,
+    id: u64,
+    vault_id: Option<String>,
+    item_id: Option<String>,
+) -> Result<(), String> {
+    caller(&webview)?;
+    waiting(move || super::passkey::answer(&app, id, vault_id.as_deref(), item_id.as_deref())).await
 }

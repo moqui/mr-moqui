@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<resources>
+    <!-- the autofill service needs the vault's device memory key, from Android 11 (values-v30) -->
+    <bool name="autofill_enabled">false</bool>
+</resources>

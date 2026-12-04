@@ -105,6 +105,7 @@ const COMMANDS: &[&str] = &[
     "web_request",
     "media_session",
     "fullscreen_orientation",
+    "call_status",
     "opened_links",
     "site_sign_in",
     // the phone APK's (plans/Comms-Messaging2.md §2, §3), in every build: each answers unavailable without its feature,

@@ -52,6 +52,8 @@ use crate::Error;
 
 #[path = "ops_otp.rs"]
 mod otp_ops;
+#[path = "ops_passkey.rs"]
+mod passkey_ops;
 #[path = "ops_json.rs"]
 pub mod shapes;
 
@@ -390,6 +392,8 @@ impl Session {
             }
             "item_summary" => self.item_summary(args),
             "item_otp" => self.item_otp(args),
+            "passkey_create" => self.passkey_create(args, rng),
+            "passkey_assert" => self.passkey_assert(args),
             "otp_parse" => otp_ops::otp_parse(args),
             "header_seal" => {
                 // a personal vault's header (its name), sealed by the vault key of its current version
@@ -751,7 +755,33 @@ impl Session {
                 (item_key, wrapped, true)
             }
         };
-        let sealed = vault::seal_item_body(&item_key, item, str_of(args, "body")?.as_bytes(), rng)?;
+        let body = zeroize::Zeroizing::new(str_of(args, "body")?.to_string());
+        // a passkey's key is wrapped under its item key: a new item key takes it from the old one, which opens only at
+        // the old wrap's own version (plans/Autofill-Tools.md §3.13)
+        let rewrapped = if new_item_key {
+            let old = match (
+                args.get("wrapped_item_key").and_then(Value::as_str),
+                args.get("wrapped_key_version").and_then(Value::as_u64),
+            ) {
+                (Some(old_wrap), Some(old_version)) => {
+                    let old_item = ItemRef {
+                        key_version: old_version,
+                        ..item
+                    };
+                    self.vault_key(item.vault_id, old_version)
+                        .ok()
+                        .and_then(|old_vault_key| {
+                            vault::unwrap_item_key(old_vault_key, &unhex(old_wrap).ok()?, old_item).ok()
+                        })
+                }
+                _ => None,
+            };
+            passkey_ops::rewrapped_body(&body, old.as_ref(), &item_key, item, rng)?
+        } else {
+            None
+        };
+        let body = rewrapped.map_or(body, zeroize::Zeroizing::new);
+        let sealed = vault::seal_item_body(&item_key, item, body.as_bytes(), rng)?;
         Ok(json!({ "wrapped_item_key": hex(&wrapped), "sealed_body": hex(&sealed), "new_item_key": new_item_key }))
     }
 

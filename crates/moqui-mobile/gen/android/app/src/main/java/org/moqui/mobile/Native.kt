@@ -86,6 +86,13 @@ object Native {
     /** A share no longer sent by the location service: Rust's reporter of it goes too. */
     @JvmStatic external fun forgetLocation(account: String, shareId: String)
     @JvmStatic external fun vaultLock()
+    /** A text another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none. */
+    @JvmStatic external fun shared(text: String, subject: String)
+    /**
+     * The autofill service's call (src/autofill.rs): `op` matches, values, unlock, others or addApp, with the request's
+     * JSON and an item; answers JSON, `{"error"}` when refused. Never on the main thread: it may ask the server.
+     */
+    @JvmStatic external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
     /**
      * Download `revision` of an account's offline map package ([PackageDownloadWorker], plans/archive/Maps-Offline.md §2.4), on
      * the worker's thread: [PackageDownloadRules.DONE] when it ended (installed, refused, cancelled, stale), or

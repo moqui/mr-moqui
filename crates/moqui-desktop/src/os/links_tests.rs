@@ -124,3 +124,34 @@ fn a_launch_keeps_the_apps_own_sso_link() {
         ["org.moqui.desktop:/sso?code=c1&state=s1", "mailto:a@example.com"]
     );
 }
+
+/// plans/Autofill-Tools.md §3.10: a web tab's Share opens the Comms app's Chat with the text to share, which a room
+/// the user picks takes as its draft; the text is a parameter, never the path, and clipped.
+#[test]
+fn a_share_opens_chat_with_its_text() {
+    let url = super::chat_share(
+        &node(),
+        "/qapps/Comms/",
+        "A page\nhttps://example.com/?a=1&b=2\n\n> it's #1",
+    );
+    assert_eq!(url.path(), "/qapps/Comms/Chat");
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [(
+            "shareText".to_string(),
+            "A page\nhttps://example.com/?a=1&b=2\n\n> it's #1".to_string()
+        )]
+    );
+    assert!(url.fragment().is_none());
+    assert_eq!(
+        super::chat_share(&node(), "", "x").path(),
+        format!("{}/Chat", super::DEFAULT_COMMS_ROOT)
+    );
+    let long = super::chat_share(&node(), "/qapps/BasicComms", &"é".repeat(5000));
+    let text = long.query_pairs().next().unwrap().1.into_owned();
+    assert_eq!(text.chars().count(), 4000);
+}

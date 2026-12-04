@@ -1770,7 +1770,7 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "dc3df590", make: function (Vue) {
+        "m-assist-composer": { hash: "e629f427", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, createVNode: _createVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -1861,15 +1861,38 @@
                       }), 128))
                     ]))
                   : _createCommentVNode("", true),
-                (_ctx.commandHint)
+                (_ctx.s.webContext)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 3,
+                      class: "row q-gutter-xs q-mb-xs",
+                      id: "m-assist-web"
+                    }, [
+                      _createVNode(_component_q_chip, {
+                        dense: "",
+                        square: "",
+                        removable: "",
+                        size: "sm",
+                        icon: "sym_o_public",
+                        title: _ctx.s.webContext.url,
+                        "remove-aria-label": _ctx.labels.remove,
+                        onRemove: $event => (_ctx.s.webContext = null)
+                      }, {
+                        default: _withCtx(() => [
+                          _createTextVNode(_toDisplayString(_ctx.s.webContext.title || _ctx.s.webContext.url), 1)
+                        ]),
+                        _: 1
+                      }, 8, ["title", "remove-aria-label", "onRemove"])
+                    ]))
+                  : _createCommentVNode("", true),
+                (_ctx.commandHint)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 4,
                       class: "text-caption m-muted q-mb-xs"
                     }, _toDisplayString(_ctx.commandHint), 1))
                   : _createCommentVNode("", true),
                 (_ctx.mention && _ctx.mentionRows.length)
                   ? (_openBlock(), _createBlock(_component_q_list, {
-                      key: 4,
+                      key: 5,
                       dense: "",
                       bordered: "",
                       class: "m-assist-mentions q-mb-xs",

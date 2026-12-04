@@ -163,12 +163,28 @@ pub(crate) fn opened(app: &AppHandle, links: Vec<Url>) {
             crate::client::open_page(app, &page);
             return;
         }
-        if let Some(window) = app.get_webview_window("main") {
-            if let Err(err) = window.navigate(page.clone()) {
+        // the app's own webview, which with web tabs open is one of the main window's several
+        if let Some(main) = app.get_webview("main") {
+            if let Err(err) = main.navigate(page.clone()) {
                 tracing::warn!("Could not open {page} for {link}: {err}");
             }
         }
     }
+}
+
+/// Open the Comms app's Chat with `text` to share into a room (the web tab's Share, §3.10): in the shell of a client,
+/// in the main window of a node.
+pub(crate) fn open_share(app: &AppHandle, text: &str) -> Result<(), String> {
+    crate::show_main(app);
+    let node = state().node.clone().ok_or("The app is not ready yet")?;
+    let page = links::chat_share(&node, &comms_root(), text);
+    if crate::client::active(app) {
+        crate::client::open_page(app, &page);
+        return Ok(());
+    }
+    // the app's own webview: with web tabs open the main window holds more than one, so it is no webview window
+    let main = app.get_webview("main").ok_or("No main window")?;
+    main.navigate(page).map_err(|err| err.to_string())
 }
 
 /// The app's own scheme handled by this app, before an SSO sign-in sends the browser back to it (Linux AppImages and

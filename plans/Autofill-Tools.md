@@ -1,12 +1,17 @@
 # Autofill and browsing tools
 
-Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
+Status 2026-12-04: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
 capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
 viewer); AT2 built (push-to-talk, the call's state to the desktop app, its mini window and call key); AT3 built (web
-tabs, the patched runtime, the chrome, the side panel; on macOS the app's own CEF helper, SEC-CLI-132); AT4
-built (the fill in a tab, "Add this site", the code, use events for shared vaults; its walk passed on macOS); AT5 built (a page kept in a note as markdown, through the co-editor when the page is
-open, and handed to quick create); AT6 built (with "Fill from a contact") but for remembered permissions. The facts of §1 were read from the code on 2026-11-30 and
-checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
+tabs, the patched runtime, the chrome, the side panel; on macOS the app's own CEF helper, SEC-CLI-132; then find in
+page, the keys chosen in the chrome); AT4 built (the fill in a tab, "Add this site", the code, use events for shared
+vaults, then HTTP authentication, an operational vault's item by a reveal, the code from a text, the viewer's site
+first); AT5 built (a page kept in a note as markdown, through the co-editor when the page is open, handed to quick
+create, then its images, a screenshot and a PDF to Files, the place picked, a share to a chat room, Assist with the
+page); AT6 built (with "Fill from a contact", then the answers per site and a card in another site's frame); AT7's
+Rust built and tested, its Kotlin written and statically checked only (§9 item 17); AT8's vault and desktop tabs
+built (§9 item 18). The facts of §1 were read from the code on 2026-11-30 and checked again on 2026-12-03; §9 corrects
+§1 to §3 where the code says otherwise. What a person or another OS checks is in
 [Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
 
 The goal: browse the web inside the MR Moqui app with the Moqui tools around the page. The app's own Chromium shows a
@@ -338,13 +343,13 @@ review.
 |---|---|---|
 | AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | Done 2026-12-03 on macOS: D3 and D9 decided, the patches listed and the plan corrected (§9); Linux in Testing-Needed |
 | AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | Built 2026-12-03: the rules and the session by their tests; the viewer opened and signed in to the node in process on macOS. A sign-in copied from the viewer with another browser in front is a person's check (Testing-Needed) |
-| AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | Built 2026-12-03: push-to-talk in WebrootCall.js (Settings, Calls; Hold to talk in the call, its compact view and the floating call; Space in the call's view; a 300 ms tail; the hint) by the call's client spec; the desktop's `call_state`/`call_status`, the mini window (`tools/call.rs`, `splash/call.html`) and the call key `CmdOrCtrl+Alt+Shift+M` by the app's tests. Talking from another application is a person's check (Testing-Needed). Left: the key is fixed until AT3's settings let the user choose it; the call chip is AT3's chrome; Mute on the phone's call notification is AT7's (the phone has Hold to talk from the web client) |
-| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). Left: find in page; asking per site for a permission (AT6); the release warning, once Release-Checks has its notice; the tabs of an account signed out keep its profile until closed |
-| AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused. Built 2026-12-03: `src/browser/fill.rs`, the chrome's picker and 🔑 (and `CmdOrCtrl+Alt+Shift+F`), `host_add_uri`, `host_record_use` and `record#VaultItemUse` (`VeItemFill`, `VeItemCopy`), the viewer's copies recorded; the walk (`crates/moqui-desktop/acceptance/tools-walk.mjs`, §9 item 12) passed on macOS. Left: HTTP authentication from the picker (CEF's auth callback is not in the runtime's API: a patch), the viewer listing the tab's site first, a fill from an operational vault (through `reveal#VaultItem`), the code from a text |
-| AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images. Built 2026-12-03: `moqui_lib::html_md`, `capture#WikiPage` (today's note by default, a page named, a new page) and `append#CollabMarkdown`, the chrome's Keep this page and Make from this page (`browser/capture.rs`), quick create's page context (the node's shell, mr-boss `QuickCreate.xml`); the tools walk passed on macOS (§9 item 13). Left: the screenshot and the PDF (to Files), images fetched and attached, a recent page or a search as the place, the client shell's quick create (its own shell), a link shared to a chat room, and Assist: its composer takes files, which the agent reads through a tool, not the page as `<untrusted from="web">` as §3.11 asks |
-| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site. Built 2026-12-03: D10 (the types' fields), the fill of an identity, a contact or a card by tokens (a card only into https), Save this sign-in and Update the password, the generator; the tools walk passed on macOS (§9 item 14); then "Fill from a contact" (§3.8 as built, §9 item 15). Left: per-site permission answers remembered, a card in a payment provider's frame of another site (an out-of-process frame, a target of its own) |
-| AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge |
-| AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone |
+| AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | Built 2026-12-03: push-to-talk in WebrootCall.js (Settings, Calls; Hold to talk in the call, its compact view and the floating call; Space in the call's view; a 300 ms tail; the hint) by the call's client spec; the desktop's `call_state`/`call_status`, the mini window (`tools/call.rs`, `splash/call.html`) and the call key `CmdOrCtrl+Alt+Shift+M` by the app's tests. Talking from another application is a person's check (Testing-Needed). 2026-12-04: the keys are the user's to choose (AT3's settings); the call chip is in the chrome; Mute on the phone's call notification is AT7's (built, §9 item 17) |
+| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). 2026-12-04: find in page (⌘F or Ctrl+F, in a tab too, by the runtime's key and find hooks), the app's keys chosen in the chrome's settings, an account's tabs closed at its sign-out and its profiles and browsing removed with it, the accounts' app window profiles direct children of Chromium's folder (§9 item 4), the sandbox's note naming the tabs (§9 item 16). Left: the release warning, once Release-Checks has its notice (RC1, RC3) |
+| AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused. Built 2026-12-03: `src/browser/fill.rs`, the chrome's picker and 🔑 (and `CmdOrCtrl+Alt+Shift+F`), `host_add_uri`, `host_record_use` and `record#VaultItemUse` (`VeItemFill`, `VeItemCopy`), the viewer's copies recorded; the walk (`crates/moqui-desktop/acceptance/tools-walk.mjs`, §9 item 12) passed on macOS. 2026-12-04: the viewer listing the tab's site first, an operational vault's item listed by its clear columns and filled after a reveal at the pick (`host_reveal`, the reveal kept two minutes), the codes of the user's texts of the last minutes beside a one-time-code field (`ChatPrivacyServices.get#RecentCodes`, `/rest/s1/moqui/fill/codes`); §9 item 16. Left: HTTP authentication, built (a runtime hook, the chrome's sign-in from the vault or typed) but never called by CEF 154 for a web tab (§9 item 16) |
+| AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images. Built 2026-12-03: `moqui_lib::html_md`, `capture#WikiPage` (today's note by default, a page named, a new page) and `append#CollabMarkdown`, the chrome's Keep this page and Make from this page (`browser/capture.rs`), quick create's page context (the node's shell, mr-boss `QuickCreate.xml`); the tools walk passed on macOS (§9 item 13). 2026-12-04: the page's images Chromium loaded kept as the note page's files (`capture#WikiPage` `images`, no request of the host's own), a screenshot and a PDF in Files (`FileServices.capture#File`, `/rest/s1/moqui/files/capture`), the pages changed last and a search as the place (`find#RecentWikiPages`, `capture/recent`, `capture/search`) and a new page under one, the client shell's quick create and side panel, a share to a chat room (the Comms app's Chat with `shareText`: the room picked takes it as its draft, so an encrypted room too), Assist with the page as `<untrusted from="web">` (`webContext` of a turn, §3.11; in the node modes, the client's shell having no Assist); §9 item 16 |
+| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site. Built 2026-12-03: D10 (the types' fields), the fill of an identity, a contact or a card by tokens (a card only into https), Save this sign-in and Update the password, the generator; the tools walk passed on macOS (§9 item 14); then "Fill from a contact" (§3.8 as built, §9 item 15). 2026-12-04: permissions asked per site in the chrome and remembered per profile (a runtime patch: the origin, an answer later), a card's fields read in a frame of another site through its own target (`Target.setAutoAttach`), both sites named and picked twice; §9 item 16. Left: the location's refusal reaching the page's request in flight, and Forget taking back Chromium's own location block (§9 item 16) |
+| AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge. 2026-12-04: the rules (`fill::app`: an app by package and signature, a site only from a known browser), the native half (`src/autofill.rs`, `share.rs`, `call_status`) and the shell's Share to built and tested on the host; the Kotlin (`MoquiAutofillService`, `AutofillActivity`, the share filter, the call notification's Mute) written and checked statically only (§9 item 17). Left: the device run (Testing-Needed), files and images shared, saving a sign-in from the OS's request, the Credential Manager provider |
+| AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone. 2026-12-04: the `passkey` type, `passkey_create`/`passkey_assert` in the vault module (native and wasm, a known-answer vector), the host's calls and the desktop tabs' provider built; the tools walk makes one for localhost and verifies its signature (§9 item 18). Left: Android's Credential Manager provider, import and export (CXF) |
 | AT9 | **Browser extension** on native messaging, or moved to Future-Plans | |
 
 AT1 and AT2 need no web tabs and are useful alone, so they come before the browser work and lower its risk. AT3's
@@ -444,7 +449,7 @@ The module was not kept; what it proved and what the code says:
 4. **Profile folders must be direct children.** With `data_directory("web/spike")` Chromium logged "Cannot create
    profile at path …/cef/web/spike" and the tab ran in a context of its own that keeps nothing; `web-spike` made a
    full profile. The client's per-account profiles are `accounts/<id>` (`client/windows.rs` `profile_dir`), nested in
-   the same way: Remaining-Work has the check and the fix.
+   the same way: they are `account-<id>` since 2026-12-04, and the old folder goes at a start.
 5. **Child views on macOS are Alloy style** (the runtime forces it, `webview.rs`): no Chromium pickers or prompts, and
    its accelerators are swallowed. The chrome page owns permission prompts and the save dialog (`rfd`) anyway.
 6. **D3.** The app's webview shrank to a 400 px column beside the tab, a second app webview stacked over the tab's top
@@ -516,3 +521,43 @@ The module was not kept; what it proved and what the code says:
     the `MOQUI_API` grant alone, which is `ADMIN`'s, so a user outside `ADMIN` was refused a keep (403); the walk signs
     in as john.doe, an `ADMIN`, so it did not show. The capture path now has its own grant to every signed-in user
     (`MOQUI_API_WIKI_CAPTURE`; WikiCapture.spec.js keeps a page over it as such a user), as `/moqui/fill` has.
+16. **The leftovers of AT3 to AT6, as built** (2026-12-04): the runtime's new hooks (`web_hooks.rs`: a key before the
+    page, a find's results, a permission request with its origin answered later, HTTP authentication; patches/README.md)
+    and the app's `browser/site.rs` over them. On Chromium's prompt path an allow is `ACCEPT` and a refusal `DENY`
+    (`DISMISS`, which stores nothing, left the page's request unanswered); Chromium stores both for the origin, so the
+    app takes them back (`set_content_setting` to the default) when the user forgets the answer, and a grant given once
+    when its tab closes or leaves the site. An operational item's websites are in its
+    sealed body, so the picker lists it by its clear columns and a pick reveals it (a `VeReveal` even when the site then
+    does not match). A share to a chat room goes through the Comms app's Chat (`shareText`), whose page sends, rather
+    than a server post that an encrypted room could not take. The client's shell has no Assist, so the page goes to
+    Assist in the node modes only. The tools walk passed on macOS with its new checks (88 in all). Found on the way:
+    - **HTTP authentication does not reach the app in CEF 154.** The runtime's `GetAuthCredentials` is never called for
+      a web tab's navigation here (a 401 with a Basic challenge fails it at once), so the hook, the chrome's sign-in and
+      the vault's match for the origin are built and unit-tested but unreachable; the walk does not ask for one. Left.
+    - **The location on Chromium's prompt path.** A refusal answered through CEF's prompt callback is stored (the
+      site's permission reads `denied`) but the page's request in flight is not answered, and Chromium 154 keeps the
+      location's decision in `GEOLOCATION_WITH_OPTIONS`, which `set_content_setting` cannot take (a check fails: a
+      crash) and `set_website_setting` with no value did not clear: Forget clears the app's answer, and the site is
+      not asked again until Chromium's own block goes. Camera and microphone (the media path) are not affected. Left.
+    - A frame of another site in a process of its own is not in the page target's frame tree: the fill reads each
+      attached frame target's own tree, and its session's replies come from CEF only as raw messages, which the
+      observer now delivers by their id.
+    - With web tabs open the main window holds several webviews, so `get_webview_window("main")` finds none: a
+      share, and the OS's `mailto:`, `tel:` and `sip:` links, now navigate the app's own webview (`get_webview`).
+    - The chrome's card note and `tabsAllowed` were unused, and the sandbox's note did not say web tabs are off.
+17. **AT7 on a Mac with no Android toolchain** (2026-12-04): what can be tested here is Rust's: `fill::app` (an app
+    matched only by an `androidapp://<package>#sha256=<fingerprint>` URI, a web domain taken only from a browser of
+    Google's privileged list by its release signature), `src/autofill.rs` (the request read, the host session's
+    matches, the values checked again, "Add this app"), `src/share.rs` (a shared text kept and told to the shell's
+    Share to, again at each shell load for two minutes) and `call_status` (the notification's Mute or Unmute, none with
+    push-to-talk), with `android_settings.rs` reading the manifest, the resources and the Kotlin. The Kotlin was
+    written and not compiled; files and images shared wait for an upload path to Files.
+18. **AT8, the vault and the desktop tabs** (2026-12-04): the private key is wrapped under the item key with its own
+    purpose (`passkey-key`) rather than kept plain, so `item_open` and the vault screens stay generic; `item_seal`
+    rewraps it when an item key is made again (the first write after a key-version change) and refuses a passkey body
+    it cannot rewrap. The relying party id is checked by the host against the origin Chromium reports
+    (`fill::rp_id_valid`); the module checks it against the item's own. The credential answered to the page is an
+    object with `PublicKeyCredential`'s prototype and own members, since a real one cannot be made from script; a site
+    that serializes it reads the same JSON. The provider answers the top document only; a frame's request goes on to
+    Chromium's own, which in an Alloy view has no UI.
+

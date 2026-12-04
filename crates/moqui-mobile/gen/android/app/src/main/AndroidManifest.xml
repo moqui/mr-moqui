@@ -159,7 +159,38 @@
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/mesh_usb_devices" />
+            <!-- Text and links any app shares (plans/Autofill-Tools.md §3.12, src/share.rs): the shell's Share to; a link to
+                one of a build's own hosts still opens as a link (MainActivity.shared). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
+
+        <!-- The vault's autofill service (plans/Autofill-Tools.md §3.12, src/autofill.rs): bound by the OS only; from Android 11,
+            where the vault's device memory key opens (values-v30/bools.xml). -->
+        <service
+            android:name=".MoquiAutofillService"
+            android:enabled="@bool/autofill_enabled"
+            android:label="@string/autofill_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service" />
+        </service>
+        <!-- The autofill's unlock and picker (AutofillActivity.kt): the dataset's authentication, its own task, no
+            WebView. -->
+        <activity
+            android:name=".AutofillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.autofill"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 
         <!-- The ring on the screen, over the lock screen; its own task, so it never shows the app's pages. -->
         <activity

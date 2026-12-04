@@ -227,3 +227,13 @@ fn a_phone_commands_arguments_are_one_json_object_within_its_size() {
     let big = serde_json::json!({ "text": "x".repeat(SIM_ARGS_MAX) });
     assert!(sim_args(Some(big)).is_err());
 }
+
+/// AT7: the call's notification offers Unmute while muted, Mute while the microphone is on, and nothing to hold for
+/// push-to-talk (its screen has Hold to talk).
+#[test]
+fn the_call_notification_offers_mute_by_the_microphone() {
+    assert_eq!(super::call_notice(true, false, false), "unmute");
+    assert_eq!(super::call_notice(false, false, false), "mute");
+    assert_eq!(super::call_notice(false, true, true), "none");
+    assert_eq!(super::call_notice(true, true, false), "none");
+}

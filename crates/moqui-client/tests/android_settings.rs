@@ -1934,7 +1934,17 @@ fn the_call_screen_is_not_made_again_each_second() {
     assert!(same < early && early < made, "the same shape returns before the screen is made again");
     assert!(render[same..early].contains("shown.text = statusText"), "the time goes to the status line");
     let shape = &render[render.find("val shape =").expect("the shape")..same];
-    for part in ["state", "controls", "keypad", "tones", "SimAudio.muted", "SimAudio.route", "name", "number", "otherShown"] {
+    for part in [
+        "state",
+        "controls",
+        "keypad",
+        "tones",
+        "SimAudio.muted",
+        "SimAudio.route",
+        "name",
+        "number",
+        "otherShown",
+    ] {
         assert!(shape.contains(part), "the shape has no {part}");
     }
 }
@@ -3060,4 +3070,67 @@ fn the_apps_webview_client_survives_its_renderer_gone() {
         );
     }
     assert!(clients >= 2, "the app's own WebViewClients are gone: change this check");
+}
+
+/// plans/Autofill-Tools.md §3.12 (AT7), static (the Android build and its device run are on a machine with the
+/// toolchain): the vault's autofill service is bound by the OS alone (`BIND_AUTOFILL_SERVICE`), names its settings
+/// resource, and is on only from Android 11, where the vault's device memory key opens; its unlock and picker is not
+/// exported and shows no WebView; the share target for text is in every build's main manifest (the link hosts' build
+/// file no longer adds one); the Kotlin calls Rust by the names Rust exports; and the call's notification offers Mute
+/// by the page's microphone.
+#[test]
+fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the_rust_expects() {
+    let app = android().join("app");
+    let main = app.join("src/main");
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    let service_at = manifest
+        .find("android:name=\".MoquiAutofillService\"")
+        .expect("the autofill service");
+    let service = &manifest[manifest[..service_at].rfind("<service").unwrap()..];
+    let service = &service[..service.find("</service>").unwrap()];
+    assert!(attribute_values(service, "android:permission")
+        .contains(&"android.permission.BIND_AUTOFILL_SERVICE".to_string()));
+    assert!(service.contains("android.service.autofill.AutofillService"));
+    assert!(service.contains("android:resource=\"@xml/autofill_service\""));
+    assert!(attribute_values(service, "android:enabled").contains(&"@bool/autofill_enabled".to_string()));
+    assert!(read(&main.join("res/xml/autofill_service.xml")).contains("<autofill-service"));
+    assert!(read(&main.join("res/values/bools.xml")).contains("<bool name=\"autofill_enabled\">false</bool>"));
+    assert!(read(&main.join("res/values-v30/bools.xml")).contains("<bool name=\"autofill_enabled\">true</bool>"));
+    let activity_at = manifest
+        .find("android:name=\".AutofillActivity\"")
+        .expect("the autofill's activity");
+    let activity = &manifest[manifest[..activity_at].rfind("<activity").unwrap()..];
+    let activity = &activity[..activity.find("/>").unwrap()];
+    assert!(attribute_values(activity, "android:exported").contains(&"false".to_string()));
+    let kotlin = main.join("java/org/moqui/mobile");
+    let picker = read(&kotlin.join("AutofillActivity.kt"));
+    assert!(!picker.contains("android.webkit"), "the picker shows no WebView");
+    assert!(
+        picker.contains("ClipDescription.EXTRA_IS_SENSITIVE"),
+        "a code on the clipboard is sensitive"
+    );
+    // the share target: SEND text/plain on MainActivity in the main manifest, none in the link hosts' manifest
+    let main_activity = &manifest[manifest.find("android:name=\".MainActivity\"").unwrap()..];
+    let main_activity = &main_activity[..main_activity.find("</activity>").unwrap()];
+    assert!(
+        main_activity.contains("android.intent.action.SEND")
+            && main_activity.contains("android:mimeType=\"text/plain\"")
+    );
+    assert!(!read(&app.join("build.gradle.kts")).contains("android.intent.action.SEND"));
+    // the names Rust exports, as Kotlin declares them
+    let native = read(&kotlin.join("Native.kt"));
+    assert!(native.contains("external fun shared(text: String, subject: String)"));
+    assert!(native.contains(
+        "external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?"
+    ));
+    let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
+    for name in [
+        "Java_org_moqui_mobile_Native_shared",
+        "Java_org_moqui_mobile_Native_autofill",
+    ] {
+        assert!(rust.contains(name), "{name}");
+    }
+    assert!(read(&kotlin.join("CallManager.kt")).contains("fun pageCallMute(id: String, notice: String)"));
+    let service_kotlin = read(&kotlin.join("CallService.kt"));
+    assert!(service_kotlin.contains(".setAction(ACTION_MUTE)") && service_kotlin.contains("CallManager.muteNotice("));
 }

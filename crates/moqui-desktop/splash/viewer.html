@@ -43,6 +43,8 @@
     .field button { padding: 2px 8px; font-size: 12px; }
     .vault { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
     .vault span { flex: 1; }
+    li.group { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 6px; }
+    li.item .ops { color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -90,6 +92,7 @@
     let idleTimer = null;
     let status = null;
     let items = [];
+    let site = null;
     let codeTimer = null;
 
     function el(tag, text, cls) {
@@ -158,13 +161,21 @@
     async function load() {
         const answer = await call("viewer_list", { query: $("search").value });
         items = answer.items || [];
+        site = answer.site || null;
         drawItems();
     }
 
     function drawItems() {
         const list = $("items");
         list.replaceChildren();
-        for (const item of items.slice(0, 50)) list.append(drawItem(item));
+        // the sign-ins for the site of the web tab in front first (Autofill-Tools §3.7)
+        const shown = items.slice(0, 50);
+        const forSite = shown.filter((item) => item.site).length;
+        shown.forEach((item, at) => {
+            if (forSite && at === 0) list.append(el("li", "For " + site, "group"));
+            if (forSite && at === forSite) list.append(el("li", "All", "group"));
+            list.append(drawItem(item));
+        });
         $("listNote").textContent = items.length ? (items.length > 50 ? "The first 50; search for the others." : "")
             : (status && status.items ? "Nothing matches." : "Nothing in the open vaults.");
         tickCodes();
@@ -188,6 +199,15 @@
         li.append(el("div", item.name || "(no name)", "name"));
         const sites = (item.uris || []).map((u) => u.uri).join(", ");
         if (sites) li.append(el("div", sites, "site"));
+        if (item.operational && !item.revealed) {
+            // its value is the server's to send on a reveal, which its vault records (AT4)
+            li.append(el("div", "Operational: a copy or Show is a recorded reveal", "ops"));
+            if (item.type === "login") {
+                const field = el("div", null, "field");
+                field.append(el("span", "User", "what"), el("span", "—", "value"), copyButton(item, "username"));
+                li.append(field);
+            }
+        }
         const shown = item.shown || {};
         const user = shown.username || shown.account || shown.email;
         if (user != null) {

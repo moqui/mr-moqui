@@ -207,3 +207,68 @@ fn adapt(delta: u32, points: u32, first: bool) -> u32 {
     }
     k + (BASE - T_MIN + 1) * delta / (delta + SKEW)
 }
+
+/// A host as people read it: each `xn--` label decoded from punycode (RFC 3492), for the chrome to show beside the
+/// ASCII form (plans/Autofill-Tools.md §3.4, "Names"). A label that does not decode stays as it is.
+pub fn unicode_host(host: &str) -> String {
+    host.split('.')
+        .map(|label| {
+            label
+                .strip_prefix("xn--")
+                .and_then(depunycode)
+                .unwrap_or_else(|| label.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// The decoding of [`punycode`]'s part after `xn--`.
+fn depunycode(input: &str) -> Option<String> {
+    const BASE: u32 = 36;
+    const T_MIN: u32 = 1;
+    const T_MAX: u32 = 26;
+    let (basic, rest) = match input.rfind('-') {
+        Some(at) => (&input[..at], &input[at + 1..]),
+        None => ("", input),
+    };
+    if !basic.is_ascii() {
+        return None;
+    }
+    let mut out: Vec<char> = basic.chars().collect();
+    let (mut n, mut i, mut bias) = (128u32, 0u32, 72u32);
+    let mut digits = rest.bytes().peekable();
+    while digits.peek().is_some() {
+        let old = i;
+        let mut w = 1u32;
+        let mut k = BASE;
+        loop {
+            let byte = digits.next()?;
+            let digit = match byte {
+                b'a'..=b'z' => u32::from(byte - b'a'),
+                b'A'..=b'Z' => u32::from(byte - b'A'),
+                b'0'..=b'9' => u32::from(byte - b'0') + 26,
+                _ => return None,
+            };
+            i = i.checked_add(digit.checked_mul(w)?)?;
+            let t = if k <= bias {
+                T_MIN
+            } else if k >= bias + T_MAX {
+                T_MAX
+            } else {
+                k - bias
+            };
+            if digit < t {
+                break;
+            }
+            w = w.checked_mul(BASE - t)?;
+            k += BASE;
+        }
+        let length = out.len() as u32 + 1;
+        bias = adapt(i - old, length, old == 0);
+        n = n.checked_add(i / length)?;
+        i %= length;
+        out.insert(i as usize, char::from_u32(n)?);
+        i += 1;
+    }
+    Some(out.into_iter().collect())
+}

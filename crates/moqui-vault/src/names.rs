@@ -51,6 +51,9 @@ pub enum Purpose {
     Lease,
     /// An item key sealed under the machine key for an environment.
     Machine,
+    /// A passkey's private key under its item key (plans/Autofill-Tools.md §3.13): only the module's passkey calls open
+    /// it.
+    PasskeyKey,
 }
 
 impl Purpose {
@@ -70,6 +73,7 @@ impl Purpose {
             Purpose::Delivery => "delivery",
             Purpose::Lease => "lease",
             Purpose::Machine => "machine",
+            Purpose::PasskeyKey => "passkey-key",
         }
     }
 }

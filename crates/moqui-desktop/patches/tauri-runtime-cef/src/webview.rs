@@ -137,6 +137,47 @@ impl Webview {
   pub fn browser(&self) -> cef::Browser {
     self.browser.clone()
   }
+
+  /// MR Moqui patch: find `text` in the page (forward or back; `next` goes on to the next match of the same text),
+  /// its results to the webview's `WebContentHooks::find_result`. An empty text stops the find.
+  pub fn find(&self, text: &str, forward: bool, next: bool) {
+    let Some(host) = self.browser.host() else {
+      return;
+    };
+    if text.is_empty() {
+      host.stop_finding(1);
+    } else {
+      host.find(Some(&cef::CefString::from(text)), i32::from(forward), 0, i32::from(next));
+    }
+  }
+
+  /// MR Moqui patch: the find ended, its selection cleared.
+  pub fn stop_finding(&self) {
+    if let Some(host) = self.browser.host() {
+      host.stop_finding(1);
+    }
+  }
+
+  /// MR Moqui patch: the stored content settings of these permission kinds for `origin` set back to the default
+  /// (ask), in the webview's request context: a grant meant once, or an answer the user forgot
+  /// (`crate::content_settings_of`). On the browser process's UI thread, which `with_webview` runs on.
+  pub fn reset_permissions(&self, origin: &str, kinds: &[tauri_runtime::webview::PermissionKind]) {
+    if origin.is_empty() {
+      return;
+    }
+    let Some(context) = self.browser.host().and_then(|host| host.request_context()) else {
+      return;
+    };
+    let origin = cef::CefString::from(origin);
+    for kind in kinds {
+      for setting in crate::content_settings_of(*kind) {
+        context.set_content_setting(Some(&origin), None, setting, cef::ContentSettingValues::DEFAULT);
+      }
+      for setting in crate::website_settings_of(*kind) {
+        context.set_website_setting(Some(&origin), Some(&origin), setting, None);
+      }
+    }
+  }
 }
 
 pub fn webview_version() -> tauri_runtime::Result<String> {
@@ -818,6 +859,7 @@ impl<T: UserEvent> WinitCefApp<T> {
         label: pending.label.clone(),
         web_content,
         request_filter: pending.runtime_specific_attributes.request_filter.clone(),
+        web_hooks: pending.runtime_specific_attributes.web_hooks.clone(),
         initial_url: Some(pending.url.as_str().to_string()),
         devtools_enabled,
         zoom_hotkeys_enabled,
@@ -1558,6 +1600,9 @@ pub struct CefWebviewAttributes {
   pub web_content: bool,
   /// MR Moqui patch: every request of the webview's frames goes past this first ([`WebRequestFilter`]).
   pub request_filter: Option<Arc<WebRequestFilter>>,
+  /// MR Moqui patch: the application's hooks of a web content browser ([`crate::WebContentHooks`]): keys before the
+  /// page, find results, permission requests with their origin, HTTP authentication.
+  pub web_hooks: Option<Arc<crate::WebContentHooks>>,
 }
 
 impl std::fmt::Debug for CefWebviewAttributes {
@@ -1578,6 +1623,7 @@ impl std::fmt::Debug for CefWebviewAttributes {
       )
       .field("web_content", &self.web_content)
       .field("request_filter", &self.request_filter.is_some())
+      .field("web_hooks", &self.web_hooks)
       .finish()
   }
 }

@@ -149,12 +149,17 @@ class MainActivity : TauriActivity() {
     if (data.scheme == "org.moqui.mobile" && data.path == "/dial") DialAccount.handedOver(this)
   }
 
-  /** Text shared to the app (a build with link hosts, README "Links to the app"): its first link to one of the hosts
-   *  goes on as the link opened (VIEW), before tao reads the intent; other text is not taken. */
+  /** Text shared to the app: in a build with link hosts (README "Links to the app") its first link to one of the hosts
+   *  goes on as the link opened (VIEW), before tao reads the intent; any other text goes to the shell's Share to
+   *  (plans/Autofill-Tools.md §3.12, src/share.rs). A file or an image is not taken. */
   private fun shared(intent: Intent?) {
-    if (intent?.action != Intent.ACTION_SEND || BuildConfig.LINK_HOSTS.isEmpty()) return
+    if (intent?.action != Intent.ACTION_SEND) return
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
-    val link = SharedLinks.first(text, BuildConfig.LINK_HOSTS)
+    val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString() ?: ""
+    val link = if (BuildConfig.LINK_HOSTS.isEmpty()) null else SharedLinks.first(text, BuildConfig.LINK_HOSTS)
+    if (link == null && text.isNotBlank() && Native.ensure(this)) {
+      Native.work { Native.shared(text.take(20_000), subject.take(300)) }
+    }
     intent.action = if (link != null) Intent.ACTION_VIEW else Intent.ACTION_MAIN
     intent.data = link?.let { Uri.parse(it) }
     intent.removeExtra(Intent.EXTRA_TEXT)

@@ -478,6 +478,11 @@ pub trait WebviewBuilderCefExt {
   /// MR Moqui patch: every request of the webview's frames goes past `filter` first; `false` cancels it.
   #[must_use]
   fn request_filter<F: Fn(&url::Url) -> bool + Send + Sync + 'static>(self, filter: F) -> Self;
+
+  /// MR Moqui patch: the application's hooks of a web content browser (keys before the page, find results,
+  /// permission requests with their origin, HTTP authentication), for this webview and its popups.
+  #[must_use]
+  fn web_hooks(self, hooks: crate::WebContentHooks) -> Self;
 }
 
 #[cfg(feature = "unstable")]
@@ -544,6 +549,14 @@ where
     let filter: Arc<crate::WebRequestFilter> = Arc::new(filter);
     with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
       attributes.request_filter = Some(filter.clone());
+    });
+    self
+  }
+
+  fn web_hooks(mut self, hooks: crate::WebContentHooks) -> Self {
+    let hooks = Arc::new(hooks);
+    with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
+      attributes.web_hooks = Some(hooks.clone());
     });
     self
   }

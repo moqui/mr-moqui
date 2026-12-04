@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the web tabs keep on this computer (plans/Autofill-Tools.md §3.1, D8): the settings, and each profile's
-//! history and bookmarks, as JSON files under the app's config folder (`browser/`). Nothing of it goes to a server.
-//! A private tab keeps nothing.
+//! What the web tabs keep on this computer (plans/Autofill-Tools.md §3.1, D8): the settings (the app's keys among
+//! them), and each profile's history, bookmarks and the answers to sites' permission requests, as JSON files under
+//! the app's config folder (`browser/`). Nothing of it goes to a server. A private tab keeps nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,48 @@ pub(crate) struct Settings {
     /// The user turned web tabs off (Release-Checks D3: an app behind a security release warns, and this is the
     /// user's choice, off by default).
     pub(crate) tabs_off: bool,
+    /// The app's global keys, as the user chose them (open point 8).
+    pub(crate) keys: Keys,
+}
+
+/// The app's global keys (`tools::keys`), as accelerators (`CmdOrCtrl+Alt+Shift+V`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Keys {
+    pub(crate) quick_access: String,
+    pub(crate) call: String,
+    pub(crate) fill: String,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Keys {
+            quick_access: crate::tools::keys::QUICK_ACCESS.to_string(),
+            call: crate::tools::keys::CALL.to_string(),
+            fill: crate::tools::keys::FILL.to_string(),
+        }
+    }
+}
+
+impl Keys {
+    pub(crate) fn to_json(&self) -> Value {
+        json!({ "quickAccess": self.quick_access, "call": self.call, "fill": self.fill })
+    }
+
+    /// The keys of `value`; a key that is not a valid choice keeps its default.
+    pub(crate) fn from_json(value: &Value) -> Keys {
+        let default = Keys::default();
+        let key = |name: &str, default: String| {
+            value[name]
+                .as_str()
+                .filter(|key| crate::tools::keys::valid(key).is_ok())
+                .map_or(default, str::to_string)
+        };
+        Keys {
+            quick_access: key("quickAccess", default.quick_access),
+            call: key("call", default.call),
+            fill: key("fill", default.fill),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -40,20 +82,22 @@ impl Default for Settings {
         Settings {
             links_in_tabs: true,
             tabs_off: false,
+            keys: Keys::default(),
         }
     }
 }
 
 impl Settings {
     pub(crate) fn to_json(&self) -> Value {
-        json!({ "linksInTabs": self.links_in_tabs, "tabsOff": self.tabs_off })
+        json!({ "linksInTabs": self.links_in_tabs, "tabsOff": self.tabs_off, "keys": self.keys.to_json() })
     }
 
-    fn from_json(value: &Value) -> Settings {
+    pub(crate) fn from_json(value: &Value) -> Settings {
         let default = Settings::default();
         Settings {
             links_in_tabs: value["linksInTabs"].as_bool().unwrap_or(default.links_in_tabs),
             tabs_off: value["tabsOff"].as_bool().unwrap_or(default.tabs_off),
+            keys: Keys::from_json(&value["keys"]),
         }
     }
 }
@@ -155,4 +199,69 @@ pub(crate) fn toggle_bookmark(root: &Path, profile: &str, url: &str, title: &str
     let now = toggled(&mut entries, url, title);
     write(&root.join(profile).join("bookmarks.json"), &Value::Array(entries));
     now
+}
+
+/// A site's remembered answer to a permission request: `allow` or `block`; `reset` is a forgotten answer whose grant or
+/// block Chromium still holds in the profile, taken back when a tab of the profile next opens.
+pub(crate) const ALLOW: &str = "allow";
+pub(crate) const BLOCK: &str = "block";
+pub(crate) const RESET: &str = "reset";
+/// The most answers a profile keeps.
+pub(crate) const PERMISSIONS_MAX: usize = 500;
+
+/// A profile's answers to the sites' permission requests: `[{origin, kind, answer, at}]`.
+pub(crate) fn permissions(root: &Path, profile: &str) -> Vec<Value> {
+    list(root, profile, "permissions.json")
+}
+
+pub(crate) fn save_permissions(root: &Path, profile: &str, entries: &[Value]) {
+    write(
+        &root.join(profile).join("permissions.json"),
+        &Value::Array(entries.to_vec()),
+    );
+}
+
+/// The answer kept for `origin` and `kind` (`allow` or `block`), if any.
+pub(crate) fn remembered<'a>(entries: &'a [Value], origin: &str, kind: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|entry| entry["origin"] == json!(origin) && entry["kind"] == json!(kind))
+        .and_then(|entry| entry["answer"].as_str())
+        .filter(|answer| *answer == ALLOW || *answer == BLOCK)
+}
+
+/// `answer` kept for `origin` and `kind`, in place of any before; the newest first, at most [`PERMISSIONS_MAX`].
+pub(crate) fn remember(entries: &mut Vec<Value>, origin: &str, kind: &str, answer: &str, at: u64) {
+    entries.retain(|entry| !(entry["origin"] == json!(origin) && entry["kind"] == json!(kind)));
+    entries.insert(
+        0,
+        json!({ "origin": clip(origin), "kind": kind, "answer": answer, "at": at }),
+    );
+    entries.truncate(PERMISSIONS_MAX);
+}
+
+/// The answer for `origin` and `kind` forgotten: it becomes a reset, as Chromium holds the grant or the block it
+/// stored until the app takes it back.
+pub(crate) fn forget(entries: &mut [Value], origin: &str, kind: &str) {
+    for entry in entries.iter_mut() {
+        if entry["origin"] == json!(origin) && entry["kind"] == json!(kind) {
+            entry["answer"] = json!(RESET);
+        }
+    }
+}
+
+/// The resets waiting (`(origin, kind)`), taken out of `entries`.
+pub(crate) fn take_resets(entries: &mut Vec<Value>) -> Vec<(String, String)> {
+    let resets = entries
+        .iter()
+        .filter(|entry| entry["answer"] == json!(RESET))
+        .map(|entry| {
+            (
+                entry["origin"].as_str().unwrap_or("").to_string(),
+                entry["kind"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    entries.retain(|entry| entry["answer"] != json!(RESET));
+    resets
 }

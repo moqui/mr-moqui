@@ -322,6 +322,31 @@ impl Poster for ProxyPoster<'_> {
 }
 
 /// Decline the ringing call `id` on the server of `account`, the ring's, with no WebView: what happened, for the log.
+/// The autofill service's call `op` (plans/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
+/// `unlock`, `others` or `addApp`, with the request's JSON and an item; answers JSON, `{"error"}` when refused.
+pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item_id: &str) -> String {
+    let core = match core_in(dir) {
+        Ok(core) => core,
+        Err(err) => return serde_json::json!({ "error": err }).to_string(),
+    };
+    let parsed = serde_json::from_str::<serde_json::Value>(request)
+        .ok()
+        .and_then(|json| crate::autofill::Request::of(&json));
+    let answer = match (op, parsed) {
+        ("unlock", _) => Ok(crate::autofill::unlock(&core)),
+        ("others", _) => Ok(crate::autofill::others(&core, request)),
+        ("matches", Some(request)) => Ok(crate::autofill::matches(&core, &request)),
+        ("values", Some(request)) => crate::autofill::values(&core, &request, vault_id, item_id),
+        ("addApp", Some(request)) => crate::autofill::add_app(&core, &request, vault_id, item_id),
+        (_, None) => Err("not an autofill request".to_string()),
+        (other, _) => Err(format!("no autofill call {other}")),
+    };
+    match answer {
+        Ok(json) => json.to_string(),
+        Err(err) => serde_json::json!({ "error": err }).to_string(),
+    }
+}
+
 pub(crate) fn decline_call(dir: &Path, id: &str, account: &str) -> String {
     let Some(id) = calls::call_id(id) else {
         return "not a call id".to_string();
@@ -1214,6 +1239,47 @@ mod entries {
             let done = super::decline_call(&dir, &id, &account);
             log::info!("Calls: the ring of {id}: {done}");
             env.new_string(done)
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.shared(text, subject)`: a text another app shared to this one (src/share.rs).
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_shared<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        text: JString<'caller>,
+        subject: JString<'caller>,
+    ) {
+        env.with_env(|env| -> Result<(), jni::errors::Error> {
+            // the service passes "" for no subject
+            crate::share::received(&text.try_to_string(env)?, &subject.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>();
+    }
+
+    /// `Native.autofill(dataDir, op, request, vaultId, itemId)`: the autofill service's call (src/autofill.rs), JSON.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_autofill<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+        op: JString<'caller>,
+        request: JString<'caller>,
+        vault_id: JString<'caller>,
+        item_id: JString<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            let answer = super::autofill(
+                &dir,
+                &op.try_to_string(env)?,
+                &request.try_to_string(env)?,
+                &vault_id.try_to_string(env)?,
+                &item_id.try_to_string(env)?,
+            );
+            env.new_string(answer)
         })
         .resolve::<LogErrorAndDefault>()
     }

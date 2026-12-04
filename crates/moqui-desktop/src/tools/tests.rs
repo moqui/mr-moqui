@@ -74,3 +74,81 @@ fn the_viewer_stays_on_its_own_page() {
         assert!(!stays(&at(other), &base), "{other}");
     }
 }
+
+/// §3.7: the viewer lists the sign-ins for the site of the tab in front first, in the order the rules ranked them,
+/// marked; the others follow in their order, each once.
+#[test]
+fn the_viewer_lists_the_tab_s_site_first() {
+    use moqui_client::vault::host::HostItem;
+    let item = |id: &str| HostItem {
+        vault_id: "v".to_string(),
+        item_id: id.to_string(),
+        item_type: "login".to_string(),
+        name: id.to_string(),
+        uris: Vec::new(),
+        shown: serde_json::json!({}),
+        has_code: false,
+        shared: false,
+        operational: false,
+        revealed: false,
+    };
+    let found = vec![item("a"), item("b"), item("c"), item("d")];
+    let for_site = [("v".to_string(), "c".to_string()), ("v".to_string(), "b".to_string())];
+    let listed = super::viewer::site_first(found, &for_site);
+    let ids: Vec<(&str, bool)> = listed
+        .iter()
+        .map(|item| {
+            (
+                item["itemId"].as_str().unwrap(),
+                item["site"] == serde_json::json!(true),
+            )
+        })
+        .collect();
+    assert_eq!(ids, [("c", true), ("b", true), ("a", false), ("d", false)]);
+    assert!(super::viewer::site_first(vec![item("a")], &[])
+        .iter()
+        .all(|item| item["site"].is_null()));
+}
+
+/// Open point 8: the user's keys are modifiers and a key the plugin reads, two modifiers at least (one not Shift) or
+/// a function key, so none is a key people type; a key kept that is not valid falls back to its default.
+#[test]
+fn a_chosen_key_is_never_one_people_type() {
+    use super::keys::{valid, CALL, FILL, QUICK_ACCESS};
+    for key in [
+        QUICK_ACCESS,
+        CALL,
+        FILL,
+        "CmdOrCtrl+Shift+K",
+        "Ctrl+Alt+P",
+        "F9",
+        "Shift+F12",
+        "Alt+F2",
+    ] {
+        assert_eq!(valid(key), Ok(()), "{key}");
+    }
+    for key in [
+        "",
+        "K",
+        "Shift+K",
+        "CmdOrCtrl+K",
+        "Shift+Shift+K",
+        "Hyper+Alt+K",
+        "CmdOrCtrl+Alt+",
+        "F25",
+        "Ctrl+Alt+Nope",
+    ] {
+        assert!(valid(key).is_err(), "{key}");
+    }
+    let kept = crate::browser::store::Keys::from_json(&serde_json::json!({ "call": "K", "fill": "Ctrl+Alt+P" }));
+    assert_eq!(kept.call, CALL, "an invalid key is its default");
+    assert_eq!(kept.fill, "Ctrl+Alt+P");
+    assert_eq!(kept.quick_access, QUICK_ACCESS);
+    let settings = crate::browser::store::Settings::from_json(&serde_json::json!({ "linksInTabs": false }));
+    assert_eq!(settings.keys, crate::browser::store::Keys::default());
+    assert_eq!(
+        crate::browser::store::Settings::from_json(&settings.to_json()),
+        settings,
+        "the settings read back as written"
+    );
+}

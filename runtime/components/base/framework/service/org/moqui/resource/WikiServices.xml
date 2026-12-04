@@ -1334,7 +1334,9 @@ along with this software (see the LICENSE.md file). If not, see
             named by the date, made on first use). A page open in the co-editor on this server takes the section through
             its document (append#CollabMarkdown), so its editors see it and their next save keeps it; any other page gets
             it as a new version (update#WikiPage, which checks the right to change it and cleans the markdown of raw
-            HTML). The source's link is kept only for an http or https URL.</description>
+            HTML). The source's link is kept only for an http or https URL. The page's images the app read from what the
+            tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
+            at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links).</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="wikiPageId"/>
@@ -1342,6 +1344,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="parentPath"><description>A new page's parent, with pageName</description></parameter>
             <parameter name="pageName"/>
             <parameter name="markdown" required="true" allow-html="any"/>
+            <parameter name="images" type="List"><description>Of {url, contentType, data}: an image of the markdown by
+                its absolute URL, and its bytes in base64</description></parameter>
             <parameter name="sourceUrl"/>
             <parameter name="sourceTitle" allow-html="any"><description>The page's title, as it has it: written as one
                 line of text, its marks and brackets escaped</description></parameter>
@@ -1353,12 +1357,35 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="versionName"/>
             <parameter name="coEdited" type="Boolean"><description>The section went to the page's open co-edited document</description></parameter>
             <parameter name="createdRecord" type="Boolean"/>
+            <parameter name="imagesKept" type="Integer"/>
         </out-parameters>
         <actions>
             <set field="coEdited" from="false"/>
             <set field="createdRecord" from="false"/>
+            <set field="imagesKept" from="0"/>
             <if condition="!markdown || !markdown.trim()"><return error="true" message="Nothing to keep: the capture is empty"/></if>
             <if condition="markdown.length &gt; 1048576"><return error="true" message="A capture is at most 1 MiB of text"/></if>
+            <script><![CDATA[
+                // the images to keep as the page's files: a known image type, within the limits, named by their URL's
+                // digest; the markdown's links to them point at the files (Knowledge reads _attachments/<name>)
+                const TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}
+                const ONE_MAX = 2 * 1024 * 1024, ALL_MAX = 10 * 1024 * 1024, COUNT_MAX = 20
+                keptImages = []
+                let total = 0
+                for (const image of Array.from(images || [])) {
+                    if (keptImages.length >= COUNT_MAX) break
+                    const url = String(image?.url || '')
+                    const extension = TYPES[String(image?.contentType || '').toLowerCase()]
+                    if (!/^https?:\/\//i.test(url) || !extension || !String(markdown).includes('](' + url)) continue
+                    let bytes
+                    try { bytes = StringUtilities.base64Decode(String(image.data || '')) } catch (err) { continue }
+                    if (!bytes.length || bytes.length > ONE_MAX || total + bytes.length > ALL_MAX) continue
+                    total += bytes.length
+                    const filename = 'capture-' + ec.resource.digestText(url).slice(0, 16) + '.' + extension
+                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes})
+                    markdown = String(markdown).split('](' + url + ')').join('](_attachments/' + filename + ')')
+                }
+            ]]></script>
             <!-- no page named: today's note in the user's notes space -->
             <if condition="!wikiSpaceId &amp;&amp; !wikiPageId">
                 <service-call name="org.moqui.resource.WikiServices.ensure#UserNotesSpace" out-map="notes"/>
@@ -1387,6 +1414,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="wikiSpaceId" from="info.wikiPage.wikiSpaceId"/>
                 <set field="pagePath" from="info.wikiPage.pagePath"/>
                 <!-- open in the co-editor here: through its document, so the next save does not write over it -->
+                <service-call name="org.moqui.resource.WikiServices.save#CaptureImages" out-map="savedImages"
+                        in-map="{wikiPageId:wikiPageId, keptImages:keptImages}"/>
+                <if condition="ec.message.hasError()"><return/></if>
+                <set field="imagesKept" from="savedImages.imagesKept"/>
                 <service-call name="org.moqui.resource.CollabServices.append#CollabMarkdown" out-map="appended"
                         in-map="{documentKey:'WikiPage:' + wikiPageId, markdown:section}"/>
                 <if condition="appended?.appended"><set field="coEdited" from="true"/><return/></if>
@@ -1409,6 +1440,38 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="pagePath" from="made.pagePath"/>
             <set field="versionName" from="made.versionName"/>
             <set field="createdRecord" from="made.createdRecord"/>
+            <service-call name="org.moqui.resource.WikiServices.save#CaptureImages" out-map="savedImages"
+                    in-map="{wikiPageId:wikiPageId, keptImages:keptImages}"/>
+            <set field="imagesKept" from="savedImages.imagesKept"/>
+        </actions>
+    </service>
+    <service verb="save" noun="CaptureImages" allow-remote="false">
+        <description>Internal (capture#WikiPage): the images of a capture written as the page's files, for a user who may
+            change the page; one that will not write is logged and the others go on.</description>
+        <in-parameters>
+            <parameter name="wikiPageId" required="true"/>
+            <parameter name="keptImages" type="List"><description>Of {filename, bytes}</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="imagesKept" type="Integer"/></out-parameters>
+        <actions>
+            <set field="imagesKept" from="0"/>
+            <if condition="!keptImages"><return/></if>
+            <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="access" in-map="{wikiPageId:wikiPageId}"/>
+            <if condition="ec.message.hasError()"><return/></if>
+            <if condition="access.readOnly || !access.canUpdate"><return error="true" message="You may not change the files of this page"/></if>
+            <script><![CDATA[
+                for (const image of Array.from(keptImages)) {
+                    try {
+                        const out = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageAttachment')
+                            .parameters({wikiPageId, filename: image.filename}).call()
+                        if (ec.message.hasError() || !out.attachmentReference) { ec.message.clearErrors(); continue }
+                        out.attachmentReference.putBytes(image.bytes, ec.l10n.localize('Captured'))
+                        imagesKept++
+                    } catch (err) {
+                        ec.logger.error(`An image of a capture was not kept as ${image.filename} of page ${wikiPageId}: ${err}`)
+                    }
+                }
+            ]]></script>
         </actions>
     </service>
     <service verb="clone" noun="WikiSpace" transaction-timeout="1800">
@@ -3467,6 +3530,40 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Search ========== -->
 
+    <service verb="find" noun="RecentWikiPages">
+        <description>The pages the user changed last (their history), newest first, each once, at most limit (10, at most
+            50), of the spaces the user may view and never a page hidden from them (get#WikiViewScope): where the desktop
+            app's Keep this page offers to keep (plans/Autofill-Tools.md §3.10). Each with its space, path, name and the
+            time of the user's change (milliseconds).</description>
+        <in-parameters><parameter name="limit" type="Integer" default="10"/></in-parameters>
+        <out-parameters>
+            <parameter name="pageList" type="List"><parameter name="page" type="Map">
+                <parameter name="wikiPageId"/><parameter name="wikiSpaceId"/><parameter name="pagePath"/>
+                <parameter name="pageName"/><parameter name="changedDate"/>
+            </parameter></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            pageList = []
+            if (!ec.user.userId) return
+            const most = Math.min(50, Math.max(1, Number(limit) || 10))
+            const scope = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiViewScope').call()
+            const spaces = new Set(Array.from(scope.viewSpaceIdList || []))
+            const hidden = new Set(Array.from(scope.hiddenPageIdList || []))
+            const history = ec.entity.find('moqui.resource.wiki.WikiPageHistory').condition('userId', ec.user.userId)
+                .orderBy('-changeDateTime').limit(most * 10).disableAuthz().list()
+            const seen = new Set()
+            for (const row of Array.from(history)) {
+                if (pageList.length >= most) break
+                if (seen.has(row.wikiPageId) || hidden.has(row.wikiPageId)) continue
+                seen.add(row.wikiPageId)
+                const page = ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiPageId', row.wikiPageId).disableAuthz().one()
+                if (!page || !spaces.has(page.wikiSpaceId)) continue
+                const path = String(page.pagePath || '')
+                pageList.push({wikiPageId: page.wikiPageId, wikiSpaceId: page.wikiSpaceId, pagePath: path,
+                    pageName: path.split('/').pop() || path, changedDate: row.changeDateTime ? Number(row.changeDateTime) : null})
+            }
+        ]]></script></actions>
+    </service>
     <service verb="search" noun="WikiPages">
         <description>Pages by text for the Knowledge search line, of the spaces the user may view and never a restricted
             page the user may not view (get#WikiViewScope; the R28 rule): through the search documents on WikiPage

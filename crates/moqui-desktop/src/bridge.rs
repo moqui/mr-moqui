@@ -92,6 +92,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
         .manage(crate::browser::Browser::default())
         .manage(crate::browser::chrome::Counts::default())
         .manage(crate::browser::fill::Fills::default())
+        .manage(crate::browser::site::SiteState::default())
+        .manage(crate::browser::passkey::Passkeys::default())
         .plugin(tauri_plugin_notification::init())
         // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -182,6 +184,20 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_fill_scan,
             crate::browser::chrome::browser_fill,
             crate::browser::chrome::browser_fill_code,
+            crate::browser::chrome::browser_fill_text_code,
+            crate::browser::chrome::browser_find,
+            crate::browser::chrome::browser_find_stop,
+            crate::browser::chrome::browser_permission,
+            crate::browser::chrome::browser_permissions,
+            crate::browser::chrome::browser_permission_forget,
+            crate::browser::chrome::browser_auth_matches,
+            crate::browser::chrome::browser_auth_fill,
+            crate::browser::chrome::browser_auth_answer,
+            crate::browser::chrome::browser_keep_places,
+            crate::browser::chrome::browser_keep_file,
+            crate::browser::chrome::browser_share,
+            crate::browser::chrome::browser_assist,
+            crate::browser::chrome::browser_passkey,
             crate::browser::chrome::browser_fill_add_site,
             crate::browser::chrome::browser_fill_unlock,
             crate::browser::chrome::browser_fill_profile,

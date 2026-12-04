@@ -59,6 +59,20 @@ pub(crate) fn route(link: &Url, node: &Url, comms_root: &str) -> Option<Url> {
     Some(url)
 }
 
+/// The Comms app's Chat on `node` with `text` to share into a room the user picks (`Chat?shareText=`: the room's draft,
+/// sent by the user; plans/Autofill-Tools.md §3.10), at most 4000 characters of it.
+pub(crate) fn chat_share(node: &Url, comms_root: &str, text: &str) -> Url {
+    let root = comms_root.trim().trim_end_matches('/');
+    let root = if root.is_empty() { DEFAULT_COMMS_ROOT } else { root };
+    let mut url = node.clone();
+    url.set_path(&format!("{root}/Chat"));
+    url.set_query(None);
+    url.set_fragment(None);
+    let text: String = text.chars().take(4000).collect();
+    url.query_pairs_mut().append_pair("shareText", &text);
+    url
+}
+
 /// Compose's parameters from a `mailto:` link (RFC 6068): the addresses of the path and of `to` headers as `to`, and
 /// `cc`, `bcc`, `subject` and `body`. Other headers (`in-reply-to`, `attach` and the like) are dropped.
 fn mail_params(link: &Url) -> Vec<(String, String)> {
