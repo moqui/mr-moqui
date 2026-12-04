@@ -21,6 +21,7 @@ names and the commands ([Run-Deploy, Choose a topology](../../docs/Run-Deploy.md
 |---|---|
 | [`pass/`](pass/README.md) | PASS servers with a BOSS authority |
 | [`dev-group/`](dev-group/README.md) | Dev instances with a dev group server |
+| [`public-group/`](public-group/README.md) | A public group server: Smithy, the Forum and BOSS Projects for a project or a community |
 | [`edge/`](edge/README.md) | A local node with an edge node |
 | [`all-in-one/`](all-in-one/README.md) | A local node with an all-in-one node |
 | [`multi-domain/`](multi-domain/README.md) | Several local nodes on one edge node |

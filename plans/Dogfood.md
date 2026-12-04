@@ -1,8 +1,8 @@
 # Dogfood: the Moqui project's infrastructure on MR Moqui
 
 Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 to DG14 (Dec 4), each with its **Built**
-note in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
-moqui.org's cutover checklist. Written Nov 11, 2026 as research and
+note in [§13](#13-phases), and DG9 G, the generic group server (Dec 4). Open: DG9 H, rehearsals on a staging instance
+against real services, and DG9 C, moqui.org's cutover checklist, both the user's. Written Nov 11, 2026 as research and
 plan; reviewed against the code Dec 4, 2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of
 them on Nov 11, in two rounds (each row says so), and the rest are this plan's choices, each with its reason. The
 questions are in [§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md`
@@ -757,7 +757,7 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 | DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced. Built Dec 4 | mr-pass, mr-mantle, mr-marble | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
 
 - DG3, DG5 and DG6 do not depend on each other, and DG8's importer needs DG3 and DG4.
-- The open phases run in this order (DG11 to DG14 are built): DG9 G; DG9 H with the user; DG9 C when the user
+- The open phases run in this order (DG11 to DG14 and DG9 G are built): DG9 H with the user; DG9 C when the user
   decides. The plan is archived
   after DG9 ([plans/README](README.md), "Archiving a document").
 - The Dev AIDE's P11 follows DG2 and DG4, and P12 follows DG5. All of them were built Nov 13 and 14, 2026, P11 to P13
@@ -782,7 +782,7 @@ rehearsals, with moqui.org's own cutover a checklist)
 
 The work stays general: it serves every topology ([§4](#4-topology-and-deployment)), and moqui.org is one site of it.
 
-**G, generic, in the repositories**
+**G, generic, in the repositories.** Built Dec 4, 2026 (the Built note below).
 - [Run-Deploy](../docs/Run-Deploy.md): a row for the public group server in the topology table, and a section beside
   "Dev instances with a dev group server": its conf (registration, the create policy, `ssh-server@git-any-account`,
   the anonymous caps, runner pools), its mail (lists, report addresses), backups and retention.
@@ -1098,6 +1098,23 @@ result goes to [Testing-Needed](Testing-Needed.md).
   `WorkTimesheets`, `CalendarServices`, `WorkProjectServices`, `WorkProjectItems`, `PeopleChecklists`, `PeopleCases`,
   `MaintenanceManagedWork`, `SupportAssignment`; BOSS's `Tasks` and `WorkItemDetail`; Marble's `MyAccountRecords`;
   PASS's `Smithy`).
+- **DG9 G**, Dec 4, 2026: the public group server, generic. [Run-Deploy](../docs/Run-Deploy.md#a-public-group-server)
+  has it as a topology (its row, and a section beside the dev group server's: the site at the root, accounts, `db`
+  repositories, git over SSH by key, runners and their pools and retention, mail, backups), with an example conf,
+  [`conf/public-group/`](../runtime/conf/public-group/README.md) (`MoquiPublicGroupConf.xml`: Smithy at `/` with the
+  Forum, Account and Members; `ssh-server` `git-any-account` and `access="key"`; `dav-server` `sftp-drives="false"`;
+  the anonymous share of the git threads; the MTA in moqui with the listener turned on in `.env`; the nightly backup).
+  A restore drill, `scripts/restore-drill.sh`: a scratch instance makes a `db` repository of two commits, an issue, a
+  forum topic and a run with its log in the content database (mr-pass's `RestoreDrillSource`), `moqui save-db` dumps
+  both databases, `moqui load-save` restores them into an empty second runtime, and `RestoreDrillCheck` reads it all
+  back there through Smithy (skipped where nothing was restored). [Contributions](../docs/dev/Contributions.md):
+  on Smithy the `agreement/authors` check is the answer, the `gh` commands stay for GitHub. Differences: the drill
+  dumps with `save-db`, the same `pg_dump` format as the nightly job, since the job's service skips in a test process
+  (it has no embedded cluster of its own); and a restore needs the source's keys, not only its dumps: the drill copies
+  the test runtime's dev seal, and Run-Deploy now says to keep a production server's recovery bundle (`moqui operator
+  export-seal`) and `.env` offline beside the backups, where it said `.env` alone. Done when: the drill passed (and
+  its check, before its skip was added, failed on a fresh database); the conf parses, merges and passes the schema (moqui-devkit's `runtime_conf` tests).
+  Not built: the drill of an incremental archive.
 
 ---
 
@@ -1120,14 +1137,14 @@ result goes to [Testing-Needed](Testing-Needed.md).
 
 **Docs** that change as phases are built (done, Dec 4, 2026, unless marked):
 
-- [Run-Deploy](../docs/Run-Deploy.md): the public group server as a topology and a section (**open**, DG9 G); the
-  dev group section, whose "Not built" list shrinks.
+- [Run-Deploy](../docs/Run-Deploy.md): the public group server as a topology and a section, with a restore drill (done,
+  DG9 G); the dev group section, whose "Not built" list shrinks.
 - [Git-Hosting](../docs/interfaces/Git-Hosting.md): anonymous read, paths, forks, push-to-review, mirrors, and its
   Limits.
 - A guide for pipelines and runners, [Pipelines](../docs/interfaces/Pipelines.md); [Build-Test](../docs/Build-Test.md)
   links to it.
-- [Contributions](../docs/dev/Contributions.md): the check in place of the `gh` commands, and the guide's URL
-  (**open**, DG9 G and C).
+- [Contributions](../docs/dev/Contributions.md): the check on Smithy beside the `gh` commands for GitHub (done, DG9 G);
+  the Issue and Pull Request Guide's URL when the guide moves (**open**, DG9 C).
 - `pass/docs/Deployment.md`: Smithy as an app; `pass/README.md`.
 - The [README](../README.md)'s repository links, and the forum badges of the components' READMEs, at cutover
   (**open**, DG9 C).
