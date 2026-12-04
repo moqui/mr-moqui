@@ -1772,6 +1772,8 @@ interface MoquiMenuItem {
     menuIndex: number | null;
     /** The component of a `component://` location; empty otherwise. */
     component: string;
+    /** The item's `menu-group` (else its screen's `default-menu-group`), localized: the caption of a run of items that share it; empty for none. */
+    group: string;
 }
 
 interface MoquiFormListInfo {

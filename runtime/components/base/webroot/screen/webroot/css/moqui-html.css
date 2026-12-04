@@ -161,6 +161,9 @@ details.menu li > form { padding: 0; }
 details.menu li > form > button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 5px 14px; color: var(--fg); white-space: nowrap; cursor: pointer; }
 details.menu li > form > button:hover, details.menu li > form > button:focus-visible { background: var(--hover); }
 details.menu li.active > a { font-weight: 600; }
+/* a menu group's caption, above the first of its run of items: not a link */
+details.menu li.menu-group { padding: 6px 14px 2px; font-size: .75rem; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+details.menu li.menu-group:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--line); }
 
 /* ---------- containers ---------- */
 
@@ -272,6 +275,8 @@ section.box[data-type="danger"] > header { background: var(--danger); color: #ff
 .tabs li > a:hover { background: var(--hover); text-decoration: none; }
 .tabs li.active > a { color: var(--fg); background: var(--panel); border-color: var(--line); border-bottom-color: var(--panel); }
 .tabs li.disabled { color: var(--muted); }
+.tabs li.menu-group { align-self: center; padding: 0 4px 0 10px; font-size: .75rem; letter-spacing: .04em; color: var(--muted); }
+.tabs li.menu-group:first-child { padding-left: 0; }
 .tab-panels .tab-panel { padding-top: var(--gap); }
 html.js .tab-panels .tab-panel:not(.active) { display: none; }
 

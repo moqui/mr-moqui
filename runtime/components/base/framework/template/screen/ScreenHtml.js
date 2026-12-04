@@ -938,12 +938,20 @@
             return { title, html: "<a" + A({ href: item.disabled ? "#" : item.url }) + ">" + img + e(title) + "</a>" };
         };
 
+        // a menu group (the item's group, a menu-group): the first of a run of items that share one is preceded by a caption, as the
+        // browser's and the terminal's drawers draw it; not a link, so a list item of no role of its own
+        const groupCaption = (items, index) => {
+            const group = items[index].group;
+            if (!group || (index > 0 && items[index - 1].group === group)) return "";
+            return '<li class="menu-group" role="presentation">' + e(group) + "</li>";
+        };
+
         const popupMenu = (n, moveTo) => {
             const menuId = at(n, "id") || "subscreensMenu";
             const title = ec.resource.expand(at(n, "title") || sri.getActiveScreenDef().getDefaultMenuName() || "Menu", "");
             let out = "<details" + A({ id: menuId, class: "menu", "data-move-to": at(n, "header-menus-id") || moveTo }) + "><summary>" + e(title) + " <i class=\"fa fa-chevron-right\"></i></summary><ul>";
-            sri.getMenuItems().forEach((item) => {
-                out += "<li" + A({ class: item.inPath ? "active" : null }) + ">" + menuLink(item).html + "</li>";
+            sri.getMenuItems().forEach((item, index, items) => {
+                out += groupCaption(items, index) + "<li" + A({ class: item.inPath ? "active" : null }) + ">" + menuLink(item).html + "</li>";
             });
             w(out + "</ul></details>\n");
         };
@@ -961,9 +969,9 @@
             if (sri.activeInCurrentMenu) {
                 const items = sri.getMenuItems();
                 let out = "<nav" + A({ id: at(n, "id") || null, class: "tabs" }) + "><ul>";
-                items.forEach((item) => {
+                items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
-                    out += "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
+                    out += groupCaption(items, index) + "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
                         (item.disabled ? e(title) : '<a href="' + e(item.url) + '">' + e(L(item.title)) + "</a>") + "</li>";
                 });
                 w(out + "</ul></nav>\n");
@@ -1012,8 +1020,9 @@
             w("<div" + A({ id: at(n, "id") ? at(n, "id") + "-tabpanel" : null, class: "tabpanel" }) + ">");
             if (items.length > 1 && displayMenu) {
                 w("<nav" + A({ id: at(n, "id") ? menuId : null, class: "tabs", "data-dynamic": isDynamic ? at(n, "id") + "-active" : null }) + "><ul>");
-                items.forEach((item) => {
+                items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
+                    w(groupCaption(items, index));
                     const url = isDynamic ? sri.buildUrl(item.name).addParameter("lastStandalone", "true").getUrlWithParams() : null;
                     w("<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + "><a" + A({ href: item.disabled ? "#" : item.url, "data-load-url": isDynamic ? url : null }) + ">" + e(title) + "</a></li>");
                 });
