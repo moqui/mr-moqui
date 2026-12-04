@@ -153,6 +153,13 @@ The job's script (`crates/moqui-git/src/ci/builtin-component.sh`) needs an image
 read only), copies the checkout to `runtime/components/addon/<name>`, gets what the component depends on with
 `./moq component-get <name>`, and runs the tests with their JUnit files as the job's report.
 
+The server's own image (`podman/Containerfile`) is not one, and the built-in pipeline does not default to it (checked for
+plans/Dogfood.md D11, Dec 4, 2026): it has the `moqui` binary with its embedded Postgres, but no `moq`, `scripts/`,
+`addons.xml`, git or Node, and its binary and conf are read only under user 1000, so neither `component-get` nor
+`./moq test` (which may build the JavaScript first) runs there. `moqui test <component>` alone would, given the
+component's dependencies already in place. An image between the two, the server's binary with the tree's scripts,
+git and the built JavaScript but no Rust toolchain, would be smaller than `moqui-build`; it is not built.
+
 The framework version: a `component.xml` that names one (`<depends-on name="framework" version="4.2.0"/>`) is tested
 only in an image of that version, and the job fails when they differ. `git-ci` `builtin-image` may carry
 `{frameworkVersion}` (`registry.example.com/moqui-build:{frameworkVersion}`; `latest` for a component that names
