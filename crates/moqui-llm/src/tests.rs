@@ -327,14 +327,23 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         .unwrap_err()
         .to_string()
         .contains("no model is bound"));
-    // refusals a client does not retry, by their kind; a model left without a name is the conf's fault
-    assert_eq!(
-        ErrorKind::of(&registry.resolve_feature("classify").unwrap_err()),
-        ErrorKind::NotFound
-    );
+    // a model a caller names is refused by its kind, which a client does not retry: not there, or disabled
     assert_eq!(
         ErrorKind::of(&registry.resolve_model("nope", ReasoningLevel::None).unwrap_err()),
         ErrorKind::NotFound
+    );
+    assert_eq!(
+        ErrorKind::of(
+            &registry
+                .resolve_model("hosted-sonnet", ReasoningLevel::None)
+                .unwrap_err()
+        ),
+        ErrorKind::Conflict
+    );
+    // what the configuration names is its administrator's to fix, a fault: no binding, a model left without a name
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("classify").unwrap_err()),
+        ErrorKind::General
     );
     assert_eq!(
         ErrorKind::of(&registry.resolve_feature("title").unwrap_err()),
@@ -437,9 +446,10 @@ fn a_feature_falls_back_when_its_model_cannot_take_a_call() {
             && error.contains("endpoint hosted of model hosted-sonnet is disabled"),
         "{error}"
     );
+    // a disabled model and endpoint reached through a binding: the configuration's, so a fault
     assert_eq!(
         ErrorKind::of(&registry.resolve_feature("assist").unwrap_err()),
-        ErrorKind::Conflict
+        ErrorKind::General
     );
 }
 

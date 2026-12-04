@@ -85,10 +85,11 @@ pub struct Binding {
     pub source: Source,
 }
 
-/// Why a model cannot take a call, and the kind of answer that is (MD5-5): a model, binding or tier with nothing there is
-/// `NotFound` and one turned off (disabled, or not local where only a local one will do) `Conflict`, refusals a client
-/// does not retry; a configuration left incomplete (no provider model name, an endpoint that is not configured or has no
-/// url) is a fault for an administrator to fix.
+/// Why a model cannot take a call, and the kind of answer that is when a caller named the model ([`Registry::resolve_model`],
+/// MD5-5): a model that is not there is `NotFound` and one turned off (disabled, or not local where only a local one will
+/// do) `Conflict`, refusals a client does not retry; a configuration left incomplete (no provider model name, an endpoint
+/// that is not configured or has no url) is a fault for an administrator to fix. A model a binding, a tier, a fallback or
+/// an agent's conf names is the configuration's, so every reason it cannot take a call is a fault ([`Registry::resolve`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unusable {
     pub kind: ErrorKind,
@@ -104,19 +105,7 @@ impl Unusable {
         Self::of(ErrorKind::General, reason)
     }
 
-    /// The kind of two reasons together, a model's and its fallback's: a fault when either is one, else the refusal
-    /// they share, else `Conflict`.
-    fn both(first: ErrorKind, second: ErrorKind) -> ErrorKind {
-        if first == ErrorKind::General || second == ErrorKind::General {
-            ErrorKind::General
-        } else if first == second {
-            first
-        } else {
-            ErrorKind::Conflict
-        }
-    }
-
-    /// The reason as an error of its kind.
+    /// The reason as an error of its kind: a model the caller named.
     #[track_caller]
     fn error(self) -> Error {
         if self.kind == ErrorKind::General {
@@ -124,6 +113,11 @@ impl Unusable {
         } else {
             crate::refused(self.kind, self.reason)
         }
+    }
+
+    /// The reason as a fault: a model the configuration named.
+    fn fault_error(self) -> Error {
+        Error::new(self.reason)
     }
 }
 
@@ -542,11 +536,11 @@ impl Registry {
         })
     }
 
-    /// A model by id.
+    /// A model by id, one a caller named.
     ///
     /// # Errors
     ///
-    /// Returns an error saying why the model cannot take a call.
+    /// Returns an error saying why the model cannot take a call, of the kind [`Unusable`] gives it.
     pub fn resolve_model(&self, model_id: &str, reasoning: ReasoningLevel) -> Result<Target, Error> {
         self.target(model_id, reasoning, false).map_err(Unusable::error)
     }
@@ -618,12 +612,13 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns an error saying why nothing that was asked for can take a call.
+    /// Returns an error saying why nothing that was asked for can take a call: a fault, as the models it reaches are the
+    /// configuration's (a model by an id a caller gave is [`Self::resolve_model`]).
     pub fn resolve(&self, want: &Want<'_>) -> Result<Target, Error> {
         if let Some(model_id) = want.model {
             return self
                 .target(model_id, want.reasoning.unwrap_or_default(), want.local_only)
-                .map_err(Unusable::error);
+                .map_err(Unusable::fault_error);
         }
         if let Some(feature) = want.feature {
             let Some(binding) = self.bindings.get(feature) else {
@@ -632,10 +627,7 @@ impl Registry {
                         feature: None,
                         ..want.clone()
                     }),
-                    None => Err(crate::refused(
-                        ErrorKind::NotFound,
-                        format!("no model is bound to feature {feature}"),
-                    )),
+                    None => Err(Error::new(format!("no model is bound to feature {feature}"))),
                 };
             };
             let reasoning = want.reasoning.unwrap_or(binding.conf.reasoning);
@@ -653,18 +645,12 @@ impl Registry {
                         target.fell_back_from = Some(binding.conf.model.clone());
                         Ok(target)
                     }
-                    Err(second) => Err(Unusable {
-                        kind: Unusable::both(first.kind, second.kind),
-                        reason: format!("feature {feature} has no usable model: {first}; fallback {second}"),
-                    }
-                    .error()),
+                    Err(second) => Err(Error::new(format!(
+                        "feature {feature} has no usable model: {first}; fallback {second}"
+                    ))),
                 };
             }
-            return Err(Unusable {
-                kind: first.kind,
-                reason: format!("feature {feature} has no usable model: {first}"),
-            }
-            .error());
+            return Err(Error::new(format!("feature {feature} has no usable model: {first}")));
         }
         let tier = want.tier.unwrap_or_default();
         let reasoning = want.reasoning.unwrap_or_default();
@@ -677,14 +663,9 @@ impl Registry {
         let model = usable(Some(tier))
             .or_else(|| usable(Some(Tier::Balanced)))
             .or_else(|| usable(None))
-            .ok_or_else(|| {
-                crate::refused(
-                    ErrorKind::NotFound,
-                    format!("no usable model for tier {}", tier.as_str()),
-                )
-            })?;
+            .ok_or_else(|| Error::new(format!("no usable model for tier {}", tier.as_str())))?;
         self.target(&model.conf.id, reasoning, want.local_only)
-            .map_err(Unusable::error)
+            .map_err(Unusable::fault_error)
     }
 }
 
