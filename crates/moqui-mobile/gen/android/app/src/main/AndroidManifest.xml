@@ -64,7 +64,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The camera app for a page's file input with capture (Chat's Attach › Camera, RustWebChromeClient's
          showImageCapturePicker and showVideoCapturePicker): Android 11+ hides other apps from this one unless it names
-         what it asks for, so resolveActivity found no camera and the page got the photo picker instead. -->
+         what it asks for, so resolveActivity found no camera and the page got the photo picker instead.
+         The browsers whose site the autofill service takes (moqui_vault::fill::app::KNOWN_BROWSERS): the service reads
+         the signing certificates of the app it fills, which Android hides from it too (AppsFilter BLOCKED), so it
+         answered no browser at all. -->
     <queries>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
@@ -72,6 +75,20 @@
         <intent>
             <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
+        <package android:name="com.android.chrome" />
+        <package android:name="com.chrome.beta" />
+        <package android:name="com.chrome.dev" />
+        <package android:name="com.chrome.canary" />
+        <package android:name="org.chromium.chrome" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="org.mozilla.firefox_beta" />
+        <package android:name="org.mozilla.fenix" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.opera.browser" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="com.vivaldi.browser" />
+        <package android:name="com.duckduckgo.mobile.android" />
     </queries>
     <!-- The account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
          location; before Android 12 a scan needs the precise location above) and connecting, asked with the app's

@@ -1684,6 +1684,10 @@ module.exports = {
         if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
         this.onSimToldEvent = (event) => this.onSimTold(event);
         window.addEventListener('moqui-sim-told', this.onSimToldEvent);
+        // heard from now; what the host told before (a share told at the shell's load, moqui-mobile sim.rs tell_script)
+        // was kept for this
+        window.moquiSimReady = true;
+        (Array.isArray(window.moquiSimTold) ? window.moquiSimTold.splice(0) : []).forEach((told) => moqui.sim.told(told[0], told[1]));
         // the desktop app's web tabs: the side panel (moqui-browse) and a page for quick create (moqui-page-context)
         this.onBrowseEvent = (event) => this.onBrowse(event);
         this.onPageContextEvent = (event) => this.onPageContext(event);

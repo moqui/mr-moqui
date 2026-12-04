@@ -328,6 +328,9 @@ pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item
         Ok(core) => core,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
+    // the device memory keys, as the app's start sets them: a process the OS started for the autofill (no app screen
+    // since) had none, and the unlock said device memory did not open the vault
+    crate::keystore::set_vault_memory_keys(&core, dir);
     let parsed = serde_json::from_str::<serde_json::Value>(request)
         .ok()
         .and_then(|json| crate::autofill::Request::of(&json));

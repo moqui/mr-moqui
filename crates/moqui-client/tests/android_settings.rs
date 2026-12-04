@@ -3206,6 +3206,31 @@ fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
     }
 }
 
+/// Each browser whose site the autofill service takes is named in the manifest's `<queries>`: the service reads the
+/// signing certificates of the app it fills (`AutofillFields.certificates`), which Android 11 and later hide from it
+/// otherwise, and a request with none is answered with nothing (on the emulator, Android 16: "AppsFilter: interaction
+/// … org.moqui.mobile -> com.android.chrome BLOCKED", no fill offered in Chrome).
+#[test]
+fn the_autofill_services_browsers_are_in_the_manifests_queries() {
+    let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
+    let queries = manifest
+        .find("<queries>")
+        .map(|start| {
+            &manifest[start
+                ..manifest[start..]
+                    .find("</queries>")
+                    .map_or(manifest.len(), |end| start + end)]
+        })
+        .unwrap_or("");
+    for browser in moqui_vault::fill::app::KNOWN_BROWSERS {
+        assert!(
+            queries.contains(&format!("<package android:name=\"{}\"", browser.package)),
+            "{} is a known browser of the autofill service but not in the manifest's <queries>",
+            browser.package
+        );
+    }
+}
+
 /// The WebView's renderer gone (a crash, or Android ending it for memory) mid-call: unhandled, the WebView ends the
 /// app's whole process (on the emulator, Android 16: "Force finishing activity", the call's other party left hearing
 /// nothing). The patched WebView client handles it (`onRenderProcessGone` answers true) and makes the activity again.

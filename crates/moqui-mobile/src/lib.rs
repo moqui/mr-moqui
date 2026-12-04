@@ -371,8 +371,6 @@ fn shell_webview(app: &AppHandle, host: &Arc<MobileHost>) -> tauri::Result<()> {
             if payload.url().origin().ascii_serialization() == SHELL_ORIGIN {
                 load_host.shell_loaded(payload.url());
                 log::info!("moqui-mobile: the shell loaded");
-                // a share that came before the shell was ready (src/share.rs)
-                share::shell_loaded();
             }
         }
     })

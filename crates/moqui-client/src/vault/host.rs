@@ -267,6 +267,14 @@ impl HeldItem {
 }
 
 /// An operational item's summary from its clear columns (its label): its type and name, no website, no field.
+/// A vault's name from its opened header: the `name` of its JSON object, else the header's text (an older page's).
+fn header_name(header: &str) -> String {
+    match serde_json::from_str::<Value>(header) {
+        Ok(Value::Object(fields)) => fields.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        _ => header.to_string(),
+    }
+}
+
 fn label_summary(args: &Value) -> Value {
     let label = &args["label"];
     json!({ "type": label["item_type"], "name": label["name"], "binding": label["binding"], "uris": [], "fields": {} })
@@ -518,6 +526,18 @@ impl Vaults {
                     Err(err) => {
                         tracing::info!("The vault {} did not open for the app's tools: {err}", vault.id);
                         vault.error = Some(err);
+                    }
+                }
+            }
+            // a personal vault's name is sealed in its header, never in vaultName (VaultServices create#Vault): opened
+            // with the vault's key, as the page's loadItems does, so a new sign-in's vault is named where it is saved
+            if vault.open && vault.name.is_empty() {
+                if let Some(cipher) = row["headerCipher"].as_str().filter(|cipher| !cipher.is_empty()) {
+                    let args =
+                        json!({ "vault_id": vault.id, "key_version": vault.key_version, "header_cipher": cipher });
+                    match self.call(account, HOST_PAGE, "header_open", args) {
+                        Ok(opened) => vault.name = header_name(opened["header"].as_str().unwrap_or("")),
+                        Err(err) => tracing::info!("The header of the vault {} does not open: {err}", vault.id),
                     }
                 }
             }
