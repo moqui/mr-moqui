@@ -992,6 +992,61 @@
             return promise;
         },
 
+        // ---- source code ----
+
+        // Source code shown with line numbers and highlight.js (m-code in WebrootVue.qvt.js, moqui-highlight.js on html pages): the
+        // language of a file is the one given, else its name's extension, else plain text, never guessed. Pure helpers.
+        code: {
+            // file extensions (and whole names) to highlight.js languages
+            extensions: {
+                java: "java", groovy: "groovy", gradle: "groovy", gvy: "groovy", kt: "kotlin", kts: "kotlin",
+                xml: "xml", xsd: "xml", xsl: "xml", xslt: "xml", html: "xml", htm: "xml", xhtml: "xml", svg: "xml", ftl: "xml", qvt: "xml", qvue: "xml", vue: "xml",
+                js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", mts: "typescript", tsx: "typescript",
+                rs: "rust", py: "python", sql: "sql", yml: "yaml", yaml: "yaml", json: "json", md: "markdown", markdown: "markdown",
+                css: "css", scss: "css", sh: "bash", bash: "bash", zsh: "bash", diff: "diff", patch: "diff", txt: "plaintext"
+            },
+            // the highlight.js language of a file name or path; plaintext when the extension is not known
+            languageOf(fileName) {
+                const name = String(fileName || "").split("/").pop().toLowerCase();
+                if (!name) return "plaintext";
+                if (name === "dockerfile" || name === "makefile") return "bash";
+                const dot = name.lastIndexOf(".");
+                return (dot >= 0 && moqui.code.extensions[name.slice(dot + 1)]) || "plaintext";
+            },
+            // "3,5-7" as the set of those line numbers
+            parseLines(text) {
+                const lines = new Set();
+                String(text || "").split(",").forEach((part) => {
+                    const match = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(part);
+                    if (!match) return;
+                    const from = Number(match[1]), to = match[2] ? Number(match[2]) : from;
+                    for (let line = Math.min(from, to); line <= Math.max(from, to) && line - Math.min(from, to) < 100000; line++) lines.add(line);
+                });
+                return lines;
+            },
+            // highlighted HTML split into lines, each with its own spans: a span open at a line's end is closed there and opened again on the
+            // next line, so a comment or string over several lines keeps its color on each
+            splitLines(html) {
+                const lines = [];
+                const open = [];
+                let current = "";
+                const re = /(<span[^>]*>)|(<\/span>)|(\n)|([^<\n]+|<)/g;
+                let match;
+                while ((match = re.exec(String(html || ""))) !== null) {
+                    if (match[1]) { open.push(match[1]); current += match[1]; }
+                    else if (match[2]) { open.pop(); current += match[2]; }
+                    else if (match[3]) { lines.push(current + "</span>".repeat(open.length)); current = open.join(""); }
+                    else current += match[4];
+                }
+                lines.push(current + "</span>".repeat(open.length));
+                return lines;
+            },
+            // plain lines, escaped
+            plainLines(text) { return String(text === null || text === undefined ? "" : text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").split("\n"); },
+            // text without the trailing newline a file ends with
+            trimEnd(text) { return String(text === null || text === undefined ? "" : text).replace(/\r\n?/g, "\n").replace(/\n+$/, ""); }
+        },
+
         // A map that keeps the most recently used entries. The end of the list is the least recently used.
         LruMap: function (limit) {
             this.limit = limit;

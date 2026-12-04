@@ -43,7 +43,8 @@ object KeyVault {
 
     /**
      * An activity of the app's own that asks for the vault key while the app's screen is not shown: the autofill's
-     * unlock (AutofillActivity, plans/Autofill-Tools.md §3.12), while it is in front.
+     * unlock (AutofillActivity, plans/Autofill-Tools.md §3.12), while it is in front. It goes before the app's own
+     * activity, which is kept while it is in the background too, where a prompt would not show.
      */
     @Volatile var promptActivity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
@@ -188,7 +189,7 @@ object KeyVault {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authenticated(cipher: Cipher): Cipher? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
-        val activity: android.app.Activity = CallManager.appActivity() ?: promptActivity?.get() ?: run {
+        val activity: android.app.Activity = promptActivity?.get() ?: CallManager.appActivity() ?: run {
             Log.i(TAG, "No prompt for the vault key: the app's screen is not shown")
             return null
         }
@@ -222,6 +223,53 @@ object KeyVault {
                     )
             } catch (err: RuntimeException) {
                 Log.w(TAG, "The vault key's prompt did not show", err)
+                answered.countDown()
+            }
+        }
+        if (!answered.await(120, TimeUnit.SECONDS)) cancel.cancel()
+        return confirmed
+    }
+
+    /**
+     * The person verified now, with no key: BiometricPrompt over `activity` (a strong biometric or the lock screen),
+     * waited for up to two minutes; false when they do not confirm, the activity is going, or this is the main thread.
+     * The Credential Manager provider asks it before a passkey says its user was verified (CredentialActivity,
+     * plans/Autofill-Tools.md §3.13) when the vault was already open. The activity is named by its caller, not taken
+     * from [promptActivity], which is set only once it is resumed: a call from its onCreate's work would find none.
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun verify(activity: android.app.Activity, reason: String): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val answered = CountDownLatch(1)
+        var confirmed = false
+        val cancel = CancellationSignal()
+        activity.runOnUiThread {
+            try {
+                BiometricPrompt.Builder(activity)
+                    .setTitle(activity.getString(R.string.credential_verify_title))
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                    .build()
+                    .authenticate(
+                        cancel,
+                        activity.mainExecutor,
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                confirmed = true
+                                answered.countDown()
+                            }
+
+                            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                Log.i(TAG, "The verification ended unconfirmed: $errorCode $errString")
+                                answered.countDown()
+                            }
+                        },
+                    )
+            } catch (err: RuntimeException) {
+                Log.w(TAG, "The verification's prompt did not show", err)
                 answered.countDown()
             }
         }

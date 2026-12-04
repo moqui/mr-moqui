@@ -86,13 +86,30 @@ object Native {
     /** A share no longer sent by the location service: Rust's reporter of it goes too. */
     @JvmStatic external fun forgetLocation(account: String, shareId: String)
     @JvmStatic external fun vaultLock()
-    /** A text another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none. */
-    @JvmStatic external fun shared(text: String, subject: String)
+    /**
+     * What another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none, `files` the
+     * copies [SharedFiles] made, JSON `[{path, name, contentType}]` ("[]" for none).
+     */
+    @JvmStatic external fun shared(text: String, subject: String, files: String)
     /**
      * The autofill service's call (src/autofill.rs): `op` matches, values, unlock, others or addApp, with the request's
      * JSON and an item; answers JSON, `{"error"}` when refused. Never on the main thread: it may ask the server.
      */
     @JvmStatic external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
+     * The Credential Manager provider's call (src/passkey.rs): `op` allowlist, unlock, passwords, passkeys,
+     * createBegin, password, assert, register or saveRequest, with the caller's JSON and an item; answers JSON,
+     * `{"error", "domError"}` when refused. Never on the main thread: it may ask the server.
+     */
+    @JvmStatic external fun passkey(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
+     * A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`): to `itemId`'s password, or
+     * as a new one in `vaultId` when `itemId` is ""; the password apart from the JSON as UTF-8 bytes the caller clears.
+     * Answers `{"saved": true}` or `{"error"}`. Never on the main thread.
+     */
+    @JvmStatic external fun autofillSave(
+        dataDir: String, request: String, vaultId: String, itemId: String, name: String, username: String, password: ByteArray,
+    ): String?
     /**
      * Download `revision` of an account's offline map package ([PackageDownloadWorker], plans/archive/Maps-Offline.md §2.4), on
      * the worker's thread: [PackageDownloadRules.DONE] when it ended (installed, refused, cancelled, stale), or

@@ -4,6 +4,8 @@
 
 mod event_loop;
 mod monitor;
+// MR Moqui patch: a logical pixel is Chromium's CSS pixel on X11 (patches/README.md)
+pub(crate) mod scale;
 mod taskbar;
 mod utils;
 mod webview;

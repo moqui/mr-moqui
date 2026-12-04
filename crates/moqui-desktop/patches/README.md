@@ -61,3 +61,33 @@ answer at once, and no HTTP authentication callback.
   application takes them back with `reset_permissions` when the user forgets the answer.
 - `src/cef_impl/request_handler.rs`: `auth_credentials` hands the auth hook the ask; with none it cancels, as
   published.
+
+On Linux the runtime is on X11 (XWayland under a Wayland session), where GDK scales by a whole number only, so on a
+desktop at 125% the published runtime's scale factor was GDK's 1 while Chromium's device scale was 1.25 (it folds the
+font DPI, `Xft.dpi` as GTK reads it into `gtk-xft-dpi`, into its scale on X11). A window asked for 1280 logical pixels
+was 1280 physical, 1024 CSS pixels, and every child webview's bounds were short by the same factor. With the patch a
+logical pixel is a CSS pixel at zoom 100%, as on macOS and Windows.
+
+- `src/platform/linux/scale.rs` (new): the runtime's scale is Chromium's formula on the same GTK settings in the same
+  process, the first monitor's GDK scale times `gtk-xft-dpi / 1024 / 96` rounded to 1/64, and Chromium is given it
+  as `--force-device-scale-factor`, so the two cannot part. A `--force-device-scale-factor` the application passes
+  (or, where Chromium takes the process's switches, the command line) is taken as the runtime's scale instead. Read
+  once at start: a change of the desktop's scale while the app runs takes effect at its next start.
+- `src/runtime.rs`: the scale read once GTK is up and before CEF starts; `ScaleFactorChanged` carries it.
+- `src/platform/mod.rs`, `src/window.rs`, `src/webview.rs`: the window's and the monitors' `scale_factor()`, and the
+  child webviews' bounds, use it (`window_scale_factor`, `monitor_scale_factor`); logical sizes and positions are made
+  physical with it before winit, which would convert them with GDK's scale (window creation, size, position, min and
+  max size, cursor position). The X11 host of the CEF children keeps GDK's scale, which is what converts GTK's widget
+  geometry to X11 pixels.
+- `src/platform/linux/webview.rs`: Chromium takes an X11 window's DIP size as the rectangle enclosing its
+  root-relative pixel bounds divided by the scale, so a view whose root position is off the scale's grid (at 1.25 a
+  coordinate that is not a multiple of 5) was a DIP longer, and its page two (a 95 pixel chrome strip showed 78 CSS
+  pixels). Each view is sized from its root position to the length that comes out as it would on the grid
+  (`scale::chromium_window_length`), never longer than asked; at a scale of 1 or less nothing changes and the two
+  round trips for the root position are skipped. `bounds()` answers the bounds asked for, which a move or a reparent
+  feeds back. Chromium sizes a view again only when it is resized, so a window moved later keeps what it was given;
+  the views are sized once more at the toplevel's first move (`src/runtime.rs`), once a reparenting window manager
+  has framed it.
+- `src/runtime.rs`, `src/switches.rs`: an application switch written `--name=value` is appended as the switch `name`
+  with its value, as Chromium reads it from a command line, not a switch named `name=value`, and the warnings about
+  dangerous and replacing switches see it as `name`.

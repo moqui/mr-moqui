@@ -207,18 +207,20 @@ pub fn attestation_object(authenticator_data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A new credential for `rp_id` in the item `item` under `item_key`: the flags of a present, verified user of a synced
-/// vault.
-pub fn create(item_key: &Key32, item: ItemRef, rp_id: &str, rng: &mut dyn Rng) -> Created {
+/// The flags of an authenticator data of a synced vault's passkey: a present user always (the person's pick), a
+/// verified one only when `verified` (the caller verified the person at this use), backed up and eligible for it.
+pub fn flags(verified: bool) -> u8 {
+    FLAG_UP | if verified { FLAG_UV } else { 0 } | FLAG_BE | FLAG_BS
+}
+
+/// A new credential for `rp_id` in the item `item` under `item_key`: the flags of a present user of a synced vault,
+/// verified when `verified` ([`flags`]).
+pub fn create(item_key: &Key32, item: ItemRef, rp_id: &str, verified: bool, rng: &mut dyn Rng) -> Created {
     let (secret, scalar) = new_secret(rng);
     let mut credential_id = vec![0_u8; 16];
     rng.fill(&mut credential_id);
     let cose = cose_key(&secret);
-    let data = authenticator_data(
-        rp_id,
-        FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS,
-        Some((&credential_id, &cose)),
-    );
+    let data = authenticator_data(rp_id, flags(verified), Some((&credential_id, &cose)));
     Created {
         spki: spki(&secret),
         wrapped_key: wrap(item_key, item, &scalar, rng),
@@ -230,20 +232,22 @@ pub fn create(item_key: &Key32, item: ItemRef, rp_id: &str, rng: &mut dyn Rng) -
 }
 
 /// An assertion for `rp_id` by the key wrapped in an item: the authenticator data and the ES256 signature of it and
-/// `client_data_hash` (the SHA-256 of the client data the host made), DER as WebAuthn has it.
+/// `client_data_hash` (the SHA-256 of the client data the host made), DER as WebAuthn has it; the user verified only
+/// when `verified` ([`flags`]).
 pub fn assert(
     item_key: &Key32,
     item: ItemRef,
     wrapped: &[u8],
     rp_id: &str,
     client_data_hash: &[u8],
+    verified: bool,
 ) -> Result<Asserted, Error> {
     if client_data_hash.len() != 32 {
         return Err(Error::Format("the client data's hash is 32 bytes"));
     }
     let scalar = unwrap(item_key, item, wrapped)?;
     let secret = SecretKey::from_slice(&scalar).map_err(|_| Error::Format("a passkey's key is a P-256 key"))?;
-    let data = authenticator_data(rp_id, FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS, None);
+    let data = authenticator_data(rp_id, flags(verified), None);
     let mut signed = data.clone();
     signed.extend_from_slice(client_data_hash);
     let signature: Signature = SigningKey::from(&secret).sign(&signed);

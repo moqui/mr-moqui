@@ -46,7 +46,9 @@ fn a_plugin_posts_only_to_the_sims_own_transitions() {
 fn the_page_is_told_a_plugins_word_by_its_name_only() {
     assert_eq!(
         tell_script("simCall", &json!({ "state": "active" })).unwrap(),
-        "window.moqui && moqui.sim && typeof moqui.sim.told === \"function\" && moqui.sim.told(\"simCall\", {\"state\":\"active\"})"
+        "window.moquiSimReady && window.moqui && moqui.sim && typeof moqui.sim.told === \"function\" \
+         ? moqui.sim.told(\"simCall\", {\"state\":\"active\"}) \
+         : (window.moquiSimTold = window.moquiSimTold || []).push([\"simCall\", {\"state\":\"active\"}])"
     );
     for what in [
         "",

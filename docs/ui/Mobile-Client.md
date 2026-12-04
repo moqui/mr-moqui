@@ -910,6 +910,64 @@ A server page has four more members on `moquiDesktop` (`src/bridge.js`), checked
 A page's fullscreen (a video's fullscreen button, or `requestFullscreen`) shows over the activity in landscape with the
 system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClient.kt`).
 
+## Share and autofill
+
+[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7).
+
+- **Share target.** Every build takes `SEND` of text, images and any file, and `SEND_MULTIPLE` of images and files
+  (`MainActivity.shared`). Files are copied to the app's cache (`cache/share`) on a thread of their own by
+  `SharedFiles`. `ShareRules` allows only another app's `content:` address: no `file:`, no provider of the app's own,
+  none the app reads by its own permissions. It takes at most 10 files, each at most 20 MB (the server's limit), and
+  60 MB in all. `src/share.rs` keeps the share and tells the shell's Share to its text and its files' names, types and
+  sizes, never their paths. Text goes to today's note in Knowledge, a task, a chat room or a mail. Files go to Files
+  when their type is one it keeps (`share.rs` `FILE_TYPES`: images, PDF, text, office documents; Share to marks the
+  others and sends none of them), and images that fit (PNG, JPEG, WebP or GIF, each at most 2 MB, 7 MB in all) can go
+  to today's note as its files. The app sends them itself with the account's key (`share_send`,
+  `moquiDesktop.shareSend`), never through the page. Files go as a multipart upload to `/rest/s1/moqui/files/capture`
+  (`capture#File` with `fileName`, kept in the user's Files under Shared). A note's images go to
+  `/rest/s1/moqui/wiki/capture` (`capture#WikiPage` `images`). A copy is deleted once sent, on Cancel, when another
+  share replaces the dialog, or after 30 minutes. A file that failed stays for that time, offered again by Retry
+  (or Discard) on the failure's notice.
+- **Autofill service** (Android 11 and later). `MoquiAutofillService` answers one entry, a dataset whose
+  authentication is `AutofillActivity`. That activity opens the vault from device memory (the key's prompt over it),
+  lists what `src/autofill.rs` allows and answers the picked sign-in as the dataset that fills. The answer also
+  names the password field to save (`SaveInfo`). The OS's save request reads the username and the password (a new
+  password before the current one) from the request's screens. It holds them in the process by a token
+  (`AutofillSave`, cleared by a timer after 10 minutes), and opens `AutofillActivity`'s save mode, which keeps it
+  while it is made anew (a rotation, a theme or font change). There the person names the sign-in (by default the
+  site Rust's rules give, else the app's label) and, after the unlock, updates a matching item's password or saves a
+  new sign-in in an open vault (`Native.autofillSave`: `host_set_password`, `host_new_login`). A browser's sign-in
+  is saved for its site (a known browser only), an app's for `androidapp://<package>#sha256=<fingerprint>` of its
+  current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
+  bytes, and is cleared in Kotlin and in Rust.
+- **Credential Manager provider** (Android 14 and later; [Autofill-Tools
+  §3.13](../../plans/Autofill-Tools.md#313-passkeys), `androidx.credentials:credentials` 1.6.0, Apache-2.0).
+  `MoquiCredentialProviderService` answers the OS's sign-in sheet and save sheet. It is declared with
+  `BIND_CREDENTIAL_PROVIDER_SERVICE` and `res/xml/credential_provider.xml` (passwords and passkeys), and is on only
+  from API 34 (`values-v34/bools.xml`). The sign-in sheet gets the autofill's password matches for the app or the
+  browser's site, and the passkeys of the request's relying party (`host_passkeys`). While the vault is locked it gets
+  one Unlock action. The save sheet gets a passkey or password entry for each open vault, or one entry that unlocks and
+  then asks which vault. A site with one of its exclude list already in the vault gets an entry that answers
+  InvalidStateError. Each entry has its own pending intent (`Intent.setIdentifier` of the whole entry) and opens
+  `CredentialActivity`, which is not exported and has no WebView. It opens the vault from device memory when it is
+  locked, as `AutofillActivity` does, and answers with a `PasswordCredential`, a `PublicKeyCredential` (the WebAuthn
+  JSON the desktop's tabs make: base64url fields, the `none` attestation), a new passkey, or a password saved by the
+  autofill's save. Its operation runs once, kept by a token over a remake of the activity (`CredentialFlight`).
+  `src/passkey.rs` decides what is answered to whom ([Vaults](../security/Vaults.md#passkeys)):
+  - A browser's origin is taken only from a known browser.
+  - An app's origin is its `android:apk-key-hash`.
+  - An app gets a passkey only for a site that an item of the passkey's own vault names it for. The app is first
+    added to the site's sign-in in that vault through the autofill's "Add this app". The provider makes no Digital
+    Asset Links fetch.
+  - A passkey says its user was verified only after a verification at that use: the vault opened from device memory
+    in the activity, or else a biometric or the lock screen asked before the passkey is used or made
+    (`KeyVault.verify`). A site whose `userVerification` is `discouraged` gets no prompt and no UV flag.
+
+  To turn it on: Settings › Passwords, passkeys & accounts (on some phones Passwords & autofill) › Additional
+  providers › MR Moqui vault. To make it the preferred service, use Preferred service › MR Moqui vault, which also
+  makes it the autofill service. Chrome uses another provider for passkeys and passwords only with Chrome's Settings ›
+  Autofill services › "Autofill using another service" (Chrome 131 and later). Chrome restarts after this is set.
+
 ## Known gaps (MT1)
 
 What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#android-track-md6)).
@@ -1005,7 +1063,16 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   words; `MeshRules`: a Bluetooth notification one whole frame up to 176 bytes, a write within the MTU, USB bytes
   passed through in order, Bluetooth's permissions on each Android, the one write in flight and its late answer
   ignored, a radio taken only bonded and paired only in front, a USB permission asked once per plug and only in front,
-  a too-small MTU given up after three opens until saved again).
+  a too-small MTU given up after three opens until saved again; `ShareRules`: a shared address refused unless another
+  app's `content:`, a share's caps; `AutofillRules`: a field's kind, a save request's username and password;
+  `CredentialRules`: an entry's request code and identifier, its title, a refusal's WebAuthn error, when the person
+  is verified).
+- The share target and the autofill's native half: `src/share_tests.rs` (a share's files taken only from the share
+  folder within the caps, their copies deleted when sent, dropped or stale, a note's images, the multipart body),
+  `src/autofill_tests.rs` (a save's password taken out of its JSON, the site or app a saved sign-in is for),
+  and the Credential Manager provider's `src/passkey_tests.rs` (a known browser's origin taken and an unknown one's
+  refused, an app's origin made from its signer and its own client data hash ignored, a relying party the origin may
+  not use refused, an app's passkey only for a site an item names it for, the WebAuthn request and response JSON).
 - The mesh radio's links: `cargo test -p moqui-mesh` (`link::host`'s reader and writer; `tests/host_link.rs`, the
   connection over a fake Bluetooth link and a fake USB link in front of a fake radio, a 160-byte message each way and a
   device lost and opened again; a 176-byte frame whole on a Bluetooth session), `cargo test -p moqui-client --lib

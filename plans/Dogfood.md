@@ -1,14 +1,14 @@
 # Dogfood: the Moqui project's infrastructure on MR Moqui
 
-Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 (Dec 4), each with its **Built** note
-in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
-moqui.org's cutover checklist; and DG12 to DG14, which carry what the built phases left (Smithy's page gaps, the
-framework's gaps, the walks). Written Nov 11, 2026 as research and plan; reviewed against the code Dec 4,
-2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of them on Nov 11, in two rounds (each
-row says so), and the rest are this plan's choices, each with its reason. The questions are in
-[§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md` (DG0), what is
-built of it is `pass/plan/implementation-smithy.md`, and the Dev AIDE's part is
-[design-dev-aide §21](archive/design-dev-aide.md#21-dev-aide-with-a-group-server).
+Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 and DG12 (Dec 4), each with its **Built**
+note in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
+moqui.org's cutover checklist; and DG13 and DG14, which carry what the built phases left (the framework's gaps, the
+walks). Written Nov 11, 2026 as research and plan; reviewed against the code Dec 4, 2026. The decisions are in
+[§0](#0-decisions); the user made or confirmed most of them on Nov 11, in two rounds (each row says so), and the rest
+are this plan's choices, each with its reason. The questions are in [§16](#16-risks-and-open-questions). The
+page-by-page design of the app is `pass/plan/design-smithy.md` (DG0), what is built of it is
+`pass/plan/implementation-smithy.md`, and the Dev AIDE's part is [design-dev-aide
+§21](archive/design-dev-aide.md#21-dev-aide-with-a-group-server).
 
 The Moqui project runs on other people's software today: GitHub for the repositories, Issues and pull requests, and
 for the `moqui-site` repository that holds the web site; Discourse for forum.moqui.org; Google Groups for the mailing
@@ -753,13 +753,13 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 | DG9 | Production and cutover, in three parts ([below](#dg9-the-group-server-rehearsals-and-cutover)): G, the public group server as generic docs, an example conf and a restore drill; H, rehearsals on a staging instance against real services; C, moqui.org's cutover checklist, which waits on the user's decisions | mr-moqui docs, operations | G: Run-Deploy has the public group server and a restore has been tried. H: each rehearsal's result is in Testing-Needed. C: GitHub's issues are closed to new entries, the mirrors run, and the old forum and lists are read only |
 | DG10 | Deploy environments and the gate | mr-moqui | moqui.org deploys itself from a passed pipeline, with an approval |
 | DG11 | The Forgejo-compatible API: merge acetousk's `smithy-forgejo-api` branches (Nov 23, 2026). Built Dec 4 | mr-pass, mr-mantle | `tea` signs in with an access token and lists, opens and merges a pull request on a Smithy root site; `SmithyApi` and the Smithy specs pass |
-| DG12 | Smithy's page gaps: pinning, group avatars, a group's Releases, syntax highlighting, references in commit messages, attachments on an issue | mr-pass, mr-mantle | each in its regression spec, one render per screen per mode |
+| DG12 | Smithy's page gaps: pinning, group avatars, a group's Releases, syntax highlighting, references in commit messages, attachments on an issue. Built Dec 4 | mr-pass, mr-mantle | each in its regression spec, one render per screen per mode |
 | DG13 | The framework's gaps: REST for deployments, deploying a tag or a commit that is not the head, a group's environments, a private repository's fetch by the target, the per-node guards across a cluster, a runner for an image without `moqui`, D11's image check | mr-moqui, then mr-mantle and mr-pass | each in moqui-git's or moqui-devkit's tests, and Mantle's `SmithyDeployments` and `SmithyPipelines` |
 | DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced | mr-pass, mr-mantle | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
 
 - DG3, DG5 and DG6 do not depend on each other, and DG8's importer needs DG3 and DG4.
-- The open phases run in this order (DG11 is built): DG12 and DG13, which touch different files and may run at once;
-  DG14, which walks what they built; DG9 G; DG9 H with the user; DG9 C when the user decides. The plan is archived
+- The open phases run in this order (DG11 and DG12 are built): DG13, then DG14, which walks
+  what DG12 and DG13 built; DG9 G; DG9 H with the user; DG9 C when the user decides. The plan is archived
   after DG9 ([plans/README](README.md), "Archiving a document").
 - The Dev AIDE's P11 follows DG2 and DG4, and P12 follows DG5. All of them were built Nov 13 and 14, 2026, P11 to P13
   on Nov 14 (design-dev-aide §21).
@@ -772,24 +772,7 @@ rehearsals, with moqui.org's own cutover a checklist)
 
 **DG11: the Forgejo-compatible API.** Built Dec 4, 2026 (the Built note below).
 
-**DG12: Smithy's page gaps** (mr-pass, mr-mantle)
-- Pinning: a form that sets a group's repositories' `pinnedSequence` (`SmithySchema.js`); the Overview shows the
-  pinned ones already.
-- Group avatars: the reads give `avatarUrl` from the stored `avatarId` (`SmithyManage.js`; null today), shown on
-  Home, Explore and the group's header; an upload is checked by `pass@scanner-service`.
-- A group's Releases page: `findReleases` by group (`SmithySite.js` takes a repository only) and
-  `GroupDetail/Releases`.
-- Syntax highlighting of Files, a blob, Blame and diffs, on the server, so a public page needs no JavaScript. Look for
-  the highlighter the Markdown renderer uses for fenced code (D8) first, and add none if it serves.
-- References in commit messages: `#12` and `PROJ-12` are links on CommitDetail and Commits; an item the caller may
-  not see stays unnamed, by the projection's rule (`PublicProjectionServices`).
-- From DG11's review, in `script/SmithyApi.js`: the answer's links are always `https://` (`handle`'s `scheme`), so
-  they are wrong on a plain-HTTP host; and an anonymous request may cost many operations (a commit's `.diff` reads up
-  to 300 files one call each, and a list scans up to 1,000 rows in ten calls), held today only by the `all` rate limit
-  and the anonymous tarpit while per-client rules are on: lower the caps, or add a rate limit for `/api/v1/**` to
-  mr-pass's `web-protection`.
-- Attachments on an issue and a comment: the upload on the pages (Mantle's `fileIssue` takes `attachmentIds` since
-  DG3), checked by the scanner and limited by the gate.
+**DG12: Smithy's page gaps.** Built Dec 4, 2026 (the Built note below).
 
 **DG13: the framework's gaps** (mr-moqui first, then Mantle's operations and PASS's pages)
 - REST for deployments: environments, request, decide, cancel and the list, in `moqui.rest.xml` beside F9's
@@ -1063,6 +1046,30 @@ result goes to [Testing-Needed](Testing-Needed.md).
   none), a user search by part of a name, a repository made under `user/`, binary contents, remote mode; to
   Future-Plans with the rest when the plan is archived, unless cutover needs one. The review's two findings are in
   DG12. Not shown: `tea` itself against a staging host (DG9 H).
+- **DG12**, Dec 4, 2026: Smithy's page gaps. mr-pass and mr-mantle: pinning on Repository Settings for an Owner of the
+  group (`canPin`, `updateRepository`'s rule); a group's avatar, uploaded on Group Settings (staged as an avatar and
+  scanned), served at `<group>/-/avatar` to who views the group (Forum's `getAttachment` asks `SmithyCore.js`
+  `groupAvatarVisible`) and shown in the group's header and rows; a group's Releases (`findReleases` by group) as a tab;
+  a commit's message with `#n`, `!n` and a task's key linked only to what `getCommit` lists for the caller (a key to a
+  Reporter only, as `getIssue` gives it); one file with a new issue or a comment, staged on the conversation, or for a
+  new issue by who may file one in the repository (`stageAttachment` with `repositoryId`, `SmithyScope.js`
+  `issueUpload`, Not Found where issues are off), listed under the post and downloaded at `-/attachments/<id>/<name>`.
+  DG11's review: the Forgejo API's links are `http://` with the port only for a plain-HTTP request (`baseOf`), and an
+  anonymous request is held by the `pass-smithy-api-anonymous` rate limit. Differences: the Commits list's summaries are
+  not linked (each is its commit's link); a key is not linked for a reader below Reporter; issues off is Not Found for a
+  new issue's file, as for the issue. Done when: `Smithy`, `SmithyApi`, `SmithyReview`, `SmithyAccess`, `Media`,
+  `SourceRules`, and mr-mantle's `SmithyRepositorySettings`, `SmithyIssueProjection`, `SmithyIssues`, `SmithyEdit` and
+  `SmithyReleases`; `moqui lint --screens` with no parse failure. Syntax highlighting, the same day, in the browser with
+  the vendored highlight.js (the user's choice over a Rust crate on the server): the framework's `moqui-highlight.js`
+  highlights each `[data-code]` line of a block that names its file (`data-highlight-file`; `file` together, `lines`
+  each alone, a line with word marks left), loading the library and its light and dark styles on first use, under CSP
+  `script-src 'self'`; `m-code`'s pure helpers moved to `MoquiLib.js` (`moqui.code`) so both use one copy. Smithy's
+  file, blame and diff pages (a commit's, a comparison's and a merge request's) mark their lines; without JavaScript
+  they are plain. Checked: webroot's `WebrootVue.qvt.markdown` (the highlighter's page test and `m-code`'s helpers) and
+  `MoquiLib`, mr-pass's `Smithy` and `SmithyReview`, moqui-core's qvt screen tests (but
+  `bundled_screens_are_precompiled`, whose desktop bundle the merged Phase 6 left stale: it fails without this change
+  too). Not built: an image shown inline in a post; more than one file a post from these forms. Not shown: the pages in
+  a browser, and a real upload through the scanner (DG14's walks).
 
 ---
 

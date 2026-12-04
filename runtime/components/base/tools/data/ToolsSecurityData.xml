@@ -103,7 +103,8 @@ along with this software (see the LICENSE.md file). If not, see
         <artifacts artifactTypeEnumId="AT_REST_PATH" inheritAuthz="Y" artifactName="/moqui/wiki/capture"/>
         <authz artifactAuthzId="MOQUI_API_WIKI_CAPTURE_USERS" userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     </artifactGroups>
-    <!-- A screenshot or a PDF of a web page kept in the user's own Files (the desktop's Keep this page): any signed-in user;
+    <!-- A screenshot or a PDF of a web page kept in the user's own Files (the desktop's Keep this page), and a file shared
+        to the phone's app (an image, a PDF, a text or an office document by its first bytes): any signed-in user;
         capture#File writes only to the caller's personal drive, within its quota -->
     <artifactGroups artifactGroupId="MOQUI_API_FILES_CAPTURE" description="Moqui Tools REST API: a page kept in Files">
         <artifacts artifactTypeEnumId="AT_REST_PATH" inheritAuthz="Y" artifactName="/moqui/files/capture"/>

@@ -30,6 +30,8 @@ const SEED: &str = "otpauth://totp/Bank:ada?secret=JBSWY3DPEHPK3PXP&issuer=Bank"
 /// What a server keeps of one single-secret vault: its password wrap and its items' ciphertexts.
 struct FakeRest {
     wrap: Value,
+    /// The personal vault's header (its name), sealed by its key: the server keeps no vaultName for one.
+    header: Value,
     rows: std::sync::Mutex<Vec<Value>>,
 }
 
@@ -63,7 +65,7 @@ impl VaultRest for FakeRest {
         match (method, path) {
             ("GET", "/vaults") => Ok(json!({ "vaultList": [
                 { "vaultId": "v1", "vaultKindEnumId": "VkPersonal", "lockEnumId": "VlSingleSecret",
-                  "secretKindEnumId": "VsPassword", "vaultName": "Home" },
+                  "secretKindEnumId": "VsPassword", "keyVersion": 1, "headerCipher": self.header },
                 { "vaultId": "ops", "vaultKindEnumId": "VkOperational", "lockEnumId": "VlSharedKey" }
             ] })),
             ("GET", "/vaults/v1") => Ok(json!({ "vault": { "keyVersion": 1, "secretKindEnumId": "VsPassword" },
@@ -132,9 +134,19 @@ fn server(vaults: &Vaults) -> FakeRest {
                     "bodyCipher": sealed["sealed_body"] })
         })
         .collect();
+    let header = vaults
+        .call(
+            ACCOUNT,
+            maker,
+            "header_seal",
+            json!({ "vault_id": "v1", "key_version": 1, "header": json!({ "name": "Home" }).to_string() }),
+        )
+        .unwrap()["header_cipher"]
+        .clone();
     vaults.lock_page(ACCOUNT, maker);
     FakeRest {
         wrap,
+        header,
         rows: std::sync::Mutex::new(rows),
     }
 }
@@ -161,6 +173,8 @@ fn the_host_opens_a_vault_reads_its_items_and_keeps_no_secret() {
         .collect();
     assert_eq!(listed, ["v1"]);
     assert_eq!(status["vaults"][0]["opensWith"], json!("password"));
+    // its name opened from its sealed header (a personal vault has no vaultName on the server)
+    assert_eq!(status["vaults"][0]["name"], json!("Home"));
     let items = vaults.host_items(ACCOUNT);
     let all = serde_json::to_string(&items.iter().map(HostItem::to_json).collect::<Vec<_>>()).unwrap();
     assert!(!all.contains(SECRET) && !all.contains("JBSWY3DPEHPK3PXP"), "{all}");
@@ -652,7 +666,7 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
         display_name: "Ada".to_string(),
     };
     let made = vaults
-        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user)
+        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user, true, None)
         .unwrap();
     assert!(made.get("sealed_body").is_none() && made.get("wrapped_item_key").is_none());
     let credential = made["credential_id"].as_str().unwrap().to_string();
@@ -673,14 +687,24 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
     let item_id = made["itemId"].as_str().unwrap();
     let hash = "11".repeat(32);
     let signed = vaults
-        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash)
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash, true)
         .unwrap();
     assert_eq!(signed["credential_id"], json!(credential));
+    // the user verified only as the caller says (the flags byte after the rp id's hash)
+    let flags = |answer: &Value| {
+        moqui_vault::passkey::from_base64url(answer["authenticator_data"].as_str().unwrap()).unwrap()[32]
+    };
+    assert_ne!(flags(&signed) & moqui_vault::passkey::FLAG_UV, 0);
+    let unverified = vaults
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash, false)
+        .unwrap();
+    assert_eq!(flags(&unverified) & moqui_vault::passkey::FLAG_UV, 0);
+    assert_ne!(flags(&unverified) & moqui_vault::passkey::FLAG_UP, 0);
     assert_eq!(signed["user_handle"], json!("dXNlci0x"));
     assert!(vaults
-        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash)
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash, true)
         .is_err());
     assert!(vaults
-        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user)
+        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true, None)
         .is_err());
 }

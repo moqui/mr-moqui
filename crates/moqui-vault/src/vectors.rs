@@ -110,9 +110,16 @@ fn passkey_vector() -> Result<Value, Error> {
         key_version: 1,
         label: None,
     };
-    let created = crate::passkey::create(&item_key, item, "example.com", &mut rng);
+    let created = crate::passkey::create(&item_key, item, "example.com", true, &mut rng);
     let client_data_hash = [0x5a_u8; 32];
-    let asserted = crate::passkey::assert(&item_key, item, &created.wrapped_key, "example.com", &client_data_hash)?;
+    let asserted = crate::passkey::assert(
+        &item_key,
+        item,
+        &created.wrapped_key,
+        "example.com",
+        &client_data_hash,
+        true,
+    )?;
     Ok(json!({
         "item_key": h(item_key.as_bytes()),
         "rp_id": "example.com",
