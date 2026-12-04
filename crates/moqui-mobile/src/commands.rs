@@ -1076,6 +1076,25 @@ pub(crate) fn opened_links(webview: tauri::Webview, done: Option<Vec<String>>) -
     Ok(crate::links::kept(&done.unwrap_or_default()))
 }
 
+/// The person's pick in the shell's Share to for a share's files (src/share.rs, `moquiDesktop.shareSend`): `files`
+/// (the user's Files), `note` (today's note in Knowledge, its images) or `drop` (Cancel). The files go from the host
+/// with the current account's key, never through the page. Only for the shell's page.
+#[tauri::command(async)]
+pub(crate) fn share_send(
+    app: AppHandle,
+    webview: tauri::Webview,
+    nonce: Option<String>,
+    id: u64,
+    to: String,
+) -> Result<serde_json::Value, String> {
+    let host = host(&app)?;
+    if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
+        return Err("Not the shell's page".to_string());
+    }
+    let state = moqui_client_tauri::state(&app)?;
+    crate::share::send(&state.core, id, &to)
+}
+
 /// A sign-in to a known site in the app's own screen (src/signin.rs, `moquiDesktop.siteSignIn`): the site's session
 /// cookie once the user signed in, none when they left the screen. A server page in the main webview only; the answer
 /// goes to it only if it is still a server page of the same account.

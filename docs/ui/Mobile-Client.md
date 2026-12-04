@@ -910,6 +910,37 @@ A server page has four more members on `moquiDesktop` (`src/bridge.js`), checked
 A page's fullscreen (a video's fullscreen button, or `requestFullscreen`) shows over the activity in landscape with the
 system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClient.kt`).
 
+## Share and autofill
+
+[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7).
+
+- **Share target.** Every build takes `SEND` of text, images and any file, and `SEND_MULTIPLE` of images and files
+  (`MainActivity.shared`). Files are copied to the app's cache (`cache/share`) on a thread of their own by
+  `SharedFiles`. `ShareRules` allows only another app's `content:` address: no `file:`, no provider of the app's own,
+  none the app reads by its own permissions. It takes at most 10 files, each at most 20 MB (the server's limit), and
+  60 MB in all. `src/share.rs` keeps the share and tells the shell's Share to its text and its files' names, types and
+  sizes, never their paths. Text goes to today's note in Knowledge, a task, a chat room or a mail. Files go to Files
+  when their type is one it keeps (`share.rs` `FILE_TYPES`: images, PDF, text, office documents; Share to marks the
+  others and sends none of them), and images that fit (PNG, JPEG, WebP or GIF, each at most 2 MB, 7 MB in all) can go
+  to today's note as its files. The app sends them itself with the account's key (`share_send`,
+  `moquiDesktop.shareSend`), never through the page. Files go as a multipart upload to `/rest/s1/moqui/files/capture`
+  (`capture#File` with `fileName`, kept in the user's Files under Shared). A note's images go to
+  `/rest/s1/moqui/wiki/capture` (`capture#WikiPage` `images`). A copy is deleted once sent, on Cancel, when another
+  share replaces the dialog, or after 30 minutes. A file that failed stays for that time, offered again by Retry
+  (or Discard) on the failure's notice.
+- **Autofill service** (Android 11 and later). `MoquiAutofillService` answers one entry, a dataset whose
+  authentication is `AutofillActivity`. That activity opens the vault from device memory (the key's prompt over it),
+  lists what `src/autofill.rs` allows and answers the picked sign-in as the dataset that fills. The answer also
+  names the password field to save (`SaveInfo`). The OS's save request reads the username and the password (a new
+  password before the current one) from the request's screens. It holds them in the process by a token
+  (`AutofillSave`, cleared by a timer after 10 minutes), and opens `AutofillActivity`'s save mode, which keeps it
+  while it is made anew (a rotation, a theme or font change). There the person names the sign-in (by default the
+  site Rust's rules give, else the app's label) and, after the unlock, updates a matching item's password or saves a
+  new sign-in in an open vault (`Native.autofillSave`: `host_set_password`, `host_new_login`). A browser's sign-in
+  is saved for its site (a known browser only), an app's for `androidapp://<package>#sha256=<fingerprint>` of its
+  current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
+  bytes, and is cleared in Kotlin and in Rust.
+
 ## Known gaps (MT1)
 
 What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#android-track-md6)).
@@ -1005,7 +1036,11 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   words; `MeshRules`: a Bluetooth notification one whole frame up to 176 bytes, a write within the MTU, USB bytes
   passed through in order, Bluetooth's permissions on each Android, the one write in flight and its late answer
   ignored, a radio taken only bonded and paired only in front, a USB permission asked once per plug and only in front,
-  a too-small MTU given up after three opens until saved again).
+  a too-small MTU given up after three opens until saved again; `ShareRules`: a shared address refused unless another
+  app's `content:`, a share's caps; `AutofillRules`: a field's kind, a save request's username and password).
+- The share target and the autofill's native half: `src/share_tests.rs` (a share's files taken only from the share
+  folder within the caps, their copies deleted when sent, dropped or stale, a note's images, the multipart body) and
+  `src/autofill_tests.rs` (a save's password taken out of its JSON, the site or app a saved sign-in is for).
 - The mesh radio's links: `cargo test -p moqui-mesh` (`link::host`'s reader and writer; `tests/host_link.rs`, the
   connection over a fake Bluetooth link and a fake USB link in front of a fake radio, a 160-byte message each way and a
   device lost and opened again; a 176-byte frame whole on a Bluetooth session), `cargo test -p moqui-client --lib

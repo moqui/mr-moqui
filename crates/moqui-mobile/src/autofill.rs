@@ -22,7 +22,8 @@
 //! What goes back to Kotlin: the matches with no secret (name, username, the URI that matched), and the username and
 //! password of the one the person picked, checked again, its use recorded for a vault others hold. A site is taken
 //! only from a known browser ([`moqui_vault::fill::app::trusted_web_domain`]); an app is matched by its package and
-//! signature, and added to an item at its first fill there, on the person's act.
+//! signature, and added to an item at its first fill there, on the person's act. A sign-in the OS asks to save (its
+//! save request) is saved on the person's pick, as a new item or a matching item's new password ([`save`]).
 
 // The service is Android's; its rules are tested on the desktop.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -40,6 +41,9 @@ const CERTIFICATES_MAX: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
     pub(crate) package: String,
+    /// The app's signing certificates, its current signer first (`AutofillFields.certificates`: a rotated app's
+    /// history newest first), so an app added to an item or saved is pinned to its current key, never a retired one;
+    /// a match takes any of them (`fill::app::app_matches`).
     pub(crate) certificates: Vec<String>,
     pub(crate) web_domain: Option<String>,
     pub(crate) web_scheme: Option<String>,
@@ -150,7 +154,22 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
                     "insecure": candidate.insecure })
         })
         .collect();
-    json!({ "signedIn": true, "locked": false, "items": items, "site": request.site() })
+    json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(),
+            "vaults": open_vaults(&vaults.host_status(&account)) })
+}
+
+/// The open vaults of a host session's status, by id and name: where a new sign-in can be saved.
+pub(crate) fn open_vaults(status: &Value) -> Vec<Value> {
+    status["vaults"]
+        .as_array()
+        .map(|vaults| {
+            vaults
+                .iter()
+                .filter(|vault| vault["open"] == json!(true))
+                .map(|vault| json!({ "vaultId": vault["vaultId"], "name": vault["name"] }))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The username and password of `item_id` for the request, checked again against it, the use recorded for a vault
@@ -214,6 +233,139 @@ pub(crate) fn add_app(core: &Client, request: &Request, vault_id: &str, item_id:
     let certificate = request.certificates.first().ok_or("The app has no signature")?;
     let uri = moqui_vault::fill::app::app_uri(&request.package, certificate).ok_or("Not an app Android names")?;
     core.vault().host_add_uri(&account, &rest, vault_id, item_id, &uri)
+}
+
+/// The longest name and username a saved sign-in takes, in characters.
+const SAVE_TEXT_MAX: usize = 300;
+/// The longest password a saved sign-in takes, in characters.
+const SAVE_PASSWORD_MAX: usize = 1000;
+
+/// A sign-in the OS asked to save (`MoquiAutofillService.onSaveRequest`): the name the person gave it, and the username
+/// and password the form held. The password is never logged and is cleared when this goes.
+pub(crate) struct Save {
+    pub(crate) name: String,
+    pub(crate) username: String,
+    pub(crate) password: Zeroizing<String>,
+}
+
+impl Save {
+    /// A save of the name and username the person gave, clipped and of no control character, and the password whole
+    /// (`Native.autofillSave` hands it apart from the rest, as UTF-8 bytes it clears), a tab or any other character
+    /// kept. Refused, each with its reason: no password, one too long to be one, and one with a NUL (a cleared array is
+    /// never saved over a real password) or U+FFFD (an encoding gone wrong).
+    pub(crate) fn of(name: &str, username: &str, password: Zeroizing<String>) -> Result<Save, String> {
+        if password.is_empty() {
+            return Err("Nothing to save: the form had no password".to_string());
+        }
+        if password.chars().count() > SAVE_PASSWORD_MAX {
+            return Err(format!(
+                "The password is longer than {SAVE_PASSWORD_MAX} characters: it was not saved"
+            ));
+        }
+        if password
+            .chars()
+            .any(|ch| ch == '\0' || ch == char::REPLACEMENT_CHARACTER)
+        {
+            return Err("The password did not read whole: submit the form again".to_string());
+        }
+        let text = |value: &str| -> String {
+            value
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(SAVE_TEXT_MAX)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        Ok(Save {
+            name: text(name),
+            username: text(username),
+            password,
+        })
+    }
+
+    /// A password's UTF-8 bytes as a string, with no copy left behind: `None` (the bytes cleared) when they are not
+    /// UTF-8.
+    pub(crate) fn password_of(bytes: Vec<u8>) -> Option<Zeroizing<String>> {
+        match String::from_utf8(bytes) {
+            Ok(text) => Some(Zeroizing::new(text)),
+            Err(err) => {
+                let _ = Zeroizing::new(err.into_bytes());
+                None
+            }
+        }
+    }
+}
+
+/// The website or app a sign-in saved from a request is for: a known browser's site as `https://<site>` (`http` when
+/// the browser said so), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. A known browser that names
+/// no site, or a site that is not a host name, is refused: the sign-in would be saved for the browser.
+pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
+    if let Some(site) = request.site() {
+        let host_name = !site.starts_with(['.', '-'])
+            && site
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-');
+        if !host_name {
+            return Err("The browser named a site that is not a host name".to_string());
+        }
+        let scheme = match request.web_scheme.as_deref() {
+            Some("http") => "http",
+            _ => "https",
+        };
+        return Ok(format!("{scheme}://{site}"));
+    }
+    // a known browser by its signature, naming no site: never the browser's own sign-in
+    if moqui_vault::fill::app::trusted_web_domain(&request.package, &request.certificates, Some("site")).is_some() {
+        return Err("The browser did not name the site".to_string());
+    }
+    let certificate = request.certificates.first().ok_or("The app has no signature")?;
+    moqui_vault::fill::app::app_uri(&request.package, certificate).ok_or_else(|| "Not an app Android names".to_string())
+}
+
+/// Save a sign-in from the OS's save request, on the person's pick (§3.12 "Saving"): with `item_id`, the new password
+/// of that item, which must be one of the request's matches (checked again here); else a new sign-in in `vault_id`,
+/// named as given (the site or the package when blank), its website the request's ([`save_uri`]). The host session is
+/// the one the unlock opened.
+pub(crate) fn save(
+    core: &Client,
+    request: &Request,
+    vault_id: &str,
+    item_id: &str,
+    sign_in: &Save,
+) -> Result<Value, String> {
+    let (account, rest) = session(core)?;
+    let vaults = core.vault();
+    if vaults.host_status(&account)["open"] != json!(true) {
+        return Err("The vault is locked".to_string());
+    }
+    if !item_id.is_empty() {
+        vaults
+            .host_app_matches(
+                &account,
+                &request.package,
+                &request.certificates,
+                request.web_domain.as_deref(),
+                request.web_scheme.as_deref(),
+            )
+            .into_iter()
+            .find(|(item, _)| item.vault_id == vault_id && item.item_id == item_id)
+            .ok_or("That sign-in is not for this app or site")?;
+        return vaults.host_set_password(&account, &rest, vault_id, item_id, &sign_in.password);
+    }
+    let origin = save_uri(request)?;
+    let name = if sign_in.name.is_empty() {
+        request.site().unwrap_or_else(|| request.package.clone())
+    } else {
+        sign_in.name.clone()
+    };
+    let login = moqui_client::vault::host::NewLogin {
+        name,
+        username: sign_in.username.clone(),
+        password: sign_in.password.clone(),
+        origin,
+    };
+    vaults.host_new_login(&account, &rest, vault_id, &login)
 }
 
 #[cfg(test)]

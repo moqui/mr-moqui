@@ -43,7 +43,8 @@ object KeyVault {
 
     /**
      * An activity of the app's own that asks for the vault key while the app's screen is not shown: the autofill's
-     * unlock (AutofillActivity, plans/Autofill-Tools.md §3.12), while it is in front.
+     * unlock (AutofillActivity, plans/Autofill-Tools.md §3.12), while it is in front. It goes before the app's own
+     * activity, which is kept while it is in the background too, where a prompt would not show.
      */
     @Volatile var promptActivity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
@@ -188,7 +189,7 @@ object KeyVault {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authenticated(cipher: Cipher): Cipher? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
-        val activity: android.app.Activity = CallManager.appActivity() ?: promptActivity?.get() ?: run {
+        val activity: android.app.Activity = promptActivity?.get() ?: CallManager.appActivity() ?: run {
             Log.i(TAG, "No prompt for the vault key: the app's screen is not shown")
             return null
         }
