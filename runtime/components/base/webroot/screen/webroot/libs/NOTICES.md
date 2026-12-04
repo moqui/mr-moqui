@@ -4680,10 +4680,10 @@ The full text is in licenses/LGPL-2.1.txt, from https://www.gnu.org/licenses/old
 Source: https://github.com/qzind/tray (tag v2.3.0), and the npm package qz-tray@2.3.0 contains the same file unmodified.
 ```
 
-## matrix-sdk-crypto-wasm 18.9.2
+## matrix-sdk-crypto-wasm 19.0.1
 
-License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@18.9.2`.
-The package is Apache-2.0. Its WebAssembly module has 240 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-18.9.0-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.
+License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@19.0.1`.
+The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.
 
 ```text
 --- LICENSE ---

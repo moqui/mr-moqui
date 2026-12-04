@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "92b251ddf745fbd931304e453a9e706a67c0f4a92bf8f1e31919ac748251f4cf"
+    "sha256": "28023579586d206e0f680f4e5b89e013aa81ab8d114aeb7720370d89304cbe90"
   },
   "libraries": [
     {
@@ -1394,12 +1394,12 @@
     {
       "id": "matrix-sdk-crypto",
       "name": "matrix-sdk-crypto-wasm",
-      "version": "18.9.2",
+      "version": "19.0.1",
       "license": "Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0",
-      "note": "The package is Apache-2.0. Its WebAssembly module has 240 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-18.9.0-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.",
-      "source": "https://registry.npmjs.org/@matrix-org/matrix-sdk-crypto-wasm/-/matrix-sdk-crypto-wasm-18.9.2.tgz",
-      "npm": "@matrix-org/matrix-sdk-crypto-wasm@18.9.2",
-      "tarballIntegrity": "sha512-GHeuSeb5Fj6Wg2+NE/WoLJJs9U3nOzttO+2sj7lOaS5gNBpGIksc48N/Q/kK/Z+Lxh7YMhopB7M8b6HyASXnGQ==",
+      "note": "The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.",
+      "source": "https://registry.npmjs.org/@matrix-org/matrix-sdk-crypto-wasm/-/matrix-sdk-crypto-wasm-19.0.1.tgz",
+      "npm": "@matrix-org/matrix-sdk-crypto-wasm@19.0.1",
+      "tarballIntegrity": "sha512-8KtzFk8xGxUGVVCAK4FWB1poOQoKLzy2Z98iudD7cbaciZ6UIkxivYgMA4/f2z3L0nVSAPiWaBp4mwWv2BBocQ==",
       "files": [
         {
           "path": "matrix-sdk-crypto/index.mjs",
@@ -1410,14 +1410,14 @@
         {
           "path": "matrix-sdk-crypto/pkg/matrix_sdk_crypto_wasm_bg.js",
           "from": "pkg/matrix_sdk_crypto_wasm_bg.js",
-          "size": 424953,
-          "sha256": "551dc602f91b6a82a8fb5a4c89443b3842ea5bf5db21a06a8fe29e4f7765e446"
+          "size": 461262,
+          "sha256": "27a7f87c2c3f05a98c60e644dcca89be8b30fe6ce6deee598aa15278bf456c6d"
         },
         {
           "path": "matrix-sdk-crypto/pkg/matrix_sdk_crypto_wasm_bg.wasm",
           "from": "pkg/matrix_sdk_crypto_wasm_bg.wasm",
-          "size": 7790998,
-          "sha256": "c6b8137965f1159333cafb2aff0f09983cf69098bdb0b61d4aaa54cea0915c0a"
+          "size": 7955688,
+          "sha256": "50d14dfbcaebecbd433942ea45c73ade04e7fa60aec15ae6a2b6ce3b2b50514b"
         }
       ]
     },
@@ -4681,10 +4681,10 @@
           "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
         },
         {
-          "path": "licenses/matrix-sdk-crypto-wasm-18.9.0-crates.txt",
+          "path": "licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt",
           "from": "committed",
-          "size": 443944,
-          "sha256": "00f927dd8b8321566fde28f5ffc989fb08914c2e679dd74ec5f635df9316adeb"
+          "size": 460199,
+          "sha256": "71b51711f847da07dd65ca03299d5609478ed272fe244285bbf614d838d177fa"
         }
       ]
     },

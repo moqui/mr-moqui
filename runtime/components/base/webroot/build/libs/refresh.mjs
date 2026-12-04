@@ -469,9 +469,10 @@ const LGPL_URL = 'https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt';
 // The crates compiled into matrix-sdk-crypto-wasm's WebAssembly module, with their versions, licenses and license texts.
 // Made for each pin from the Cargo.lock of the package's git tag: `cargo metadata --locked --filter-platform
 // wasm32-unknown-unknown` on that Cargo.toml and lock (which fetches the crates), then every normal dependency reachable
-// from the root that is not a procedural macro, with the LICENSE, COPYING and NOTICE files of its package, each text once.
-// Kept as committed: the npm package does not carry it.
-const CRYPTO_CRATES_NOTICE = 'licenses/matrix-sdk-crypto-wasm-18.9.0-crates.txt';
+// from the root that is not a procedural macro, with the LICENSE, COPYING, COPYRIGHT and NOTICE files of its package, each
+// text once (the same text whatever its spacing), and the repository and commit of each crate built from git rather than
+// crates.io. Kept as committed: the npm package does not carry it.
+const CRYPTO_CRATES_NOTICE = 'licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt';
 const OFL_URL = 'https://openfontlicense.org/documents/OFL.txt';
 const UNICODE_URL = 'https://www.unicode.org/license.txt';
 
@@ -974,9 +975,9 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
   {
     // End-to-end encryption in the browser (plans/archive/Comms-Framework.md §4.5, C7 core): matrix-sdk-crypto's OlmMachine (on
     // vodozemac) built to WebAssembly by its maintainers. js/WebrootCrypto.js imports index.mjs only when a device is
-    // needed, never on a page load: the module is 7.8 MB. Pinned Oct 31, 2026; 18.9.0 was published Sep 21, 2026.
+    // needed, never on a page load: the module is 7.8 MB. 19.0.1 pinned Dec 4, 2026; it was published Nov 6, 2026.
     id: 'matrix-sdk-crypto', name: 'matrix-sdk-crypto-wasm', npm: '@matrix-org/matrix-sdk-crypto-wasm', license: 'Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0',
-    licenseNote: 'The package is Apache-2.0. Its WebAssembly module has 240 Rust crates inside (a dual license taken on its ' +
+    licenseNote: 'The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a dual license taken on its ' +
       'permissive side); each, with its version, license and license text, is in ' + CRYPTO_CRATES_NOTICE + '. Seven are ' +
       'MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their ' +
       'source is on crates.io at the versions listed there.',

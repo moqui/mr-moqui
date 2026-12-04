@@ -7,7 +7,7 @@ their per-sender call keys over the same device layer. The design is [plans/arch
 §4.5, milestone C7.
 
 - **Browser:** `webroot/screen/webroot/js/WebrootCrypto.js` (`moqui.crypto`), over matrix-sdk-crypto's `OlmMachine`
-  (the vendored `@matrix-org/matrix-sdk-crypto-wasm` 18.9.0, `/libs/matrix-sdk-crypto/`).
+  (the vendored `@matrix-org/matrix-sdk-crypto-wasm` 19.0.1, `/libs/matrix-sdk-crypto/`).
 - **Services:** `org.moqui.chat.ChatKeyServices` and `ChatKeys.js` (framework), with `ChatDevice`, `ChatDeviceKey` and
   `ChatToDevice` in `framework/entity/ChatKeyEntities.xml`, with the cross-signing and backup entities; the `/ChatKeys`
   transitions (webroot `ChatKeys.xml`).
