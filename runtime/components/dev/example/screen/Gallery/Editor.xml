@@ -16,7 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
     rendered page, and history, compare, restore and publish as actions. Unlike the other gallery screens this one
     writes, into its own demo spaces only: EXAMPLE (pages are dbresource files, past versions kept as reverse deltas)
     and EXGIT (pages are files in the database git repository example-wiki, versions are commits), which the screen
-    creates on request. Data: data/ExampleWikiData.xml. Guide: docs/data/Revision-Management.md. -->
+    creates on request. A page that exists is edited together in the qvt render mode (m-coedit over its co-edited
+    document, WikiPage:<wikiPageId>; Save makes the document a version); a new page, the html and tui modes edit the
+    Markdown. Data: data/ExampleWikiData.xml. Guide: docs/data/Revision-Management.md. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Editor" default-menu-index="15" menu-image="sym_o_text_fields" menu-image-type="icon">
 
@@ -38,6 +40,20 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="pageName" from="pagePath ? pagePath.substring(pagePath.lastIndexOf('/') + 1) : wikiSpaceId"/>
             <service-call name="org.moqui.resource.WikiServices.update#WikiPage"
                     in-map="{wikiSpaceId:wikiSpaceId, pagePath:pagePath, pageName:pageName, pageText:pageText, versionNote:versionNote}"/>
+        </actions>
+        <default-response url="."><parameter name="wikiSpaceId"/><parameter name="pagePath" from="pagePath || '\u00a0'"/>
+            <parameter name="versionName" from="null"/><parameter name="versionNameLhs" from="null"/><parameter name="versionNameRhs" from="null"/></default-response>
+    </transition>
+    <!-- the co-edited document as a version of the page, with the note (CollabServices.save#CollabDocument checks the
+        user may update the page) -->
+    <transition name="saveTogether">
+        <actions>
+            <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" in-map="{wikiSpaceId:wikiSpaceId, pagePath:pagePath}"
+                    out-map="saveInfo"/>
+            <if condition="!saveInfo.wikiPageId"><return error="true" message="There is no page ${pagePath} in ${wikiSpaceId}."/></if>
+            <service-call name="org.moqui.resource.CollabServices.save#CollabDocument" out-map="saved"
+                    in-map="{documentKey:'WikiPage:' + saveInfo.wikiPageId, versionNote:versionNote}"/>
+            <if condition="!saved.versionName"><message>No change since the last version</message></if>
         </actions>
         <default-response url="."><parameter name="wikiSpaceId"/><parameter name="pagePath" from="pagePath || '\u00a0'"/>
             <parameter name="versionName" from="null"/><parameter name="versionNameLhs" from="null"/><parameter name="versionNameRhs" from="null"/></default-response>
@@ -89,6 +105,8 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="pageReference" from="pageInfo.pageReference"/>
         <set field="currentVersionName" from="pageInfo.currentVersionName"/>
         <set field="publishedVersionName" from="pageInfo.publishedVersionName"/>
+        <!-- an existing page is edited together in the browser (the qvt mode); anywhere else its Markdown -->
+        <set field="coedit" from="sri.getRenderMode() === 'qvt' &amp;&amp; !!pageInfo.wikiPageId"/>
         <set field="viewVersion" from="versionName &amp;&amp; versionName != currentVersionName ? versionName : null"/>
         <!-- the page as HTML to show, by its space and path, the renderer chosen by its type and the space, never a
             location rendered as a template (SEC-SCR-81) -->
@@ -178,6 +196,17 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                     <container style="col-12 col-md-auto row items-center q-gutter-x-sm no-wrap">
                         <container-dialog id="EditPageDialog" button-text="Edit" width="960">
+                            <!-- the page's co-edited document: others editing it now see each change, and Save makes it a version -->
+                            <section name="EditTogether" condition="coedit"><widgets>
+                                <render-mode><text type="qvt"><![CDATA[<m-coedit id="EditTogether_editor" doc-key="WikiPage:${WebUtilities.encodeHtml(String(pageInfo.wikiPageId))}" rows="18"
+                                        placeholder="${WebUtilities.encodeHtml(ec.l10n.localize('Write the page; others editing it now see each change'))}"></m-coedit>]]></text></render-mode>
+                                <form-single name="SaveTogether" transition="saveTogether">
+                                    <field name="wikiSpaceId"><default-field><hidden/></default-field></field>
+                                    <field name="pagePath"><default-field><hidden/></default-field></field>
+                                    <field name="versionNote"><default-field title="Version note"><text-line size="60"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Save as a new version"><submit/></default-field></field>
+                                </form-single>
+                            </widgets><fail-widgets>
                             <form-single name="EditPage" transition="savePage">
                                 <field name="wikiSpaceId"><default-field><hidden/></default-field></field>
                                 <field name="pagePath"><default-field><hidden/></default-field></field>
@@ -186,6 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="versionNote"><default-field title="Version note"><text-line size="60"/></default-field></field>
                                 <field name="submitButton"><default-field title="Save as a new version"><submit/></default-field></field>
                             </form-single>
+                            </fail-widgets></section>
                         </container-dialog>
                         <container-dialog id="HistoryDialog" button-text="History" width="960">
                             <form-list name="VersionList" list="versionList" skip-form="true">

@@ -403,7 +403,13 @@
     // html body: over the scheme's body selectors whatever the order of the sheets
     const modeCss = (light, dark) => (light.length ? "html body:not(.body--dark) { " + light.join("; ") + "; }\n" : "") +
         (dark.length ? "html body.body--dark { " + dark.join("; ") + "; }\n" : "");
-    const setStyleLink = (id, href) => {
+    // The appearance's revision, counted up when the colors on the page may have changed (a scheme's sheet loaded, the accent or the
+    // user's tokens set): what draws with resolved colors (m-chart, a report panel's flame graph) watches it and draws again, as it
+    // does for a change of dark mode. Reactive.
+    moqui.appearanceState = root.Vue && root.Vue.reactive ? root.Vue.reactive({ revision: 0 }) : { revision: 0 };
+    const appearanceChanged = () => { moqui.appearanceState.revision++; };
+    // onload: called when the sheet of a new href has loaded
+    const setStyleLink = (id, href, onload) => {
         const doc = root.document;
         if (!doc || !doc.getElementById) return;
         let link = doc.getElementById(id);
@@ -414,7 +420,10 @@
             link.id = id;
             doc.head.appendChild(link);
         }
-        if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+        if (link.getAttribute("href") !== href) {
+            link.onload = onload || null;
+            link.setAttribute("href", href);
+        }
     };
     const setStyleText = (id, css) => {
         const doc = root.document;
@@ -460,7 +469,9 @@
             setStyleLink("m-font-" + role, font && font.stylesheet);
         };
         if (key === "THEME_COLOR_SCHEME") {
-            setStyleLink("m-color-scheme", moqui.colorSchemeHref(moqui.appearanceScheme()));
+            // drawn again now (a scheme with no sheet) and when the new sheet has loaded
+            setStyleLink("m-color-scheme", moqui.colorSchemeHref(moqui.appearanceScheme()), appearanceChanged);
+            appearanceChanged();
             // the scheme's own fonts follow it
             Object.keys(fontRoles).forEach(applyFont);
         } else if (fontRoles[key]) {
@@ -479,6 +490,7 @@
             const light = color("THEME_PRIMARY_COLOR"), dark = color("THEME_PRIMARY_COLOR_DARK") || light;
             setStyleText("m-accent", modeCss(light ? ["--q-primary:" + light + " !important"] : [],
                 dark ? ["--q-primary:" + dark + " !important", "--m-accent-dark-link:color-mix(in srgb, " + dark + " 60%, white)"] : []));
+            appearanceChanged();
         } else if (key === "THEME_COLOR_OVERRIDES") {
             let overrides = null;
             try { overrides = text ? JSON.parse(text) : null; } catch (e) { console.info("The THEME_COLOR_OVERRIDES preference is not JSON, ignored"); }
@@ -490,6 +502,7 @@
                 if (entry.dark) dark[name] = entry.dark;
             });
             setStyleText("m-scheme-colors", modeCss(moqui.schemeColorDecls(light, false), moqui.schemeColorDecls(dark, true)));
+            appearanceChanged();
         } else if (body && body.classList) {
             if (key === "THEME_MOTION") {
                 body.classList.toggle("m-motion-reduce", text === "reduce");
@@ -3832,7 +3845,10 @@
         name: "mChart",
         props: { config: { type: Object, required: true }, height: { type: String, default: "400px" }, width: { type: String, default: "100%" } },
         template: '<div class="chart-container" style="position:relative;" :style="{height:height,width:width}"><canvas ref="canvas"></canvas></div>',
-        computed: { themeDark() { return !!(this.$q && this.$q.dark && this.$q.dark.isActive); } },
+        computed: {
+            themeDark() { return !!(this.$q && this.$q.dark && this.$q.dark.isActive); },
+            appearanceRevision() { return moqui.appearanceState.revision; }
+        },
         mounted() {
             moqui.loadScript("/libs/chartjs/chart.umd.min.js", null, () => !!root.Chart).then(() => {
                 if (!this.$refs.canvas) return;
@@ -3854,14 +3870,17 @@
                     this.instance.update();
                 }
             },
-            themeDark() {
+            themeDark() { this.repaint(); },
+            // a change of color scheme within the same mode
+            appearanceRevision() { this.repaint(); }
+        },
+        methods: {
+            repaint() {
                 this.$nextTick(() => {
                     // Repaint the existing instance so interactive bounds and dataset state survive.
                     if (this.instance) this.instance.update("none");
                 });
-            }
-        },
-        methods: {
+            },
             applyTheme(chart) {
                 const authored = this.config.options || {};
                 const style = root.getComputedStyle(this.$refs.canvas);
@@ -8816,7 +8835,8 @@
     // fake DOM (WebrootVue.qvt.htmlview.test.js). The body is cleaned with DOMPurify (libs/dompurify, loaded with the first
     // view), then walked by process: images by imageSource (data: kept, cid: through the host's map, remote ones only when
     // allowed, a placeholder otherwise, tracking pixels dropped), links by linkHref (http, https, mailto, tel; a new window
-    // with rel noopener noreferrer), the CSS of style attributes and style blocks by css (remote url() only when allowed,
+    // with rel noopener noreferrer, but mailto:, which the view emits as compose), a scheme-relative // URL taking the page's
+    // scheme as the frame would (dropped where the page has none of http and https), the CSS of style attributes and style blocks by css (remote url() only when allowed,
     // no @import, no expression() or behaviors, no fixed positions), and the reply history at the end (Gmail, Outlook,
     // Apple Mail, Thunderbird and Yahoo markers, or a last blockquote) collapsed into a <details> behind a "..." summary,
     // which opens without a script. srcdoc makes the frame's document with its content security policy: no script, no
@@ -8828,6 +8848,30 @@
     const HV_ORIGINAL = /^\s*-{2,}\s*(Original Message|Forwarded message|Ursprüngliche Nachricht|Message d'origine)\s*-{2,}/i;
     const HV_ATTRIBUTION = /^\s*(On\s.+\swrote:|Am\s.+\sschrieb.*:|Le\s.+\sa écrit\s*:|El\s.+\sescribió:)\s*$/i;
     moqui.htmlView = {
+        // a scheme-relative URL (//host/path) with the scheme of the page (protocol, else the page's), as the frame resolves
+        // it; null when that is not http or https
+        schemeRelative(text, protocol) {
+            const scheme = String(protocol || (root.location && root.location.protocol) || "").toLowerCase();
+            return /^https?:$/.test(scheme) ? scheme + text : null;
+        },
+        // what a mailto: link asks for: {href, to, cc, bcc, subject, body}, the fields it has; null for another link
+        mailto(href) {
+            const text = String(href || "").trim();
+            const match = /^mailto:([^?#]*)(?:\?([^#]*))?/i.exec(text);
+            if (!match) return null;
+            const decode = (value) => { try { return decodeURIComponent(value.replace(/\+/g, " ")); } catch (err) { return value; } };
+            const out = { href: text };
+            const to = decode(match[1]).trim();
+            if (to) out.to = to;
+            String(match[2] || "").split("&").forEach((pair) => {
+                const at = pair.indexOf("=");
+                const name = (at < 0 ? pair : pair.slice(0, at)).toLowerCase();
+                const value = at < 0 ? "" : decode(pair.slice(at + 1));
+                if (!value || !["to", "cc", "bcc", "subject", "body"].includes(name)) return;
+                out[name] = name === "to" && out.to ? out.to + ", " + value : value;
+            });
+            return out;
+        },
         // a Content-ID as a key of the host's map: without its angle brackets, lower case
         cidKey(id) { return String(id || "").trim().replace(/^cid:/i, "").replace(/^<|>$/g, "").toLowerCase(); },
         // where an image may come from: {src, remote, blocked}; src null drops it (a relative path, javascript:, file:)
@@ -8840,17 +8884,17 @@
                 const found = map[moqui.htmlView.cidKey(text)];
                 return found ? { src: found, remote: false, blocked: false } : { src: null, remote: false, blocked: false };
             }
-            const absolute = text.indexOf("//") === 0 ? "https:" + text : text;
+            const absolute = text.indexOf("//") === 0 ? moqui.htmlView.schemeRelative(text, opts.protocol) || "" : text;
             if (/^https?:\/\//i.test(absolute)) return opts.allowRemote ? { src: absolute, remote: true, blocked: false } : { src: null, remote: true, blocked: true };
             return { src: null, remote: false, blocked: false };
         },
         // a link the frame may open: http, https, mailto and tel, and an anchor in the message; null removes the link
-        linkHref(href) {
+        linkHref(href, protocol) {
             const text = String(href || "").trim();
             if (!text) return null;
             if (text.charAt(0) === "#") return text;
             if (/^(https?:\/\/|mailto:|tel:)/i.test(text)) return text;
-            if (text.indexOf("//") === 0) return "https:" + text;
+            if (text.indexOf("//") === 0) return moqui.htmlView.schemeRelative(text, protocol);
             return null;
         },
         // CSS as the frame may use it: {css, blocked} with remote url() only when allowed (counted when not), no @import,
@@ -8893,7 +8937,8 @@
                 if (!url) return whole;
                 const plainUrl = url.replace(/&amp;/g, "&");
                 const href = /^www\./i.test(plainUrl) ? "https://" + plainUrl : (/^https?:\/\//i.test(plainUrl) ? plainUrl : "mailto:" + plainUrl);
-                return '<a href="' + hvEscape(href) + '" target="_blank" rel="noopener noreferrer">' + url + "</a>" + tail;
+                const target = /^mailto:/i.test(href) ? "" : ' target="_blank" rel="noopener noreferrer"';
+                return '<a href="' + hvEscape(href) + '"' + target + ">" + url + "</a>" + tail;
             });
         },
         // the index of the first line of the reply history at the end of a text (quoted lines, an attribution or an
@@ -9049,11 +9094,13 @@
                     continue;
                 }
                 if (tag === "a" || tag === "area") {
-                    const href = moqui.htmlView.linkHref(el.getAttribute("href"));
+                    const href = moqui.htmlView.linkHref(el.getAttribute("href"), opts.protocol);
                     if (href === null) el.removeAttribute("href");
                     else {
                         el.setAttribute("href", href);
-                        if (href.charAt(0) !== "#") { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer"); }
+                        // a mailto: link stays in the frame, where the view's click listener hands it to the composer
+                        if (/^mailto:/i.test(href)) el.removeAttribute("target");
+                        else if (href.charAt(0) !== "#") { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer"); }
                     }
                 } else if (el.getAttribute("target") !== null && el.getAttribute("target") !== undefined) {
                     el.removeAttribute("target");
@@ -9170,14 +9217,16 @@
     // An email or HTML body (design §12 reading pane): html (or text, a text/plain body), cleaned and shown in a frame
     // sandboxed without scripts (allow-same-origin, so the host measures it, and allow-popups-to-escape-sandbox, so its
     // links open in a normal window). Remote images are hidden until "Show images" (the show-images event) or allow-remote
-    // (a trusted sender); remote-images says how many were hidden. cid-map is {contentId: url} for the inline images.
+    // (a trusted sender); remote-images says how many were hidden. cid-map is {contentId: url} for the inline images. A mailto:
+    // link is emitted as compose ({href, to, cc, bcc, subject, body}, the fields it has) for the host's composer; with no
+    // compose listener it opens as other links do.
     // The reply history at the end is collapsed (collapse-quotes). dark is auto (the theme), on or off. The frame is as
     // tall as its content.
     component("m-html-view", {
         name: "mHtmlView",
         props: { html: String, text: String, allowRemote: Boolean, cidMap: Object, collapseQuotes: { type: Boolean, default: true },
             imagesBar: { type: Boolean, default: true }, dark: { type: String, default: "auto" }, title: { type: String, default: "Message" } },
-        emits: ["remote-images", "show-images", "loaded"],
+        emits: ["remote-images", "show-images", "loaded", "compose"],
         data() { return { showRemote: false, srcdoc: "", blocked: 0, designed: false, state: "loading", height: 0 }; },
         computed: {
             remoteAllowed() { return this.allowRemote || this.showRemote; },
@@ -9272,9 +9321,21 @@
                 const again = () => this.measure();
                 doc.addEventListener("toggle", again, true);
                 doc.addEventListener("load", again, true);
+                doc.addEventListener("click", (event) => this.onFrameClick(event));
                 if (this.timers) this.timers.forEach((timer) => root.clearTimeout(timer));
                 this.timers = [100, 400, 1500].map((delay) => root.setTimeout(again, delay));
                 this.$emit("loaded", { height: this.height, blocked: this.blocked });
+            },
+            // a mailto: link to the composer (the compose event), or a new window when nothing listens for it
+            onFrameClick(event) {
+                const target = event.target && event.target.closest ? event.target : event.target && event.target.parentElement;
+                const link = target && target.closest ? target.closest("a[href], area[href]") : null;
+                const mail = link ? moqui.htmlView.mailto(link.getAttribute("href")) : null;
+                if (!mail || event.defaultPrevented) return;
+                event.preventDefault();
+                const props = this.$.vnode && this.$.vnode.props;
+                if (props && props.onCompose) this.$emit("compose", mail);
+                else root.open(mail.href, "_blank", "noopener,noreferrer");
             }
         }
     });
@@ -11416,8 +11477,22 @@
             // the Comms app the desktop app's mailto:, tel: and sip: links open (it cannot read a sidecar node's conf)
             if (host && host.setCommsRoot && config.calls && config.calls.appRoot) host.setCommsRoot(config.calls.appRoot);
             if (config.qz && config.qz.enabled) this.loadQz();
+            // A form-list's columns type="mobile" is chosen by the _uiType the screen loads with (moqui.loadComponent: 600 px
+            // wide at most, or a Quasar mobile platform); the style guide defines a phone by width, so crossing 600 px loads
+            // the screen again in the other set (not on a mobile platform, mobile at any width).
+            if (root.matchMedia && !(root.Quasar && root.Quasar.Platform.is.mobile)) {
+                this.phoneQuery = root.matchMedia("(max-width: 600px)");
+                // a reload of the target too when it is a cached (server-static) screen, whose data the _uiType selects
+                this.onPhoneWidth = () => { this.reloadTarget = true; this.reloadSubscreens(); };
+                if (this.phoneQuery.addEventListener) this.phoneQuery.addEventListener("change", this.onPhoneWidth);
+                else if (this.phoneQuery.addListener) this.phoneQuery.addListener(this.onPhoneWidth);
+            }
         },
         unmounted() {
+            if (this.phoneQuery) {
+                if (this.phoneQuery.removeEventListener) this.phoneQuery.removeEventListener("change", this.onPhoneWidth);
+                else if (this.phoneQuery.removeListener) this.phoneQuery.removeListener(this.onPhoneWidth);
+            }
             if (this.sessionTokenBc) this.sessionTokenBc.close();
             if (this.shellKeysOff) this.shellKeysOff();
             (this.providerKeysOff || []).forEach((off) => off());

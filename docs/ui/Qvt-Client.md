@@ -203,7 +203,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-chatter`, `m-record-files` | the `chatter` and `record-files` elements: `record-entity`, `record-id`, `default-tab`, `hide`, `id` (of the `m-dynamic-container` the panel loads into, for `submit-reload-id`). See Record panels below |
 | `m-avatar` | a `q-avatar`: `image` (a face image URL; initials when it does not load), else when `user-id` is set and `qvt.config.avatarUrl` (theme `STRT_AVATAR_URL`) contains `${userId}`, that URL with the id filled in (`moqui.avatar.imageUrl`; a 404 still leaves the initials), else the initials of `name` on a color of the name (`moqui.avatar`), else a person icon; `size` (32px), `color`, `text-color`, `square`, `rounded`, `tooltip` (the name); `presence` (`online`, `away`, `dnd`, `offline`) draws a dot, and `user-id` the dot of that user's presence from the chat store (asked for once mounted), nothing without either |
 | `m-record-card` | a compact card of a record: `record-entity`, `record-id`, and `card-url` (asked once per page for each record, GET with `recordEntity` and `recordId` and `card-parameters`) or `card` (the JSON itself); `dense`. See Record cards below |
-| `m-html-view` | an email or other untrusted HTML body in a frame sandboxed without scripts: `html` (or `text`, a text/plain body), `allow-remote` (a trusted sender: remote images at once), `cid-map` (`{contentId: url}` of the inline images), `collapse-quotes` (true), `images-bar` (true: the "Show images" bar), `dark` (`auto`, `on`, `off`), `title`; emits `remote-images` (how many were hidden), `show-images` (the bar's button was pressed), `loaded` (`{height, blocked}`). In XML the `html-view` element. See Email bodies below |
+| `m-html-view` | an email or other untrusted HTML body in a frame sandboxed without scripts: `html` (or `text`, a text/plain body), `allow-remote` (a trusted sender: remote images at once), `cid-map` (`{contentId: url}` of the inline images), `collapse-quotes` (true), `images-bar` (true: the "Show images" bar), `dark` (`auto`, `on`, `off`), `title`; emits `remote-images` (how many were hidden), `show-images` (the bar's button was pressed), `loaded` (`{height, blocked}`), `compose` (a `mailto:` link was clicked: `{href, to, cc, bcc, subject, body}`, the fields it has; with no listener it opens as other links do). In XML the `html-view` element. See Email bodies below |
 | `m-list-views` | the views of a form-list (`views`, `view-board`, `view-calendar`, `view-tree`) and its peek pane (`peek-url`): the list in the default slot and its board, calendar or tree over the same rows. `rows` (the page's rows: the fields the views read as plain values, with `{field}_display` text), `board`, `calendar`, `tree` and `peek` (the settings below), `views`, `view`, `form-location` (the key of the `LIST_VIEW_` and `LIST_PEEK_` preferences), `reload` (an m-static-form-list's fetch), `info-url` (`/listViewColumns`); a card is the `card_{index}` slot, else the `card` slot with `{index, row}`; a tree row the `tree_{index}` slot, else the `tree` slot, with `{t, row}`. See List views below |
 | `m-list-tree` | the tree of `m-list-views` (`view-tree`): `tree` (the settings below), `items` (the page's rows as `{index, row}`), `pref-key`, `find` (the list's find without the names given), `post` (a transition's POST), `peekable`, `selected` and `peek-field`; emits `select` and `focusrow` (a row), `keys` (the rows shown, in order) and `moved`. See List views below |
 | `m-tree-lead` | the start of a tree row's first cell: `t` (`level`, `parent`, `open`, `loading`, `indent` px, `deep`, `toggle`) as the indent with the guide lines of the open branches, the level's number past the deepest indent, and the chevron (or the empty gutter of a row with no children) |
@@ -595,6 +595,9 @@ The account menu's **Appearance…** opens `m-appearance-dialog`. Each choice ap
 as the user's preference through `/apps/setPreference`; **Reset to defaults** clears the `THEME_*` keys. Browser zoom still scales
 the whole page; the sizes here are for the small and large text alone. The theme decides what the user may change (the policy,
 below): a locked choice has no control, and the dark mode toggle and the menu item go when nothing is left.
+What draws with colors it resolved (`m-chart`, a report panel's flame graph) draws again on a change of dark mode and on
+`moqui.appearanceState.revision`, which `applyAppearance` counts up when a scheme's sheet has loaded and when the accent or the
+user's tokens change, so a switch between two schemes of one mode recolors it.
 
 | Preference | Values | Applied as |
 |---|---|---|
@@ -832,11 +835,14 @@ are taken out first and cleaned as CSS), form or control, frame, object or embed
 `srcset`, `poster`, `ping`, `formaction` or data- attribute of the sender. `moqui.htmlView.process` then walks the result:
 
 - **Images.** `data:` images stay; `cid:` ones come from `cid-map`, whose URLs (this origin only, with the session) are read into
-  `data:` URLs first, since the frame shows no other; a remote (`http`, `https`, `//`) image is a placeholder of its size with its
+  `data:` URLs first, since the frame shows no other; a remote (`http`, `https`, or `//`, which takes the page's scheme as the
+  frame would, and is dropped where that is neither) image is a placeholder of its size with its
   alt text until "Show images" (the bar, or `allow-remote` set by the host for a trusted sender), and a tracking pixel (at most
   2 by 2) is dropped; a relative or `javascript:` source is dropped. `remote-images` reports the count, CSS backgrounds included.
-- **Links.** `http`, `https`, `mailto`, `tel` and anchors stay, with `target="_blank"` and `rel="noopener noreferrer"`; any other
-  `href` is removed (the text stays). A `target` elsewhere is removed.
+- **Links.** `http`, `https`, `mailto`, `tel` and anchors stay (a `//` one with the page's scheme), with `target="_blank"` and
+  `rel="noopener noreferrer"` but `mailto:`, which stays in the frame: the view's click listener on the frame's document emits it
+  as `compose` (`moqui.htmlView.mailto` reads it) for the host's composer (Inbox opens a new message to its address and
+  subject). Any other `href` is removed (the text stays). A `target` elsewhere is removed.
 - **CSS.** In style attributes and style blocks: remote `url()` only when images are allowed, no `@import`, `expression()`,
   `behavior` or `-moz-binding`, no fixed positions; backslash escapes are read first, so none hides a `url()`.
 - **Reply history.** The quoted part at the end (Gmail `gmail_quote`, Apple Mail and Thunderbird `blockquote type=cite`,
@@ -855,7 +861,7 @@ The host sizes the frame to `#m-hv-root` after it loads and again when the frame
 `ResizeObserver` from the host), an image loads or a quote opens: the frame is as tall as the message and the page scrolls,
 not the frame. Dark mode: a plain message (no colors or backgrounds of its own) takes light text on the dark card; a designed
 one stays on a light card (`m-html-view-card`). Without DOMPurify (the script blocked) the view shows the message's text. The
-pure parts (`imageSource`, `linkHref`, `css`, `isDesigned`, `autolink`, `textToHtml`, `quoteStart`, `quoteKind`, `collapse`,
+pure parts (`imageSource`, `linkHref`, `schemeRelative`, `mailto`, `css`, `isDesigned`, `autolink`, `textToHtml`, `quoteStart`, `quoteKind`, `collapse`,
 `process`, `splitStyles`, `csp`, `srcdoc`) are tested in `WebrootVue.qvt.htmlview.test.js` over a small fake DOM; the sandbox,
 the policy, Show images, the quote toggle, the height and dark mode are `gate3_browser.rs`
 `the_html_view_cleans_sandboxes_and_sizes_a_message_in_chromium` on the gallery's Message screen.
@@ -1662,6 +1668,8 @@ user-specific permission decisions.
 - **Mobile columns.** The template is the same for every request, so a form-list with `columns type="mobile"` holds a list for each column set,
   `<template v-if="_uiType === 'mobile'">` and the default under `v-else`: the client shows the one of the `_uiType` its request carries
   (`moqui.loadComponent` sends `mobile` below 600 px, and the screen package has the parameter), as the merged render picks it on the server.
+  The shell's `matchMedia("(max-width: 600px)")` listener loads the screen again when the window crosses 600 px (not on a Quasar mobile
+  platform, which is mobile at any width), so a resize shows the other set.
 - **An editable select's lookups.** The options of an `editable` select's `list-options` and `entity-options` are in the package by its id
   (`mqOpt_editable_{id}`; a form-single's in its `mqExtra_{form}`), and the template adds them to its `option` elements. It needs a plain id, and
   not in a form-list row (the report notes `editable-options` there).
