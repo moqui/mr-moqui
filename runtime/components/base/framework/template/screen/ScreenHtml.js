@@ -939,11 +939,11 @@
         };
 
         // a menu group (the item's group, a menu-group): the first of a run of items that share one is preceded by a caption, as the
-        // browser's and the terminal's drawers draw it; not a link, so a list item of no role of its own
+        // browser's and the terminal's drawers draw it; a plain list item with no link (a list's items stay list items)
         const groupCaption = (items, index) => {
             const group = items[index].group;
             if (!group || (index > 0 && items[index - 1].group === group)) return "";
-            return '<li class="menu-group" role="presentation">' + e(group) + "</li>";
+            return '<li class="menu-group">' + e(group) + "</li>";
         };
 
         const popupMenu = (n, moveTo) => {

@@ -127,7 +127,7 @@ fn subscreen_menus_tabs_and_panels() {
     // A menu group's caption comes before the first of its run of items, in the tabs and the popup alike: Main above
     // First, More above Second and not again above Third.
     let one = check_path("Menu", "", "menu-one", &[]);
-    let caption = |group: &str| format!(r#"<li class="menu-group" role="presentation">{group}</li>"#);
+    let caption = |group: &str| format!(r#"<li class="menu-group">{group}</li>"#);
     let tabs = &one[..one.find("<details").unwrap_or(one.len())];
     let at = |text: &str| tabs.find(text).unwrap_or_else(|| panic!("no {text} in {tabs}"));
     assert!(at(&caption("Main")) < at("First Tab"), "{tabs}");
