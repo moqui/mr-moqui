@@ -287,6 +287,13 @@ async fn dial(host: &str, port: u16, tls: bool) -> Result<H2Send, Error> {
 }
 
 impl PassSender for Sender {
+    fn names_site(&self, endpoint: &str, site: &str) -> bool {
+        if !matches!(parse_endpoint(endpoint), Ok(Endpoint::Edge)) {
+            return false;
+        }
+        crate::edge_link::hook::edge_server().is_some_and(|server| server.names_pass_site(site))
+    }
+
     fn call(&self, endpoint: &str, mut call: Call) -> Result<Reply, Error> {
         let endpoint = parse_endpoint(endpoint)?;
         let link = edge_link(&endpoint, &call)?;

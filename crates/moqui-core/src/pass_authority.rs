@@ -315,6 +315,13 @@ pub trait PassSender: Send + Sync {
     fn call(&self, endpoint: &str, call: Call) -> Result<Reply, Error>;
     fn download(&self, endpoint: &str, call: Call) -> Result<Result<Download, PassError>, Error>;
     fn upload(&self, endpoint: &str, call: Call, file: UploadFile) -> Result<Reply, Error>;
+    /// Whether `endpoint` is `edge:` and an active pairing's setup names PASS site `site` (two naming it count as
+    /// named, so the call goes down the link and is refused there). False for any other endpoint and on a node with no
+    /// edge link running. mr-pass reads it on an all-in-one node, where a site no pairing names is the server's own and
+    /// runs in its local mode (plans/Edge-Node2.md §4.1).
+    fn names_site(&self, _endpoint: &str, _site: &str) -> bool {
+        false
+    }
 }
 
 static SENDER: InstallSlot<dyn PassSender> = InstallSlot::new();

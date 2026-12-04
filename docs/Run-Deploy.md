@@ -2086,8 +2086,10 @@ node pairs and runs the wizard as with a dedicated edge node (above), and sees n
 - **XMPP.** The server's XMPP server keeps `xmpp-server@port` and `xmpp-server@tls-port`. Give the local node's domain tunnel ports
   of their own, such as `moqui_conf__edge__xmpp_port=5242` and `moqui_conf__edge__xmpp_tls_port=5243`, named in that domain's SRV records. A
   tunnel port the same as the server's own is off, with an error logged.
-- **PASS.** The server's mr-pass keeps its local authority (`pass@backend-url` is not `edge:`). PASS sites for the
-  local node are not served here yet.
+- **PASS.** With only the server's own sites, mr-pass keeps its local authority (`pass@backend-url` empty). To serve
+  the local node's sites too, set `moqui_conf__pass__backend_url=edge:`: a site the local node's Configure names goes
+  down the link to it, and every other site is the server's own and runs in local mode. The server's own sites are
+  its `public-site` bindings, which no local node may name (mr-pass `docs/Deployment.md`).
 - **Limits.** One paired node. Its load shares the server's CPU, bandwidth and media ports. The queue is in the
   server's database, so the server's backups cover it. Unpairing leaves the server's own services as they were.
 

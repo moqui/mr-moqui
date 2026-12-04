@@ -640,6 +640,29 @@ fn two_pairings_each_get_only_their_own_work() {
     assert_eq!(pass_node(edge, "SITE_B").as_deref(), Ok("B"));
     let unknown = pass_node(edge, "SITE_C").unwrap_err();
     assert!(unknown.contains("no paired node names PASS site SITE_C"), "{unknown}");
+    // names(siteId), which mr-pass reads on an all-in-one node to run a site no pairing names as the server's own
+    let names = |endpoint: &str, site: &str| {
+        in_context(edge, || {
+            Ok::<_, String>(
+                moqui_core::pass_authority::sender()
+                    .map_err(|err| err.message().to_string())?
+                    .names_site(endpoint, site),
+            )
+        })
+        .unwrap()
+    };
+    assert!(
+        names("edge:", "SITE_A") && names("edge:", "site_b"),
+        "a pairing's sites, in any case"
+    );
+    assert!(
+        !names("edge:", "SITE_C") && !names("edge:", ""),
+        "a site no pairing names"
+    );
+    assert!(
+        !names("grpc://127.0.0.1:9", "SITE_A"),
+        "only edge: names a pairing's site"
+    );
 
     // delegate: by the owner scope; with none, refused while both are linked
     assert_eq!(delegated(edge, Some(A)).as_deref(), Ok("A"));

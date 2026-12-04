@@ -1967,9 +1967,17 @@ impl EdgeServer {
         }
     }
 
+    /// Whether an active pairing's Configure names PASS site `site`; two naming it count as named, so a call for it
+    /// comes to [`Self::pass_link`] and is refused there. mr-pass asks it on an all-in-one node, where a site no
+    /// pairing names is the server's own and runs in mr-pass's local mode rather than going to the only pairing.
+    pub(crate) fn names_pass_site(&self, site: &str) -> bool {
+        !site.trim().is_empty() && !matches!(self.hosts.site_node(site), Ok(None))
+    }
+
     /// The link a PASS authority call for site `site` goes down (plans/Edge-Node2.md §4.1): the pairing whose Configure
     /// names the site (from the host table, which Configure, pairing and revoking load again); with none naming it,
-    /// the only pairing's, as before E16 (a pairing that names no sites). Refused when no pairing names the site and
+    /// the only pairing's, as before E16 (a pairing that names no sites); on an all-in-one node mr-pass runs such a
+    /// site in its local mode instead, as the server's own ([`Self::names_pass_site`]). Refused when no pairing names the site and
     /// several are paired, or when two name it. Of the pairing's members (§4.4): by the session handle while a sign-in
     /// is in progress (`session`), else the one with the fewest calls in flight.
     ///
