@@ -1692,13 +1692,13 @@
             if (sign === 0) return "neutral";
             return (good === "down" ? sign < 0 : sign > 0) ? "good" : "bad";
         };
-        // A number-card's sparkline as an inline svg, decoration beside the value it shows (aria-hidden): the numbers with commas
-        // (an empty or null place is a gap, other text left out, as the tui macro reads them), the path as moqui.sparklinePath draws it
-        // in a box 100 wide and 24 high (MoquiLib.js); nothing under two numbers.
+        // A number-card's sparkline as an inline svg, decoration beside the value it shows (aria-hidden): the numbers with commas, a
+        // place that is empty, null or not a number a gap that keeps its position (as the qvt m-number-card reads them), the path as
+        // moqui.sparklinePath draws it in a box 100 wide and 24 high (MoquiLib.js); nothing under two numbers.
         const sparkline = (text) => {
             if (!text) return "";
             const values = String(text).split(",").map((part) => (part.trim() === "" || part.trim() === "null" ? null : Number(part)))
-                .filter((value) => value === null || Number.isFinite(value));
+                .map((value) => (value !== null && Number.isFinite(value) ? value : null));
             const numbers = values.filter((value) => value !== null);
             if (numbers.length < 2) return "";
             const min = Math.min(...numbers), max = Math.max(...numbers);
