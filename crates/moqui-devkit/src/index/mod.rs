@@ -44,7 +44,7 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 pub use self::extract::{ArtifactRow, BindingRow, FileIndex, FileInfo, RefRow, ToKind};
-use self::resolve::Resolver;
+use self::resolve::{Resolver, ScreenRoots};
 use self::sources::{expand_source, refresh, refresh_locked, screen_rows_moved, source_change, stored_hash};
 use super::ArtifactKind;
 use moqui_core::context::{framework_thread, ExecutionContextFactory};
@@ -437,13 +437,18 @@ pub struct MemoryIndex {
     hashes: BTreeMap<String, (String, String)>,
     /// When the files were last read, in epoch milliseconds.
     changed_millis: i64,
+    /// The conf's root screens, which an absolute screen path is walked from ([`Resolver::set_roots`]).
+    roots: ScreenRoots,
 }
 
 impl MemoryIndex {
     /// Read every component file of `factory`.
     #[must_use]
     pub fn build(factory: &ExecutionContextFactory) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            roots: ScreenRoots::of(factory),
+            ..Self::default()
+        };
         // the conf's screen mounts, so a path through `/apps/...` walks them
         let mounts = rows::conf_mounts(&moqui_core::screen::ScreenFacade::of(factory).conf().screens);
         index.take(mounts.path.clone(), mounts.path, mounts.hash, mounts.index);
@@ -457,7 +462,10 @@ impl MemoryIndex {
     /// those of the components' own `MoquiConf.xml`s ([`rows::directory_mounts`]).
     #[must_use]
     pub fn of_files(factory: &ExecutionContextFactory, files: &[Located]) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            roots: ScreenRoots::of(factory),
+            ..Self::default()
+        };
         let roots = component_roots(files);
         let loaded = factory.components();
         let all_loaded = !roots.is_empty()
@@ -530,6 +538,7 @@ impl MemoryIndex {
         self.bindings
             .retain(|(_, binding)| !extract::is_expanded(&binding.origin));
         let mut resolver = Resolver::default();
+        resolver.set_roots(self.roots.clone());
         for artifact in &self.artifacts {
             resolver.add(artifact);
         }
@@ -1247,6 +1256,8 @@ pub fn build_files(
         *lock(&state.resolver) = resolver;
         *lock(&state.loaded) = Some((generation, hashes.clone()));
     }
+    // read each build: a conf reload may have changed them
+    lock(&state.resolver).set_roots(ScreenRoots::of(factory));
     let mut report = BuildReport {
         files: files.len(),
         ..BuildReport::default()

@@ -25,9 +25,11 @@
 //! ends the path (the rest is extra path). `Name.<mode>` is the screen or transition `Name` in a render mode. At a
 //! screen with `allow-extra-path` a segment it has nothing for ends the path there, the rest extra path. A transition of
 //! several methods is the request's ([`Method`]: `get` for a link or response, `post` for a form), else the one of any
-//! method, else the first. A path starting with `/` is walked from the webroot screen, and one starting with `//` is
-//! searched for under it as Moqui's `findSubscreenPath` does. A path that cannot be walked, or that `..` walks from more
-//! than one parent to different artifacts, stays unresolved. A reference to a transition of its own screen by name goes
+//! method, else the first. A path starting with `/` is walked from the root screen the screen it is in sits under (a
+//! wrapper `root-screen` of the conf, else `webroot.xml`), and one starting with `//` is searched for under it as Moqui's
+//! `findSubscreenPath` does; a wrapper root leaves a first name it does not have to `webroot.xml` as the server does
+//! (`framework-routes="include"`, or a shared static file's name). A path that cannot be walked, or that `..` walks from
+//! more than one parent to different artifacts, stays unresolved. A reference to a transition of its own screen by name goes
 //! to a subscreen of that name first, as the walk does.
 //!
 //! An entity-auto name (`create#moqui.example.Example`) that no file defines a service for gets a derived service
@@ -49,6 +51,8 @@ pub use expand::{path_seed, Expansion, FormCall};
 pub use family::{ExcludeOf, NameDependents, NameEdit};
 
 use std::collections::{HashMap, HashSet};
+
+use moqui_core::screen::info::{self, FrameworkRoutes};
 
 use super::extract::{
     parameter_id, short_of, ArtifactRow, BindingRow, RefRow, ToKind, CALLS_MARK, CONF_ITEM, DERIVED_PATH,
@@ -116,6 +120,33 @@ pub struct Resolver {
     patterns: HashMap<String, Vec<(ToKind, String, moqui_lib::object::CompiledRegex)>>,
     /// An entity's relationships by its full name, for a view's `member-relationship` ([`Self::relationship`]).
     relationships: HashMap<String, Vec<Relation>>,
+    /// The conf's root screens ([`Self::set_roots`]): an absolute path in a screen under one is walked from it.
+    roots: ScreenRoots,
+}
+
+/// The root screens of the conf's webapps, as the artifact index walks an absolute screen path (`/apps/...`,
+/// `//Name`) from them.
+#[derive(Clone, Debug, Default)]
+pub struct ScreenRoots {
+    /// The default root (`moqui_core::screen::info::default_root`), `webroot.xml` when not set.
+    pub default: Option<String>,
+    /// Each `root-screen`'s location with its `framework-routes` (`moqui_core::screen::info::all_roots`).
+    pub roots: Vec<(String, FrameworkRoutes)>,
+}
+
+impl ScreenRoots {
+    /// The roots of `factory`'s conf.
+    #[must_use]
+    pub fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Self {
+        Self {
+            default: Some(info::default_root(factory)),
+            roots: info::all_roots(factory),
+        }
+    }
+
+    fn default_root(&self) -> &str {
+        self.default.as_deref().unwrap_or(moqui_core::screen::ROOT_SCREEN)
+    }
 }
 
 /// A relationship of an entity, as its artifact names it (`relationship:<entity>@<[title#]related>`).
@@ -143,9 +174,6 @@ struct Item {
 
 /// How deep a screen path's walk or search goes, as Moqui's.
 const FIND_DEPTH: usize = 24;
-
-/// The root screen an absolute screen path (`/apps/...`) is walked from.
-const WEBROOT_SCREEN: &str = "component://webroot/screen/webroot.xml";
 
 impl Resolver {
     /// Know `artifact`.
@@ -762,20 +790,137 @@ impl Resolver {
     pub fn screen_path_as(&self, from: &str, path: &str, method: Method) -> Option<String> {
         let path = path.trim();
         let path = path.split(['?', '#']).next().unwrap_or_default();
-        if let Some(rest) = path.strip_prefix("//") {
-            let names = path_segments(rest, false);
-            return self.sparse(&self.screen(WEBROOT_SCREEN)?, &names, 0, &mut HashSet::new(), method);
-        }
-        let (start, segments) = match path.strip_prefix('/') {
-            Some(rest) => (self.screen(WEBROOT_SCREEN)?, path_segments(rest, false)),
-            None => (self.screen(from)?, path_segments(path, true)),
+        let absolute = path.strip_prefix('/');
+        let Some(rest) = absolute else {
+            return self.walk_from(&self.screen(from)?, &path_segments(path, true), method);
         };
-        let mut found = Vec::new();
-        self.walk(&start, &segments, 0, &mut found, method);
+        // a screen under several roots (a shared one): the one artifact the path names from each, else none
+        let mut found: Vec<String> = Vec::new();
+        for root in self.roots_of(from, rest) {
+            let target = match rest.strip_prefix('/') {
+                Some(sparse) => self.sparse(&root, &path_segments(sparse, false), 0, &mut HashSet::new(), method),
+                None => self.walk_from(&root, &path_segments(rest, false), method),
+            };
+            if let Some(target) = target {
+                if !found.contains(&target) {
+                    found.push(target);
+                }
+            }
+        }
         match found.len() {
             1 => found.pop(),
             _ => None,
         }
+    }
+
+    /// The one artifact `segments` walk to from the screen at `start`, or none when a `..` reaches several.
+    fn walk_from(&self, start: &str, segments: &[&str], method: Method) -> Option<String> {
+        let mut found = Vec::new();
+        self.walk(start, segments, 0, &mut found, method);
+        match found.len() {
+            1 => found.pop(),
+            _ => None,
+        }
+    }
+
+    /// Set the conf's root screens, which an absolute path is walked from ([`Self::roots_of`]).
+    pub fn set_roots(&mut self, roots: ScreenRoots) {
+        self.roots = roots;
+    }
+
+    /// The roots an absolute path (`rest` after its first `/`) in the screen at `from` is walked from, as the server
+    /// picks one (`moqui_core::screen::root_for_path`): each root `from` sits under, else the default root; and for a
+    /// wrapper root, the default root in its place for a first name it does not have when that name is a shared static
+    /// file's (not in a `//` search) or the root has `framework-routes="include"`. Under `refuse` or neither, the
+    /// wrapper's own.
+    fn roots_of(&self, from: &str, rest: &str) -> Vec<String> {
+        let default = self.roots.default_root();
+        let mut out: Vec<String> = Vec::new();
+        let mut push = |root: Option<String>| {
+            if let Some(root) = root.filter(|root| !out.contains(root)) {
+                out.push(root);
+            }
+        };
+        let wrappers: Vec<(&str, FrameworkRoutes)> = self
+            .roots
+            .roots
+            .iter()
+            .filter(|(location, _)| location != default)
+            .map(|(location, routes)| (location.as_str(), *routes))
+            .collect();
+        let under = if wrappers.is_empty() {
+            Vec::new()
+        } else {
+            self.roots_above(from, default, &wrappers)
+        };
+        if under.is_empty() {
+            push(self.screen(default));
+            return out;
+        }
+        let sparse = rest.starts_with('/');
+        let names = path_segments(rest.trim_start_matches('/'), false);
+        for root in under {
+            let routes = wrappers
+                .iter()
+                .find(|(location, _)| *location == root)
+                .map_or(FrameworkRoutes::Own, |(_, routes)| *routes);
+            let leaves = names.first().is_some_and(|first| {
+                let shared = !sparse && moqui_core::web::reserved::is_static(first);
+                (shared || routes == FrameworkRoutes::Include) && !self.root_has(&root, first)
+            });
+            push(if leaves { self.screen(default) } else { Some(root) });
+        }
+        out
+    }
+
+    /// The root screens the screen at `from` sits under: itself when it is one, else each one an ancestor is, by
+    /// [`Self::parents`]; a walk up stops at a root. The default root among them counts as a root too.
+    fn roots_above(&self, from: &str, default: &str, wrappers: &[(&str, FrameworkRoutes)]) -> Vec<String> {
+        let is_root = |location: &str| location == default || wrappers.iter().any(|(root, _)| *root == location);
+        let Some(start) = self.screen(from) else {
+            return Vec::new();
+        };
+        let mut found: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut level = vec![start];
+        for _ in 0..=FIND_DEPTH {
+            let mut next = Vec::new();
+            for screen in level {
+                if !seen.insert(screen.clone()) {
+                    continue;
+                }
+                if is_root(&screen) {
+                    if !found.contains(&screen) {
+                        found.push(screen);
+                    }
+                    continue;
+                }
+                next.extend(self.parents(&screen));
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        found.sort();
+        found
+    }
+
+    /// Whether the root screen at `root` has the first name `first` of a path, as the server asks
+    /// (`moqui_core::screen::root_has`): a subscreen or transition of it (with or without a render-mode extension), or a
+    /// walk it leaves to itself (`allow-extra-path`, a `no-sub-path` item).
+    fn root_has(&self, root: &str, first: &str) -> bool {
+        let before = first
+            .split_once('.')
+            .map(|(before, _)| before)
+            .filter(|before| !before.is_empty());
+        self.has_child(root, first)
+            || before.is_some_and(|before| self.has_child(root, before))
+            || self.extra_path.contains(root)
+            || self
+                .items
+                .get(root)
+                .is_some_and(|items| items.iter().any(|item| item.no_sub_path))
     }
 
     /// Walk `segments` from the screen at `at`, adding each artifact a walk ends at to `found` (more than one only when
