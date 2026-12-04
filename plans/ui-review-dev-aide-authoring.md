@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Dev AIDE artifact authoring
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| DEVA-08 · Nested service parameters | `deb7504e1` | Find a service with nested auto-parameters in Artifacts. Compare the displayed nested names and directions with the service definition. Try a valid nested input on a harmless service and inspect the returned fields. |
+
 **November 28.** [DEVA-UI-003 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [DEVA-B03](#deva-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

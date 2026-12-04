@@ -1,5 +1,13 @@
 # MR Moqui — UI review: System administration
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| SYS-05 · Theme administration | `feda816d8`, `21cf1f201` | Open Settings → Themes. Select a disposable theme override, compare its light and dark contrast rows, save a color and reopen the theme. Compare the shell in another window, then remove the test override. |
+| SYS-03/04/15 · Groups, keys and access reports | `4144a1520`, `b428893f5`, `b46c2cf37` | Find the same group by name and ID. Open Security → Keys and Access → Secret access and Access review. Inspect lifecycle status, date controls and an ordinary scoped report, save the selected date and compare a historical membership with its current state. Keep key material out of receipts. |
+| SYS-10/11 · Notification audience | `02767b61a`, `017b33c3e` | Open Topics and inspect the detail of a private topic and WebServletError. Compare the audience description and actual fixture subscriptions. On a disposable manual job, inspect the recorded run and its completion before requesting another. |
+
 **November 29.** [Services and ports live walk and SYS-UI-004 recheck](#sys-b08--services-and-ports).
 
 **Active pass · November 26.** [SYS-B04](#sys-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

@@ -1,5 +1,15 @@
 # MR Moqui — UI review: Shared shell and Gallery
 
+## December 4 browser review
+
+The inventory comparison starts at `bc4a5dd57` and ends at `0c3481efd`. The November 29 System, AI and Maps receipts supersede the November 27 baseline on the branches they exercised. The ten area files name the new checks and affected retests. Use the [common review protocol](#common-review-protocol) and keep historical outcomes with their original builds.
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| SH-03 · Themes and drawer | `ec6ac6f3a`–`feda816d8`, `b4a092348` | Open Preferences, choose a scheme, change light/dark, then select a theme that locks appearance settings. Resize and collapse the navigation drawer, follow the selected path and reload. Verify the stored choice, readable active item, rail labels and which controls remain editable. |
+| SH-04/10 · Responsive grid and shared wiki | `deb7504e1` | Keep a filtered Gallery List open across the mobile breakpoint. Check that the displayed columns change without losing the filter. Open the same disposable Gallery Editor page in two sessions, type in each, save a version and reopen it from history. |
+| SH-13 · Assist | `57ece1dd8`, `ade23634d`, `685d41dfb`, `2acf9e00d` | Open Assist on an ordinary page. Inspect what context can be withheld, inspect history filters, rename and reopen a conversation. With a deterministic local agent, follow a record chip, decline a proposed save, then approve a fresh proposal and independently reopen its record. Check the phone page/canvas switch and Translate language picker. |
+
 **Current review · November 29.** First live walks of the new screens are in [System](ui-review-system.md#sys-b08--services-and-ports), [AI and integrations](ui-review-system-ai-integrations.md#ai-b07--agent-editor-and-a2a-tasks) and [Maps](ui-review-maps.md#map-b04--live-sharing-and-offline-packages). The [November 28 recheck](#november-28-finding-recheck) records the previous batch’s six fixes.
 
 **Review update — 2026-11-25.** SH-B04 records the latest live evidence. The activity ledger identifies the branches still open.

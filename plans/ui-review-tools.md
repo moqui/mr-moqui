@@ -1,5 +1,12 @@
 # MR Moqui — UI review: Tools
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| TOOL-08 · File export | `9816b4aa4`, `a2f173160` | Open Data → Export, choose one small fixture entity and file output. Use a relative name under runtime/export, submit and independently inspect the generated file and records. Compare the name shown by Auto Edit's export form. |
+| TOOL-11/15 · Monitor handoff | `5edd4d754` and the changes to Schema/Entity and ServiceDetail | Open the detail for a known entity and service. Follow each Performance in Monitor link, check its retained artifact or service filter, then use Back to return to the source. |
+
 **November 28.** [TOOL-UI-008 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [TOOL-B04](#tool-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

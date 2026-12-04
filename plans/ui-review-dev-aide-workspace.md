@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Dev AIDE workspace and collaboration
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| DEVW-03/04 · Diff editor keys | `cf7cc58a8` | In a writable disposable workspace, change the editor keymap. Open a file and its diff, use the same navigation command in each and confirm the cursor moves consistently without changing the file. |
+
 **Active pass · November 26.** [DEVW-B03](#devw-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
 
 **Review update — 2026-11-25.** DEVW-B02 records the latest live evidence. The activity ledger identifies the branches still open.

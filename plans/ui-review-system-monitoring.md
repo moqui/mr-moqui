@@ -1,5 +1,11 @@
 # MR Moqui — UI review: System monitoring and recovery
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| MON-01/05 · Filtered entry from Tools | Schema/Entity, Service/ServiceDetail and Monitor/{Artifacts,Services,Operations} since `bc4a5dd57` | Use the Tools handoff in TOOL-11/15. Record the selected filter and time range at the destination and inspect a matching operation when data exists. Switch appearance while the report is mounted and check that its series and labels remain readable. |
+
 **November 28.** [MON-UI-003 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [MON-B04](#mon-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

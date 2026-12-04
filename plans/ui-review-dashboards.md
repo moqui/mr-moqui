@@ -1,5 +1,12 @@
 # MR Moqui — UI review: Dashboards
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| DASH-01/03 · Chart appearance | `deb7504e1` | Open a dashboard with a populated chart. Switch light/dark while it remains mounted. Compare series, axis labels, tooltip and selected filters before and after. |
+| DASH-10 · Alert delivery | `10931112d`, `fb5f91fb8` | Open Alerts, evaluate a disposable rule with a local receiver and inspect its history. Compare the displayed evaluation and captured delivery for the same group after the next evaluation. |
+
 **Active pass · November 26.** [DASH-B03](#dash-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
 
 **Review update — 2026-11-25.** DASH-B02 records the latest live evidence. The activity ledger identifies the branches still open.

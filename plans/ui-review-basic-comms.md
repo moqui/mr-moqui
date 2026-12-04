@@ -1,5 +1,14 @@
 # MR Moqui — UI review: BasicComms
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| COM-04 · Compose navigation | `ff4ab2b32`, `a236953f9` | Type a unique draft, leave by Back, reopen from Drafts and compare subject/body. With loopback capture enabled, send while navigating away, revisit via Back and Close, then count the matching Sent row, draft and captured delivery. |
+| COM-07/08 · Chat composer and room | `20721d5dc`, `37a90530b`, `5c65b3dbd`, `183b906c1` | Open a fixture room, compare its avatar in the list and header, type a suggestion trigger and accept or dismiss it by keyboard. Schedule a message, reopen the scheduled list, send now and verify one timeline entry. Walk invite/join, add by phone, spam/blocked and personal Stickers from their user entry points. |
+| COM-09/10/14 · Devices and networks | `b76605e85`, `b22ae5699`, `93d8bc489`, `b6982b98a` | Open Devices and Settings → Chat/JMP commands. Compare offered actions with configured devices and bridges, issue then revoke a disposable contacts credential, and observe an incoming verification request outside the encrypted room with a second browser identity. Record the named missing network when a command needs a paired account. |
+| COM-11/13/15 · Call and presenter | `6fc391171`, `c2807eafe`, `f738487d5`, `4986da0dc` | Open Dialer and Call Handling. Inspect silence-unknown and the available lines. From a local two-party call inspect the narrow full-screen banner, hang-up bar and presenter availability. With a ready worker, invite, pause and reclaim the stage and verify the other participant sees the change. |
+
 **November 28.** [COM-UI-040 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [COM-B12](#com-b12--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

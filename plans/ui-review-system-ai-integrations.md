@@ -1,5 +1,14 @@
 # MR Moqui — UI review: System AI and integrations
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| AI-03/04/06 · Agent and A2A audit | `bde9ee276`, `b6a53477a`, `2e2b546d1` | Inspect Agents, a manager/worker relationship, Conversations, Runs and A2A Tasks. Recheck AI-UI-007 on a populated list: read status and dates, follow the same run, and compare the decision or feedback with its conversation. |
+| AI-01 · Presenter operations | `d8831483b`, `c2807eafe` | Open LLM → Presenters. Compare session count, worker readiness and the call participant’s view. Only with a disposable live session, end that presenter and confirm the same call loses its stage. |
+| AI-16/18 · Voice and chat administration | `93d8bc489`, `aac96af51`, `7c4c35f78` | From System open Voice → Spam, Chat Bridges, Chat Stickers, Mesh Admin and Push Health. Inspect configured and empty states, compare the disposable sticker pack with the personal picker and trace a synthetic delivery or radio health row to its source when available. |
+| AI-19/20 · Edge setup and routes | `4434aeb48`, `6eb7e6e14` | Inspect Edge Clients → Balancing, Domains, Edge Cluster and Ports. Revisit the pairing wizard and status with the link down. When a local trusted pair and front are available, compare its advertised mail/DNS settings and member status on both sides. |
+
 **November 29.** [Agent editor and A2A Tasks live walk and AI-UI-007 recheck](#ai-b07--agent-editor-and-a2a-tasks).
 
 **Active pass · November 26.** [AI-B03](#ai-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
