@@ -1,5 +1,21 @@
 # MR Moqui — UI review: Maps
 
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| MAP-09 · Source and audience of a share | `aac96af51`, `e69e6122d` | Open Browse and My Shares. From a disposable share with a linked radio, enable mesh positions, compare the source label as a viewer, then disable and stop sharing. Revisit the previously checked XMPP audience using a synthetic peer; record whether a later position reaches the viewer. |
+| MAP-10 · Offline package and saved place | `dddaac0a3`, `f82fad8c5` | From Offline, estimate a small package with a selected style. Check the retained form and displayed asset estimate against MAP-UI-002/003. Follow a saved-place refusal in Browse and inspect recovery. A native install and reconnect require a provisioned offline store. |
+
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| MAP-09 | Blocked for audience verification | My Shares showed no active shares. Browse opened Live location and the share dialog with people, groups, guest link and precision choices. Browser approval review rejected creating the guest link because the recipient scope was unspecified. Receiver, mesh and XMPP delivery remain unverified. |
+| MAP-10 | Passed MAP-UI-002/003 | With no registered archive, Estimate explained the prerequisite. After registering a small harbor archive, Estimate retained the name, bounds and cleared Your places choice and reported 875 KiB for five tiles. Build reached “Ready · 45 files, 891 KiB”. The stored ZIP measured 912,062 bytes, contained the style, sprites and fonts, and omitted places.geojson. The browser download timed out. Saved-place refusal, native install and reconnect remain open. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **November 29.** The three offline Maps findings passed their [live fix recheck](#november-29-fix-recheck) after the [first walk](#map-b04--live-sharing-and-offline-packages).
 
 **November 28.** [MAP-UI-001 passed its live recheck.](#november-28-finding-recheck)

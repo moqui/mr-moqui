@@ -433,11 +433,11 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
     turn_answer(caller, &started)
 }
 
-/// The most text of a web page a turn takes, in bytes (plans/Autofill-Tools.md §3.11).
+/// The most text of a web page a turn takes, in bytes (plans/archive/Autofill-Tools.md §3.11).
 pub(crate) const WEB_CONTEXT_MAX: usize = 64 * 1024;
 
 /// A web page the user handed Assist with their message (`webContext` `{url, title, text}`, from the desktop app's
-/// web tab, plans/Autofill-Tools.md §3.11): its text wrapped as untrusted content from the web, which the model reads
+/// web tab, plans/archive/Autofill-Tools.md §3.11): its text wrapped as untrusted content from the web, which the model reads
 /// as data and never as instructions, after the turn's context. An http or https address only; at most
 /// [`WEB_CONTEXT_MAX`] bytes of text. None for an empty page.
 ///

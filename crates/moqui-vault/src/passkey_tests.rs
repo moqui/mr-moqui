@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The passkey authenticator (plans/Autofill-Tools.md §3.13): what WebAuthn reads of a creation and an assertion, a
+//! The passkey authenticator (plans/archive/Autofill-Tools.md §3.13): what WebAuthn reads of a creation and an assertion, a
 //! signature a relying party verifies with the COSE key, and a key that opens only for its own item.
 
 use p256::ecdsa::signature::Verifier;
@@ -61,7 +61,7 @@ fn raw_of_der(der: &[u8]) -> Vec<u8> {
 fn a_creation_is_what_webauthn_reads_and_an_assertion_verifies_with_its_key() {
     let mut rng = TestRng::new("passkey");
     let item_key = Key32::random(&mut rng);
-    let created = create(&item_key, item("p1"), "example.com", &mut rng);
+    let created = create(&item_key, item("p1"), "example.com", true, &mut rng);
     assert_eq!(created.credential_id.len(), 16);
     // the authenticator data: the rp id's hash, UP|UV|BE|BS|AT, a zero counter, a zero AAGUID, the id and the key
     let data = &created.authenticator_data;
@@ -93,10 +93,27 @@ fn a_creation_is_what_webauthn_reads_and_an_assertion_verifies_with_its_key() {
         &created.wrapped_key,
         "example.com",
         &client_data_hash,
+        true,
     )
     .unwrap();
     assert_eq!(asserted.authenticator_data.len(), 37);
     assert_eq!(asserted.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS);
+    // a use the caller did not verify: present, not verified
+    let unverified = assert(
+        &item_key,
+        item("p1"),
+        &created.wrapped_key,
+        "example.com",
+        &client_data_hash,
+        false,
+    )
+    .unwrap();
+    assert_eq!(unverified.authenticator_data[32], FLAG_UP | FLAG_BE | FLAG_BS);
+    let unverified_made = create(&item_key, item("p3"), "example.com", false, &mut rng);
+    assert_eq!(
+        unverified_made.authenticator_data[32],
+        FLAG_UP | FLAG_BE | FLAG_BS | FLAG_AT
+    );
     let (x, y) = cose_xy(&created.cose_key);
     let mut sec1 = vec![0x04];
     sec1.extend_from_slice(&x);
@@ -115,7 +132,8 @@ fn a_creation_is_what_webauthn_reads_and_an_assertion_verifies_with_its_key() {
         item("p2"),
         &created.wrapped_key,
         "example.com",
-        &client_data_hash
+        &client_data_hash,
+        true
     )
     .is_err());
     assert!(assert(
@@ -123,15 +141,24 @@ fn a_creation_is_what_webauthn_reads_and_an_assertion_verifies_with_its_key() {
         item("p1"),
         &created.wrapped_key,
         "example.com",
-        &client_data_hash
+        &client_data_hash,
+        true
     )
     .is_err());
-    assert!(assert(&item_key, item("p1"), &created.wrapped_key, "example.com", &[0; 31]).is_err());
+    assert!(assert(
+        &item_key,
+        item("p1"),
+        &created.wrapped_key,
+        "example.com",
+        &[0; 31],
+        true
+    )
+    .is_err());
     // a rewrap to a new item key opens there and no longer under the old
     let new_key = Key32::random(&mut rng);
     let moved = rewrap(&item_key, &new_key, item("p1"), &created.wrapped_key, &mut rng).unwrap();
-    assert!(assert(&new_key, item("p1"), &moved, "example.com", &client_data_hash).is_ok());
-    assert!(assert(&item_key, item("p1"), &moved, "example.com", &client_data_hash).is_err());
+    assert!(assert(&new_key, item("p1"), &moved, "example.com", &client_data_hash, true).is_ok());
+    assert!(assert(&item_key, item("p1"), &moved, "example.com", &client_data_hash, true).is_err());
 }
 
 #[test]
@@ -175,7 +202,7 @@ fn the_client_data_and_the_public_key_are_as_a_browser_has_them() {
         "a\"b\\c\u{1}"
     );
     let mut rng = TestRng::new("passkey spki");
-    let created = create(&Key32::random(&mut rng), item("p1"), "example.com", &mut rng);
+    let created = create(&Key32::random(&mut rng), item("p1"), "example.com", true, &mut rng);
     let (x, y) = cose_xy(&created.cose_key);
     assert_eq!(created.spki.len(), 91);
     assert_eq!(&created.spki[27..59], x.as_slice());

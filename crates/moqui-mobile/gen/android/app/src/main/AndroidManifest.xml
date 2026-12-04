@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The incoming call (MT2, CallManager.kt): the ring's notification (asked at run time on Android 13+, once an
         account is signed in), its full-screen screen over the lock screen (Android 14+ lets the user turn it off: a
@@ -58,13 +59,19 @@
     <!-- The vault's device memory key asks for the phone's lock or a biometric through BiometricPrompt (KeyVault.kt),
          which refuses an app without this (a normal permission, granted at install). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- androidx.biometric (a dependency of androidx.credentials, the Credential Manager provider) asks for the old
+         fingerprint permission, for Android 8 and 9's FingerprintManager; the app's prompt is BiometricPrompt alone. -->
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
     <!-- A page's navigator.vibrate (Chat's swipe to reply, Send later's long press, the message sheet): the WebView
          vibrates only for an app that declares this (a normal permission, granted at install), and does nothing
          otherwise. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The camera app for a page's file input with capture (Chat's Attach › Camera, RustWebChromeClient's
          showImageCapturePicker and showVideoCapturePicker): Android 11+ hides other apps from this one unless it names
-         what it asks for, so resolveActivity found no camera and the page got the photo picker instead. -->
+         what it asks for, so resolveActivity found no camera and the page got the photo picker instead.
+         The browsers whose site the autofill service takes (moqui_vault::fill::app::KNOWN_BROWSERS): the service reads
+         the signing certificates of the app it fills, which Android hides from it too (AppsFilter BLOCKED), so it
+         answered no browser at all. -->
     <queries>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
@@ -72,6 +79,20 @@
         <intent>
             <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
+        <package android:name="com.android.chrome" />
+        <package android:name="com.chrome.beta" />
+        <package android:name="com.chrome.dev" />
+        <package android:name="com.chrome.canary" />
+        <package android:name="org.chromium.chrome" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="org.mozilla.firefox_beta" />
+        <package android:name="org.mozilla.fenix" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.opera.browser" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="com.vivaldi.browser" />
+        <package android:name="com.duckduckgo.mobile.android" />
     </queries>
     <!-- The account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
          location; before Android 12 a scan needs the precise location above) and connecting, asked with the app's
@@ -159,16 +180,25 @@
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/mesh_usb_devices" />
-            <!-- Text and links any app shares (plans/Autofill-Tools.md §3.12, src/share.rs): the shell's Share to; a link to
-                one of a build's own hosts still opens as a link (MainActivity.shared). -->
+            <!-- Text, links, images and files any app shares (plans/archive/Autofill-Tools.md §3.12, src/share.rs): the shell's
+                Share to; a link to one of a build's own hosts still opens as a link (MainActivity.shared). The files are
+                copied by SharedFiles within ShareRules' limits, from another app's content: address only. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 
-        <!-- The vault's autofill service (plans/Autofill-Tools.md §3.12, src/autofill.rs): bound by the OS only; from Android 11,
+        <!-- The vault's autofill service (plans/archive/Autofill-Tools.md §3.12, src/autofill.rs): bound by the OS only; from Android 11,
             where the vault's device memory key opens (values-v30/bools.xml). -->
         <service
             android:name=".MoquiAutofillService"
@@ -190,6 +220,31 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.autofill"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+        <!-- The vault as a Credential Manager provider of passwords and passkeys (plans/archive/Autofill-Tools.md §3.12, §3.13,
+            src/passkey.rs): bound by the OS only; from Android 14 (values-v34/bools.xml). -->
+        <service
+            android:name=".MoquiCredentialProviderService"
+            android:enabled="@bool/credential_provider_enabled"
+            android:label="@string/autofill_label"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/credential_provider" />
+        </service>
+        <!-- The provider's entries open this (CredentialActivity.kt): the unlock, a sign-in's answer, a save; its own
+            task, no WebView. -->
+        <activity
+            android:name=".CredentialActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|smallestScreenSize"
+            android:taskAffinity="${applicationId}.credential"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 
         <!-- The ring on the screen, over the lock screen; its own task, so it never shows the app's pages. -->

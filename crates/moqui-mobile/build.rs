@@ -108,6 +108,7 @@ const COMMANDS: &[&str] = &[
     "call_status",
     "opened_links",
     "site_sign_in",
+    "share_send",
     // the phone APK's (plans/archive/Comms-Messaging2.md §2, §3), in every build: each answers unavailable without its feature,
     // so the ACL never names a permission a build lacks
     "sim_state",

@@ -335,8 +335,8 @@ static files only). The checks, as found and as built:
 3. **Framework routes.** `refuse` refuses the token routes and the servlets in `public_site::refuses_framework_route`
    (no service call), the host routes (sockets, `/dav`, `/health`, `/metrics`, the LLM and channel routes) by a
    `route_layer` in `http.rs`, and the HTTPS listener's gRPC services (`grpc_routes` sends the call to the router). Git
-   at a public site's page URL still passes on a public site's host, by the `GitPageRequest` mark the rewrite sets; a
-   request to `/git/` there does not. A conf with an invalid host pattern refuses (fails closed). `/Login`, `/apps`,
+   at a public site's page URL still passes on a public site's host, by the `GitPageRequest` mark the rewrite sets, and
+   so do `/git/` and `/ci/runner/` (`moqui_core::web::reserved::served_on_refusing_host`, Dogfood §4). A conf with an invalid host pattern refuses (fails closed). `/Login`, `/apps`,
    `/rest` and the rest of `webroot.xml` are not in the wrapper's tree, so they are Not Found already.
 4. **Error screens.** The error screen of the host's own root, else the default root's.
 5. **Links.** `ec.web.getWebappRootUrl` in a request uses the request's host only when the whole header is a plain

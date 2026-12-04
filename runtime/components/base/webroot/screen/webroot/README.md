@@ -34,6 +34,12 @@ the html render mode, comes to use another file, add the file to that list.
 | `find.xml` | not a file but the `/find/rank` transition: ranks a page's sentences against a query for `js/MoquiFind.js` ([Semantic find](../../../../../../docs/ui/Semantic-Find.md)) |
 | `ReAuth.xml` | not a file but the `/ReAuth` transitions: the recent sign-in check and the re-authentication of sensitive actions (`js/WebrootReAuth.js`, [Recent sign-in](../../../../../../docs/security/Recent-Auth.md)) |
 
+The editable classic Moqui mark is [images/pwa-icon.svg](images/pwa-icon.svg). From the repository root run
+`python3 scripts/export-logo.py` with the project's Tauri CLI and Python Pillow (12.1.1 for these exports) to regenerate the web assets,
+desktop PNG/ICO/ICNS and Android launcher resources. Ordinary icons use transparency, including the web push
+badge and Android notification silhouette. The maskable web and Apple touch exports use a navy background so
+launchers can crop the tile around the mark.
+
 ## Built browser libraries (`libs/`)
 
 `./moq build-js` installs the locked npm projects and verifies the generated assets. `libs/MANIFEST.json` records file

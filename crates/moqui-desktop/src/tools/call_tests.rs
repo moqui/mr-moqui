@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The call controls (plans/Autofill-Tools.md §3.9): the call the page tells, the key's action, the scripts the host
+//! The call controls (plans/archive/Autofill-Tools.md §3.9): the call the page tells, the key's action, the scripts the host
 //! runs in the page, and the mini window's commands, which are its webview's alone.
 
 use std::collections::BTreeMap;

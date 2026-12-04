@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chrome of the web tabs (plans/Autofill-Tools.md §3.1, D2): the app's own bundled page (`splash/chrome.html`)
+//! The chrome of the web tabs (plans/archive/Autofill-Tools.md §3.1, D2): the app's own bundled page (`splash/chrome.html`)
 //! in a webview of the main window above the tabs, with the tab strip, the address line, the page's actions, the
 //! side panel's button, the shell's counts and the call chip. It is not a server's page, so what it says about a site
 //! does not depend on code a server sent. Its `browser_*` commands are its webview's alone, on its own page.

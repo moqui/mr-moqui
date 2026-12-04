@@ -235,6 +235,28 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
 - **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android track](archive/Mobile-Desktop.md#android-track-md6)).
   Reopen it only if the phone's checks find one.
+- **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):
+  - The browser extension (AT9, [§3.14](archive/Autofill-Tools.md#314-the-browser-extension)): a content script and a
+    toolbar popup over native messaging to the desktop app, which keeps the vault session and the rules; without the
+    app it is a product of its own.
+  - Passkey import and export by the FIDO credential exchange format (CXF).
+  - iOS: the Credential Provider and Share extensions, after the iOS app; an in-app browser on Android
+    ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
+  - HTTP authentication in web tabs and a location refusal reaching the page: built against CEF 154, which never
+    calls the runtime for the first and does not answer the second's request in flight; check again with each CEF
+    update ([§9 item 16](archive/Autofill-Tools.md#9-at0-findings)).
+  - Safe Browsing or another blocklist for web tabs, which today have none ([§7.4](archive/Autofill-Tools.md#7-open-points)).
+  - Whether an organization may ask for more use events than D8's, and a user's view of their own use on the device
+    ([§7.6](archive/Autofill-Tools.md#7-open-points)).
+  - The global keys through the desktop portal's GlobalShortcuts where XWayland does not pass keys to X11 grabs
+    (GNOME), if a person's check finds it so ([§7.5](archive/Autofill-Tools.md#7-open-points)).
+  - On Android: filling other apps' sign-ins needs to see them (`QUERY_ALL_PACKAGES` or per-app queries, a Play policy
+    decision); an `origin` item with a port never matches, since Android names a site without its port; files shared
+    to a chat or a task; Digital Asset Links for apps' passkeys
+    ([§9 items 20, 21](archive/Autofill-Tools.md#9-at0-findings)).
+  - Bookmarks, a reading list and "send this tab to my phone" in Commons, record recognition, a tab shared into a
+    call, "Save to Files" for downloads, an operational vault's lease for an admin page, capture for the installed web
+    app ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
 
 ## Services and ports
 
@@ -315,9 +337,9 @@ After v0.1.0 ([§4.1](archive/Vault-Instances.md#41-the-model), [§4.6](archive/
   ([Dogfood §15](Dogfood.md#15-later), D19).
 - **Major version upgrades** of Postgres, MySQL and OpenSearch, each its kind's own procedure (a minor version is a
   container replacement, built).
-- **Autofill**: a browser extension, and system autofill in the desktop and mobile apps: planned in
-  [Autofill-Tools](Autofill-Tools.md), with web tabs in the desktop app, the Moqui tools around the page, and passkeys;
-  the checks for new releases of the app's Chromium, MR Moqui and installed components in
+- **Autofill**: built by [Autofill-Tools](archive/Autofill-Tools.md) (web tabs in the desktop app, the vault's fills,
+  the Android autofill service and Credential Manager provider, passkeys); what it left is under
+  [Desktop and mobile apps](#desktop-and-mobile-apps), and the checks for new releases of the app's Chromium in
   [Release-Checks](Release-Checks.md).
 - **Attachments in a vault**: files encrypted with their item.
 - **Dynamic credentials** made for one lease and dropped after it, as Vault's database engine makes them.
@@ -399,7 +421,7 @@ archived plan:
 - **AP5, external sites** (§2.8, §2.9, D6, D27, D28): the start's toggle (refused `notYet` today; the proxy's public
   addresses and `calls/presenter@external-allow` and `@external-block` are built), the submit cards that ask the
   requester before a request that is not a GET or a form submit leaves (`Fetch.requestPaused`, with a
-  `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](Autofill-Tools.md) §7.4 decides, a bot
+  `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](archive/Autofill-Tools.md) §7.4 decides, a bot
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
   cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).

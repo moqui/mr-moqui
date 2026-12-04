@@ -757,7 +757,7 @@ impl Session {
         };
         let body = zeroize::Zeroizing::new(str_of(args, "body")?.to_string());
         // a passkey's key is wrapped under its item key: a new item key takes it from the old one, which opens only at
-        // the old wrap's own version (plans/Autofill-Tools.md §3.13)
+        // the old wrap's own version (plans/archive/Autofill-Tools.md §3.13)
         let rewrapped = if new_item_key {
             let old = match (
                 args.get("wrapped_item_key").and_then(Value::as_str),

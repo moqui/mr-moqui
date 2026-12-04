@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The host's vault session for the app's own tools (plans/Autofill-Tools.md §3.5, D9), in every mode: in the client,
+//! The host's vault session for the app's own tools (plans/archive/Autofill-Tools.md §3.5, D9), in every mode: in the client,
 //! the current account's, through its server with its device key; in the node modes, the app is a client of its own
 //! node, with a device key of its own made by signing in once (`/rest/login` with `createLoginKey`, as the client's
 //! sign-in does, so the key is in the user's device list and revoked there), kept in the OS key store, and the vault

@@ -1,5 +1,5 @@
 // A person's details for a form of a web page (org.moqui.ui.ShellServices get#FillRecords over the fill-source hook,
-// plans/Autofill-Tools.md §3.8; the desktop's "Fill from a contact" through /rest/s1/moqui/fill/sources): the user's own
+// plans/archive/Autofill-Tools.md §3.8; the desktop's "Fill from a contact" through /rest/s1/moqui/fill/sources): the user's own
 // first, from their account, then what the providers of the apps the user may open find; one record by its id. The
 // example gallery's provider answers a holder of its app (the ADMIN group) and nobody else: to another user its contact
 // is neither found nor answered by id. Skipped when the example component is not loaded.

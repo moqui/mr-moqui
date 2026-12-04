@@ -257,7 +257,7 @@ fn on_notification_click(app: &AppHandle) {
 /// navigation stays on the node's origin and the app's own pages, and has the sockets too, which the host holds.
 ///
 /// It names the webview, not the window: Tauri grants a command when either label matches, so a capability on the
-/// window would cover any child webview put in it, a web tab included (plans/Autofill-Tools.md §3.2 rule 2).
+/// window would cover any child webview put in it, a web tab included (plans/archive/Autofill-Tools.md §3.2 rule 2).
 fn capability(origin: &str) -> CapabilityBuilder {
     if origin == crate::node::scheme::NODE_ORIGIN {
         let capability = CapabilityBuilder::new("node-bridge").local(true).webview("main");
@@ -403,7 +403,7 @@ pub(crate) fn push_test(app: AppHandle, title: String, body: Option<String>) -> 
 /// The shell's counts (`shellCounts`, each a number): their total on the tray and the dock or launcher badge.
 #[tauri::command]
 pub(crate) fn set_counts(app: AppHandle, counts: HashMap<String, f64>) {
-    // the web tabs' chrome shows them as badges (plans/Autofill-Tools.md §3.3)
+    // the web tabs' chrome shows them as badges (plans/archive/Autofill-Tools.md §3.3)
     crate::browser::chrome::counts(&app, &counts);
     let total = count_total(&counts);
     let state = {

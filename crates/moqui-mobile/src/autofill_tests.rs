@@ -12,12 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The autofill service's requests as the native half reads them (plans/Autofill-Tools.md §3.12): a package Android
-//! allows and its certificates, and a site taken only from a known browser.
+//! The autofill service's requests as the native half reads them (plans/archive/Autofill-Tools.md §3.12): a package Android
+//! allows and its certificates, and a site taken only from a known browser; a save's password kept whole, apart from
+//! its JSON, and the website or app a saved sign-in is for.
 
 use serde_json::json;
 
-use super::Request;
+use zeroize::Zeroizing;
+
+use super::{open_vaults, save_uri, Request, Save};
 
 const CHROME: &str = "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83";
 const APP: &str = "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233";
@@ -49,4 +52,115 @@ fn a_request_names_a_package_its_certificates_and_a_site_only_a_browser_gives() 
     let many: Vec<&str> = std::iter::repeat_n(APP, 20).collect();
     let capped = Request::of(&json!({ "package": "com.big.app", "certificates": many })).unwrap();
     assert_eq!(capped.certificates.len(), 8);
+}
+
+#[test]
+fn a_save_keeps_its_password_whole_and_cleans_the_rest() {
+    let password = Save::password_of("p@ss\twörd".as_bytes().to_vec()).unwrap();
+    let save = Save::of(" My\u{7} bank ", "ann\n@example.com", password).unwrap();
+    assert_eq!(save.name, "My bank");
+    assert_eq!(save.username, "ann@example.com");
+    assert_eq!(
+        save.password.as_str(),
+        "p@ss\twörd",
+        "a password is kept whole, a tab too"
+    );
+    assert!(Save::password_of(vec![0xff, 0xfe]).is_none(), "not UTF-8");
+    // each refusal says why: none, too long, a cleared array (NULs) or a character an encoder replaced
+    for (bad, reason) in [
+        (String::new(), "no password"),
+        ("x".repeat(1001), "longer than 1000"),
+        ("\0\0\0\0".to_string(), "did not read whole"),
+        ("pa\u{fffd}ss".to_string(), "did not read whole"),
+    ] {
+        let refused = Save::of("n", "u", Zeroizing::new(bad)).err().unwrap_or_default();
+        assert!(refused.contains(reason), "{refused}");
+    }
+}
+
+#[test]
+fn a_saved_sign_in_is_for_a_known_browsers_site_or_the_app_itself() {
+    let request = |package: &str, certificate: &str, domain: Option<&str>, scheme: Option<&str>| {
+        Request::of(
+            &json!({ "package": package, "certificates": [certificate], "webDomain": domain,
+                             "webScheme": scheme }),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        save_uri(&request(
+            "com.android.chrome",
+            CHROME,
+            Some("Login.Bank.Example"),
+            Some("https")
+        ))
+        .as_deref(),
+        Ok("https://login.bank.example")
+    );
+    assert_eq!(
+        save_uri(&request(
+            "com.android.chrome",
+            CHROME,
+            Some("intranet.example"),
+            Some("http")
+        ))
+        .as_deref(),
+        Ok("http://intranet.example")
+    );
+    // a browser that names no site, or a site that is not a host name: never saved for the browser
+    assert!(save_uri(&request("com.android.chrome", CHROME, None, None)).is_err());
+    assert!(save_uri(&request(
+        "com.android.chrome",
+        CHROME,
+        Some("bank.example/evil path"),
+        None
+    ))
+    .is_err());
+    // an app (its web view's domain ignored) is saved as itself, by its signature
+    let app = format!("androidapp://com.example.app#sha256={APP}");
+    assert_eq!(
+        save_uri(&request("com.example.app", APP, Some("bank.example"), Some("https"))).as_deref(),
+        Ok(app.as_str())
+    );
+    // a package that says it is Chrome, not signed as Chrome, is an app of its own
+    let imposter = format!("androidapp://com.android.chrome#sha256={APP}");
+    assert_eq!(
+        save_uri(&request("com.android.chrome", APP, Some("bank.example"), None)).as_deref(),
+        Ok(imposter.as_str())
+    );
+}
+
+#[test]
+fn the_open_vaults_are_where_a_new_sign_in_goes() {
+    let status = json!({ "open": true, "vaults": [
+        { "vaultId": "v1", "name": "Personal", "open": true, "opensWith": "personal" },
+        { "vaultId": "v2", "name": "Family", "open": false, "opensWith": "password" } ] });
+    assert_eq!(
+        open_vaults(&status),
+        vec![json!({ "vaultId": "v1", "name": "Personal" })]
+    );
+    assert!(open_vaults(&json!({ "open": false })).is_empty());
+}
+
+#[test]
+fn an_app_is_saved_with_its_current_signer_and_matched_by_any_of_its_history() {
+    // AutofillFields.certificates hands a rotated app's history newest first
+    let old = "00".repeat(32);
+    let request = Request::of(&json!({ "package": "com.example.app", "certificates": [APP, old] })).unwrap();
+    assert_eq!(
+        save_uri(&request).unwrap(),
+        format!("androidapp://com.example.app#sha256={APP}"),
+        "pinned to the current key, never a retired one"
+    );
+    for uri in [
+        format!("androidapp://com.example.app#sha256={APP}"),
+        format!("androidapp://com.example.app#sha256={old}"),
+    ] {
+        let item = moqui_vault::fill::ItemUri::new(uri, moqui_vault::fill::Match::Domain);
+        assert!(moqui_vault::fill::app::app_matches(
+            &item,
+            &request.package,
+            &request.certificates
+        ));
+    }
 }

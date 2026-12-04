@@ -23,10 +23,10 @@
 //! `outbox_`, `draft_` and `file_save` commands are the client's outbox and drafts, granted to both, each for the
 //! calling window's account. The `vault_` commands are the vault module the app runs natively for the app windows' pages
 //! (plans/archive/Vault-Instances.md V5), granted to the app windows only. The `viewer_` commands are the quick viewer's
-//! (src/tools/viewer.rs, plans/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
+//! (src/tools/viewer.rs, plans/archive/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
 //! `call_status` are the main window's page's report of its call (src/tools/call.rs), granted with the bridge's; the
 //! `call_mini_` commands are the call's mini window's, granted to its own webview alone. The `browser_` commands are
-//! the web tabs' chrome's (src/browser/chrome.rs, plans/Autofill-Tools.md §3.1), granted to its own webview alone.
+//! the web tabs' chrome's (src/browser/chrome.rs, plans/archive/Autofill-Tools.md §3.1), granted to its own webview alone.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -184,6 +184,10 @@ fn place_cef_runtime() {
         if BUILD_ONLY_FILES.iter().any(|build_only| name == *build_only) {
             continue;
         }
+        if name == SANDBOX_HELPER {
+            remove_unusable_helper(&profile_dir.join(&name));
+            continue;
+        }
         let from = cef_dir.join(&name);
         println!("cargo::rerun-if-changed={}", from.display());
         copy_if_changed(&from, &profile_dir.join(&name));
@@ -223,6 +227,32 @@ fn layout_build_dir(out_dir: &Path) -> Option<&Path> {
 /// The loose files of a CEF distribution, among those cef-dll-sys copies, that only build its C++ wrapper (and record
 /// the archive): not copied beside the executable.
 const BUILD_ONLY_FILES: [&str; 2] = ["CMakeLists.txt", "archive.json"];
+
+/// Chromium's setuid sandbox helper, not copied beside the executable. Chromium takes the one beside it first, and uses
+/// it only where it has no user namespaces (AppArmor restricts them on Ubuntu 23.10 and later): there a copy a build
+/// made, the developer's own and not setuid root, makes it abort at start ("The SUID sandbox helper binary was found,
+/// but is not configured correctly") before it would read `CHROME_DEVEL_SANDBOX`. With none beside the executable a dev
+/// run takes `CHROME_DEVEL_SANDBOX`, which `./moq desktop dev` points at an installed browser's helper
+/// (scripts/moq/desktop.sh, desktop_dev_sandbox). The .deb and the .rpm install the distribution's own copy setuid
+/// root; an AppImage cannot use one.
+const SANDBOX_HELPER: &str = "chrome-sandbox";
+
+/// Removes a sandbox helper beside the executable that Chromium would refuse (an earlier build's copy), and keeps one
+/// a developer made setuid root.
+fn remove_unusable_helper(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            let usable = meta.uid() == 0 && meta.mode() & 0o4000 != 0 && meta.mode() & 0o001 != 0;
+            if !usable {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
 
 /// The names of the files directly in a directory, none when it cannot be read.
 fn file_names(dir: &Path) -> Vec<OsString> {

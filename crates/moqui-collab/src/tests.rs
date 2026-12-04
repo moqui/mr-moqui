@@ -1182,7 +1182,7 @@ fn a_space_recheck_asks_its_editors_again_and_a_board_closes_when_no_editor_can_
     let _ = super::take_events();
 }
 
-/// plans/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches
+/// plans/archive/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches
 /// its clients and the next save, and so is not written over; a page not open here is left to the caller; a user who
 /// may not change the page is refused.
 #[test]

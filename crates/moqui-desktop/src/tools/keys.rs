@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's global keys (plans/Autofill-Tools.md §3.7, §3.9, open point 8): keys the OS gives the app whatever
+//! The app's global keys (plans/archive/Autofill-Tools.md §3.7, §3.9, open point 8): keys the OS gives the app whatever
 //! application is in front, through `tauri-plugin-global-shortcut`. By default each takes three modifiers, so no
 //! site, no application and no OS shortcut of its own uses it; the user may choose others in the chrome's settings
 //! ([`valid`]: two modifiers at least, or a function key, never a typing key), kept in the browser's settings and

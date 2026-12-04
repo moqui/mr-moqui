@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="append" noun="CollabMarkdown" type="rust" location="moqui_collab::service::append_markdown">
         <description>Append a markdown text to a wiki page open in the co-editor on this server, as the current user, who
             may change it: written into the co-edited document, so the next save keeps it, and sent to its editors
-            (plans/Autofill-Tools.md §3.10, capture#WikiPage). appended is false when the page is not open here, for the
+            (plans/archive/Autofill-Tools.md §3.10, capture#WikiPage). appended is false when the page is not open here, for the
             caller to write the page's text.</description>
         <in-parameters>
             <parameter name="documentKey" required="true"><description>WikiPage:{wikiPageId}</description></parameter>

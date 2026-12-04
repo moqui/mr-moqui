@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The host's vault session (plans/Autofill-Tools.md §3.5): the one no page reaches, for the app's own tools (the
+//! The host's vault session (plans/archive/Autofill-Tools.md §3.5): the one no page reaches, for the app's own tools (the
 //! quick viewer, a web tab's fill). It is the session of the page [`HOST_PAGE`] in [`Vaults`], so it locks as a
 //! page's does (its idle time, the OS's lock and sleep, sign-out, revocation, another account) and keeps the same
 //! rollback memory, and device memory opens it as it opens a page's.
@@ -53,7 +53,7 @@ pub trait VaultRest: Send + Sync {
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError>;
 
     /// The same with another resource of the server's REST: `path` under `/rest/s1/` (`moqui/wiki/capture`), for the
-    /// app's other tools (a capture, plans/Autofill-Tools.md §3.10). None by default.
+    /// app's other tools (a capture, plans/archive/Autofill-Tools.md §3.10). None by default.
     ///
     /// # Errors
     ///
@@ -169,6 +169,8 @@ fn segment(id: &str) -> String {
 pub struct Held {
     vaults: Vec<HeldVault>,
     items: Vec<HeldItem>,
+    /// When the list was read (epoch millis): [`Vaults::host_refresh`] reads it again past an age.
+    loaded: i64,
 }
 
 struct HeldVault {
@@ -267,6 +269,14 @@ impl HeldItem {
 }
 
 /// An operational item's summary from its clear columns (its label): its type and name, no website, no field.
+/// A vault's name from its opened header: the `name` of its JSON object, else the header's text (an older page's).
+fn header_name(header: &str) -> String {
+    match serde_json::from_str::<Value>(header) {
+        Ok(Value::Object(fields)) => fields.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        _ => header.to_string(),
+    }
+}
+
 fn label_summary(args: &Value) -> Value {
     let label = &args["label"];
     json!({ "type": label["item_type"], "name": label["name"], "binding": label["binding"], "uris": [], "fields": {} })
@@ -459,6 +469,24 @@ impl Vaults {
         self.load(account, rest, None)
     }
 
+    /// Read the open vaults of `account` again when what the host's session holds of them is older than `max_age_ms`:
+    /// an item or a passkey another device or page made since is then offered. No prompt: the list is ciphertext and
+    /// the session's keys are open. Whether it was read again; `Ok(false)` when it is fresh or the session is locked.
+    ///
+    /// # Errors
+    ///
+    /// The server's refusal of the list (what was held stays), or the session locked meanwhile.
+    pub fn host_refresh(&self, account: &str, rest: &dyn VaultRest, max_age_ms: i64) -> Result<bool, String> {
+        let loaded = moqui_lib::sync::lock(&self.open)
+            .get(&slot(account, HOST_PAGE))
+            .and_then(|entry| entry.host.as_ref())
+            .map(|held| held.loaded);
+        match loaded {
+            Some(loaded) if now_ms() - loaded >= max_age_ms => self.load(account, rest, None).map(|_| true),
+            _ => Ok(false),
+        }
+    }
+
     /// [`Self::host_load`], with `opened` the single-secret vault whose key was just opened.
     fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>) -> Result<Value, String> {
         let list = rest.send("GET", "/vaults", None).map_err(|err| err.to_string())?;
@@ -521,6 +549,18 @@ impl Vaults {
                     }
                 }
             }
+            // a personal vault's name is sealed in its header, never in vaultName (VaultServices create#Vault): opened
+            // with the vault's key, as the page's loadItems does, so a new sign-in's vault is named where it is saved
+            if vault.open && vault.name.is_empty() {
+                if let Some(cipher) = row["headerCipher"].as_str().filter(|cipher| !cipher.is_empty()) {
+                    let args =
+                        json!({ "vault_id": vault.id, "key_version": vault.key_version, "header_cipher": cipher });
+                    match self.call(account, HOST_PAGE, "header_open", args) {
+                        Ok(opened) => vault.name = header_name(opened["header"].as_str().unwrap_or("")),
+                        Err(err) => tracing::info!("The header of the vault {} does not open: {err}", vault.id),
+                    }
+                }
+            }
             if vault.open {
                 match rest.send("GET", &format!("/vaults/{}/items", segment(&vault.id)), None) {
                     Ok(answer) => {
@@ -565,7 +605,11 @@ impl Vaults {
             let entry = open
                 .get_mut(&slot(account, HOST_PAGE))
                 .ok_or("The vault locked while it was read")?;
-            entry.host = Some(Held { vaults, items });
+            entry.host = Some(Held {
+                vaults,
+                items,
+                loaded: now_ms(),
+            });
         }
         Ok(self.host_status(account))
     }
@@ -651,7 +695,7 @@ impl Vaults {
             .collect()
     }
 
-    /// The sign-ins for an Android app's autofill request (plans/Autofill-Tools.md §3.12): a known browser's site
+    /// The sign-ins for an Android app's autofill request (plans/archive/Autofill-Tools.md §3.12): a known browser's site
     /// (`web_domain`, taken from no other app), else the app itself by its package and signing certificates
     /// (`moqui_vault::fill::app`).
     pub fn host_app_matches(
@@ -674,7 +718,7 @@ impl Vaults {
             .collect()
     }
 
-    /// The passkeys of `account`'s host session for the relying party `rp_id` (plans/Autofill-Tools.md §3.13), those
+    /// The passkeys of `account`'s host session for the relying party `rp_id` (plans/archive/Autofill-Tools.md §3.13), those
     /// of `allowed` credential ids when it names any.
     pub fn host_passkeys(&self, account: &str, rp_id: &str, allowed: &[String]) -> Vec<HostItem> {
         self.host_items(account)
@@ -692,11 +736,15 @@ impl Vaults {
 
     /// A new passkey for `rp_id` and a user in `vault_id` (an open vault of the session), made in the module and kept
     /// as a new item on the server; the session's items are read again. Answers what the page gets: the credential
-    /// id, the attestation object, the authenticator data and the public key (base64url), with the item's id.
+    /// id, the attestation object, the authenticator data and the public key (base64url), with the item's id. The
+    /// authenticator data says the user was verified only when `user_verified` (the caller verified the person at
+    /// this use). `app_uri`, an Android app's `androidapp://` URI the passkey is made for, is kept among its
+    /// websites.
     ///
     /// # Errors
     ///
     /// The vault not open here, the module's refusal, or the server's.
+    #[allow(clippy::too_many_arguments)]
     pub fn host_passkey_create(
         &self,
         account: &str,
@@ -704,6 +752,8 @@ impl Vaults {
         vault_id: &str,
         rp_id: &str,
         user: &PasskeyUser,
+        user_verified: bool,
+        app_uri: Option<&str>,
     ) -> Result<Value, String> {
         let key_version = moqui_lib::sync::lock(&self.open)
             .get(&slot(account, HOST_PAGE))
@@ -719,7 +769,8 @@ impl Vaults {
             HOST_PAGE,
             "passkey_create",
             json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "rp_id": rp_id,
-                    "user_handle": user.handle, "user_name": user.name, "user_display_name": user.display_name }),
+                    "user_handle": user.handle, "user_name": user.name, "user_display_name": user.display_name,
+                    "user_verified": user_verified, "app_uri": app_uri }),
         )?;
         let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
                              "wrappedItemKey": made["wrapped_item_key"], "bodyCipher": made["sealed_body"] });
@@ -736,12 +787,13 @@ impl Vaults {
     }
 
     /// An assertion by the passkey `item_id` for `rp_id` (the item's own, checked in the module) over
-    /// `client_data_hash` (hex); its use recorded for a vault others hold. Answers the authenticator data, the
-    /// signature, the credential id and the user handle (base64url).
+    /// `client_data_hash` (hex); its use recorded for a vault others hold. Answers the authenticator data (the user
+    /// verified only when `user_verified`), the signature, the credential id and the user handle (base64url).
     ///
     /// # Errors
     ///
     /// The session locked, no such item, or the module's refusal (another relying party, not a passkey).
+    #[allow(clippy::too_many_arguments)]
     pub fn host_passkey_assert(
         &self,
         account: &str,
@@ -750,6 +802,7 @@ impl Vaults {
         item_id: &str,
         rp_id: &str,
         client_data_hash: &str,
+        user_verified: bool,
     ) -> Result<Value, String> {
         let item = self
             .host_item(account, vault_id, item_id)
@@ -757,6 +810,7 @@ impl Vaults {
         let mut args = self.held_args(account, vault_id, item_id)?;
         args["rp_id"] = json!(rp_id);
         args["client_data_hash"] = json!(client_data_hash);
+        args["user_verified"] = json!(user_verified);
         let answer = self.call(account, HOST_PAGE, "passkey_assert", args)?;
         if let Err(err) = self.host_record_use(rest, &item, "VeItemFill", Some(&format!("https://{rp_id}"))) {
             tracing::warn!("The passkey's use was not recorded in the vault's events: {err}");
@@ -932,12 +986,12 @@ impl Vaults {
         let mut bytes = [0_u8; 12];
         moqui_vault::rng::Rng::fill(&mut OsRng, &mut bytes);
         let item_id = format!("i-{}", moqui_vault::text::hex(&bytes));
-        let body = Zeroizing::new(
-            json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
-                        "username": sign_in.username, "password": sign_in.password.as_str() },
-                    "uris": [site_entry(&sign_in.origin)] })
-            .to_string(),
-        );
+        let mut value = json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
+                                    "username": sign_in.username, "password": sign_in.password.as_str() },
+                                "uris": [site_entry(&sign_in.origin)] });
+        let body = Zeroizing::new(moqui_vault::ops::shapes::to_text(&value));
+        // the body's value cleared once it is text, as the text is when it goes
+        moqui_vault::ops::shapes::scrub(&mut value);
         let sealed = self.call(
             account,
             HOST_PAGE,
@@ -972,9 +1026,11 @@ impl Vaults {
         let mut opened = self.call(account, HOST_PAGE, "item_open", args.clone())?;
         let text = Zeroizing::new(opened["body"].as_str().unwrap_or("").to_string());
         moqui_vault::ops::shapes::scrub(&mut opened);
-        let mut body: Value = serde_json::from_str(&text).map_err(|_| "the item does not read".to_string())?;
-        change(&mut body);
-        let body = Zeroizing::new(body.to_string());
+        let mut parsed: Value = serde_json::from_str(&text).map_err(|_| "the item does not read".to_string())?;
+        change(&mut parsed);
+        let body = Zeroizing::new(moqui_vault::ops::shapes::to_text(&parsed));
+        // the parsed body's secrets (and a new password the change put there) cleared, as the text's are
+        moqui_vault::ops::shapes::scrub(&mut parsed);
         let sealed = self.call(
             account,
             HOST_PAGE,

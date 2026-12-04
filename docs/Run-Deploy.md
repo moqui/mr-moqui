@@ -2723,7 +2723,6 @@ hand a database to someone else, send a `./moq save-db` save and the matching `m
 - Moqui is not an identity provider, so a dev instance's own users do not log in through the group server (Connect
   only gets the dev instance a key of the user's account there). Point both at one external OIDC provider, or keep
   separate accounts.
-- Pushing a hosted repository to another server; a `remote` repository is a read-only mirror.
 - OAuth or OIDC tokens for MCP and A2A; they take login keys and app passwords.
 
 ## Managed instances

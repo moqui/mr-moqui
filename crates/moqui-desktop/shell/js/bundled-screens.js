@@ -1289,9 +1289,10 @@ module.exports = {
             startReplaced: null, startWaiting: false,
             // what the client's screens ask of m-qapps-root's: the quick-create dialog (here its screen opens in an app window)
             quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false, browseLeft: null,
-            // a share from another app (moqui.sim.told 'shared'): its id, text and subject; the ids taken, so a share told
-            // again at a load opens once
-            shareBox: { open: false, id: null, text: '', subject: '' }, sharesTaken: {},
+            // a share from another app (moqui.sim.told 'shared'): its id, text and subject, its files' names, types and
+            // sizes and whether they fit a note, and whether they were sent; the ids taken, so a share told again at a
+            // load opens once
+            shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false, assistOn: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
@@ -1586,6 +1587,8 @@ module.exports = {
         shareFull() { return (this.shareBox.subject ? this.shareBox.subject + '\n' : '') + this.shareBox.text; },
         // the + menu's task, for a share
         shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
+        // a share's files of which one at least is of a type Files keeps (moqui-mobile share.rs FILE_TYPES)
+        shareFilesKept() { return this.shareBox.files.some((file) => file.files); },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
@@ -1703,7 +1706,7 @@ module.exports = {
         }
     },
     methods: {
-        // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
         // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
         onBrowse(event) {
             const detail = (event && event.detail) || {};
@@ -1719,7 +1722,7 @@ module.exports = {
                 if (back) this.setUrl(back);
             }
         },
-        // a web tab's page as the context of quick create (the desktop app's chrome, plans/Autofill-Tools.md §3.10): the kind
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
         // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
         onPageContext(event) {
             const detail = (event && event.detail) || {};
@@ -1745,12 +1748,62 @@ module.exports = {
             if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
             if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
         },
-        // a text another app shared: the Share to dialog, once for each share
+        // a text or files another app shared: the Share to dialog, once for each share
         onShared(share) {
             const id = String(share.id || '');
-            if (!id || this.sharesTaken[id] || !String(share.text || '').trim()) return;
+            const files = Array.isArray(share.files) ? share.files.slice(0, 10).map((file) => ({
+                name: String((file && file.name) || ''), contentType: String((file && file.contentType) || ''), size: Number((file && file.size) || 0),
+                files: !!(file && file.files === true) })) : [];
+            if (!id || this.sharesTaken[id] || (!String(share.text || '').trim() && !files.length)) return;
             this.sharesTaken[id] = true;
-            this.shareBox = { open: true, id, text: String(share.text).slice(0, 20000), subject: String(share.subject || '').slice(0, 300) };
+            // a share still open in the dialog is replaced: its copies go, as at a Cancel
+            if (this.shareBox.open) this.shareHidden();
+            this.shareBox = { open: true, id, text: String(share.text || '').slice(0, 20000), subject: String(share.subject || '').slice(0, 300),
+                files, note: share.note === true, sent: false };
+        },
+        // a file's size as people read it
+        shareSize(bytes) {
+            const size = Number(bytes) || 0;
+            if (size < 1024) return size + ' B';
+            if (size < 1024 * 1024) return Math.round(size / 1024) + ' KB';
+            return (size / 1024 / 1024).toFixed(1) + ' MB';
+        },
+        // the share's files sent by the app (moquiDesktop.shareSend) to Files or today's note
+        shareSend(to) {
+            const id = this.shareBox.id;
+            this.shareBox.sent = true;
+            this.shareBox.open = false;
+            this.shareSendId(id, to);
+        },
+        // a share's files sent; those that failed stay in the app (for 30 minutes), offered again by Retry until the
+        // person retries or discards them
+        shareSendId(id, to) {
+            const desktop = host();
+            if (!desktop || !desktop.shareSend) { this.failed(t('This app does not send shared files')); return; }
+            this.$q.notify({ message: t('Sending the shared files'), timeout: 2000 });
+            Promise.resolve(desktop.shareSend(id, to)).then((done) => {
+                const failed = Array.isArray(done && done.failed) ? done.failed : [];
+                const skipped = Array.isArray(done && done.skipped) ? done.skipped : [];
+                const skippedText = skipped.length ? ' ' + t('Not kept in Files') + ': ' + skipped.map(String).join(', ') : '';
+                if (failed.length) {
+                    this.$q.notify({ type: 'negative', timeout: 0, classes: 'm-shell-share-failed',
+                        message: failed.map((file) => String(file.name) + ': ' + String(file.error)).join('; ') + skippedText,
+                        actions: [
+                            { label: t('Retry'), color: 'white', handler: () => this.shareSendId(id, to) },
+                            { label: t('Discard'), color: 'white', handler: () => Promise.resolve(desktop.shareSend(id, 'drop')).catch(() => null) },
+                        ] });
+                } else {
+                    this.$q.notify({ type: skipped.length ? 'warning' : 'positive', timeout: skipped.length ? 8000 : 4000,
+                        message: (to === 'note' ? t("Kept in today's note") : t('Kept in your Files, in Shared')) + skippedText });
+                }
+            }, (err) => this.failed(err));
+        },
+        // the dialog closed with no pick (Cancel, Back, a tap outside): the app's copies of the files go
+        shareHidden() {
+            if (this.shareBox.sent || !this.shareBox.files.length) return;
+            this.shareBox.sent = true;
+            const desktop = host();
+            if (desktop && desktop.shareSend) Promise.resolve(desktop.shareSend(this.shareBox.id, 'drop')).catch(() => null);
         },
         // the share's first web address, as its source
         shareLink() { const found = /https?:\/\/[^\s<>"]+/i.exec(this.shareBox.text); return found ? found[0] : ''; },
@@ -2422,16 +2475,21 @@ module.exports = {
         }
         // what the host had to tell after the sign-in (an account kept as a personal device's)
         if (this.state && this.state.notice) this.$q.notify({ type: 'info', message: t(this.state.notice), timeout: 12000 });
-        if (moqui.chat) moqui.chat.start(this);
+        // each start on its own: one that throws leaves the rest (the host's words below heard, which wait for it)
+        try { if (moqui.chat) moqui.chat.start(this); } catch (err) { console.error('Chat did not start', err); }
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
-        if (this.callsOn) moqui.call.start(this);
-        this.tellDialAccount();
+        try { if (this.callsOn) moqui.call.start(this); } catch (err) { console.error('Calls did not start', err); }
+        try { this.tellDialAccount(); } catch (err) { console.error('The dial account was not told', err); }
         // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
         // event); before that is there, this one dispatches it
         if (!moqui.sim) moqui.sim = {};
         if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
         this.onSimToldEvent = (event) => this.onSimTold(event);
         window.addEventListener('moqui-sim-told', this.onSimToldEvent);
+        // heard from now; what the host told before (a share told at the shell's load, moqui-mobile sim.rs tell_script)
+        // was kept for this
+        window.moquiSimReady = true;
+        (Array.isArray(window.moquiSimTold) ? window.moquiSimTold.splice(0) : []).forEach((told) => moqui.sim.told(told[0], told[1]));
         // the desktop app's web tabs: the side panel (moqui-browse) and a page for quick create (moqui-page-context)
         this.onBrowseEvent = (event) => this.onBrowse(event);
         this.onPageContextEvent = (event) => this.onPageContext(event);
@@ -3831,7 +3889,8 @@ module.exports = {
                       }, 8, ["modelValue", "onUpdate:modelValue"]),
                       _createVNode(_component_q_dialog, {
                         modelValue: _ctx.shareBox.open,
-                        "onUpdate:modelValue": $event => ((_ctx.shareBox.open) = $event)
+                        "onUpdate:modelValue": $event => ((_ctx.shareBox.open) = $event),
+                        onHide: _ctx.shareHidden
                       }, {
                         default: _withCtx(() => [
                           _createVNode(_component_q_card, {
@@ -3845,52 +3904,58 @@ module.exports = {
                                 ]),
                                 _: 1
                               }),
-                              _createVNode(_component_q_card_section, { class: "q-pt-none text-caption ellipsis-3-lines m-shell-share-text" }, {
-                                default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.shareBox.subject ? _ctx.shareBox.subject + ': ' : '') + _toDisplayString(_ctx.shareBox.text), 1)
-                                ]),
-                                _: 1
-                              }),
-                              _createVNode(_component_q_list, null, {
-                                default: _withCtx(() => [
-                                  _createVNode(_component_q_item, {
-                                    clickable: "",
-                                    class: "m-shell-share-note",
-                                    onClick: _ctx.shareToNote
+                              (_ctx.shareBox.text || _ctx.shareBox.subject)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 0,
+                                    class: "q-pt-none text-caption ellipsis-3-lines m-shell-share-text"
                                   }, {
                                     default: _withCtx(() => [
-                                      _createVNode(_component_q_item_section, { avatar: "" }, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_icon, { name: "sym_o_edit_note" })
-                                        ]),
-                                        _: 1
-                                      }),
-                                      _createVNode(_component_q_item_section, null, {
-                                        default: _withCtx(() => [
-                                          _createTextVNode(_toDisplayString(_ctx.t("Today's note in Knowledge")), 1)
-                                        ]),
-                                        _: 1
-                                      })
+                                      _createTextVNode(_toDisplayString(_ctx.shareBox.subject ? _ctx.shareBox.subject + ': ' : '') + _toDisplayString(_ctx.shareBox.text), 1)
                                     ]),
                                     _: 1
-                                  }, 8, ["onClick"]),
-                                  (_ctx.shareTaskItem)
+                                  }))
+                                : _createCommentVNode("", true),
+                              (_ctx.shareBox.files.length)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 1,
+                                    class: "q-pt-none text-caption m-shell-share-files-list"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.shareBox.files, (file, index) => {
+                                        return (_openBlock(), _createElementBlock("div", {
+                                          key: index,
+                                          class: "ellipsis"
+                                        }, _toDisplayString(file.name) + " (" + _toDisplayString(_ctx.shareSize(file.size)) + ")" + _toDisplayString(file.files ? '' : ' · ' + _ctx.t('not kept in Files')), 1))
+                                      }), 128)),
+                                      (!_ctx.shareFilesKept)
+                                        ? (_openBlock(), _createElementBlock("div", {
+                                            key: 0,
+                                            class: "m-muted m-shell-share-files-none"
+                                          }, _toDisplayString(_ctx.t('Files keeps images, PDFs, text and office documents.')), 1))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              _createVNode(_component_q_list, null, {
+                                default: _withCtx(() => [
+                                  (_ctx.shareFilesKept)
                                     ? (_openBlock(), _createBlock(_component_q_item, {
                                         key: 0,
                                         clickable: "",
-                                        class: "m-shell-share-task",
-                                        onClick: _ctx.shareToTask
+                                        class: "m-shell-share-files",
+                                        onClick: $event => (_ctx.shareSend('files'))
                                       }, {
                                         default: _withCtx(() => [
                                           _createVNode(_component_q_item_section, { avatar: "" }, {
                                             default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                              _createVNode(_component_q_icon, { name: "sym_o_folder" })
                                             ]),
                                             _: 1
                                           }),
                                           _createVNode(_component_q_item_section, null, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.t('A task')), 1)
+                                              _createTextVNode(_toDisplayString(_ctx.t('Files')), 1)
                                             ]),
                                             _: 1
                                           })
@@ -3898,23 +3963,23 @@ module.exports = {
                                         _: 1
                                       }, 8, ["onClick"]))
                                     : _createCommentVNode("", true),
-                                  (_ctx.componentOf('chat'))
+                                  (!_ctx.shareBox.files.length || _ctx.shareBox.note)
                                     ? (_openBlock(), _createBlock(_component_q_item, {
                                         key: 1,
                                         clickable: "",
-                                        class: "m-shell-share-chat",
-                                        onClick: $event => (_ctx.shareTo('/Chat', { shareText: _ctx.shareFull }))
+                                        class: "m-shell-share-note",
+                                        onClick: $event => (_ctx.shareBox.files.length ? _ctx.shareSend('note') : _ctx.shareToNote())
                                       }, {
                                         default: _withCtx(() => [
                                           _createVNode(_component_q_item_section, { avatar: "" }, {
                                             default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_chat" })
+                                              _createVNode(_component_q_icon, { name: "sym_o_edit_note" })
                                             ]),
                                             _: 1
                                           }),
                                           _createVNode(_component_q_item_section, null, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.t('A chat room')), 1)
+                                              _createTextVNode(_toDisplayString(_ctx.t("Today's note in Knowledge")), 1)
                                             ]),
                                             _: 1
                                           })
@@ -3922,29 +3987,81 @@ module.exports = {
                                         _: 1
                                       }, 8, ["onClick"]))
                                     : _createCommentVNode("", true),
-                                  (_ctx.componentOf('compose'))
-                                    ? (_openBlock(), _createBlock(_component_q_item, {
-                                        key: 2,
-                                        clickable: "",
-                                        class: "m-shell-share-mail",
-                                        onClick: $event => (_ctx.shareTo('/Inbox/Compose', { subject: _ctx.shareBox.subject, body: _ctx.shareBox.text }))
-                                      }, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_section, { avatar: "" }, {
-                                            default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_mail" })
-                                            ]),
-                                            _: 1
-                                          }),
-                                          _createVNode(_component_q_item_section, null, {
-                                            default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.t('A mail')), 1)
-                                            ]),
-                                            _: 1
-                                          })
-                                        ]),
-                                        _: 1
-                                      }, 8, ["onClick"]))
+                                  (!_ctx.shareBox.files.length)
+                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                                        (_ctx.shareTaskItem)
+                                          ? (_openBlock(), _createBlock(_component_q_item, {
+                                              key: 0,
+                                              clickable: "",
+                                              class: "m-shell-share-task",
+                                              onClick: _ctx.shareToTask
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.t('A task')), 1)
+                                                  ]),
+                                                  _: 1
+                                                })
+                                              ]),
+                                              _: 1
+                                            }, 8, ["onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.componentOf('chat'))
+                                          ? (_openBlock(), _createBlock(_component_q_item, {
+                                              key: 1,
+                                              clickable: "",
+                                              class: "m-shell-share-chat",
+                                              onClick: $event => (_ctx.shareTo('/Chat', { shareText: _ctx.shareFull }))
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_icon, { name: "sym_o_chat" })
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.t('A chat room')), 1)
+                                                  ]),
+                                                  _: 1
+                                                })
+                                              ]),
+                                              _: 1
+                                            }, 8, ["onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.componentOf('compose'))
+                                          ? (_openBlock(), _createBlock(_component_q_item, {
+                                              key: 2,
+                                              clickable: "",
+                                              class: "m-shell-share-mail",
+                                              onClick: $event => (_ctx.shareTo('/Inbox/Compose', { subject: _ctx.shareBox.subject, body: _ctx.shareBox.text }))
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_icon, { name: "sym_o_mail" })
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.t('A mail')), 1)
+                                                  ]),
+                                                  _: 1
+                                                })
+                                              ]),
+                                              _: 1
+                                            }, 8, ["onClick"]))
+                                          : _createCommentVNode("", true)
+                                      ], 64))
                                     : _createCommentVNode("", true)
                                 ]),
                                 _: 1
@@ -3966,7 +4083,7 @@ module.exports = {
                           })
                         ]),
                         _: 1
-                      }, 8, ["modelValue", "onUpdate:modelValue"]),
+                      }, 8, ["modelValue", "onUpdate:modelValue", "onHide"]),
                       _createVNode(_component_q_dialog, {
                         modelValue: _ctx.pushBox.open,
                         "onUpdate:modelValue": $event => ((_ctx.pushBox.open) = $event)

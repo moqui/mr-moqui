@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The tools walk (plans/Autofill-Tools.md §3.4, §3.6, §3.8, §3.10; AT4 to AT6): the app, run as `./moq desktop dev` with the node in
+// The tools walk (plans/archive/Autofill-Tools.md §3.4, §3.6, §3.8, §3.10; AT4 to AT6): the app, run as `./moq desktop dev` with the node in
 // process and its DevTools port, fills a sign-in into a web tab only where the rules allow. It serves its own site
 // (site/) on two origins, 127.0.0.1:8621 and localhost:8622 (another site), makes a single-secret vault with one
 // sign-in for the first from the node's page (the page's own vault client), unlocks it in the quick viewer, and checks:
@@ -19,6 +19,9 @@
 //
 //   MOQUI_DESKTOP_DEVTOOLS_PORT=9333 MOQUI_DESKTOP_NODE=in-process ./moq desktop dev
 //   node crates/moqui-desktop/acceptance/tools-walk.mjs
+//
+// With the sidecar (MOQUI_DESKTOP_NODE=sidecar), MOQUI_WALK_NODE names the node page's origin (the log's "Listening on
+// 127.0.0.1:<port>"), and the host's vault and REST go over HTTP rather than in process.
 //
 // It signs in as the demo user (the dev Login page's Test Login, and the viewer with its seed password), and leaves its
 // vault behind (named "Fill walk <time>"): run it on a dev database.
@@ -82,7 +85,9 @@ async function attach(match, type) {
     }
     throw new Error("no page " + match);
 }
-const node = () => attach((url) => url.startsWith("http://moqui-node.localhost"));
+// the node's page: in process by default; a sidecar's or a server's origin with MOQUI_WALK_NODE (http://127.0.0.1:<port>)
+const NODE = process.env.MOQUI_WALK_NODE || "http://moqui-node.localhost";
+const node = () => attach((url) => url.startsWith(NODE + "/"));
 const chrome = () => attach((url) => url.endsWith("/chrome.html"));
 const viewer = () => attach((url) => url.endsWith("/viewer.html"));
 const tab = (prefix) => attach((url) => url.startsWith(prefix));

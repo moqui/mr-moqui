@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The quick viewer (plans/Autofill-Tools.md §3.7): the app's own bundled page (`splash/viewer.html`) in a small window
+//! The quick viewer (plans/archive/Autofill-Tools.md §3.7): the app's own bundled page (`splash/viewer.html`) in a small window
 //! on top of the other applications, from the tray's Quick access or the global key, for a sign-in where a fill cannot
 //! work. It is the host's vault session, so it locks with it; it closes itself after a minute with no input, its window
 //! is kept out of screen captures, a copied value leaves the clipboard after 30 seconds, and a value is shown only
@@ -226,7 +226,7 @@ pub(crate) async fn viewer_restore(app: AppHandle, webview: Webview) -> Result<V
 }
 
 /// The items for `query`; with none, all of them. Each without a secret. The sign-ins for the site of the web tab in
-/// front come first, marked `site` (plans/Autofill-Tools.md §3.7), with the site named.
+/// front come first, marked `site` (plans/archive/Autofill-Tools.md §3.7), with the site named.
 #[tauri::command]
 pub(crate) async fn viewer_list(app: AppHandle, webview: Webview, query: Option<String>) -> Result<Value, String> {
     caller(&webview)?;
@@ -312,7 +312,7 @@ pub(crate) async fn viewer_copy(
             field_value(&host, &vault_id, &item_id, &field)?
         };
         copy_for_a_while(&app, value)?;
-        // a vault others hold records the copy (plans/Autofill-Tools.md §3.4); one the user holds alone sends nothing
+        // a vault others hold records the copy (plans/archive/Autofill-Tools.md §3.4); one the user holds alone sends nothing
         let item = host.vaults().host_item(&host.account, &vault_id, &item_id);
         if let (Some(item), Ok(rest)) = (item, host.rest()) {
             if let Err(err) = host.vaults().host_record_use(rest, &item, "VeItemCopy", None) {

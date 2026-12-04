@@ -486,7 +486,7 @@
         callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
             name: name ? String(name) : null })
             .catch((err) => console.info("The call state was not told to the app", err)),
-        // the call's microphone (WebrootCall.js hostStatus, plans/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
+        // the call's microphone (WebrootCall.js hostStatus, plans/archive/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
         // the call's notification shows Mute or Unmute by it
         callStatus: (callSessionId, status) => {
             const given = status || {};
@@ -505,6 +505,9 @@
         // phase 16): whether it is on now
         // the phone's calendar app on a new event (plans/archive/Comms-Messaging.md §18.3 phase 19): whether one opened
         calendarInsert: (entry) => shellAsk("calendar_insert", { entry: entry || {} }).then((opened) => opened === true, () => false),
+        // a shared file's pick in Share to (plans/archive/Autofill-Tools.md §3.12, src/share.rs): to "files", "note" or "drop";
+        // the host sends the files, never the page: {kept, failed} for files, {wikiPageId, imagesKept} for a note
+        shareSend: (id, to) => shellAsk("share_send", { id: Number(id), to: String(to || "") }),
         // the native screen share (plans/archive/MM-Spike.md): the system's consent and the capture (start), the screen leg's
         // offer, the media server's answer and later offers relayed by the page on its own socket, its state, and its end
         screenStart: () => shellAsk("screen_start"),

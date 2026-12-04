@@ -302,6 +302,13 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.code.page.js",
 })
 
+// moqui-highlight.js, the html pages' highlighter on the same helpers (moqui.code of MoquiLib.js) and library, in the page.
+
+browser.runInPage({
+    scripts: ["/js/MoquiLib.js", "/libs/highlightjs/highlight.min.js", "/js/moqui-highlight.js"],
+    test: "/files/component/webroot/test/client/pages/moqui-highlight.page.js",
+})
+
 // From WebrootVue.qvt.coedit.spec.js, merged here to share a spec run.
 // m-coedit's provider on the vendored Tiptap bundle (with Yjs, its own library, loaded first), in the page. Was
 // js/WebrootVue.qvt.coedit.test.js.

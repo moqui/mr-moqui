@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The fill rules (plans/Autofill-Tools.md §3.4): which vault items may be filled into a frame, from the top
+//! The fill rules (plans/archive/Autofill-Tools.md §3.4): which vault items may be filled into a frame, from the top
 //! document's URL, the frame's and the items' URIs with their match modes. No network and no UI: the desktop host, the
 //! Android autofill service and an extension run the same rules. Feature `fill`; not in the browser module.
 //!
@@ -164,7 +164,7 @@ pub fn card(top_url: &str, frame_url: &str) -> Option<CardFrame> {
 /// Whether a page at `origin_url` may use the relying party id `rp_id` (WebAuthn, "relying party identifier"): the
 /// page's host itself, or a parent domain of it that is not a public suffix; on https, or http on `localhost` (as
 /// browsers allow for development). Never an IP address. The host takes the origin from the browser, never the page
-/// (plans/Autofill-Tools.md §3.13).
+/// (plans/archive/Autofill-Tools.md §3.13).
 pub fn rp_id_valid(origin_url: &str, rp_id: &str) -> bool {
     let Some((page, _)) = site::parse(origin_url) else {
         return false;

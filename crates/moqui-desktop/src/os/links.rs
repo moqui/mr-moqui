@@ -60,7 +60,7 @@ pub(crate) fn route(link: &Url, node: &Url, comms_root: &str) -> Option<Url> {
 }
 
 /// The Comms app's Chat on `node` with `text` to share into a room the user picks (`Chat?shareText=`: the room's draft,
-/// sent by the user; plans/Autofill-Tools.md §3.10), at most 4000 characters of it.
+/// sent by the user; plans/archive/Autofill-Tools.md §3.10), at most 4000 characters of it.
 pub(crate) fn chat_share(node: &Url, comms_root: &str, text: &str) -> Url {
     let root = comms_root.trim().trim_end_matches('/');
     let root = if root.is_empty() { DEFAULT_COMMS_ROOT } else { root };

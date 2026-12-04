@@ -125,7 +125,7 @@ fn a_launch_keeps_the_apps_own_sso_link() {
     );
 }
 
-/// plans/Autofill-Tools.md §3.10: a web tab's Share opens the Comms app's Chat with the text to share, which a room
+/// plans/archive/Autofill-Tools.md §3.10: a web tab's Share opens the Comms app's Chat with the text to share, which a room
 /// the user picks takes as its draft; the text is a parameter, never the path, and clipped.
 #[test]
 fn a_share_opens_chat_with_its_text() {
