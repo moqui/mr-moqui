@@ -1920,6 +1920,20 @@ fn the_sim_texts_role_components_are_declared_each_with_its_system_permission() 
     }
 }
 
+/// A compose Android hands the phone APK (`sms:`, `smsto:`, Share, a notification's tap) names its numbers as the
+/// threads' keys have them, E.164 with the SIM's country (`SimProvider.addr`): Chat finds the thread of a number by its
+/// key, so a link's `6505551212` opened an empty new thread beside the thread `+16505551212` (seen on the emulator).
+#[test]
+fn a_compose_from_android_names_its_numbers_in_e164() {
+    let java = sim_sms_main().join("java/org/moqui/simsms");
+    let activity = lex(&read(&java.join("SimComposeActivity.kt")));
+    let hand = body_of(&activity, "private fun hand(").expect("SimComposeActivity.hand");
+    let compose = hand.find("SimSmsNative.compose(").expect("the compose handed to Rust");
+    let e164 = hand.find("SimProvider.addr(").expect("each number made E.164");
+    assert!(e164 < compose, "the numbers are made E.164 before the compose is kept");
+    assert!(hand[e164..compose].contains("\"e164\""));
+}
+
 /// A SIM text's notification after its Reply (the phone APK on Android 15 and later): Android keeps a notification
 /// whose direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and drops the app's cancel, so a reply's
 /// plain cancel left the thread's notification in the shade with the reply in it (seen on the emulator, API 36). The
