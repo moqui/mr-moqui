@@ -22,7 +22,8 @@
 //!   batch's rows read first, a row that has not changed left alone. A batch that fails is loaded again an item at a
 //!   time, so one bad item is rejected and the rest go in.
 //! - **Retire** ([`Loader::retire`]), only after a whole load: the codes, place names and points this source key owns
-//!   in the run's scope that the new edition no longer has are end-dated (`thruDate`), never deleted.
+//!   in the run's scope that the new edition no longer has are end-dated (`thruDate`), never deleted, a page of Geo IDs
+//!   at a time.
 //!
 //! An import never changes a row another source key owns (a `GeoPostalCode` of another `sourceKey`, or empty: made by
 //! hand), a point of a user's confirmation (`GPP_USER_CONFIRMED`), a record's own location (`GPT_RECORD_LOCATION`),
@@ -55,6 +56,8 @@ const USER_CONFIRMED: &str = "GPP_USER_CONFIRMED";
 const RECORD_LOCATION: &str = "GPT_RECORD_LOCATION";
 /// The values of an `In` condition per query.
 pub(crate) const IN_CHUNK: usize = 500;
+/// The Geo IDs of a page [`Loader::retire`] reads and end-dates in one transaction.
+const RETIRE_PAGE: usize = 2000;
 
 /// The data set a run loads.
 #[derive(Clone, Debug)]
@@ -1671,12 +1674,13 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// After a whole load: end-date what this source key owns in the run's scope that the edition does not have, in
-    /// one transaction. Returns the Geos retired (whose code, points or place names were end-dated).
+    /// After a whole load: end-date what this source key owns in the run's scope that the edition does not have, a page
+    /// of about [`RETIRE_PAGE`] Geo IDs at a time, each in a transaction of its own, so the rows read at once stay bounded
+    /// however large the edition is. Returns the Geos retired (whose code, points or place names were end-dated).
     ///
     /// # Errors
     ///
-    /// A database error: nothing is retired.
+    /// A database error: the pages before it stay retired, and an import of the edition run again retires the rest.
     pub fn retire(&self, prepared: &Prepared) -> Result<u64, LibError> {
         if matches!(
             self.set.format,
@@ -1704,36 +1708,24 @@ impl<'a> Loader<'a> {
             None => prepared.countries.iter().cloned().collect(),
         };
         let facade = self.facade;
-        let tx = facade.transactions_for(GEO)?;
-        tx.run(TransactionAttribute::ForceNew, None, || {
-            let mut retired: HashSet<String> = HashSet::new();
-            let mut assocs: Vec<EntityValue> = Vec::new();
-            let owned: Vec<String> = self.set.owned_set_ids.clone();
-            for chunk in owned.chunks(IN_CHUNK) {
-                let find = facade
-                    .find(POINT_ASSOC)?
+        let mut retired: HashSet<String> = HashSet::new();
+        if matches!(
+            self.set.format,
+            Format::CensusZcta | Format::GeoNamesPostal | Format::OperatorCsv
+        ) && !countries.is_empty()
+        {
+            let codes = || {
+                Ok(uncached(facade, POSTAL_CODE)?
                     .condition(Condition::In(
-                        "dataSetId".into(),
-                        chunk.iter().map(Value::string).collect(),
+                        "countryGeoId".into(),
+                        countries.iter().map(Value::string).collect(),
                     ))
-                    .condition(Condition::is_null("thruDate"));
-                assocs.extend(scoped(find).list()?.into_values());
-            }
-            if matches!(
-                self.set.format,
-                Format::CensusZcta | Format::GeoNamesPostal | Format::OperatorCsv
-            ) && !countries.is_empty()
-            {
-                let codes = rows_in(
-                    facade,
-                    POSTAL_CODE,
-                    "countryGeoId",
-                    &countries,
-                    &[("sourceKey", self.set.source_key.as_str())],
-                )?;
+                    .eq("sourceKey", Value::string(&self.set.source_key))
+                    .condition(Condition::is_null("thruDate")))
+            };
+            self.in_pages(&codes, &mut |codes| {
                 let gone: Vec<EntityValue> = codes
                     .into_iter()
-                    .filter(|code| text_of(code, "thruDate").is_empty())
                     .filter(|code| {
                         let geo_id = text_of(code, "geoId");
                         !prepared.seen.contains(&geo_id) && in_scope(&geo_id)
@@ -1756,39 +1748,99 @@ impl<'a> Loader<'a> {
                     }
                     retired.insert(geo_id);
                 }
-                let find = facade
-                    .find(POSTAL_PLACE)?
-                    .eq("sourceKey", Value::string(&self.set.source_key))
-                    .condition(Condition::is_null("thruDate"));
-                let places = scoped(find).list()?;
-                for place in places.iter() {
-                    let geo_id = text_of(place, "geoId");
-                    let key = (geo_id.clone(), text_of(place, "placeName"));
+                Ok(())
+            })?;
+            let places = || {
+                Ok(scoped(
+                    uncached(facade, POSTAL_PLACE)?
+                        .eq("sourceKey", Value::string(&self.set.source_key))
+                        .condition(Condition::is_null("thruDate")),
+                ))
+            };
+            self.in_pages(&places, &mut |places| {
+                for place in places {
+                    let geo_id = text_of(&place, "geoId");
+                    let key = (geo_id.clone(), text_of(&place, "placeName"));
                     if prepared.seen_places.contains(&key) || !in_scope(&geo_id) {
                         continue;
                     }
-                    let mut place = place.clone();
+                    let mut place = place;
                     place.set("thruDate", self.now.clone());
                     place.update(facade)?;
                     if !prepared.seen.contains(&geo_id) {
                         retired.insert(geo_id);
                     }
                 }
-            }
-            for assoc in &assocs {
-                let geo_id = text_of(assoc, "geoId");
-                if prepared.seen.contains(&geo_id)
-                    || !in_scope(&geo_id)
-                    || text_of(assoc, "precisionEnumId") == USER_CONFIRMED
-                {
-                    continue;
+                Ok(())
+            })?;
+        }
+        for chunk in self.set.owned_set_ids.chunks(IN_CHUNK) {
+            let assocs = || {
+                Ok(scoped(
+                    uncached(facade, POINT_ASSOC)?
+                        .condition(Condition::In(
+                            "dataSetId".into(),
+                            chunk.iter().map(Value::string).collect(),
+                        ))
+                        .condition(Condition::is_null("thruDate")),
+                ))
+            };
+            self.in_pages(&assocs, &mut |assocs| {
+                for assoc in assocs {
+                    let geo_id = text_of(&assoc, "geoId");
+                    if prepared.seen.contains(&geo_id)
+                        || !in_scope(&geo_id)
+                        || text_of(&assoc, "precisionEnumId") == USER_CONFIRMED
+                    {
+                        continue;
+                    }
+                    let mut assoc = assoc;
+                    assoc.set("thruDate", self.now.clone());
+                    assoc.update(facade)?;
+                    retired.insert(geo_id);
                 }
-                let mut assoc = assoc.clone();
-                assoc.set("thruDate", self.now.clone());
-                assoc.update(facade)?;
-                retired.insert(geo_id);
+                Ok(())
+            })?;
+        }
+        Ok(retired.len() as u64)
+    }
+
+    /// [`Self::retire`]'s pages of `make`'s rows in Geo ID order: about [`RETIRE_PAGE`] Geo IDs after the last page's,
+    /// every row of the page's last Geo ID included, handed to `page` in a transaction of its own. The pages go by Geo ID,
+    /// not by what is still in date, so a row `page` leaves in date is not read again.
+    fn in_pages(
+        &self,
+        make: &dyn Fn() -> Result<moqui_core::entity::EntityFind, LibError>,
+        page: &mut dyn FnMut(Vec<EntityValue>) -> Result<(), LibError>,
+    ) -> Result<(), LibError> {
+        let tx = self.facade.transactions_for(GEO)?;
+        let after_of = |find: moqui_core::entity::EntityFind, after: &Option<String>| match after {
+            Some(after) => find.condition(Condition::Greater("geoId".into(), Value::string(after))),
+            None => find,
+        };
+        let mut after: Option<String> = None;
+        loop {
+            let ids = after_of(make()?, &after)
+                .select_field("geoId")
+                .order_by("geoId", false)
+                .limit(RETIRE_PAGE as i64)
+                .list()?
+                .into_values();
+            let Some(through) = ids.last().map(|row| text_of(row, "geoId")) else {
+                break;
+            };
+            tx.run(TransactionAttribute::ForceNew, None, || {
+                let rows = after_of(make()?, &after)
+                    .condition(Condition::LessEqual("geoId".into(), Value::string(&through)))
+                    .list()?
+                    .into_values();
+                page(rows)
+            })?;
+            if ids.len() < RETIRE_PAGE {
+                break;
             }
-            Ok(retired.len() as u64)
-        })
+            after = Some(through);
+        }
+        Ok(())
     }
 }
