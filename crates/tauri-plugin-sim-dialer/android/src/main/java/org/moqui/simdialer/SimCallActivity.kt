@@ -42,6 +42,10 @@ class SimCallActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var keypad = false
     private var tones = ""
+
+    /** What the screen shows but the time (its views are made again only when it changes), and its status line. */
+    private var lastShape: String? = null
+    private var statusView: TextView? = null
     private var proximity: PowerManager.WakeLock? = null
     private val listener: () -> Unit = { render() }
     private val tick = object : Runnable {
@@ -114,6 +118,8 @@ class SimCallActivity : Activity() {
     private fun render() {
         val call = SimCallStore.current()
         if (call == null) {
+            lastShape = null
+            statusView = null
             nearEar(false)
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             setContentView(column().apply { addView(text(getString(R.string.simdialer_call_ended), 20f, Color.WHITE)) })
@@ -151,9 +157,21 @@ class SimCallActivity : Activity() {
             controls.pickSim -> getString(R.string.simdialer_pick_sim)
             else -> getString(R.string.simdialer_calling)
         }
-        column.addView(text(if (emergency) getString(R.string.simdialer_emergency_call) + (if (status.isEmpty()) "" else " · $status") else status, 18f, Color.rgb(170, 184, 200)))
+        val statusText = if (emergency) getString(R.string.simdialer_emergency_call) + (if (status.isEmpty()) "" else " · $status") else status
         val name = SimCallStore.name(this, call)
         val number = SimCallStore.number(call)
+        val otherShown = other?.let { "${SimCallStore.state(it)}:${SimCallStore.name(this, it)}:${SimCallStore.number(it)}" }
+        // the screen is made again only when something on it but the call's time changed: made each second, its views were
+        // new each second, so TalkBack lost its place and uiautomator never found the screen idle
+        val shape = listOf(call, state, emergency, callback, controls, keypad, tones, SimAudio.muted, SimAudio.route, SimAudio.routes, name, number, otherShown)
+            .joinToString("|")
+        val shown = statusView
+        if (shape == lastShape && shown != null) {
+            if (shown.text.toString() != statusText) shown.text = statusText
+            return
+        }
+        lastShape = shape
+        statusView = text(statusText, 18f, Color.rgb(170, 184, 200)).also { column.addView(it) }
         column.addView(text(SimCallRules.shown(name, number, getString(R.string.simdialer_withheld)), 32f, Color.WHITE, true).apply { setPadding(0, dp(16), 0, dp(4)) })
         if (!name.isNullOrBlank() && number.isNotEmpty()) column.addView(text(number, 16f, Color.rgb(170, 184, 200)))
         if (other != null) {

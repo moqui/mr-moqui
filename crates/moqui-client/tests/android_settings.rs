@@ -1920,6 +1920,25 @@ fn the_sim_texts_role_components_are_declared_each_with_its_system_permission() 
     }
 }
 
+/// The carrier call screen (`SimCallActivity`) is made again only when something on it but the call's time changed:
+/// it was made anew each second (its `tick`), so TalkBack lost its place every second and uiautomator never found it
+/// idle (seen on the emulator, a ring and a call). Each second only its status line's text changes.
+#[test]
+fn the_call_screen_is_not_made_again_each_second() {
+    let dir = root().join("crates/tauri-plugin-sim-dialer/android/src/main/java/org/moqui/simdialer");
+    let activity = lex(&read(&dir.join("SimCallActivity.kt")));
+    let render = body_of(&activity, "private fun render(").expect("SimCallActivity.render");
+    let same = render.find("shape == lastShape").expect("the shape compared with the last");
+    let early = render[same..].find("return").map(|at| same + at).expect("returns when it is the same");
+    let made = render.rfind("setContentView(column)").expect("the screen made");
+    assert!(same < early && early < made, "the same shape returns before the screen is made again");
+    assert!(render[same..early].contains("shown.text = statusText"), "the time goes to the status line");
+    let shape = &render[render.find("val shape =").expect("the shape")..same];
+    for part in ["state", "controls", "keypad", "tones", "SimAudio.muted", "SimAudio.route", "name", "number", "otherShown"] {
+        assert!(shape.contains(part), "the shape has no {part}");
+    }
+}
+
 /// A compose Android hands the phone APK (`sms:`, `smsto:`, Share, a notification's tap) names its numbers as the
 /// threads' keys have them, E.164 with the SIM's country (`SimProvider.addr`): Chat finds the thread of a number by its
 /// key, so a link's `6505551212` opened an empty new thread beside the thread `+16505551212` (seen on the emulator).
