@@ -240,6 +240,203 @@ fn the_host_reads_its_vaults_again_past_an_age() {
     assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(false));
 }
 
+/// The fake server, with what a test wants of one moment: a lock of every session while the items are read (another
+/// page or the OS locking during a refresh), the device key refused (401), or the vault no longer listed.
+struct Moment<'a> {
+    rest: &'a FakeRest,
+    vaults: &'a Vaults,
+    lock_on_items: bool,
+    revoked: bool,
+    unlisted: bool,
+    /// While this load's items are read (a slow server), a sign-in is added and another load reads and stores the
+    /// list; this one then gets the list as it was when it asked.
+    newer_load: std::sync::atomic::AtomicBool,
+}
+
+impl VaultRest for Moment<'_> {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        if self.revoked {
+            return Err(ServerError::Revoked);
+        }
+        if self.unlisted && (method, path) == ("GET", "/vaults") {
+            return Ok(json!({ "vaultList": [] }));
+        }
+        if self.lock_on_items && (method, path) == ("GET", "/vaults/v1/items") {
+            self.vaults.lock_all();
+        }
+        if (method, path) == ("GET", "/vaults/v1/items")
+            && self.newer_load.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let before = self.rest.send(method, path, body);
+            add_item(self.vaults, self.rest, "i-newer");
+            self.vaults.host_load(ACCOUNT, self.rest).unwrap();
+            return before;
+        }
+        self.rest.send(method, path, body)
+    }
+}
+
+fn moment<'a>(rest: &'a FakeRest, vaults: &'a Vaults) -> Moment<'a> {
+    Moment {
+        rest,
+        vaults,
+        lock_on_items: false,
+        revoked: false,
+        unlisted: false,
+        newer_load: std::sync::atomic::AtomicBool::new(false),
+    }
+}
+
+/// A sign-in `item_id` sealed in v1 by another page of the account and kept by the server.
+fn add_item(vaults: &Vaults, rest: &FakeRest, item_id: &str) {
+    let other = "adder";
+    vaults
+        .call(
+            ACCOUNT,
+            other,
+            "vault_key_password_open",
+            json!({ "vault_id": "v1", "key_version": 1, "wrap": rest.wrap, "password": PASSWORD }),
+        )
+        .unwrap();
+    let body = json!({ "v": 1, "type": "login", "name": item_id, "fields": { "username": "ada", "password": "p" },
+                       "uris": ["https://added.example"] });
+    let sealed = vaults
+        .call(
+            ACCOUNT,
+            other,
+            "item_seal",
+            json!({ "vault_id": "v1", "item_id": item_id, "key_version": 1, "body": body.to_string() }),
+        )
+        .unwrap();
+    moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": item_id, "keyVersion": 1, "revision": 1,
+        "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }));
+    // the adder's session goes with no lock counted: the host's loads here are not to be refused for it
+    moqui_lib::sync::lock(&vaults.open).remove(&slot(ACCOUNT, other));
+}
+
+/// A refresh that waited on a slow server while a later load stored (a save, a passkey made) does not store over
+/// it: the newer list, with the new sign-in, stays.
+#[test]
+fn an_older_load_does_not_store_over_a_newer_one() {
+    let vaults = Vaults::new(&dir("refresh-newer"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let slow = moment(&rest, &vaults);
+    slow.newer_load.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(vaults.host_refresh(ACCOUNT, &slow, 0), Ok(true));
+    let items = vaults.host_items(ACCOUNT);
+    assert_eq!(
+        items.len(),
+        4,
+        "{:?}",
+        items.iter().map(|item| item.item_id.clone()).collect::<Vec<_>>()
+    );
+    assert!(items.iter().any(|item| item.item_id == "i-newer"));
+}
+
+/// The sweep's wait far past its period on the monotonic clock (a paused process) locks every session at the next
+/// guarded request, once: an unlock right after it stays open. A wait within the period does not lock.
+#[test]
+fn a_late_sweep_locks_the_sessions_once() {
+    use std::sync::atomic::Ordering;
+    let vaults = Vaults::new(&dir("sweep-late"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    // no sweep waiting: nothing to measure
+    vaults.sweep_waiting_since.store(-1, Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late_at(10 * 60_000));
+    // a wait of 40 s: a late tick, not a pause
+    vaults.sweep_waiting_since.store(1_000, Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late_at(41_000));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
+    // a wait of five minutes: locked, and the mark gone
+    assert!(vaults.lock_if_sweep_late_at(1_000 + 5 * 60_000));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
+    assert_eq!(vaults.sweep_waiting_since.load(Ordering::SeqCst), -1);
+    // unlocked again at once: the next request does not lock it again
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    assert!(!vaults.lock_if_sweep_late_at(1_000 + 6 * 60_000));
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(true));
+    // the real clocks: a wait that just began is not late, whatever the wall clock says
+    vaults
+        .sweep_waiting_since
+        .store(super::super::mono_ms(), Ordering::SeqCst);
+    assert!(!vaults.lock_if_sweep_late());
+}
+
+/// A refresh that runs into a lock keeps nothing it read and makes no session anew: the host stays locked and
+/// offers no item of the locked vault.
+#[test]
+fn a_refresh_that_meets_a_lock_leaves_the_session_locked() {
+    let vaults = Vaults::new(&dir("refresh-lock"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let locking = Moment {
+        lock_on_items: true,
+        ..moment(&rest, &vaults)
+    };
+    assert!(vaults.host_refresh(ACCOUNT, &locking, 0).is_err());
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
+    assert!(vaults.host_items(ACCOUNT).is_empty());
+    assert!(!moqui_lib::sync::lock(&vaults.open).contains_key(&slot(ACCOUNT, HOST_PAGE)));
+}
+
+/// A refresh is not the person's use: the idle clock stays where it was, so it never keeps a session open.
+#[test]
+fn a_refresh_does_not_put_off_the_idle_lock() {
+    let vaults = Vaults::new(&dir("refresh-idle"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let used = now_ms() - 5 * 60_000;
+    moqui_lib::sync::lock(&vaults.open)
+        .get_mut(&slot(ACCOUNT, HOST_PAGE))
+        .unwrap()
+        .used = used;
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(true));
+    assert_eq!(
+        moqui_lib::sync::lock(&vaults.open)[&slot(ACCOUNT, HOST_PAGE)].used,
+        used
+    );
+}
+
+/// The device key refused at a refresh: every session of the account locks, nothing held is offered again.
+#[test]
+fn a_refresh_refused_for_the_device_key_locks_the_account() {
+    let vaults = Vaults::new(&dir("refresh-revoked"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let revoked = Moment {
+        revoked: true,
+        ..moment(&rest, &vaults)
+    };
+    assert_eq!(
+        vaults.host_refresh(ACCOUNT, &revoked, 0),
+        Err(ServerError::Revoked.to_string())
+    );
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
+    assert!(vaults.host_items(ACCOUNT).is_empty());
+}
+
+/// A vault the list no longer names (the user no longer holds it) is not held, and its key is dropped.
+#[test]
+fn a_vault_no_longer_listed_goes_with_its_key() {
+    let vaults = Vaults::new(&dir("refresh-unlisted"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let unlisted = Moment {
+        unlisted: true,
+        ..moment(&rest, &vaults)
+    };
+    assert_eq!(vaults.host_refresh(ACCOUNT, &unlisted, 0), Ok(true));
+    assert!(vaults.host_items(ACCOUNT).is_empty());
+    assert_eq!(vaults.host_status(ACCOUNT)["vaults"], json!([]));
+    // the key is gone: an item of the vault no longer opens in the host's session
+    let row = moqui_lib::sync::lock(&rest.rows)[0].clone();
+    assert!(vaults
+        .call(ACCOUNT, HOST_PAGE, "item_summary", item_args("v1", &row))
+        .is_err());
+}
+
 #[test]
 fn sign_ins_are_found_by_the_frame_s_site() {
     let vaults = Vaults::new(&dir("match"));

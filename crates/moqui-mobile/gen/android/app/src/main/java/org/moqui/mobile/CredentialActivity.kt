@@ -316,6 +316,7 @@ class CredentialActivity : Activity() {
                 if (saveRequest.has("error")) return failCreate(request, saveRequest)
                 val password = calling.password.toByteArray(Charsets.UTF_8)
                 val answer = try {
+                    Native.guardVault(app)
                     JSONObject(Native.autofillSave(Native.dataDir(app), saveRequest.toString(), vaultId, "", "",
                         calling.id, password) ?: "{}")
                 } finally {

@@ -428,6 +428,21 @@ feature("the thread list shows what a thread runs and offers nothing this server
     }
 })
 
+// One html render of Secret access as of a date (SYS-UI-005): its date helper is a local of the actions, not a value set
+// in the context, which failed the whole screen on entry. The as-of caption and the rows' dates go through it.
+feature("the secret access report renders as of a date with its dates formatted", {
+    when() {
+        return {page: render("Access/SecretAccess", "System", {asOfDate: "2026-12-03 12:00"})}
+    },
+    then({page}) {
+        page.status == 200
+        page.errors == ""
+        !/Error rendering|Exception in render|cannot convert|cannot be kept/.test(page.output)
+        page.output.includes("Who could read each secret as of 2026-12-03 12:00")
+        page.output.includes("Who read (the decrypt log)")
+    }
+})
+
 feature("alert creation links discard an incoming notification record identity", {
     expect() {
         // One focused render of Alerts; a notification's definitionId must not turn any New action into Edit.

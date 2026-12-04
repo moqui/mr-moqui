@@ -2,10 +2,13 @@
 
 package org.moqui.mobile
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
@@ -172,14 +175,55 @@ object Native {
         screenOffWatched = true
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) lockVault()
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> lockVault()
+                    // awake again: the sleep that came with the screen off is counted no more (guardVault)
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> noteAwake()
+                }
             }
         }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         // a system broadcast reaches a receiver that is not exported
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    /**
+     * The device is awake now (the screen on, the person past the lock screen, a vault key opened by a biometric or
+     * the lock screen): a sleep before this is not counted by the next [guardVault], which would lock a session the
+     * person just opened. The screen-off before the sleep locked what was open then.
+     */
+    fun noteAwake() {
+        synchronized(this) { asleepBefore = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() }
     }
 
     private var screenOffWatched = false
+
+    /**
+     * Before the autofill or the Credential Manager provider answers from a vault session: one the OS's lock should
+     * have locked is locked now, not after a screen-off broadcast still queued (a process the OS unfroze for this
+     * request gets it late). The screen off, the device locked, or the device asleep since the last check
+     * (elapsedRealtime gains on uptime only in deep sleep, which comes with the screen off): every session locks.
+     */
+    fun guardVault(context: Context) {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val asleep = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
+        val slept = synchronized(this) {
+            val before = asleepBefore
+            asleepBefore = asleep
+            before >= 0 && asleep - before > SLEPT_MS
+        }
+        if (power?.isInteractive == false || keyguard?.isDeviceLocked == true || slept) lockVault()
+    }
+
+    /** The device's time asleep at the last [guardVault] or [noteAwake] (-1 before the first). */
+    private var asleepBefore = -1L
+
+    /** More sleep than this since the last check is a sleep (the clocks' rounding stays well below). */
+    private const val SLEPT_MS = 1_000L
 
     /** The app's data directory, whose `client` is the Rust client's (Tauri's app_data_dir). */
     fun dataDir(context: Context): String = context.applicationContext.dataDir.absolutePath

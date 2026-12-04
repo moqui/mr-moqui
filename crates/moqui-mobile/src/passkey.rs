@@ -495,11 +495,12 @@ fn open_session(core: &Client) -> Result<(String, bool), Value> {
     let Ok((account, rest)) = autofill::session(core) else {
         return Err(json!({ "signedIn": false, "items": [] }));
     };
-    let open = core.vault().host_status(&account)["open"] == json!(true);
-    if open {
+    if core.vault().host_status(&account)["open"] == json!(true) {
         // a passkey or a vault made on another device or page since the session read its list
-        autofill::refresh(core, &account, &rest);
+        autofill::refresh(core, &account, rest);
     }
+    // read after the refresh: a lock while it read leaves it locked, and the query offers the unlock
+    let open = core.vault().host_status(&account)["open"] == json!(true);
     Ok((account, open))
 }
 

@@ -527,13 +527,24 @@ process.
   session bus (GNOME, KDE); on Windows `WTS_SESSION_LOCK` and `PBT_APMSUSPEND` to a hidden window of the app's. Where a
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
-  front). A page hears of a lock the app made on its own (any of these but its own Lock: the idle time, the
-  device's lock or sleep, the app leaving the screen, sign-out, another account, a memory that ended, or the page left
-  the vault screens) at its next call that needs a key: the app adds "(the vault was locked by the app)" to the
-  module's refusal (`moqui_client::vault` `LOCKED_BY_APP`, until the page locks or opens its personal key again; a
-  window that closed, and an account signed out, keep no such mark), and the vault screens then forget what they show
-  (and offer Open from this device where the device remembers the key). A refusal for a vault key the page never
-  opened says nothing of the kind.
+  front), and in any of the app's processes when the screen goes off, including one the OS started for the autofill
+  or the Credential Manager provider alone. On every platform that runs the sweep (the desktop's and the phone's) the
+  vault also locks when the sweep's wait has run more than 75 seconds on the monotonic clock (twice its 30-second
+  period and a margin). That clock stands still while the device sleeps, so a wake is not taken for this. It catches
+  a paused process: a cached Android process the OS froze while the phone was locked and unlocked with the CPU kept
+  awake, a suspended virtual machine, a debugger's stop, heavy swapping, a Windows sleep (whose monotonic clock runs
+  on), and possibly App Nap on macOS. It locks once for a pause, and costs one unlock (a biometric or the lock screen)
+  after it. A sleep found by the sweep (its clocks, or a late wait) locks every session, as the OS's notice does. Where
+  that notice is missing (Linux without logind's, or Windows, where the late wait finds the sleep), the sweep finds the
+  sleep up to 30 seconds after the wake. A key opened in those first seconds is then locked once more, and asks
+  again. On the phone, a fill's or the provider's request also locks first when the screen is off, the device is locked,
+  or the device slept since the screen last came on. A page hears of a lock the app made on its own (any of these but
+  its own Lock: the idle time, the device's lock or sleep, the app leaving the screen, sign-out, another account, a
+  memory that ended, or the page left the vault screens) at its next call that needs a key: the app adds "(the vault
+  was locked by the app)" to the module's refusal (`moqui_client::vault` `LOCKED_BY_APP`, until the page locks or
+  opens its personal key again; a window that closed, and an account signed out, keep no such mark), and the vault
+  screens then forget what they show (and offer Open from this device where the device remembers the key). A refusal
+  for a vault key the page never opened says nothing of the kind.
 - **Rollback memory** (decision (d) of §9). The app keeps, per account and vault, the highest key version and revision
   it accepted with the hash of that member list (`vault/<account>.seen.json` in the client's directory, owner-only),
   and hands it to `chain_verify`, `vault_key_open`, `key_version_next`, `vault_rotate`, `recovery_open_vault` and

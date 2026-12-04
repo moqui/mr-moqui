@@ -137,11 +137,91 @@ pub(crate) fn unlock(core: &Client) -> Value {
     }
 }
 
-/// The open vaults read again when the host session's list of them is older than [`REFRESH_AFTER_MS`]; a failure is
-/// logged and what was held is answered.
-pub(crate) fn refresh(core: &Client, account: &str, rest: &HttpVaultRest) {
-    if let Err(err) = core.vault().host_refresh(account, rest, REFRESH_AFTER_MS) {
-        log::info!("Autofill: the open vaults were not read again: {err}");
+/// How long a query waits for a refresh of the open vaults before it answers from what is held (the refresh goes on,
+/// for the next query): a slow server neither holds the native code's one thread (calls, pushes) nor makes the OS give
+/// up on the provider's query.
+const REFRESH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The refresh running in the process, by its start (epoch millis), 0 for none: one at a time, a query meanwhile
+/// answers from what is held. One running past [`REFRESH_HUNG_MS`] (a server that never answers) lets a new one start.
+static REFRESHING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// How long a refresh may run before a new one may start beside it.
+const REFRESH_HUNG_MS: i64 = 120_000;
+
+/// The refresh's mark, cleared when it ends however it ends (a panic too), unless a newer refresh took it over.
+struct Refreshing(i64);
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        let _ = REFRESHING.compare_exchange(
+            self.0,
+            0,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+}
+
+/// The open vaults read again when the host session's list of them is older than [`REFRESH_AFTER_MS`], on a thread
+/// of its own, waited for at most [`REFRESH_WAIT`]; a failure is logged and what was held is answered (a lock while
+/// it read leaves the session locked, which the caller reads again).
+pub(crate) fn refresh(core: &Client, account: &str, rest: HttpVaultRest) {
+    let shared = crate::native::current_core().filter(|shared| std::ptr::eq(shared.as_ref(), core));
+    let Some(shared) = shared else {
+        refresh_now(core, account, &rest);
+        return;
+    };
+    let now = moqui_client::vault::now_ms();
+    let running = REFRESHING.load(std::sync::atomic::Ordering::SeqCst);
+    if running != 0 && now - running < REFRESH_HUNG_MS {
+        return;
+    }
+    if REFRESHING
+        .compare_exchange(
+            running,
+            now,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let mark = Refreshing(now);
+    let (done, finished) = std::sync::mpsc::channel();
+    let account = account.to_string();
+    let started = std::thread::Builder::new()
+        .name("vault-refresh".to_string())
+        .spawn(move || {
+            let _mark = mark;
+            refresh_now(&shared, &account, &rest);
+            let _ = done.send(());
+        });
+    match started {
+        // a refused spawn drops the closure, and with it the mark
+        Ok(_) => {
+            let _ = finished.recv_timeout(REFRESH_WAIT);
+        }
+        Err(err) => log::warn!("Autofill: the open vaults' refresh did not start: {err}"),
+    }
+}
+
+/// [`refresh`]'s work: the device key refused locks the account's sessions (`host_refresh`), and the account is
+/// checked as the app checks a refused key (signed out), or at the app's next start in a process with no app screen.
+fn refresh_now(core: &Client, account: &str, rest: &HttpVaultRest) {
+    match core.vault().host_refresh(account, rest, REFRESH_AFTER_MS) {
+        Ok(_) => {}
+        Err(err) if err == moqui_client::vault::server::ServerError::Revoked.to_string() => {
+            log::info!("Autofill: the server no longer takes this device's key; the vault is locked");
+            match (crate::native::host(), core.current()) {
+                (Some(host), Some((found, _))) if found.id == account => {
+                    moqui_client::app::ClientHost::check_key(host.as_ref(), &found);
+                }
+                _ => log::info!("Autofill: the app checks the account's key when it starts"),
+            }
+        }
+        Err(err) => log::info!("Autofill: the open vaults were not read again: {err}"),
     }
 }
 
@@ -155,7 +235,11 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
     if vaults.host_status(&account)["open"] != json!(true) {
         return json!({ "signedIn": true, "locked": true, "items": [], "site": request.site() });
     }
-    refresh(core, &account, &rest);
+    refresh(core, &account, rest);
+    // a lock while it read (or the device key refused) leaves it locked: the unlock is offered, not an empty list
+    if vaults.host_status(&account)["open"] != json!(true) {
+        return json!({ "signedIn": true, "locked": true, "items": [], "site": request.site() });
+    }
     let items: Vec<Value> = vaults
         .host_app_matches(
             &account,
