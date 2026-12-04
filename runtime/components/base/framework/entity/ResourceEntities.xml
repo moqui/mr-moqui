@@ -162,6 +162,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="leaseUntil" type="date-time"/>
         <field name="takenDate" type="date-time"/>
     </entity>
+    <entity entity-name="GitReviewRefusal" package="moqui.resource" use="nontransactional" cache="never">
+        <description>A push for review or a proposal of an account with no push right that was refused, counted by the
+            hour on every cluster member against git-server review-max-refused (plans/Dogfood.md DG13). Written by a
+            statement of its own, committed at once, so a refusal whose request rolls back still counts; an account's
+            rows older than two hours go when it is refused again. No Java counterpart.</description>
+        <field name="refusalId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="refusedDate" type="date-time"/>
+        <index name="GIT_REVIEW_REFUSED"><index-field name="userId"/><index-field name="refusedDate"/></index>
+    </entity>
     <entity entity-name="GitRepositoryPathRedirect" package="moqui.resource" use="nontransactional">
         <description>A path a repository had before it was renamed or moved (set#GitRepositoryPath): git over HTTP, SSH
             and LFS at the path reaches repositoryId, until another repository takes the path.</description>

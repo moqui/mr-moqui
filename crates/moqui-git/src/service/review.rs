@@ -372,7 +372,7 @@ fn set_merge_request_hidden(parameters: &Parameters, facade: &EntityFacade) -> O
         // from the first one on, only the refs of the repository decide what is read by id
         provider.note_review_hidden(&id)?;
     }
-    // what its refs reach changed: read again on this node at once (another node within its two seconds)
+    // what its refs reach changed: read again on this node at once, and on the others once this commits (git-reach)
     provider.forget_reached(&id);
     if !hidden && was_hidden && matches!(field(&row, "statusId").as_deref(), Some("GmrDraft" | "GmrOpen")) {
         // its webhooks were told nothing while it was hidden: it is opened for them now

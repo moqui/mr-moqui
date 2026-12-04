@@ -309,9 +309,74 @@ impl GitProvider {
         moqui_lib::sync::lock(&self.inner.reach).of(repository_id, MAX_REPOSITORIES)
     }
 
-    /// Forget what the refs of a repository reach, when it is deleted or its storage replaced.
+    /// Forget what the refs of a repository reach, when it is deleted or its storage replaced, a collection released
+    /// commits or a merge request was hidden or shown: here at once, and on the other cluster members once the
+    /// caller's transaction commits (`git-reach`, [`GitProvider::listen_for_reach_changes`]).
     pub(crate) fn forget_reached(&self, repository_id: &str) {
+        self.forget_reached_here(repository_id);
+        self.tell_members_reached(repository_id);
+    }
+
+    fn forget_reached_here(&self, repository_id: &str) {
         moqui_lib::sync::lock(&self.inner.reach).sets.remove(repository_id);
+    }
+
+    /// Tell the other members to forget the repository's set, after the commit of a transaction that is open (a
+    /// member that read the old rows again before it would build the same set). A member with no peers tells no one.
+    fn tell_members_reached(&self, repository_id: &str) {
+        let Ok(facade) = self.entity() else {
+            return;
+        };
+        if !moqui_core::cluster::is_linked(&facade) {
+            return;
+        }
+        let send = {
+            let facade = facade.clone();
+            let body = serde_json::json!({ "repositoryId": repository_id });
+            move || {
+                let message = moqui_core::notify::TopicMessage {
+                    origin_id: moqui_core::notify::origin_id().to_string(),
+                    message_id: String::new(),
+                    body,
+                };
+                if let Err(err) = moqui_core::cluster::publish(&facade, moqui_core::notify::GIT_REACH, &message) {
+                    tracing::error!("the other members were not told a repository's reached commits changed (they read them again within two seconds): {err}");
+                }
+            }
+        };
+        match facade.transactions_for(super::GIT_REPOSITORY) {
+            Ok(tx) if tx.in_transaction() => {
+                if let Err(err) = tx.on_commit(send) {
+                    tracing::error!("the other members' reached commits are not told after the commit: {err}");
+                }
+            }
+            _ => send(),
+        }
+    }
+
+    /// Forget the repository's set when another member says what its refs reach changed (`git-reach`); a message
+    /// with no repository forgets every set. Kept as long as the factory.
+    pub(crate) fn listen_for_reach_changes(&self, factory: &Arc<moqui_core::context::ExecutionContextFactory>) {
+        let weak = Arc::downgrade(&self.inner);
+        let listener: moqui_core::notify::Listener = Arc::new(move |message| {
+            if message.origin_id == moqui_core::notify::origin_id() {
+                return;
+            }
+            let Some(inner) = weak.upgrade() else { return };
+            let provider = GitProvider { inner };
+            match message.body.get("repositoryId").and_then(serde_json::Value::as_str) {
+                Some(id) if !id.is_empty() => provider.forget_reached_here(id),
+                _ => moqui_lib::sync::lock(&provider.inner.reach).sets.clear(),
+            }
+        });
+        match moqui_core::notify::subscribe(moqui_core::notify::GIT_REACH, listener) {
+            Ok(subscription) => {
+                factory.extension(move |_| ReachChanges {
+                    _subscription: Some(subscription),
+                });
+            }
+            Err(err) => tracing::warn!("what other cluster members change of what refs reach is not heard: {err}"),
+        }
     }
 
     /// Which of `ids` are commits a ref the repository's readers read reaches (see the module): what a read by id,
@@ -548,6 +613,12 @@ pub(crate) fn reaches(
     }
     not.extend(visited);
     Ok(Some(false))
+}
+
+/// The subscription of a factory's provider to `git-reach`, kept as long as the factory.
+#[derive(Default)]
+struct ReachChanges {
+    _subscription: Option<moqui_core::notify::Subscription>,
 }
 
 #[cfg(test)]

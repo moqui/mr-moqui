@@ -270,3 +270,33 @@ fn with_no_context_the_providers_factory_answers_and_membership_does_not_lapse()
     *moqui_lib::sync::lock(&provider.inner.clustered) = None;
     assert!(provider.clustered(), "a member whose peers are all down is still one");
 }
+
+/// DG13: a refused push for review counts on every member: what one member counted stops the next on another
+/// (`GitReviewRefusal`, `review-max-refused`).
+#[test]
+fn refused_pushes_for_review_count_on_every_member() {
+    let fixture = fixture_with(
+        "shared-refusals",
+        moqui_core::context::framework_dir(),
+        r#"<git-server review-max-refused="2"/>"#,
+    );
+    let first = provider_of(&fixture);
+    let second = second_provider(&fixture);
+    let _entered = fixture.context.enter();
+    {
+        let _authz = fixture.context.disable_authz();
+        crate::server::tests::user(&fixture.entity, "git.refused");
+    }
+    moqui_core::user::internal_login_user("git.refused").unwrap();
+    assert!(second.review_refusals_over().is_none());
+    first.note_review_refusal();
+    assert!(second.review_refusals_over().is_none());
+    first.note_review_refusal();
+    let over = second.review_refusals_over();
+    assert!(
+        over.as_deref()
+            .is_some_and(|text| text.starts_with("GitReviewRefusals: 2 pushes")),
+        "{over:?}"
+    );
+    let _ = moqui_core::user::logout();
+}

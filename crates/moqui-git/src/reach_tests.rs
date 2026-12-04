@@ -241,3 +241,32 @@ fn the_files_of_commits_are_found_and_nothing_else() {
     // within its budget of trees
     assert!(!objects_within(&store, &[public], &wanted, 1).unwrap().contains(&b));
 }
+
+/// DG13: another member's word that a repository's reached commits changed (`git-reach`) makes this one forget its
+/// set of that repository, and its own word is not heard back; a word with no repository forgets every set.
+#[test]
+fn another_members_word_forgets_the_set() {
+    let fixture = crate::server::tests::fixture_in("reach-word", moqui_core::context::framework_dir());
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let held = |id: &str| moqui_lib::sync::lock(&provider.inner.reach).sets.contains_key(id);
+    let word = |origin: &str, body: serde_json::Value| {
+        let message = moqui_core::notify::TopicMessage {
+            origin_id: origin.to_string(),
+            message_id: format!("reach-{origin}-{body}"),
+            body,
+        };
+        moqui_core::notify::publish(moqui_core::notify::GIT_REACH, &message).unwrap();
+    };
+    provider.reached("one");
+    provider.reached("two");
+    // this process's own word: already forgotten where it was said
+    word(
+        moqui_core::notify::origin_id(),
+        serde_json::json!({ "repositoryId": "one" }),
+    );
+    assert!(held("one"));
+    word("another-member", serde_json::json!({ "repositoryId": "one" }));
+    assert!(!held("one") && held("two"));
+    word("another-member", serde_json::json!({}));
+    assert!(!held("two"));
+}

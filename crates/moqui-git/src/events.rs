@@ -130,6 +130,8 @@ fn now_millis() -> i64 {
 }
 
 const HOUR_MILLIS: i64 = 60 * 60 * 1000;
+/// The refused pushes for review (`review-max-refused`).
+const REVIEW_REFUSAL: &str = "moqui.resource.GitReviewRefusal";
 
 impl GitProvider {
     /// Write a `GitUpdate` and its refs, each ref with `result` (`pending` while a push makes it), in the caller's
@@ -267,7 +269,9 @@ impl GitProvider {
     }
 
     /// Count a push for review or a proposal of the current user, who has no push right, that was refused: each
-    /// costs the server its checks (the pack read, the walks of what it names), whatever becomes of it.
+    /// costs the server its checks (the pack read, the walks of what it names), whatever becomes of it. A row of
+    /// `GitReviewRefusal`, committed at once on a statement of its own, so every cluster member counts it and a
+    /// request that rolls back still does; the account's rows older than two hours go with it.
     pub(crate) fn note_review_refusal(&self) {
         let Some(user) = moqui_core::user::current_user_id()
             .ok()
@@ -276,33 +280,65 @@ impl GitProvider {
         else {
             return;
         };
-        let hour = now_millis() / HOUR_MILLIS;
-        let mut refusals = moqui_lib::sync::lock(&self.inner.review_refusals);
-        if refusals.len() > 10_000 {
-            refusals.retain(|_, (counted, _)| *counted == hour);
+        if let Err(err) = self.record_review_refusal(&user) {
+            tracing::error!(user = %user, "a refused push for review was not counted: {}", err.message());
         }
-        let entry = refusals.entry(user).or_insert((hour, 0));
-        if entry.0 != hour {
-            *entry = (hour, 0);
-        }
-        entry.1 = entry.1.saturating_add(1);
+    }
+
+    fn record_review_refusal(&self, user: &str) -> Result<(), Error> {
+        let entity = self.entity()?;
+        let now = now_millis();
+        let id = moqui_core::entity::uuid_v4().map_err(Error::from)?;
+        let stale = Condition::and(vec![
+            Condition::equals("userId", Value::string(user)),
+            Condition::less("refusedDate", moqui_core::user::stamp_value(now - 2 * HOUR_MILLIS)),
+        ]);
+        let (insert, prune, tx) = entity.with_group(REVIEW_REFUSAL, |definition, dialect, _, tx| {
+            Ok((
+                moqui_db::sql::insert(definition, dialect, &["refusalId", "userId", "refusedDate"])?,
+                moqui_db::sql::delete(definition, dialect, Some(&stale))?,
+                tx.clone(),
+            ))
+        })?;
+        let values = [
+            Value::string(id),
+            Value::string(user),
+            moqui_core::user::stamp_value(now),
+        ];
+        tx.with_reserve(|conn| {
+            conn.execute(&prune.sql, &prune.params)?;
+            conn.execute(&insert, &values)
+        })?;
+        Ok(())
     }
 
     /// Why the current user, who has no push right, sends nothing more for review this hour: more than `git-server`
-    /// `review-max-refused` (30; 0 is no cap) of its pushes for review and proposals were refused in it, on this
-    /// node. Asked before a push's pack is read.
+    /// `review-max-refused` (30; 0 is no cap) of its pushes for review and proposals were refused in it, on any
+    /// member of the cluster. Asked before a push's pack is read; a count that cannot be read lets the push on.
     pub(crate) fn review_refusals_over(&self) -> Option<String> {
         let most: u32 = super::number_setting("review-max-refused", 30);
         if most == 0 {
             return None;
         }
         let user = moqui_core::user::current_user_id().ok().flatten()?;
-        let hour = now_millis() / HOUR_MILLIS;
-        let refused = moqui_lib::sync::lock(&self.inner.review_refusals)
-            .get(&user)
-            .filter(|(counted, _)| *counted == hour)
-            .map_or(0, |(_, refused)| *refused);
-        (refused >= most).then(|| {
+        let since = now_millis() / HOUR_MILLIS * HOUR_MILLIS;
+        let refused = (|| -> Result<i64, Error> {
+            let _rows = rows_guard();
+            Ok(self
+                .entity()?
+                .find(REVIEW_REFUSAL)?
+                .eq("userId", Value::string(&user))
+                .condition(Condition::greater_equal(
+                    "refusedDate",
+                    moqui_core::user::stamp_value(since),
+                ))
+                .count()?)
+        })()
+        .unwrap_or_else(|err| {
+            tracing::error!(user = %user, "the refused pushes for review were not counted: {}", err.message());
+            0
+        });
+        (refused >= i64::from(most)).then(|| {
             format!(
                 "GitReviewRefusals: {refused} pushes for review of this account were refused in the last hour; \
                  wait before sending another"

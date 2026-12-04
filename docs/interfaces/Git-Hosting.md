@@ -1492,25 +1492,29 @@ cluster members an edge node balances, and an edge cluster.
   parent's directory where it was relative to its own; git itself does not follow a relative alternate of an
   alternate, so a fork of a `local` fork is read by the server and not by `git` run in its directory. A `db`
   fork's LFS rows are not swept by a collection. A detached merge request is not attached again. The fork and
-  delete checks are under one node's lock: two nodes can still fork and delete one repository at once.
+  delete checks are under the repository's cluster lease (`shared.rs` `repository_lease`), so two members do not
+  fork and delete one repository at once.
 - The read services that take a revision also take `includeHidden`, honoured with authorization disabled only:
   `get#GitLog`, `get#GitCommit`, `get#GitCommitDiff`, `get#GitBlob`, `get#GitTree`, `get#GitCompare` and
   `merge#GitRefs`; blame and archive do not.
 - Reachability: what a push may name is the files of the commits it builds on and of the ref values it may read,
   not of their history, as a git client sends; a client that leaves out an object only an older commit has is
   refused, and so is a push for review that names a file more than `review-max-trees` trees into a very large
-  branch. A tag object is named only when a readable tag names it. The set of reached commits is per node; after
-  `set#MergeRequestHidden` another node may answer from its set for two seconds. A repository that has held a
+  branch. A tag object is named only when a readable tag names it. The set of reached commits is kept per node; after
+  `set#MergeRequestHidden`, a collection that released commits or a delete, the member tells the others once its
+  transaction commits (cluster topic `git-reach`), and each forgets its set; one that missed the message (its
+  transport was down) answers from its set for two seconds at most. A repository that has held a
   hidden merge request no longer answers a user with the update right for the commits a deleted or forced branch
   left (`reviewHiddenDate`; an administrator who knows its store holds nothing held may clear the field). A commit
   pushed for review is in the store for the moment between its push and its merge request's row, so a server
   that holds such text sets `review-start-hidden`, with which no commit is read by id but through a ref.
 - Push to review: a v0 client does not see `refs/merge-requests/*` by name. The caps count packs as sent, per node's
   clock, and a push refused after its pack came in still counted nothing toward the bytes; it counts as a refusal
-  (`review-max-refused`), which is kept in memory per node and forgotten at a restart. A user who may push is not
-  limited by these, but for `push-max-commands` and `push-max-request-bytes`. A push recorded and cut short by a
-  restart is logged as not made, though its merge request may have its head. `review-push` is one switch for the
-  server. A proposal of `commit#GitFiles` is always made on the branch's head, replacing the merge request's
+  (`review-max-refused`), which is a `GitReviewRefusal` row committed at once, so every member counts it for the hour
+  and a restart forgets nothing (an account's rows older than two hours go as it is refused again). A user who may
+  push is not limited by these, but for `push-max-commands` and `push-max-request-bytes`. A push recorded and cut
+  short by a restart is logged as not made, though its merge request may have its head. `review-push` is one switch
+  for the server. A proposal of `commit#GitFiles` is always made on the branch's head, replacing the merge request's
   earlier head rather than adding to it.
 - `get#GitCommitPushers` knows the first user whose change brought a commit to the repository, not who wrote it;
   a commit a fork already had is the user's who brought it to this repository (opened the merge request, or pushed).

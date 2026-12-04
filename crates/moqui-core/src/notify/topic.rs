@@ -95,6 +95,12 @@ pub const LISTENER_CHANGE: &str = "listener-change";
 /// ([`crate::seal::keyring::reload_notice`], called from [`crate::cluster::apply_remote`]), so a version refused in an
 /// emergency stops verifying at once there.
 pub const KEYRING_RELOAD: &str = "keyring-reload";
+/// What a git repository's refs reach for its readers changed on one member (a merge request hidden or shown, commits
+/// released by a collection, the repository deleted; moqui-git `reach`), `{"repositoryId"}`: each other member drops its
+/// set of the commits they reach and builds it again at its next read by id, so none answers from a set it kept for up
+/// to two seconds (plans/Dogfood.md DG13). The rows that change are `cache="never"`, so no entity invalidation tells
+/// the peers.
+pub const GIT_REACH: &str = "git-reach";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -114,6 +120,7 @@ pub const TOPICS: &[&str] = &[
     LISTENER_CHANGE,
     KEYRING_RELOAD,
     PRESENTER,
+    GIT_REACH,
 ];
 
 const RECENT_IDS: usize = 1024;

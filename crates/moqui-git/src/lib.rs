@@ -101,6 +101,8 @@ fn construct(factory: &Arc<ExecutionContextFactory>) -> Result<Arc<dyn moqui_cor
     leftovers::sweep_at_start(resources.runtime_dir());
     // on a cluster member: the rows other members write, and the on-disk repositories it cannot share (shared.rs)
     provider.listen_for_row_changes(factory);
+    // and what other members change of what a repository's refs reach (reach.rs, git-reach)
+    provider.listen_for_reach_changes(factory);
     provider.warn_unshared_after_start(factory);
     factory
         .extension(|_| Slot::default())
@@ -416,9 +418,6 @@ struct Inner {
     attributes: attributes::RulesCache,
     /// The commits each repository's refs reach, for reads by id (`reach`).
     reach: reach::ReachCache,
-    /// The pushes for review and proposals of each account with no push right that were refused, by the hour they
-    /// were refused in (`review-max-refused`).
-    review_refusals: Mutex<HashMap<String, (i64, u32)>>,
     /// The path index of each branch ("repositoryId\nbranch"), brought to the branch's head when it is used.
     indexes: Mutex<BoundedMap<String, Arc<Mutex<BranchIndex>>>>,
     /// Whether this node is a cluster member, and when that was read ([`GitProvider::clustered`]).
@@ -504,7 +503,6 @@ impl GitProvider {
                 archives_building: std::sync::atomic::AtomicUsize::new(0),
                 attributes: attributes::rules_cache(),
                 reach: Mutex::new(reach::ReachSets::default()),
-                review_refusals: Mutex::new(HashMap::new()),
                 indexes: Mutex::new(BoundedMap::with_bytes(INDEX_BRANCHES, INDEX_BYTES)),
                 clustered: Mutex::new(None),
                 was_clustered: std::sync::atomic::AtomicBool::new(false),
