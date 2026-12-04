@@ -364,6 +364,17 @@ along with this software (see the LICENSE.md file). If not, see
             <resource name="artifacts">
                 <id name="artifactId"><method type="get"><service name="org.moqui.git.GitRestServices.get#RunArtifact"/></method></id>
             </resource>
+            <!-- deployments (plans/Dogfood.md DG13): the environments a viewer may read, and the deployments by id -->
+            <resource name="environments"><method type="get"><service name="org.moqui.git.GitCiServices.find#CiEnvironments"/></method></resource>
+            <resource name="deployments">
+                <method type="get"><service name="org.moqui.git.GitCiServices.find#GitDeployments"/></method>
+                <method type="post"><service name="org.moqui.git.GitRestServices.request#Deployment"/></method>
+                <id name="deploymentId">
+                    <method type="get"><service name="org.moqui.git.GitRestServices.get#Deployment"/></method>
+                    <resource name="decide"><method type="post"><service name="org.moqui.git.GitRestServices.decide#Deployment"/></method></resource>
+                    <resource name="cancel"><method type="post"><service name="org.moqui.git.GitRestServices.cancel#Deployment"/></method></resource>
+                </id>
+            </resource>
         </id>
     </resource>
     <!-- What a client asks before it knows a repository (plans/archive/design-dev-aide.md F18): what the server offers (open to

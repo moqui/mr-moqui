@@ -892,3 +892,86 @@ fn a_status_takes_githubs_context_parameter() {
     };
     assert_eq!(contexts, ["ci/test"]);
 }
+
+/// DG13: a repository's deployments over REST: one is read under its own repository's path only (under another's, or
+/// by a caller who may not view the repository, it is not there), a decision and a cancel are asked the same way, and
+/// a request reaches the engine's `request#GitDeployment`.
+#[test]
+fn a_deployment_is_its_repositorys_under_its_path() {
+    let fixture = fixture_in("rest-deployments", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    rest_paths(&fixture);
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        user(&fixture.entity, OUTSIDER);
+    }
+    for id in ["one", "two"] {
+        define(&fixture, id, "db");
+        branches(&fixture, id);
+    }
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        create(
+            &fixture.entity,
+            "moqui.resource.GitDeployment",
+            &[
+                ("deploymentId", "DEPLOY_ONE"),
+                ("repositoryId", "one"),
+                ("environmentName", "demo"),
+                ("refName", "refs/heads/main"),
+                ("statusId", "refused"),
+            ],
+        );
+    }
+    let (read, errors) = rest(
+        &fixture,
+        Some(READER),
+        "get",
+        "moqui/git/one/deployments/DEPLOY_ONE",
+        &[],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(
+        text_of(entry(&field(&read, "deployment"), "deploymentId")),
+        "DEPLOY_ONE"
+    );
+    // under another repository's path, and to a caller who may not view it: not there, in the same words
+    let (_, errors) = rest(
+        &fixture,
+        Some(READER),
+        "get",
+        "moqui/git/two/deployments/DEPLOY_ONE",
+        &[],
+    );
+    assert!(errors.contains("No deployment DEPLOY_ONE in two"), "{errors}");
+    let (_, errors) = rest(
+        &fixture,
+        Some(OUTSIDER),
+        "post",
+        "moqui/git/one/deployments/DEPLOY_ONE/cancel",
+        &[],
+    );
+    assert!(errors.contains("No deployment DEPLOY_ONE in one"), "{errors}");
+    let (_, errors) = rest(
+        &fixture,
+        Some(WRITER),
+        "post",
+        "moqui/git/two/deployments/DEPLOY_ONE/decide",
+        &[("decision", s("approve"))],
+    );
+    assert!(errors.contains("No deployment DEPLOY_ONE in two"), "{errors}");
+    // the list, and a request that reaches the engine (no such environment here)
+    let (listed, errors) = rest(&fixture, Some(READER), "get", "moqui/git/one/deployments", &[]);
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(to_plain_string(&field(&listed, "deploymentCount")), "1");
+    let (_, errors) = rest(
+        &fixture,
+        Some(WRITER),
+        "post",
+        "moqui/git/one/deployments",
+        &[("environment", s("nowhere"))],
+    );
+    assert!(errors.to_lowercase().contains("environment"), "{errors}");
+}

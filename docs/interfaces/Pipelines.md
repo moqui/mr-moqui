@@ -509,6 +509,11 @@ as without REST, and the writes ask the application that keeps the repository fi
 | `jobs/{jobRunId}` | GET | `get#JobRun`: the steps, the failed tests with their files and lines, the artifacts |
 | `jobs/{jobRunId}/log` | GET | `get#JobLog`: `afterChunkSeq` while it runs, `offset` once ended, as a page tails it |
 | `jobs/{jobRunId}/retry` | POST | `GitRestServices.retry#JobRun`, of a job of this repository's runs |
+| `environments` | GET | `find#CiEnvironments`: the repository's environments; the target and clone URLs a maintainer's only |
+| `deployments` | GET, POST | `find#GitDeployments`; `GitRestServices.request#Deployment` (`deployment.request`) |
+| `deployments/{deploymentId}` | GET | `GitRestServices.get#Deployment`, of a deployment of this repository (one of another is not found) |
+| `deployments/{deploymentId}/decide` | POST | `GitRestServices.decide#Deployment` (`deployment.decide`): `decision`, `reason`, `leaseApproval` |
+| `deployments/{deploymentId}/cancel` | POST | `GitRestServices.cancel#Deployment` (`deployment.cancel`) |
 | `artifacts/{artifactId}` | GET | `GitRestServices.get#RunArtifact`: a piece (`offset`, `maxBytes`) as `base64` |
 
 This is not [the runner REST](#the-runner-rest), which a runner calls with its own token.
@@ -864,7 +869,7 @@ container through the driver's services, inspects it, and removes it.
 
 - **Deployments**: an owner's environment (a repository's only); a private repository's fetch by the target (it
   fetches with no credential, so the clone URL must be one the target reads); a tag, or a commit that is not its
-  branch's head; the REST of the hosting API for deployments (the services are there); building a framework archive
+  branch's head; building a framework archive
   or image, which a framework deployment only reports as not deployable here (a new image is deployed to managed
   instances by hand, from System › Instances).
 - **A small static runner** for an image without the `moqui` binary.

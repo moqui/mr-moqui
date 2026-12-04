@@ -350,4 +350,44 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="done" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- ========== deployments (plans/Dogfood.md DG13; docs/interfaces/Pipelines.md, Deployments) ========== -->
+    <service verb="request" noun="Deployment" type="rust" location="moqui_git::service::rest::request_deployment">
+        <description>request#GitDeployment, once the application that keeps the repository allows it
+            (deployment.request).</description>
+        <implements service="org.moqui.git.GitCiServices.request#GitDeployment"/>
+    </service>
+    <service verb="get" noun="Deployment" type="rust" location="moqui_git::service::rest::get_deployment">
+        <description>get#GitDeployment of a deployment of repositoryId; one of another repository is not found, as one
+            that is not there.</description>
+        <in-parameters>
+            <parameter name="repositoryId" required="true"/>
+            <parameter name="deploymentId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="deployment" type="Map"><description>As find#GitDeployments</description></parameter>
+            <parameter name="canDecide" type="Boolean"/>
+            <parameter name="canCancel" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="decide" noun="Deployment" type="rust" location="moqui_git::service::rest::decide_deployment">
+        <description>decide#GitDeployment of a deployment of repositoryId, once the application that keeps the
+            repository allows it (deployment.decide).</description>
+        <in-parameters>
+            <parameter name="repositoryId" required="true"/>
+            <parameter name="deploymentId" required="true"/>
+            <parameter name="decision" required="true"><description>approve or refuse</description></parameter>
+            <parameter name="reason"/>
+            <parameter name="leaseApproval" type="Map"><description>As decide#GitDeployment</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/></out-parameters>
+    </service>
+    <service verb="cancel" noun="Deployment" type="rust" location="moqui_git::service::rest::cancel_deployment">
+        <description>cancel#GitDeployment of a deployment of repositoryId, once the application that keeps the
+            repository allows it (deployment.cancel).</description>
+        <in-parameters>
+            <parameter name="repositoryId" required="true"/>
+            <parameter name="deploymentId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/></out-parameters>
+    </service>
 </services>

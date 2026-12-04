@@ -1130,7 +1130,7 @@ call `GitServices`, `GitReviewServices` and `GitCiServices`.
 | `.../mergeRequests/{n}/close`, `/reopen`, `/reviews`, `/merge` | POST | `close#MergeRequest`, `reopen#MergeRequest`, `submit#MergeRequestReview`, `merge#MergeRequest` |
 | `.../mergeRequests/{n}/reviewers` | PUT | `set#MergeRequestReviewers` |
 | `.../mergeRequests/{n}/diff`, `/approvals` | GET | `get#MergeRequestDiff`, `get#MergeRequestApprovals` |
-| `git/{repositoryId}/pipelines/...`, `/jobs/...`, `/artifacts/...` | | [Pipelines](Pipelines.md#rest) |
+| `git/{repositoryId}/pipelines/...`, `/jobs/...`, `/artifacts/...`, `/environments`, `/deployments/...` | | [Pipelines](Pipelines.md#rest) |
 | `hosting/offer` | GET, with no credentials too | `get#HostingOffer`: what the server offers a client |
 | `hosting/repository` | GET `url` | `resolve#RepositoryUrl`: the repository a clone, SSH or page URL names, as `get#Repository` |
 | `hosting/mergeRequests` | GET | `find#MergeRequests` across the repositories the caller may view |
@@ -1179,7 +1179,8 @@ addresses, gate and conversation) names `git-server` `rest-write-check-service` 
 default). It is asked, with authorization off, before each write on a repository through this REST, with `repositoryId`,
 `operation` (`ref.create`, `ref.delete`, `commitStatus.create`, `mergeRequest.create`, `mergeRequest.update`,
 `mergeRequest.close`, `mergeRequest.reopen`, `mergeRequest.reviewers`, `mergeRequest.review`, `mergeRequest.merge`,
-`pipeline.run`, `pipeline.rerun`, `pipeline.cancel`, `pipeline.approve`, `job.retry`), `userId` and `mergeRequestId`,
+`pipeline.run`, `pipeline.rerun`, `pipeline.cancel`, `pipeline.approve`, `job.retry`, `deployment.request`,
+`deployment.decide`, `deployment.cancel`), `userId` and `mergeRequestId`,
 and answers `allowed`, `message`, `application` and `restUrl` (its own REST for the repository). `allowed` false (or
 `N`) refuses the write with `GitKeptByApplication: <message> (use <restUrl>)`; a service that fails refuses too. It is
 also asked with `operation` `read` by `get#Repository` and `resolve#RepositoryUrl`, whose `keptBy` then names the
