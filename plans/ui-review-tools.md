@@ -7,6 +7,15 @@
 | TOOL-08 · File export | `9816b4aa4`, `a2f173160` | Open Data → Export, choose one small fixture entity and file output. Use a relative name under runtime/export, submit and independently inspect the generated file and records. Compare the name shown by Auto Edit's export form. |
 | TOOL-11/15 · Monitor handoff | `5edd4d754` and the changes to Schema/Entity and ServiceDetail | Open the detail for a known entity and service. Follow each Performance in Monitor link, check its retained artifact or service filter, then use Back to return to the source. |
 
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| TOOL-08 | Passed file export | Exported moqui.chat.ChatComposerSuggestion to browser/chat-suggestion.xml. The UI reported one record. Independent XML inspection found room 100000 and the fixture member in the sole record. Auto Edit → Export on the same record labeled the filename “Name under runtime/export”. |
+| TOOL-11/15 | Passed both filtered handoffs | AgentApproval opened Monitor filtered to AT_ENTITY and its full name. The clean#GalleryNote service opened the corresponding AT_SERVICE filter. Both URLs preserved now-7d through now. Back from the service report returned to its detail. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **November 28.** [TOOL-UI-008 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [TOOL-B04](#tool-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

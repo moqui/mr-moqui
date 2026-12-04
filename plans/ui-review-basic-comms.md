@@ -5,9 +5,20 @@
 | Activity | Change | Browser action and evidence |
 | --- | --- | --- |
 | COM-04 · Compose navigation | `ff4ab2b32`, `a236953f9` | Type a unique draft, leave by Back, reopen from Drafts and compare subject/body. With loopback capture enabled, send while navigating away, revisit via Back and Close, then count the matching Sent row, draft and captured delivery. |
-| COM-07/08 · Chat composer and room | `20721d5dc`, `37a90530b`, `5c65b3dbd`, `183b906c1` | Open a fixture room, compare its avatar in the list and header, type a suggestion trigger and accept or dismiss it by keyboard. Schedule a message, reopen the scheduled list, send now and verify one timeline entry. Walk invite/join, add by phone, spam/blocked and personal Stickers from their user entry points. |
+| COM-07/08 · Chat composer and room | `20721d5dc`, `37a90530b`, `5c65b3dbd`, `183b906c1` | Open a fixture room, compare its avatar in the list and header, load a suggested reply for the fixture member and accept or dismiss it by keyboard. Schedule a message, reopen the scheduled list, send now and verify one timeline entry. Walk invite/join, add by phone, spam/blocked and personal Stickers from their user entry points. |
 | COM-09/10/14 · Devices and networks | `b76605e85`, `b22ae5699`, `93d8bc489`, `b6982b98a` | Open Devices and Settings → Chat/JMP commands. Compare offered actions with configured devices and bridges, issue then revoke a disposable contacts credential, and observe an incoming verification request outside the encrypted room with a second browser identity. Record the named missing network when a command needs a paired account. |
 | COM-11/13/15 · Call and presenter | `6fc391171`, `c2807eafe`, `f738487d5`, `4986da0dc` | Open Dialer and Call Handling. Inspect silence-unknown and the available lines. From a local two-party call inspect the narrow full-screen banner, hang-up bar and presenter availability. With a ready worker, invite, pause and reclaim the stage and verify the other participant sees the change. |
+
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| COM-04 | Partial | Back retained the rich draft’s subject. The reopened editor did not show the typed body. A separate plain draft retained its subject and body through Close and reopen. Both sends moved through Outbox. Processing due drafts returned 2 sent and 0 failed. Sent and the loopback receiver each contained exactly one copy per subject. The in-flight Back/Close race remains open. |
+| COM-07/08 | Partial | Created room 100000. After loading a suggested reply for its member, Enter inserted the suggestion without sending. Send later scheduled it, and Send now produced one timeline entry and an empty schedule. The room exposed Invite links and rendered the supplied picture. My stickers showed an empty personal collection. Chat settings showed “Nobody blocked” and offered a person picker. Invite redemption, adding by phone and applying spam or block actions remain open. |
+| COM-09/10/14 | Partial | Devices identified a browser with no keys or registered devices and offered the verified-devices-only setting. The JMP account route required a bridge ID. End-to-end commands and verification need a paired account and a second independently keyed browser. The contacts-password transition requires a native app signed in with a device key. Issue and revocation remain unverified on that client. |
+| COM-11/13/15 | Blocked for live call | Dialer displayed “Phone calls are not available here” and disabled Call. Call Handling showed the spam filter enabled and an empty blocked-number list. No provisioned line or presenter worker was available for the two-party call and stage retest. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
 
 **November 28.** [COM-UI-040 passed its live recheck.](#november-28-finding-recheck)
 

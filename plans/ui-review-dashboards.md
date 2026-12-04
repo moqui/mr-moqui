@@ -7,6 +7,15 @@
 | DASH-01/03 · Chart appearance | `deb7504e1` | Open a dashboard with a populated chart. Switch light/dark while it remains mounted. Compare series, axis labels, tooltip and selected filters before and after. |
 | DASH-10 · Alert delivery | `10931112d`, `fb5f91fb8` | Open Alerts, evaluate a disposable rule with a local receiver and inspect its history. Compare the displayed evaluation and captured delivery for the same group after the next evaluation. |
 
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| DASH-01/03 | Partial | The mounted Services dashboard retained its panels and service activity when Nord changed from light to dark. Its background changed from rgb(229,233,240) to rgb(46,52,64). Gallery Report 2 showed two populated 599 × 240 charts. The chart text color changed between white and black while the series stayed blue (#1976d2). Tooltip contrast and filter selection on a populated dashboard chart remain open. |
+| DASH-10 | Partial | Copied the shipped Security event rule with its local notification contact. Test returned zero series and sent nothing. Evaluate now showed “No data (not known)”. After a second confirmed request inside the 60-second interval, Notify History contained one “No data — Security event” entry. This covers the no-data transition and interval guard. Firing, recovery and deduplication across successive eligible evaluations remain open. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **Active pass · November 26.** [DASH-B03](#dash-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
 
 **Review update — 2026-11-25.** DASH-B02 records the latest live evidence. The activity ledger identifies the branches still open.

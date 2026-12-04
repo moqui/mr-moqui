@@ -9,6 +9,17 @@
 | AI-16/18 · Voice and chat administration | `93d8bc489`, `aac96af51`, `7c4c35f78` | From System open Voice → Spam, Chat Bridges, Chat Stickers, Mesh Admin and Push Health. Inspect configured and empty states, compare the disposable sticker pack with the personal picker and trace a synthetic delivery or radio health row to its source when available. |
 | AI-19/20 · Edge setup and routes | `4434aeb48`, `6eb7e6e14` | Inspect Edge Clients → Balancing, Domains, Edge Cluster and Ports. Revisit the pairing wizard and status with the link down. When a local trusted pair and front are available, compare its advertised mail/DNS settings and member status on both sides. |
 
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| AI-03/04/06 | Passed AI-UI-007 on the populated task; wider activity partial | A2A Tasks showed Completed and formatted submitted/ended dates for REVIEW_DEC_TASK. Its Run detail showed the same status and linked to REVIEW_DEC_A2A. Agents listed assist, dev and mcp. A delegated run and feedback comparison remain open. |
+| AI-01 | Passed empty state; live session blocked | Presenters explicitly reported no running presenter and no connected browser worker. No live call was available to end and reconcile. |
+| AI-16/18 | Partial | Voice Spam reported zero votes, Chat Bridges reported no connections, Mesh Admin separated trusted users from enabled radios and Push Health showed zero devices, waiting pushes, failures and missed acknowledgements. A server pack named Review harbor stickers persisted with zero stickers; My stickers showed no personal packs. The file chooser did not complete the upload, leaving picker visibility for a populated server pack unverified. Radio and delivery evidence require connected fixtures. |
+| AI-19/20 | Blocked for pairing | Balancing, Domains, Edge cluster and Ports each explained that this node accepts no links and identified the supported node roles. Edge Node Status showed an unpaired node. Its wizard asked for an address and a one-use pairing code and explained the certificate check before pairing. A trusted pair and front are still needed for DNS and cross-node results. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **November 29.** [Agent editor and A2A Tasks live walk and AI-UI-007 recheck](#ai-b07--agent-editor-and-a2a-tasks).
 
 **Active pass · November 26.** [AI-B03](#ai-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

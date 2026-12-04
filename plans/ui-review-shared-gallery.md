@@ -10,6 +10,16 @@ The inventory comparison starts at `bc4a5dd57` and ends at `0c3481efd`. The Nove
 | SH-04/10 · Responsive grid and shared wiki | `deb7504e1` | Keep a filtered Gallery List open across the mobile breakpoint. Check that the displayed columns change without losing the filter. Open the same disposable Gallery Editor page in two sessions, type in each, save a version and reopen it from history. |
 | SH-13 · Assist | `57ece1dd8`, `ade23634d`, `685d41dfb`, `2acf9e00d` | Open Assist on an ordinary page. Inspect what context can be withheld, inspect history filters, rename and reopen a conversation. With a deterministic local agent, follow a record chip, decline a proposed save, then approve a fresh proposal and independently reopen its record. Check the phone page/canvas switch and Translate language picker. |
 
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| SH-03 | Passed theme and drawer retests | Nord remained selected after reload. Kiosk retained the mode and accent controls and hid the size, density, font and motion controls. At 1920×1080 the drawer widened from 260 to 376 px by drag and reopened as a 56 px rail after collapse and reload. |
+| SH-04/10 | Passed filter and shared-version retests | The Spam filter and URL survived the change from 1920 to 390 px. The five desktop sort headers gave way to mobile rows. Two tabs signed in as the same fixture user edited Notes. Saved version 02 contained both edits and History showed the supplied version note. Separate-user authorization was outside this check. |
+| SH-13 | Partial | History offered All, This record, Running and Waiting. The seeded conversation opened. Settings listed individual tool switches and separate Permissions and Authorizations tabs. At 390 px, closing Assist returned to the record and reopening it focused the composer. A populated canvas, rename persistence, generated record chips, save decisions and the Translate language picker remain unverified. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **Current review · November 29.** First live walks of the new screens are in [System](ui-review-system.md#sys-b08--services-and-ports), [AI and integrations](ui-review-system-ai-integrations.md#ai-b07--agent-editor-and-a2a-tasks) and [Maps](ui-review-maps.md#map-b04--live-sharing-and-offline-packages). The [November 28 recheck](#november-28-finding-recheck) records the previous batch’s six fixes.
 
 **Review update — 2026-11-25.** SH-B04 records the latest live evidence. The activity ledger identifies the branches still open.
