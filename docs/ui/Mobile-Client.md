@@ -933,7 +933,8 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 
 `crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/Comms-Messaging2.md)): `SimInCallService` (managed
 calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
-ask every time offers the SIMs, `phoneAccountSelected`); `SimCalls.place` checks `isEmergencyNumber` first and places an
+ask every time offers the SIMs, `phoneAccountSelected`; after Merge it shows Telecom's conference, the parent call with
+its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities); `SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
 the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`
@@ -944,7 +945,10 @@ dropped on an emergency call's screen (the overlay defence is below Android 12 o
 Blocked list's copy (`/qapps/phoneScreening`, refreshed at start, at the front and every 6 hours as the unique job
 `moqui-screening`); `SimDialActivity` hands DIAL to the shell's Dialer through `/dial?nonce=` with an account, else
 shows its own keypad; the role after the app's dialog. The Dialer's lines and Recents are `sim_lines` and
-`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`).
+`sim_call_log`; the shell's call bar hears `simCall` (`moqui-sim-told`). A long 1 on either keypad with nothing typed
+calls the SIM's voicemail (the shell's Dialer through `sim_dial` with `{voicemail: true, line}`, on the SIM line picked
+or the default voice SIM; `SimCalls.voicemail`, which places it through `place`); after digits it is a press of 1, and
+`sim_dial` with a number always goes to `place`, so 9, 1, then a held 1 is 911.
 
 ## The phone APK
 
@@ -984,10 +988,15 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
   `screening.rs`) and the plugin crates.
-- `./gradlew :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` in `gen/android`,
-  after a `--phone` build has put the plugins in its settings: the plugins' Kotlin compiled against the public SDK (no
-  other check compiles it; a system API once broke the phone APK's build) and `SimCallRulesTest`.
-- `scripts/check-android.sh`: clippy for both Android targets.
+- `scripts/check-android.sh`: clippy for both Android targets, then the plugins' Kotlin: the phone APK's Gradle sync
+  (a cargo check of the app with `--features phone` and `TAURI_ANDROID_PROJECT_PATH`, as `./moq android build --phone`
+  makes it, which puts the plugins' libraries in `gen/android`'s settings) and `./gradlew
+  :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin` there: the plugins' Kotlin
+  compiled against the public SDK (cargo builds only their Rust; a system API once broke the phone APK's build) and
+  `SimCallRulesTest`. That part is skipped without a JDK or an Android SDK, or with `ANDROID_CHECK_GRADLE=0`. The
+  script puts the two Gradle files back as they were when it ends, and a default `./moq android build` writes them
+  again (its build script marked changed) when they still name a SIM plugin, so the default APK never merges the
+  plugins.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
   (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the

@@ -222,6 +222,23 @@ pub(crate) fn place(number: &str, sub_id: i64) -> Result<String, String> {
     })
 }
 
+/// `SimCalls.voicemail(context, subId)`: the voicemail number of the SIM of `sub_id` (-1: the default voice SIM's),
+/// placed through `SimCalls.place`, whose emergency check comes first: `{state, emergency, reason}` as JSON.
+pub(crate) fn voicemail(sub_id: i64) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.simdialer.SimCalls"))?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("voicemail"),
+                jni_sig!("(Landroid/content/Context;J)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Long(sub_id)],
+            )?
+            .l()?;
+        text_of(env, answer)
+    })
+}
+
 /// `SimCallActivity.show(context)`: the carrier call's screen, for the shell's call bar.
 pub(crate) fn show_call_screen() -> Result<(), String> {
     with_context(|env, app| {

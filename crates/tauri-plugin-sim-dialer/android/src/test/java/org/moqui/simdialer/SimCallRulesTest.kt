@@ -51,6 +51,65 @@ class SimCallRulesTest {
     }
 
     @Test
+    fun theCallShownIsTheRingingOneThenTheLiveOneThenAnyNotEnded() {
+        val shown = { state: Int -> SimCallRules.Shown(state) }
+        assertEquals(-1, SimCallRules.current(emptyList()))
+        assertEquals(1, SimCallRules.current(listOf(shown(SimCallRules.STATE_HOLDING), shown(SimCallRules.STATE_RINGING))))
+        assertEquals(1, SimCallRules.current(listOf(shown(SimCallRules.STATE_HOLDING), shown(SimCallRules.STATE_ACTIVE))))
+        assertEquals(1, SimCallRules.current(listOf(shown(SimCallRules.STATE_DISCONNECTED), shown(SimCallRules.STATE_HOLDING))))
+        assertEquals(0, SimCallRules.current(listOf(shown(SimCallRules.STATE_DISCONNECTED))))
+        assertEquals(2, SimCallRules.count(listOf(shown(SimCallRules.STATE_HOLDING), shown(SimCallRules.STATE_ACTIVE), shown(SimCallRules.STATE_DISCONNECTED))))
+    }
+
+    @Test
+    fun afterMergeTheConferenceShowsAsOneCallNotOneOfItsParts() {
+        // Telecom's conference: the two calls merged stay, active, as its parts, and the conference comes after them
+        val merged = listOf(
+            SimCallRules.Shown(SimCallRules.STATE_ACTIVE, part = true),
+            SimCallRules.Shown(SimCallRules.STATE_ACTIVE, part = true),
+            SimCallRules.Shown(SimCallRules.STATE_ACTIVE),
+        )
+        assertEquals(2, SimCallRules.current(merged))
+        assertEquals(1, SimCallRules.count(merged))
+        // the conference: End, hold and mute on it; no Merge again and no Swap (a GSM conference offers neither)
+        val conference = SimCallRules.controls(SimCallRules.STATE_ACTIVE, hold, false, 1, false, false, conference = true)
+        assertTrue(conference.end && conference.mute && conference.hold && conference.addCall)
+        assertFalse(conference.merge || conference.swap)
+        // by its own capabilities (a CDMA conference: its next party merged, its two parts swapped)
+        val own = SimCallRules.CAPABILITY_MERGE_CONFERENCE or SimCallRules.CAPABILITY_SWAP_CONFERENCE
+        val cdma = SimCallRules.controls(SimCallRules.STATE_ACTIVE, hold or own, false, 1, false, false, conference = true)
+        assertTrue(cdma.merge && cdma.swap)
+        // a third call beside the held conference: Merge brings it in, Swap goes back to the conference
+        val third = SimCallRules.controls(SimCallRules.STATE_ACTIVE, hold, false, 2, true, true)
+        assertTrue(third.merge && third.swap)
+        // a part left alone (its conference ended first) shows, as a call of its own
+        assertEquals(0, SimCallRules.current(listOf(SimCallRules.Shown(SimCallRules.STATE_ACTIVE, part = true))))
+        // one call with the merge capability but nothing to merge: no Merge
+        val alone = SimCallRules.controls(SimCallRules.STATE_ACTIVE, hold or SimCallRules.CAPABILITY_MERGE_CONFERENCE, false, 1, false, false)
+        assertFalse(alone.merge)
+    }
+
+    @Test
+    fun anEmergencyCallBeingPlacedShowsBeforeALiveCallAndAMergedEmergencyCallbackStaysTheConference() {
+        val live = SimCallRules.Shown(SimCallRules.STATE_ACTIVE)
+        val emergencyDialing = SimCallRules.Shown(SimCallRules.STATE_DIALING, emergency = true)
+        assertEquals(1, SimCallRules.current(listOf(live, emergencyDialing)))
+        assertEquals(1, SimCallRules.current(listOf(live, SimCallRules.Shown(SimCallRules.STATE_CONNECTING, emergency = true))))
+        // another call being placed waits behind the live one
+        assertEquals(0, SimCallRules.current(listOf(live, SimCallRules.Shown(SimCallRules.STATE_DIALING))))
+        // a ring still comes first
+        assertEquals(2, SimCallRules.current(listOf(live, emergencyDialing, SimCallRules.Shown(SimCallRules.STATE_RINGING))))
+    }
+
+    @Test
+    fun aLongOneCallsVoicemailOnlyWithNothingTyped() {
+        assertTrue(SimCallRules.longOneCallsVoicemail(""))
+        // 9, 1, then the last 1 held: a press of 1, so 911 is placed, never voicemail
+        assertFalse(SimCallRules.longOneCallsVoicemail("91"))
+        assertFalse(SimCallRules.longOneCallsVoicemail("1"))
+    }
+
+    @Test
     fun aCallWaitingForItsSimOffersTheSimsAndEnd() {
         val waiting = SimCallRules.controls(SimCallRules.STATE_SELECT_PHONE_ACCOUNT, hold, false, 1, false, false)
         assertEquals(SimCallRules.Controls(end = true, pickSim = true), waiting)

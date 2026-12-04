@@ -9,6 +9,7 @@
 #   rustup target add aarch64-linux-android x86_64-linux-android
 #   an Android NDK and CMake (scripts/android-env.sh finds the NDK: ANDROID_NDK_HOME, an SDK's, or Homebrew's)
 #   (aws-lc-sys may need libclang for bindgen where it has no pregenerated bindings for the target)
+# Then the plugin crates' Kotlin, by Gradle (below), with a JDK and an Android SDK: skipped without them.
 # A run on a device needs more than this build: ./moq android (crates/moqui-mobile/README.md).
 #   scripts/check-android.sh [extra clippy args, for the moqui-client runs only]
 # ANDROID_TARGETS names the targets (default both); ANDROID_API the API level of the NDK compilers (default 26).
@@ -42,3 +43,62 @@ for target in $targets; do
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --workspace --features moqui-mobile/phone --no-deps \
         --target "$target" -- -D warnings)
 done
+
+# The plugins' Kotlin (crates/tauri-plugin-sim-*/android), which cargo does not compile: a system API once broke
+# ./moq android build --phone with every check green. First the phone APK's Gradle sync, as the Tauri CLI makes it for
+# ./moq android build --phone: a cargo run of the app with the feature and TAURI_ANDROID_PROJECT_PATH, where the app's
+# tauri-build writes gen/android/tauri.settings.gradle and app/tauri.build.gradle.kts with each plugin's Android library
+# (its Gradle project named by its crate's `links`: :tauri-plugin-sim-dialer, :tauri-plugin-sim-sms). Then the
+# sim-dialer library's JVM tests (SimCallRulesTest) and the sim-sms library's compile. Skipped, with a word, where there
+# is no JDK or no Android SDK (Gradle needs both); ANDROID_CHECK_GRADLE=0 skips it too. The two Gradle files are put
+# back as they were however the script ends (or removed, when there were none), so a default APK built after it never
+# merges the plugins; written then, they are newer than tauri-build's last run, which reruns at the next build.
+gradle_dir=$mobile/gen/android
+gradle_files=(tauri.settings.gradle app/tauri.build.gradle.kts)
+gradle_saved=
+restore_gradle() {
+    trap '' INT TERM HUP
+    [ -n "$gradle_saved" ] || return 0
+    local file
+    for file in "${gradle_files[@]}"; do
+        if [ -f "$gradle_saved/${file//\//_}" ]; then
+            cp "$gradle_saved/${file//\//_}" "$gradle_dir/$file"
+        else
+            rm -f "$gradle_dir/$file"
+        fi
+    done
+    rm -rf "$gradle_saved"
+}
+if [ "${ANDROID_CHECK_GRADLE:-1}" = 0 ]; then
+    echo "== the plugins' Kotlin: skipped (ANDROID_CHECK_GRADLE=0)" >&2
+elif [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/javac" ]; then
+    echo "== the plugins' Kotlin: skipped, no JDK (set JAVA_HOME, or put a JDK's javac on the PATH)" >&2
+elif [ -z "${android_sdk:-}" ]; then
+    echo "== the plugins' Kotlin: skipped, no Android SDK (set ANDROID_HOME)" >&2
+else
+    sync_target=${targets%% *}
+    settings=$gradle_dir/tauri.settings.gradle
+    phone_sync() {
+        echo "== the phone APK's Gradle sync: cargo check in $mobile --features phone --target $sync_target" >&2
+        (cd "$mobile" && TAURI_ANDROID_PROJECT_PATH="$root/$gradle_dir" CARGO_TARGET_DIR="$root/target" \
+            cargo check -p moqui-mobile --lib --features phone --target "$sync_target")
+    }
+    synced() { grep -qF "':tauri-plugin-sim-dialer'" "$settings" 2>/dev/null && grep -qF "':tauri-plugin-sim-sms'" "$settings"; }
+    gradle_saved=$(mktemp -d)
+    for file in "${gradle_files[@]}"; do
+        [ ! -f "$gradle_dir/$file" ] || cp "$gradle_dir/$file" "$gradle_saved/${file//\//_}"
+    done
+    trap restore_gradle EXIT
+    trap 'exit 1' INT TERM HUP
+    phone_sync
+    if ! synced; then
+        # the app's build script ran before without the project's path, and cargo keeps that run: once more with its
+        # build.rs marked changed (cargo clean -p refuses a target/ without CACHEDIR.TAG)
+        touch "$mobile/build.rs"
+        phone_sync
+    fi
+    synced || { echo "the Gradle sync did not include the plugins' libraries in $settings" >&2; exit 1; }
+    echo "== gradle :tauri-plugin-sim-dialer:testDebugUnitTest :tauri-plugin-sim-sms:compileDebugKotlin" >&2
+    (cd "$gradle_dir" && ./gradlew --console=plain :tauri-plugin-sim-dialer:testDebugUnitTest \
+        :tauri-plugin-sim-sms:compileDebugKotlin)
+fi

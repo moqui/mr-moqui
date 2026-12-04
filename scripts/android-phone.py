@@ -1191,7 +1191,8 @@ def call_controls():
 def call_second():
     """A second call during one. In: a call from the network during a call (the emulator's network does not deliver it:
     noted). Out: Add call (the first held by Telecom), the second number dialed from the shell's Dialer, answered by the
-    network; Swap; Merge where the network offers it; End."""
+    network; Swap; Merge where the network offers it, after which the screen shows the conference (its parts listed, no
+    Merge again) and End ends it whole."""
     gsm_clear()
     home()
     if ring(STRANGER) is None:
@@ -1223,15 +1224,28 @@ def call_second():
     if "Swap" in screen:
         tap_call("Swap")
         out["swapped"] = telecom_state()["calls"]
+    merge_ok = True
     if "Merge" in [n["text"] for n in screen_nodes() if n["package"] == APP]:
         tap_call("Merge")
         time.sleep(2)
         out["merged"] = telecom_state()["calls"]
+        # Telecom's conference, one call on the screen with its parts listed: no Merge again; Swap only where the
+        # conference's own capabilities offer it; End ends it whole
+        after = call_screen(5) or []
+        out["after merge"] = after
+        keep("call-second-merged", json.dumps(out))
+        if "Swap" in after:
+            tap_call("Swap")
+            out["swapped after merge"] = telecom_state()["calls"]
+        tap_call("End")
+        time.sleep(3)
+        out["after end"] = telecom_state()["calls"]
+        merge_ok = "Conference call" in after and "Merge" not in after and not out["after end"]
     keep("call-second-after", json.dumps(out))
     gsm_clear()
     states = [st for _, st in out["two calls"]]
     swapped = [st for _, st in out.get("swapped", [])]
-    ok = "ACTIVE" in states and "ON_HOLD" in states and swapped and out["two calls"] != out.get("swapped")
+    ok = "ACTIVE" in states and "ON_HOLD" in states and swapped and out["two calls"] != out.get("swapped") and merge_ok
     (passed if ok else differs)("call-second", json.dumps(out))
 
 
@@ -1260,6 +1274,34 @@ def call_out():
     gsm_clear()
     note = f"the Dialer's line {line!r}; placed: {dialing}; then {active}; the log {call_log(1)}"
     (passed if active == "ACTIVE" and "SimCallActivity" in str(dialing["screen"]) else differs)("call-out", note)
+
+
+@step("call-voicemail")
+def call_voicemail():
+    """The shell's Dialer (an account signed in): a long 1 (a touch held on the key) calls the SIM's voicemail through
+    the host (`sim_dial` with `voicemail`): a call out on the SIM to its voicemail number, or the Dialer says the SIM has
+    none; it types nothing, and a tap on 1 types 1."""
+    gsm_clear()
+    front()
+    shell_go("/qapps/Comms/Calls/Dialer")
+    phone.wait("the Dialer's voicemail key", "!!document.querySelector('.m-dialer-voicemail')", 20)
+    key = wait_node("the keypad's 1 with voicemail", r"^1, hold for voicemail$", 10, package=APP)
+    adb("logcat", "-c", check=False)
+    adb("shell", "input", "swipe", str(key["x"]), str(key["y"]), str(key["x"]), str(key["y"]), "1200")
+    time.sleep(3)
+    placed = {"telecom": telecom_state()["calls"], "screen": resumed_activity(),
+              "typed": phone.evaluate("document.querySelector('.q-page-container input').value") if phone.ws else None,
+              "none": phone.evaluate("document.body.innerText.includes('This SIM has no voicemail number')") if phone.ws else None}
+    log = adb("logcat", "-d", "-s", "moqui-phone", check=False)
+    placed["log"] = [line.split(": ", 1)[-1] for line in log.splitlines() if "voicemail" in line or "went on a SIM" in line][:5]
+    keep("call-voicemail", json.dumps(placed))
+    gsm_clear()
+    front()
+    tap(wait_node("the keypad's 1", r"^1, hold for voicemail$", 10, package=APP))
+    time.sleep(1)
+    typed = phone.evaluate("document.querySelector('.q-page-container input').value")
+    ok = (bool(placed["telecom"]) or placed["none"] is True) and placed["typed"] == "" and typed == "1"
+    (passed if ok else differs)("call-voicemail", json.dumps({"long 1": placed, "tap types": typed}))
 
 
 @step("call-keypad")

@@ -27,7 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     Moqui call when the person picked is a user; the default from the merged log, the host's sim_lines), every Call goes
     to the host first (sim_dial: a SIM call or an emergency number is placed there, at once and with no server; else the
     page goes on as above), and Recents merge the phone's call log with the server's calls (dialRecents and the host's
-    sim_call_log), a page at a time by time. -->
+    sim_call_log), a page at a time by time. There a long 1 with nothing typed calls the SIM's voicemail (sim_dial with
+    voicemail, on the SIM line picked, else the default voice SIM); after digits it is a press of 1. -->
 <template><div class="m-dialer column q-gutter-sm" :class="compact ? 'q-pa-sm' : 'q-pa-md'" :style="compact ? '' : 'max-width:420px'">
     <div v-if="!compact" class="text-h6">{{t('Dialer')}}</div>
     <q-banner v-if="noConnection" dense rounded class="m-tonal text-warning m-dialer-offline">{{t('Calls need a connection to the server: try again when it is back.')}}</q-banner>
@@ -49,8 +50,11 @@ along with this software (see the LICENSE.md file). If not, see
         </template>
     </q-list>
     <div class="m-dialer-keys" role="group" :aria-label="t('Keypad')">
-        <q-btn v-for="k in keys" :key="k.key" outline no-caps class="m-dialer-key" @click="press(k.key)" :aria-label="k.key">
-            <div class="column items-center"><span class="text-h6">{{k.key}}</span><span class="text-caption m-muted" style="line-height:1">{{k.letters || '\u00a0'}}</span></div>
+        <q-btn v-for="k in keys" :key="k.key" outline no-caps class="m-dialer-key" @click="press(k.key, $event)" :aria-label="voicemailKey(k.key) ? t('1, hold for voicemail') : k.key"
+                @pointerdown="holdStart(k.key)" @pointerup="holdUp(k.key)" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu="phone && $event.preventDefault()">
+            <div class="column items-center"><span class="text-h6">{{k.key}}</span>
+                <q-icon v-if="voicemailKey(k.key)" name="sym_o_voicemail" size="16px" class="m-muted m-dialer-voicemail"></q-icon>
+                <span v-else class="text-caption m-muted" style="line-height:1">{{k.letters || '\u00a0'}}</span></div>
         </q-btn>
     </div>
     <q-select v-if="phone && lineOptions.length" dense outlined emit-value map-options v-model="lineKey" :options="lineOptions" :label="t('Call on')" class="m-dialer-line"></q-select>
@@ -91,7 +95,9 @@ module.exports = {
             fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
             // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
             phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
-            recents: [], recentsBefore: null, recentsBusy: false, recentsLoaded: false, serverFirst: [], contactNames: {} };
+            recents: [], recentsBefore: null, recentsBusy: false, recentsLoaded: false, serverFirst: [], contactNames: {},
+            // the long 1 (voicemail): its timer, and whether the click that ends it types nothing
+            holdTimer: null, held: false };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
@@ -122,7 +128,7 @@ module.exports = {
         if (this.chooseParam) this.askAccount();
         this.detectPhone();
     },
-    beforeUnmount() { if (this.timer) clearTimeout(this.timer); },
+    beforeUnmount() { if (this.timer) clearTimeout(this.timer); this.holdEnd(); },
     methods: {
         t,
         url(name) { return this.base + '/' + name; },
@@ -161,7 +167,13 @@ module.exports = {
                 this.loadLines();
             }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
-        press(key) {
+        press(key, event) {
+            // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click
+            // (no pointer, detail 0) after a hold that slid off is a press of its own
+            if (this.held) {
+                this.held = false;
+                if (!event || event.detail !== 0) return;
+            }
             // 00 at the start is read as + by the server's rules; a live call's keys are m-call's keypad
             this.text = (this.text || '') + key;
             this.typed();
@@ -307,10 +319,53 @@ module.exports = {
                     // not a number the phone calls (a name): the server's search and call
                     this.callServer();
                 } else {
-                    const reason = answer && answer.reason;
-                    moqui.notifyMessages([], reason === 'permission' ? t('Allow MR Moqui to make phone calls: the notification check has the fix.')
-                        : reason === 'noSim' ? t('No SIM can place this call.') : t('The call was not placed.'));
+                    this.notPlaced(answer);
                 }
+            }, (err) => { this.busy = false; moqui.notifyMessages([], String((err && err.message) || err)); });
+        },
+        notPlaced(answer) {
+            const reason = answer && answer.reason;
+            moqui.notifyMessages([], reason === 'permission' ? t('Allow MR Moqui to make phone calls: the notification check has the fix.')
+                : reason === 'noSim' ? t('No SIM can place this call.') : reason === 'noVoicemail' ? t('This SIM has no voicemail number.')
+                    : t('The call was not placed.'));
+        },
+        // the long 1 in the phone APK (the host's sim_dial is there): the SIM's voicemail, as on a phone's own dialer
+        voicemailKey(key) { return this.phone && key === '1'; },
+        holdStart(key) {
+            this.holdEnd();
+            this.held = false;
+            if (!this.voicemailKey(key)) return;
+            // voicemail only with nothing typed, as a phone's own dialer: after digits (9, 1, then the last 1 held) the hold
+            // is a press of 1, typed here (a touch held long may bring no click), so 911 is never turned into voicemail
+            this.holdTimer = setTimeout(() => {
+                this.holdTimer = null;
+                const typed = !!(this.text || '').trim();
+                if (typed) this.press('1');
+                this.held = true;
+                if (!typed) this.voicemail();
+            }, 600);
+        },
+        // the 1 let go before its hold: typed here, since Android's WebView gives no click for a touch held past its own
+        // long press (about 0.4 s); the click that may follow is swallowed
+        holdUp(key) {
+            const pending = !!this.holdTimer;
+            this.holdEnd();
+            if (!pending || !this.voicemailKey(key)) return;
+            this.press('1');
+            this.held = true;
+        },
+        holdEnd() { if (this.holdTimer) { clearTimeout(this.holdTimer); this.holdTimer = null; } },
+        // the SIM line picked, else the default voice SIM (the host's); the host places it, an emergency check first
+        voicemail() {
+            const sim = this.phone ? this.simHost() : null;
+            if (!sim || this.busy) return;
+            const line = this.selectedLine;
+            this.busy = true;
+            Promise.resolve(sim.dial({ voicemail: true, line: line && line.kind === 'sim' ? line : null })).then((answer) => {
+                this.busy = false;
+                const state = answer && answer.state;
+                if (state === 'placed') setTimeout(() => this.loadRecents(true), 3000);
+                else if (state !== 'dialer') this.notPlaced(answer);
             }, (err) => { this.busy = false; moqui.notifyMessages([], String((err && err.message) || err)); });
         },
         callMoqui() {

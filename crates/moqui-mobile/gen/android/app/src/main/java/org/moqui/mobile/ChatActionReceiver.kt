@@ -39,14 +39,23 @@ class ChatActionReceiver : BroadcastReceiver() {
                         else { sent = true; FlushWorker.background(app) }
                     } finally {
                         // queued: the room's notification goes; not: it says so, with the text kept to send from the app
-                        // the room's notification is posted again (or goes) either way: Android spins its reply until then
-                        if (sent) {
-                            if (!ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })) ChatNotifications.repost(app, account, room)
-                        } else {
-                            ChatNotifications.replyFailed(app, account, room, text, stamp)
-                            ChatNotifications.repost(app, account, room)
+                        // the room's notification is posted again (or goes) either way: Android spins its reply until then;
+                        // on Android 15 and later after a post again without the reply's hold, a moment later, off this
+                        // thread (afterReply), the receiver finishing then
+                        ChatNotifications.afterReply(app, account, room) {
+                            try {
+                                if (sent) {
+                                    if (!ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })) {
+                                        ChatNotifications.repost(app, account, room)
+                                    }
+                                } else {
+                                    ChatNotifications.replyFailed(app, account, room, text, stamp)
+                                    ChatNotifications.repost(app, account, room)
+                                }
+                            } finally {
+                                pending.finish()
+                            }
                         }
-                        pending.finish()
                     }
                 }
             }

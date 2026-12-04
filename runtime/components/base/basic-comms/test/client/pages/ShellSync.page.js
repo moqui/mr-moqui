@@ -124,7 +124,7 @@ const listeners = [];
 const host = { kinds: { clientApi: 3, kinds: MD4_KINDS, internalSend: false }, added: [], retried: [], discarded: [], pendingOpen: null };
 // the SIM texts' stand-in (window.moquiDesktop.sim below): one thread, shown once a test holds the role
 const simSent = Date.now() - 60000;
-const simHost = { held: false,
+const simHost = { held: false, dialer: false, dialed: [],
     threads: [{ threadId: 1, key: "+16505551212", numbers: ["+16505551212"], snippet: "Hello from the network", date: simSent, unreadCount: 0, subId: 1, outgoing: false }],
     messages: { 1: [{ id: "s:1", date: simSent, text: "Hello from the network", outgoing: false, status: "received", sender: "+16505551212", files: [] }] } };
 const tell = (event) => listeners.slice().forEach((fn) => fn(event || { kind: "changed" }));
@@ -190,14 +190,19 @@ window.moquiDesktop = {
     setCounts() {}, setPresence() {}, storageScope: "a1",
     // the phone APK's SIM texts: not the texting app (no threads listed) until a test makes it so (simHost.held)
     sim: Object.freeze({
-        state: () => Promise.resolve({ sms: { built: true, held: simHost.held, lost: false, syncAccount: null }, dialer: { built: false } }),
+        state: () => Promise.resolve({ sms: { built: true, held: simHost.held, lost: false, syncAccount: null }, dialer: { built: simHost.dialer } }),
         threads: () => Promise.resolve({ threads: simHost.held ? simHost.threads : [] }),
         thread: (args) => Promise.resolve({ messages: simHost.messages[String(args.threadId)] || [], more: false }),
         read: () => Promise.resolve({ read: true }),
         send: () => Promise.resolve({ reasonCode: "standIn" }),
         remove: () => Promise.resolve({ deleted: true }),
         lines: () => Promise.resolve({ lines: [] }),
-        callLog: () => Promise.resolve({ calls: [] })
+        callLog: () => Promise.resolve({ calls: [] }),
+        // the SIM's voicemail placed; a number left to the page (no SIM line: goOn)
+        dial: (args) => {
+            simHost.dialed.push(args);
+            return Promise.resolve(args.voicemail && !args.number ? { state: "placed", emergency: false, reason: null } : { state: "goOn", emergency: false, reason: null });
+        }
     })
 };
 
@@ -2125,8 +2130,10 @@ test("another person's request to verify: the shell's dialog where nothing shows
 
 // plans/archive/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
 // in and the user presses Call (nothing a link brings is called by itself); when several accounts can call and the
-// current one cannot, the user picks which; a leading *67 is Hide my number
-test("a number the phone's dialer handed the app is filled in, never placed by itself; the user picks the account; *67 hides the number", async () => {
+// current one cannot, the user picks which; a leading *67 is Hide my number. In the phone APK (plans/Comms-Messaging2.md
+// §3, the host's sim_dial there) a long 1 with nothing typed calls the SIM's voicemail through the host; after digits it
+// is a press of 1 (9, 1, then 1 held is 911, never voicemail); a tap types 1; without the phone app the 1 has no voicemail
+test("a number the phone's dialer handed the app is filled in, never placed by itself; the user picks the account; *67 hides the number; the phone APK's long 1", async () => {
     answers["/apps/BasicComms/Calls/Dialer/dialerData"] = () => ({ phoneActive: true, callerIdList: [{ phoneNumber: "+15550100", description: "Desk" }],
         recentList: [], hideCallerId: false });
     answers["/apps/BasicComms/Calls/Dialer/dialSearch"] = () => ({ resultList: [], number: null });
@@ -2140,10 +2147,19 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
     const placed = () => asked("/apps/BasicComms/Calls/Dialer/dialNumber", "POST");
     const field = () => document.querySelector(".m-shell-view .m-dialer input");
     const callButton = () => Array.from(document.querySelectorAll(".m-shell-view .m-dialer button")).find((el) => /Call$/.test(el.textContent.trim()));
+    const one = () => document.querySelector(".m-shell-view .m-dialer-key[aria-label='1, hold for voicemail']");
+    const hold = (key) => key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    // let go, and the click a touch may bring (detail 1)
+    const release = (key) => {
+        key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        key.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    };
+    const voicemails = () => simHost.dialed.filter((args) => args.voicemail);
     try {
         await open("/qapps/BasicComms/Calls/Dialer?number=%2B15557777", "dialer");
         await until(() => field() && field().value === "+15557777", "the handed number filled in");
         await until(() => root.$refs.view.loaded, "the Dialer's data");
+        assert.ok(!document.querySelector(".m-shell-view .m-dialer-voicemail"), "no voicemail without the phone app");
         assert.equal(placed().length, 0, "not placed by itself");
         callButton().click();
         await until(() => placed().length === 1, "placed on the user's Call");
@@ -2166,7 +2182,38 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
         await answerDialog("Continue");
         assert.deepEqual(picked, ["a3"]);
         assert.equal(placed().length, 2, "a pick places nothing");
+        // the same Dialer as the phone APK's (the host's dialer built, asked again): the long 1 with digits typed is a
+        // press of 1, never voicemail
+        simHost.dialer = true;
+        root.$refs.view.detectPhone();
+        const key = await until(() => one(), "the 1 with voicemail");
+        assert.ok(key.querySelector(".m-dialer-voicemail"), "its voicemail mark");
+        hold(key);
+        await until(() => field().value === "+155599991", "a long 1 after digits types the 1");
+        release(key);
+        assert.equal(field().value, "+155599991", "typed once");
+        assert.equal(voicemails().length, 0, "no voicemail after digits");
+        // with nothing typed: the SIM's voicemail through the host, nothing typed; then a tap types 1
+        root.$refs.view.text = "";
+        await until(() => field().value === "", "the field emptied");
+        hold(key);
+        await until(() => voicemails().length === 1, "voicemail asked of the host");
+        assert.deepEqual(voicemails()[0], { voicemail: true, line: null });
+        // the finger slid off: nothing typed; a keyboard's click after it (no pointer, detail 0) types a 1
+        key.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+        assert.equal(field().value, "", "the long 1 types nothing");
+        key.click();
+        await until(() => field().value === "1", "a keyboard's click types 1");
+        // a touch let go before the hold (WebView gives no click past its own long press): the 1 typed on pointerup,
+        // the click that may follow swallowed
+        hold(key);
+        release(key);
+        await until(() => field().value === "11", "a tap types 1");
+        assert.equal(field().value, "11", "typed once");
+        assert.equal(voicemails().length, 1, "a tap calls nothing");
     } finally {
+        simHost.dialer = false;
+        simHost.dialed.length = 0;
         delete desktop.dialChoice;
         delete desktop.dialFrom;
         root.goHome();

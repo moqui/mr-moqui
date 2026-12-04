@@ -2122,6 +2122,54 @@ fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
     );
 }
 
+/// A chat notification's Reply from the shade (Android 15 and later), as a SIM text's above: Android drops the app's
+/// cancel while a direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`), so the room's notification
+/// stayed after a reply (the A3 walk over a local ntfy server). What follows the Reply (the room's clear or repost, a
+/// failed reply's notice) and the receiver's finish go through `ChatNotifications.afterReply`: the notification is
+/// posted again without that flag (`endReply`, in the lock of the posts), and the work runs a moment later on a
+/// scheduled thread of its own, so the clear's cancel holds, a newer message posted meanwhile keeps the notification (the
+/// clear's own rule), and no thread of the app's (`Native.work`) waits.
+#[test]
+fn a_chat_notification_goes_after_its_reply_on_android_15() {
+    let java = android().join("app/src/main/java/org/moqui/mobile");
+    let receiver = lex(&read(&java.join("ChatActionReceiver.kt")));
+    let reply = body_of(&receiver, "REPLY -> {").expect("the Reply's branch");
+    let after = reply
+        .find("ChatNotifications.afterReply(app, account, room) {")
+        .expect("what follows the Reply goes through afterReply");
+    for wanted in [
+        "ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })",
+        "ChatNotifications.repost(app, account, room)",
+        "ChatNotifications.replyFailed(",
+        "pending.finish()",
+    ] {
+        assert!(reply[after..].contains(wanted), "{wanted} is not in afterReply's work");
+    }
+    assert_eq!(
+        reply.matches("pending.finish()").count(),
+        1,
+        "the receiver finishes once, after the work"
+    );
+    let chats = lex(&read(&java.join("ChatNotifications.kt")));
+    assert!(!chats.code.contains("Thread.sleep("), "no thread waits for Android's post");
+    let later = body_of(&chats, "fun afterReply(").expect("ChatNotifications.afterReply");
+    let reposted = later.find("endReply(context, tag)").expect("posted again first");
+    let scheduled = later
+        .find("later.schedule(logged, REPOST_MS")
+        .expect("the work put off");
+    assert!(reposted < scheduled);
+    // an error of the put-off work is logged, not kept unseen in its future
+    let logged = &later[later.find("val logged = Runnable {").expect("the work wrapped")..scheduled];
+    assert!(logged.contains("work()") && logged.contains("Log.e(TAG"));
+    let end = body_of(&chats, "fun endReply(").expect("ChatNotifications.endReply");
+    assert!(
+        end.contains("VERSION_CODES.VANILLA_ICE_CREAM"),
+        "only where Android drops the cancel"
+    );
+    assert!(end.contains("LIFETIME_EXTENDED.inv()") && end.contains("manager.notify(tag, ROOM_ID, again)"));
+    assert!(chats.code.contains("LIFETIME_EXTENDED = 0x10000"));
+}
+
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
 /// (`RoleManager.createRequestRoleIntent(ROLE_SMS)`, and `ACTION_CHANGE_DEFAULT` below Android 10) is asked only by
 /// `SimRoleActivity`, inside the Continue of its one dialog, which shows the warning that RCS chats on this SIM fall back

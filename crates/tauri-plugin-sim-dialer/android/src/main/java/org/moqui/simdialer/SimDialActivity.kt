@@ -150,7 +150,11 @@ class SimDialActivity : Activity() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 when (key) {
                     '0' -> setOnLongClickListener { press("+"); true }
-                    '1' -> setOnLongClickListener { voicemail(); true }
+                    // voicemail only with nothing typed: a hold after digits (9, 1, then 1 held) types the 1
+                    '1' -> setOnLongClickListener {
+                        if (SimCallRules.longOneCallsVoicemail(number)) voicemail() else press("1")
+                        true
+                    }
                 }
             }
             grid.addView(view, GridLayout.LayoutParams().apply {
@@ -212,13 +216,14 @@ class SimDialActivity : Activity() {
         ObscuredTouches.forCall(window.decorView, SimCalls.isEmergency(this, number))
     }
 
-    /** The keypad's long 1: the SIM's voicemail number. */
+    /** The keypad's long 1: the voicemail number of the SIM chosen, called on it ([SimCalls.voicemail]). */
     private fun voicemail() {
         val app = applicationContext
+        val sim = subId
         worker.execute {
-            val voicemail = SimCalls.voicemailNumber(app)
+            val answer = SimCalls.voicemail(app, sim)
             main.post {
-                if (voicemail == null) toast(getString(R.string.simdialer_no_voicemail)) else place(voicemail, subId)
+                if (answer.contains("\"noVoicemail\"")) toast(getString(R.string.simdialer_no_voicemail)) else answered(answer)
             }
         }
     }

@@ -333,6 +333,7 @@ task_android() {
         # cargo tauri android dev starts the Tauri identifier's package (org.moqui.mobile), not this one
         [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
     fi
+    [ -n "$phone" ] || [ "$command" = init ] || android_without_phone "$app"
     if [ "$command" = build ] && [ -n "$release" ]; then
         android_signing_info || exit 1
         # no Gradle daemon left running with the signing passwords in its environment
@@ -340,6 +341,22 @@ task_android() {
     fi
     (cd "$app" && run_cmd cargo tauri android "$command" ${args[@]+"${args[@]}"} \
         ${tauri_args[@]+"${tauri_args[@]}"}) || die "cargo tauri android $command failed"
+}
+
+# A build without --phone ($1 the app's crate directory) after a --phone one or scripts/check-android.sh: gen/android's
+# Gradle settings (written by tauri-build in the cargo run before Gradle) may still name the phone APK's plugins, and
+# tauri-build writes them again only when its build script runs, which cargo may not ask for: the APK would then merge
+# the SIM libraries and their permissions. So the two files go, and the app's build script is marked changed (its
+# build.rs touched: cargo clean -p refuses a target/ that has no CACHEDIR.TAG, as this one), so it runs and writes them
+# for this build; a Gradle run without them fails, never merging the plugins.
+android_without_phone() {
+    local android=$1/gen/android
+    grep -qs "':tauri-plugin-sim-" "$android/tauri.settings.gradle" || return 0
+    warn "gen/android's Gradle settings name the phone APK's plugins (a --phone build or scripts/check-android.sh):" \
+        "written again for this build"
+    run_cmd rm -f "$android/tauri.settings.gradle" "$android/app/tauri.build.gradle.kts" \
+        || die "could not remove gen/android's Gradle settings"
+    run_cmd touch "$1/build.rs" || die "could not mark the app's build script changed"
 }
 
 # Dies unless every wry in the mobile app's dependency tree ($1, its crate directory) is its patched copy
