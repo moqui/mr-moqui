@@ -243,7 +243,7 @@ fn a_user_lists_decides_and_marks_only_their_own_notifications() {
         note.record("moqui.test.Order", "PO3").reason("approval");
     });
     let mention = notify("Mentions", "alice", "Bob mentioned you", |note| {
-        note.reason("mention").app_name("Hub");
+        note.reason("mention").app_name("Hub").show_alert(true);
     });
     let update = notify("Feed", "alice", "Order changed", |note| {
         note.reason("system");
@@ -279,6 +279,7 @@ fn a_user_lists_decides_and_marks_only_their_own_notifications() {
         ("refuseReasonRequired", "true"),
         ("inboxEnumId", "NinNotifications"),
         ("topicDescription", "Approvals"),
+        ("showAlert", "false"),
     ] {
         assert_eq!(
             first_approval.get(key).map(to_plain_string).as_deref(),
@@ -287,6 +288,9 @@ fn a_user_lists_decides_and_marks_only_their_own_notifications() {
         );
     }
     assert!(matches!(first_approval.get("message"), Some(Value::Map(message)) if message.get("amount").is_some()));
+    // the message's own showAlert, as stored
+    let Value::Map(mentioned) = &items[0] else { panic!() };
+    assert_eq!(mentioned.get("showAlert"), Some(&Value::Bool(true)));
 
     let updates = call("get#UserNotifications", &[("inboxEnumId", Value::string("NinUpdates"))]);
     assert_eq!(titles(&updates), ["Order changed"]);

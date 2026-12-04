@@ -66,7 +66,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="notificationList" type="List"><parameter name="notification" type="Map">
                 <parameter name="notificationMessageId"/><parameter name="topic"/><parameter name="topicDescription"/>
                 <parameter name="subTopic"/><parameter name="inboxEnumId"/><parameter name="titleText"/>
-                <parameter name="linkText"/><parameter name="typeString"/><parameter name="sentDate" type="Timestamp"/>
+                <parameter name="linkText"/><parameter name="typeString"/>
+                <parameter name="showAlert" type="Boolean"><description>The message's own showAlert as it was stored (Y
+                    when the sender called showAlert(true)), not its topic's default</description></parameter>
+                <parameter name="sentDate" type="Timestamp"/>
                 <parameter name="userSentDate" type="Timestamp"/><parameter name="viewedDate" type="Timestamp"/>
                 <parameter name="reasonEnumId"/><parameter name="recordEntityName"/><parameter name="recordId"/>
                 <parameter name="actorUserId"/><parameter name="actorName"/><parameter name="appName"/>
@@ -170,7 +173,8 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 notificationList.push({notificationMessageId: row.notificationMessageId, topic: row.topic,
                     topicDescription: topicRow?.description || null, subTopic: row.subTopic, inboxEnumId: inboxOf(row.topic),
-                    titleText: row.titleText, linkText: row.linkText, typeString: row.typeString, sentDate: row.sentDate,
+                    titleText: row.titleText, linkText: row.linkText, typeString: row.typeString,
+                    showAlert: row.showAlert === 'Y', sentDate: row.sentDate,
                     userSentDate: row.userSentDate, viewedDate: row.viewedDate, reasonEnumId: row.reasonEnumId,
                     recordEntityName: row.recordEntityName, recordId: row.recordId, actorUserId: row.actorUserId,
                     actorName: actorName(row.actorUserId), appName: row.appName,
