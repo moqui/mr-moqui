@@ -1576,13 +1576,12 @@ fn finish_run(facade: &EntityFacade, job: &JobRun, outcome: &RunOutcome) {
     // F2). Each is history or cleanup on its own: when the batch fails they are done one at a time, each failure logged.
     if let Err(err) = finish_records(facade, job, forget_run, &end_fields) {
         tracing::debug!(job = %job.job_name, run = %job.job_run_id, error = %err, "job run end batch failed; writing each");
-        if forget_run {
+        if job.delete_when_done {
+            delete_queued(facade, &job.job_name);
+        } else if forget_run {
             delete_run(facade, &job.job_run_id);
         } else {
             record(facade, &job.job_run_id, &end_fields);
-        }
-        if job.delete_when_done {
-            delete_queued(facade, &job.job_name);
         }
     }
     if outcome.has_error {
@@ -1726,17 +1725,13 @@ fn finish_records(
     let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let tx = facade.transactions_for(JOB_RUN)?;
     tx.run(TransactionAttribute::ForceCache, None, || {
-        let mut run = facade.make_value(JOB_RUN)?;
-        run.set("jobRunId", Value::string(&job.job_run_id));
-        if forget_run {
-            run.delete(facade)?;
-        } else {
-            for (name, value) in end_fields {
-                run.set(*name, value.clone());
-            }
-            run.update(facade)?;
-        }
         if job.delete_when_done {
+            // A queued call is one call: its runs go with it, this one too (as `delete_queued`). A run row left behind
+            // refers to the job and, where the foreign key holds, keeps it from being removed.
+            facade
+                .find(JOB_RUN)?
+                .eq("jobName", Value::string(&job.job_name))
+                .delete_all()?;
             facade
                 .find(JOB_PARAMETER)?
                 .eq("jobName", Value::string(&job.job_name))
@@ -1744,6 +1739,17 @@ fn finish_records(
             let mut queued = facade.make_value(SERVICE_JOB)?;
             queued.set("jobName", Value::string(&job.job_name));
             queued.delete(facade)?;
+        } else {
+            let mut run = facade.make_value(JOB_RUN)?;
+            run.set("jobRunId", Value::string(&job.job_run_id));
+            if forget_run {
+                run.delete(facade)?;
+            } else {
+                for (name, value) in end_fields {
+                    run.set(*name, value.clone());
+                }
+                run.update(facade)?;
+            }
         }
         Ok(())
     })?;
@@ -1784,10 +1790,7 @@ pub(crate) fn delete_queued(facade: &EntityFacade, job_name: &str) {
             // A run row kept from an earlier run (its error history) refers to the job: with it the job cannot be
             // removed, so the call ran again on every pass and held a slot ahead of every call queued after it. A
             // queued call is one call: its runs go with it.
-            let runs = facade
-                .find(JOB_RUN)?
-                .eq("jobName", Value::string(job_name))
-                .list()?;
+            let runs = facade.find(JOB_RUN)?.eq("jobName", Value::string(job_name)).list()?;
             for row in runs.values() {
                 row.delete(facade)?;
             }

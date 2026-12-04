@@ -8842,6 +8842,9 @@ const chatRoom = {
             const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
             if (!ids.length) return '';
             const names = ids.map((id) => this.nameOf(id).split(' ')[0]);
+            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
+            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
+            if (said) return fill(t('{name}: {text}'), { name: names[0], text: said });
             if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
             if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
             return t('Several people are typing…');

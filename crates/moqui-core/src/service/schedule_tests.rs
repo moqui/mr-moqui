@@ -1513,10 +1513,59 @@ fn a_queued_call_with_a_kept_run_row_is_removed_with_its_runs() {
     run.set("hasError", Value::string("Y"));
     run.create(&facade).unwrap();
     super::super::jobs::delete_queued(&facade, "ASYNC_QUEUE_KEPT");
-    let job = facade.find("moqui.service.job.ServiceJob").unwrap().eq("jobName", Value::string("ASYNC_QUEUE_KEPT")).one().unwrap();
-    assert!(job.is_none(), "the queued call is gone, so it does not run again on every pass");
-    let runs = facade.find("moqui.service.job.ServiceJobRun").unwrap().eq("jobName", Value::string("ASYNC_QUEUE_KEPT")).count().unwrap();
+    let job = facade
+        .find("moqui.service.job.ServiceJob")
+        .unwrap()
+        .eq("jobName", Value::string("ASYNC_QUEUE_KEPT"))
+        .one()
+        .unwrap();
+    assert!(
+        job.is_none(),
+        "the queued call is gone, so it does not run again on every pass"
+    );
+    let runs = facade
+        .find("moqui.service.job.ServiceJobRun")
+        .unwrap()
+        .eq("jobName", Value::string("ASYNC_QUEUE_KEPT"))
+        .count()
+        .unwrap();
     assert_eq!(runs, 0);
+}
+
+/// A queued call is one call: once it has run, its job row and its run row are gone, after a success and after an
+/// error alike (the error stays in the log and the job error notification). A kept run row once held the job row in
+/// place, so the call ran again on every pass.
+#[test]
+fn a_queued_call_that_ran_leaves_no_job_or_run_row() {
+    let world = jobs_world(2, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    for service in ["echo#Note", "fail#Always"] {
+        let call = super::super::jobs::QueuedCall {
+            service: service.to_string(),
+            parameters: BTreeMap::new(),
+            user_name: None,
+            origin: None,
+            rules: None,
+        };
+        super::super::jobs::persist_queued(world.ctx.factory(), &call).unwrap();
+    }
+    assert_eq!(queued_jobs(&world.facade).len(), 2);
+    world.ctx.factory().service_pools().tick();
+    wait_for("both queued calls to be removed", || {
+        queued_jobs(&world.facade).is_empty()
+    });
+    let left = world
+        .facade
+        .find("moqui.service.job.ServiceJobRun")
+        .unwrap()
+        .list()
+        .unwrap()
+        .values()
+        .iter()
+        .filter(|run| text(run, "jobName").starts_with(super::super::jobs::QUEUE_PREFIX))
+        .count();
+    assert_eq!(left, 0, "no run row of a queued call is kept");
 }
 
 /// The statements on `tape` from `from` on that read `table` (its quoted name).
