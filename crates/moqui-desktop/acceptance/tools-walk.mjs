@@ -20,6 +20,9 @@
 //   MOQUI_DESKTOP_DEVTOOLS_PORT=9333 MOQUI_DESKTOP_NODE=in-process ./moq desktop dev
 //   node crates/moqui-desktop/acceptance/tools-walk.mjs
 //
+// With the sidecar (MOQUI_DESKTOP_NODE=sidecar), MOQUI_WALK_NODE names the node page's origin (the log's "Listening on
+// 127.0.0.1:<port>"), and the host's vault and REST go over HTTP rather than in process.
+//
 // It signs in as the demo user (the dev Login page's Test Login, and the viewer with its seed password), and leaves its
 // vault behind (named "Fill walk <time>"): run it on a dev database.
 
@@ -82,7 +85,9 @@ async function attach(match, type) {
     }
     throw new Error("no page " + match);
 }
-const node = () => attach((url) => url.startsWith("http://moqui-node.localhost"));
+// the node's page: in process by default; a sidecar's or a server's origin with MOQUI_WALK_NODE (http://127.0.0.1:<port>)
+const NODE = process.env.MOQUI_WALK_NODE || "http://moqui-node.localhost";
+const node = () => attach((url) => url.startsWith(NODE + "/"));
 const chrome = () => attach((url) => url.endsWith("/chrome.html"));
 const viewer = () => attach((url) => url.endsWith("/viewer.html"));
 const tab = (prefix) => attach((url) => url.startsWith(prefix));

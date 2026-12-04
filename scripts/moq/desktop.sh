@@ -155,12 +155,48 @@ task_desktop() {
         check_cef_archives "$app/Cargo.lock"
         return
     fi
+    if [ "$command" = dev ] && [ "$(uname -s)" = Linux ]; then
+        desktop_dev_sandbox "$ROOT/target/$([ -n "$release" ] && echo release || echo debug)"
+    fi
     (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
     if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
         check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
     fi
     check_cef_archives "$app/Cargo.lock"
+}
+
+# Chromium's sandbox for a Linux dev run ($1 is the binary's directory). Where AppArmor restricts unprivileged user
+# namespaces (Ubuntu 23.10 and later) or there are none, Chromium needs a root-owned setuid chrome-sandbox, and it takes
+# the one beside the binary first: the copy a dev build has there is the developer's own, so Chromium aborts at start
+# ("The SUID sandbox helper binary was found, but is not configured correctly"). With CHROME_DEVEL_SANDBOX, or an
+# installed browser's helper, the copy is moved aside so Chromium takes that one (it reads CHROME_DEVEL_SANDBOX only
+# when there is no helper beside the binary); with neither, the run stops and says how to make the copy setuid.
+desktop_dev_sandbox() {
+    local dir=$1 restrict max helper candidate
+    restrict=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)
+    max=$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 1)
+    [ "$restrict" = 1 ] || [ "$max" = 0 ] || return 0
+    setuid_root() { [ -f "$1" ] && [ -u "$1" ] && [ "$(stat -c %u "$1")" = 0 ] && [ -x "$1" ]; }
+    ! setuid_root "$dir/chrome-sandbox" || return 0
+    helper=${CHROME_DEVEL_SANDBOX:-}
+    if [ -z "$helper" ]; then
+        for candidate in /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox \
+            /usr/lib/chromium-browser/chrome-sandbox /opt/microsoft/msedge/msedge-sandbox; do
+            if setuid_root "$candidate"; then helper=$candidate && break; fi
+        done
+    fi
+    if [ -n "$helper" ] && setuid_root "$helper"; then
+        [ ! -e "$dir/chrome-sandbox" ] || run_cmd rm -f "$dir/chrome-sandbox" || die "could not remove $(rel "$dir")/chrome-sandbox"
+        export_var CHROME_DEVEL_SANDBOX "$helper"
+        info "Chromium's sandbox: unprivileged user namespaces are restricted, so the dev run uses the setuid helper $helper"
+        return 0
+    fi
+    [ ! -e "$dir/chrome-sandbox" ] || die "unprivileged user namespaces are restricted, and Chromium's sandbox helper" \
+        "$(rel "$dir")/chrome-sandbox is not setuid root, so Chromium would abort at start. Make it so (again after a" \
+        "CEF update): sudo chown root:root $dir/chrome-sandbox && sudo chmod 4755 $dir/chrome-sandbox, or set" \
+        "CHROME_DEVEL_SANDBOX to an installed browser's setuid chrome-sandbox"
+    [ -z "${CHROME_DEVEL_SANDBOX:-}" ] || die "CHROME_DEVEL_SANDBOX=$CHROME_DEVEL_SANDBOX is not a root-owned setuid helper"
 }
 
 # The bundle directory of a release build with the cargo arguments given: target/release/bundle, or
