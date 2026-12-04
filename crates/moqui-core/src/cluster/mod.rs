@@ -91,6 +91,7 @@ const MEMBER_COLUMNS: &[&str] = &[
     "binaryVersion",
     "edgeLinkUrl",
     "edgeMemberKey",
+    "mailAddresses",
 ];
 const DEFAULT_PORT: u16 = 8444;
 const RETRIES: u32 = 3;
@@ -485,6 +486,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
             .trim()
             .to_string(),
         edge_member_key: env::get_prop_or_env(EDGE_MEMBER_KEY_PROPERTY),
+        mail_addresses: mail_addresses(),
     };
     write_member(&facade, &member)?;
     // a row a previous run of this member left says what its listeners did then: none until the first heartbeat
@@ -782,6 +784,9 @@ pub struct MemberReport {
     /// node with its cluster's list, so the edge node admits that id only with that key (SEC-CLU-81). Empty before it
     /// has one.
     pub edge_member_key: String,
+    /// The addresses its mail leaves from ([`mail_addresses`]), on a member of an edge cluster: the mail of the edge
+    /// node's local nodes leaves from any live member, so their SPF records name each one's (plans/Edge-Node2.md E19).
+    pub mail_addresses: String,
 }
 
 /// The members of this factory's cluster from their rows, live or not, in id order.
@@ -803,6 +808,7 @@ pub fn member_report(factory: &ExecutionContextFactory, facade: &EntityFacade) -
             version: member.version,
             edge_link_url: member.edge_link_url,
             edge_member_key: member.edge_member_key,
+            mail_addresses: member.mail_addresses,
         })
         .collect();
     members.sort_by(|left, right| left.instance_id.cmp(&right.instance_id));
@@ -984,10 +990,29 @@ struct Member {
     edge_link_url: String,
     /// The fingerprint of this member's own edge link key ([`EDGE_MEMBER_KEY_PROPERTY`]); empty before the host has it.
     edge_member_key: String,
+    /// The addresses this member's mail leaves from ([`mail_addresses`]), read at start as `edge@link-url` is.
+    mail_addresses: String,
 }
 
 /// The property that names where a local node dials this member of an edge cluster (plans/Edge-Node2.md §4.6).
 pub const EDGE_LINK_URL_PROPERTY: &str = "edge@link-url";
+
+/// The setting of the addresses this node's mail leaves from, which a member's row publishes for its edge node's offer
+/// (plans/Edge-Node2.md E19); empty for [`PUBLIC_ADDRESSES_SETTING`].
+pub const MAIL_ADDRESSES_SETTING: &str = "edge@mail-addresses";
+/// The setting of this node's public addresses, which its host names' A and AAAA records name (behind a front node in
+/// the full stack, the front's).
+pub const PUBLIC_ADDRESSES_SETTING: &str = "edge@public-addresses";
+
+/// The addresses this node's mail leaves from, as their setting writes them: `edge@mail-addresses`, else
+/// `edge@public-addresses`.
+#[must_use]
+pub fn mail_addresses() -> String {
+    match crate::context::conf_env::setting(MAIL_ADDRESSES_SETTING) {
+        addresses if !addresses.is_empty() => addresses,
+        _ => crate::context::conf_env::setting(PUBLIC_ADDRESSES_SETTING),
+    }
+}
 
 /// The process property the host sets to the fingerprint of this instance's own edge link key
 /// (`runtime/db/edge_member_key`), which its member row publishes (SEC-CLU-81).
@@ -1772,6 +1797,7 @@ struct LoadedMember {
     version: String,
     edge_link_url: String,
     edge_member_key: String,
+    mail_addresses: String,
 }
 
 fn load_members(facade: &EntityFacade) -> Result<Vec<LoadedMember>, Error> {
@@ -1797,6 +1823,7 @@ fn member_from_row(row: &DbRow) -> LoadedMember {
         version: row_text(row, "binaryVersion"),
         edge_link_url: row_text(row, "edgeLinkUrl"),
         edge_member_key: row_text(row, "edgeMemberKey"),
+        mail_addresses: row_text(row, "mailAddresses"),
     }
 }
 
@@ -1842,6 +1869,7 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
                     "binaryVersion",
                     "edgeLinkUrl",
                     "edgeMemberKey",
+                    "mailAddresses",
                 ],
                 Some(&by_id),
             )?
@@ -1860,6 +1888,7 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
         Value::string(&member.version),
         Value::string(&member.edge_link_url),
         Value::string(&member.edge_member_key),
+        Value::string(&member.mail_addresses),
     ];
     let update_params = vec![
         Value::string(&member.base_url),
@@ -1870,6 +1899,7 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
         Value::string(&member.version),
         Value::string(&member.edge_link_url),
         Value::string(&member.edge_member_key),
+        Value::string(&member.mail_addresses),
         instance.clone(),
     ];
     let tx = facade.transactions_for(MEMBER).map_err(Error::from)?;

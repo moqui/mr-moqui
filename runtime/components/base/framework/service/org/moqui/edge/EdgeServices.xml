@@ -678,8 +678,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="EdgeOffer" type="rust" location="moqui_core::service::edge::get_edge_offer"
             allow-remote="false" transaction="ignore">
         <description>On a paired local node: what its edge node offers it now, asked on the link. offer has publicNames
-            and hostModes (web access), mail (available, mta moqui or postfix, listener, mxHost, bounceDomain,
-            dkimSelector, dkimRecord), chat (webhooks, publicUrl), pass (available, clientId), xmpp (available, port and
+            and hostModes (web access), mail (available, mta moqui or postfix, listener, mxHost (behind a front
+            node the front's name, edge@mx-host), bounceDomain, dkimSelector, dkimRecord, senderAddresses, the
+            addresses this node's mail leaves from: each live edge member's edge@mail-addresses, else edge@public-addresses), chat (webhooks, publicUrl), pass (available, clientId), xmpp (available, port and
             tlsPort, this node's own tunnel ports or those of every XMPP domain, 0 while off, and needsNode, when this
             node named no XMPP domain in Configure and is not the only one linked, so the ports of every domain cannot
             find it), calls (available while its media node runs, mediaAddress, turnUrls, and enabled, this node's own
@@ -754,8 +755,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="EdgeDns" type="rust" location="moqui_mail::check_edge_dns"
             allow-remote="false" transaction="ignore">
         <description>The DNS records a local node behind an edge node needs, each looked up now: for each of domains, MX
-            naming mxHost, SPF that lets the edge node send (mx once the MX names it, a:mxHost, include:mxHost, which
-            needs mxHost's own SPF record, or a network with one of its addresses), the
+            naming mxHost (behind a front node, the front's name), SPF that lets the edge node send (mx once the MX names
+            it, a:mxHost, include:mxHost, which needs mxHost's own SPF record, or a network with one of its addresses;
+            with senderAddresses, each of them must be let send, by ip4: or ip6:, or by mx or a:mxHost for those among
+            mxHost's addresses, and the record to set lists each one unless mxHost's addresses cover them), the
             DKIM key at (dkimSelector)._domainkey.(domain) matching dkimRecord, and DMARC; for each of hostNames, A and
             AAAA naming the edge node's addresses (edgeAddresses, else those of mxHost; a family the edge node lists no
             address of is not checked); for xmppDomain, _xmpp-client._tcp (with xmppPort) and _xmpps-client._tcp (with
@@ -772,6 +775,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hostNames" type="List"/>
             <parameter name="mxHost"/>
             <parameter name="edgeAddresses" type="List"/>
+            <parameter name="senderAddresses" type="List"><description>The addresses the mail leaves from, the offer's
+                mail senderAddresses (each live edge member's edge@mail-addresses, else edge@public-addresses); empty: it leaves from mxHost</description></parameter>
             <parameter name="dkimSelector"/>
             <parameter name="dkimRecord"/>
             <parameter name="mailMta"><description>The edge node's MTA, moqui or postfix: with postfix Rspamd's key

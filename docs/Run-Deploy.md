@@ -2399,9 +2399,12 @@ cluster as in [An edge cluster](#an-edge-cluster).
   writes it. Pair the local nodes there, or at a link name once its certificate is set up the same way.
 - **Mail.** The MX of each domain names the front; its port 25 passes each connection to a live edge member's SMTP
   listener with a PROXY header, and the member makes every check as for a direct connection. Mail out leaves from each
-  edge member's own address, so reverse DNS and SPF name the edge members: list their addresses in SPF (`ip4:`), as
-  the wizard's `v=spf1 mx` would authorize the front. STARTTLS ends on the member, so the MX name's certificate goes on
-  every member ([Mail-Inbound](interfaces/Mail-Inbound.md)).
+  edge member's own address, so reverse DNS and SPF name the edge members. Set `edge@mx-host` on every edge member to
+  the front's name, and `edge@mail-addresses` on each to its own addresses (its `edge@public-addresses` stays the
+  front's, for the host names' A and AAAA records): the wizard then checks the MX at the front's name and an SPF record
+  with an `ip4:` or `ip6:` for every live member's mail addresses, which it suggests, since `v=spf1 mx` would authorize
+  the front. STARTTLS ends on the member, so the MX name's certificate goes on every member
+  ([Mail-Inbound](interfaces/Mail-Inbound.md)).
 - **Not through the front:** call media, TURN and SIP are at each edge member's own address, with their own records
   ([WebRTC](interfaces/WebRTC.md), [TURN](interfaces/TURN.md), [SIP](interfaces/SIP.md)).
 - **Web protection** on every tier: the front's first, by the visitor's address; each edge member's and each local

@@ -1317,6 +1317,7 @@ fn offer_value(offer: &crate::edge::EdgeOffer) -> Value {
                 ("bounceDomain", Value::string(&mail.bounce_domain)),
                 ("dkimSelector", Value::string(&mail.dkim_selector)),
                 ("dkimRecord", Value::string(&mail.dkim_record)),
+                ("senderAddresses", strings(&mail.sender_addresses)),
             ]),
         ),
         (

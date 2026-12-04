@@ -487,7 +487,8 @@ pub struct MailOffer {
     /// The SMTP listener is on: smtp-server@enabled is true.
     #[prost(bool, tag = "3")]
     pub listener: bool,
-    /// The host name a local node's MX records name: smtp-server@hostname, else the edge node's web host name.
+    /// The host name a local node's MX records name: edge@mx-host (a front node's name, where mail comes in, behind a
+    /// front), else smtp-server@hostname, else the edge node's web host name.
     #[prost(string, tag = "4")]
     pub mx_host: ::prost::alloc::string::String,
     /// The domain of the VERP bounce addresses (mail-delivery@bounce-domain); empty when not set.
@@ -498,6 +499,11 @@ pub struct MailOffer {
     pub dkim_selector: ::prost::alloc::string::String,
     #[prost(string, tag = "7")]
     pub dkim_record: ::prost::alloc::string::String,
+    /// The addresses the local node's mail leaves from, which its SPF record names: the edge@mail-addresses (else
+    /// edge@public-addresses) of each live member of the edge node's cluster, or the edge node's own with no cluster;
+    /// empty when none names any.
+    #[prost(string, repeated, tag = "8")]
+    pub sender_addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// Chat bridges and SMS (E6).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

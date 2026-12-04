@@ -60,6 +60,7 @@ fn expected() -> Expected {
     Expected {
         mx_host: "edge.example.net".to_string(),
         addresses: vec!["203.0.113.5".parse().unwrap()],
+        senders: Vec::new(),
         dkim_selector: "moqui".to_string(),
         dkim_record: "v=DKIM1; k=rsa; p=ABC def".to_string(),
         mta: "moqui".to_string(),
@@ -368,38 +369,38 @@ fn a_fixed_srv_record_is_what_the_resolver_answers() {
 #[test]
 fn spf_allows_the_edge_node_by_its_mx_host_or_address_and_mx_only_once_the_mx_is_it() {
     let expected = expected();
-    assert_eq!(spf_allows("v=spf1 mx ~all", &expected, true), SpfMatch::Yes);
+    assert_eq!(spf_allows("v=spf1 mx ~all", &expected, true, &[]), SpfMatch::Yes);
     assert_eq!(
-        spf_allows("v=spf1 mx ~all", &expected, false),
+        spf_allows("v=spf1 mx ~all", &expected, false, &[]),
         SpfMatch::No,
         "mx names the edge node only by the MX"
     );
     assert_eq!(
-        spf_allows("v=spf1 a:edge.example.net -all", &expected, false),
+        spf_allows("v=spf1 a:edge.example.net -all", &expected, false, &[]),
         SpfMatch::Yes
     );
     assert_eq!(
-        spf_allows("v=spf1 include:EDGE.example.net -all", &expected, false),
+        spf_allows("v=spf1 include:EDGE.example.net -all", &expected, false, &[]),
         SpfMatch::Include
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.5/32 -all", &expected, false),
+        spf_allows("v=spf1 ip4:203.0.113.5/32 -all", &expected, false, &[]),
         SpfMatch::Yes
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.0/24 -all", &expected, false),
+        spf_allows("v=spf1 ip4:203.0.113.0/24 -all", &expected, false, &[]),
         SpfMatch::Yes,
         "a network"
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.112.0/24 -all", &expected, false),
+        spf_allows("v=spf1 ip4:203.0.112.0/24 -all", &expected, false, &[]),
         SpfMatch::No
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.6 -all", &expected, false),
+        spf_allows("v=spf1 ip4:203.0.113.6 -all", &expected, false, &[]),
         SpfMatch::No
     );
-    assert_eq!(spf_allows("v=spf1 -all", &expected, true), SpfMatch::No);
+    assert_eq!(spf_allows("v=spf1 -all", &expected, true, &[]), SpfMatch::No);
     assert!(in_network(&"2001:db8::5".parse().unwrap(), "2001:db8::/32"));
     assert!(!in_network(&"2001:db9::5".parse().unwrap(), "2001:db8::/32"));
     assert!(!in_network(&"203.0.113.5".parse().unwrap(), "2001:db8::/32"));
@@ -452,5 +453,123 @@ fn a_fixed_txt_record_is_what_the_resolver_answers() {
     assert_eq!(
         super::super::dns::txt("_dmarc.fixed-edge-dns.test").unwrap(),
         vec!["v=DMARC1; p=none".to_string()]
+    );
+}
+
+/// Behind a front node (E19) the MX names the front, where mail comes in, and the mail leaves from the edge members'
+/// addresses: the SPF record must let each member send, so `mx` alone (the front, which sends nothing) fails and the
+/// record to set lists each member; it stays `mx` when the MX host's addresses are the members'.
+#[test]
+fn behind_a_front_the_mx_is_the_front_and_spf_names_each_member() {
+    let members: Vec<IpAddr> = vec!["198.51.100.11".parse().unwrap(), "2001:db8::12".parse().unwrap()];
+    let behind_front = Expected {
+        mx_host: "front.example.net".to_string(),
+        senders: members.clone(),
+        ..expected()
+    };
+    let mut fixed = Fixed::default();
+    fixed
+        .mx
+        .insert("example.com".into(), vec![(10, "Front.Example.net.".into())]);
+    fixed
+        .ips
+        .insert("front.example.net".into(), vec!["203.0.113.80".parse().unwrap()]);
+    fixed.txt.insert(
+        "example.com".into(),
+        vec!["v=spf1 ip4:198.51.100.11 ip6:2001:db8::/64 -all".into()],
+    );
+    fixed.txt.insert("only-mx.org".into(), vec!["v=spf1 mx ~all".into()]);
+    fixed
+        .mx
+        .insert("only-mx.org".into(), vec![(10, "front.example.net".into())]);
+    fixed
+        .txt
+        .insert("one-member.org".into(), vec!["v=spf1 mx ip4:198.51.100.11 ~all".into()]);
+    fixed
+        .mx
+        .insert("one-member.org".into(), vec![(10, "front.example.net".into())]);
+    let rows = check(
+        &["example.com".into(), "only-mx.org".into(), "one-member.org".into()],
+        &[],
+        &behind_front,
+        &fixed,
+    );
+    assert!(
+        ok_of(&rows, "MX", "example.com"),
+        "the MX at the front's name: {rows:?}"
+    );
+    assert!(
+        ok_of(&rows, "SPF", "example.com"),
+        "a record that lists the members: {rows:?}"
+    );
+    let spf = |domain: &str| rows.iter().find(|row| row.kind == "SPF" && row.name == domain).unwrap();
+    assert_eq!(
+        spf("example.com").expected,
+        "v=spf1 ip4:198.51.100.11 ip6:2001:db8::12 ~all"
+    );
+    assert!(ok_of(&rows, "MX", "only-mx.org"));
+    assert!(
+        !ok_of(&rows, "SPF", "only-mx.org"),
+        "mx alone names the front: {rows:?}"
+    );
+    assert!(
+        spf("only-mx.org").note.contains("198.51.100.11, 2001:db8::12"),
+        "the note names the members: {:?}",
+        spf("only-mx.org")
+    );
+    assert!(
+        !ok_of(&rows, "SPF", "one-member.org"),
+        "every member must be let send: {rows:?}"
+    );
+
+    // the MX host's addresses are the members': mx lets them send, and is what to set
+    let mut members_mx = Fixed::default();
+    members_mx
+        .mx
+        .insert("example.com".into(), vec![(10, "front.example.net".into())]);
+    members_mx.ips.insert("front.example.net".into(), members.clone());
+    members_mx
+        .txt
+        .insert("example.com".into(), vec!["v=spf1 mx ~all".into()]);
+    let rows = check(&["example.com".into()], &[], &behind_front, &members_mx);
+    assert!(ok_of(&rows, "SPF", "example.com"), "{rows:?}");
+    assert_eq!(
+        rows.iter().find(|row| row.kind == "SPF").unwrap().expected,
+        "v=spf1 mx ~all"
+    );
+}
+
+#[test]
+fn the_spf_to_set_is_mx_unless_the_senders_are_not_the_mx_hosts() {
+    let a: IpAddr = "198.51.100.11".parse().unwrap();
+    let b: IpAddr = "2001:db8::12".parse().unwrap();
+    assert_eq!(
+        spf_suggestion(&[], &[]),
+        "v=spf1 mx ~all",
+        "no senders named: the MX host sends"
+    );
+    assert_eq!(spf_suggestion(&[a, b], &[b, a]), "v=spf1 mx ~all");
+    assert_eq!(
+        spf_suggestion(&[a, b], &[a]),
+        "v=spf1 ip4:198.51.100.11 ip6:2001:db8::12 ~all"
+    );
+    let senders = Expected {
+        senders: vec![a, b],
+        ..expected()
+    };
+    assert_eq!(
+        spf_allows("v=spf1 mx ip6:2001:db8::/32 ~all", &senders, true, &[a]),
+        SpfMatch::Yes,
+        "mx for the member the MX host is, ip6: for the other"
+    );
+    assert_eq!(spf_allows("v=spf1 mx ~all", &senders, true, &[a]), SpfMatch::No);
+    assert_eq!(
+        spf_allows("v=spf1 a:edge.example.net ~all", &senders, false, &[a, b]),
+        SpfMatch::Yes
+    );
+    assert_eq!(
+        spf_allows("v=spf1 ip4:203.0.113.5 ~all", &senders, false, &[]),
+        SpfMatch::No,
+        "with senders named, the edge node's own address is not enough"
     );
 }

@@ -156,7 +156,9 @@ pub(crate) fn failed_results(part: &EdgeSetup, pairing: &str, why: &str) -> Vec<
 
 /// The offer a local node with two pairings shows (plans/Edge-Node2.md §4.7): its edge pairing's, with the front's web
 /// access (its names, modes and this node's hosts there), XMPP and SSH ports and public addresses. What the front
-/// offers is taken off the edge offer's areas not available.
+/// offers is taken off the edge offer's areas not available. The mail stays the edge pairing's: its MX host (the
+/// front's name, the edge node's `edge@mx-host`) and the edge members' sender addresses, which the front's public
+/// addresses do not replace, since mail leaves from the members and not from the front (E19).
 pub(crate) fn merge_offer(edge: EdgeOffer, front: EdgeOffer) -> EdgeOffer {
     let mut merged = edge;
     merged.public_names = front.public_names;

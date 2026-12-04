@@ -116,10 +116,11 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
     } else {
         (String::new(), String::new())
     };
-    let mx_host = match property("smtp-server@hostname") {
-        name if !name.is_empty() => name,
-        _ => config.public_names.first().cloned().unwrap_or_default(),
-    };
+    let mx_host = mx_host(
+        &property("edge@mx-host"),
+        &property("smtp-server@hostname"),
+        &config.public_names,
+    );
     let webhooks = cfg!(feature = "channels") && on("channels@webhooks-enabled");
     let public_url = match property(setup::CHAT_PUBLIC_URL) {
         url if !url.is_empty() => url.trim_end_matches('/').to_string(),
@@ -129,17 +130,9 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
             .map(|name| format!("https://{name}"))
             .unwrap_or_default(),
     };
-    let addresses = property("edge@public-addresses")
-        .split([',', ' '])
-        .filter(|text| !text.is_empty())
-        .filter_map(|text| match text.parse::<IpAddr>() {
-            Ok(ip) => Some(ip.to_string()),
-            Err(_) => {
-                tracing::error!("edge@public-addresses: {text} is not an IP address; it is left out");
-                None
-            }
-        })
-        .collect();
+    let addresses: Vec<String> = ip_list(&property("edge@public-addresses"), |text| {
+        tracing::error!("edge@public-addresses: {text} is not an IP address; it is left out");
+    });
     // the tunnel ports that run (edge@xmpp-port, edge@xmpp-tls-port), never the server's own XMPP ports: on an
     // all-in-one node a tunnel port that is one of them is not listened on (listeners/edge.rs), so it is not offered (§10)
     let xmpp_tunnel = super::tunnel::conf_port(factory, super::TUNNEL_XMPP);
@@ -158,6 +151,8 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
             bounce_domain: property("mail-delivery@bounce-domain"),
             dkim_selector,
             dkim_record,
+            // this node's own; [`offer`] adds its cluster's other live members'
+            sender_addresses: own_senders(),
         }),
         chat: Some(ProtoChat { webhooks, public_url }),
         pass: Some(ProtoPass {
@@ -219,6 +214,75 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
     };
     for_role(&mut offer, moqui_core::edge::settings(factory).role);
     offer
+}
+
+/// The host name a local node's MX records name: `edge@mx-host` (`conf_mx`; behind a front node the front's name, where
+/// mail comes in at its `smtp` EdgePort), else `smtp-server@hostname`, else this node's first public name.
+pub(crate) fn mx_host(conf_mx: &str, smtp_hostname: &str, public_names: &[String]) -> String {
+    [conf_mx.trim(), smtp_hostname.trim()]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .map(str::to_string)
+        .or_else(|| public_names.first().cloned())
+        .unwrap_or_default()
+}
+
+/// The IP addresses of a comma or space separated list (`edge@public-addresses`, `edge@mail-addresses`), each as
+/// `IpAddr` writes it; `bad` is told of each item that is not one, which is left out.
+pub(crate) fn ip_list(text: &str, mut bad: impl FnMut(&str)) -> Vec<String> {
+    text.split([',', ' '])
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .filter_map(|text| match text.parse::<IpAddr>() {
+            Ok(ip) => Some(ip.to_string()),
+            Err(_) => {
+                bad(text);
+                None
+            }
+        })
+        .collect()
+}
+
+/// The addresses this node's mail leaves from: `edge@mail-addresses`, else `edge@public-addresses`.
+fn own_senders() -> Vec<String> {
+    ip_list(&moqui_core::cluster::mail_addresses(), |text| {
+        tracing::error!(
+            "The mail's sender addresses (edge@mail-addresses, else edge@public-addresses): {text} is not an IP \
+             address; it is left out"
+        );
+    })
+}
+
+/// The addresses a local node's mail leaves from (plans/Edge-Node2.md E19), for its SPF record: this node's own
+/// (`own`, [`own_senders`]) and each live member's of its cluster (`rows`, their `mailAddresses`), each once, in that
+/// order. A row whose list has an item that is not an address is left that item: its own member logs it.
+pub(crate) fn sender_addresses(own: &[String], rows: &[moqui_core::cluster::MemberReport]) -> Vec<String> {
+    let mut senders: Vec<String> = Vec::new();
+    let members = rows
+        .iter()
+        .filter(|row| row.live)
+        .flat_map(|row| ip_list(&row.mail_addresses, |_| {}));
+    for address in own.iter().cloned().chain(members) {
+        if !senders.contains(&address) {
+            senders.push(address);
+        }
+    }
+    senders
+}
+
+/// The members of this node's cluster from their rows, for [`sender_addresses`]; none on a node with no cluster, and
+/// none (logged) when the rows cannot be read, so the offer names this node's own addresses alone.
+fn cluster_rows(factory: &ExecutionContextFactory) -> Vec<moqui_core::cluster::MemberReport> {
+    if moqui_core::cluster::instance_id(factory).is_none() {
+        return Vec::new();
+    }
+    let Some(facade) = factory.entity() else {
+        return Vec::new();
+    };
+    moqui_core::cluster::member_report(factory, &facade).unwrap_or_else(|err| {
+        tracing::error!("Edge offer: the cluster's members were not read for the mail's sender addresses: {err}");
+        Vec::new()
+    })
 }
 
 /// What a node of `role` offers of its option sets (plans/Edge-Node2.md §4.3): a front node (`front`) web access and
@@ -416,6 +480,10 @@ pub(crate) fn offer(
 ) -> Result<Offer, Error> {
     let mut offer = base_offer(factory, config);
     offer.node_hosts = hosts::list(factory, Some(node))?.iter().map(host_setting).collect();
+    // the mail leaves from any live member of an edge cluster: the SPF record names each one's addresses (E19)
+    if let Some(mail) = offer.mail.as_mut().filter(|mail| mail.available) {
+        mail.sender_addresses = sender_addresses(&mail.sender_addresses, &cluster_rows(factory));
+    }
     if let Some(xmpp) = offer.xmpp.as_mut() {
         xmpp_node(factory, node, xmpp);
     }
@@ -827,6 +895,7 @@ pub(crate) fn offer_of(offer: Offer) -> EdgeOffer {
             bounce_domain: mail.bounce_domain,
             dkim_selector: mail.dkim_selector,
             dkim_record: mail.dkim_record,
+            sender_addresses: mail.sender_addresses,
         },
         chat: ChatOffer {
             webhooks: chat.webhooks,
@@ -905,3 +974,7 @@ pub(crate) fn configured_of(reply: ConfigureReply) -> Configured {
             .collect(),
     }
 }
+
+#[cfg(test)]
+#[path = "offer_tests.rs"]
+mod tests;

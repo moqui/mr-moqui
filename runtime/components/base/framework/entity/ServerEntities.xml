@@ -110,6 +110,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="edgeMemberKey" type="text-medium"><description>The fingerprint of the member's own edge link key
             (runtime/db/edge_member_key), which a linked member tells its edge node with its cluster's member list: the
             edge node admits that member id only with that key (SEC-CLU-81).</description></field>
+        <field name="mailAddresses" type="text-medium"><description>On a member of an edge cluster, the addresses its
+            mail leaves from (its edge@mail-addresses, else its edge@public-addresses): the mail of the edge node's local
+            nodes leaves from any live member, so the offer names each one's for their SPF records (plans/Edge-Node2.md
+            E19).</description></field>
         <field name="listenerSummary" type="text-medium"><description>What the member's switched listeners are doing,
             written with its heartbeat from its listener registry (plans/archive/Runtime-Config.md 3.6): each that is not off as
             NAME STATE[ PORT] (on, failed or skipped, the port while it is bound), or "none on"; then each service

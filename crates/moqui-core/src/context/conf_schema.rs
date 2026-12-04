@@ -398,6 +398,13 @@ pub static CATALOG: &[Unit] = &[
             ("xmpp-s2s-port", LISTENERS),
             ("xmpp-s2s-host", LISTENERS),
             ("smtp-tunnel-host", Class::Live),
+            // the MX host of the offer behind a front node (plans/Edge-Node2.md E19), read at each offer
+            ("mx-host", Class::Live),
+            // the addresses a member's mail leaves from, which it writes on its ClusterMember row at start (E19)
+            (
+                "mail-addresses",
+                Class::Restart("a cluster member writes it on its row at start"),
+            ),
         ])
         .secrets(&[("link-key", Secret::Generated)])
         .children(&[

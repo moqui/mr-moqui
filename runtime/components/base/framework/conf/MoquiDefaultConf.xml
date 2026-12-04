@@ -1655,13 +1655,19 @@
         xmpp-host for every paired node's XMPP domain. A port of one paired node each is a moqui.edge.EdgePort row
         (System › Edge Clients › Ports). call-legs-per-pairing: on a node that takes links, the most call legs of one
         paired node on its media node at once (200; 0 for no cap). smtp-tunnel-host: on a front node, where an EdgePort
-        row of kind smtp listens (empty for every address). -->
+        row of kind smtp listens (empty for every address). mx-host: on an edge node behind a front node, the host name
+        its local nodes' MX records name, the front's name where mail comes in at its smtp EdgePort (empty: the edge
+        node's smtp-server hostname, else its web host name); read at each offer. mail-addresses: the IP addresses this
+        node's mail leaves from, comma or space separated, which its local nodes' SPF records name (empty:
+        public-addresses); on a member of an edge cluster behind a front node its own addresses, while public-addresses
+        are the front's, which the A and AAAA records name. A member writes it on its ClusterMember row at start, and
+        the offer names every live member's. -->
     <edge queue-retention-days="14" queue-max-megabytes="1024" queue-mail-percent="90" queue-max-content-files="10000"
             content-calls="4" content-call-seconds="900" up-refusals="30" queue-max-attempts="10"
             queue-retry-seconds="5" replica-max-rows="1000000" link-key="CHANGEME" link-url="" offline-page=""
             ssh-tunnel-port="" ssh-tunnel-host="" smtp-tunnel-host="" xmpp-port="" xmpp-tls-port="" xmpp-host=""
             xmpp-s2s-port="" xmpp-s2s-host="" call-legs-per-pairing=""
-            public-addresses="">
+            public-addresses="" mail-addresses="" mx-host="">
         <node url="" key="" pin="" id="" pairing="" calls-enabled="" sip-enabled="" pass-client=""/>
         <front-node url="" key="" pin="" id=""/>
         <queue-kind name="mail" service="org.moqui.mail.EmailServices.deliver#EdgeMail"

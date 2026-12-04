@@ -45,7 +45,11 @@
         The shared names (.env): webapp-list/webapp[webroot]@http-host, the cluster's own name for its System app and for pairing, with an
         address record at each member's own address (not the front's); edge@public-addresses, the
         front's public addresses, which the wizard checks a local node's host names against, since the names point at
-        the front. -->
+        the front.
+        Each member's own (.env): edge@mail-addresses, its own public addresses, where its mail leaves from. It differs
+        from edge@public-addresses (the front's, for the A and AAAA records): the member writes it on its ClusterMember
+        row, and the offer gives the local node every live member's, which the wizard's SPF check and suggestion list
+        (ip4:, ip6:). -->
 
     <!-- PASS: mr-pass on every member, its local cluster the authority down the link (pass@backend-url edge:). Each
         site's host is the root of mr-pass's Pass.xml, with the framework's routes refused there, and the member gives
@@ -83,8 +87,9 @@
         record at the members, or on loopback
         (moqui_conf__smtp_server__listen_host=127.0.0.1) when nothing else is to reach it. Mail out leaves from each member's own address,
         DKIM-signed: smtp-server@hostname per member, the name its address's reverse DNS gives, and the SPF of each domain lists
-        every member's address (ip4:, not the wizard's v=spf1 mx, which would name the front). MX records name the
-        front, and STARTTLS ends on the member, so the MX name's certificate goes on every member. The front relays the
+        every member's address (ip4:, ip6:; v=spf1 mx would name the front), as the wizard suggests from each
+        member's edge@mail-addresses. MX records name the front (edge@mx-host), and STARTTLS ends on the member, so
+        the MX name's certificate goes on every member. The front relays the
         bytes: MTA-STS for the domains keeps senders on TLS. -->
     <!-- off here until .env turns it on (moqui_conf__smtp_server__enabled=true), as the mail comment above says -->
     <smtp-server enabled="false" listen-port="25" max-connections="100" max-connections-per-ip="5" connections-per-minute="30" internet="true"/>
@@ -110,7 +115,9 @@
         <datasource group-name="transactional" database-conf-name="postgres"/>
     </entity-facade>
 
-    <!-- The queue and balancing of the local cluster's members, as in conf/edge-cluster. -->
+    <!-- The queue and balancing of the local cluster's members, as in conf/edge-cluster. mx-host: the front's name
+        (front.example.com, change it to yours), where mail comes in at its smtp EdgePort; the offer gives it to the
+        local node's wizard as the MX its domains name. -->
     <edge queue-retention-days="14" queue-max-megabytes="1024" queue-max-attempts="10" queue-retry-seconds="5"
-            sticky-cookie="moqui.session" set-aside-failures="3" set-aside-seconds="30"/>
+            sticky-cookie="moqui.session" set-aside-failures="3" set-aside-seconds="30" mx-host="front.example.com"/>
 </moqui-conf>

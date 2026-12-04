@@ -70,6 +70,9 @@ pub struct MailOffer {
     pub dkim_selector: String,
     /// The TXT record of the edge node's DKIM key; empty when Postfix and Rspamd sign.
     pub dkim_record: String,
+    /// The addresses the local node's mail leaves from, which its SPF record names: each live edge member's
+    /// `edge@public-addresses`, or the edge node's own with no cluster (plans/Edge-Node2.md E19).
+    pub sender_addresses: Vec<String>,
 }
 
 /// The edge node's chat webhooks (E6).

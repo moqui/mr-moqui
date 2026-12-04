@@ -45,8 +45,13 @@ pub struct DnsRow {
 /// What the records should name: the edge node's MX host, addresses and DKIM key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expected {
+    /// The host the MX records name: behind a front node, the front's name, where mail comes in (E19).
     pub mx_host: String,
     pub addresses: Vec<IpAddr>,
+    /// The addresses the mail leaves from, which the SPF record must let send, each of them: every live edge member's
+    /// (the offer's `senderAddresses`). `mx` and `a:` the MX host count for those the MX host's addresses cover. Empty:
+    /// the edge node sends from its MX host, as before E19 (one of [`Expected::addresses`] or the MX host is enough).
+    pub senders: Vec<IpAddr>,
     pub dkim_selector: String,
     pub dkim_record: String,
     /// The edge node's MTA: `moqui` (it signs with its own key, `dkim_record`) or `postfix` (Rspamd signs, with a key
@@ -150,19 +155,28 @@ fn in_network(ip: &IpAddr, text: &str) -> bool {
     shift >= 128 || (ours >> shift) == (theirs >> shift)
 }
 
-/// How an SPF record lets the edge node send: `mx` counts only when the domain's MX is the edge node (`mx_ok`).
-fn spf_allows(record: &str, expected: &Expected, mx_ok: bool) -> SpfMatch {
+/// How an SPF record lets the edge node send: `mx` counts only when the domain's MX is the edge node (`mx_ok`). With
+/// sender addresses ([`Expected::senders`]) each must be let send: by `ip4:`/`ip6:`, or by `mx` or `a:` the MX host for
+/// those among the MX host's addresses (`mx_ips`), so `mx` alone fails when the MX is a front node that does not send.
+fn spf_allows(record: &str, expected: &Expected, mx_ok: bool, mx_ips: &[IpAddr]) -> SpfMatch {
     let mx_host = bare(&expected.mx_host);
+    let senders = &expected.senders;
+    let mut covered = vec![false; senders.len()];
+    let mut cover = |allowed: &dyn Fn(&IpAddr) -> bool| {
+        for (sender, done) in senders.iter().zip(covered.iter_mut()) {
+            *done |= allowed(sender);
+        }
+        covered.iter().all(|done| *done)
+    };
     let mut found = SpfMatch::No;
     for term in record.split_whitespace().skip(1) {
         let term = term.trim_start_matches(['+', '?']).to_ascii_lowercase();
-        if (term == "mx" || term.starts_with("mx/")) && mx_ok {
+        let by_mx = (term == "mx" || term.starts_with("mx/")) && mx_ok;
+        let by_a = term
+            .strip_prefix("a:")
+            .is_some_and(|host| !mx_host.is_empty() && bare(host.split('/').next().unwrap_or_default()) == mx_host);
+        if (by_mx || by_a) && (senders.is_empty() || cover(&|sender| mx_ips.contains(sender))) {
             return SpfMatch::Yes;
-        }
-        if let Some(host) = term.strip_prefix("a:") {
-            if !mx_host.is_empty() && bare(host.split('/').next().unwrap_or_default()) == mx_host {
-                return SpfMatch::Yes;
-            }
         }
         if let Some(host) = term.strip_prefix("include:") {
             if !mx_host.is_empty() && bare(host) == mx_host {
@@ -170,7 +184,12 @@ fn spf_allows(record: &str, expected: &Expected, mx_ok: bool) -> SpfMatch {
             }
         }
         if let Some(network) = term.strip_prefix("ip4:").or_else(|| term.strip_prefix("ip6:")) {
-            if expected.addresses.iter().any(|ip| in_network(ip, network)) {
+            let allowed = if senders.is_empty() {
+                expected.addresses.iter().any(|ip| in_network(ip, network))
+            } else {
+                cover(&|sender| in_network(sender, network))
+            };
+            if allowed {
                 return SpfMatch::Yes;
             }
         }
@@ -178,10 +197,33 @@ fn spf_allows(record: &str, expected: &Expected, mx_ok: bool) -> SpfMatch {
     found
 }
 
+/// The SPF record to set: `v=spf1 mx ~all` when the mail leaves from the MX host (no sender addresses, or the MX host's
+/// addresses, `mx_ips`, cover each one), else an `ip4:` or `ip6:` term for each sender address.
+pub fn spf_suggestion(senders: &[IpAddr], mx_ips: &[IpAddr]) -> String {
+    if senders.iter().all(|sender| mx_ips.contains(sender)) {
+        return "v=spf1 mx ~all".to_string();
+    }
+    let terms: Vec<String> = senders
+        .iter()
+        .map(|sender| match sender {
+            IpAddr::V4(ip) => format!("ip4:{ip}"),
+            IpAddr::V6(ip) => format!("ip6:{ip}"),
+        })
+        .collect();
+    format!("v=spf1 {} ~all", terms.join(" "))
+}
+
 /// The records of `domains` and `host_names`, each looked up by `lookup` ([`super::dns`] in the service).
 pub fn check(domains: &[String], host_names: &[String], expected: &Expected, lookup: &dyn Lookup) -> Vec<DnsRow> {
     let mut rows = Vec::new();
     let mx_host = bare(&expected.mx_host);
+    // the MX host's addresses, looked up when the mail leaves from named senders: mx and a: count for those they cover
+    let mx_ips: Vec<IpAddr> = if expected.senders.is_empty() || mx_host.is_empty() || domains.is_empty() {
+        Vec::new()
+    } else {
+        lookup.ips(&mx_host).unwrap_or_default()
+    };
+    let mx_sends = expected.senders.iter().all(|sender| mx_ips.contains(sender));
     for domain in domains
         .iter()
         .map(|domain| bare(domain))
@@ -197,7 +239,7 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
                     .join(", ");
                 mx.ok = !mx_host.is_empty() && hosts.iter().any(|(_, host)| bare(host) == mx_host);
                 if !mx.ok && !hosts.is_empty() {
-                    mx.note = "Mail goes elsewhere: point the MX at the edge node".to_string();
+                    mx.note = format!("Mail goes elsewhere: point the MX at {mx_host}");
                 }
             }
             Err(err) => mx.note = err,
@@ -205,7 +247,7 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
         let mx_ok = mx.ok;
         rows.push(mx);
         let texts = lookup.txt(&domain);
-        let mut spf = row("SPF", &domain, "v=spf1 mx ~all");
+        let mut spf = row("SPF", &domain, spf_suggestion(&expected.senders, &mx_ips));
         match &texts {
             Ok(texts) => {
                 let records: Vec<&String> = texts
@@ -214,7 +256,7 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
                     .collect();
                 spf.found = records.iter().map(|text| text.as_str()).collect::<Vec<_>>().join(" | ");
                 let allows = match records.as_slice() {
-                    [record] => spf_allows(record, expected, mx_ok),
+                    [record] => spf_allows(record, expected, mx_ok, &mx_ips),
                     _ => SpfMatch::No,
                 };
                 spf.ok = allows != SpfMatch::No;
@@ -223,7 +265,18 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
                 } else if allows == SpfMatch::Include {
                     spf.note = format!("include: works only when {mx_host} publishes an SPF record of its own");
                 } else if records.len() == 1 && !spf.ok {
-                    spf.note = if mx_ok {
+                    spf.note = if !mx_sends {
+                        format!(
+                            "Add ip4: or ip6: with each address the mail leaves from ({}) to the record: {mx_host} \
+                             takes the mail in but does not send it",
+                            expected
+                                .senders
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    } else if mx_ok {
                         "Add mx, or a: with the edge node's host, to the record".to_string()
                     } else {
                         "Add a: with the edge node's host, or its address, to the record (mx counts once the MX is \
@@ -565,6 +618,15 @@ pub(crate) fn check_edge_dns(
         .or_else(|_| media_ip.parse())
         .ok();
     let mx_host = text(parameters, "mxHost");
+    let senders: Vec<IpAddr> = texts(parameters, "senderAddresses")
+        .iter()
+        .filter_map(|ip| ip.parse().ok())
+        .fold(Vec::new(), |mut senders, ip| {
+            if !senders.contains(&ip) {
+                senders.push(ip);
+            }
+            senders
+        });
     let mut addresses: Vec<IpAddr> = texts(parameters, "edgeAddresses")
         .iter()
         .filter_map(|ip| ip.parse().ok())
@@ -580,6 +642,7 @@ pub(crate) fn check_edge_dns(
     let expected = Expected {
         mx_host,
         addresses,
+        senders,
         dkim_selector: text(parameters, "dkimSelector"),
         dkim_record: text(parameters, "dkimRecord"),
         mta: text(parameters, "mailMta"),

@@ -3086,6 +3086,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="public-addresses" type="xs:string"><xs:annotation><xs:documentation>An edge node's public
                 IP addresses, comma or space separated, which its offer gives the local node for its DNS records (every
                 member's on an edge cluster).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="mail-addresses" type="xs:string" default=""><xs:annotation><xs:documentation>The IP
+                addresses this node's mail leaves from, comma or space separated, which its offer gives the local node
+                for its SPF records; empty for public-addresses. On a member of an edge cluster behind a front node, its
+                own addresses, while public-addresses are the front's (for the A and AAAA records). A member writes it on
+                its ClusterMember row at start, and the offer names every live member's.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="mx-host" type="xs:string" default=""><xs:annotation><xs:documentation>On an edge node
+                behind a front node, the host name its offer gives the local node for its MX records: the front node's
+                name, where mail comes in at the front's smtp EdgePort, while it leaves from the edge members'
+                public-addresses. Empty: smtp-server@hostname, else the edge node's web host name. Read at each
+                offer.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue-retention-days" type="non-neg-int-expandable" default="14">
                 <xs:annotation><xs:documentation>Days a delivered or failed item (from its delivery or failure) and a
                     receipt are kept; an item still waiting after that fails. Both nodes should keep the same period.
