@@ -25,7 +25,11 @@
 # ANDROID_SERIAL names the device; MOQUI_MOBILE_APK the APK; MOQUI_WALK_PORT the server's port (18501; the relay is it +
 # 10, the call media it + 2); MOQUI_WALK_PACKAGE the moq package of the server binary (debug by default); MOQUI_CHROMIUM
 # the browser; MOQUI_DEVTOOLS_PORT (9351) the app's DevTools port, the browsers' the next three; MOQUI_COMMS_EVIDENCE the
-# evidence directory (target/android-checks/<date>-comms). The logs are under target/comms-walk.
+# evidence directory (target/android-checks/<date>-comms); MOQUI_WALK_NTFY the port of a local ntfy server on this machine
+# (`ntfy serve --listen-http 127.0.0.1:<port> --base-url http://localhost:<port>`), which the ntfy app has as its default
+# server, reached through `adb reverse`: the server may then push to it (push/web@allow-loopback, for this run only) and
+# the debug app takes its plain-http endpoint, in place of ntfy.sh and its daily limit. The logs are under
+# target/comms-walk.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 started=$(date +%s)
@@ -77,7 +81,10 @@ rm -rf "$out"
 mkdir -p "$out" "$evidence"
 mkfifo "$out/stdin"
 echo "== the server: moqui test mr-boss --acceptance --spec CommsAndroidFixtures --serve 127.0.0.1:$port" >&2
-moqui_conf__media_server__enabled=true moqui_conf__media_server__host="$media_host" \
+ntfy_port=${MOQUI_WALK_NTFY:-}
+server_env=()
+[ -z "$ntfy_port" ] || server_env=(moqui_conf__push__web__allow_loopback=true)
+env ${server_env[@]+"${server_env[@]}"} moqui_conf__media_server__enabled=true moqui_conf__media_server__host="$media_host" \
 moqui_conf__media_server__port="$((port + 2))" moqui_conf__calls__direct_path=false \
     ./moq test "$package_opt" --nobuild mr-boss --acceptance --spec CommsAndroidFixtures --db snapshot \
     --serve "127.0.0.1:$port" --ready-file "$out/ready" <"$out/stdin" >"$out/server.log" 2>&1 &
@@ -103,6 +110,7 @@ cleanup() {
     for b in ${browsers[@]+"${browsers[@]}"}; do kill "$b" 2>/dev/null || true; done
     kill "$relay_pid" 2>/dev/null || true
     adb reverse --remove "tcp:$relay" >/dev/null 2>&1 || true
+    [ -z "$ntfy_port" ] || adb reverse --remove "tcp:$ntfy_port" >/dev/null 2>&1 || true
     for p in 0 1 2 3; do adb forward --remove "tcp:$((devtools + p))" >/dev/null 2>&1 || true; done
     for _ in $(seq 1 30); do
         kill -0 "$server" 2>/dev/null || break
@@ -128,11 +136,12 @@ adb shell am force-stop "$app" >/dev/null 2>&1 || true
 adb shell pm clear "$app" >/dev/null 2>&1 || true
 adb install -r -g "$apk" >/dev/null
 adb reverse "tcp:$relay" "tcp:$relay" >/dev/null
+[ -z "$ntfy_port" ] || adb reverse "tcp:$ntfy_port" "tcp:$ntfy_port" >/dev/null
 adb shell am start -W -n "$app/.MainActivity" >/dev/null
 {
     echo "device: $(adb shell getprop ro.product.model | tr -d '\r'), Android $(adb shell getprop ro.build.version.release | tr -d '\r') (API $(adb shell getprop ro.build.version.sdk | tr -d '\r'))"
     echo "webview: $(adb shell dumpsys package com.google.android.webview | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r')"
-    echo "ntfy: $(adb shell dumpsys package io.heckel.ntfy | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r')"
+    echo "ntfy: $(adb shell dumpsys package io.heckel.ntfy | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r')${ntfy_port:+, a local ntfy server on :$ntfy_port}"
     echo "app: $(adb shell dumpsys package "$app" | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r'), git $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD)"
     echo "server: $package_opt, mr-boss $(git -C runtime/components/addon/mr-boss rev-parse --short HEAD 2>/dev/null || echo '?')"
 } >"$evidence/device.txt"

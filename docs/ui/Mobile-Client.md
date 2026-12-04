@@ -1094,6 +1094,21 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
   `MOQUI_COMMS_RING_LOCKED=0` run what can go without a push service. Needs ntfy installed and opened once, mr-boss
   and mr-mantle in `runtime/components/addon`, a `./moq build --debug` binary and python3's websocket-client and
   Pillow.
+- `scripts/android-phone.sh` (+ `.py`): the phone APK (`./moq android build --phone`) on the emulator's own telephony,
+  when asked (not in `./moq test-all` or `accept-all`). It serves mr-boss's acceptance spec `PhoneAndroidFixtures`
+  (a4.phone, its Blocked number and prefix, no SIM bridge on) on `127.0.0.1:18601`, reached through `adb reverse`;
+  installs the phone APK with its data cleared and no permission granted; signs a Chromium in as a4.phone (the
+  desktop); and walks, by step (`MOQUI_PHONE_STEPS`, or `hold`): the roles (the app's dialog, Android's, the
+  permissions), SIM texts by `adb emu sms send` (written and notified, sent, Reply and Mark read in the shade, a Blocked
+  sender, a code on a PIN lock screen, `sms:` and `smsto:`, a call declined with a text, a send cut off by `kill -9`
+  answered uncertain, the role lost), SIM sync (the rooms, a desktop send by a `simSend` push, "Waiting for your
+  phone", a read on the desktop, the import again), carrier calls by `adb emu gsm call` (the ring on a locked phone,
+  Mute, the keypad, Hold, Add call, Swap, Merge, a call out from the Dialer and from the keypad with no account) and the
+  screening (the Blocked number and prefix, silence unknown, a desktop block) and Recents. With `MOQUI_WALK_NTFY`, the
+  port of a local ntfy server the ntfy app has as its default server, the server pushes to it (`push/web@allow-loopback`,
+  set for the run) and the debug app takes its plain-http endpoint; `scripts/android-comms.sh` takes it too. It gives
+  the SMS and phone roles back to the phone's own apps at the end. No step dials an emergency number. Needs mr-boss and
+  mr-mantle in `runtime/components/addon`, a `./moq build --debug` binary and python3's websocket-client.
 - `VaultConfirmTest` (instrumented, as above): the vault's device memory dialog (`VaultConfirm.kt`) over the app's
   activity: its words are the app's strings with the time and the account line, Remember is not enabled at first,
   Open is yes, Not now and no answer are no, and an action it does not know asks nothing. One test, last of the run
