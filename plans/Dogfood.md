@@ -1,9 +1,9 @@
 # Dogfood: the Moqui project's infrastructure on MR Moqui
 
-Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), each with its **Built** note in
-[§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and moqui.org's
-cutover checklist; and DG11 to DG14, which carry what the built phases left (the Forgejo-compatible API, Smithy's page
-gaps, the framework's gaps, the walks). Written Nov 11, 2026 as research and plan; reviewed against the code Dec 4,
+Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 (Dec 4), each with its **Built** note
+in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
+moqui.org's cutover checklist; and DG12 to DG14, which carry what the built phases left (Smithy's page gaps, the
+framework's gaps, the walks). Written Nov 11, 2026 as research and plan; reviewed against the code Dec 4,
 2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of them on Nov 11, in two rounds (each
 row says so), and the rest are this plan's choices, each with its reason. The questions are in
 [§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md` (DG0), what is
@@ -752,13 +752,13 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 | DG8 | GitHub: F6 and the importer, rehearsed | mr-moqui, mr-mantle | every issue and pull request of one repository is on staging with its number, and its mirror on GitHub is current after each push |
 | DG9 | Production and cutover, in three parts ([below](#dg9-the-group-server-rehearsals-and-cutover)): G, the public group server as generic docs, an example conf and a restore drill; H, rehearsals on a staging instance against real services; C, moqui.org's cutover checklist, which waits on the user's decisions | mr-moqui docs, operations | G: Run-Deploy has the public group server and a restore has been tried. H: each rehearsal's result is in Testing-Needed. C: GitHub's issues are closed to new entries, the mirrors run, and the old forum and lists are read only |
 | DG10 | Deploy environments and the gate | mr-moqui | moqui.org deploys itself from a passed pipeline, with an approval |
-| DG11 | The Forgejo-compatible API: merge acetousk's `smithy-forgejo-api` branches (Nov 23, 2026) | mr-pass, mr-mantle | `tea` signs in with an access token and lists, opens and merges a pull request on a Smithy root site; `SmithyApi` and the Smithy specs pass |
+| DG11 | The Forgejo-compatible API: merge acetousk's `smithy-forgejo-api` branches (Nov 23, 2026). Built Dec 4 | mr-pass, mr-mantle | `tea` signs in with an access token and lists, opens and merges a pull request on a Smithy root site; `SmithyApi` and the Smithy specs pass |
 | DG12 | Smithy's page gaps: pinning, group avatars, a group's Releases, syntax highlighting, references in commit messages, attachments on an issue | mr-pass, mr-mantle | each in its regression spec, one render per screen per mode |
 | DG13 | The framework's gaps: REST for deployments, deploying a tag or a commit that is not the head, a group's environments, a private repository's fetch by the target, the per-node guards across a cluster, a runner for an image without `moqui`, D11's image check | mr-moqui, then mr-mantle and mr-pass | each in moqui-git's or moqui-devkit's tests, and Mantle's `SmithyDeployments` and `SmithyPipelines` |
 | DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced | mr-pass, mr-mantle | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
 
 - DG3, DG5 and DG6 do not depend on each other, and DG8's importer needs DG3 and DG4.
-- The open phases run in this order: DG11; then DG12 and DG13, which touch different files and may run at once;
+- The open phases run in this order (DG11 is built): DG12 and DG13, which touch different files and may run at once;
   DG14, which walks what they built; DG9 G; DG9 H with the user; DG9 C when the user decides. The plan is archived
   after DG9 ([plans/README](README.md), "Archiving a document").
 - The Dev AIDE's P11 follows DG2 and DG4, and P12 follows DG5. All of them were built Nov 13 and 14, 2026, P11 to P13
@@ -770,19 +770,7 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 code; the user's answers of the same day: plan every group of leftovers now, and DG9 as the generic part and
 rehearsals, with moqui.org's own cutover a checklist)
 
-**DG11: the Forgejo-compatible API.** acetousk's branches `origin/smithy-forgejo-api` in mr-pass (`5d5d745`) and
-mr-mantle (`0de6cf56`), Nov 23, 2026, answer a Forgejo-compatible `/api/v1` where a site mounts Smithy at `/`, so
-`tea` and other Forgejo clients work. Each route calls the Facade operations the pages call. The author has signed
-`AUTHORS.md` in all three repositories, and the framework's `ec.user.loginUserKey(key, scope)` it needs is on master.
-The branch names itself DG11 in `implementation-smithy.md`, so the phase keeps the number.
-- Check for conflicts without touching the tree (`git merge-tree --write-tree master origin/smithy-forgejo-api`),
-  then read the diff for AGENTS.md's rules (settings as conf attributes, no slow or sweeping regression spec), that
-  every write goes through the operations and so through `ForumCore.gate` and Smithy's view and edit rules, and that
-  an access token signs in only for `SMITHY_API_OPERATIONS` while the filter runs.
-- Merge, or rebase where the pages and the diff work since Nov 23 conflict. Run `SmithyApi` and the Smithy specs, and
-  the pre-commit checks for application work.
-- Its own "Not built" (`pulls/{n}/update`, merge request labels, a search by part of a name, `user/` repositories,
-  binary contents, remote mode) goes to DG12 where cutover needs it, else to Future-Plans.
+**DG11: the Forgejo-compatible API.** Built Dec 4, 2026 (the Built note below).
 
 **DG12: Smithy's page gaps** (mr-pass, mr-mantle)
 - Pinning: a form that sets a group's repositories' `pinnedSequence` (`SmithySchema.js`); the Overview shows the
@@ -795,6 +783,11 @@ The branch names itself DG11 in `implementation-smithy.md`, so the phase keeps t
   the highlighter the Markdown renderer uses for fenced code (D8) first, and add none if it serves.
 - References in commit messages: `#12` and `PROJ-12` are links on CommitDetail and Commits; an item the caller may
   not see stays unnamed, by the projection's rule (`PublicProjectionServices`).
+- From DG11's review, in `script/SmithyApi.js`: the answer's links are always `https://` (`handle`'s `scheme`), so
+  they are wrong on a plain-HTTP host; and an anonymous request may cost many operations (a commit's `.diff` reads up
+  to 300 files one call each, and a list scans up to 1,000 rows in ten calls), held today only by the `all` rate limit
+  and the anonymous tarpit while per-client rules are on: lower the caps, or add a rate limit for `/api/v1/**` to
+  mr-pass's `web-protection`.
 - Attachments on an issue and a comment: the upload on the pages (Mantle's `fileIssue` takes `attachmentIds` since
   DG3), checked by the scanner and limited by the gate.
 
@@ -850,6 +843,7 @@ result goes to [Testing-Needed](Testing-Needed.md).
 - Push mirrors to GitHub over HTTPS and SSH, kept current after each push (DG8).
 - A real Discourse backup and a list's archive imported; mail through a real gateway, and its spam held (DG6).
 - `component-get` from the staging host (DG7); a real push through Smithy's gate and LFS check (DG2).
+- `tea` against the staging host: sign in with a token, list, open, review and merge a pull request (DG11).
 
 **C, moqui.org's cutover checklist.** Nothing here is built; each waits on the user.
 - The provider (any with Docker or Podman, D19), the mail server and `security@`, certificates (TLS-ALPN-01 today;
@@ -1047,6 +1041,28 @@ result goes to [Testing-Needed](Testing-Needed.md).
   deployments. Not shown (DG9 H): a real deploy
   between two instances, `deploy#AttestedComponent` over HTTP through its REST resource (it is called as that
   resource calls it, with no user), and moqui.org's demo and production environments, rehearsals for DG9.
+- **DG11**, Dec 4, 2026: the Forgejo-compatible API, acetousk's `smithy-forgejo-api` branches of Nov 23 merged in
+  mr-pass and mr-mantle (the author has signed `AUTHORS.md` in mr-moqui, mr-pass and mr-mantle; no conflicts with the
+  three weeks since). mr-pass: the `SmithyApi` filter (`script/SmithyApi.js`) on `/api/v1/*` answers where a site
+  mounts Smithy at `/` and passes every other request to the framework; it signs out any session and signs in only
+  `Authorization: token` or `Bearer` with an access token (`ec.user.loginUserKey(key, "git")`, a key of kind `token`);
+  each route calls the Facade operations the pages call, and `Facade.js` `checkLoginKey` lets an access token call
+  `SMITHY_API_OPERATIONS` only while the filter runs (`passSmithyApi`, cleared in `finally`); answers are `no-store`.
+  Routes: the server, repositories, pull requests (list, get, `.diff`, create, edit, merge, commits, files, reviews,
+  reviewers), issues, comments, labels, reactions, timeline, assignees, statuses, branches, git commits and contents,
+  paged by `limit` and `page` with `X-Total-Count` and `Link` (design-smithy §4.5). mr-mantle: `pulls/<n>` is a
+  compatibility form of `-/merge-requests/<n>`, the `html_url` the API gives. Fixed in the merge's review: a
+  members-only repository answers `internal: true` (it compared with a code Smithy does not have). Differences: an
+  access token, until now for git and the git REST, also writes issues, comments and merge requests through this API,
+  with its account's rights (Attack-Surface-Apps-PASS); through a remote PASS frontend the authority refuses access
+  tokens, so the API is local mode only. Done when: `SmithyApi` (sign-in and refusals, a private repository Not Found
+  to a stranger and to nobody, members-only as internal, merge requests made, paged, filtered, read, diffed,
+  commented and merged, a stranger's merge refused, the mount rule), with `ForumAccess`, `Smithy`, `SmithyAccess`,
+  `SmithyPaths` and `SmithyGithubImport` for the changed `checkLoginKey` and compatibility forms. Not built:
+  `pulls/{n}/update` (Smithy has no update of a branch from its target), labels on a merge request (Smithy's have
+  none), a user search by part of a name, a repository made under `user/`, binary contents, remote mode; to
+  Future-Plans with the rest when the plan is archived, unless cutover needs one. The review's two findings are in
+  DG12. Not shown: `tea` itself against a staging host (DG9 H).
 
 ---
 
