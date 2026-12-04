@@ -128,6 +128,16 @@ fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out
         add_error("a deployment is along a branch (refName, or branch for a tag): the target fetches the branch");
         return none();
     }
+    // the refs themselves, never a revision expression (release/1~1): the branch's head, its rules and its protection
+    // are read by these names, so the commits must be theirs
+    if let Some(bad) = [Some(&ref_name), tag_ref.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|name| !crate::hosting::valid_ref_name(name))
+    {
+        add_error(format!("{bad} is not a branch or tag name"));
+        return none();
+    }
     let Some(head) = provider.resolve_commit(&repository, &ref_name)? else {
         add_error(format!("repository {repository} has no {ref_name}"));
         return none();

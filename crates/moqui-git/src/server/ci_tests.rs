@@ -916,6 +916,20 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
         ],
     );
     assert_eq!(to_plain_string(&manual["statusId"]), "queued");
+    // a run is for a ref itself: a revision expression would run an ancestor under the ref's name and its trust
+    for ref_name in ["main~1", "refs/heads/main^1"] {
+        let (_, errors) = call(
+            &fixture,
+            WRITER,
+            &format!("{SERVICES}.run#Pipeline"),
+            &[
+                ("repositoryId", s("app")),
+                ("pipelineName", s("check")),
+                ("refName", s(ref_name)),
+            ],
+        );
+        assert!(errors.contains("runs for a branch or a tag"), "{ref_name}: {errors}");
+    }
     let (_, errors) = call(
         &fixture,
         WRITER,

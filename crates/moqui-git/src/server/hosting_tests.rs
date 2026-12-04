@@ -119,6 +119,30 @@ pub(crate) fn call(
     }
 }
 
+/// Call a service as `user`: the errors it left, and whether one is a fault (a 500 a client retries) rather than a
+/// refusal (MD5-5).
+fn call_classed(fixture: &Fixture, user: &str, name: &str, parameters: &[(&str, Value)]) -> (String, bool) {
+    let _entered = fixture.context.enter();
+    moqui_core::user::internal_login_user(user).unwrap();
+    let parameters: BTreeMap<String, Value> = parameters
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), value.clone()))
+        .collect();
+    let result = moqui_core::service::sync(name, &parameters);
+    let (errors, fault) = ExecutionContext::with_current(|ec| {
+        let errors = ec.message().errors_text().join("\n");
+        let fault = ec.message().has_fault();
+        ec.message().clear();
+        (errors, fault)
+    })
+    .unwrap_or_default();
+    moqui_core::user::logout().unwrap();
+    match result {
+        Ok(_) => (errors, fault),
+        Err(err) => (format!("{errors}\n{err}"), true),
+    }
+}
+
 pub(crate) fn ok(fixture: &Fixture, user: &str, name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
     let (out, errors) = call(fixture, user, name, parameters);
     assert!(errors.trim().is_empty(), "{name}: {errors}");
@@ -459,6 +483,21 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
         ],
     );
     assert_eq!(list(&sub, "entryList").len(), 2);
+    // a revision expression: the commit before the head had only dir/b.txt, and it names a commit, not a branch
+    for revision in ["main~1", "refs/heads/main~1"] {
+        let before = ok(
+            &fixture,
+            READER,
+            "org.moqui.git.GitServices.get#GitTree",
+            &[
+                ("repositoryId", s("code")),
+                ("path", s("dir")),
+                ("revision", s(revision)),
+            ],
+        );
+        assert_eq!(list(&before, "entryList").len(), 1, "{before:?}");
+        assert_eq!(get(&before, "branch"), "", "{revision}: {before:?}");
+    }
 
     // refs: the reader may not make one; a branch and an annotated tag
     let (_, errors) = call(
@@ -596,6 +635,23 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
         ],
     );
     assert!(errors.contains("may not update"), "{errors}");
+    // a source that names no commit and a target that is not a branch are refusals, not faults a client retries
+    for (source, target, said) in [
+        ("no-such", "main", "names no commit"),
+        ("feature", "refs/tags/x", "is not a branch"),
+    ] {
+        let (errors, fault) = call_classed(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitServices.merge#GitRefs",
+            &[
+                ("repositoryId", s("code")),
+                ("source", s(source)),
+                ("target", s(target)),
+            ],
+        );
+        assert!(errors.contains(said) && !fault, "{errors}");
+    }
     let squashed = ok(
         &fixture,
         WRITER,

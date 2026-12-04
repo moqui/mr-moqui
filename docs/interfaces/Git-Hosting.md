@@ -425,6 +425,13 @@ Mantle-free: Mantle links merge requests to work items and comments to lines.
 | `get#GitCommitRefs` | the branches and tags that contain a commit ([below](#reachability)) |
 | `get#GitCommitPushers` | who brought commits to the repository ([below](#reachability)) |
 
+**Revisions.** A revision these services take is empty or `HEAD` (the repository's branch), a branch or tag name, a
+full ref name (`refs/heads/`, `refs/tags/`, `refs/merge-requests/<n>/head`), a full commit id or a unique start of one
+(at least 4 hex digits), each read as [Reachability](#reachability) says. Any of these may end in parent steps, as
+git reads them: `~N` is the first parent N times (`~` once), `^N` the Nth parent (`^` the first, `^0` the commit
+itself), chained as `main~2^2~1`. A step past a root commit, or to a parent a commit does not have, names nothing;
+steps through more than 10,000 commits in all are refused. `^{tree}`, `@{...}`, `:path` and ranges are not read.
+
 ### Blame and archive
 
 `get#GitBlame(repositoryId, revision, path, withLines)` answers `commitId` (the commit the revision names),
@@ -683,6 +690,18 @@ merge request`). Match the start of the error; the text after it may change.
 
 Over git the same texts are a ref's reason (`! [remote rejected] main -> main (GitProtectedBranch: protected branch:
 ...)`) or a `remote:` line.
+
+A refusal the provider makes carries its kind, so a service that records it answers 400, which a client does not
+retry ([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)):
+`BadRequest` for an ambiguous start of an id, a bad path or location, a path that is not a directory, a revision
+expression where a ref's own name is wanted (a pipeline's or a deployment's `refName`); `NotFound` for a missing
+repository, revision, branch or file, or a branch missing from a source the caller named; `Conflict` for a write to a
+read-only mirror or an archived repository, a mirror that has not been fetched yet, a file already there, a path that
+is a directory where a file goes or a file where a directory goes, a directory that is not empty, and a branch that
+moved during an export; `Unprocessable` for a file that cannot be blamed or a tree too large to archive. A blame that
+runs out of time, an archive refused while others are being made or for want of disk, an I/O or storage failure, and
+configuration (a repository row or the conf, a branch missing from the repository's own `remoteUrl`) are faults, a
+500 a client may try again.
 
 ### Branch rules
 
@@ -1486,7 +1505,7 @@ cluster members an edge node balances, and an edge cluster.
 - Paths have no owners in the framework: the application decides who may rename and when a left path may be taken.
 - `anonymous-max-concurrent` is per node, as the git pool is, and is read when the node first serves such a request.
 - A merge reads no `.gitattributes` (no merge drivers, every file merged as text unless it is binary); revisions
-  are names and ids, not `main~1`.
+  are names and ids with parent steps (`main~1`, `main^2`), not git's other expressions ([Revisions](#browsing)).
 - Forks: a `remote` mirror is not forked, an archived repository is not forked, and a fork is of its parent's
   kind. A parent with forks is not deleted, and its objects are never made a fork's own. A `local` fork needs its
   parent's directory where it was relative to its own; git itself does not follow a relative alternate of an
