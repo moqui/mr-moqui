@@ -30,7 +30,7 @@ use super::{guard, store};
 pub(crate) const CHROME: &str = "chrome";
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 24] = [
+pub(crate) const PERMISSIONS: [&str; 26] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -53,6 +53,8 @@ pub(crate) const PERMISSIONS: [&str; 24] = [
     "allow-browser-fill-profile",
     "allow-browser-fill-save",
     "allow-browser-fill-generate",
+    "allow-browser-fill-contacts",
+    "allow-browser-fill-contact",
     "allow-browser-keep",
     "allow-browser-quick-create",
 ];
@@ -461,6 +463,25 @@ pub(crate) async fn browser_fill_profile(
 ) -> Result<Value, String> {
     caller(&webview)?;
     waiting(move || super::fill::fill_profile(&app, scan, &vault_id, &item_id)).await
+}
+
+/// The apps' contacts for a details form (§3.8, "Fill from a contact"): the user's own, then those `text` finds.
+#[tauri::command]
+pub(crate) async fn browser_fill_contacts(app: AppHandle, webview: Webview, text: String) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::contacts(&app, &text)).await
+}
+
+/// Fill a contact of the apps (`party_id`, or the user's own details with none) into the form the scan read.
+#[tauri::command]
+pub(crate) async fn browser_fill_contact(
+    app: AppHandle,
+    webview: Webview,
+    scan: u64,
+    party_id: Option<String>,
+) -> Result<Value, String> {
+    caller(&webview)?;
+    waiting(move || super::fill::fill_contact(&app, scan, party_id.as_deref())).await
 }
 
 /// Save the form's sign-in: a new item in an open vault, or a matching item's password changed (§3.6).

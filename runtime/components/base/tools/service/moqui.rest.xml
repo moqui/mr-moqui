@@ -271,6 +271,10 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- a page captured from the web by the desktop app (plans/Autofill-Tools.md §3.10): its markdown kept in a page -->
         <resource name="capture"><method type="post"><service name="org.moqui.resource.WikiServices.capture#WikiPage"/></method></resource>
     </resource>
+    <!-- a person's details for a form of a web page, from the apps' fill-source providers (plans/Autofill-Tools.md §3.8): the
+        desktop app's "Fill from a contact". A POST, so the search's words stay out of the request line and the logs. -->
+    <resource name="fill"><resource name="sources"><method type="post">
+        <service name="org.moqui.ui.ShellServices.get#FillRecords"/></method></resource></resource>
 
     <!-- Hosting (docs/interfaces/Git-Hosting.md, REST; plans/Dogfood.md F9): repositories, merge requests by their
         numbers, reviews and pipeline runs over the framework's services (org.moqui.git.GitRestServices and the

@@ -73,6 +73,19 @@
                 phone: '+15550100777', emailList: [address], url: '/qapps/gallery/Widgets', recentList: []}
         ]]></script></actions>
     </service>
+    <!-- A fill-source provider (the desktop's "Fill from a contact", plans/Autofill-Tools.md §3.8): the gallery's one contact, for
+        a search that names it or by its id. Gallery.xml is the ADMIN group's alone, so only its members are answered. -->
+    <service verb="get" noun="GalleryFillSource">
+        <implements service="org.moqui.comms.ProviderInterfaces.fill#Source"/>
+        <actions><script><![CDATA[
+            const contact = {partyId: 'GALLERY_CONTACT', label: 'Gallery contact · Gallery Co', fullName: 'Gallery Contact',
+                organization: 'Gallery Co', email: 'contact@gallery.example', phone: '+1 555 0100 777', address1: '1 Gallery Row',
+                address2: null, city: 'Exampleton', region: 'CA', postalCode: '94000', country: 'United States', countryCode: 'US'}
+            const words = String(text || '').trim().toLowerCase()
+            const found = partyId ? partyId === contact.partyId : (words.length > 0 && 'gallery contact'.includes(words))
+            recordList = found ? [contact] : []
+        ]]></script></actions>
+    </service>
     <service verb="get" noun="GalleryCallContextFailing">
         <implements service="org.moqui.comms.ProviderInterfaces.call#Context"/>
         <actions><script><![CDATA[

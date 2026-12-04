@@ -1,0 +1,20 @@
+# The executable of the desktop app's CEF helper apps on macOS (SEC-CLI-132): the Tauri bundler's own helper
+# (tauri-bundler 3.0.0-alpha.5, cef-helper/), with the patched runtime's handling of web content. The bundle step builds
+# it in place of the bundler's (scripts/cef-helper-cargo.sh). A member of the app's workspace, so it links the very
+# cef crate the app's Cargo.lock resolves; `cargo tauri dev` does not watch it (.taurignore).
+
+[package]
+name = "moqui-cef-helper"
+version = "0.1.0"
+description = "The desktop app's CEF helper on macOS: its render, GPU and utility processes"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[[bin]]
+name = "moqui-cef-helper"
+path = "src/main.rs"
+
+[dependencies]
+# The version the patched tauri-runtime-cef pins; the bundler's helper takes the same features.
+cef = { version = "=154.5.0", default-features = false, features = ["sandbox"] }

@@ -184,7 +184,9 @@ pages in child webviews `web-<n>` of the main window, under the chrome (`browser
 `browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
 IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
 `*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
-or incognito for a private tab), its permissions refused and its new windows tabs. The layout (`browser::layout`)
+or incognito for a private tab), its permissions refused and its new windows tabs. On macOS the render processes are the
+helper apps, whose executable is `cef-helper/`, the bundler's helper with the patch's renderer half (no `window.ipc` in
+a tab), which the bundle step builds in place of the bundler's (`scripts/cef-helper-cargo.sh`, SEC-CLI-132). The layout (`browser::layout`)
 covers the app's webview under the tab in front, never hides it, or shows it as a 400 px column (the shell hears
 `moqui-browse` and opens its tray). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
 stays_on`) open in a tab unless the setting says the system browser. History, bookmarks and the settings are JSON
@@ -205,7 +207,8 @@ by `moqui-page-context` to the app's page.
 
 The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop dev` (node in process,
 `MOQUI_DESKTOP_DEVTOOLS_PORT=9333`) against its own site (`acceptance/site/`, two origins); run it alone.
-`.taurignore` keeps `acceptance/` out of the dev watch, so a walk's edit does not restart the app under it.
+`.taurignore` keeps `acceptance/` out of the dev watch, so a walk's edit does not restart the app under it, and
+`cef-helper/`, which the bundle step of each launch builds.
 
 ## OS integration
 

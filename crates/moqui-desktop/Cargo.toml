@@ -126,8 +126,11 @@ close_fds = "0.3"
 [build-dependencies]
 tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
-# Its own workspace: not a member of the repository's. The patched crates are not members.
+# Its own workspace: not a member of the repository's. The patched crates are not members. The macOS CEF helper is, so
+# it links the cef crate this workspace's lock resolves; the app does not depend on it, and a build here does not
+# build it (scripts/cef-helper-cargo.sh does, at the bundle step).
 [workspace]
+members = ["cef-helper"]
 exclude = ["patches"]
 
 # The repository's crate patches (its Cargo.toml's [patch.crates-io]), which cargo takes only from the root manifest of

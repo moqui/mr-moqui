@@ -87,7 +87,12 @@
         <p id="pickerNote"></p>
         <div class="error" id="pickerError"></div>
         <ul id="matches"></ul>
-        <div id="profileBox" style="display:none"><h2>Your details</h2><ul id="profiles"></ul></div>
+        <div id="profileBox" style="display:none"><h2>Your details</h2><ul id="profiles"></ul>
+            <!-- "Fill from a contact" (§3.8): the user's own and the contacts the apps let them see, read by the host from the
+                server's fill sources; only a label and a line of each shows here, and the host reads the one picked again -->
+            <div class="row"><input id="contactQuery" type="text" placeholder="From a contact…" aria-label="From a contact"></div>
+            <ul id="contacts"></ul>
+        </div>
         <div id="cardBox" style="display:none"><h2>A card</h2><p class="about" id="cardNote"></p><ul id="cards"></ul></div>
         <div id="saveBox" style="display:none">
             <h2>Save this sign-in</h2>
@@ -316,9 +321,10 @@
         const tokens = fields.tokens || [];
         const wantsProfile = tokens.some((token) => !token.startsWith("cc-"));
         const wantsCard = tokens.some((token) => token.startsWith("cc-"));
-        $("profileBox").style.display = !p.locked && wantsProfile ? "" : "none";
+        $("profileBox").style.display = p.found && wantsProfile ? "" : "none";
+        $("profiles").style.display = p.locked ? "none" : "";
         $("cardBox").style.display = !p.locked && wantsCard ? "" : "none";
-        listOf($("profiles"), p.profiles || [], false);
+        if (!p.locked) listOf($("profiles"), p.profiles || [], false);
         listOf($("cards"), p.cards || [], !p.cardSecure);
         $("cardNote").textContent = p.cardSecure ? "" : "A card fills only a secure (https) page.";
         // the form's sign-in saved, or a matching item's password changed; the generator on a new password field
@@ -367,12 +373,50 @@
         }
         if (!shown.length) box.appendChild(el("li", "No sign-in found", "u"));
     }
+    // "Fill from a contact" (§3.8): the user's own first, then what the search finds
+    let contactAsk = 0;
+    let contactTimer = null;
+    function renderContacts(list, note) {
+        const box = $("contacts");
+        box.replaceChildren();
+        for (const contact of list || []) {
+            const row = el("li");
+            row.append(el("span", contact.label + (contact.self ? " (you)" : ""), "t"), el("span", contact.detail || "", "u"));
+            row.title = "Fill " + contact.label;
+            row.addEventListener("click", () => fillContact(contact));
+            box.appendChild(row);
+        }
+        if (note) box.appendChild(el("li", note, "u"));
+    }
+    function findContacts() {
+        if (!picking || !picking.scan) return;
+        const asked = ++contactAsk;
+        const text = $("contactQuery").value.trim();
+        ask("browser_fill_contacts", { text }).then((answer) => {
+            if (asked !== contactAsk) return;
+            const list = (answer && answer.contacts) || [];
+            renderContacts(list, text && !list.some((contact) => !contact.self) ? "No contact found" : "");
+        }, (err) => { if (asked === contactAsk) renderContacts([], message(err)); });
+    }
+    function fillContact(contact) {
+        $("pickerError").textContent = "";
+        ask("browser_fill_contact", { scan: picking.scan, partyId: contact.self ? null : contact.partyId })
+            .then(() => { picking = null; expand(false); }, (err) => { $("pickerError").textContent = message(err); });
+    }
+    $("contactQuery").addEventListener("input", () => { clearTimeout(contactTimer); contactTimer = setTimeout(findContacts, 250); });
+
     function startFill() {
         if (!front()) return;
         $("pickerError").textContent = "";
         picking = { found: true, locked: false, matches: [], site: "" };
         expand(true);
-        ask("browser_fill_scan").then((answer) => { picking = answer; renderPicker(); },
+        $("contactQuery").value = "";
+        renderContacts([], "");
+        ask("browser_fill_scan").then((answer) => {
+            picking = answer;
+            renderPicker();
+            if (answer && answer.found && ((answer.fields || {}).tokens || []).some((token) => !token.startsWith("cc-"))) findContacts();
+        },
             (err) => { picking = { found: false }; renderPicker(); $("pickerError").textContent = message(err); });
     }
     function doFill(command, item) {

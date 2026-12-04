@@ -117,3 +117,39 @@ feature("nothing is kept for an empty capture, nor in another user's notes", {
         !text.includes("Not yours.")
     }
 })
+
+// the desktop keeps a page through /rest/s1/moqui/wiki/capture with the user's key: open to every signed-in user
+// (MOQUI_API_WIKI_CAPTURE), while the wiki's other REST stays MOQUI_API's, the ADMIN group's
+function rest(path, body, method) {
+    const out = screenTest("rest").render(path, body, method)
+    const text = String(out.output || "")
+    ec.message.clearAll()
+    let json = null
+    try {
+        json = JSON.parse(text)
+    } catch (e) {
+        json = null
+    }
+    return {status: out.status, json: json || {}, text}
+}
+
+feature("a user outside ADMIN keeps a page through the capture path, and reaches none of the wiki's other REST", {
+    when() {
+        ec.user.internalLoginUser("spec.capture.other")
+        ec.artifactExecution.enableAuthz()
+        try {
+            const kept = rest("s1/moqui/wiki/capture", {markdown: "Kept by another user.", sourceTitle: "Over REST"}, "post")
+            const read = rest("s1/moqui/wiki/pages/SPWKCAP/Reading", {}, "get")
+            return {kept, read}
+        } finally {
+            ec.artifactExecution.disableAuthz()
+            ec.user.internalLoginUser("john.doe")
+        }
+    },
+    then({kept, read}) {
+        kept.status == 200
+        kept.json.wikiPageId != null
+        String(kept.json.wikiSpaceId || "").startsWith("NOTES_")
+        read.status == 403
+    }
+})

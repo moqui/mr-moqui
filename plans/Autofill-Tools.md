@@ -3,9 +3,9 @@
 Status 2026-12-03: AT0 done on macOS (the spike, its findings in [§9](#9-at0-findings), D3 and D9 decided, the
 capabilities re-scoped to webview labels); AT1 built (the fill core, the URI modes, the host's session, the quick
 viewer); AT2 built (push-to-talk, the call's state to the desktop app, its mini window and call key); AT3 built (web
-tabs, the patched runtime, the chrome, the side panel), but for the macOS renderer's `window.ipc` (SEC-CLI-132); AT4
+tabs, the patched runtime, the chrome, the side panel; on macOS the app's own CEF helper, SEC-CLI-132); AT4
 built (the fill in a tab, "Add this site", the code, use events for shared vaults; its walk passed on macOS); AT5 built (a page kept in a note as markdown, through the co-editor when the page is
-open, and handed to quick create); AT6 built but for the contacts' fill source and remembered permissions. The facts of §1 were read from the code on 2026-11-30 and
+open, and handed to quick create); AT6 built (with "Fill from a contact") but for remembered permissions. The facts of §1 were read from the code on 2026-11-30 and
 checked again on 2026-12-03; §9 corrects §1 to §3 where the code says otherwise. The Linux half of AT0 is in
 [Testing-Needed](Testing-Needed.md#web-tabs-and-the-tools).
 
@@ -231,6 +231,18 @@ generator on a `new-password` field. Watching forms to offer a save unasked come
   `ProviderInterfaces.xml`), a service that answers one record's name, organization, email, phone and address. Not as
   `todaySources` does, whose service name the client is sent. mr-boss gives Commons' contacts.
 - These are on the user's act as a sign-in is. A card goes only to an https frame, with the two sites named.
+- **As built (AT6):** the hook `fill-source` (`PROVIDER_HOOKS`, `mr-xml-screen.xsd`, the interface
+  `ProviderInterfaces.fill#Source`: `text` or `partyId` in, `recordList` out, each `{partyId, label, fullName,
+  organization, email, phone, address1, address2, city, region, postalCode, country, countryCode}`);
+  `ShellServices.get#FillRecords` answers the user's own first (the account's name and email, with what the providers
+  answer for its party), then each provider's search once per party, at most 10 (50 asked), each field text of at most
+  500 characters; `ownOnly` or `partyId` one record. The REST is `POST /rest/s1/moqui/fill/sources` (`MOQUI_API_FILL`,
+  every signed-in user; a POST keeps the search out of the request line). mr-boss's provider is Commons'
+  (`ContactServices.get#FillSource`): `find#ContactRows` for a search, `check#ContactAccess` then `get#ContactRecord` for
+  one, the primary or first current email, phone and address, the state as its code, the country as its name and its
+  ISO code. The desktop asks with `send_rest`, shows a label and one line, reads the picked record again by its id,
+  and fills it by the token table (`fill_record`, `record_token_value`: `country` takes the code, `country-name` the
+  name); it fills with the vault locked. The example gallery has a provider for the framework's spec.
 
 ### 3.9 Calls: the mini controls and push-to-talk
 
@@ -330,7 +342,7 @@ review.
 | AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page. Built 2026-12-03: `src/browser/` and the runtime's `web_content`, by the app's tests and live on macOS (§9 item 11). Left: find in page; asking per site for a permission (AT6); the release warning, once Release-Checks has its notice; the tabs of an account signed out keep its profile until closed |
 | AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused. Built 2026-12-03: `src/browser/fill.rs`, the chrome's picker and 🔑 (and `CmdOrCtrl+Alt+Shift+F`), `host_add_uri`, `host_record_use` and `record#VaultItemUse` (`VeItemFill`, `VeItemCopy`), the viewer's copies recorded; the walk (`crates/moqui-desktop/acceptance/tools-walk.mjs`, §9 item 12) passed on macOS. Left: HTTP authentication from the picker (CEF's auth callback is not in the runtime's API: a patch), the viewer listing the tab's site first, a fill from an operational vault (through `reveal#VaultItem`), the code from a text |
 | AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images. Built 2026-12-03: `moqui_lib::html_md`, `capture#WikiPage` (today's note by default, a page named, a new page) and `append#CollabMarkdown`, the chrome's Keep this page and Make from this page (`browser/capture.rs`), quick create's page context (the node's shell, mr-boss `QuickCreate.xml`); the tools walk passed on macOS (§9 item 13). Left: the screenshot and the PDF (to Files), images fetched and attached, a recent page or a search as the place, the client shell's quick create (its own shell), a link shared to a chat room, and Assist: its composer takes files, which the agent reads through a tool, not the page as `<untrusted from="web">` as §3.11 asks |
-| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site. Built 2026-12-03: D10 (the types' fields), the fill of an identity, a contact or a card by tokens (a card only into https), Save this sign-in and Update the password, the generator; the tools walk passed on macOS (§9 item 14). Left: "Fill from a contact" (the `fill-source` provider hook and mr-boss's contacts over `get#ContactRecord`), per-site permission answers remembered, a card in a payment provider's frame of another site (an out-of-process frame, a target of its own) |
+| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site. Built 2026-12-03: D10 (the types' fields), the fill of an identity, a contact or a card by tokens (a card only into https), Save this sign-in and Update the password, the generator; the tools walk passed on macOS (§9 item 14); then "Fill from a contact" (§3.8 as built, §9 item 15). Left: per-site permission answers remembered, a card in a payment provider's frame of another site (an out-of-process frame, a target of its own) |
 | AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge |
 | AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone |
 | AT9 | **Browser extension** on native messaging, or moved to Future-Plans | |
@@ -467,8 +479,12 @@ The module was not kept; what it proved and what the code says:
     `moqui-node.localhost` and `tauri.localhost` failed while a developer's `localhost` server answered, and its profile
     `web-node` was made beside the app's. `window.ipc` was still an object in the tab, its isolated world and its
     cross-site frame: on macOS the render processes are the bundler's own helper (`tauri-cli`'s `cef-helper`), which the
-    runtime patch does not reach; the browser process drops the messages (no IPC handler), so it is inert, and closing it
-    is SEC-CLI-132. The side panel made the app's page 400 px wide, `visible` throughout, its tray opened on Today (or a
+    runtime patch does not reach; the browser process drops the messages (no IPC handler), so it was inert. SEC-CLI-132,
+    fixed the same day: the helper apps' executable is the app's own (`crates/moqui-desktop/cef-helper`, the bundler's
+    with the runtime's web-content handler), which the bundler builds in its own place through `CARGO`
+    (`scripts/cef-helper-cargo.sh`), in a dev run and a build. Checked again with it: `window.ipc` undefined in a tab,
+    its isolated world and its cross-site frame, still an object in the node's page and the chrome, whose commands
+    answered. The side panel made the app's page 400 px wide, `visible` throughout, its tray opened on Today (or a
     count's tab) and closed after; history kept nothing of a private tab. Found on the way: a command that is not async
     runs on the main thread inside CEF's message pump, where a getter of a webview or a window (its URL, its focus)
     waits on that same thread and the app hangs; every command of the tools and the browser is async now (the viewer's
@@ -491,4 +507,12 @@ The module was not kept; what it proved and what the code says:
     `<select>`), refuses a card on an http page, types a generated password into a sign-up's two new-password fields,
     saves it as a new sign-in and updates the old sign-in's password from the form, which then fills it; 42 checks.
     The vault crate keeps a field whose name holds `code` out of an item's summary (`postalCode`), so the fill opens
-    the item for any field its summary does not show..
+    the item for any field its summary does not show.
+15. **"Fill from a contact" as built** (2026-12-03): the tools walk fills a details form from the user's own details
+    (listed first, the account's name and email) and from the demo's Mary Doe found by a search (her address in its
+    parts, her country chosen in a `<select>` by its code), sees a label and a line of each in the list, never an
+    address, and is refused Joe Developer's personal contact by its id; 51 checks. The chrome's list shows the same
+    over the scan (your own, then the search's). Found on the way and fixed: `/rest/s1/moqui/wiki/capture` (AT5) was under
+    the `MOQUI_API` grant alone, which is `ADMIN`'s, so a user outside `ADMIN` was refused a keep (403); the walk signs
+    in as john.doe, an `ADMIN`, so it did not show. The capture path now has its own grant to every signed-in user
+    (`MOQUI_API_WIKI_CAPTURE`; WikiCapture.spec.js keeps a page over it as such a user), as `/moqui/fill` has.

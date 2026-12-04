@@ -26,10 +26,9 @@ use yrs::{Doc, GetString, ReadTxn, Text, Transact, Update};
 use super::{TextAccess, ACCESS_FOR_TEST, ON_ACCESS_FOR_TEST, TEXT_NAME};
 use crate::{Event, Joined};
 
-/// The text rooms and the stood-in answers are the process's: these tests take turns.
+/// The rooms and their events are the process's: these tests take turns with every other test that uses them.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    crate::test_serial()
 }
 
 fn writer(text: &str) -> Result<TextAccess, u16> {

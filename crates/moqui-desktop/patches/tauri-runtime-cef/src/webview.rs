@@ -411,7 +411,7 @@ pub type WebRequestFilter = dyn Fn(&url::Url) -> bool + Send + Sync + 'static;
 
 /// MR Moqui patch: the key of a browser's `extra_info` that tells its render processes it holds web content, so they
 /// give its V8 contexts no `window.ipc`.
-pub(crate) const WEB_CONTENT_EXTRA_INFO: &str = "mr-moqui:web-content";
+pub(crate) use crate::cef_impl::web_content::WEB_CONTENT_EXTRA_INFO;
 
 impl ConsoleMessage {
   pub(crate) fn from_cef(
