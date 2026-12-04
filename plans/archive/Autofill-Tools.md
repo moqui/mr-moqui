@@ -586,7 +586,9 @@ The module was not kept; what it proved and what the code says:
     walk found what static checks could not: a response-level authentication answered with a dataset (Android drops
     it), the browsers' signing certificates hidden from the service without `<queries>` for them (`AppsFilter
     BLOCKED`), no device memory keys in a process the OS started for the service alone, a share that started the app
-    never reaching Share to, an upload on a Tokio worker. Passed: a fill in Chrome (the code on the clipboard), a new
+    never reaching Share to, an upload on a Tokio worker; and, from a review of the walk's own fixes, a vault opened
+    in a process the OS started for the service alone, which ran neither the sweep (the idle lock, a device memory's
+    end) nor the lock with the OS's lock: that process starts both now, and the walk's `relock` step checks it. Passed: a fill in Chrome (the code on the clipboard), a new
     sign-in saved with the screen turned mid-way, a password updated, a link to today's note, a PNG to Files. Android
     names a browser's site without its port, so an `origin` item with a port never matches on a phone, and one saved
     there has none. Other apps stay hidden from the service unless the build asks to see them (`QUERY_ALL_PACKAGES`, a
@@ -599,5 +601,5 @@ The module was not kept; what it proved and what the code says:
     verification, §3.13), the phone sets UV only after a biometric or the lock screen at that use. The walk made and
     used a passkey on `http://localhost` through the create and get sheets, a password through the provider's sheet,
     and signed in on the phone with a passkey the desktop app made in a web tab (client mode against the walk's
-    server), each assertion verified on the host. SEC-CLI-137. A passkey made elsewhere is offered on the phone only
-    after its vault session opens again.
+    server), each assertion verified on the host. SEC-CLI-137. The phone's session reads its open vaults again when what
+    it holds is older than 30 seconds (`Vaults::host_refresh`), so a passkey made elsewhere is offered with no unlock.
