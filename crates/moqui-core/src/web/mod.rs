@@ -2036,6 +2036,11 @@ fn respond_file(
     crate::screen::static_files::respond_opened(&conditional, headers, opened)
 }
 
+/// What QZ Tray's messages are signed with: SHA-512, not the SHA-1 of Java's `SHA1withRSA` and of QZ Tray's own
+/// default (ASVS v5.0.0-11.4.3). The page asks QZ Tray for it (`MoquiQzComponent.js`
+/// `qz.security.setSignatureAlgorithm("SHA512")`, QZ Tray 2.1 and later).
+const QZ_SIGNATURE: &str = "SHA512withRSA";
+
 /// The signer for QZ Tray, from `qz-private-key.pem`. Java reads it once from the classpath at class load. This
 /// looks in `classpath://` (the framework directory), then `classes/` and `conf/` under the runtime directory,
 /// and keeps the first signer that loaded, so a key added later is found without a restart.
@@ -2054,9 +2059,14 @@ fn qz_signer() -> std::sync::Arc<moqui_lib::signer::SimpleSigner> {
         candidates.push(runtime.join("classes/qz-private-key.pem"));
         candidates.push(runtime.join("conf/qz-private-key.pem"));
     }
-    let mut found = Arc::new(SimpleSigner::from_pem("qz-private-key.pem", ""));
+    let mut found = Arc::new(SimpleSigner::from_pem_with(
+        "qz-private-key.pem",
+        "",
+        None,
+        Some(QZ_SIGNATURE),
+    ));
     for path in candidates.iter().filter(|path| path.is_file()) {
-        let signer = Arc::new(SimpleSigner::from_file(path));
+        let signer = Arc::new(SimpleSigner::from_file(path, Some(QZ_SIGNATURE)));
         let loaded = signer.is_loaded();
         found = signer;
         if loaded {
@@ -2069,7 +2079,7 @@ fn qz_signer() -> std::sync::Arc<moqui_lib::signer::SimpleSigner> {
     found
 }
 
-/// `ec.web.sendQzSignedResponse(message)`: the Base64 `SHA1withRSA` signature of `message` as `text/plain`.
+/// `ec.web.sendQzSignedResponse(message)`: the Base64 [`QZ_SIGNATURE`] signature of `message` as `text/plain`.
 /// A request with no user gets 401. A key that cannot be read gets 500 with the reason, as Java does.
 pub(crate) fn send_qz_signed_response(message: &str) {
     match crate::user::current_user_id() {

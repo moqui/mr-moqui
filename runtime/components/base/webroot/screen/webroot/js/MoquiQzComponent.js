@@ -151,6 +151,8 @@
                 root.fetch(rootPath + "/qz-tray/digital-certificate.txt", { credentials: "same-origin" })
                     .then((response) => (response.ok ? response.text() : Promise.reject(new Error("no certificate")))).then(resolve, reject);
             });
+            // the server signs with SHA512withRSA (web/mod.rs qz_signer), not QZ Tray's default SHA-1; QZ Tray 2.1 and later
+            qz.security.setSignatureAlgorithm("SHA512");
             qz.security.setSignaturePromise((toSign) => (resolve) => {
                 // resolve with nothing when signing fails, so that QZ asks the user and printing is still possible
                 root.fetch(rootPath + "/apps/qzSign?message=" + encodeURIComponent(toSign), { credentials: "same-origin" })
