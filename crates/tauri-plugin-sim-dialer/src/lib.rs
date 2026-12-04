@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The default phone app (plans/Comms-Messaging2.md §3): the mobile app as Android's default dialer (`ROLE_DIALER`), in
+//! The default phone app (plans/archive/Comms-Messaging2.md §3): the mobile app as Android's default dialer (`ROLE_DIALER`), in
 //! the phone APK only (moqui-mobile's `sim-dialer` feature): carrier calls on the crate's native call screen through an
 //! `InCallService`, the line per call, one call log merged from the phone's and the server's, and a
 //! `CallScreeningService` that reads the Blocked list's copy. The Android parts are this crate's library (`android/`,

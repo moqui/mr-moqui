@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The phone's SIM texts on the server (org.moqui.chat.SimServices; plans/Comms-Messaging2.md §2,
+// The phone's SIM texts on the server (org.moqui.chat.SimServices; plans/archive/Comms-Messaging2.md §2,
 // docs/interfaces/SIM.md). A SIM bridge (ChatBridge typeEnumId CbtSim, adapter sim, crates/moqui-channels/src/sim.rs)
 // is one phone install of a user: found by ownerUserId and deviceInstallId (plain fields; configJson is encrypted:
 // {phoneName, lines: [{subId, number, carrier, countryIso}], pushService, importDone, ownerUserId}), and deviceLoginKey,

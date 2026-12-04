@@ -32,9 +32,9 @@
 //! - [`dial`]: the phone's dialer and Contacts calling a number through the app's calling account, which the app's
 //!   Dialer places (plans/archive/Comms-Messaging.md §9.1).
 //! - [`contacts`]: the server's contact books synced into the phone's contacts by an Android sync adapter, its network
-//!   part in `moqui_client::carddav` (plans/Comms-Messaging2.md §4).
+//!   part in `moqui_client::carddav` (plans/archive/Comms-Messaging2.md §4).
 //! - [`sim`] and [`screening`]: the phone APK's plugins (features `sim-sms` and `sim-dialer`, `phone` both;
-//!   plans/Comms-Messaging2.md §2, §3), the host they ask of the app, the shell's `sim_*` commands' work, their pushes
+//!   plans/archive/Comms-Messaging2.md §2, §3), the host they ask of the app, the shell's `sim_*` commands' work, their pushes
 //!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
 
 #[cfg(target_os = "android")]
@@ -480,7 +480,7 @@ fn opened_dial(app: &AppHandle, number: String) {
 /// A compose from the SIM texts' plugin taken before the app's host was made, opened once it is.
 static EARLY_SIM: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
-/// A compose the SIM texts' plugin handed over (plans/Comms-Messaging2.md §2, `SimComposeActivity`): the current
+/// A compose the SIM texts' plugin handed over (plans/archive/Comms-Messaging2.md §2, `SimComposeActivity`): the current
 /// account's Chat with its numbers and text, off the main thread, or kept until the host is made.
 fn opened_sim(app: &AppHandle, compose: serde_json::Value) {
     match app.try_state::<Arc<MobileHost>>() {

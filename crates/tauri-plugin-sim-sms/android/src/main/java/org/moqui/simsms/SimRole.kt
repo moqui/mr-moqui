@@ -9,7 +9,7 @@ import android.os.Build
 import android.provider.Telephony
 
 /**
- * The default SMS app's role (plans/Comms-Messaging2.md §2, *Taking the role*): whether the app holds it, and the
+ * The default SMS app's role (plans/archive/Comms-Messaging2.md §2, *Taking the role*): whether the app holds it, and the
  * question, asked by [SimRoleActivity] only after the app's RCS warning.
  */
 object SimRole {
@@ -23,7 +23,7 @@ object SimRole {
     }
 
     /**
-     * Android's default apps settings (the last sign-out's Change, plans/Comms-Messaging2.md §2 "Losing the role"), where
+     * Android's default apps settings (the last sign-out's Change, plans/archive/Comms-Messaging2.md §2 "Losing the role"), where
      * the user gives the texting or phone role to another app: no app can give a role back by itself. The app's own
      * settings where a phone has no such screen.
      */

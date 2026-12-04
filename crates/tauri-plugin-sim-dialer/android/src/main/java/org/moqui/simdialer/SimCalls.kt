@@ -23,7 +23,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * The phone's own calls through Telecom (plans/Comms-Messaging2.md §3): placing a call ([place], the only code of the
+ * The phone's own calls through Telecom (plans/archive/Comms-Messaging2.md §3): placing a call ([place], the only code of the
  * crate that calls `placeCall`), the SIMs ([lines]) and the phone's call log ([log], [markSeen]). Rust calls these by
  * name (src/android.rs), on its own thread.
  *

@@ -25,7 +25,7 @@ import org.json.JSONArray
 import java.util.concurrent.Executors
 
 /**
- * The default phone app's `DIAL` (plans/Comms-Messaging2.md §3, The Dialer and the line), with and without a `tel:`
+ * The default phone app's `DIAL` (plans/archive/Comms-Messaging2.md §3, The Dialer and the line), with and without a `tel:`
  * number. With an account signed in, the number goes to the shell's Dialer (its lines, the provider's numbers and
  * Moqui calls) through the existing `org.moqui.mobile:/dial?nonce=` link, kept with Rust under a nonce so the exported
  * activity alone opens nothing; with none, or for an emergency number, or with no number, its own keypad: the SIMs and

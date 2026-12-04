@@ -675,7 +675,7 @@ task_test_clients() {
         fi
         suite "cargo test in $dir" cargo test --manifest-path "$dir/Cargo.toml" ${cargo_args[@]+"${cargo_args[@]}"}
         if [ "$name" = mobile ]; then
-            # the phone APK (plans/Comms-Messaging2.md §2): the app with its plugins, and the plugin crates' own tests
+            # the phone APK (plans/archive/Comms-Messaging2.md §2): the app with its plugins, and the plugin crates' own tests
             # (members of the app's workspace, crates/tauri-plugin-sim-*)
             suite "cargo test in $dir --features phone" cargo test --manifest-path "$dir/Cargo.toml" --workspace \
                 --features moqui-mobile/phone ${cargo_args[@]+"${cargo_args[@]}"}

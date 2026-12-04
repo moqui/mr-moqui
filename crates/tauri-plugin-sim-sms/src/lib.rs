@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's SIM texts (plans/Comms-Messaging2.md §2): the mobile app as Android's default SMS app, in the phone APK
+//! The phone's SIM texts (plans/archive/Comms-Messaging2.md §2): the mobile app as Android's default SMS app, in the phone APK
 //! only (moqui-mobile's `sim-sms` feature). The Android parts are this crate's library (`android/`, package
 //! `org.moqui.simsms`), merged into the APK only with the feature; Rust reaches them by JNI ([`android`]), and they
 //! reach Rust by the `Java_org_moqui_simsms_SimSmsNative_*` exports, in the app's one library.

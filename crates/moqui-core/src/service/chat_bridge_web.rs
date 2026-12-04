@@ -841,7 +841,7 @@ fn store_bridge_media(
 // ---- send#BridgeDirect ----
 
 /// `send#BridgeDirect`: one message straight to bridge `chatBridgeId`'s adapter, to `externalRoomId`, outside any room:
-/// `text`, `idempotencyKey` (made when empty), `senderUserId`, `rcsOnly`. `rich` (plans/Comms-Messaging2.md §1) is
+/// `text`, `idempotencyKey` (made when empty), `senderUserId`, `rcsOnly`. `rich` (plans/archive/Comms-Messaging2.md §1) is
 /// checked by `ChatRichServices.normalize#Rich` as an app's (its own postbacks and template) with no files, so no
 /// pictures; its text form is then the text, as a room's rich message's is. No delivery row is kept and nothing is tried
 /// again; the caller checked what the network's rules need. Out: outcome (accepted, retry, failed, uncertain),

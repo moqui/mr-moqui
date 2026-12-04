@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The sim-dialer library's words (plans/Comms-Messaging2.md §3), named simdialer_ so they never meet the app's or the
+<!-- The sim-dialer library's words (plans/archive/Comms-Messaging2.md §3), named simdialer_ so they never meet the app's or the
      sim-sms library's in the merged resources. -->
 <resources>
     <string name="simdialer_label">Phone</string>

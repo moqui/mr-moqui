@@ -140,7 +140,7 @@ parameter, the server's id of the photo) or `photo.uri` for a URI value: from 2.
 the card read. A contact map's `photo` (`{data, mediaType, id, uri}`, or the flat keys) is written as 3.0
 `PHOTO;ENCODING=b;TYPE=PNG;X-MOQUI-ID=<id>:<base64>` or 4.0 `PHOTO;X-MOQUI-ID=<id>:data:image/png;base64,<base64>`, folded,
 and a URI alone as `PHOTO;VALUE=uri:<uri>` or `PHOTO:<uri>`. Mantle keeps it as the party's newest PcntFaceImage
-(plans/Comms-Messaging2.md §4, PHOTO): a card carries its card.png (256 px, made when the photo is stored) or a JPEG,
+(plans/archive/Comms-Messaging2.md §4, PHOTO): a card carries its card.png (256 px, made when the photo is stored) or a JPEG,
 PNG or GIF original of at most 512 KB, with `X-MOQUI-ID` its PartyContent id; the photo as served sent back, or any
 URI, keeps it with the same tag; other base64 (JPEG, PNG, GIF or WebP, at most 512 KB) replaces it
 (`store#CardPhoto`); a card with no PHOTO removes it.
@@ -148,7 +148,7 @@ URI, keeps it with the same tag; other base64 (JPEG, PNG, GIF or WebP, at most 5
 ## The phone's contacts sync
 
 The Android app syncs the user's address books into the phone's contacts, both ways, with the server's CardDAV and a
-password of its own (plans/Comms-Messaging2.md §4; the phone's side is [Mobile-Client](../ui/Mobile-Client.md)).
+password of its own (plans/archive/Comms-Messaging2.md §4; the phone's side is [Mobile-Client](../ui/Mobile-Client.md)).
 
 - `/qapps/clientConfig` names the address-book home as `server.features.contacts = {addressBooksUrl}` when
   `get#SyncAddresses` answers `enabled` and an `addressBooksUrl` (a server with `dav-server` `contact-services`, which

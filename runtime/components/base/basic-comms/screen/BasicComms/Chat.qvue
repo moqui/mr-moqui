@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
     the phone APK as the default texting app, the SIM's threads are rows too, by their last message (sim:<threadId>, opened
     in chat-sim-thread from the phone's own store, moqui.chat.sim), but for a thread a synced room shows; a synced SIM room
     says when its phone is waiting or signed out, and its waiting texts so; a compose from the phone (simTo, simText) opens
-    the thread of its numbers, a synced room's draft, or a new thread (plans/Comms-Messaging2.md §2). Brand
+    the thread of its numbers, a synced room's draft, or a new thread (plans/archive/Comms-Messaging2.md §2). Brand
     color names and Quasar classes only (style-guide §4.8, §5); the m-* inputs for what is typed. -->
 <template><div class="m-chat-root" :class="single ? 'm-chat-single-room' : ''"><div class="m-chat row no-wrap" :style="{height: height + 'px'}">
     <!-- the rail (none in the single-room mode) -->
@@ -261,7 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
         <chat-room v-if="roomId && loaded && !simOpen" :key="roomId" ref="room" :bubbles="stacked || single" :single="single" :base="base" :room-id="roomId" :me="me" :prefs="prefs" :seq="seq" :thread="thread"
                 :can-go-back="stacked && !single" :link-base="linkBase" :rooms="rooms" :first-message="firstMessage && firstMessage.roomId === roomId ? firstMessage.body : ''"
                 @back="closeRoom" @thread="setThread" @changed="scheduleRooms" @left="onLeft" @read="onRoomRead" @first-sent="firstMessage = null"></chat-room>
-        <!-- a SIM thread on the phone (sim:<threadId>, plans/Comms-Messaging2.md §2): its messages from the phone, never the server -->
+        <!-- a SIM thread on the phone (sim:<threadId>, plans/archive/Comms-Messaging2.md §2): its messages from the phone, never the server -->
         <chat-sim-thread v-else-if="roomId && loaded && simOpen" :key="'thread:' + roomId" :room-id="roomId" :room="simRoom"
                 :draft="simDraft && (simDraft.roomId === roomId || simDraft.roomId === '*') ? simDraft.text : ''"
                 :draft-files="simDraft && (simDraft.roomId === roomId || simDraft.roomId === '*') ? simDraft.files || [] : []" @sent="onSimSent"
@@ -1624,7 +1624,7 @@ const composerTemplate = `
             <q-menu context-menu class="m-chat-send-menu" @show="room.buzz()"><q-list style="min-width:220px"><q-item clickable v-close-popup :disable="!!laterOff" class="m-chat-send-later" @click="sendLater">
                 <q-item-section avatar><q-icon name="sym_o_schedule_send"></q-icon></q-item-section>
                 <q-item-section><q-item-label>{{room.t('Send later…')}}</q-item-label><q-item-label v-if="laterOff" caption>{{laterOff}}</q-item-label></q-item-section></q-item>
-                <!-- this message's own way on the room's RCS bridge (plans/Comms-Messaging2.md §1), over the room's setting -->
+                <!-- this message's own way on the room's RCS bridge (plans/archive/Comms-Messaging2.md §1), over the room's setting -->
                 <q-item v-if="rcsChoice" clickable v-close-popup :disable="!canSend" class="m-chat-send-rcs" :data-rcs-only="rcsChoice.rcsOnly" @click="sendRcs">
                     <q-item-section avatar><q-icon name="sym_o_verified"></q-icon></q-item-section>
                     <q-item-section><q-item-label>{{rcsChoice.label}}</q-item-label><q-item-label caption>{{rcsChoice.caption}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>
@@ -1634,7 +1634,7 @@ const composerTemplate = `
             <q-menu anchor="top right" self="bottom right"><q-list style="min-width:220px"><q-item clickable v-close-popup :disable="!!laterOff" class="m-chat-send-later" @click="sendLater">
                 <q-item-section avatar><q-icon name="sym_o_schedule_send"></q-icon></q-item-section>
                 <q-item-section><q-item-label>{{room.t('Send later…')}}</q-item-label><q-item-label v-if="laterOff" caption>{{laterOff}}</q-item-label></q-item-section></q-item>
-                <!-- this message's own way on the room's RCS bridge (plans/Comms-Messaging2.md §1), over the room's setting -->
+                <!-- this message's own way on the room's RCS bridge (plans/archive/Comms-Messaging2.md §1), over the room's setting -->
                 <q-item v-if="rcsChoice" clickable v-close-popup :disable="!canSend" class="m-chat-send-rcs" :data-rcs-only="rcsChoice.rcsOnly" @click="sendRcs">
                     <q-item-section avatar><q-icon name="sym_o_verified"></q-icon></q-item-section>
                     <q-item-section><q-item-label>{{rcsChoice.label}}</q-item-label><q-item-label caption>{{rcsChoice.caption}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>
@@ -1788,7 +1788,7 @@ const chatComposer = {
                 this.files = files;
             });
         },
-        // Send's RCS item: this one message RCS only, or with SMS allowed (plans/Comms-Messaging2.md §1)
+        // Send's RCS item: this one message RCS only, or with SMS allowed (plans/archive/Comms-Messaging2.md §1)
         sendRcs() {
             if (!this.rcsChoice || !this.canSend) return;
             this.nextRcsOnly = this.rcsChoice.rcsOnly;
@@ -2190,7 +2190,7 @@ const roomTemplate = `
                     <q-item v-if="isMember" clickable v-close-popup class="m-chat-timer-item" @click="openTimer">
                         <q-item-section avatar><q-icon name="sym_o_timer"></q-icon></q-item-section><q-item-section>{{t('Disappearing messages')}}</q-item-section>
                         <q-item-section side class="text-caption">{{timerLabel}}</q-item-section></q-item>
-                    <!-- RCS only (plans/Comms-Messaging2.md §1): a room with an RCS bridge -->
+                    <!-- RCS only (plans/archive/Comms-Messaging2.md §1): a room with an RCS bridge -->
                     <q-item v-if="isMember && rcsBridged" clickable v-close-popup class="m-chat-rcs-only-item" @click="openRcsOnly">
                         <q-item-section avatar><q-icon name="sym_o_verified"></q-icon></q-item-section><q-item-section>{{t('RCS only')}}</q-item-section>
                         <q-item-section side class="text-caption">{{rcsOnlyLabel}}</q-item-section></q-item>
@@ -2746,7 +2746,7 @@ const roomTemplate = `
         </div>
     </m-dialog>
 
-    <!-- RCS only (plans/Comms-Messaging2.md §1): whether a phone without RCS gets the room's messages as SMS -->
+    <!-- RCS only (plans/archive/Comms-Messaging2.md §1): whether a phone without RCS gets the room's messages as SMS -->
     <m-dialog v-model="rcsBox.open" :title="t('RCS only')" width="420">
         <div class="m-chat-rcs-only-dialog">
             <q-option-group v-model="rcsBox.value" :options="rcsOnlyOptions" type="radio" dense :disable="!canSetRcsOnly" class="m-chat-rcs-only-options"></q-option-group>
@@ -3138,7 +3138,7 @@ const chatRoom = {
             if (this.room.bridged || this.room.roomTypeEnumId === 'CrtExternal') return 'bridged';
             return this.room.roomTypeEnumId === 'CrtRecord' ? 'recordRoom' : null;
         },
-        // an RCS bridge sends the room's messages (plans/Comms-Messaging2.md §1): RCS only is the room's setting, or a message's
+        // an RCS bridge sends the room's messages (plans/archive/Comms-Messaging2.md §1): RCS only is the room's setting, or a message's
         rcsBridged() { return this.roomBridges.some((bridge) => bridge.network === 'rcs' && bridge.directionEnumId !== 'CrbIn'); },
         rcsOnlyValue() { const only = this.room && this.room.rcsOnly; return only === true ? 'Y' : only === false ? 'N' : ''; },
         rcsOnlyOptions() {
@@ -3224,7 +3224,7 @@ const chatRoom = {
         // the room's E2EE label (Comms-Messaging §6.2): its state, icon, banner and composer hint, from the room, its bridges
         // and, in an encrypted room, its devices' trust
         label() { return moqui.chat.e2eeLabel(this.room, this.trust); },
-        // a synced SIM room's phone waiting or signed out, with when it was last seen (plans/Comms-Messaging2.md §2), or null
+        // a synced SIM room's phone waiting or signed out, with when it was last seen (plans/archive/Comms-Messaging2.md §2), or null
         simLine() { return this.room && moqui.chat.sim ? moqui.chat.sim.line(this.room.bridges) : null; },
         // a person's text or bridge room when they are a user of this server: the Moqui chat way offered above the composer
         nudge() {
@@ -4201,7 +4201,7 @@ const chatRoom = {
             const params = { body: message.body || '', replyToEventSeq: replyTo ? replyTo.eventSeq : '', threadRootEventSeq: threadRoot || '',
                 chatAttachmentIds: (message.attachmentIds || []).join(',') };
             if (message.viewOnce) params.viewOnce = 'true';
-            // its own way on the room's RCS bridge (plans/Comms-Messaging2.md §1)
+            // its own way on the room's RCS bridge (plans/archive/Comms-Messaging2.md §1)
             if (message.rcsOnly === true || message.rcsOnly === false) params.rcsOnly = String(message.rcsOnly);
             if (!threadRoot) {
                 if (!message.replyTo) this.replyTo = null;
@@ -4725,7 +4725,7 @@ const chatRoom = {
         deliveryText(item) {
             const delivery = item.event.delivery;
             if (!delivery) return '';
-            // a SIM room's text waits for the phone, which sends it (plans/Comms-Messaging2.md §2)
+            // a SIM room's text waits for the phone, which sends it (plans/archive/Comms-Messaging2.md §2)
             const phone = delivery.state !== 'accepted' && moqui.chat.sim ? (delivery.destinations || []).filter((destination) => destination.state === delivery.state)
                 .map((destination) => moqui.chat.sim.deliveryText(destination, !!(this.simLine && this.simLine.signedOut))).find((text) => text) : null;
             if (phone) return phone;
@@ -6114,7 +6114,7 @@ const chatRoom = {
     template: roomTemplate
 };
 
-// ---- a SIM thread on the phone (plans/Comms-Messaging2.md §2): the room sim:<threadId> with the sync off, its messages read
+// ---- a SIM thread on the phone (plans/archive/Comms-Messaging2.md §2): the room sim:<threadId> with the sync off, its messages read
 // from the phone's own store through the app (moqui.chat.sim over moquiDesktop.sim: thread, send, read, remove) and never
 // sent to the server; a compose's new thread (sim:new) is made by its first send. Texts and pictures or videos (an MMS:
 // kept in the app's store first, then scaled to the carrier's limit by the app); a picture message not fetched has
@@ -6431,7 +6431,7 @@ module.exports = {
             const list = (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || [];
             return me ? list.filter((flow) => !flow.weStarted && flow.otherUserId === me && !flow.cancelled && !this.dismissedOwn[flow.flowId]) : [];
         },
-        // another person asks to verify with this device (plans/Comms-Messaging2.md §1): shown here whatever room is open,
+        // another person asks to verify with this device (plans/archive/Comms-Messaging2.md §1): shown here whatever room is open,
         // unless an encrypted room shows it in its own dialog (moqui.chat.verifyShownBy)
         otherFlows() {
             const me = this.me && this.me.userId;
@@ -6942,7 +6942,7 @@ module.exports = {
             }, () => { pending.busy = false; });
         },
         scheduleRooms() { clearTimeout(this.roomsTimer); this.roomsTimer = setTimeout(() => this.loadRooms(), 400); },
-        // The phone's SIM threads (moqui.chat.sim, plans/Comms-Messaging2.md §2): with the phone APK as the default texting
+        // The phone's SIM threads (moqui.chat.sim, plans/archive/Comms-Messaging2.md §2): with the phone APK as the default texting
         // app, its threads are rows among the rooms, by their last message, but for those a synced room already shows; none
         // on the desktop, the web or a build without SIM texts. Read with the rooms, when the phone says its texts changed
         // (simChanged) and when the page comes back to the front.

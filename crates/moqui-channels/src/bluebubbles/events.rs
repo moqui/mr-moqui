@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A message from the Mac as the bridge layer's input (plans/Comms-Messaging2.md §5, "In"), whether a webhook named it
+//! A message from the Mac as the bridge layer's input (plans/archive/Comms-Messaging2.md §5, "In"), whether a webhook named it
 //! (fetched by its guid on the adapter's own connection) or the catch-up or the recheck read it. Each change has
 //! transaction and event ids of its own, so a repeat is dropped and a later change is not:
 //!

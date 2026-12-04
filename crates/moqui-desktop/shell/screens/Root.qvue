@@ -321,7 +321,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </q-list>
             </template>
             <q-card-section v-if="signOutBox.inCall" class="q-pt-none text-body2 text-weight-medium text-negative m-shell-sign-out-call">{{t('You are in a call: signing out leaves it.')}}</q-card-section>
-            <!-- the last account out while the phone APK holds a role (plans/Comms-Messaging2.md §2 "Losing the role"): no app
+            <!-- the last account out while the phone APK holds a role (plans/archive/Comms-Messaging2.md §2 "Losing the role"): no app
                 gives a role back by itself, so Change opens Android's default apps settings -->
             <q-card-section v-if="signOutBox.roles.length" class="q-pt-none row no-wrap items-center text-body2 m-shell-sign-out-role">
                 <div class="col">{{signOutRoleText}}</div>
@@ -340,7 +340,7 @@ along with this software (see the LICENSE.md file). If not, see
     <m-shell-palette></m-shell-palette>
     <!-- calls: the ring bar, the LiveCall window off the call's screen and the call's audio (WebrootCall.js) -->
     <m-call-dock v-if="callsOn"></m-call-dock>
-    <!-- a carrier call on the phone APK's own call screen (plans/Comms-Messaging2.md §3, the host's simCall): a tap opens it -->
+    <!-- a carrier call on the phone APK's own call screen (plans/archive/Comms-Messaging2.md §3, the host's simCall): a tap opens it -->
     <div v-if="simCall" class="m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer"
             style="z-index: 3000" role="button" tabindex="0" @click="openSimCall" @keyup.enter="openSimCall">
         <q-icon name="sym_o_call" class="q-mr-xs"></q-icon>{{simCallText}}</div>
@@ -548,7 +548,7 @@ module.exports = {
             return status.commandKey ? t('Linked to your account') : t('Linked to your account; server commands from it need a command key: link it again after a sign-in with your second factor');
         },
         // the host answers the notification check (the desktop and mobile apps: pushCheck)
-        // another person's requests to verify with this device (plans/Comms-Messaging2.md §1) that nothing shown here shows:
+        // another person's requests to verify with this device (plans/archive/Comms-Messaging2.md §1) that nothing shown here shows:
         // not an encrypted room's dialog nor the Chat app's (moqui.chat.verifyShownBy), nor My devices, which lists them all
         shellVerifyFlows() {
             const crypto = moqui.crypto;
@@ -611,7 +611,7 @@ module.exports = {
             // the phone's contacts name numbers and are found in a new chat (§9.2), read on the phone only
             if (state.contacts !== undefined) rows.push({ key: 'contacts', ok: state.contacts === true, label: t("Names from the phone's contacts"),
                 caption: state.contacts === true ? '' : t('Allow contacts to see names on texts and find people as you type'), fix: 'contacts' });
-            // the server's contact books in the phone's contacts, both ways (plans/Comms-Messaging2.md §4): only where the
+            // the server's contact books in the phone's contacts, both ways (plans/archive/Comms-Messaging2.md §4): only where the
             // server has them (mr-mantle); off, on with the last sync, or what stopped it. A password the server no longer
             // takes (revoked, or the device key ended) or contacts no longer allowed: turned on again here
             const sync = state.contactsSync;
@@ -629,7 +629,7 @@ module.exports = {
                     fix: 'contactsSync', fixLabel: again ? t('Turn on') : t('Turn off'),
                     run: () => (again ? this.turnContactsOn() : this.turnContactsOff()) });
             }
-            // the phone APK's (plans/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
+            // the phone APK's (plans/archive/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
             // default texting app, the SIM's texts on the server, and the default phone app. A role is offered only while
             // an account is signed in; the app's own dialog says what it means before Android's
             const sim = state.sim;
@@ -1173,7 +1173,7 @@ module.exports = {
                 desktop.dialAccount(!!json.phoneActive && Array.isArray(json.callerIdList) && json.callerIdList.length > 0);
             }, () => null);
         },
-        // The server's contact books in the phone's contacts (plans/Comms-Messaging2.md §4; the mobile app's contactsSync*):
+        // The server's contact books in the phone's contacts (plans/archive/Comms-Messaging2.md §4; the mobile app's contactsSync*):
         // turned on after the user confirms who they are (the server makes this phone's own password only after a recent
         // sign-in, which a new device key does not have), and once more if the server still asks; the phone asks for the
         // contacts permissions itself, after its dialog that says why. Off removes the synced contacts from the phone.
@@ -1206,7 +1206,7 @@ module.exports = {
                 ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
                 .onOk(() => Promise.resolve(desktop.contactsSyncOff()).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
         },
-        // The phone APK's roles (plans/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
+        // The phone APK's roles (plans/archive/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
         // the role means (texts: RCS falls back to SMS and MMS; calls: emergency calls stay with the carrier), then Android
         // asks; the row is read again after
         simRole(role) {

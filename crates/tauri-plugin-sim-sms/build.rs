@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Tauri plugin build (plans/Comms-Messaging2.md §2, the phone APK): no commands of its own (the shell's `sim_*`
+//! The Tauri plugin build (plans/archive/Comms-Messaging2.md §2, the phone APK): no commands of its own (the shell's `sim_*`
 //! are moqui-mobile's). For an Android target it copies Tauri's Android API into `android/.tauri` and prints the
 //! crate's `android_library_path`, which moqui-mobile's tauri-build writes into the app's Gradle project as a library
 //! the app depends on; a build without the feature runs no build script here, so the library is not in the APK.

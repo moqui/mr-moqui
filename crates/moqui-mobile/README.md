@@ -116,7 +116,7 @@ Without the variable, the app has no such filter and takes no web link.
 ## The phone APK
 
 A second build, a direct download and not on Google Play: the default APK plus the phone's SIM texts as Android's
-default SMS app and the app as its default phone app ([Comms-Messaging2 §2, §3](../../plans/Comms-Messaging2.md)).
+default SMS app and the app as its default phone app ([Comms-Messaging2 §2, §3](../../plans/archive/Comms-Messaging2.md)).
 Their Android parts are the libraries of two plugin crates, [tauri-plugin-sim-sms](../tauri-plugin-sim-sms/README.md)
 and [tauri-plugin-sim-dialer](../tauri-plugin-sim-dialer/README.md), members of this workspace and optional
 dependencies behind the features `sim-sms`, `sim-dialer` and `phone` (both). A build without them merges none of their

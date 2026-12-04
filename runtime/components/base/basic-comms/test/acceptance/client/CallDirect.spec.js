@@ -125,7 +125,7 @@ feature("a one-to-one call goes peer to peer, and ringing a third person moves i
     }
 })
 
-// Move to this device on the direct path (plans/Comms-Messaging2.md §1): the callee takes the call to a second page of
+// Move to this device on the direct path (plans/archive/Comms-Messaging2.md §1): the callee takes the call to a second page of
 // theirs; it connects to the caller's page peer to peer while the first page's connection goes on, the first page's leg
 // leaves once the new one's media is connected, and the call never goes to the media server.
 feature("moving a direct call to another device keeps it on the direct path", {

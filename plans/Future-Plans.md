@@ -93,7 +93,7 @@ After them:
   `CbtSignal`, each Signal chat and group a room of the bridge's owner, behind a cargo feature and marked experimental;
   a call shows "open Signal". The server decrypts and stores bridged messages, and the room says so ("Your server can
   read them"); Signal can change its protocol or unlink a device idle for a few weeks. Left out of Comms-Messaging2 on
-  2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](Comms-Messaging2.md#7-decisions)):
+  2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](archive/Comms-Messaging2.md#7-decisions)):
   MR Moqui does not bundle `signal-cli`, the operator installs and runs it as a service at an address the bridge names,
   and a System screen shows its health.
 - **History imports** ([its §15](archive/Comms-Messaging.md#15-moving-history-in)): GroupMe's whole history (phase 14

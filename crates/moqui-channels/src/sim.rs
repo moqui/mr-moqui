@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's SIM texts (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): adapter `sim`, of a `CbtSim` bridge,
+//! The phone's SIM texts (plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md): adapter `sim`, of a `CbtSim` bridge,
 //! one phone install of a user whose texts the phone APK syncs to the server. It has no network of its own: the phone
 //! posts what it takes in to `/qapps/simIn` (`org.moqui.chat.SimServices`, `Sim.js`), and takes what goes out from
 //! `/qapps/simOutbox`.

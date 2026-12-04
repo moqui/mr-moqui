@@ -1541,7 +1541,7 @@ fn a_place_refused_by_a_403_fails_with_its_reason_and_a_bare_403_is_held() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The phone APK's SIM texts and a send's answer (plans/Comms-Messaging2.md §2): `simIn` as multipart with the files at
+/// The phone APK's SIM texts and a send's answer (plans/archive/Comms-Messaging2.md §2): `simIn` as multipart with the files at
 /// the indexes the items name, `simSent` as a form; each removed once answered, a refusal held or failed as another.
 #[test]
 fn the_phones_sim_texts_and_a_sends_answer_are_posted_with_their_files() {

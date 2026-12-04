@@ -2522,7 +2522,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="groupme-self-service" type="boolean-expandable" default="true"/>
             <xs:attribute name="imessage-self-service" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users connect their own Mac's iMessage (BlueBubbles Server) in Settings,
-                    Chat; false leaves an iMessage bridge to an administrator (plans/Comms-Messaging2.md §5).</xs:documentation></xs:annotation>
+                    Chat; false leaves an iMessage bridge to an administrator (plans/archive/Comms-Messaging2.md §5).</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="jmp-client-node-max" type="non-neg-int-expandable" default="50">
                 <xs:annotation><xs:documentation>The JMP numbers whose JID is kept on another server (adapter sms-jmp-client)
@@ -2534,7 +2534,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="sim-sync" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users sync their phone's SIM texts to the server as rooms (the phone
-                    APK's "Texts on the server", plans/Comms-Messaging2.md §2); false refuses the phone's check-in and its
+                    APK's "Texts on the server", plans/archive/Comms-Messaging2.md §2); false refuses the phone's check-in and its
                     texts.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="sim-send-wait-hours" type="non-neg-int-expandable" default="72">

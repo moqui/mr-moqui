@@ -53,7 +53,7 @@ str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"]
 sframe = { version = "2.1.0", default-features = false, features = ["rust-crypto"] }
 # moqui-client logs through tracing: with no subscriber its events go to log, so to logcat.
 tracing = { version = "0.1", features = ["log"] }
-# The phone APK's SIM texts and default phone app (plans/Comms-Messaging2.md §2, §3): Tauri plugin crates whose Android
+# The phone APK's SIM texts and default phone app (plans/archive/Comms-Messaging2.md §2, §3): Tauri plugin crates whose Android
 # libraries are in the APK only with their feature (an optional dependency that is off runs no build script), so the
 # default APK asks for no SMS, call or phone permission. Members of this workspace (below).
 tauri-plugin-sim-sms = { path = "../tauri-plugin-sim-sms", optional = true }
@@ -73,7 +73,7 @@ rustls-platform-verifier = "0.7"
 moqui-rtc = { path = "../moqui-rtc" }
 
 [features]
-# The phone's SIM texts as Android's default SMS app (plans/Comms-Messaging2.md §2).
+# The phone's SIM texts as Android's default SMS app (plans/archive/Comms-Messaging2.md §2).
 sim-sms = ["dep:tauri-plugin-sim-sms"]
 # The app as Android's default phone app (§3).
 sim-dialer = ["dep:tauri-plugin-sim-dialer"]

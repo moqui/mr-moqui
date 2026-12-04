@@ -1,4 +1,4 @@
-// A room's invite links and the join page in a browser (plans/archive/Comms-Messaging.md §18.3 phase 17; plans/Comms-Messaging2.md
+// A room's invite links and the join page in a browser (plans/archive/Comms-Messaging.md §18.3 phase 17; plans/archive/Comms-Messaging2.md
 // §1 Tests): chat.walk.a, the owner of a private room, makes a link that needs approval in the room menu's Invite links (its
 // label, its Approval chip and its QR code with the link's address); chat.walk.b opens the link's page, /join/<token>, sees
 // the room's name and member count and asks to join with a note; chat.walk.a's room says one person asks to join, Review

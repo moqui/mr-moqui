@@ -167,7 +167,7 @@ module.exports = {
                 if (json.errors) moqui.notifyMessages([], json.errors);
                 else if (json.warning) moqui.notifyMessages([{ type: 'warning', message: json.warning }]);
                 // a number blocked or unblocked on the phone APK: its own copy of the Blocked list follows at once
-                // (plans/Comms-Messaging2.md §3; the app's sim_state refreshScreening)
+                // (plans/archive/Comms-Messaging2.md §3; the app's sim_state refreshScreening)
                 const sim = window.moquiDesktop && window.moquiDesktop.sim;
                 if (!json.errors && (op === 'blockNumber' || op === 'unblockNumber') && sim && typeof sim.state === 'function') {
                     Promise.resolve(sim.state({ refreshScreening: true })).catch(() => null);

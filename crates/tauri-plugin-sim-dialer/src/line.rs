@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The line a call goes on (plans/Comms-Messaging2.md §3, The Dialer and the line), pure: the lines the Dialer offers
+//! The line a call goes on (plans/archive/Comms-Messaging2.md §3, The Dialer and the line), pure: the lines the Dialer offers
 //! (each SIM, each of the user's numbers on the provider, and a Moqui call only when the person picked is a user: chat
 //! never links a typed number to a user) and the default among them, worked out from the merged call log and kept
 //! nowhere: the line of the latest call with that person, else of the user's latest call, else the first SIM.

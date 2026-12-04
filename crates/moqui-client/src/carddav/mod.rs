@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's contacts sync with the server's CardDAV books (plans/Comms-Messaging2.md §4): the network part of one
+//! The phone's contacts sync with the server's CardDAV books (plans/archive/Comms-Messaging2.md §4): the network part of one
 //! sync of Android's sync adapter. Android's side (`ContactsSyncAdapter`) reads the account's groups and raw contacts as
 //! JSON ([`LocalState`]), calls [`sync_account`] through JNI, and applies the [`Plan`] it answers to `ContactsContract`.
 //!

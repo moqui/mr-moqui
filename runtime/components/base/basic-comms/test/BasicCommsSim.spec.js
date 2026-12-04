@@ -1,4 +1,4 @@
-// The phone's SIM texts on the server (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's /qapps
+// The phone's SIM texts on the server (plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's /qapps
 // calls, a device key's alone with its install id. simBridge makes the user's bridge of the install (the same after a
 // new key; refused with chat@sim-sync false, and turned off); simIn takes only the item fields of the design (an item
 // with another field, a file address, a file over the limit or another item's refused alone, the rest taken; a post over

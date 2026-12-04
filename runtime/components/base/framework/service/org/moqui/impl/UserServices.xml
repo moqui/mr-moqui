@@ -1433,7 +1433,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="forThisDevice" type="Boolean" default="false"><description>Bind it to the device key this
                 request signed in with (UserAppPassword.deviceLoginKey): refused without one; the password is then
                 refused once the key ends, is revoked with it and moves to its renewal (the phone's contacts sync,
-                plans/Comms-Messaging2.md §4)</description></parameter>
+                plans/archive/Comms-Messaging2.md §4)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="appPasswordId"/>

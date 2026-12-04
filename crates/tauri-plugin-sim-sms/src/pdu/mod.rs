@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The MMS PDUs (plans/Comms-Messaging2.md §2, *MMS PDUs*), written from OMA-MMS-ENC 1.2 and 1.3 and WAP-230 (WSP),
+//! The MMS PDUs (plans/archive/Comms-Messaging2.md §2, *MMS PDUs*), written from OMA-MMS-ENC 1.2 and 1.3 and WAP-230 (WSP),
 //! with no outside crate: Android's `SmsManager.sendMultimediaMessage` and `downloadMultimediaMessage` do the carrier
 //! and APN part, and take and give the PDUs' bytes.
 //!

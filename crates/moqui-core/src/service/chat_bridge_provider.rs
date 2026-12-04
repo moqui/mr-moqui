@@ -23,7 +23,7 @@
 //!   outbound bridge of the room whose business sender may send read receipts tells the other side that their latest
 //!   message was read, only once the marker reached it ([`super::ChatBridgeAdapter::read`]: Sinch's RCS). Only for a user who chose to
 //!   ([`RCS_READ_PREFERENCE`] Y, and their read receipts not off), once for each message of theirs on this node; nothing
-//!   is kept or retried, and a bridge whose receipt fails is logged and the next goes on (plans/Comms-Messaging2.md §1).
+//!   is kept or retried, and a bridge whose receipt fails is logged and the next goes on (plans/archive/Comms-Messaging2.md §1).
 //! - `clean#ProviderContent` and [`sweep_contents`], once a day from the delivery worker: the contents an adapter made
 //!   at its network for a send (a Twilio Content resource of a rich message, `ChatBridgeDelivery.providerContentId`)
 //!   still named on a delivery whose last attempt was more than [`CONTENT_SWEEP_AGE_MILLIS`] ago (its message's final

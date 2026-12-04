@@ -174,7 +174,7 @@ class MainActivity : TauriActivity() {
     CallAudio.changed(null)
     // the contacts allowed in Android's settings while the app was away: the page names its phone rooms again
     PhoneBook.check(this)
-    // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/Comms-Messaging2.md §4)
+    // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/archive/Comms-Messaging2.md §4)
     ContactsSync.onFront(this)
     askForCallsOnce()
     tellForceStopOnce()

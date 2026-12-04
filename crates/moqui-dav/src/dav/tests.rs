@@ -227,7 +227,7 @@ fn an_app_password_logs_a_device_in_and_the_web_password_does_not() {
     );
 }
 
-/// The phone's contacts sync (plans/Comms-Messaging2.md §4): a `carddav` app password opens the user's address books
+/// The phone's contacts sync (plans/archive/Comms-Messaging2.md §4): a `carddav` app password opens the user's address books
 /// alone, `/dav/addressbooks/<username>/` and below, and no other path (another user's books are not found); a `dav` one
 /// opens them too.
 #[test]

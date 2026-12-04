@@ -900,7 +900,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- RCS only for the room (plans/Comms-Messaging2.md §1; ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
+    <!-- RCS only for the room (plans/archive/Comms-Messaging2.md §1; ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
     <transition name="setRoomRcsOnly">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly').parameters({chatRoomId: chatRoomId || '',

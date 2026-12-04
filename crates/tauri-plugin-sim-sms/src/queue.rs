@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The crate's own queue of texts for the server (plans/Comms-Messaging2.md §2, *In*): a provider row becomes one or
+//! The crate's own queue of texts for the server (plans/archive/Comms-Messaging2.md §2, *In*): a provider row becomes one or
 //! two `sim-in` items ([`pending_of`]), kept in the state file, and the queue feeds the outbox at most
 //! [`SIM_IN_AT_ONCE`] operations of the account at a time ([`pump`]), so the outbox's 50 always have room for the
 //! user's chat sends and a full outbox only leaves a text here.

@@ -40,7 +40,7 @@
 //! discard, which never holds up another operation. Below `clientApi` 4 the MD4 behavior stays: no `seen`,
 //! `baseStamp` or chunks.
 //!
-//! The phone APK's own (plans/Comms-Messaging2.md §2): a `sim-in` goes to `/qapps/simIn` (multipart with its files,
+//! The phone APK's own (plans/archive/Comms-Messaging2.md §2): a `sim-in` goes to `/qapps/simIn` (multipart with its files,
 //! `file0` on, else a form), a `sim-sent` to `/qapps/simSent`; each answered is removed (the server drops a repeat by
 //! its ids), and a refusal fails as any other.
 //!
@@ -82,7 +82,7 @@ const HELD: &str = "Waiting for a sign-in";
 const FILES_FOR_MS: i64 = 20 * 3600 * 1000;
 /// Maps' save of a place (`Maps/Browse.xml` `savePlace`), which takes a place saved offline once by its `clientRef`.
 const MAP_PLACE_PATH: &str = "/apps/maps/Browse/savePlace";
-/// The phone's SIM texts and a send's answer (plans/Comms-Messaging2.md §2), taken only from the bridge's own phone.
+/// The phone's SIM texts and a send's answer (plans/archive/Comms-Messaging2.md §2), taken only from the bridge's own phone.
 const SIM_IN_PATH: &str = "/qapps/simIn";
 const SIM_SENT_PATH: &str = "/qapps/simSent";
 /// A file larger than this goes in chunks, with a server at `clientApi` 4: the server's least chunk but the last
@@ -828,7 +828,7 @@ fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
     )
 }
 
-/// The phone's texts of one SIM thread (plans/Comms-Messaging2.md §2): `installId`, `items` (their JSON), `importDone`
+/// The phone's texts of one SIM thread (plans/archive/Comms-Messaging2.md §2): `installId`, `items` (their JSON), `importDone`
 /// when the import ends with them, and each of the operation's files as `file0` on, in their order (an item names its
 /// files by those indexes). Done when the server answered: it keeps each message once by its ids, and answers each item
 /// (one it does not take is `rejected` in its `outcomeList`, logged here; the rest are taken), so a repeat adds nothing.
@@ -907,7 +907,7 @@ fn send_sim_in(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
     }
 }
 
-/// The phone's answer for a delivery of the server's (plans/Comms-Messaging2.md §2): sent, failed, uncertain or
+/// The phone's answer for a delivery of the server's (plans/archive/Comms-Messaging2.md §2): sent, failed, uncertain or
 /// delivered, with the provider row's id and Android's code. Done when the server answered.
 fn send_sim_sent(job: &Job<'_>, payload: &Value) -> Outcome {
     if !job.server.sim_queue() {

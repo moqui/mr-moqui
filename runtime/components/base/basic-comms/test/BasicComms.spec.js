@@ -236,7 +236,7 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const self = store("add", ec.user.userId)
         const nobody = store("add", "NO_SUCH_USER")
         const prefs = prefsNow()
-        // read receipts to people texting a business RCS number (plans/Comms-Messaging2.md §1): off until chosen
+        // read receipts to people texting a business RCS number (plans/archive/Comms-Messaging2.md §1): off until chosen
         sys(() => call("org.moqui.comms.ChatScreenServices.store#ChatPrefs", {rcsReadReceipts: "Y"}))
         const rcsOn = prefsNow().rcsReadReceipts
         // a radio of the user's (docs/interfaces/Chat-Mesh.md), linked as the adapter links one: Settings, Chat shows Mesh

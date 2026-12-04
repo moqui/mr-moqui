@@ -437,7 +437,7 @@ feature("a new device of the same user reads older messages only after restoring
     }
 })
 
-// The SDK's key forwarding (plans/Comms-Messaging2.md §1 Tests, T1; the gap of Comms-Messaging phase 12): chat.crypto.b has no key
+// The SDK's key forwarding (plans/archive/Comms-Messaging2.md §1 Tests, T1; the gap of Comms-Messaging phase 12): chat.crypto.b has no key
 // backup. A message chat.crypto.a sent before b's newest device existed reaches that device once b's first device verifies it by
 // emoji: as the new device fails to read it, the SDK asks b's devices for the room key (m.room_key_request), and the first, now
 // verified, forwards it (m.forwarded_room_key) over Olm. Nothing is restored from a backup: b has none. The new device does not

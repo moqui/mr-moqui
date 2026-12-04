@@ -13,7 +13,7 @@
  */
 
 //! Contacts as vCard text, shared by the server's `VCard` tool (moqui-dav's `pim`) and the phone's CardDAV client
-//! (`crates/moqui-client/src/carddav`), so both read and write cards with the same code (plans/Comms-Messaging2.md §4,
+//! (`crates/moqui-client/src/carddav`), so both read and write cards with the same code (plans/archive/Comms-Messaging2.md §4,
 //! PHOTO).
 //!
 //! - [`line`]: content lines (RFC 5545 and 6350): unfolding, parameters, escapes, quoted-printable, folding. The

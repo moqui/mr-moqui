@@ -18,7 +18,7 @@ but the bridge and this server read the messages they pass on."
 
 Without a Mac, iPhone users still get texts (SMS and MMS) from the user's number, as before.
 
-The design is [plans/Comms-Messaging2.md](../../plans/Comms-Messaging2.md) §5.
+The design is [plans/archive/Comms-Messaging2.md](../../plans/archive/Comms-Messaging2.md) §5.
 
 - **Rust:** `crates/moqui-channels/src/bluebubbles/` (adapter `bluebubbles`, the `imessage` build feature, in Maximal
   only): `mod.rs` (the settings, sends, file fetches, the webhook, `check#Server`), `api.rs` (BlueBubbles' REST API),

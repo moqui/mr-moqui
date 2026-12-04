@@ -223,7 +223,7 @@ pub(crate) fn keys_for(
     Ok(made)
 }
 
-/// The SIM room a chat clear names (`{kind: clear, simRoom}`, plans/Comms-Messaging2.md §2): the server sends the phone
+/// The SIM room a chat clear names (`{kind: clear, simRoom}`, plans/archive/Comms-Messaging2.md §2): the server sends the phone
 /// of a synced SIM room the room's clear when its user reads it elsewhere, with the room's key (`+<E.164>`, `x:<sender>`,
 /// `g:<hash>`), which the SIM texts take to mark the thread read and cancel its notification. None for any other push.
 pub(crate) fn sim_clear_of(opened: &serde_json::Value) -> Option<serde_json::Value> {

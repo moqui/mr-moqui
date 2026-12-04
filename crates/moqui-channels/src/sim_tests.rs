@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `sim` adapter (plans/Comms-Messaging2.md §2) on an in-memory facade, with a recording push and a test's clock: a
+//! The `sim` adapter (plans/archive/Comms-Messaging2.md §2) on an in-memory facade, with a recording push and a test's clock: a
 //! send waits for the phone and pushes it once a bridge in 5 minutes, never a signed-out phone; a delivery waiting past
 //! 2 minutes marks the bridge not connected, once; one past `chat@sim-send-wait-hours` fails `phoneUnreachable`; a
 //! file the phone posted is read once from the server's store, and nothing else is fetched.

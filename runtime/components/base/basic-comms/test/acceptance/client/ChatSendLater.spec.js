@@ -1,4 +1,4 @@
-// Send later and Remind me in a browser (plans/archive/Comms-Messaging.md §18.3 phase 15; plans/Comms-Messaging2.md §1 Tests):
+// Send later and Remind me in a browser (plans/archive/Comms-Messaging.md §18.3 phase 15; plans/archive/Comms-Messaging2.md §1 Tests):
 // chat.walk.a writes in a plain private room and schedules the message from Send's menu (a right click on Send, a long press
 // on a phone) and a second from More ways to send, each at a time the When dialog offers; the composer clears and the bar
 // over it says when, then that two are scheduled. The bar opens the room's scheduled list: one message's text is edited, the

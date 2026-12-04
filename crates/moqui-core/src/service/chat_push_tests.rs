@@ -621,7 +621,7 @@ fn a_read_on_another_device_sends_no_push_and_a_clear() {
     assert_eq!(number(&out, "droppedCount"), 1);
 }
 
-/// A SIM room (plans/Comms-Messaging2.md §2): the phone of its `CbtSim` bridge (the bridge's `deviceLoginKey`) gets
+/// A SIM room (plans/archive/Comms-Messaging2.md §2): the phone of its `CbtSim` bridge (the bridge's `deviceLoginKey`) gets
 /// none of the room's message pushes, since it notified from the SIM already, but a clear of its owner's read, which it
 /// was never sent a push of; the owner's other devices as before.
 #[test]
@@ -1498,7 +1498,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     assert_eq!(said["senderAvatarUrl"], url.as_str());
 }
 
-/// The phone's contacts name a text's sender (plans/Comms-Messaging2.md §4): a push of an outside sender whose id is an
+/// The phone's contacts name a text's sender (plans/archive/Comms-Messaging2.md §4): a push of an outside sender whose id is an
 /// E.164 number (an SMS or RCS bridge's) carries it as `senderAddress`, in the payload that goes sealed; no other id.
 #[test]
 fn a_push_carries_an_outside_senders_number() {
@@ -2110,7 +2110,7 @@ fn a_test_push_goes_the_full_path_to_the_device() {
 }
 
 /// A ring to a device with keys has its caller and call sealed: only its kind and registration in clear text. A phone
-/// leg's number (`callerNumber`, plans/Comms-Messaging2.md §4) is in the sealed part alone: a device without keys gets
+/// leg's number (`callerNumber`, plans/archive/Comms-Messaging2.md §4) is in the sealed part alone: a device without keys gets
 /// none.
 #[test]
 fn a_ring_to_a_keyed_device_is_sealed() {
@@ -2156,7 +2156,7 @@ fn a_ring_to_a_keyed_device_is_sealed() {
     assert_eq!(unified["callerNumber"], "+18015550142");
 }
 
-/// A contacts change (plans/Comms-Messaging2.md §4) is a normal-priority data message of its kind and registration,
+/// A contacts change (plans/archive/Comms-Messaging2.md §4) is a normal-priority data message of its kind and registration,
 /// sealed as a notification is, with one collapse key per device; never a title or a link.
 #[test]
 fn a_contacts_change_is_a_quiet_sealed_message() {
@@ -2193,7 +2193,7 @@ fn a_contacts_change_is_a_quiet_sealed_message() {
     );
 }
 
-/// A SIM bridge's send (plans/Comms-Messaging2.md §2) is a high-priority data message of its kind, registration and
+/// A SIM bridge's send (plans/archive/Comms-Messaging2.md §2) is a high-priority data message of its kind, registration and
 /// bridge, sealed as a notification is, with one collapse key a bridge; never a title or a link.
 #[test]
 fn a_sim_send_is_an_urgent_sealed_message_of_its_bridge() {

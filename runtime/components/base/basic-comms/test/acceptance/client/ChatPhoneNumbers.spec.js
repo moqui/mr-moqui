@@ -1,4 +1,4 @@
-// Phone numbers in Chat in a browser (plans/archive/Comms-Messaging.md §18.3 phase 18 and §9; plans/Comms-Messaging2.md §1 Tests):
+// Phone numbers in Chat in a browser (plans/archive/Comms-Messaging.md §18.3 phase 18 and §9; plans/archive/Comms-Messaging2.md §1 Tests):
 // chat.walk.a, the owner of a plain private room, adds an outside number in the members pane's Add by phone number, with
 // the person's name and their consent (Add waits for it), on chat.walk.a's number for room texts; the member is listed by
 // name, number and the number they get texts from, with the welcome text not sent (the walk's SMS bridge is disabled), the

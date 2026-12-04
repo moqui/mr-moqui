@@ -89,7 +89,7 @@ object Push {
     }
 
     /**
-     * Whether `kind` is a push of the phone APK's plugins (plans/Comms-Messaging2.md §2: `simSend`, which starts the SIM
+     * Whether `kind` is a push of the phone APK's plugins (plans/archive/Comms-Messaging2.md §2: `simSend`, which starts the SIM
      * texts' take of what the desktop sent through the phone): any kind starting with `sim`. The app names no plugin
      * class (it builds without them), so Rust hands it on ([Native.pluginPush]), or drops it in a build without one.
      */
@@ -128,7 +128,7 @@ object Push {
             }
             return
         }
-        // a contact book this phone syncs changed (plans/Comms-Messaging2.md §4): taken before the chat's hand-off, which
+        // a contact book this phone syncs changed (plans/archive/Comms-Messaging2.md §4): taken before the chat's hand-off, which
         // drops a kind it does not know. Opened for its account, as a sealed ring is; with nothing sealed (a registration
         // without push keys) every account with the sync on syncs
         if (kind == "contactsChanged") {
@@ -192,7 +192,7 @@ object Push {
     fun onOpened(context: Context, opened: JSONObject, received: Long = System.currentTimeMillis()) {
         val app = context.applicationContext
         val kind = opened.optString("kind", "")
-        // a contact book of the account the keys proved changed: its sync now, expedited (plans/Comms-Messaging2.md §4)
+        // a contact book of the account the keys proved changed: its sync now, expedited (plans/archive/Comms-Messaging2.md §4)
         if (kind == "contactsChanged") {
             val account = ChatRules.accountId(opened.optString("account", "")) ?: return
             ContactsSync.requestSync(app, account)

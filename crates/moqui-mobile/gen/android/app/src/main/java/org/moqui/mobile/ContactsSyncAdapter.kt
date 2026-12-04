@@ -13,7 +13,7 @@ import android.util.Log
 /**
  * The contacts sync adapter (`res/xml/syncadapter.xml`: com.android.contacts, the app's account type, uploads), in
  * [ContactsSyncService]: Android runs [onPerformSync] on a thread of its own, one sync at a time, and the sync itself is
- * [ContactsSync.perform] (plans/Comms-Messaging2.md §4).
+ * [ContactsSync.perform] (plans/archive/Comms-Messaging2.md §4).
  */
 class ContactsSyncAdapter(context: Context) : AbstractThreadedSyncAdapter(context, true, false) {
     override fun onPerformSync(

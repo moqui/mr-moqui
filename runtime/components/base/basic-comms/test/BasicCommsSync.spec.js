@@ -202,7 +202,7 @@ feature("the client config names what the app's inbox source supports offline, i
     when() {
         ec.user.internalLoginUser(OWNER)
         // the hosts a server page may reach through the app are the conf's (client-pages), and the contact books
-        // (dav-server@contact-services, mr-mantle's) give the phone's contacts sync its address (plans/Comms-Messaging2.md
+        // (dav-server@contact-services, mr-mantle's) give the phone's contacts sync its address (plans/archive/Comms-Messaging2.md
         // §4), on the same render
         const str = withConf("dav-server@contact-services", "mantle.party.ContactDavServices", () =>
             withConf("client-pages@web-hosts", "api.example.com, *.cdn.example.org", () =>

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone APK's plugins seen from the app (plans/Comms-Messaging2.md §2, §3, the phone APK): the SIM texts
+//! The phone APK's plugins seen from the app (plans/archive/Comms-Messaging2.md §2, §3, the phone APK): the SIM texts
 //! (`tauri-plugin-sim-sms`, feature `sim-sms`) and the default phone app (`tauri-plugin-sim-dialer`, feature
 //! `sim-dialer`), which `phone` turns on together. A build without one has the same API here, answering
 //! `{unavailable: true}`, so the commands and the native code need no `cfg` of their own.

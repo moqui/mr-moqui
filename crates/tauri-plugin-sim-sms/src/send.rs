@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Sending on the SIM (plans/Comms-Messaging2.md §2, *Sending* and *Out*): the server's deliveries, taken from
+//! Sending on the SIM (plans/archive/Comms-Messaging2.md §2, *Sending* and *Out*): the server's deliveries, taken from
 //! `/qapps/simOutbox` (each file by `/qapps/simFile`) and answered by `sim-sent` operations to `/qapps/simSent`, and
 //! the phone's own (the page's, a notification's Reply, `RESPOND_VIA_MESSAGE`).
 //!

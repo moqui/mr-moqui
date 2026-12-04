@@ -1169,7 +1169,7 @@ along with this software (see the LICENSE.md file). If not, see
             message from the mesh came, epoch milliseconds; null for none). A mapping to a mesh channel (ch:...) says which
             kind (CM16), meshChannel public (ch:Public: everyone on the mesh), hashtag (ch:#name: its name is its secret) or
             private (its secret in the bridge's configuration): shared with everyone who has the channel's secret; null
-            for any other mapping. A SIM bridge's entry (adapter sim, plans/Comms-Messaging2.md §2) has phone {lastSeenDate
+            for any other mapping. A SIM bridge's entry (adapter sim, plans/archive/Comms-Messaging2.md §2) has phone {lastSeenDate
             (its phone's last post, epoch milliseconds), signedOut (not connected because its device key is gone),
             pushService (false: the phone has no push service and checks every 15 minutes)}, for the room's line; null for
             any other. The caller has checked access.</description>
@@ -2672,7 +2672,7 @@ along with this software (see the LICENSE.md file). If not, see
                 get#Timeline as mesh</description></parameter>
             <parameter name="sentDate" type="Long"><description>Authorization disabled, with sourceChatBridgeId only (an
                 external actor's or the owner's echo): when the network says it was sent, epoch milliseconds, kept as the
-                event's sentDate (never later than now; a SIM text keeps its phone's time, plans/Comms-Messaging2.md §2)</description></parameter>
+                event's sentDate (never later than now; a SIM text keeps its phone's time, plans/archive/Comms-Messaging2.md §2)</description></parameter>
             <parameter name="backfill" type="Boolean" default="false"><description>Authorization disabled, with
                 sourceChatBridgeId only: an old message a bridge brings in (a SIM import, a text the phone held): it
                 notifies nobody (no device push, no mention notification), and a member who had read every message before
@@ -2950,7 +2950,7 @@ along with this software (see the LICENSE.md file). If not, see
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
             if (privateText) content.privateText = true
-            // its own way on an RCS bridge, over the room's and the bridge's (plans/Comms-Messaging2.md §1)
+            // its own way on an RCS bridge, over the room's and the bridge's (plans/archive/Comms-Messaging2.md §1)
             if (!ciphertext && (rcsOnly === true || rcsOnly === false)) content.rcsOnly = rcsOnly
             // a message two apps carried by mesh with no server, filed later (MeshServices.file#DirectMessages)
             if (meshOrigin && ec.artifactExecution.authzDisabled()) content.mesh = meshOrigin
@@ -3666,7 +3666,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (others.length && !receiptsOff.length) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId,
                 userIdList: others, message: {kind: 'read', chatRoomId: chatRoomId, userId: me, lastReadEventSeq: next}}).call()
             // the person of a business RCS room sees it read, when the user chose that (CHAT_RCS_READ_RECEIPTS Y,
-            // plans/Comms-Messaging2.md §1), never holding this read up
+            // plans/archive/Comms-Messaging2.md §1), never holding this read up
             if (!markUnread && !receiptsOff.length && ec.user.getPreference('CHAT_RCS_READ_RECEIPTS') === 'Y') {
                 const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
                         .selectField('chatBridgeId').disableAuthz().list()).map((row) => row.chatBridgeId)

@@ -1,7 +1,7 @@
 # tauri-plugin-sim-sms
 
 The phone's SIM texts: the mobile app as Android's default SMS app, in the phone APK only (`crates/moqui-mobile`'s
-`sim-sms` feature, which `phone` turns on). The design is [Comms-Messaging2 §2](../../plans/Comms-Messaging2.md#2-the-phones-sim-texts-sim-sms);
+`sim-sms` feature, which `phone` turns on). The design is [Comms-Messaging2 §2](../../plans/archive/Comms-Messaging2.md#2-the-phones-sim-texts-sim-sms);
 the server's side and the calls between them are [docs/interfaces/SIM.md](../../docs/interfaces/SIM.md).
 
 - **Rust** (`src/`): the `SimHost` the app implements (moqui-mobile's `src/sim.rs`) and the entry points of the shell's

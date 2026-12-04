@@ -26,7 +26,7 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
- * The default phone app's in-call service (plans/Comms-Messaging2.md §3): Telecom binds it for the app as the default
+ * The default phone app's in-call service (plans/archive/Comms-Messaging2.md §3): Telecom binds it for the app as the default
  * dialer (`IN_CALL_SERVICE_UI`, the manifest) and hands it every managed call: the SIM's carrier calls, an emergency
  * call too when Telecom gives it one. Not the app's own self-managed Moqui and provider calls (no
  * `INCLUDE_SELF_MANAGED_CALLS`), so those never show twice. `IN_CALL_SERVICE_RINGING` is false: Telecom rings, so do

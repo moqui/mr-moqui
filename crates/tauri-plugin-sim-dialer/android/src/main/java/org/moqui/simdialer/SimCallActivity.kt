@@ -31,7 +31,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * The carrier call screen (plans/Comms-Messaging2.md §3, The call screen): native views and no WebView, shown over the
+ * The carrier call screen (plans/archive/Comms-Messaging2.md §3, The call screen): native views and no WebView, shown over the
  * lock screen (`showWhenLocked` and `turnScreenOn` from Android 8.1, the window flags on 8.0), so it works with no
  * account signed in, no network and no server. The ring (Answer, Decline, Reply with a text through the default SMS
  * app) and the call (mute, keypad and its tones, the audio route, hold, add call, merge, swap, end), each shown only

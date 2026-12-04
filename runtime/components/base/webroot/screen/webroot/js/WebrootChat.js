@@ -421,7 +421,7 @@
         lastInput: Date.now(),
         lastBeatIdle: 0,
 
-        // The views of the page that show another person's request to verify (plans/Comms-Messaging2.md §1): an encrypted
+        // The views of the page that show another person's request to verify (plans/archive/Comms-Messaging2.md §1): an encrypted
         // room (key room:<id>) and the Chat app (chat:<id>), each while it is shown, so that a request shows in one dialog
         // only: the Chat app's where no room shows it, the desktop and mobile shell's where neither does.
         showsVerify(key, on) {
@@ -1412,7 +1412,7 @@
             return z.formatZoned(at, { year: "numeric", month: "short", day: "numeric" });
         },
         roomIcon(room) {
-            // a SIM thread, on the phone or synced (plans/Comms-Messaging2.md §2): the SIM card
+            // a SIM thread, on the phone or synced (plans/archive/Comms-Messaging2.md §2): the SIM card
             if (room && chat.sim.isSimRoom(room)) return chat.NETWORK_ICONS.sim;
             return (room && room.record && room.record.icon) || (room && chat.ROOM_ICONS[room.roomTypeEnumId]) || "sym_o_chat";
         },
@@ -1515,7 +1515,7 @@
         // phone's contacts. rooms is a screen's reactive list, its displayName set now from what is known and again when the
         // rest comes. Never asks twice for a number; contactsChanged (the contacts allowed later) asks the phone again. A
         // room of one number also gets the contact's photo from the phone (moquiDesktop.contactPhotos, a data URL, never
-        // sent anywhere) as its avatar, room.phonePhoto (plans/Comms-Messaging2.md §4).
+        // sent anywhere) as its avatar, room.phonePhoto (plans/archive/Comms-Messaging2.md §4).
         phoneNames: {},
         contactNamesOf: {},
         contactPhotosOf: {},
@@ -1591,7 +1591,7 @@
         numberOptions(list) {
             return (list || []).map((number) => ({ value: number.phoneNumber, label: number.phoneNumber + (number.description ? " · " + number.description : "") }));
         },
-        // ---- the phone's SIM texts (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md) ----
+        // ---- the phone's SIM texts (plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md) ----
         // With the phone APK as the default texting app, Chat on the phone lists the SIM's threads among the rooms, each a
         // room sim:<threadId> whose messages come from the app (window.moquiDesktop.sim, the sim_* commands: state, threads,
         // thread, send, read, remove; each answers {unavailable: true} in a build without SIM texts, which shows nothing). They
@@ -1891,7 +1891,7 @@
         // (wayLabel), current (the room open now; a mesh way only once their radio follows it), reason (why it cannot be used
         // now) and usable (a mesh way their radio does not follow too: choosing it says how they can follow it).
         // On the phone APK, with its SIM threads shown, a person with a number and no synced SIM room also has the way
-        // "Text from this phone's SIM" (kind sim): their thread on the phone, or a new one (plans/Comms-Messaging2.md §2).
+        // "Text from this phone's SIM" (kind sim): their thread on the phone, or a new one (plans/archive/Comms-Messaging2.md §2).
         waysOf(person, currentRoomId, directEncrypted) {
             const reasons = { optedOut: tr("They replied STOP"), notConnected: tr("Not connected"), notFollowed: tr("Not followed on their radio"),
                 quiet: tr("Quiet on their radio") };
@@ -2097,7 +2097,7 @@
                 if (PATHS[one.path]) lines.push({ key: "path", label: tr("Sent as"), text: PATHS[one.path], path: one.path });
                 // the provider refused the cards and their text went (§18.3 phase 13)
                 if (one.note === "richRefused") lines.push({ key: "deliveryNote", label: tr("Sent as text"), text: tr("The provider refused the card; its text went instead.") });
-                // sent as RCS only: a phone without RCS gets nothing (plans/Comms-Messaging2.md §1)
+                // sent as RCS only: a phone without RCS gets nothing (plans/archive/Comms-Messaging2.md §1)
                 if (one.note === "rcsOnly") lines.push({ key: "deliveryNote", label: tr("RCS only"), text: tr("Sent with no SMS fallback: a phone without RCS does not get it.") });
                 // an RCS bridge's: what can read it, by the way it went (§16.5)
                 if (one.path || /^rcs-/.test(one.adapterName || "")) lines.push({ key: "encryption", label: tr("Encryption"), text: chat.rcsDetail(one.path, one.adapterName) });
@@ -2165,7 +2165,7 @@
                 return label("rcs", false, elsewhere ? detail + " " + tr("The bridge reads messages to pass them on.") : detail,
                     { text: tr("RCS Business - not end-to-end encrypted"), badge: "sym_o_verified", hint: tr("RCS message") });
             }
-            // the phone's own SIM (plans/Comms-Messaging2.md §2): SMS and MMS through the carrier, never end to end; a thread on
+            // the phone's own SIM (plans/archive/Comms-Messaging2.md §2): SMS and MMS through the carrier, never end to end; a thread on
             // the phone (simThreadId) stays there, a synced one is also kept on this server
             if (it.simThreadId || it.simNew || (bridges.length && bridges.every((bridge) => bridge.network === "sim"))) {
                 const banner = it.simThreadId || it.simNew ? tr("Not end-to-end encrypted. Texts (SMS and MMS) go through this phone's SIM and the carrier, and stay on this phone.")

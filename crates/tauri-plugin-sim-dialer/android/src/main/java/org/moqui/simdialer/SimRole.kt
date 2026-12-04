@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The default phone app's role (plans/Comms-Messaging2.md §3, Taking the role): whether the app holds it ([state]) and
+ * The default phone app's role (plans/archive/Comms-Messaging2.md §3, Taking the role): whether the app holds it ([state]) and
  * asking for it ([request], the phone check's "Default phone app" row through Rust's `sim_role_request`). The asking is
  * [SimRoleActivity]'s: the app's dialog first, then Android's role dialog, then the role's permissions not granted with
  * it. The service is never turned off at run time (Android takes the role from an app that does).

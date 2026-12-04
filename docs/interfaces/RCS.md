@@ -39,7 +39,7 @@ RCS labels ([Rich messages](#rich-messages) and below).
   `rcs-sinch`. Its numbers are given it in System, Voice, Numbers (Texts through) as an SMS bridge's are. Its first
   number is its home number (below): another is refused until the home number is the bridge's (`notHomeNumber`), and
   the home number cannot leave the bridge, or be deleted, while the bridge has others (`homeNumberInUse`). After that
-  it takes any number of ours ([plan](../../plans/Comms-Messaging2.md#1-follow-ups)). The person has one thread with
+  it takes any number of ours ([plan](../../plans/archive/Comms-Messaging2.md#1-follow-ups)). The person has one thread with
   the agent for all of them, so:
   - **Each person's own number.** An RCS message names the agent, not a number. It comes to the room of the bridge's
     number the person's latest conversation on the bridge was on (the room whose last event, theirs or ours, is the
@@ -78,7 +78,7 @@ RCS labels ([Rich messages](#rich-messages) and below).
   the person's own number of the bridge.
 - **The fallback.** `smsFallback` is true by default: a phone with no RCS gets the message as SMS, or as MMS for a
   file, from the room's number. Set it false to send RCS only; a phone with no RCS then gets nothing, and the
-  delivery fails. A room and a message choose too ([plan §1](../../plans/Comms-Messaging2.md#1-follow-ups)): a message
+  delivery fails. A room and a message choose too ([plan §1](../../plans/archive/Comms-Messaging2.md#1-follow-ups)): a message
   goes by its own choice (`content.rcsOnly`), else its room's (`ChatRoom.rcsOnly`: Y RCS only, N RCS then SMS, empty
   the bridge's), else the bridge's `smsFallback` (`sms.rs` `may_fall_back`).
   - **The room's.** Its menu's RCS only (and a line in Room settings), shown in a room with an RCS bridge:

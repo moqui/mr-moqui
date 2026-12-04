@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     dialFrom). A leading *67 or #31# is the phone's Hide my number: it is taken off and Hide my number set. The
     transitions are the screen's own (template/DialerTransitions.xml), under whichever screen and
     app mounts it. The desktop client's shell bundles it (precompiled); while its server is out of reach (moqui.connection,
-    never on the web) Call says it needs a connection. In the phone APK (plans/Comms-Messaging2.md §3, the mobile app's
+    never on the web) Call says it needs a connection. In the phone APK (plans/archive/Comms-Messaging2.md §3, the mobile app's
     moquiDesktop.sim with its dialer built) the Dialer offers a line per call (each SIM, each of the user's numbers, and a
     Moqui call when the person picked is a user; the default from the merged log, the host's sim_lines), every Call goes
     to the host first (sim_dial: a SIM call or an emergency number is placed there, at once and with no server; else the
@@ -197,7 +197,7 @@ module.exports = {
                 }, () => this.loadLines());
             }, 250);
         },
-        // ---- the phone APK (plans/Comms-Messaging2.md §3) ----
+        // ---- the phone APK (plans/archive/Comms-Messaging2.md §3) ----
         simHost() { const desktop = window.moquiDesktop; return desktop && desktop.sim ? desktop.sim : null; },
         detectPhone() {
             const sim = this.simHost();

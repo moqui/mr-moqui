@@ -853,7 +853,7 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
     const photosAsked = [];
     window.moquiDesktop = {
         contactNames: (numbers) => { asked.push(["phone", numbers]); return Promise.resolve({ "+15552224000": "Ann Phone" }); },
-        // a room of one number gets its contact's photo, only as data (plans/Comms-Messaging2.md §4)
+        // a room of one number gets its contact's photo, only as data (plans/archive/Comms-Messaging2.md §4)
         contactPhotos: (numbers) => { photosAsked.push(numbers); return Promise.resolve({ "+15552224000": "data:image/jpeg;base64,AAAA", "+15552225000": "https://example.com/x.jpg" }); },
         contactsSearch: (term) => Promise.resolve(term === "ann" ? [{ name: "Ann Phone", number: "+15552224000" }, { name: "No number" }] : [])
     };
@@ -1219,7 +1219,7 @@ test("an RCS room's label (§16.5): in transit only from the brand's verified ag
     const refused = chat.messageInfoLines(chat.messageInfo({ eventSeq: 5, sentDate: 1000, senderUserId: "ann", delivery: { state: "accepted", destinations: [
         { networkName: "RCS", state: "accepted", receipt: "delivered", path: "rcs", adapterName: "rcs-twilio", note: "richRefused" }] } }, [], { me: "ann" }), String);
     assert.deepEqual(refused.filter((line) => line.key === "deliveryNote").map((line) => line.text), ["The provider refused the card; its text went instead."]);
-    // an RCS only message (plans/Comms-Messaging2.md §1) says so, and its failure says why to a reader who sees no error
+    // an RCS only message (plans/archive/Comms-Messaging2.md §1) says so, and its failure says why to a reader who sees no error
     const only = chat.messageInfoLines(chat.messageInfo({ eventSeq: 6, sentDate: 1000, senderUserId: "ann", delivery: { state: "failed", destinations: [
         { networkName: "RCS", state: "failed", reasonCode: "rcsOnlyFailed", path: "rcs", adapterName: "rcs-sinch", note: "rcsOnly" }] } }, [], { me: "ann" }), String);
     assert.deepEqual(only.filter((line) => line.key === "deliveryNote").map((line) => line.label), ["RCS only"]);
@@ -2143,7 +2143,7 @@ test("the whole app's screen security applies at once both ways, as this account
     }
 });
 
-test("the phone's SIM texts (plans/Comms-Messaging2.md §2): their label and network, a synced room's waiting line and texts, and the threads listed only from a phone that has them, but for those a synced room shows", async () => {
+test("the phone's SIM texts (plans/archive/Comms-Messaging2.md §2): their label and network, a synced room's waiting line and texts, and the threads listed only from a phone that has them, but for those a synced room shows", async () => {
     const sim = chat.sim;
     // the label: SMS and MMS through the carrier, never end to end; a thread on the phone stays there
     const synced = chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "sim", networkName: "SIM texts", encryption: "NoneByNetwork", outbound: true }] });

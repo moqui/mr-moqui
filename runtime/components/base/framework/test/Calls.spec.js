@@ -339,7 +339,7 @@ feature("a one-to-one call goes direct unless either person always relays or a t
     }
 })
 
-// A move on the direct path (plans/Comms-Messaging2.md §1): the new leg binds direct beside the one it moves from, the
+// A move on the direct path (plans/archive/Comms-Messaging2.md §1): the new leg binds direct beside the one it moves from, the
 // call stays direct, and once its media connects the old leg leaves and the call is still direct; a second page of the same
 // person that is no move keeps the call off the direct path.
 feature("a move to another device stays on the direct path; a second page of one person that is no move does not", {

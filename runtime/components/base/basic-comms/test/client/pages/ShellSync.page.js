@@ -2046,7 +2046,7 @@ test("the notification check shows the device's state, a fix for each item that 
     }
 });
 
-// plans/Comms-Messaging2.md §3: the phone APK's carrier call bar counts from the call's start as soon as it is told (a desktop
+// plans/archive/Comms-Messaging2.md §3: the phone APK's carrier call bar counts from the call's start as soon as it is told (a desktop
 // run found it at 0:00 until the clock's first tick, the clock left at the shell's start)
 test("the call bar shows a call's time from its start at once, and goes at its end", () => {
     const shell = moqui.bundledComponent("Shell/Root");
@@ -2062,7 +2062,7 @@ test("the call bar shows a call's time from its start at once, and goes at its e
     }
 });
 
-// plans/Comms-Messaging2.md §1: the palette's Recent and Saved finds in the shell are the server's screens it opened in app
+// plans/archive/Comms-Messaging2.md §1: the palette's Recent and Saved finds in the shell are the server's screens it opened in app
 // windows, titled and with their saved finds from their menu data (as the web's), kept in the account's storage
 test("the palette's Recent and Saved finds: the screens opened in app windows, from their menu data, kept for the account", async () => {
     await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
@@ -2085,7 +2085,7 @@ test("the palette's Recent and Saved finds: the screens opened in app windows, f
     }
 });
 
-// plans/Comms-Messaging2.md §1: another person's request to verify while no encrypted room shows it: the shell asks in its own
+// plans/archive/Comms-Messaging2.md §1: another person's request to verify while no encrypted room shows it: the shell asks in its own
 // dialog where no screen shows it (Accept takes it and opens My devices; Not now cancels it), and leaves it to Chat, which
 // shows it outside an encrypted room too; never in two dialogs
 test("another person's request to verify: the shell's dialog where nothing shows it, Chat's outside an encrypted room, never both", async () => {
@@ -2130,7 +2130,7 @@ test("another person's request to verify: the shell's dialog where nothing shows
 
 // plans/archive/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
 // in and the user presses Call (nothing a link brings is called by itself); when several accounts can call and the
-// current one cannot, the user picks which; a leading *67 is Hide my number. In the phone APK (plans/Comms-Messaging2.md
+// current one cannot, the user picks which; a leading *67 is Hide my number. In the phone APK (plans/archive/Comms-Messaging2.md
 // §3, the host's sim_dial there) a long 1 with nothing typed calls the SIM's voicemail through the host; after digits it
 // is a press of 1 (9, 1, then 1 held is 911, never voicemail); a tap types 1; without the phone app the 1 has no voicemail
 test("a number the phone's dialer handed the app is filled in, never placed by itself; the user picks the account; *67 hides the number; the phone APK's long 1", async () => {

@@ -13,7 +13,7 @@
  */
 
 //! A card's flat map (as `moqui_lib::pim::vcard::parse` gives it) to Android's contact data rows and back
-//! (plans/Comms-Messaging2.md §4, `rows.rs`).
+//! (plans/archive/Comms-Messaging2.md §4, `rows.rs`).
 //!
 //! A row is a JSON object with `mimetype` and Android's own `ContactsContract.Data` column names (`data1` to `data15`,
 //! `is_primary`, and `group_sourceid` for a group membership), every value text, so the phone copies its keys into

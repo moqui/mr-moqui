@@ -597,7 +597,7 @@ fn a_scoped_keys_login_is_held_for_its_request_and_never_the_sessions() {
     assert_eq!(crate::user::current_user_id().unwrap(), None);
 }
 
-/// The phone's contacts sync (plans/Comms-Messaging2.md §4): `forThisDevice` binds an app password to the device key
+/// The phone's contacts sync (plans/archive/Comms-Messaging2.md §4): `forThisDevice` binds an app password to the device key
 /// the request signed in with, and is refused for a request with none; the password moves with the key's renewal and
 /// is revoked with the key, by `revoke#UserDeviceKey` and by the device's sign-out.
 #[test]

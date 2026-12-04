@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The iMessage adapter, `bluebubbles` (plans/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): one person's
+//! The iMessage adapter, `bluebubbles` (plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): one person's
 //! iMessage, through BlueBubbles Server on a Mac that stays on and signed in to their Apple ID, as a bridge of type
 //! `CbtIMessage`. Built under the `imessage` feature. Not yet tested with a Mac: it is built against a fake BlueBubbles
 //! (`bluebubbles/tests.rs`).

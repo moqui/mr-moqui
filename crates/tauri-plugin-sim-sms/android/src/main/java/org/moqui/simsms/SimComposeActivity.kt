@@ -19,7 +19,7 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * A compose from another app or the library's notification (plans/Comms-Messaging2.md §2, *Links*), a translucent
+ * A compose from another app or the library's notification (plans/archive/Comms-Messaging2.md §2, *Links*), a translucent
  * trampoline: `SENDTO` (and `VIEW`) of an `sms:`, `smsto:`, `mms:` or `mmsto:` link by its scheme, `SEND` and
  * `SEND_MULTIPLE` by their MIME type (their text, and their pictures and videos, `EXTRA_STREAM`, copied here and kept by
  * Rust as shared files the page sends as an MMS), and the library's own `OPEN` of a thread. Its numbers, text and files

@@ -940,7 +940,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (an adapter, for its network's delivery receipts): what became of message remoteEventId on bridge
             chatBridgeId: status sent, delivered, unconfirmed or failed (with error), at receiptDate. A failed one fails its
             delivery (reasonCode deliveryFailed, retryable; rcsOnlyFailed for an RCS only message, deliveryNote rcsOnly,
-            which did not go as SMS: plans/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
+            which did not go as SMS: plans/archive/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
             delivery. A receipt never takes a delivered message back to sent, and the same receipt again changes nothing. A
             group text has one receipt a recipient (recipientNumber; a network may name the delivery by its group's id or by
             otherRemoteEventId, its own): each recipient's is kept (recipientReceipts), and the delivery's receipt is theirs
@@ -1105,7 +1105,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="set" noun="RoomRcsOnly">
-        <description>Whether a room's messages go as RCS only (ChatRoom.rcsOnly, plans/Comms-Messaging2.md §1): rcsOnly Y (RCS
+        <description>Whether a room's messages go as RCS only (ChatRoom.rcsOnly, plans/archive/Comms-Messaging2.md §1): rcsOnly Y (RCS
             only: a phone without RCS gets nothing, and the delivery fails), N (they may fall back to SMS or MMS) or empty
             (each RCS bridge's smsFallback). A message's own choice (send#Message rcsOnly) wins over it. Set by a member of
             a room of a number (CrtExternal, whose members are its number's users), else by a moderator or owner. A change
@@ -1168,7 +1168,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="send" noun="BridgeRead" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_read"
             allow-remote="false" transaction="ignore">
-        <description>Internal (ChatServices.mark#Read, asynchronously; plans/Comms-Messaging2.md §1): user userId read room
+        <description>Internal (ChatServices.mark#Read, asynchronously; plans/archive/Comms-Messaging2.md §1): user userId read room
             chatRoomId up to eventSeq; each outbound bridge of the room whose network takes a business's read receipts (Sinch's
             RCS: ChatBridgeAdapter::read) is told that the latest message from the other side was read, only when eventSeq
             reached it (Sinch's receipt names no message and marks all of the person's read).
@@ -1203,7 +1203,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Internal (SmsServices.send#SmsMessage): one message straight to a bridge's adapter, to externalRoomId,
             outside any room: no delivery row, no retry, nothing kept. The caller has checked what the network's rules need.
-            rich (plans/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
+            rich (plans/archive/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
             ChatRichServices.normalize#Rich as an app's (its own postbacks and template) and with no files, so no picture
             and no carousel (a refusal is outcome failed with its reasonCode: badRich, badSuggestion, badImage, tooLong);
             business RCS sends the cards, and its text form is the text every other bridge sends, in place of text.
@@ -1362,7 +1362,7 @@ along with this software (see the LICENSE.md file). If not, see
             The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...; CbtIMessage: bluebubbles, checked by
             IMessageServices.check#Bridge, which asks the Mac when the configuration is new or changed), and an RCS bridge's home number
             (fallbackFrom or smsSender) is one of its numbers when it has any, never the system's (plans/archive/Comms-Messaging.md
-            §16; several numbers: plans/Comms-Messaging2.md §1).
+            §16; several numbers: plans/archive/Comms-Messaging2.md §1).
             On an all-in-one node a new bridge's id skips the ids its paired node's bridges have, and a bridge a paired node
             holds is refused (EdgeClaims.secas.xml, plans/archive/Edge-Node.md §10).</description>
         <in-parameters>
@@ -1426,7 +1426,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // the owner kept plain, so their own bridge is found without reading every configuration
                 row.set('ownerUserId', check.ownerUserId)
             }
-            // an iMessage bridge (plans/Comms-Messaging2.md §5): one person's Apple ID through their Mac; its Mac asked only
+            // an iMessage bridge (plans/archive/Comms-Messaging2.md §5): one person's Apple ID through their Mac; its Mac asked only
             // when the configuration is new or changed (not to enable or disable it)
             if (row.typeEnumId === 'CbtIMessage') {
                 const check = ec.service.sync().name('org.moqui.chat.IMessageServices.check#Bridge').parameters({chatBridgeId: created ? null : row.chatBridgeId,

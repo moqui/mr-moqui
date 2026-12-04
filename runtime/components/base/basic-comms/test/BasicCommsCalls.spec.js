@@ -4,7 +4,7 @@
 // either mount (IronStone's /qapps/Comms when it is installed); the terminal twin shows the call and leaves it; a stored
 // recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for its owner.
 // An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and the terminal twin
-// shows its encryption without Answer. The phone APK (plans/Comms-Messaging2.md §3): find#Calls gives a phone call's
+// shows its encryption without Answer. The phone APK (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's
 // numbers and pages by beforeDate; silenceUnknown is the user's setting; phoneScreening answers the Blocked list to a
 // device key alone.
 // Run: ./moq test basic-comms --spec BasicCommsCalls
@@ -446,7 +446,7 @@ feature("call-context: a phone caller's providers answer for the user rung, one 
     }
 })
 
-// The phone APK's one call log (plans/Comms-Messaging2.md §3): find#Calls gives a phone call's numbers (its phone legs',
+// The phone APK's one call log (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's numbers (its phone legs',
 // not a forward's) in otherNumberList, so the phone meets a provider call with the same number's SIM calls, and pages by
 // time with beforeDate (only rows logged earlier).
 feature("find#Calls has a phone call's numbers in otherNumberList and pages by beforeDate", {
@@ -592,7 +592,7 @@ function qapps(transition, key) {
     return {status: str.status, json}
 }
 
-// The phone's call screening (plans/Comms-Messaging2.md §3): silenceUnknown is the user's own setting, off by default;
+// The phone's call screening (plans/archive/Comms-Messaging2.md §3): silenceUnknown is the user's own setting, off by default;
 // phoneScreening answers the user's Blocked list and it to the phone app's device key alone.
 feature("silenceUnknown is the user's setting, and phoneScreening answers the Blocked list and it to a device key alone", {
     when() {

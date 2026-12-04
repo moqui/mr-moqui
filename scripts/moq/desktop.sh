@@ -321,7 +321,7 @@ task_android() {
         info "The app's version: $version"
     fi
     if [ -n "$phone" ] && [ "$command" != init ]; then
-        # The phone APK (plans/Comms-Messaging2.md §2): the SIM texts and the default phone app (crates/tauri-plugin-sim-*),
+        # The phone APK (plans/archive/Comms-Messaging2.md §2): the SIM texts and the default phone app (crates/tauri-plugin-sim-*),
         # whose Android libraries only this build merges, under its own id and name through the "Another app" variables
         # (unless they are set), so it installs beside a Play copy of the default APK; the default APK's id goes to the
         # sim-sms library's <queries>, so the phone APK sees one installed beside it.

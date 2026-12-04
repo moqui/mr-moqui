@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The phone's SIM texts on the server (plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md): a ChatBridge of type CbtSim
+<!-- The phone's SIM texts on the server (plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md): a ChatBridge of type CbtSim
     (adapter sim, crates/moqui-channels/src/sim.rs) is one phone install of a user, whose phone APK syncs its SIM threads
     to rooms. The logic is Sim.js beside this file. store#SimBridge, receive#SimItems, get#SimOutbox, get#SimFile and
     finish#SimSend are the phone's own (/qapps simBridge, simIn, simOutbox, simFile, simSent): each takes only a request

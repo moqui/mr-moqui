@@ -290,7 +290,7 @@ fn a_twilio_reply_goes_out_and_its_status_callbacks_come_back_in_any_order() {
     assert!(row["lastErrorText"].contains("30003"), "{row:?}");
 }
 
-/// A direct send's rich message on an SMS bridge (plans/Comms-Messaging2.md §1): its text form as the body, and RCS only
+/// A direct send's rich message on an SMS bridge (plans/archive/Comms-Messaging2.md §1): its text form as the body, and RCS only
 /// means nothing there.
 #[test]
 fn a_direct_rich_send_on_an_sms_bridge_goes_as_its_text_form() {

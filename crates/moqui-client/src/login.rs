@@ -170,11 +170,11 @@ pub struct ServerSync {
     /// (`moquiDesktop.mediaRelay`), from `client-pages@media-hosts`.
     pub media_hosts: Vec<String>,
     /// `server.features.contacts.addressBooksUrl`: the user's CardDAV address-book home, which the phone's contacts sync
-    /// reads ([`crate::carddav`], plans/Comms-Messaging2.md §4); none on a server without contact books (no mr-mantle),
+    /// reads ([`crate::carddav`], plans/archive/Comms-Messaging2.md §4); none on a server without contact books (no mr-mantle),
     /// where the app does not offer the sync.
     pub contacts_url: Option<String>,
     /// `server.features.simSync`: the server keeps the phone's SIM threads as rooms (`chat@sim-sync`,
-    /// plans/Comms-Messaging2.md §2), so the phone APK's `sim-in` and `sim-sent` may be queued.
+    /// plans/archive/Comms-Messaging2.md §2), so the phone APK's `sim-in` and `sim-sent` may be queued.
     pub sim_sync: bool,
 }
 

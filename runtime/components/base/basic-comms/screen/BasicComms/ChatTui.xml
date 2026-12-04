@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     none in an encrypted room), and of the feed across rooms Activity (chatView activity with no room: find#ChatActivity,
     the user's mentions, replies and reactions, each opening its room) and Threads (chatView threads: find#ChatThreads,
     one row per thread, the threads the user started or replied in); the media grid, the files by type, voice and
-    reactions are the browser's. A room with an RCS bridge (plans/Comms-Messaging2.md §1) says whether it is RCS only, with
+    reactions are the browser's. A room with an RCS bridge (plans/archive/Comms-Messaging2.md §1) says whether it is RCS only, with
     links to change it for a member who may (set#RoomRcsOnly), and its Send form has the message's own way (RCS only, or
     SMS allowed). A Card or buttons form sends a rich message (send#Rich): words with reply buttons, or a card of a title
     and words with up to 4; a picture and link or call buttons are the browser's (the terminal uploads nothing). -->
@@ -58,12 +58,12 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('This room is end-to-end encrypted: open it in a browser to write in it'))
             else ec.service.sync().name('org.moqui.comms.ChatScreenServices.send#ChatMessage').parameters({chatRoomId: chatRoomId || '',
                 body: text.split(/\n{2,}/).map((part) => '<p>' + part.split('\n').map(escape).join('<br>') + '</p>').join(''),
-                // its own way on the room's RCS bridge (plans/Comms-Messaging2.md §1): empty is the room's
+                // its own way on the room's RCS bridge (plans/archive/Comms-Messaging2.md §1): empty is the room's
                 rcsOnly: String(rcsOnly || '') === 'true' ? true : String(rcsOnly || '') === 'false' ? false : null}).call()
         ]]></script></actions>
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
     </transition>
-    <!-- a rich message (plans/Comms-Messaging2.md §1, ChatRichServices.send#Rich): words with reply buttons (replies, comma
+    <!-- a rich message (plans/archive/Comms-Messaging2.md §1, ChatRichServices.send#Rich): words with reply buttons (replies, comma
         separated), or with a card title a card of the title and the words with up to 4 reply buttons -->
     <transition name="sendRich">
         <actions><script><![CDATA[
@@ -196,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const roomBridges = Array.from(room.bridges || [])
                     // business RCS (§16.5): in transit only, its provider named
                     const rcsBridge = roomBridges.find((bridge) => bridge.network === 'rcs' && bridge.outbound !== false)
-                    // RCS only (plans/Comms-Messaging2.md §1): the room's setting, changed by a member of a number's room or a moderator
+                    // RCS only (plans/archive/Comms-Messaging2.md §1): the room's setting, changed by a member of a number's room or a moderator
                     rcsBridged = !!rcsBridge && !encryptedRoom
                     rcsOnlyValue = room.rcsOnly === true ? 'Y' : room.rcsOnly === false ? 'N' : ''
                     rcsOnlyText = ec.l10n.localize(rcsOnlyValue === 'Y' ? 'RCS only: a phone without RCS gets nothing'

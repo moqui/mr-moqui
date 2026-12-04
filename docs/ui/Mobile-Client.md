@@ -554,7 +554,7 @@ and `contact_names`.
 
 ## The contacts sync
 
-[plans/Comms-Messaging2.md §4](../../plans/Comms-Messaging2.md); the server side in
+[plans/archive/Comms-Messaging2.md §4](../../plans/archive/Comms-Messaging2.md); the server side in
 [Sync](../interfaces/Sync.md#the-phones-contacts-sync). Kotlin `ContactsSync`, `ContactsSyncAdapter`,
 `ContactsSyncService`, `ContactsAuthenticator`; Rust `src/contacts.rs` (on `moqui_client::carddav`), commands
 `contacts_sync_enable`, `contacts_sync_disable`, `contacts_sync_state`, `contact_photos`.
@@ -931,7 +931,7 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 
 ## The default phone app (phone APK)
 
-`crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/Comms-Messaging2.md)): `SimInCallService` (managed
+`crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/archive/Comms-Messaging2.md)): `SimInCallService` (managed
 calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
 ask every time offers the SIMs, `phoneAccountSelected`; after Merge it shows Telecom's conference, the parent call with
 its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities); `SimCalls.place` checks `isEmergencyNumber` first and places an
@@ -977,7 +977,7 @@ when nothing newer is unread: the server's clear of a SIM room names the room's 
 through `moquiDesktop.sim` (threads, thread, send with pictures and videos, read, remove) and hears
 `moqui.sim.told('threads' | 'thread' | 'simChanged')`; a compose opens `Chat?simTo=&simText=`. A person's card on the
 phone offers "Text from this phone's SIM" for a number with no synced SIM room.
-Designs: [Comms-Messaging2 §2 and §3](../../plans/Comms-Messaging2.md).
+Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md).
 
 ## Tests
 

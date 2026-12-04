@@ -277,7 +277,7 @@ feature("a read receipt is past delivered, and a final one names the provider's 
     }
 })
 
-// RCS only (plans/Comms-Messaging2.md §1): a room's setting, set by a user of a number's room (any member there) or a
+// RCS only (plans/archive/Comms-Messaging2.md §1): a room's setting, set by a user of a number's room (any member there) or a
 // group's moderator, refused to another and in a room with no RCS bridge; a message's own choice kept on it; and a direct
 // send's rich message checked as a room's is, before anything is sent
 feature("RCS only is a room's setting and a message's choice, and a direct send's rich message is checked", {

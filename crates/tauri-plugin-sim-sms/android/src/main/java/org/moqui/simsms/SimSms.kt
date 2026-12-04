@@ -225,7 +225,7 @@ object SimSms {
     private const val DEFAULT_APP_ID = "org.moqui.simsms.DEFAULT_APP_ID"
 
     /**
-     * Whether the default APK is installed beside this phone APK (plans/Comms-Messaging2.md §2, the phone APK): both
+     * Whether the default APK is installed beside this phone APK (plans/archive/Comms-Messaging2.md §2, the phone APK): both
      * would notify, so the shell says to remove it. The manifest's `<queries>` names it, so Android 11 and later show it.
      */
     fun otherAppInstalled(context: Context): Boolean {

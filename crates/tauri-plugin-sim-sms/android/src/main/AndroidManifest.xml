@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The sim-sms library's manifest (plans/Comms-Messaging2.md §2), merged into the APK only with the feature: the SMS
+<!-- The sim-sms library's manifest (plans/archive/Comms-Messaging2.md §2), merged into the APK only with the feature: the SMS
      permissions and the default SMS app's components. Android gives the SMS role only to an app with each of them: the
      SMS_DELIVER receiver (BROADCAST_SMS), the WAP_PUSH_DELIVER receiver for MMS (BROADCAST_WAP_PUSH), the
      RESPOND_VIA_MESSAGE service (SEND_RESPOND_VIA_MESSAGE) and the sms:, smsto:, mms: and mmsto: compose links. Each

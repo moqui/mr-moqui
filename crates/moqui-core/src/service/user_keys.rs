@@ -405,7 +405,7 @@ fn revoke_access_token(
 
 /// `create#UserAppPassword`: a new app password for the current user. Out: `appPasswordId`, `password` (shown only now).
 /// With `forThisDevice` it is bound to the device key this request signed in with (`deviceLoginKey`), and refused for a
-/// request with none: it then lives only as long as that key (plans/Comms-Messaging2.md §4, the phone's contacts sync).
+/// request with none: it then lives only as long as that key (plans/archive/Comms-Messaging2.md §4, the phone's contacts sync).
 fn create_app_password(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -754,7 +754,7 @@ fn revoke_device_key(
         // (plans/archive/Location-Sharing.md §3.4)
         super::web_push::forget_device_key(facade, &key);
         crate::user::stop_key_location_shares(&key, &user_id);
-        // and its contacts sync's app password ends (plans/Comms-Messaging2.md §4)
+        // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         crate::user::revoke_key_app_passwords(facade, &key);
     }
     Ok(BTreeMap::new())

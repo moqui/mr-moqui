@@ -348,7 +348,7 @@ object ChatNotifications {
         val channel = ChatRules.channel("message", mention, call, payload.optBoolean("external", false))
         val roomName = payload.optString("roomName", "").takeIf { it.isNotEmpty() && it != "null" }
         // an outside sender's number (`senderAddress`, sealed: a text's sender on an SMS or RCS bridge): their name and
-        // photo from the phone's contacts, the synced ones too (plans/Comms-Messaging2.md §4), before the server's
+        // photo from the phone's contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), before the server's
         val contact = PhoneBook.lookup(context, ChatRules.text(payload.optString("senderAddress", "")))
         // no sender (a push of an encrypted room may name none): the room, else the app
         val sender = contact?.name ?: payload.optString("senderName", "").takeIf { it.isNotEmpty() && it != "null" }

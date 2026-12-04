@@ -97,8 +97,8 @@
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
         connecting their own GroupMe; imessage-self-service false keeps users from connecting their own Mac's iMessage
-        (Settings, Chat; plans/Comms-Messaging2.md §5). sim-sync false keeps users from syncing their phone's SIM texts to
-        the server (the phone APK's "Texts on the server", plans/Comms-Messaging2.md §2, docs/interfaces/SIM.md);
+        (Settings, Chat; plans/archive/Comms-Messaging2.md §5). sim-sync false keeps users from syncing their phone's SIM texts to
+        the server (the phone APK's "Texts on the server", plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md);
         sim-send-wait-hours: a text sent from another device that the phone has not sent in this many hours fails
         (phoneUnreachable), and the user may send it again. jmp-self-service false keeps users from connecting their own JMP number's texts
         (Settings, Chat; plans/archive/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What one node of a cluster does for each iMessage bridge it holds (plans/Comms-Messaging2.md §5, "Capabilities,
+//! What one node of a cluster does for each iMessage bridge it holds (plans/archive/Comms-Messaging2.md §5, "Capabilities,
 //! start, health and the catch-up").
 //!
 //! - **The coordinator** ([`Coordinator`], one a node, a thread of its own, started by the first iMessage bridge's

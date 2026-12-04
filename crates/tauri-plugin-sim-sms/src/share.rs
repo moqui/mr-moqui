@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The files Android shared into a compose (plans/Comms-Messaging2.md §2, *Links*): a `SEND`'s pictures and videos,
+//! The files Android shared into a compose (plans/archive/Comms-Messaging2.md §2, *Links*): a `SEND`'s pictures and videos,
 //! which `SimComposeActivity` copied into its cache, moved here (`<state dir>/shared/<id>`, with `<id>.json` their
 //! `{name, contentType, thumb}`) under random ids the `/sim` link names. The page shows each by its preview
 //! (`sim_thread {shared}`) and sends it by its id (`sim_send` `files: [{shared}]`), which removes it only once the send

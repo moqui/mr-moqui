@@ -291,7 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
             missed call whether it is unseen. outcome filters by one of those. callListCount counts every row of the filter.
             otherNumberList has the numbers of the call's phone legs (CallLeg.phoneNumber, a forward left out), so the phone
             APK meets a provider call with the same number's SIM calls; beforeDate (ms, or a date) keeps only the rows
-            logged before it, so the phone pages its merged Recents by time (plans/Comms-Messaging2.md §3).</description>
+            logged before it, so the phone pages its merged Recents by time (plans/archive/Comms-Messaging2.md §3).</description>
         <in-parameters>
             <parameter name="outcome"/>
             <parameter name="beforeDate"/>

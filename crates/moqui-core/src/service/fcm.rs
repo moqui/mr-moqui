@@ -266,7 +266,7 @@ pub(crate) struct Ring {
     /// When the ring ends, Unix milliseconds.
     pub expires_at: i64,
     /// A phone leg's caller, E.164 (`callerNumber`), which the app looks up in the phone's contacts for the caller's
-    /// name and photo (plans/Comms-Messaging2.md §4). Only in the sealed part ([`device_message`]): a device without
+    /// name and photo (plans/archive/Comms-Messaging2.md §4). Only in the sealed part ([`device_message`]): a device without
     /// push keys gets none.
     pub caller_number: String,
 }
@@ -281,10 +281,10 @@ pub(crate) enum Kind {
     Ring(Ring),
     /// The ring of a call ended (answered, declined, timed out, canceled): the app's ring screen stops. FCM only.
     RingEnded { call_session_id: String, reason: String },
-    /// A contact book the device syncs changed: the app's sync adapter syncs (plans/Comms-Messaging2.md §4). FCM and
+    /// A contact book the device syncs changed: the app's sync adapter syncs (plans/archive/Comms-Messaging2.md §4). FCM and
     /// UnifiedPush only, normal priority, an hour to live, one collapse key per device; nothing but `kind` and `pushId`.
     ContactsChanged,
-    /// A text waits for the phone of a SIM bridge to send it (plans/Comms-Messaging2.md §2): the phone's SIM texts
+    /// A text waits for the phone of a SIM bridge to send it (plans/archive/Comms-Messaging2.md §2): the phone's SIM texts
     /// crate takes the bridge's outbox. FCM and UnifiedPush only, to the bridge's device key alone, high priority, 10
     /// minutes to live, one collapse key a bridge; `kind`, `pushId` and the bridge's `chatBridgeId`, sealed as a
     /// notification is.

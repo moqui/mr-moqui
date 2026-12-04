@@ -169,7 +169,7 @@ object CallManager {
         }
         if (opened != null) {
             // a phone leg's caller (`callerNumber`, only in the sealed part): their name and photo from the phone's
-            // contacts, the synced ones too (plans/Comms-Messaging2.md §4), read off the main thread
+            // contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), read off the main thread
             val number = data["callerNumber"]?.takeIf { it.isNotBlank() }
             if (number == null) {
                 onMain { rang(context, data, id, opened, received, null) }

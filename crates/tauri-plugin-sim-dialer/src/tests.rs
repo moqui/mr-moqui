@@ -348,7 +348,7 @@ fn the_host_places_no_call_without_a_number_or_a_line_and_leaves_the_rest_to_the
     assert_eq!(reason(json!({ "open": "callScreen" })), "noCall");
 }
 
-/// The emergency rule (plans/Comms-Messaging2.md §3, Emergency numbers): whatever line was picked, a bad one or none,
+/// The emergency rule (plans/archive/Comms-Messaging2.md §3, Emergency numbers): whatever line was picked, a bad one or none,
 /// the number reaches the native `place`, whose emergency check comes before anything else; a line that does not parse
 /// is no SIM. Only a SIM line of a dial number carries its subscription.
 #[test]
@@ -442,7 +442,7 @@ fn the_long_1_calls_the_voicemail_of_the_sim_line_picked_or_the_default_sim() {
     assert_eq!(dial(None, &json!({ "voicemail": true })).unwrap()["reason"], "noSim");
 }
 
-/// The emergency rule over voicemail (plans/Comms-Messaging2.md §3, Emergency numbers): anything typed goes to `place`,
+/// The emergency rule over voicemail (plans/archive/Comms-Messaging2.md §3, Emergency numbers): anything typed goes to `place`,
 /// whose emergency check comes first, whatever else came with it; `voicemail` is asked only with no number.
 #[test]
 fn a_number_with_voicemail_still_reaches_place_and_voicemail_needs_no_number() {

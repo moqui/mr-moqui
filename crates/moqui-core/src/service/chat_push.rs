@@ -35,7 +35,7 @@
 //!   UnifiedPush's (404, 410) disable it.
 //! - `queue#ReadClear` (`mark#Read`, in a transaction of its own): the user's rows of the room not yet sent are dropped
 //!   (one newer than the read counts only what is left), and each other device that was sent one gets a `clear` push,
-//!   unless a newer push of the room is unread there. A SIM room's phone (plans/Comms-Messaging2.md §2: the device key of a
+//!   unless a newer push of the room is unread there. A SIM room's phone (plans/archive/Comms-Messaging2.md §2: the device key of a
 //!   `CbtSim` bridge mapped to the room, [`sim_phones`]) gets none of the room's message pushes, since it notified from
 //!   the SIM already, and a clear of every read of its owner, naming the room's key on the bridge (`simRoom`), which it
 //!   takes to mark that thread read. A device that moves to another user drops what waits for it
@@ -98,7 +98,7 @@ const PREFERENCE: &str = "moqui.security.UserPreference";
 const MAPPING: &str = "moqui.chat.ChatRoomBridge";
 const BRIDGE: &str = "moqui.chat.ChatBridge";
 const EXTERNAL: &str = "moqui.chat.ChatEventExternal";
-/// The bridge type of a phone's SIM texts (plans/Comms-Messaging2.md §2).
+/// The bridge type of a phone's SIM texts (plans/archive/Comms-Messaging2.md §2).
 const SIM_BRIDGE: &str = "CbtSim";
 
 const PENDING: &str = "PosPending";
@@ -593,7 +593,7 @@ struct Content {
     /// An outside sender's avatar (`ChatExternalUser.avatarUrl`), an https URL of at most [`MAX_AVATAR_URL`] bytes.
     sender_avatar_url: Option<String>,
     /// An outside sender's phone number (`ChatExternalUser.externalUserId` when it is E.164: a text's sender on an SMS
-    /// or RCS bridge), for the app to name and show them from the phone's contacts (plans/Comms-Messaging2.md §4).
+    /// or RCS bridge), for the app to name and show them from the phone's contacts (plans/archive/Comms-Messaging2.md §4).
     sender_address: Option<String>,
     snippet: Option<String>,
     encrypted: bool,
@@ -1826,7 +1826,7 @@ fn clean(worker: &Worker, facade: &EntityFacade, now: i64) {
 
 // ---- read on another device, acknowledgements ----
 
-/// What a SIM room's phone is told of a read (plans/Comms-Messaging2.md §2): the room's key on its SIM bridge (the
+/// What a SIM room's phone is told of a read (plans/archive/Comms-Messaging2.md §2): the room's key on its SIM bridge (the
 /// thread) and the origin date of the newest SIM text read (epoch ms, the date of its `s:`/`m:<id>:<date>` external
 /// id), so a text that came after it stays unread there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1984,7 +1984,7 @@ fn queue_read_clear(
     out(clears)
 }
 
-/// The phones whose SIM texts room `room_id` is (plans/Comms-Messaging2.md §2): each `CbtSim` bridge mapped to it, as
+/// The phones whose SIM texts room `room_id` is (plans/archive/Comms-Messaging2.md §2): each `CbtSim` bridge mapped to it, as
 /// its owner and the device key that last posted from the phone (`deviceLoginKey`).
 fn sim_phones(facade: &EntityFacade, room_id: &str) -> Result<HashSet<(String, String)>, LibError> {
     Ok(sim_phone_rooms(facade, room_id)?

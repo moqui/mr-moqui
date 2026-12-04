@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The iMessage adapter (plans/Comms-Messaging2.md §5) against a fake BlueBubbles Server on loopback (its REST API:
+//! The iMessage adapter (plans/archive/Comms-Messaging2.md §5) against a fake BlueBubbles Server on loopback (its REST API:
 //! `server/info`, `message/text`, `message/attachment`, `message/:guid`, `message/query`, `attachment/:guid/download`,
 //! `react`, `edit`, `unsend`, `typing`, `read` and `webhook`), on an in-memory facade. The rounds are driven one at a
 //! time ([`Session::round`]) on a test's clock, with no thread. Not a Mac: docs/interfaces/iMessage.md lists the facts

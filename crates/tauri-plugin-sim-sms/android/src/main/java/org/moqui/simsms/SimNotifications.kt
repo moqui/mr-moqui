@@ -24,7 +24,7 @@ import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
- * A received text's notification (plans/Comms-Messaging2.md §2): the library posts its own, on its channel "Texts", a
+ * A received text's notification (plans/archive/Comms-Messaging2.md §2): the library posts its own, on its channel "Texts", a
  * MessagingStyle of the sender's name and photo from the phone's contacts (`ContactsContract.PhoneLookup`), with Reply
  * (RemoteInput, sent on the same SIM), Mark read, and Copy code for a text with a one-time code (as the app's chat
  * notifications have); a tap opens the thread in the app. One a thread (its id), taken off when the thread is read,

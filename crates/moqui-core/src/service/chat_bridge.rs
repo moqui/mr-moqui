@@ -254,7 +254,7 @@ pub struct DeliveryRequest {
     pub target_remote_id: Option<String>,
     /// The network's id of the message a message replies to (the event's `replyToEventSeq`), when it reached or came
     /// from this bridge; none otherwise, and the reply then goes as a plain message (iMessage's inline reply through the
-    /// Private API, plans/Comms-Messaging2.md §5).
+    /// Private API, plans/archive/Comms-Messaging2.md §5).
     pub reply_to_remote_id: Option<String>,
     pub reaction_key: Option<String>,
     /// A rich message's cards and suggestions (the event's `content.rich`, plans/archive/Comms-Messaging.md §18.3 phase 13), for
@@ -271,7 +271,7 @@ pub struct DeliveryRequest {
     /// adapter that sends a short stub in place of the poll (the mesh's `[poll: <question>? (3 options)]`,
     /// plans/archive/Chat-Mesh.md CM16); the others send `text` as before.
     pub poll: Option<PollSummary>,
-    /// Whether a message goes as RCS only on an RCS bridge (plans/Comms-Messaging2.md §1): the message's own choice
+    /// Whether a message goes as RCS only on an RCS bridge (plans/archive/Comms-Messaging2.md §1): the message's own choice
     /// (the event's `content.rcsOnly`), else its room's (`ChatRoom.rcsOnly` Y or N); none leaves it to the bridge's
     /// `smsFallback`. Every other adapter ignores it.
     pub rcs_only: Option<bool>,
@@ -826,7 +826,7 @@ fn check_bridge_token(
 /// groupTexts, groupMax, adapter}` (`adapter` false when this build has no adapter for it: then nothing is supported,
 /// and its encryption is `None`; `groupMax` 0 and `groupTexts` false for a network without group texts); and
 /// `adapterMap`, each name of `adapterNameList` to whether this build has that adapter (Settings › Chat's iMessage,
-/// plans/Comms-Messaging2.md §5).
+/// plans/archive/Comms-Messaging2.md §5).
 fn get_bridge_capabilities(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -1851,7 +1851,7 @@ fn request_of(
         },
         _ => None,
     };
-    // RCS only: the message's own choice, else its room's (plans/Comms-Messaging2.md §1)
+    // RCS only: the message's own choice, else its room's (plans/archive/Comms-Messaging2.md §1)
     let rcs_only = match kind {
         DeliveryKind::Message => match content.get("rcsOnly").and_then(serde_json::Value::as_bool) {
             Some(only) => Some(only),

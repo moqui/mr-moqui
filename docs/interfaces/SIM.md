@@ -16,7 +16,7 @@ The carrier reads every text. The room's label says the network has no end-to-en
 The server keeps nothing of the phone's texts while the sync is off. With it on, the switch tells the user that their
 texts and pictures will be stored on the server.
 
-The design is [plans/Comms-Messaging2.md](../../plans/Comms-Messaging2.md) §2.
+The design is [plans/archive/Comms-Messaging2.md](../../plans/archive/Comms-Messaging2.md) §2.
 
 - **Rust:** `crates/moqui-channels/src/sim.rs` (adapter `sim`, in every build with `channels`): sends wait for the
   phone, which is pushed to take them; the phone's files are read from the server's own store.

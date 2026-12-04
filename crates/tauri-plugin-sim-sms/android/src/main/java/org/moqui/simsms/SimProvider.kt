@@ -14,7 +14,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * The store (plans/Comms-Messaging2.md §2): Android's Telephony provider, which the app writes as the default SMS app
+ * The store (plans/archive/Comms-Messaging2.md §2): Android's Telephony provider, which the app writes as the default SMS app
  * (a received SMS into the inbox, a sent one into the outbox and then sent or failed, an MMS with its `addr` and `part`
  * rows) and its pages read; the app keeps no copy. The rows go to Rust as JSON (the crate's `phone::Row`): `{kind, id,
  * date (ms), threadId, subId, outgoing, status, sender: {raw, e164}, text, parts: [{partId, contentType, name, size}],

@@ -13,7 +13,7 @@
  */
 
 //! One contacts sync as a plan: the phone's state and the server's answers in, what the phone writes out
-//! (plans/Comms-Messaging2.md §4, `plan.rs`). The server is behind [`Dav`], so the algorithm is tested with no socket.
+//! (plans/archive/Comms-Messaging2.md §4, `plan.rs`). The server is behind [`Dav`], so the algorithm is tested with no socket.
 //!
 //! 1. The books: the home's address books. A new one is a new group, a gone one takes its group and raw contacts.
 //! 2. Uploads, each card on its own (one that fails is logged and the rest go on): a dirty raw contact in a writable

@@ -698,7 +698,7 @@ feature(
     }
 )
 
-// ---- A synced SIM thread (plans/Comms-Messaging2.md §2, ChatPeople.js roomsOf): the room Sim.js makes, mapped by the other
+// ---- A synced SIM thread (plans/archive/Comms-Messaging2.md §2, ChatPeople.js roomsOf): the room Sim.js makes, mapped by the other
 // number alone in E.164, is that number's person (tel:), with the provider's SMS room of the same number a second way; a
 // sender that is no number (x:) is no person ----
 const SIM = "CHAT_PEOPLE_SPEC_SIM"

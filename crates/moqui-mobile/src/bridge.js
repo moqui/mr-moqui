@@ -525,13 +525,13 @@
         // ... and their thumbnails as data URLs (never asks), for the avatars of phone rooms
         contactPhotos: (numbers) => shellAsk("contact_photos", { numbers: (Array.isArray(numbers) ? numbers : []).map(String) })
             .then((photos) => (photos && typeof photos === "object" && !Array.isArray(photos) ? photos : {}), () => ({})),
-        // the server's contact books synced into the phone's contacts (plans/Comms-Messaging2.md §4): the current account's
+        // the server's contact books synced into the phone's contacts (plans/archive/Comms-Messaging2.md §4): the current account's
         // state ({available, on, lastSync, error, message}; with offer, offer true once after a sign-in), on (after
         // moqui.reauth.ensure(); {state}: on, unavailable, permissionDenied, reauthRequired, refused) and off
         contactsSyncState: (offer) => shellAsk("contacts_sync_state", { offer: offer === true }),
         contactsSyncOn: () => shellAsk("contacts_sync_enable"),
         contactsSyncOff: () => shellAsk("contacts_sync_disable"),
-        // the phone APK's SIM texts and default phone app (plans/Comms-Messaging2.md §2, §3; the sim-sms and sim-dialer
+        // the phone APK's SIM texts and default phone app (plans/archive/Comms-Messaging2.md §2, §3; the sim-sms and sim-dialer
         // builds): each takes a plain object of arguments and answers {unavailable: true} in a build without its part.
         // state: {sms: {built, held, syncAccount, lost, otherAppInstalled, mmsMobileData}, dialer: {built, held}}, with
         // {refreshScreening: true} the Blocked list's copy fetched again first (after a block or unblock on the phone);
