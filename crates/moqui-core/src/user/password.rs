@@ -18,7 +18,7 @@ use moqui_lib::codec::{constant_time_eq, hex_encode};
 
 use argon2::{
     password_hash::{PasswordHasher, PasswordVerifier},
-    Argon2,
+    Algorithm, Argon2, Params, Version,
 };
 use base64::Engine;
 use sha1::Sha1;
@@ -30,12 +30,38 @@ use super::policy;
 
 const ARGON2: &str = "argon2";
 
-/// Hash `plain` with argon2id. The salt comes from `getrandom` inside the argon2 crate.
+/// Hash `plain` with argon2id (v1.3) at the conf's cost ([`policy::argon2_cost`]). The salt comes from `getrandom`
+/// inside the argon2 crate.
 pub fn hash_password(plain: &str) -> Result<String, Error> {
-    let hashed = Argon2::default()
+    let cost = policy::argon2_cost();
+    let params = Params::new(cost.memory_kib, cost.passes, 1, None)
+        .map_err(|err| Error::new(format!("argon2 refused the password cost of the conf: {err}")))?;
+    let hashed = Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password(plain.as_bytes())
         .map_err(|err| Error::new(format!("argon2 hash failed: {err}")))?;
     Ok(hashed.to_string())
+}
+
+/// Whether `stored`, an argon2 PHC string, was made under the conf's cost ([`policy::argon2_cost`]) or is not
+/// argon2id, so the next sign-in that proves the password writes it again. A string this cannot read is left alone:
+/// it does not verify either.
+pub(crate) fn under_cost(stored: &str) -> bool {
+    let mut fields = stored.split('$').skip(1);
+    let (Some(variant), Some(_version), Some(params)) = (fields.next(), fields.next(), fields.next()) else {
+        return false;
+    };
+    let number = |name: &str| {
+        let value = params
+            .split(',')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))?;
+        let value: u32 = value.parse().ok()?;
+        Some(value)
+    };
+    let (Some(memory_kib), Some(passes)) = (number("m"), number("t")) else {
+        return false;
+    };
+    let cost = policy::argon2_cost();
+    variant != "argon2id" || memory_kib < cost.memory_kib || passes < cost.passes
 }
 
 /// Shiro `SimpleHash`: one iteration, salt bytes then password bytes. Hex is lowercase.
@@ -158,6 +184,24 @@ mod tests {
         assert!(stored.starts_with("$argon2id$"), "{stored}");
         assert!(passwords_match("Secret1!", &stored, "argon2", "", false).unwrap());
         assert!(!passwords_match("Secret2!", &stored, "argon2", "", false).unwrap());
+    }
+
+    /// SEC hardening of ASVS v5.0.0-11.4.2: a new hash is made at the conf's cost (64 MiB, 3 passes with no conf), and
+    /// a stored one under it, as the crate defaults this build wrote before, is one to make again.
+    #[test]
+    fn a_new_hash_is_at_the_confs_cost_and_a_cheaper_stored_one_is_under_it() {
+        let stored = hash_password("Secret1!").unwrap();
+        assert!(stored.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"), "{stored}");
+        assert!(!under_cost(&stored));
+
+        let cheaper = Argon2::default().hash_password(b"Secret1!").unwrap().to_string();
+        assert!(cheaper.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{cheaper}");
+        assert!(under_cost(&cheaper));
+        assert!(passwords_match("Secret1!", &cheaper, "argon2", "", false).unwrap());
+
+        assert!(under_cost("$argon2i$v=19$m=65536,t=3,p=1$c2FsdHNhbHQ$aGFzaA"));
+        assert!(!under_cost("$argon2id$v=19$m=262144,t=4,p=1$c2FsdHNhbHQ$aGFzaA"));
+        assert!(!under_cost("not a hash"));
     }
 
     #[test]

@@ -2492,9 +2492,10 @@ fn pre_authc(account: &EntityValue, flag: &str) {
     session::set_session_attribute(flag, Some("true"));
 }
 
-/// A legacy stored hash becomes argon2 once the password has been checked against it.
+/// A legacy stored hash becomes argon2, and an argon2 one under the conf's cost one at it, once the password has been
+/// checked against it.
 fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> Result<(), Error> {
-    if !legacy_hash(account) {
+    if !stale_hash(account) {
         return Ok(());
     }
     let hashed = hash_password(plain)?;
@@ -2536,7 +2537,7 @@ fn finish_login(
     // `internal_login_user`, which checks the address too.
     check_ip_allowed(account, &client_ip(), address)?;
     let mut fields = Vec::new();
-    if rehash && legacy_hash(account) {
+    if rehash && stale_hash(account) {
         if let Some(plain) = plain {
             let hashed = hash_password(plain)?;
             fields.push(("currentPassword", Value::string(hashed)));
@@ -2691,6 +2692,12 @@ fn legacy_hash(account: &EntityValue) -> bool {
         &text_field(account, "passwordHashType"),
         &text_field(account, "currentPassword"),
     )
+}
+
+/// A stored hash a sign-in writes again: a legacy one, or an argon2 one made under the conf's cost
+/// (`password/@argon2-memory-kib`, `@argon2-passes`).
+fn stale_hash(account: &EntityValue) -> bool {
+    legacy_hash(account) || password::under_cost(&text_field(account, "currentPassword"))
 }
 
 /// Whether the account has failed logins counted or is disabled (what a login that passes resets).

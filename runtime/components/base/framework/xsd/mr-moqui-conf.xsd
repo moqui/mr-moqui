@@ -1129,6 +1129,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="email-expire-hours" type="xs:nonNegativeInteger" default="48">
                 <!-- TODO use in impl -->
                 <xs:annotation><xs:documentation>How long will the new password be valid from the password reset email?</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="argon2-memory-kib" type="xs:positiveInteger" default="65536">
+                <xs:annotation><xs:documentation>The memory, in KiB, a new argon2id password hash is made with: 64 MiB with
+                    argon2-passes 3 is RFC 9106's second recommended cost. Never under 19456 (the code raises a lower
+                    value). A stored hash under the cost is made again at the account's next sign-in.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="argon2-passes" type="xs:positiveInteger" default="3">
+                <xs:annotation><xs:documentation>The passes of a new argon2id password hash. Never under 2.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="login-key">

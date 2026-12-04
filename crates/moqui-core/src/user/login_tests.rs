@@ -456,6 +456,31 @@ fn a_legacy_hash_verifies_and_the_stored_value_becomes_an_argon2_string() {
     session::reset_session();
 }
 
+/// A stored argon2 hash under the conf's cost (the crate defaults, which this build wrote before the cost was a
+/// setting) is made again at that cost by the sign-in that proves the password.
+#[test]
+fn an_argon2_hash_under_the_confs_cost_is_made_again_at_the_next_sign_in() {
+    use argon2::password_hash::PasswordHasher as _;
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let cheaper = argon2::Argon2::default()
+        .hash_password(b"Secret1!")
+        .unwrap()
+        .to_string();
+    assert!(cheaper.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{cheaper}");
+    create_user(&facade, "ada", "Secret1!", |value| {
+        value.set("currentPassword", Value::string(cheaper.clone()));
+        value.set("passwordSalt", Value::string(""));
+        value.set("passwordHashType", Value::string("argon2"));
+    });
+    login_user("ada", "Secret1!").unwrap();
+    let stored = text(&load_user(&facade, "ada"), "currentPassword");
+    assert!(stored.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"), "{stored}");
+    assert!(passwords_match("Secret1!", &stored, "argon2", "", false).unwrap());
+    logout().unwrap();
+    session::reset_session();
+}
+
 #[test]
 fn a_count_the_driver_gives_as_a_decimal_is_its_number() {
     // Postgres reads a NUMERIC(20,0) column, such as successiveFailedLogins, as a decimal

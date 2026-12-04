@@ -888,7 +888,8 @@
     </artifact-execution-facade>
     <user-facade>
         <password encrypt-hash-type="SHA-256" min-length="8" min-digits="1" min-others="1"
-                  history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"/>
+                  history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
+                  argon2-memory-kib="65536" argon2-passes="3"/>
         <login-key encrypt-hash-type="SHA-256" expire-hours="144" device-expire-hours="2160"/><!-- default expire 6 days, 144 hours; a device's key 90 days -->
         <!-- initial-admin-enabled: the Login page's Create Initial Admin Account form, and create#InitialAdminAccount,
             while no account exists but the seed ones: off unless true. Set
