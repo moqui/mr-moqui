@@ -160,6 +160,63 @@ fn auto_parameters_and_implements_give_a_service_its_parameters() {
     assert_eq!(maps, [("name", true), ("infoName", true)]);
 }
 
+/// An `auto-parameters` inside a Map parameter gives that parameter its entries (`row.comments`), under it; the
+/// entries it declares stay its own rows, and the service's own parameters are not the entity's fields.
+#[test]
+fn auto_parameters_in_a_map_parameter_give_its_entries() {
+    let mut files = base_files();
+    files.push((
+        ArtifactKind::Service,
+        "component://c/service/c/RowServices.xml",
+        r#"<services><service verb="take" noun="Row"><in-parameters>
+            <parameter name="row" type="Map"><parameter name="name" type="Long"/>
+                <auto-parameters entity-name="c.Example" include="nonpk"/><parameter name="statusId" required="true"/></parameter>
+            <parameter name="plain"/>
+        </in-parameters></service></services>"#,
+    ));
+    let index = index_of(&files);
+    let row = "parameter:service:c.RowServices.take#Row@in.row";
+    let mut entries: Vec<(String, String, String)> = index
+        .children(row)
+        .into_iter()
+        .filter(|artifact| artifact.kind == "parameter")
+        .map(|artifact| {
+            (
+                artifact.short_name.clone(),
+                artifact.origin.clone(),
+                artifact.summary.clone(),
+            )
+        })
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        [
+            // the entity's non-key field the parameter does not declare
+            (
+                "comments".to_string(),
+                "auto-parameters".to_string(),
+                "in text-very-long, required=false".to_string()
+            ),
+            // the entries it declares stay its own rows
+            ("name".to_string(), String::new(), "in Long, required=false".to_string()),
+            (
+                "statusId".to_string(),
+                String::new(),
+                "in String, required=true".to_string()
+            ),
+        ]
+    );
+    // the service's own parameters are not the entity's fields
+    let own: Vec<String> = index
+        .children("service:c.RowServices.take#Row")
+        .into_iter()
+        .filter(|artifact| artifact.kind == "parameter")
+        .map(|artifact| artifact.short_name)
+        .collect();
+    assert_eq!(own.len(), 2, "{own:?}");
+}
+
 #[test]
 fn auto_fields_and_extends_give_a_form_its_fields_and_bindings() {
     let mut index = index_of(&base_files());

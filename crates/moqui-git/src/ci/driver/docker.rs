@@ -695,6 +695,15 @@ fn add_error(message: impl Into<String>) {
     ExecutionContext::with_current(|ec| ec.message().add_error(message));
 }
 
+/// A caught error, recorded by its kind: a fault (a database error, a failed connection, a container host that did not
+/// answer) unless its kind is a refusal's, so a web answer with it is a 500 a client retries (MD5-5). A refusal these
+/// services decide themselves stays [`add_error`].
+fn add_caught(message: impl Into<String>, err: &(dyn std::error::Error + 'static)) {
+    let message = message.into();
+    let kind = moqui_core::context::ErrorKind::of(err);
+    ExecutionContext::with_current(|ec| ec.message().add_failure(message, kind));
+}
+
 fn connect(parameters: &Parameters, facade: &EntityFacade) -> Option<DockerHost> {
     let Some(host_id) = text(parameters, "instanceHostId") else {
         add_error("instanceHostId is required");
@@ -703,7 +712,7 @@ fn connect(parameters: &Parameters, facade: &EntityFacade) -> Option<DockerHost>
     match super::host_row(facade, &host_id).and_then(|row| host_of(&row)) {
         Ok(host) => Some(host),
         Err(err) => {
-            add_error(format!("instance host {host_id}: {}", err.message()));
+            add_caught(format!("instance host {host_id}: {}", err.message()), &err);
             None
         }
     }
@@ -786,7 +795,7 @@ fn start_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
             if let Some(network) = &network {
                 host.remove_network(network);
             }
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -808,7 +817,7 @@ fn inspect_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let response = match host.send(Method::Get, &format!("/containers/{id}/json"), None, CALL_TIMEOUT) {
         Ok(response) => response,
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return Ok(BTreeMap::new());
         }
     };
@@ -824,7 +833,8 @@ fn inspect_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return out("missing", Value::Null);
     }
     if response.status() >= 300 {
-        add_error(DockerHost::problem(&format!("inspecting container {id}"), &response).message());
+        let err = DockerHost::problem(&format!("inspecting container {id}"), &response);
+        add_caught(err.message(), &err);
         return Ok(BTreeMap::new());
     }
     let body: serde_json::Value = serde_json::from_str(response.body()).unwrap_or(serde_json::Value::Null);
@@ -851,7 +861,7 @@ fn remove_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
         match ours(&host, &id) {
             Ok(true) => ids.push(id),
             Ok(false) => tracing::info!("container {id} is not this server's (or not there); not removed"),
-            Err(err) => add_error(err.message()),
+            Err(err) => add_caught(err.message(), &err),
         }
     }
     if let (Some(label), Some(value)) = (text(parameters, "labelName"), text(parameters, "labelValue")) {
@@ -871,7 +881,7 @@ fn remove_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     for id in ids {
         if let Err(err) = host.remove(&id) {
-            add_error(err.message());
+            add_caught(err.message(), &err);
         }
     }
     // the job's network is named after its container, and goes once nothing is on it
@@ -900,7 +910,7 @@ fn cleanup_runs_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let listed = match host.list(&filters) {
         Ok(listed) => listed,
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return Ok(BTreeMap::new());
         }
     };

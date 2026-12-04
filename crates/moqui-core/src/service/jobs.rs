@@ -306,6 +306,19 @@ fn pass(shared: &Shared, factory: &Arc<ExecutionContextFactory>) -> Result<PassR
     // Then the lock rows of all of them in one read, so a job that is not due, or whose lock is held, costs no query of
     // its own; the run history and the repeat count are read only for a job that is due.
     let locks = read_locks(&facade, candidates.iter().map(|candidate| candidate.job_name.as_str()))?;
+    // Within a priority, the job that ran least recently goes first (one never run first of all), then by name: with
+    // fewer slots than due jobs, the first jobs by name would otherwise take every pass's slots, and a job later in the
+    // name order that is due as often (every minute) would never run.
+    candidates.sort_by_key(|candidate| {
+        (
+            number(candidate.job, "priority").map_or((1, 0), |priority| (0, priority)),
+            locks
+                .get(&candidate.job_name)
+                .and_then(|lock| lock.get("lastRunTime"))
+                .and_then(millis_of)
+                .unwrap_or(i64::MIN),
+        )
+    });
     for candidate in &candidates {
         if slots <= 0 {
             report.jobs_not_checked += 1;

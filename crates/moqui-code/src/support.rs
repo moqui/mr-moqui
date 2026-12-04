@@ -58,10 +58,22 @@ pub(crate) fn millis_of(row: &EntityValue, field: &str) -> Option<i64> {
     row.get(field).and_then(moqui_core::user::value_millis)
 }
 
-/// An error on the current context's message list.
+/// A refusal on the current context's message list.
 pub(crate) fn add_error(text: impl Into<String>) {
     let text = text.into();
     ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
+}
+
+/// A caught error, recorded by its kind: a fault (a database error) unless its kind is a refusal's, so a web answer with
+/// it is a 500 a client retries (MD5-5). A refusal these services decide themselves stays [`add_error`].
+pub(crate) fn add_caught(err: &(dyn std::error::Error + 'static)) {
+    moqui_core::service::util::add_caught(err);
+}
+
+/// A fault (the work failed rather than being refused) on the current context's message list.
+pub(crate) fn add_fault(text: impl Into<String>) {
+    let text = text.into();
+    ExecutionContext::with_current(|ctx| ctx.message().add_fault(text));
 }
 
 /// The output map of a service.

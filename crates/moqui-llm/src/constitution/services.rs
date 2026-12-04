@@ -694,7 +694,10 @@ fn reset_constitution(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     let before = resolve::read_file(&instance).ok().flatten().map(|(doc, _)| doc);
     if let Err(error) = std::fs::remove_file(&instance) {
-        add_error(format!("the instance Constitution could not be removed: {error}"));
+        crate::add_caught(
+            format!("the instance Constitution could not be removed: {error}"),
+            &error,
+        );
         return Ok(BTreeMap::new());
     }
     let after = resolve::read_file(&resolve::shipped_path(&factory))

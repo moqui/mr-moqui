@@ -695,9 +695,10 @@ pub fn delete_own_lesson(facade: &EntityFacade, user_id: &str, lesson_id: &str) 
 /// Returns an error when there is no such lesson, the status does not follow, or the row cannot be written.
 pub fn review_lesson(facade: &EntityFacade, reviewer: &str, lesson_id: &str, status_id: &str) -> Result<String, Error> {
     if !["AglApproved", "AglRejected"].contains(&status_id) {
-        return Err(Error::new(format!(
-            "{status_id} is not a review of a lesson (AglApproved, AglRejected)"
-        )));
+        return Err(crate::refused(
+            moqui_core::context::ErrorKind::BadRequest,
+            format!("{status_id} is not a review of a lesson (AglApproved, AglRejected)"),
+        ));
     }
     quietly(|| {
         in_tx(facade, || {
@@ -708,7 +709,10 @@ pub fn review_lesson(facade: &EntityFacade, reviewer: &str, lesson_id: &str, sta
                 .disable_authz()
                 .one()?
             else {
-                return Err(Error::new(format!("there is no lesson {lesson_id}")));
+                return Err(crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no lesson {lesson_id}"),
+                ));
             };
             let from = text_of(&row, "statusId").unwrap_or_default();
             let follows = matches!(
@@ -716,7 +720,10 @@ pub fn review_lesson(facade: &EntityFacade, reviewer: &str, lesson_id: &str, sta
                 ("AglProposed", _) | ("AglApproved", "AglRejected") | ("AglRejected", "AglApproved")
             );
             if !follows {
-                return Err(Error::new(format!("lesson {lesson_id} is {from} already")));
+                return Err(crate::refused(
+                    moqui_core::context::ErrorKind::Conflict,
+                    format!("lesson {lesson_id} is {from} already"),
+                ));
             }
             row.set("statusId", Value::string(status_id));
             row.set("reviewerUserId", Value::string(reviewer));

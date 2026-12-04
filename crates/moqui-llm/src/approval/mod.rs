@@ -1276,6 +1276,22 @@ impl From<Error> for DecideError {
         DecideError::Failed(error.to_string())
     }
 }
+impl DecideError {
+    /// Record it in the current context's messages: a failure (a database error) as a fault, which a client retries;
+    /// the others as refusals (MD5-5).
+    pub fn record(&self) {
+        let text = self.to_string();
+        let failed = matches!(self, DecideError::Failed(_));
+        moqui_core::context::ExecutionContext::with_current(|ctx| {
+            if failed {
+                ctx.message().add_fault(text);
+            } else {
+                ctx.message().add_error(text);
+            }
+        });
+    }
+}
+
 
 /// Decide an approval as `decider`: only its user, only while it is Pending, not expired and its run waits for it.
 /// Approve and Reject are moved conditionally (a second decision is refused) and given to the run as input, which

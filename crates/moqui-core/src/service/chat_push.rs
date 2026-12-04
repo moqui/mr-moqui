@@ -1097,8 +1097,10 @@ struct Push<'a> {
 }
 
 /// Write the push of `content` to `device`, or merge it into the device's pending or held push of the room that no
-/// worker holds: one push per room, with the count (an edit is not another message). Nothing when the device already
-/// has a push of the room at this event or later (the job worked again). Out: whether a row was written or merged.
+/// worker holds: one push per room, with the count (an edit is not another message). A new row behind a push of the
+/// room a worker holds waits until that lease ends, so the device gets the room's pushes in order. Nothing when the
+/// device already has a push of the room at this event or later (the job worked again). Out: whether a row was
+/// written or merged.
 fn queue_message(
     facade: &EntityFacade,
     device: &EntityValue,
@@ -1119,7 +1121,7 @@ fn queue_message(
     if rows > 0 {
         return Ok(false);
     }
-    let open = facade
+    let rows = facade
         .find(OUTBOX)?
         .eq("subscriptionId", Value::string(&subscription))
         .eq("chatRoomId", Value::string(&content.room_id))
@@ -1131,11 +1133,15 @@ fn queue_message(
         .use_cache(false)
         .for_update(true)
         .disable_authz()
-        .list()?
+        .list()?;
+    let open = rows.values().iter().find(|row| !leased(row, now)).cloned();
+    // a push of the room on its way (another node's send, or one a crash left leased): the new one goes after it
+    let held_until = rows
         .values()
         .iter()
-        .find(|row| !leased(row, now))
-        .cloned();
+        .filter(|row| leased(row, now))
+        .filter_map(|row| millis_of(row, "leaseExpiresDate"))
+        .max();
     // a disappearing message's push is not sent past the message's own time (phase 16)
     let ttl_end = now + MESSAGE_TTL_SECONDS * 1000;
     let ends = content.expires.map_or(ttl_end, |end| end.min(ttl_end));
@@ -1173,7 +1179,7 @@ fn queue_message(
         Value::string(content.payload(push.preview, 1, push.mention).to_string()),
     );
     row.set("attemptCount", Value::I64(0));
-    row.set("nextAttemptDate", stamp(now));
+    row.set("nextAttemptDate", stamp(held_until.map_or(now, |until| until.max(now))));
     row.set("createdDate", stamp(now));
     row.set("expireDate", expire);
     row.create(facade)?;
@@ -1459,6 +1465,29 @@ fn newer_unread(facade: &EntityFacade, subscription: &str, room_id: &str, seq: i
         > 0)
 }
 
+/// Whether a message push of the device and room older than `seq` is held by a worker (pending and leased).
+fn older_leased(
+    facade: &EntityFacade,
+    subscription: &str,
+    room_id: &str,
+    seq: i64,
+    now: i64,
+) -> Result<bool, LibError> {
+    Ok(facade
+        .find(OUTBOX)?
+        .eq("subscriptionId", Value::string(subscription))
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("kindEnumId", Value::string(KIND_MESSAGE))
+        .eq("statusEnumId", Value::string(PENDING))
+        .condition(Condition::less("eventSeq", Value::I64(seq)))
+        .use_cache(false)
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .any(|row| leased(row, now)))
+}
+
 fn deliver_one(
     facade: &EntityFacade,
     transport: &dyn PushTransport,
@@ -1476,6 +1505,10 @@ fn deliver_one(
     let room_id = text_of(row, "chatRoomId").unwrap_or_default();
     let clear = text_of(row, "kindEnumId").as_deref() == Some(KIND_CLEAR);
     let reminder = text_of(row, "kindEnumId").as_deref() == Some(KIND_REMINDER);
+    // an older push of the device and room still on its way: this one waits for it, so they arrive in order
+    if !clear && !reminder && older_leased(facade, &subscription, &room_id, count_of(row, "eventSeq"), now)? {
+        return Ok(Step::Skipped);
+    }
     let fail = |reason: &str, error: Option<&str>| -> Result<Step, LibError> {
         finish(facade, &id, attempts, FAILED, Some(reason), error, now)?;
         device_result(facade, &subscription, DeviceResult::Failed, now);

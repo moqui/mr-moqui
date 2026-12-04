@@ -110,6 +110,15 @@ fn add_error(message: impl Into<String>) {
     ExecutionContext::with_current(|ec| ec.message().add_error(message));
 }
 
+/// A caught error, recorded by its kind: a fault (a database error, a failed connection, a git failure) unless its kind
+/// is a refusal's, so a web answer with it is a 500 a client retries (MD5-5). A refusal these services decide
+/// themselves stays [`add_error`].
+fn add_caught(message: impl Into<String>, err: &(dyn std::error::Error + 'static)) {
+    let message = message.into();
+    let kind = moqui_core::context::ErrorKind::of(err);
+    ExecutionContext::with_current(|ec| ec.message().add_failure(message, kind));
+}
+
 fn current_user() -> Option<String> {
     moqui_core::user::current_user_id()
         .ok()
@@ -759,7 +768,10 @@ fn send_run_artifact(parameters: &Parameters, facade: &EntityFacade) -> Out {
         (true, true) => moqui_core::web::FileDisposition::InlineActive,
     };
     if let Err(err) = moqui_core::web::send_file_response(&opened, &file_name, disposition) {
-        add_error(format!("the artifact's content cannot be read: {}", err.message()));
+        add_caught(
+            format!("the artifact's content cannot be read: {}", err.message()),
+            &err,
+        );
         return none();
     }
     Ok(out([("artifact", value)]))
@@ -1075,7 +1087,7 @@ fn cancel_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match engine::cancel_run(facade, &field(&run, "pipelineRunId").unwrap_or_default()) {
         Ok(()) => Ok(out([("statusId", Value::string("cancelled"))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -1103,7 +1115,7 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("statusId", Value::string("queued")),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -1151,7 +1163,7 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("approvalState", Value::string("approved")),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }

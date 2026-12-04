@@ -626,6 +626,8 @@ feature("a raster provider whose URL is a COG is tested by one range of that COG
         out.errorKept = ec.message.getErrorsString().includes("an earlier error")
         ec.message.clearErrors()
         out.withCredentials = sources.readCogHead("https://user:pass@cog.spec.example/bucket/scene.tif", false)
+        // a backslash in the host, which a browser reads as a slash (another host than the one checked)
+        out.withBackslash = sources.readCogHead("https://elsewhere.spec.example\\cog.spec.example/bucket/scene.tif", false)
         // what a COG endpoint is: a .tif or .tiff path, any case, with no placeholder
         const isCog = ec.resource.script("component://framework/service/org/moqui/maps/MapConfig.js").cogEndpoint
         out.detected = [
@@ -652,6 +654,7 @@ feature("a raster provider whose URL is a COG is tested by one range of that COG
         withError,
         errorKept,
         withCredentials,
+        withBackslash,
         detected,
         tileErrors,
         tileLayers
@@ -667,6 +670,7 @@ feature("a raster provider whose URL is a COG is tested by one range of that COG
         keyed.passed === false && keyed.texts.includes("has no key")
         withError.ok === true && errorKept === true
         withCredentials.ok === false && withCredentials.reasonCode == "LOCATION_INVALID"
+        withBackslash.ok === false && withBackslash.reasonCode == "LOCATION_INVALID"
         detected == "false,false,true,true,false"
         tileLayers == 0 && tileErrors.join() == "SOURCE_NOT_TILES"
     }
@@ -719,6 +723,11 @@ feature("readiness says whether the filesystem an archive is on has room to repl
             thrownNone: sources.spaceCheck([rows[3]], () => {
                 throw new Error("spec: the status map is gone")
             }),
+            // a provider's archive (https) is not on this server: no row whether the read works or throws
+            provider: space([archive("WEB", "https://tiles.example.com/region.pmtiles", 10)], [runtimeRow(MIB)], backup),
+            thrownProvider: sources.spaceCheck([archive("WEB", "https://tiles.example.com/region.pmtiles", 10)], () => {
+                throw new Error("spec: the status map is gone")
+            }),
             // where the content blobs are: transactional and content only
             embedded: [
                 [{group: "transactional", embedded: true}],
@@ -748,7 +757,7 @@ feature("readiness says whether the filesystem an archive is on has room to repl
                 .join()
         }
     },
-    then({fits, tight, dbShort, external, backupOnly, unread, statusUnread, none, thrown, thrownNone, embedded}) {
+    then({fits, tight, dbShort, external, backupOnly, unread, statusUnread, none, thrown, thrownNone, provider, thrownProvider, embedded}) {
         fits.checkKey == "maps.archive.space" && fits.state == "ready" && fits.fixRoute == "mapsConfiguration"
         fits.reasonCode === null
         fits.message == "/ has 10 GiB free, room for 150 MiB"
@@ -766,6 +775,8 @@ feature("readiness says whether the filesystem an archive is on has room to repl
         none === null
         thrown.state == "unavailable" && thrown.reasonCode == "ARCHIVE_SPACE_UNREAD"
         thrownNone === null
+        provider === null
+        thrownProvider === null
         embedded == "true,true,false,false,true,true,false"
     }
 })

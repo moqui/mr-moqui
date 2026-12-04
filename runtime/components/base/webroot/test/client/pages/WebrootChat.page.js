@@ -2282,3 +2282,43 @@ test("the phone's SIM texts (plans/archive/Comms-Messaging2.md §2): their label
     // off the phone (no threads shown): a person's card has no SIM way
     assert.ok(!chat.waysOf({ ways: [{ kind: "text", network: "sms", number: "+15553331009" }] }, null, null).some((way) => way.kind === "sim"));
 });
+
+test("a voice note's WebM gets its duration in the Segment Info, added or written over, its sizes made larger", () => {
+    const header = [0x1a, 0x45, 0xdf, 0xa3, 0x84, 0x42, 0x86, 0x81, 0x01];
+    const info = (extra) => {
+        // TimecodeScale 1 ms, MuxingApp "Ch", and what the test adds
+        const data = [0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40, 0x4d, 0x80, 0x82, 0x43, 0x68].concat(extra || []);
+        return [0x15, 0x49, 0xa9, 0x66, 0x80 | data.length].concat(data);
+    };
+    const cluster = [0x1f, 0x43, 0xb6, 0x75, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xe7, 0x81, 0x00];
+    const unknownSegment = [0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+    const durationOf = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset + at, 8).getFloat64(0);
+
+    // MediaRecorder's: a Segment of unknown size, an Info with no Duration
+    const recorded = new Uint8Array(header.concat(unknownSegment, info(), cluster));
+    const fixed = chat.webmWithDuration(recorded, 2500);
+    assert.equal(fixed.length, recorded.length + 11);
+    const infoAt = header.length + unknownSegment.length;
+    assert.equal(fixed[infoAt + 4], 0x80 | (12 + 11), "the Info's size has the Duration");
+    const durationAt = infoAt + 5 + 12;
+    assert.deepEqual(Array.from(fixed.subarray(durationAt, durationAt + 3)), [0x44, 0x89, 0x88]);
+    assert.equal(durationOf(fixed, durationAt + 3), 2500);
+    assert.deepEqual(Array.from(fixed.subarray(durationAt + 11)), cluster, "the clusters as they were");
+
+    // a Segment of known size grows with it
+    const knownData = info().concat([0xec, 0x81, 0x00]);
+    const known = new Uint8Array(header.concat([0x18, 0x53, 0x80, 0x67, 0x40, knownData.length], knownData));
+    const grown = chat.webmWithDuration(known, 1000);
+    assert.equal(grown[header.length + 5], knownData.length + 11);
+    assert.equal(durationOf(grown, header.length + 6 + 5 + 12 + 3), 1000);
+
+    // a Duration already there is written over in place
+    const had = new Uint8Array(header.concat(unknownSegment, info([0x44, 0x89, 0x88, 0, 0, 0, 0, 0, 0, 0, 0]), cluster));
+    const over = chat.webmWithDuration(had, 750);
+    assert.equal(over.length, had.length);
+    assert.equal(durationOf(over, infoAt + 5 + 12 + 3), 750);
+
+    // not a WebM: as it was
+    const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2]);
+    assert.equal(chat.webmWithDuration(ogg, 1000), ogg);
+});

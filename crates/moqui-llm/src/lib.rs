@@ -509,6 +509,23 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     }
 }
 
+/// A caught error, recorded by its kind: a fault (a database error, a failed connection, a model provider failure)
+/// unless its kind is a refusal's, so a web answer with it is a 500 a client retries (MD5-5). A refusal these services
+/// decide themselves stays `add_error`; a caught error recorded with its own text is
+/// [`moqui_core::service::util::add_caught`].
+pub(crate) fn add_caught(message: impl Into<String>, err: &(dyn std::error::Error + 'static)) {
+    let message = message.into();
+    let kind = moqui_core::context::ErrorKind::of(err);
+    moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_failure(message, kind));
+}
+
+/// A refusal of `kind` as this crate's error, so a caller that records a caught error by its kind
+/// ([`add_caught`]) keeps it a refusal (MD5-5).
+#[track_caller]
+pub(crate) fn refused(kind: moqui_core::context::ErrorKind, text: impl Into<String>) -> moqui_lib::error::Error {
+    moqui_core::context::Error::of_kind(kind, text).into()
+}
+
 /// A field as trimmed text; empty is `None`.
 pub(crate) fn text_of(row: &EntityValue, field: &str) -> Option<String> {
     row.get(field)

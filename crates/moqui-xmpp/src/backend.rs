@@ -109,6 +109,9 @@ pub mod services {
     /// A user location (XEP-0080) publish as a report of the user's location shares with XMPP contacts
     /// (plans/archive/Location-Sharing.md §3.6).
     pub const LOCATION_REPORT: &str = "org.moqui.maps.LocationServices.report#XmppPosition";
+    /// The last stored position of each share a session's user is an XMPP contact of, sent when the session first asks
+    /// for user location notifications.
+    pub const LOCATION_LAST: &str = "org.moqui.maps.LocationServices.get#XmppLastPositions";
 
     pub const SEND: &str = "org.moqui.chat.ChatServices.send#Message";
     pub const EDIT: &str = "org.moqui.chat.ChatServices.edit#Message";

@@ -303,7 +303,7 @@ fn target_of(parameters: &Parameters, facade: &EntityFacade) -> Option<registry:
     match registry.resolve_model(&model_id, ReasoningLevel::None) {
         Ok(target) => Some(target),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             None
         }
     }
@@ -1393,7 +1393,7 @@ fn start_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             ("queued", Value::Bool(started.queued)),
         ])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1408,7 +1408,7 @@ fn cancel_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     match super::run::cancel_run(&factory, &run_id, Some(&user_id)) {
         Ok(state) => Ok(out([("statusId", Value::string(state.status_id()))])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1494,7 +1494,7 @@ fn record_agent_run_usage(parameters: &Parameters, facade: &EntityFacade) -> Out
             ),
         ])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1515,7 +1515,7 @@ fn submit_agent_input(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     match super::run::submit_input(&factory, &run_id, &user_id, &kind, &message, data.as_ref()) {
         Ok(state) => Ok(out([("statusId", Value::string(state.status_id()))])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1556,7 +1556,7 @@ fn approval_error(error: &super::approval::DecideError, approval_id: &str) {
     match error {
         // another user's approval is not named
         super::approval::DecideError::NotFound => add_error(format!("there is no approval {approval_id}")),
-        other => add_error(other.to_string()),
+        other => other.record(),
     }
 }
 
@@ -1666,7 +1666,7 @@ fn abandon_agent_handoff(parameters: &Parameters, _facade: &EntityFacade) -> Out
             Ok(BTreeMap::new())
         }
         Err(error) => {
-            add_error(error.to_string());
+            error.record();
             Ok(BTreeMap::new())
         }
     }

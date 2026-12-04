@@ -265,7 +265,8 @@ backup, Save backup key…, and the last backup's time. The folder and whether t
 - **Sleep:** `src/wake.rs` compares the wall clock with the monotonic one; after a sleep it asks the node's `/health`
   again and logs the answer. A nightly backup missed in a sleep runs once soon after the wake.
 
-The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdialog).
+The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdialog), one of which the `.deb` depends on
+(`tauri.conf.json`).
 
 ## Signing and updates
 

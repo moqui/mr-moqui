@@ -91,7 +91,9 @@ impl Session {
         let to = attr(&iq, "to");
         if kind == "result" || kind == "error" {
             if let Some(ver) = self.caps_asked.remove(&attr(&iq, "id")) {
-                self.caps_answered(&ver, &iq);
+                if self.caps_answered(&ver, &iq) {
+                    self.geoloc_last().await;
+                }
                 return;
             }
         }
@@ -681,9 +683,11 @@ impl Session {
         self.send(iq);
     }
 
-    fn caps_answered(&mut self, _ver: &str, iq: &Element) {
+    /// Keep the notifications the client's capabilities ask for; true when user location's is newly among them, for the
+    /// shares' last positions to be sent ([`Session::geoloc_last`]).
+    fn caps_answered(&mut self, _ver: &str, iq: &Element) -> bool {
         let Some(query) = iq.get_child("query", ns::DISCO_INFO) else {
-            return;
+            return false;
         };
         let wanted: std::collections::HashSet<String> = query
             .children()
@@ -702,7 +706,10 @@ impl Session {
                 }
             })
             .collect();
-        *moqui_lib::sync::lock(&self.notify) = wanted;
+        let mut notify = moqui_lib::sync::lock(&self.notify);
+        let newly = wanted.contains(ns::GEOLOC) && !notify.contains(ns::GEOLOC);
+        *notify = wanted;
+        newly
     }
 }
 

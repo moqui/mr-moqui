@@ -74,7 +74,9 @@ feature("roles and accessible names on a fixture", {
             <h2>Fixture heading</h2>
             <p>Some <b>bold</b> text</p>
             <button style="display:none">Hidden button</button>
-            <button disabled>Disabled one</button>`)
+            <button disabled>Disabled one</button>
+            <div id="fx-lines" style="width:200px;font:12px/20px sans-serif"><span style="display:inline-block;width:140px">before</span><span
+                id="fx-wrap">ab cd ef gh ij kl</span><span style="display:inline-block;width:120px">after</span></div>`)
         const fixture = page.locator("#fixture")
         fixture.getByRole("button", { name: "Close the panel" }).count() == 1
         fixture.getByRole("button", { name: "Save draft" }).count() == 1
@@ -104,6 +106,13 @@ feature("roles and accessible names on a fixture", {
         fixture.locator("h2").boundingBox().height > 0
         fixture.locator(".nothing-here").count() == 0
         fixture.locator(".nothing-here").isVisible() == false
+        // an inline element wrapped onto two lines (a link's case): the middle of its whole box is between its
+        // fragments, on the text around it, so the click goes to the middle of a line box of its own
+        page.evaluate(() => { const wrapped = document.getElementById("fx-wrap");
+            wrapped.addEventListener("click", () => { wrapped.dataset.clicked = "yes" }); return true }) == true
+        fixture.locator("#fx-wrap").evaluate((el) => el.getClientRects().length) >= 2
+        fixture.locator("#fx-wrap").click()
+        fixture.locator("#fx-wrap").attribute("data-clicked") == "yes"
     },
 })
 
@@ -155,6 +164,9 @@ feature("a screenshot, a PDF, the viewport and the color scheme", {
         page.html().includes("<html")
         page.waitFor(() => document.readyState === "complete") == true
         page.waitFor("document.body.innerText.length") > 0
+        // taller than the window, so it has a vertical scrollbar: the full-page shot is still the window wide (the test
+        // reads its width)
+        page.evaluate(() => { document.body.style.minHeight = "1000px"; return document.documentElement.scrollHeight > innerHeight }) == true
         page.screenshot("gallery-full", { fullPage: true }).endsWith("gallery-full.png")
         const pdf = page.pdf("gallery", { landscape: true })
         pdf.magic == "%PDF"

@@ -224,6 +224,18 @@ fn signed_in(
     wanted: Option<DeviceMode>,
 ) -> Result<(), String> {
     let state = state(app)?;
+    signed_in_in(&state, base, username, key, config, wanted)
+}
+
+/// [`signed_in`] on the client's state.
+pub(crate) fn signed_in_in(
+    state: &ClientState,
+    base: &str,
+    username: &str,
+    key: &str,
+    config: &Value,
+    wanted: Option<DeviceMode>,
+) -> Result<(), String> {
     let username = config["username"]
         .as_str()
         .filter(|name| !name.is_empty())
@@ -244,6 +256,12 @@ fn signed_in(
     };
     state.core.keys().set(&account.id, key).map_err(|err| err.to_string())?;
     let id = account.id.clone();
+    // a link kept while signed out is for the account that was current then: its own sign-in shows it, another's
+    // drops it
+    let same = moqui_lib::sync::lock(state.core.accounts())
+        .current()
+        .is_some_and(|current| current.id == id);
+    let kept_link = moqui_lib::sync::lock(&state.open_pending).take().filter(|_| same);
     // The old account's pages and origin must be unavailable before this one is current.
     state.shell.clear_page_storage();
     state.shell.close_remotes(None);
@@ -277,7 +295,7 @@ fn signed_in(
     moqui_client::sync::flush::release_held(&state.core, &id);
     // its mesh radio, closed while it was signed out (plans/archive/Chat-Mesh.md §4.7)
     moqui_client::mesh::apply(&state.core, &id);
-    switched(&state);
+    switched_keeping(state, kept_link);
     state.shell.account_signed_in(&id);
     Ok(())
 }
@@ -603,6 +621,8 @@ fn remove_account(state: &ClientState, id: &str) -> Result<(), String> {
     moqui_lib::sync::lock(&state.notice).remove(id);
     moqui_lib::sync::lock(&state.cleared).add(id);
     state.core.mirror().forget(id);
+    // what the shell's webview kept of its server's answers goes too
+    state.shell.clear_http_cache();
     saved
 }
 
@@ -672,11 +692,16 @@ pub(crate) fn signed_out_in(state: &ClientState, id: &str, forget: bool) {
 
 /// The current account changed: close the old pages and sockets, cancel a waiting browser sign-in, and load the shell.
 pub(crate) fn switched(state: &ClientState) {
+    switched_keeping(state, None);
+}
+
+/// [`switched`], with `link` the comms screen the new shell is to show (`open_pending`), in place of any kept.
+fn switched_keeping(state: &ClientState, link: Option<String>) {
     // no account's vault stays open behind another's pages
     state.core.vault().lock_all();
     *moqui_lib::sync::lock(&state.sso) = None;
-    // a link kept for the other account's shell
-    *moqui_lib::sync::lock(&state.open_pending) = None;
+    // a link kept for the other account's shell, set before the shell loads and asks for it
+    *moqui_lib::sync::lock(&state.open_pending) = link;
     state.core.mirror().cancel();
     state.core.sockets().close_all();
     // the offline search's address index is the other account's package (plans/archive/Maps-Offline.md §2.5)

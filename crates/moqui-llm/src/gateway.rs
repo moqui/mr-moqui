@@ -1746,7 +1746,7 @@ fn make_api_client_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let key = match moqui_core::user::get_scoped_key_for(&user_id, "gateway", &device) {
         Ok(key) => key,
         Err(error) => {
-            add_error(error.message().to_string());
+            crate::add_caught(error.message().to_string(), &error);
             return Ok(BTreeMap::new());
         }
     };

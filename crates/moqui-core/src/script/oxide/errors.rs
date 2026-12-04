@@ -80,12 +80,33 @@ fn exception_error<J: Js>(js: &mut J, thrown: &Value) -> Error {
         // a refusal with no kind of its own (MD5-5)
         err = err.with_kind(crate::context::ErrorKind::Conflict);
     }
+    if err.kind() == crate::context::ErrorKind::Unauthorized {
+        if let Some(denied) = denied_mark(js, &object) {
+            err = err.with_denied(denied);
+        }
+    }
     let retry = property(js, &object, crate::script::runtime::RETRY_AFTER_PROPERTY).and_then(|value| value.as_number());
     match retry {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         Some(seconds) if seconds >= 0.0 => err.with_retry_after(seconds as u64),
         _ => err,
     }
+}
+
+/// The refused artifact a thrown error's `moquiDenied` names (the framework's own authorization failure), when it has all
+/// three parts.
+fn denied_mark<J: Js>(
+    js: &mut J,
+    object: &quickjs_oxide::engine::api::core::ObjectRef,
+) -> Option<crate::context::DeniedArtifact> {
+    let mark = property(js, object, crate::script::runtime::DENIED_PROPERTY)?
+        .as_object()
+        .cloned()?;
+    Some(crate::context::DeniedArtifact {
+        artifact_type: text_property(js, &mark, "artifactType")?,
+        name: text_property(js, &mark, "name")?,
+        action: text_property(js, &mark, "action")?,
+    })
 }
 
 fn property<J: Js>(js: &mut J, object: &quickjs_oxide::engine::api::core::ObjectRef, name: &str) -> Option<Value> {

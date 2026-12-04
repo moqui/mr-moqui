@@ -44,6 +44,9 @@ moqui_entity::hooks::submit! {
         add_error: |text| {
             ExecutionContext::with_current(|ec| ec.message().add_error(text));
         },
+        add_failure: |text, kind| {
+            ExecutionContext::with_current(|ec| ec.message().add_failure(text, kind));
+        },
         add_validation_error: |field, text| {
             ExecutionContext::with_current(|ec| ec.message().add_validation_error("", field, "", &text));
         },

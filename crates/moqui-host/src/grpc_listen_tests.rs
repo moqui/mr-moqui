@@ -99,3 +99,56 @@ fn the_pass_authority_serves_plain_h2c_only_on_loopback_unless_told() {
     assert!(pass_allowed(loopback, false, false, false));
     assert!(pass_allowed("[::1]:4317".parse().unwrap(), false, false, false));
 }
+
+/// HL-031's family: the gRPC listener's connections hold the web listeners' connection permits (`connections@max`), so
+/// with every permit held no connection is accepted, and the next one is once a held connection closes.
+#[tokio::test]
+async fn a_grpc_connection_past_the_connection_permits_waits_until_one_closes() {
+    let node = moqui_lib::node::MNode::parse_text("web-protection", "<web-protection/>").unwrap();
+    let guard = Arc::new(crate::guard::Guard::new(crate::guard::GuardConf::from_node(
+        Some(&node),
+        Arc::new(moqui_core::web::address::ClientAddressing::new("", Vec::new())),
+    )));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let permits = Arc::new(tokio::sync::Semaphore::new(1));
+    let (connections, mut incoming) = tokio::sync::mpsc::channel::<std::io::Result<Connection>>(4);
+    let (_ended, ended_rx) = tokio::sync::watch::channel(false);
+    let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let accepting = tokio::spawn(accept(
+        listener,
+        None,
+        guard,
+        Arc::clone(&permits),
+        connections,
+        ended_rx,
+        Stopping {
+            stop: stop_rx,
+            freed: crate::http::Listening::default(),
+        },
+    ));
+    let wait = std::time::Duration::from_secs(5);
+    let _first = tokio::net::TcpStream::connect(address).await.unwrap();
+    let held = tokio::time::timeout(wait, incoming.recv())
+        .await
+        .expect("the first connection was not accepted")
+        .unwrap()
+        .unwrap();
+    assert_eq!(permits.available_permits(), 0, "the connection holds the one permit");
+    // the client connects (the kernel's backlog), but the listener takes it only once a permit is free
+    let _second = tokio::net::TcpStream::connect(address).await.unwrap();
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), incoming.recv()).await;
+    assert!(early.is_err(), "a connection past the permits was accepted");
+    drop(held);
+    let next = tokio::time::timeout(wait, incoming.recv())
+        .await
+        .expect("the waiting connection was not accepted once the first closed")
+        .unwrap()
+        .unwrap();
+    drop(next);
+    let _ = stop.send(());
+    tokio::time::timeout(wait, accepting)
+        .await
+        .expect("the accept loop did not stop")
+        .unwrap();
+}

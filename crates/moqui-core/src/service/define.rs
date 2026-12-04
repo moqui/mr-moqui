@@ -156,7 +156,8 @@ pub struct ParamDef {
     pub format: Option<String>,
     /// The `<description>` text, trimmed; none when absent or empty. The service OpenAPI documents it.
     pub description: Option<String>,
-    /// Nested `<parameter>` elements: the entries of a `Map` parameter, cleaned and checked the same way.
+    /// Nested `<parameter>` and `<auto-parameters>` elements: the entries of a `Map` parameter, cleaned and checked the
+    /// same way; an `auto-parameters` is an unnamed entry with [`ParamDef::auto`], expanded as the service's own are.
     pub children: Vec<ParamDef>,
     /// The attributes the element sets, of [`MERGED_ATTRIBUTES`]: what a parameter of the same name takes from it in
     /// [`merge_param`], as Java's `mergeParameter` copies the element's attributes.
@@ -1891,7 +1892,8 @@ fn parse_parameter(node: &MNode) -> ParamDef {
             .and_then(|child| child.text())
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty()),
-        children: node.children_named("parameter").iter().map(parse_parameter).collect(),
+        // nested parameters and auto-parameters (a Map's entries from an entity's fields), expanded at the call
+        children: parse_param_list(node),
         given: MERGED_ATTRIBUTES
             .into_iter()
             .filter(|name| node.has_attribute(name))

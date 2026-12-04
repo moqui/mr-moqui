@@ -147,11 +147,13 @@ impl WebContext {
             ends_now(own),
         );
         let guard = Arc::clone(&self.guard);
+        // the web listeners' connection permits: connections@max bounds this listener's connections with theirs
+        let permits = Arc::clone(&self.permits);
         let listening = Listening::default();
         let reported = listening.clone();
         ServeTask::spawn(&self.handle, stop, listening, async move {
             if released.await {
-                crate::grpc_listen::serve(bound, guard, reported, until).await;
+                crate::grpc_listen::serve(bound, guard, permits, reported, until).await;
             }
         })
     }

@@ -897,8 +897,7 @@ pub(super) fn throw(scope: &mut impl Js, err: HostError, thrown: Option<RuntimeE
     }
 }
 
-/// An `Error` of the message with the diagnostic after its stack and the kind and retry seconds marked, as runtime.rs's
-/// `throw_diagnostic`.
+/// An `Error` of the message with the diagnostic after its stack, and its kind, retry seconds and refused artifact marked.
 fn marked_error(scope: &mut impl Js, marked: &host::Thrown<'_>) -> JsResult<ObjectRef> {
     let error = new_error(scope, marked.message)?;
     let detail = marked
@@ -920,6 +919,17 @@ fn marked_error(scope: &mut impl Js, marked: &host::Thrown<'_>) -> JsResult<Obje
         #[allow(clippy::cast_precision_loss)] // retry seconds are small
         let seconds = JsValue::number(seconds as f64);
         scope.set_property(&error, &key(host::RETRY_AFTER_PROPERTY)?, seconds)?;
+    }
+    if let Some(denied) = marked.denied {
+        let mark = scope.new_object()?;
+        scope.set_property(&mark, &key("artifactType")?, text(&denied.artifact_type)?)?;
+        scope.set_property(&mark, &key("name")?, text(&denied.name)?)?;
+        scope.set_property(&mark, &key("action")?, text(&denied.action)?)?;
+        scope.set_property(
+            &error,
+            &key(crate::script::runtime::DENIED_PROPERTY)?,
+            JsValue::Object(mark),
+        )?;
     }
     Ok(error)
 }

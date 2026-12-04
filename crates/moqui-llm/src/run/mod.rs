@@ -526,7 +526,10 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
     let engine = engine(factory);
     let llm = crate::facade(factory);
     if !llm.enabled() {
-        return Err(Error::new("the llm-facade is disabled"));
+        return Err(crate::refused(
+            moqui_core::context::ErrorKind::BadRequest,
+            "the llm-facade is disabled",
+        ));
     }
     let agent_id = if request.agent_id.is_empty() {
         "assist"
@@ -552,19 +555,33 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
     let started = quietly(|| -> Result<Started, Error> {
         let agent = AgentDef::load(&facade, agent_id)?
             .filter(|agent| !agent.disabled)
-            .ok_or_else(|| Error::new(format!("there is no agent {agent_id}")))?;
+            .ok_or_else(|| {
+                crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no agent {agent_id}"),
+                )
+            })?;
         if request.parent_run_id.is_none() && !agent.serves(request.surface) {
-            return Err(Error::new(format!(
-                "agent {agent_id} does not serve the {} surface",
-                request.surface.as_str()
-            )));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::BadRequest,
+                format!(
+                    "agent {agent_id} does not serve the {} surface",
+                    request.surface.as_str()
+                ),
+            ));
         }
         if request.user_id.is_empty() {
-            return Err(Error::new("a run needs a user"));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::AuthenticationRequired,
+                "a run needs a user",
+            ));
         }
         // an external user (EXTERNAL_USER) runs no agent, whatever the caller checked
         if moqui_core::user::is_external_user(&request.user_id) {
-            return Err(Error::new("the agents are not available to this user"));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::Unauthorized,
+                "the agents are not available to this user",
+            ));
         }
         if let Some(existing) = existing_message(&facade, &request.user_id, request.client_message_id.as_deref())? {
             return Ok(existing);
@@ -1257,24 +1274,39 @@ pub fn submit_input(
         "answer" => "AgikAnswer",
         // an approval is decided only through decide#AgentApproval, by its user in an interactive session
         "decision" => {
-            return Err(Error::new(
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::BadRequest,
                 "an approval is decided with decide#AgentApproval, not as run input",
             ))
         }
         "remote" => "AgikRemote",
-        other => return Err(Error::new(format!("{other} is not a kind of run input"))),
+        other => {
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::BadRequest,
+                format!("{other} is not a kind of run input"),
+            ))
+        }
     };
     quietly(|| {
         let run = load_run(&facade, run_id)?
             .filter(|run| run.user_id == user_id)
-            .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+            .ok_or_else(|| {
+                crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no agent run {run_id}"),
+                )
+            })?;
         if run.state.is_terminal() {
-            return Err(Error::new(format!("agent run {run_id} has ended")));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::Conflict,
+                format!("agent run {run_id} has ended"),
+            ));
         }
         // a form's answer must fit the form before the run takes it
         if kind == "answer" && run.pause_kind == Some(PauseKind::Question) {
             if let Some(question_id) = &run.pause_ref {
-                crate::tools::ask::check_answer(&facade, question_id, data).map_err(Error::new)?;
+                crate::tools::ask::check_answer(&facade, question_id, data)
+                    .map_err(|text| crate::refused(moqui_core::context::ErrorKind::BadRequest, text))?;
             }
         }
         in_tx(&facade, || {
@@ -1451,7 +1483,12 @@ pub fn cancel_run(
     quietly(|| {
         let run = load_run(&facade, run_id)?
             .filter(|run| user_id.is_none_or(|user_id| run.user_id == user_id))
-            .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+            .ok_or_else(|| {
+                crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no agent run {run_id}"),
+                )
+            })?;
         if run.state.is_terminal() {
             return Ok(run.state);
         }
@@ -1496,8 +1533,12 @@ pub fn wait_for(factory: &ExecutionContextFactory, run_id: &str, timeout: Durati
     let engine = engine(factory);
     let deadline = Instant::now() + timeout;
     loop {
-        let run = quietly(|| load_run(&facade, run_id))?
-            .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+        let run = quietly(|| load_run(&facade, run_id))?.ok_or_else(|| {
+            crate::refused(
+                moqui_core::context::ErrorKind::NotFound,
+                format!("there is no agent run {run_id}"),
+            )
+        })?;
         let settled = (run.state.is_terminal() || run.state.is_paused())
             && engine
                 .local_if(run_id)
@@ -1544,7 +1585,12 @@ pub(crate) fn held(facade: &EntityFacade, run_id: &str, holder: &Holder, hold: H
         .for_update(true)
         .disable_authz()
         .one()?
-        .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+        .ok_or_else(|| {
+            crate::refused(
+                moqui_core::context::ErrorKind::NotFound,
+                format!("there is no agent run {run_id}"),
+            )
+        })?;
     let node = holder.node();
     if let Some(mine) = holder.generation() {
         let generation = int_of(&row, "leaseGeneration").unwrap_or(0);
