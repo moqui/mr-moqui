@@ -192,6 +192,7 @@ pub fn run() {
             commands::call_status,
             commands::opened_links,
             commands::site_sign_in,
+            commands::share_send,
             commands::sim_state,
             commands::sim_role_request,
             commands::sim_sync_set,

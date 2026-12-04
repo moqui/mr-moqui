@@ -321,23 +321,32 @@ impl Poster for ProxyPoster<'_> {
     }
 }
 
-/// Decline the ringing call `id` on the server of `account`, the ring's, with no WebView: what happened, for the log.
 /// The autofill service's call `op` (plans/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
-/// `unlock`, `others` or `addApp`, with the request's JSON and an item; answers JSON, `{"error"}` when refused.
+/// `unlock`, `others`, `addApp` or `save` (its request's JSON with `save`: the name, username and password to keep),
+/// with the request's JSON and an item; answers JSON, `{"error"}` when refused.
 pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item_id: &str) -> String {
     let core = match core_in(dir) {
         Ok(core) => core,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    let parsed = serde_json::from_str::<serde_json::Value>(request)
-        .ok()
-        .and_then(|json| crate::autofill::Request::of(&json));
+    let mut json = serde_json::from_str::<serde_json::Value>(request).ok();
+    // a save's password taken out of the parsed JSON at once, into a string cleared when it goes
+    let save = match (op, json.as_mut()) {
+        ("save", Some(json)) => crate::autofill::Save::take(json),
+        _ => None,
+    };
+    let parsed = json.as_ref().and_then(crate::autofill::Request::of);
     let answer = match (op, parsed) {
         ("unlock", _) => Ok(crate::autofill::unlock(&core)),
         ("others", _) => Ok(crate::autofill::others(&core, request)),
         ("matches", Some(request)) => Ok(crate::autofill::matches(&core, &request)),
         ("values", Some(request)) => crate::autofill::values(&core, &request, vault_id, item_id),
         ("addApp", Some(request)) => crate::autofill::add_app(&core, &request, vault_id, item_id),
+        ("save", Some(request)) => match save {
+            Some(save) => crate::autofill::save(&core, &request, vault_id, item_id, &save)
+                .map(|_| serde_json::json!({ "saved": true })),
+            None => Err("Nothing to save: the form had no password".to_string()),
+        },
         (_, None) => Err("not an autofill request".to_string()),
         (other, _) => Err(format!("no autofill call {other}")),
     };
@@ -347,6 +356,7 @@ pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item
     }
 }
 
+/// Decline the ringing call `id` on the server of `account`, the ring's, with no WebView: what happened, for the log.
 pub(crate) fn decline_call(dir: &Path, id: &str, account: &str) -> String {
     let Some(id) = calls::call_id(id) else {
         return "not a call id".to_string();
@@ -1295,17 +1305,20 @@ mod entries {
         .resolve::<LogErrorAndDefault>()
     }
 
-    /// `Native.shared(text, subject)`: a text another app shared to this one (src/share.rs).
+    /// `Native.shared(text, subject, files)`: what another app shared to this one (src/share.rs), a text and the files
+    /// MainActivity copied to the cache, as JSON `[{path, name, contentType, size}]`.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_shared<'caller>(
         mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         text: JString<'caller>,
         subject: JString<'caller>,
+        files: JString<'caller>,
     ) {
         env.with_env(|env| -> Result<(), jni::errors::Error> {
-            // the service passes "" for no subject
-            crate::share::received(&text.try_to_string(env)?, &subject.try_to_string(env)?);
+            // the activity passes "" for no subject and "[]" for no file
+            let files = crate::share::files_of(&files.try_to_string(env)?);
+            crate::share::received(&text.try_to_string(env)?, &subject.try_to_string(env)?, files);
             Ok(())
         })
         .resolve::<LogErrorAndDefault>();
@@ -1324,10 +1337,12 @@ mod entries {
     ) -> JString<'caller> {
         env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
             let dir = client_dir(&data_dir.try_to_string(env)?);
+            // a save's request holds the password: cleared when the call is done
+            let request = zeroize::Zeroizing::new(request.try_to_string(env)?);
             let answer = super::autofill(
                 &dir,
                 &op.try_to_string(env)?,
-                &request.try_to_string(env)?,
+                &request,
                 &vault_id.try_to_string(env)?,
                 &item_id.try_to_string(env)?,
             );

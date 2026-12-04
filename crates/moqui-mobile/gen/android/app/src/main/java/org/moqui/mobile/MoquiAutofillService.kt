@@ -5,16 +5,19 @@ package org.moqui.mobile
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
+import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.Presentations
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
-import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
 import android.widget.RemoteViews
@@ -22,13 +25,16 @@ import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * The vault's autofill service (plans/Autofill-Tools.md §3.12, AT7). The OS hands it the fields of the app in front
  * and, for a browser, the site's domain; it answers one entry, "Sign in with MR Moqui", whose authentication is
  * [AutofillActivity]: the vault opens there (device memory, a biometric or the lock screen) and the person picks the
  * sign-in. No value is in this answer: the rules (which items fill this app or site) are Rust's (src/autofill.rs), and
- * a site is taken only from a known browser by its signature.
+ * a site is taken only from a known browser by its signature. The answer names the password field to save
+ * ([SaveInfo]), so the OS offers to save a sign-in typed there; the save request opens [AutofillActivity] in its save
+ * mode, where the person picks a vault for a new sign-in or a matching one to update.
  *
  * The app's package comes from the OS (the activity that asks), its signing certificates from the package manager;
  * never from the app's own words.
@@ -38,7 +44,7 @@ class MoquiAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         val structure = request.fillContexts.lastOrNull()?.structure ?: run { callback.onSuccess(null); return }
         val found = AutofillFields.find(structure)
-        if (found.username == null && found.password == null) {
+        if (found.username == null && found.password == null && found.newPassword == null) {
             callback.onSuccess(null)
             return
         }
@@ -53,86 +59,191 @@ class MoquiAutofillService : AutofillService() {
             callback.onSuccess(null)
             return
         }
-        val requestJson = JSONObject()
-            .put("package", pkg)
-            .put("certificates", JSONArray(certificates))
-            .put("webDomain", found.webDomain ?: JSONObject.NULL)
-            .put("webScheme", found.webScheme ?: JSONObject.NULL)
-            .toString()
-        val ids = listOfNotNull(found.username, found.password).toTypedArray()
-        val intent = Intent(this, AutofillActivity::class.java)
-            .putExtra(AutofillActivity.EXTRA_REQUEST, requestJson)
-            .putExtra(AutofillActivity.EXTRA_USERNAME_ID, found.username)
-            .putExtra(AutofillActivity.EXTRA_PASSWORD_ID, found.password)
-        val sender = PendingIntent.getActivity(
-            this, requestJson.hashCode(), intent,
-            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE
-        ).intentSender
-        val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-            setTextViewText(android.R.id.text1, getString(R.string.autofill_unlock))
+        val response = FillResponse.Builder()
+        // a password typed (or a new one) is offered to save: the password required, the username with it
+        val savePassword = found.newPassword ?: found.password
+        if (savePassword != null) {
+            val type = SaveInfo.SAVE_DATA_TYPE_PASSWORD or (if (found.username != null) SaveInfo.SAVE_DATA_TYPE_USERNAME else 0)
+            val info = SaveInfo.Builder(type, arrayOf(savePassword))
+                // a browser's or a web view's form goes with the page, not with its views' values
+                .setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+            found.username?.let { info.setOptionalIds(arrayOf(it)) }
+            response.setSaveInfo(info.build())
         }
-        callback.onSuccess(FillResponse.Builder().setAuthentication(ids, sender, presentation).build())
+        val ids = listOfNotNull(found.username, found.password).toTypedArray()
+        if (ids.isNotEmpty()) {
+            val requestJson = AutofillFields.requestJson(pkg, certificates, found)
+            val intent = Intent(this, AutofillActivity::class.java)
+                .putExtra(AutofillActivity.EXTRA_REQUEST, requestJson)
+                .putExtra(AutofillActivity.EXTRA_USERNAME_ID, found.username)
+                .putExtra(AutofillActivity.EXTRA_PASSWORD_ID, found.password)
+            val sender = PendingIntent.getActivity(
+                this, requestJson.hashCode(), intent,
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE
+            ).intentSender
+            val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
+                setTextViewText(android.R.id.text1, getString(R.string.autofill_unlock))
+            }
+            response.addDataset(locked(ids, sender, presentation))
+        }
+        callback.onSuccess(response.build())
     }
 
-    /** Saving a new sign-in from the OS's save request is a later step (§3.12): nothing is kept. */
+    /**
+     * The one entry, a dataset with no value that needs [AutofillActivity] (a dataset's authentication, whose result
+     * is the dataset that fills: a response's would have to be a new response, a second tap), by Android 13's
+     * presentations where there are, else its RemoteViews.
+     */
+    private fun locked(ids: Array<AutofillId>, sender: IntentSender, presentation: RemoteViews): Dataset {
+        val dataset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Dataset.Builder(Presentations.Builder().setMenuPresentation(presentation).build()).also { builder ->
+                for (id in ids) builder.setField(id, null)
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            Dataset.Builder(presentation).also { builder ->
+                @Suppress("DEPRECATION")
+                for (id in ids) builder.setValue(id, null)
+            }
+        }
+        return dataset.setAuthentication(sender).build()
+    }
+
+    /**
+     * A sign-in the person typed, the OS asking to save it: its username and password read from the request's screens
+     * (the last screen's first, a sign-in over two screens too), held in this process only ([AutofillSave]) and the
+     * save mode of [AutofillActivity] opened, which unlocks the vault and asks where it goes. Nothing is kept without
+     * the person's pick, and no value is in the intent.
+     */
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        callback.onSuccess()
+        val contexts = request.fillContexts
+        val structure = contexts.lastOrNull()?.structure ?: run { callback.onSuccess(); return }
+        val pkg = structure.activityComponent.packageName
+        if (pkg == packageName) {
+            callback.onSuccess()
+            return
+        }
+        val picked = AutofillRules.pick(contexts.flatMap { AutofillFields.values(it.structure) })
+        val certificates = AutofillFields.certificates(packageManager, pkg)
+        if (picked == null || certificates.isEmpty()) {
+            picked?.password?.fill('\u0000')
+            callback.onSuccess()
+            return
+        }
+        val found = contexts.asReversed().map { AutofillFields.find(it.structure) }.firstOrNull { it.webDomain != null }
+            ?: AutofillFields.find(structure)
+        val token = AutofillSave.hold(picked)
+        val intent = Intent(this, AutofillActivity::class.java)
+            .putExtra(AutofillActivity.EXTRA_REQUEST, AutofillFields.requestJson(pkg, certificates, found))
+            .putExtra(AutofillActivity.EXTRA_SAVE, token)
+        val sender = PendingIntent.getActivity(
+            this, token.hashCode(), intent,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        ).intentSender
+        callback.onSuccess(sender)
     }
 }
 
-/** The fields of an autofill request: a username, a password, and the site a browser shows. */
+/**
+ * A sign-in to save held in the app's process between the save request and [AutofillActivity]'s save mode, by a random
+ * token the intent carries: no value goes through the OS. Each is taken once, and one not taken within
+ * [KEEP_MS] is cleared.
+ */
+object AutofillSave {
+    private const val KEEP_MS = 10 * 60_000L
+
+    private class Held(val picked: AutofillRules.Picked, val at: Long)
+
+    private val held = HashMap<String, Held>()
+
+    @Synchronized
+    fun hold(picked: AutofillRules.Picked): String {
+        sweep()
+        val token = UUID.randomUUID().toString()
+        held[token] = Held(picked, System.currentTimeMillis())
+        return token
+    }
+
+    @Synchronized
+    fun take(token: String): AutofillRules.Picked? {
+        sweep()
+        return held.remove(token)?.picked
+    }
+
+    private fun sweep() {
+        val old = System.currentTimeMillis() - KEEP_MS
+        held.entries.removeAll { (_, entry) ->
+            (entry.at < old).also { gone -> if (gone) entry.picked.password.fill('\u0000') }
+        }
+    }
+}
+
+/** The fields of an autofill request: a username, a password, a new password, and the site a browser shows. */
 object AutofillFields {
-    class Found(val username: AutofillId?, val password: AutofillId?, val webDomain: String?, val webScheme: String?)
+    class Found(
+        val username: AutofillId?,
+        val password: AutofillId?,
+        val newPassword: AutofillId?,
+        val webDomain: String?,
+        val webScheme: String?,
+    )
 
     fun find(structure: AssistStructure): Found {
         var username: AutofillId? = null
         var password: AutofillId? = null
+        var newPassword: AutofillId? = null
         var domain: String? = null
         var scheme: String? = null
-        fun walk(node: AssistStructure.ViewNode) {
+        walk(structure) { node ->
             node.webDomain?.takeIf { it.isNotBlank() && domain == null }?.let {
                 domain = it
-                scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) node.webScheme else null
+                scheme = node.webScheme
             }
             val id = node.autofillId
             if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT) {
                 when (kindOf(node)) {
-                    "password" -> if (password == null) password = id
-                    "username" -> if (username == null) username = id
+                    AutofillRules.PASSWORD -> if (password == null) password = id
+                    AutofillRules.NEW_PASSWORD -> if (newPassword == null) newPassword = id
+                    AutofillRules.USERNAME -> if (username == null) username = id
                 }
             }
-            for (i in 0 until node.childCount) walk(node.getChildAt(i))
         }
-        for (i in 0 until structure.windowNodeCount) walk(structure.getWindowNodeAt(i).rootViewNode)
-        return Found(username, password, domain, scheme)
+        return Found(username, password, newPassword, domain, scheme)
     }
 
-    /** A field's kind: by its autofill hints, then a web field's attributes, then its input type. */
-    private fun kindOf(node: AssistStructure.ViewNode): String? {
-        val hints = node.autofillHints?.map { it.lowercase() } ?: emptyList()
-        if (hints.any { it.contains("password") }) return if (hints.any { it.contains("new") }) null else "password"
-        if (hints.any { it == View.AUTOFILL_HINT_USERNAME.lowercase() || it == View.AUTOFILL_HINT_EMAIL_ADDRESS.lowercase() }) {
-            return "username"
-        }
-        node.htmlInfo?.attributes?.let { attributes ->
-            val map = attributes.associate { it.first.lowercase() to (it.second ?: "").lowercase() }
-            val auto = map["autocomplete"] ?: ""
-            if (auto.contains("new-password") || auto.contains("one-time-code")) return null
-            if (map["type"] == "password") return "password"
-            if (auto.contains("username") || auto.contains("email") || map["type"] == "email") return "username"
-        }
-        val type = node.inputType
-        val variation = type and InputType.TYPE_MASK_VARIATION
-        if (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT) {
-            if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) {
-                return "password"
-            }
-            if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) {
-                return "username"
+    /** Each username and password field of a save request's screen with the text it holds, in the views' order. */
+    fun values(structure: AssistStructure): List<Pair<String, CharSequence?>> {
+        val out = ArrayList<Pair<String, CharSequence?>>()
+        walk(structure) { node ->
+            if (node.autofillType == View.AUTOFILL_TYPE_TEXT) {
+                kindOf(node)?.let { kind -> out.add(kind to node.autofillValue?.takeIf { it.isText }?.textValue) }
             }
         }
-        return null
+        return out
     }
+
+    /** The request Rust reads (src/autofill.rs `Request::of`): the package, its certificates, a browser's site. */
+    fun requestJson(pkg: String, certificates: List<String>, found: Found): String = JSONObject()
+        .put("package", pkg)
+        .put("certificates", JSONArray(certificates))
+        .put("webDomain", found.webDomain ?: JSONObject.NULL)
+        .put("webScheme", found.webScheme ?: JSONObject.NULL)
+        .toString()
+
+    private fun walk(structure: AssistStructure, visit: (AssistStructure.ViewNode) -> Unit) {
+        fun node(view: AssistStructure.ViewNode) {
+            visit(view)
+            for (i in 0 until view.childCount) node(view.getChildAt(i))
+        }
+        for (i in 0 until structure.windowNodeCount) node(structure.getWindowNodeAt(i).rootViewNode)
+    }
+
+    /** A field's kind ([AutofillRules.kind]). */
+    private fun kindOf(node: AssistStructure.ViewNode): String? = AutofillRules.kind(
+        node.autofillHints?.toList() ?: emptyList(),
+        node.htmlInfo?.attributes?.associate { it.first.lowercase() to (it.second ?: "") },
+        node.inputType,
+    )
 
     /** The SHA-256 of `pkg`'s signing certificates (its current signers), lower-case hex; none when it is not found. */
     fun certificates(manager: PackageManager, pkg: String): List<String> = try {

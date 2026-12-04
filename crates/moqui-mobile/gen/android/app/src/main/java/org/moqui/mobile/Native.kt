@@ -86,8 +86,11 @@ object Native {
     /** A share no longer sent by the location service: Rust's reporter of it goes too. */
     @JvmStatic external fun forgetLocation(account: String, shareId: String)
     @JvmStatic external fun vaultLock()
-    /** A text another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none. */
-    @JvmStatic external fun shared(text: String, subject: String)
+    /**
+     * What another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none, `files` the
+     * copies [SharedFiles] made, JSON `[{path, name, contentType}]` ("[]" for none).
+     */
+    @JvmStatic external fun shared(text: String, subject: String, files: String)
     /**
      * The autofill service's call (src/autofill.rs): `op` matches, values, unlock, others or addApp, with the request's
      * JSON and an item; answers JSON, `{"error"}` when refused. Never on the main thread: it may ask the server.

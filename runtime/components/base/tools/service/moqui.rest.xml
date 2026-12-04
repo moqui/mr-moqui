@@ -276,7 +276,8 @@ along with this software (see the LICENSE.md file). If not, see
             <resource name="search"><method type="post"><service name="org.moqui.resource.WikiServices.search#WikiPages"/></method></resource>
         </resource>
     </resource>
-    <!-- a screenshot or a PDF of a web page kept in the user's Files by the desktop app (plans/Autofill-Tools.md §3.10) -->
+    <!-- a screenshot or a PDF of a web page kept in the user's Files by the desktop app (plans/Autofill-Tools.md §3.10), and a
+        file another app shared to the phone's app (§3.12), a multipart upload, in Shared -->
     <resource name="files"><resource name="capture"><method type="post">
         <service name="org.moqui.resource.FileServices.capture#File"/></method></resource></resource>
     <!-- a person's details for a form of a web page, from the apps' fill-source providers (plans/Autofill-Tools.md §3.8): the

@@ -11,12 +11,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.service.autofill.Dataset
+import android.service.autofill.Field
+import android.text.InputType
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.RemoteViews
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -31,6 +33,10 @@ import java.lang.ref.WeakReference
  * and on the person's pick answers the OS one dataset with the username and password, read again and checked against
  * the request in Rust. An app with no sign-in of its own can be added to one ("Add this app"), a durable change to the
  * item; a browser's site is not added here. An item's one-time code goes to the clipboard marked sensitive.
+ *
+ * Its save mode ([EXTRA_SAVE], the OS's save request): the sign-in typed is held in the process ([AutofillSave]); the
+ * person names it, and after the unlock picks a vault for a new sign-in or a matching one whose password is updated
+ * (src/autofill.rs `save`). The password is cleared when it is saved or the activity goes.
  */
 @RequiresApi(Build.VERSION_CODES.R)
 class AutofillActivity : Activity() {
@@ -38,11 +44,15 @@ class AutofillActivity : Activity() {
         const val EXTRA_REQUEST = "org.moqui.mobile.AUTOFILL_REQUEST"
         const val EXTRA_USERNAME_ID = "org.moqui.mobile.AUTOFILL_USERNAME"
         const val EXTRA_PASSWORD_ID = "org.moqui.mobile.AUTOFILL_PASSWORD"
+        const val EXTRA_SAVE = "org.moqui.mobile.AUTOFILL_SAVE"
     }
 
     private lateinit var request: String
     private var usernameId: AutofillId? = null
     private var passwordId: AutofillId? = null
+    private var saving: AutofillRules.Picked? = null
+    private var nameField: EditText? = null
+    private var usernameField: EditText? = null
     private lateinit var list: LinearLayout
     private lateinit var note: TextView
 
@@ -51,15 +61,40 @@ class AutofillActivity : Activity() {
         // a pick made through another app's window over this one is refused (tapjacking)
         ObscuredTouches.refuse(window.decorView)
         request = intent.getStringExtra(EXTRA_REQUEST) ?: run { finish(); return }
+        intent.getStringExtra(EXTRA_SAVE)?.let { token ->
+            saving = AutofillSave.take(token) ?: run { finish(); return }
+        }
         // the typed getParcelableExtra is Android 13's; the app runs from Android 11
         @Suppress("DEPRECATION")
         usernameId = intent.getParcelableExtra(EXTRA_USERNAME_ID)
         @Suppress("DEPRECATION")
         passwordId = intent.getParcelableExtra(EXTRA_PASSWORD_ID)
         if (!Native.ensure(this)) { finish(); return }
-        note = TextView(this).apply { setPadding(32, 32, 32, 16); text = getString(R.string.autofill_pick) }
+        note = TextView(this).apply {
+            setPadding(32, 32, 32, 16)
+            text = getString(if (saving != null) R.string.autofill_save else R.string.autofill_pick)
+        }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 0, 16, 16) }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(note); addView(list) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(note) }
+        saving?.let { picked ->
+            val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 0, 32, 0) }
+            nameField = EditText(this).apply {
+                hint = getString(R.string.autofill_save_name)
+                setText(defaultName())
+                inputType = InputType.TYPE_CLASS_TEXT
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            usernameField = EditText(this).apply {
+                hint = getString(R.string.autofill_save_username)
+                setText(picked.username)
+                inputType = InputType.TYPE_CLASS_TEXT
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            fields.addView(nameField)
+            fields.addView(usernameField)
+            box.addView(fields)
+        }
+        box.addView(list)
         setContentView(ScrollView(this).apply { addView(box) })
         load(true)
     }
@@ -73,6 +108,24 @@ class AutofillActivity : Activity() {
     override fun onPause() {
         super.onPause()
         if (KeyVault.promptActivity?.get() === this) KeyVault.promptActivity = null
+    }
+
+    override fun onDestroy() {
+        saving?.password?.fill('\u0000')
+        saving = null
+        super.onDestroy()
+    }
+
+    /** A new sign-in's name: the browser's site, else the app's label, else its package. */
+    private fun defaultName(): String {
+        val json = try { JSONObject(request) } catch (err: Exception) { return "" }
+        json.optString("webDomain", "").takeIf { it.isNotBlank() && it != "null" }?.let { return it }
+        val pkg = json.optString("package", "")
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (err: Exception) {
+            pkg
+        }
     }
 
     private fun call(op: String, vaultId: String = "", itemId: String = "", body: String = request): JSONObject =
@@ -90,9 +143,18 @@ class AutofillActivity : Activity() {
                 }
                 answer = call("matches")
             }
-            runOnUiThread { show(answer) }
+            runOnUiThread { if (saving != null) showSave(answer) else show(answer) }
         }
     }
+
+    private fun button(label: String, onPick: () -> Unit) = Button(this).apply {
+        isAllCaps = false
+        text = label
+        setOnClickListener { onPick() }
+    }
+
+    private fun itemLabel(item: JSONObject): String =
+        item.optString("name") + (item.optString("username").takeIf { it.isNotBlank() && it != "null" }?.let { " · $it" } ?: "")
 
     private fun show(answer: JSONObject) {
         list.removeAllViews()
@@ -108,11 +170,63 @@ class AutofillActivity : Activity() {
         note.text = getString(R.string.autofill_pick) + (site?.let { " for $it" } ?: "")
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
-            list.addView(Button(this).apply {
-                isAllCaps = false
-                text = item.optString("name") + (item.optString("username").takeIf { it.isNotBlank() && it != "null" }?.let { " · $it" } ?: "")
-                setOnClickListener { pick(item.optString("vaultId"), item.optString("itemId")) }
+            list.addView(button(itemLabel(item)) { pick(item.optString("vaultId"), item.optString("itemId")) })
+        }
+    }
+
+    /**
+     * The save mode's choices: each matching sign-in, its password updated (the one of the same username first), and
+     * each open vault for a new sign-in; Not now.
+     */
+    private fun showSave(answer: JSONObject) {
+        list.removeAllViews()
+        if (answer.has("error")) { note.text = answer.optString("error"); return }
+        if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
+        val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
+        note.text = getString(R.string.autofill_save) + (site?.let { " for $it" } ?: "")
+        val typed = saving?.username ?: ""
+        val items = answer.optJSONArray("items")
+        val matches = (0 until (items?.length() ?: 0)).map { items!!.getJSONObject(it) }
+            .sortedBy { if (it.optString("username") == typed) 0 else 1 }
+        for (item in matches) {
+            list.addView(button("Update the password of " + itemLabel(item)) {
+                save(item.optString("vaultId"), item.optString("itemId"))
             })
+        }
+        val vaults = answer.optJSONArray("vaults")
+        for (i in 0 until (vaults?.length() ?: 0)) {
+            val vault = vaults!!.getJSONObject(i)
+            list.addView(button("New sign-in in " + vault.optString("name")) { save(vault.optString("vaultId"), "") })
+        }
+        if (matches.isEmpty() && (vaults == null || vaults.length() == 0)) note.text = "No vault is open to save in"
+        list.addView(button(getString(R.string.autofill_save_not_now)) { finish() })
+    }
+
+    /** The sign-in saved where the person picked: the password goes to Rust once, then is cleared. */
+    private fun save(vaultId: String, itemId: String) {
+        val picked = saving ?: return
+        val name = nameField?.text?.toString() ?: ""
+        val username = usernameField?.text?.toString() ?: picked.username
+        // one save at a time: the choices wait for its answer
+        val enable = { on: Boolean -> for (i in 0 until list.childCount) list.getChildAt(i).isEnabled = on }
+        enable(false)
+        Native.work {
+            val body = JSONObject(request).put(
+                "save",
+                JSONObject().put("name", name).put("username", username).put("password", String(picked.password)),
+            ).toString()
+            val answer = call("save", vaultId, itemId, body)
+            runOnUiThread {
+                if (answer.has("error")) {
+                    note.text = answer.optString("error")
+                    enable(true)
+                    return@runOnUiThread
+                }
+                picked.password.fill('\u0000')
+                saving = null
+                Toast.makeText(this, getString(R.string.autofill_saved), Toast.LENGTH_SHORT).show()
+                finish()
+            }
         }
     }
 
@@ -124,10 +238,8 @@ class AutofillActivity : Activity() {
             runOnUiThread {
                 for (i in 0 until items.length()) {
                     val item = items.getJSONObject(i)
-                    list.addView(Button(this).apply {
-                        isAllCaps = false
-                        text = "Add this app to " + item.optString("name")
-                        setOnClickListener { addAndPick(item.optString("vaultId"), item.optString("itemId")) }
+                    list.addView(button("Add this app to " + item.optString("name")) {
+                        addAndPick(item.optString("vaultId"), item.optString("itemId"))
                     })
                 }
             }
@@ -151,15 +263,28 @@ class AutofillActivity : Activity() {
             val values = call("values", vaultId, itemId)
             runOnUiThread {
                 if (values.has("error")) { note.text = values.optString("error"); return@runOnUiThread }
-                val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1)
-                val dataset = Dataset.Builder(presentation)
-                usernameId?.let { dataset.setValue(it, AutofillValue.forText(values.optString("username", ""))) }
-                passwordId?.let { dataset.setValue(it, AutofillValue.forText(values.optString("password", ""))) }
+                val dataset = dataset(values.optString("username", ""), values.optString("password", ""))
                 values.optString("code", "").takeIf { it.isNotBlank() && it != "null" }?.let { copyCode(it) }
-                setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset.build()))
+                setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset))
                 finish()
             }
         }
+    }
+
+    /** The dataset of the pick: Android 13's fields where there are, else the values set on the builder. */
+    private fun dataset(username: String, password: String): Dataset {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val builder = Dataset.Builder()
+            usernameId?.let { builder.setField(it, Field.Builder().setValue(AutofillValue.forText(username)).build()) }
+            passwordId?.let { builder.setField(it, Field.Builder().setValue(AutofillValue.forText(password)).build()) }
+            return builder.build()
+        }
+        val builder = Dataset.Builder()
+        @Suppress("DEPRECATION")
+        usernameId?.let { builder.setValue(it, AutofillValue.forText(username)) }
+        @Suppress("DEPRECATION")
+        passwordId?.let { builder.setValue(it, AutofillValue.forText(password)) }
+        return builder.build()
     }
 
     /** The item's one-time code on the clipboard, marked sensitive so the keyboard and the clipboard preview hide it. */
