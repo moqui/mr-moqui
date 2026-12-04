@@ -3490,6 +3490,22 @@ fn the_credential_provider_is_bound_by_the_os_alone_from_android_14() {
     assert!(pending.contains("PendingIntent.FLAG_MUTABLE"));
     assert!(!service_kotlin.contains("FLAG_ONE_SHOT"));
     assert!(pending.contains("CredentialRules.requestCode("));
+    assert!(
+        pending.contains(".setIdentifier(CredentialRules.identifier(mode, kind, vaultId, itemId, option))"),
+        "each entry its own pending intent, whatever the request code's hash"
+    );
+    // the passkey says its user was verified only after a verification at this use, and an operation runs once over
+    // a remake of the activity
+    let activity_lexed = lex(&activity_kotlin);
+    let verified = body_of(&activity_lexed, "private fun verified(").expect("CredentialActivity.verified");
+    assert!(verified.contains("if (unlockedHere) return true") && verified.contains("KeyVault.verify(reason)"));
+    assert!(activity_kotlin.contains("CredentialFlight.begin(token)"));
+    assert!(activity_kotlin.contains("CredentialFlight.attach(token, this)?.let { end(it); return }"));
+    assert!(attribute_values(activity, "android:configChanges")
+        .first()
+        .is_some_and(|changes| changes.contains("orientation") && changes.contains("screenSize")));
+    assert!(read(&root().join("crates/moqui-mobile/src/passkey.rs"))
+        .contains("let user_verified = json[\"userVerified\"] == json!(true);"));
     // the name Rust exports, as Kotlin declares it
     let native = read(&kotlin.join("Native.kt"));
     assert!(native.contains(

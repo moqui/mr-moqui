@@ -692,7 +692,9 @@ impl Vaults {
 
     /// A new passkey for `rp_id` and a user in `vault_id` (an open vault of the session), made in the module and kept
     /// as a new item on the server; the session's items are read again. Answers what the page gets: the credential
-    /// id, the attestation object, the authenticator data and the public key (base64url), with the item's id.
+    /// id, the attestation object, the authenticator data and the public key (base64url), with the item's id. The
+    /// authenticator data says the user was verified only when `user_verified` (the caller verified the person at
+    /// this use).
     ///
     /// # Errors
     ///
@@ -704,6 +706,7 @@ impl Vaults {
         vault_id: &str,
         rp_id: &str,
         user: &PasskeyUser,
+        user_verified: bool,
     ) -> Result<Value, String> {
         let key_version = moqui_lib::sync::lock(&self.open)
             .get(&slot(account, HOST_PAGE))
@@ -719,7 +722,8 @@ impl Vaults {
             HOST_PAGE,
             "passkey_create",
             json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "rp_id": rp_id,
-                    "user_handle": user.handle, "user_name": user.name, "user_display_name": user.display_name }),
+                    "user_handle": user.handle, "user_name": user.name, "user_display_name": user.display_name,
+                    "user_verified": user_verified }),
         )?;
         let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
                              "wrappedItemKey": made["wrapped_item_key"], "bodyCipher": made["sealed_body"] });
@@ -736,12 +740,13 @@ impl Vaults {
     }
 
     /// An assertion by the passkey `item_id` for `rp_id` (the item's own, checked in the module) over
-    /// `client_data_hash` (hex); its use recorded for a vault others hold. Answers the authenticator data, the
-    /// signature, the credential id and the user handle (base64url).
+    /// `client_data_hash` (hex); its use recorded for a vault others hold. Answers the authenticator data (the user
+    /// verified only when `user_verified`), the signature, the credential id and the user handle (base64url).
     ///
     /// # Errors
     ///
     /// The session locked, no such item, or the module's refusal (another relying party, not a passkey).
+    #[allow(clippy::too_many_arguments)]
     pub fn host_passkey_assert(
         &self,
         account: &str,
@@ -750,6 +755,7 @@ impl Vaults {
         item_id: &str,
         rp_id: &str,
         client_data_hash: &str,
+        user_verified: bool,
     ) -> Result<Value, String> {
         let item = self
             .host_item(account, vault_id, item_id)
@@ -757,6 +763,7 @@ impl Vaults {
         let mut args = self.held_args(account, vault_id, item_id)?;
         args["rp_id"] = json!(rp_id);
         args["client_data_hash"] = json!(client_data_hash);
+        args["user_verified"] = json!(user_verified);
         let answer = self.call(account, HOST_PAGE, "passkey_assert", args)?;
         if let Err(err) = self.host_record_use(rest, &item, "VeItemFill", Some(&format!("https://{rp_id}"))) {
             tracing::warn!("The passkey's use was not recorded in the vault's events: {err}");

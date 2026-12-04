@@ -387,6 +387,10 @@ fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&
     let rest = host.rest()?;
     let kind = if ask.create { "webauthn.create" } else { "webauthn.get" };
     let (client_json, hash) = client_data(kind, &ask.challenge, &ask.origin);
+    // plans/Autofill-Tools.md §3.13: in a desktop tab the user's click in the chrome is the presence and the vault
+    // unlocked in the app the verification, so the passkey says the user was verified (the phone asks for a biometric
+    // or the lock screen at the use instead: crates/moqui-mobile/src/passkey.rs)
+    let user_verified = true;
     if ask.create {
         let (handle, name, display) = ask.user.clone().ok_or("No user to make a passkey for")?;
         let user = PasskeyUser {
@@ -394,9 +398,9 @@ fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&
             name,
             display_name: display,
         };
-        let made = host
-            .vaults()
-            .host_passkey_create(&host.account, rest, vault_id, &ask.rp_id, &user)?;
+        let made =
+            host.vaults()
+                .host_passkey_create(&host.account, rest, vault_id, &ask.rp_id, &user, user_verified)?;
         Ok(
             json!({ "kind": "create", "id": made["credential_id"], "clientDataJSON": base64url(client_json.as_bytes()),
                    "attestationObject": made["attestation_object"], "authenticatorData": made["authenticator_data"],
@@ -411,6 +415,7 @@ fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&
             item_id,
             &ask.rp_id,
             &moqui_vault::text::hex(&hash),
+            user_verified,
         )?;
         Ok(
             json!({ "kind": "get", "id": signed["credential_id"], "clientDataJSON": base64url(client_json.as_bytes()),

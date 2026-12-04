@@ -111,14 +111,16 @@ object CredentialCaller {
         ).also { allowlist = it }
 
     /**
-     * `{package, certificates, origin, originRefused, clientDataHash, requestJson}`: the origin only when the caller is
-     * a browser of the allowlist (Rust checks it again); `originRefused` when it set one and is not.
+     * `{package, certificates, origin, originRefused, clientDataHash, requestJson, userVerified}`: the origin only when
+     * the caller is a browser of the allowlist (Rust checks it again); `originRefused` when it set one and is not;
+     * `userVerified` when [CredentialActivity] verified the person at this use.
      */
     fun json(
         context: Context,
         info: CallingAppInfo?,
         clientDataHash: ByteArray?,
         requestJson: String?,
+        userVerified: Boolean = false,
     ): String {
         val json = JSONObject()
         if (info != null) {
@@ -136,6 +138,7 @@ object CredentialCaller {
         }
         clientDataHash?.let { json.put("clientDataHash", CredentialRules.hex(it)) }
         requestJson?.let { json.put("requestJson", it) }
+        if (userVerified) json.put("userVerified", true)
         return json.toString()
     }
 }
@@ -152,13 +155,17 @@ object CredentialEntries {
             JSONObject()
         }
 
-    /** A pending intent of [CredentialActivity]: mutable (the OS adds the request), one request code per entry. */
+    /**
+     * A pending intent of [CredentialActivity]: mutable (the OS adds the request), one per entry by its identifier (the
+     * whole of what it is for: two entries never share one, as a request code's hash could make them).
+     */
     fun pending(context: Context, mode: String, kind: String, vaultId: String, itemId: String, option: Int): PendingIntent {
         val intent = Intent(context, CredentialActivity::class.java)
             .putExtra(CredentialActivity.EXTRA_MODE, mode)
             .putExtra(CredentialActivity.EXTRA_KIND, kind)
             .putExtra(CredentialActivity.EXTRA_VAULT, vaultId)
             .putExtra(CredentialActivity.EXTRA_ITEM, itemId)
+            .setIdentifier(CredentialRules.identifier(mode, kind, vaultId, itemId, option))
         return PendingIntent.getActivity(
             context, CredentialRules.requestCode(mode, kind, vaultId, itemId, option), intent,
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -225,8 +232,8 @@ object CredentialEntries {
 
     /**
      * The save sheet's entries: a passkey or a password into each open vault; while locked, one entry that unlocks
-     * and then asks which vault. None when Rust refuses the caller or the relying party, or the site already has an
-     * excluded passkey of the vault's.
+     * and then asks which vault. None when Rust refuses the caller or the relying party; one that answers
+     * InvalidStateError when picked when the site already has a passkey of its exclude list in the vault.
      */
     fun forCreate(context: Context, request: BeginCreateCredentialRequest): BeginCreateCredentialResponse {
         val builder = BeginCreateCredentialResponse.Builder()
@@ -240,6 +247,16 @@ object CredentialEntries {
             else -> return builder.build()
         }
         val answer = call(context, "createBegin", body)
+        if (CredentialRules.domError(answer.optString("domError")) == CredentialRules.INVALID_STATE) {
+            // WebAuthn's answer to a passkey already there is InvalidStateError: the entry's activity asks Rust again
+            // and answers it
+            builder.addCreateEntry(
+                CreateEntry.Builder(context.getString(R.string.credential_excluded),
+                    pending(context, CredentialRules.MODE_CREATE, kind, "", "", 0))
+                    .build()
+            )
+            return builder.build()
+        }
         if (answer.has("error")) {
             Log.i(TAG, "Credentials: no save offered: ${answer.optString("error")}")
             return builder.build()

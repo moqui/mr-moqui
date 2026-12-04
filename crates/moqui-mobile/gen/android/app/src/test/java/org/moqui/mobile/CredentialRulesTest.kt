@@ -22,6 +22,27 @@ class CredentialRulesTest {
     }
 
     @Test
+    fun eachEntryHasAnIdentifierOfTheWholeOfIt() {
+        val one = CredentialRules.identifier(CredentialRules.MODE_GET, CredentialRules.KIND_PASSKEY, "v1", "i1", 0)
+        assertEquals("get/passkey/v1/i1/0", one)
+        assertNotEquals(one, CredentialRules.identifier(CredentialRules.MODE_GET, CredentialRules.KIND_PASSKEY, "v1", "i2", 0))
+        assertNotEquals(
+            "a slash in an id does not run two parts together",
+            CredentialRules.identifier("a", "b", "v/1", "i", 0),
+            CredentialRules.identifier("a", "b", "v", "1/i", 0),
+        )
+    }
+
+    @Test
+    fun theUserIsVerifiedUnlessTheSiteDiscouragesIt() {
+        assertEquals(true, CredentialRules.needsVerification("required"))
+        assertEquals(true, CredentialRules.needsVerification("preferred"))
+        assertEquals(true, CredentialRules.needsVerification(null))
+        assertEquals(true, CredentialRules.needsVerification(""))
+        assertEquals(false, CredentialRules.needsVerification("discouraged"))
+    }
+
+    @Test
     fun aRefusalIsOneOfFourWebAuthnErrors() {
         assertEquals(CredentialRules.SECURITY, CredentialRules.domError("SecurityError"))
         assertEquals(CredentialRules.INVALID_STATE, CredentialRules.domError("InvalidStateError"))

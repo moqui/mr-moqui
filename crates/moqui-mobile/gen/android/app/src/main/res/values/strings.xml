@@ -20,6 +20,12 @@
     <string name="credential_not_open">The vault did not open</string>
     <string name="credential_close">Close</string>
     <string name="credential_settings_subtitle">Passwords and passkeys</string>
+    <string name="credential_verify_title">Use your passkey</string>
+    <string name="credential_verify_get">Confirm it is you to sign in to %1$s</string>
+    <string name="credential_verify_create">Confirm it is you to make a passkey for %1$s</string>
+    <string name="credential_not_verified">You did not confirm it is you</string>
+    <string name="credential_excluded">Already in your MR Moqui vault</string>
+    <string name="credential_working">Working…</string>
 
     <!-- Notification channels (plans/archive/Comms-Messaging.md §7.4, Channels; ChatNotifications.kt) -->
     <string name="channel_messages">Messages</string>

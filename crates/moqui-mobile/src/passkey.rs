@@ -30,9 +30,15 @@
 //! - **An app**'s origin is `android:apk-key-hash:<base64url SHA-256 of its current signer>`, and the client data is
 //!   always made here with that origin (an app's own clientDataHash is ignored: it could hash any origin). Whether the
 //!   app speaks for the relying party is Digital Asset Links' question (the site's `assetlinks.json`), which needs a
-//!   fetch from the site; the provider makes none, so a passkey for an app is refused unless an item of the open vaults
-//!   already names both the app (`androidapp://<package>#sha256=<fingerprint>`, as the autofill's "Add this app"
-//!   writes it) and a website the relying party id covers ([`app_associated`]).
+//!   fetch from the site; the provider makes none, so a passkey for an app is refused unless an item of the passkey's
+//!   own vault (the vault it is in, or the one it is made in) already names both the app
+//!   (`androidapp://<package>#sha256=<fingerprint>`, as the autofill's "Add this app" writes it) and a website the
+//!   relying party id covers ([`app_associated`]): one vault's item never lets an app use another vault's passkeys.
+//!
+//! The authenticator data says the user was verified only when the Kotlin verified the person at this use
+//! (`userVerified`: the vault opened from device memory in this activity, or a biometric or the lock screen asked
+//! before the passkey is used, which it asks unless the site's `userVerification` is `discouraged`); the person's pick
+//! in the OS's sheet is the user's presence.
 //!
 //! The answers are the WebAuthn JSON the desktop's web tabs build (`crates/moqui-desktop/src/browser/passkey.rs`):
 //! base64url fields, the `none` attestation. A password is the autofill's (`autofill::matches`, `autofill::values`),
@@ -213,8 +219,17 @@ impl Caller {
                 "webDomain": request.web_domain, "webScheme": request.web_scheme })
     }
 
+    /// Whether this caller may use a passkey of the relying party id `rp_id` in the vault `vault_id`: a browser's
+    /// page by WebAuthn's rule against its origin; an app only when an item of that vault (among `items`) names it for
+    /// the relying party ([`app_associated`]).
+    pub(crate) fn rp_allowed_in(&self, rp_id: &str, items: &[HostItem], vault_id: &str) -> Result<(), Refused> {
+        let of_vault: Vec<HostItem> = items.iter().filter(|item| item.vault_id == vault_id).cloned().collect();
+        self.rp_allowed(rp_id, &of_vault)
+    }
+
     /// Whether this caller may use the relying party id `rp_id`: a browser's page by WebAuthn's rule against its
-    /// origin; an app only when an item of `items` names it for the relying party ([`app_associated`]).
+    /// origin; an app only when an item of `items` (one vault's: [`Self::rp_allowed_in`]) names it for the relying
+    /// party ([`app_associated`]).
     pub(crate) fn rp_allowed(&self, rp_id: &str, items: &[HostItem]) -> Result<(), Refused> {
         match &self.origin {
             Origin::Web(site) => {
@@ -234,8 +249,8 @@ impl Caller {
                     Err(Refused::new(
                         SECURITY,
                         format!(
-                            "No sign-in in your vault names this app for {rp_id}: add the app to that site's sign-in \
-                             first (MR Moqui does not ask the site whether the app is its own)"
+                            "No sign-in in this vault names this app for {rp_id}: add the app to that site's sign-in \
+                             in the vault first (MR Moqui does not ask the site whether the app is its own)"
                         ),
                     ))
                 }
@@ -262,9 +277,10 @@ pub(crate) fn apk_key_hash(certificate: &str) -> Option<String> {
     Some(format!("android:apk-key-hash:{}", base64url(&bytes)))
 }
 
-/// Whether one item of `items` names both the app `package` signed by one of `certificates` (an
-/// `androidapp://<package>#sha256=<fingerprint>` URI) and a website the relying party id `rp_id` covers: the person's
-/// own word that the app is the site's, in place of the Digital Asset Links fetch the provider does not make.
+/// Whether one item of `items` (the passkey's own vault's, the passkey item itself among them) names both the app
+/// `package` signed by one of `certificates` (an `androidapp://<package>#sha256=<fingerprint>` URI) and a website the
+/// relying party id `rp_id` covers: the person's own word that the app is the site's, in place of the Digital Asset
+/// Links fetch the provider does not make.
 pub(crate) fn app_associated(package: &str, certificates: &[String], rp_id: &str, items: &[HostItem]) -> bool {
     items.iter().filter(|item| !item.operational).any(|item| {
         item.uris
@@ -487,12 +503,16 @@ pub(crate) fn passkeys(core: &Client, caller: Option<&Caller>, request_json: &st
     }
     let options = GetOptions::of(request_json, caller.and_then(Caller::default_rp_id).as_deref())?;
     let vaults = core.vault();
-    if let Some(caller) = caller {
-        caller.rp_allowed(&options.rp_id, &vaults.host_items(&account))?;
+    let all = vaults.host_items(&account);
+    // a browser's page by its origin
+    if let Some(page) = caller.filter(|caller| matches!(caller.origin, Origin::Web(_))) {
+        page.rp_allowed(&options.rp_id, &[])?;
     }
     let items: Vec<Value> = vaults
         .host_passkeys(&account, &options.rp_id, &options.allow)
         .iter()
+        // an app's: only the passkeys of a vault that names the app for the site
+        .filter(|item| caller.is_none_or(|caller| caller.rp_allowed_in(&options.rp_id, &all, &item.vault_id).is_ok()))
         .map(|item| {
             json!({ "vaultId": item.vault_id, "itemId": item.item_id, "name": item.name,
                     "username": item.shown["userName"], "displayName": item.shown["userDisplayName"] })
@@ -512,15 +532,30 @@ pub(crate) fn create_begin(core: &Client, caller: Option<&Caller>, request_json:
         return Ok(json!({ "signedIn": true, "locked": true, "vaults": [] }));
     }
     let vaults = core.vault();
+    let mut open_vaults = autofill::open_vaults(&vaults.host_status(&account));
     if !request_json.is_empty() {
         let options = CreateOptions::of(request_json, caller.and_then(Caller::default_rp_id).as_deref())?;
         if let Some(caller) = caller {
-            caller.rp_allowed(&options.rp_id, &vaults.host_items(&account))?;
+            // a browser's page by its origin; an app's only into a vault that names the app for the site
+            let all = vaults.host_items(&account);
+            let mut refused = None;
+            open_vaults.retain(|vault| {
+                let vault_id = vault["vaultId"].as_str().unwrap_or("");
+                match caller.rp_allowed_in(&options.rp_id, &all, vault_id) {
+                    Ok(()) => true,
+                    Err(err) => {
+                        refused = Some(err);
+                        false
+                    }
+                }
+            });
+            if let (true, Some(refused)) = (open_vaults.is_empty(), refused) {
+                return Err(refused);
+            }
         }
         excluded(core, &account, &options)?;
     }
-    Ok(json!({ "signedIn": true, "locked": false,
-               "vaults": autofill::open_vaults(&vaults.host_status(&account)) }))
+    Ok(json!({ "signedIn": true, "locked": false, "vaults": open_vaults }))
 }
 
 fn excluded(core: &Client, account: &str, options: &CreateOptions) -> Result<(), Refused> {
@@ -539,13 +574,15 @@ fn excluded(core: &Client, account: &str, options: &CreateOptions) -> Result<(),
 }
 
 /// The passkey `item_id` of `vault_id` signs the caller's sign-in request (the person's pick): the caller and the
-/// relying party checked again, the passkey one of the request's, its use recorded for a vault others hold.
+/// relying party checked again (an app's in that vault), the passkey one of the request's, its use recorded for a
+/// vault others hold; the user verified only when `user_verified`.
 pub(crate) fn assert(
     core: &Client,
     caller: &Caller,
     request_json: &str,
     vault_id: &str,
     item_id: &str,
+    user_verified: bool,
 ) -> Result<Value, Refused> {
     let options = GetOptions::of(request_json, caller.default_rp_id().as_deref())?;
     let (account, rest) = autofill::session(core)?;
@@ -553,27 +590,35 @@ pub(crate) fn assert(
     if vaults.host_status(&account)["open"] != json!(true) {
         return Err(Refused::new(NOT_ALLOWED, "The vault is locked"));
     }
-    caller.rp_allowed(&options.rp_id, &vaults.host_items(&account))?;
+    caller.rp_allowed_in(&options.rp_id, &vaults.host_items(&account), vault_id)?;
     vaults
         .host_passkeys(&account, &options.rp_id, &options.allow)
         .iter()
         .find(|item| item.vault_id == vault_id && item.item_id == item_id)
         .ok_or_else(|| Refused::new(NOT_ALLOWED, "That passkey is not for this request"))?;
     let (client_json, hash) = client_data_for(caller, "webauthn.get", &options.challenge);
-    let signed = vaults.host_passkey_assert(&account, &rest, vault_id, item_id, &options.rp_id, &hash)?;
+    let signed =
+        vaults.host_passkey_assert(&account, &rest, vault_id, item_id, &options.rp_id, &hash, user_verified)?;
     Ok(json!({ "response": assertion_json(&signed, &client_json) }))
 }
 
-/// A new passkey in `vault_id` for the caller's request (the person's pick): the caller, the relying party and the
-/// exclude list checked again, made in the vault module and kept on the server.
-pub(crate) fn register(core: &Client, caller: &Caller, request_json: &str, vault_id: &str) -> Result<Value, Refused> {
+/// A new passkey in `vault_id` for the caller's request (the person's pick): the caller, the relying party (an
+/// app's in that vault) and the exclude list checked again, made in the vault module and kept on the server; the user
+/// verified only when `user_verified`.
+pub(crate) fn register(
+    core: &Client,
+    caller: &Caller,
+    request_json: &str,
+    vault_id: &str,
+    user_verified: bool,
+) -> Result<Value, Refused> {
     let options = CreateOptions::of(request_json, caller.default_rp_id().as_deref())?;
     let (account, rest) = autofill::session(core)?;
     let vaults = core.vault();
     if vaults.host_status(&account)["open"] != json!(true) {
         return Err(Refused::new(NOT_ALLOWED, "The vault is locked"));
     }
-    caller.rp_allowed(&options.rp_id, &vaults.host_items(&account))?;
+    caller.rp_allowed_in(&options.rp_id, &vaults.host_items(&account), vault_id)?;
     excluded(core, &account, &options)?;
     let (client_json, _) = client_data_for(caller, "webauthn.create", &options.challenge);
     let user = PasskeyUser {
@@ -581,12 +626,13 @@ pub(crate) fn register(core: &Client, caller: &Caller, request_json: &str, vault
         name: options.user_name.clone(),
         display_name: options.user_display_name.clone(),
     };
-    let made = vaults.host_passkey_create(&account, &rest, vault_id, &options.rp_id, &user)?;
+    let made = vaults.host_passkey_create(&account, &rest, vault_id, &options.rp_id, &user, user_verified)?;
     Ok(json!({ "response": registration_json(&made, &client_json, options.cred_props) }))
 }
 
 /// The provider's call `op` with the Kotlin's request JSON (`{package, certificates, origin, originRefused,
-/// clientDataHash, requestJson}`, no package when Android gave the query no calling app) and an item: `unlock`,
+/// clientDataHash, requestJson, userVerified}`, no package when Android gave the query no calling app) and an item:
+/// `unlock` (answering `unlocked` when it opened the vault, the person verified by device memory's prompt),
 /// `passwords` and `passkeys` (the query phase's entries), `createBegin` (where a new one may go), `password` (a
 /// pick's username and password), `assert`, `register`, `saveRequest` (the autofill save's request for a password).
 /// Answers JSON, `{error, domError}` when refused.
@@ -594,8 +640,16 @@ pub(crate) fn call(core: &Client, op: &str, request: &str, vault_id: &str, item_
     let json: Value = serde_json::from_str(request).unwrap_or(Value::Null);
     let caller = json["package"].is_string().then(|| Caller::of(&json));
     let request_json = json["requestJson"].as_str().unwrap_or("");
+    let user_verified = json["userVerified"] == json!(true);
     let answer: Result<Value, Refused> = match (op, caller) {
-        ("unlock", _) => Ok(autofill::unlock(core)),
+        ("unlock", _) => {
+            let was_open = open_session(core).is_ok_and(|(_, open)| open);
+            let mut status = autofill::unlock(core);
+            if !was_open && status["open"] == json!(true) {
+                status["unlocked"] = json!(true);
+            }
+            Ok(status)
+        }
         (_, Some(Err(refused))) => Err(refused),
         ("passwords", None) => Ok(json!({ "items": [] })),
         ("passwords", Some(Ok(caller))) => Ok(autofill::matches(core, &caller.fill_request())),
@@ -604,8 +658,8 @@ pub(crate) fn call(core: &Client, op: &str, request: &str, vault_id: &str, item_
         ("password", Some(Ok(caller))) => {
             autofill::values(core, &caller.fill_request(), vault_id, item_id).map_err(Refused::from)
         }
-        ("assert", Some(Ok(caller))) => assert(core, &caller, request_json, vault_id, item_id),
-        ("register", Some(Ok(caller))) => register(core, &caller, request_json, vault_id),
+        ("assert", Some(Ok(caller))) => assert(core, &caller, request_json, vault_id, item_id, user_verified),
+        ("register", Some(Ok(caller))) => register(core, &caller, request_json, vault_id, user_verified),
         ("saveRequest", Some(Ok(caller))) => Ok(caller.save_request()),
         (_, None) => Err(Refused::new(SECURITY, "The request names no calling app")),
         (other, _) => Err(Refused::new(NOT_ALLOWED, format!("no credential call {other}"))),

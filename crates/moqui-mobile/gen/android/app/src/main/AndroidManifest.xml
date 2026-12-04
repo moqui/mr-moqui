@@ -226,6 +226,7 @@
             android:name=".CredentialActivity"
             android:exported="false"
             android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|smallestScreenSize"
             android:taskAffinity="${applicationId}.credential"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 

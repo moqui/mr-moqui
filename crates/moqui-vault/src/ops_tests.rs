@@ -965,6 +965,22 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     assert_args["client_data_hash"] = json!("07".repeat(32));
     let asserted = call(&mut session, &mut rng, assert_args.clone()).unwrap();
     assert_eq!(asserted["credential_id"], made["credential_id"]);
+    // the user verified only when the caller says so: UP always, UV with user_verified
+    let flags_of =
+        |answer: &Value| crate::passkey::from_base64url(answer["authenticator_data"].as_str().unwrap()).unwrap()[32];
+    let present = crate::passkey::FLAG_UP | crate::passkey::FLAG_BE | crate::passkey::FLAG_BS;
+    assert_eq!(
+        flags_of(&made),
+        present | crate::passkey::FLAG_AT,
+        "created with no user_verified"
+    );
+    assert_eq!(flags_of(&asserted), present);
+    let mut verified = assert_args.clone();
+    verified["user_verified"] = json!(true);
+    assert_eq!(
+        flags_of(&call(&mut session, &mut rng, verified).unwrap()),
+        present | crate::passkey::FLAG_UV
+    );
     assert!(asserted["signature"].as_str().is_some_and(|text| text.len() > 80));
     let mut other_rp = assert_args.clone();
     other_rp["rp_id"] = json!("evil.example");

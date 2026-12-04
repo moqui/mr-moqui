@@ -20,6 +20,10 @@
 //!   object, the authenticator data).
 //! - `passkey_assert`: an assertion by an item's key for a relying party id, which must be the item's own: the
 //!   authenticator data and the signature over it and the client data's hash, with the credential id and user handle.
+//!
+//! Both set the authenticator data's user-verified flag only when the caller says it verified the person at this use
+//! (`user_verified`, [`passkey::flags`]); the user-present flag is always set, since the module is called only on the
+//! person's pick.
 
 use serde_json::{json, Value};
 
@@ -34,6 +38,11 @@ use crate::Error;
 /// The longest relying party id, user name or display name taken.
 const TEXT_MAX: usize = 256;
 
+/// Whether the caller verified the person at this use (`user_verified: true`); absent is not.
+fn user_verified(args: &Value) -> bool {
+    args.get("user_verified").and_then(Value::as_bool).unwrap_or(false)
+}
+
 fn text_of<'a>(args: &'a Value, name: &'static str) -> Result<&'a str, Error> {
     let text = str_of(args, name)?;
     if text.len() > TEXT_MAX || text.chars().any(char::is_control) {
@@ -44,7 +53,7 @@ fn text_of<'a>(args: &'a Value, name: &'static str) -> Result<&'a str, Error> {
 
 impl Session {
     /// `passkey_create`: `{vault_id, item_id, key_version, rp_id, user_handle (base64url), user_name,
-    /// user_display_name}`.
+    /// user_display_name, user_verified}`.
     pub(super) fn passkey_create(&self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
         let item = ItemRef {
             vault_id: str_of(args, "vault_id")?,
@@ -74,7 +83,7 @@ impl Session {
         let vault_key = self.vault_key(item.vault_id, item.key_version)?;
         let item_key = vault::new_item_key(rng);
         let wrapped_item_key = vault::wrap_item_key(vault_key, &item_key, item, rng);
-        let created = passkey::create(&item_key, item, rp_id, rng);
+        let created = passkey::create(&item_key, item, rp_id, user_verified(args), rng);
         let name = if user_name.is_empty() {
             rp_id.to_string()
         } else {
@@ -97,8 +106,8 @@ impl Session {
         }))
     }
 
-    /// `passkey_assert`: an item's arguments (as `item_open` takes them), `rp_id` and `client_data_hash` (hex, 32
-    /// bytes). Refused for an item that is no passkey, or a relying party id that is not the item's.
+    /// `passkey_assert`: an item's arguments (as `item_open` takes them), `rp_id`, `client_data_hash` (hex, 32
+    /// bytes) and `user_verified`. Refused for an item that is no passkey, or a relying party id that is not the item's.
     pub(super) fn passkey_assert(&self, args: &Value) -> Result<Value, Error> {
         let item = ItemRef {
             vault_id: str_of(args, "vault_id")?,
@@ -121,7 +130,7 @@ impl Session {
             }
             let wrapped = unhex(fields.get(KEY_FIELD).and_then(Value::as_str).unwrap_or(""))?;
             let hash = unhex(str_of(args, "client_data_hash")?)?;
-            let asserted = passkey::assert(&item_key, item, &wrapped, rp_id, &hash)?;
+            let asserted = passkey::assert(&item_key, item, &wrapped, rp_id, &hash, user_verified(args))?;
             Ok(json!({
                 "authenticator_data": base64url(&asserted.authenticator_data),
                 "signature": base64url(&asserted.signature),

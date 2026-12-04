@@ -30,6 +30,19 @@ object CredentialRules {
     fun requestCode(mode: String, kind: String, vaultId: String, itemId: String, option: Int): Int =
         listOf(mode, kind, vaultId, itemId, option.toString()).joinToString("\u0000").hashCode()
 
+    /**
+     * A pending intent's identifier (`Intent.setIdentifier`, part of the intent's identity): the whole of what the entry
+     * is for, so no two entries share a pending intent.
+     */
+    fun identifier(mode: String, kind: String, vaultId: String, itemId: String, option: Int): String =
+        listOf(mode, kind, vaultId, itemId, option.toString()).joinToString("/") { it.replace("%", "%25").replace("/", "%2F") }
+
+    /**
+     * Whether the person is verified before a passkey is used or made, by a site's `userVerification`: always but for
+     * `discouraged` (`required` and `preferred`, the default, both).
+     */
+    fun needsVerification(userVerification: String?): Boolean = userVerification != "discouraged"
+
     /** The error Rust named, one of the four; any other name is "not allowed". */
     fun domError(name: String?): String = when (name) {
         SECURITY, INVALID_STATE, NOT_SUPPORTED -> name

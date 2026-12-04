@@ -194,6 +194,31 @@ fn an_app_may_use_a_relying_party_only_when_an_item_names_both() {
 }
 
 #[test]
+fn an_items_word_for_an_app_holds_only_in_its_own_vault() {
+    let app_uri = moqui_vault::fill::app::app_uri("com.bank.app", APP).unwrap();
+    let caller = app();
+    let both = item(&["https://bank.example", &app_uri]);
+    let mut other_vault = item(&["https://shop.example"]);
+    other_vault.vault_id = "v2".to_string();
+    let items = vec![both, other_vault];
+    assert!(caller.rp_allowed_in("bank.example", &items, "v1").is_ok());
+    assert_eq!(
+        caller.rp_allowed_in("bank.example", &items, "v2").unwrap_err().dom,
+        SECURITY,
+        "v1's item does not let the app use v2's passkeys"
+    );
+    // the passkey item itself naming the app, in its own vault
+    let mut passkey = item(&["https://bank.example", &app_uri]);
+    passkey.vault_id = "v3".to_string();
+    passkey.item_type = "passkey".to_string();
+    assert!(caller.rp_allowed_in("bank.example", &[passkey], "v3").is_ok());
+    // a browser's page needs no item, in any vault
+    assert!(chrome("https://bank.example")
+        .rp_allowed_in("bank.example", &[], "v9")
+        .is_ok());
+}
+
+#[test]
 fn the_allowlist_is_the_known_browsers_in_googles_format() {
     let list: Value = serde_json::from_str(&allowlist()).unwrap();
     let apps = list["apps"].as_array().unwrap();

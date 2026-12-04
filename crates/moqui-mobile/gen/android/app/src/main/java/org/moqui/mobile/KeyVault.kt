@@ -230,6 +230,52 @@ object KeyVault {
         return confirmed
     }
 
+    /**
+     * The person verified now, with no key: BiometricPrompt over [promptActivity] (a strong biometric or the lock
+     * screen), waited for up to two minutes; false when they do not confirm, no such activity is in front, or this is
+     * the main thread. The Credential Manager provider asks it before a passkey says its user was verified
+     * (CredentialActivity, plans/Autofill-Tools.md §3.13) when the vault was already open.
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun verify(reason: String): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        val activity = promptActivity?.get() ?: return false
+        val answered = CountDownLatch(1)
+        var confirmed = false
+        val cancel = CancellationSignal()
+        activity.runOnUiThread {
+            try {
+                BiometricPrompt.Builder(activity)
+                    .setTitle(activity.getString(R.string.credential_verify_title))
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                    .build()
+                    .authenticate(
+                        cancel,
+                        activity.mainExecutor,
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                confirmed = true
+                                answered.countDown()
+                            }
+
+                            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                Log.i(TAG, "The verification ended unconfirmed: $errorCode $errString")
+                                answered.countDown()
+                            }
+                        },
+                    )
+            } catch (err: RuntimeException) {
+                Log.w(TAG, "The verification's prompt did not show", err)
+                answered.countDown()
+            }
+        }
+        if (!answered.await(120, TimeUnit.SECONDS)) cancel.cancel()
+        return confirmed
+    }
+
     private fun sealBy(alias: String, plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(alias))

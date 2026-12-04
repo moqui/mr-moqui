@@ -652,7 +652,7 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
         display_name: "Ada".to_string(),
     };
     let made = vaults
-        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user)
+        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user, true)
         .unwrap();
     assert!(made.get("sealed_body").is_none() && made.get("wrapped_item_key").is_none());
     let credential = made["credential_id"].as_str().unwrap().to_string();
@@ -673,14 +673,24 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
     let item_id = made["itemId"].as_str().unwrap();
     let hash = "11".repeat(32);
     let signed = vaults
-        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash)
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash, true)
         .unwrap();
     assert_eq!(signed["credential_id"], json!(credential));
+    // the user verified only as the caller says (the flags byte after the rp id's hash)
+    let flags = |answer: &Value| {
+        moqui_vault::passkey::from_base64url(answer["authenticator_data"].as_str().unwrap()).unwrap()[32]
+    };
+    assert_ne!(flags(&signed) & moqui_vault::passkey::FLAG_UV, 0);
+    let unverified = vaults
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash, false)
+        .unwrap();
+    assert_eq!(flags(&unverified) & moqui_vault::passkey::FLAG_UV, 0);
+    assert_ne!(flags(&unverified) & moqui_vault::passkey::FLAG_UP, 0);
     assert_eq!(signed["user_handle"], json!("dXNlci0x"));
     assert!(vaults
-        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash)
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash, true)
         .is_err());
     assert!(vaults
-        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user)
+        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true)
         .is_err());
 }
