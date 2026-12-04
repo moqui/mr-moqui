@@ -1,8 +1,8 @@
 # Dogfood: the Moqui project's infrastructure on MR Moqui
 
-Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 to DG13 (Dec 4), each with its **Built**
+Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 to DG14 (Dec 4), each with its **Built**
 note in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
-moqui.org's cutover checklist; and DG14, the walks of what the built phases left. Written Nov 11, 2026 as research and
+moqui.org's cutover checklist. Written Nov 11, 2026 as research and
 plan; reviewed against the code Dec 4, 2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of
 them on Nov 11, in two rounds (each row says so), and the rest are this plan's choices, each with its reason. The
 questions are in [§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md`
@@ -754,11 +754,11 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 | DG11 | The Forgejo-compatible API: merge acetousk's `smithy-forgejo-api` branches (Nov 23, 2026). Built Dec 4 | mr-pass, mr-mantle | `tea` signs in with an access token and lists, opens and merges a pull request on a Smithy root site; `SmithyApi` and the Smithy specs pass |
 | DG12 | Smithy's page gaps: pinning, group avatars, a group's Releases, syntax highlighting, references in commit messages, attachments on an issue. Built Dec 4 | mr-pass, mr-mantle | each in its regression spec, one render per screen per mode |
 | DG13 | The framework's gaps: REST for deployments, deploying a tag or a commit that is not the head, a group's environments, a private repository's fetch by the target, the per-node guards across a cluster, a runner for an image without `moqui`, D11's image check. Built Dec 4 (the static runner to Future-Plans) | mr-moqui, then mr-mantle and mr-pass | each in moqui-git's or moqui-devkit's tests, and Mantle's `SmithyDeployments` and `SmithyPipelines` |
-| DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced | mr-pass, mr-mantle | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
+| DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced. Built Dec 4 | mr-pass, mr-mantle, mr-marble | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
 
 - DG3, DG5 and DG6 do not depend on each other, and DG8's importer needs DG3 and DG4.
-- The open phases run in this order (DG11 to DG13 are built): DG14, which walks
-  what DG12 and DG13 built; DG9 G; DG9 H with the user; DG9 C when the user decides. The plan is archived
+- The open phases run in this order (DG11 to DG14 are built): DG9 G; DG9 H with the user; DG9 C when the user
+  decides. The plan is archived
   after DG9 ([plans/README](README.md), "Archiving a document").
 - The Dev AIDE's P11 follows DG2 and DG4, and P12 follows DG5. All of them were built Nov 13 and 14, 2026, P11 to P13
   on Nov 14 (design-dev-aide §21).
@@ -776,17 +776,7 @@ rehearsals, with moqui.org's own cutover a checklist)
 **DG13: the framework's gaps.** Built Dec 4, 2026 (the Built note below); its static runner is in
 [Future-Plans](Future-Plans.md#git-hosting-and-ci).
 
-**DG14: walks and checks.** Acceptance specs, each run alone when written (`./moq accept <component> --spec Name`);
-the suites' rules hold.
-- `SmithyAccessWalk`: every operation against anonymous, a signed-in stranger and each role, on a public, a
-  members-only and a private repository (design-smithy §20 names it).
-- `SmithyPipelineWalk`: a push, its run, a job's log, the failed tests and the merge box, on the fake host type.
-- `SmithySiteWalk`: the landing, Docs at a ref, Releases, Search, `addons.xml` and the redirects.
-- `SmithyDeployWalk`: request, approve or refuse, cancel and the status, against a loopback target.
-- The phone width (390 px) of the pipeline, moderation and settings pages, inside these walks, not as a sweep.
-- Regression: one render of each of the scope's moderation pages (DG6 parses their routes only).
-- DG3's untraced readers of a confidential issue's task: CalDAV and the followers' notifications. A leak is fixed with
-  its regression spec. Universal search's hide rule is Remaining-Work's SEC-DAT-82 item.
+**DG14: walks and checks.** Built Dec 4, 2026 (the Built note below).
 
 #### DG9: the group server, rehearsals and cutover
 
@@ -1054,7 +1044,8 @@ result goes to [Testing-Needed](Testing-Needed.md).
   `MoquiLib`, mr-pass's `Smithy` and `SmithyReview`, moqui-core's qvt screen tests (but
   `bundled_screens_are_precompiled`, whose desktop bundle the merged Phase 6 left stale: it fails without this change
   too). Not built: an image shown inline in a post; more than one file a post from these forms. Not shown: the pages in
-  a browser, and a real upload through the scanner (DG14's walks).
+  a browser, and a real upload through the scanner (DG14's walks; the scanner's upload is DG9 H's, with a real
+  scanner).
 - **DG13**, Dec 4, 2026: the framework's gaps. mr-moqui: the hosting REST has `environments` and `deployments` (list,
   request, one by id, decide, cancel), a deployment answered only under its own repository's path, its writes asked of
   the keeping application (`deployment.request`, `.decide`, `.cancel`; Smithy names its own operations); the refused
@@ -1078,6 +1069,35 @@ result goes to [Testing-Needed](Testing-Needed.md).
   without `moqui`, moved to [Future-Plans](Future-Plans.md#git-hosting-and-ci) (the user's call, Dec 4); the Deploy
   form's choice of a tag in Smithy. To §15: Windows and macOS registered runners, deploying the framework from a
   pipeline, a sync with GitHub in both directions.
+- **DG14**, Dec 4, 2026: walks and checks. mr-pass's acceptance suite: `SmithyAccessWalk` (every operation of the
+  schema in a table with its need: a private repository or group answers an account with no role exactly as one that
+  does not exist; signed out, every operation that needs more than any asks for a sign-in or is Not Found, and a
+  members-only repository answers as one that does not exist while a site member reads it; a Reporter, a Developer, a
+  Maintainer and an Owner of a private repository each read it and are served by no operation needing a higher role);
+  the client walks `SmithyPipelineWalk` (a failed required check blocks the merge box and a passed one does not; the
+  run, the job's stored log and the failed test linked to its line; 390 px) and `SmithySiteWalk` (a group's landing,
+  Docs at a tag and at main, Releases, Search, `addons.xml`, a stored redirect and a path in another case; at 390 px
+  the group's Owner's settings and the scope's moderation pages), on `SmithyWalkFixtures`; and `SmithyDeployWalk`
+  (server side, through Smithy/Do and the pages: a Maintainer's environment, a Developer's request waiting for the
+  pipeline, the Developer refused a decision, the Maintainer's refusal and the Developer's cancel, each asked again,
+  and the list). Regression: `Smithy` renders each of the scope's moderation pages once (the queue, a review, a member,
+  the log, Report and Hide). Found and fixed: an old path of the site's table under the Smithy mount was Not Found,
+  since the name lookup's refusal marked the request's transaction for rollback and the table was then not read (the
+  lookup is in a transaction of its own; `Smithy` checks it); an old path outside a host's conf mounts never reaches
+  the site (pass `Deployment.md` says so). DG3's readers traced: a non-Owner holding a row on a confidential issue's
+  task (a stale assignment, or one given before) saw it in Mantle's `get#MyTasks`, CalDAV's task list and Marble's My
+  Tasks and Task Detail, and was told of it by the assignment notice and its reminders; a timesheet named it to an
+  approver who is no Owner. Each now asks `get#HiddenTaskIds` or `check#TaskHidden` (a reminder is marked sent, a
+  timesheet row keeps its hours without its name or project), and `check#TaskParty` refuses a non-Owner on it in
+  `add#WorkEffortParty`, `replace#WorkEffortParty` (BOSS's reassign and field edit) and Marble's `addAssignment`
+  (Mantle's `SmithyConfidential`, Marble's `MyAccountRecords`). Differences: the deploy walk plays the pipeline's pass
+  and stops before the target, whose token opens only under a lease a vault member's client approves (the HTTP path
+  is moqui-git's `ci_deploy_tests` against a loopback target, and DG9 H's rehearsal); the phone widths are checked
+  inside the walks, not in a sweep. Done when: each new acceptance spec passed alone, with `SmithyWalk` again since
+  its fixtures grew; the regression specs of what changed (Mantle's `SmithyConfidential`, `WorkMyTasks`,
+  `WorkTimesheets`, `CalendarServices`, `WorkProjectServices`, `WorkProjectItems`, `PeopleChecklists`, `PeopleCases`,
+  `MaintenanceManagedWork`, `SupportAssignment`; BOSS's `Tasks` and `WorkItemDetail`; Marble's `MyAccountRecords`;
+  PASS's `Smithy`).
 
 ---
 
