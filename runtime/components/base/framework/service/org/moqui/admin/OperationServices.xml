@@ -717,7 +717,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationTopics.js').execute('storeTopicSubscription', context))</script></actions>
     </service>
 
-    <!-- Web protection (plans/Edge-Node2.md §4.3): this server's, in memory; System › Security › Web Protection -->
+    <!-- Web protection (plans/archive/Edge-Node2.md §4.3): this server's, in memory; System › Security › Web Protection -->
     <service verb="get" noun="WebProtection" type="rust" location="moqui_core::service::web_protection::get_web_protection"
             allow-remote="false" transaction="ignore">
         <description>What this server's web protection is limiting, denying and banning now: started (false on a server

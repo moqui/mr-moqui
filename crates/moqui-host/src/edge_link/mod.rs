@@ -44,7 +44,7 @@
 //!   signaling) goes over `Link.Signal` and `LocalLink.Signal` ([`signal`], `moqui_core::edge::signal`).
 //! - **Liveness.** HTTP/2 PINGs every 15 s keep NAT mappings open; a lost link is dialed again with a backoff from 1 s to
 //!   30 s ([`dial`]); a refused node waits up to 10 minutes.
-//! - **Edge clusters** (plans/Edge-Node2.md §4.6). Every edge member's Hello answer and Ping answer list its cluster's
+//! - **Edge clusters** (plans/archive/Edge-Node2.md §4.6). Every edge member's Hello answer and Ping answer list its cluster's
 //!   live members with their own link addresses (`edge@link-url`); a local node links to each, keeps the list
 //!   ([`members`]) and sends its own work up one of those links.
 //!
@@ -107,7 +107,7 @@ pub const ROLE_UP: u8 = b'U';
 /// The role byte of a down connection, followed by the generation (8 bytes, big-endian) of the up connection it belongs
 /// to and that connection's down token ([`DOWN_TOKEN`] bytes, from its Hello answer): the edge node is the HTTP/2 client.
 pub const ROLE_DOWN: u8 = b'D';
-/// The length of a down connection's token (plans/Edge-Node2.md §4.11).
+/// The length of a down connection's token (plans/archive/Edge-Node2.md §4.11).
 pub const DOWN_TOKEN: usize = 16;
 
 /// The request header in which the edge node names the client of a forwarded request (`ip:port`). The local node
@@ -130,7 +130,7 @@ pub(crate) const TUNNEL_SSH: &str = "ssh";
 pub(crate) const TUNNEL_XMPP: &str = "xmpp";
 /// A connection to the edge node's direct TLS XMPP port (`edge@xmpp-tls-port`, 5223, XEP-0368), likewise.
 pub(crate) const TUNNEL_XMPPS: &str = "xmpps";
-/// A connection to a front node's SMTP port (an `EdgePort` row, plans/Edge-Node2.md §4.7): a PROXY v2 header with the
+/// A connection to a front node's SMTP port (an `EdgePort` row, plans/archive/Edge-Node2.md §4.7): a PROXY v2 header with the
 /// client's address, then the client's SMTP, which the edge member's own SMTP listener serves (its mail edge).
 pub(crate) const TUNNEL_SMTP: &str = moqui_core::edge::ports::SMTP;
 
@@ -139,7 +139,7 @@ pub(crate) const TUNNEL_SMTP: &str = moqui_core::edge::ports::SMTP;
 const ORIGIN: &str = "https://moqui-edge.link";
 
 /// Ok when the edge member's Hello names an id this node can take: a node id, not this node's own (`own`), and, on a
-/// link dialed for a member of its edge cluster's list (`expected`), that member's (plans/Edge-Node2.md §4.6), else
+/// link dialed for a member of its edge cluster's list (`expected`), that member's (plans/archive/Edge-Node2.md §4.6), else
 /// what to tell the operator. Any member of the edge cluster may be named on a link to the URL this node paired with:
 /// every member presents the link key this node pinned (`edge@link-key` is in the cluster's shared `.env`), and the
 /// id is learned then (`edge/node@id` becomes the set of them). Whether it is a live member of this node's own cluster
@@ -165,7 +165,7 @@ pub(crate) fn check_edge_member(expected: Option<&str>, seen: &str, own: &str) -
 }
 
 /// Why a link dialed for edge member `expected` reached member `seen`, another one: its listed address is stale or
-/// wrong (plans/Edge-Node2.md §4.6). `None` when it reached that member, or was dialed for none.
+/// wrong (plans/archive/Edge-Node2.md §4.6). `None` when it reached that member, or was dialed for none.
 pub(crate) fn misdirected(expected: Option<&str>, seen: &str) -> Option<String> {
     expected.filter(|expected| *expected != seen).map(|expected| {
         format!("the edge member dialed as {expected} names itself {seen}: its edge@link-url reaches another member")
@@ -230,7 +230,7 @@ pub(crate) fn hello(
     }
 }
 
-/// A member's state and its cluster's members as the link carries them (plans/Edge-Node2.md §4.4).
+/// A member's state and its cluster's members as the link carries them (plans/archive/Edge-Node2.md §4.4).
 pub(crate) fn status_to_proto(state: MemberState, members: &[ClusterMemberInfo]) -> proto::MemberStatus {
     proto::MemberStatus {
         state: state.as_str().to_string(),
@@ -366,13 +366,13 @@ pub struct EdgeConfig {
     /// SSH connections piped at once by the conf's SSH tunnel port, and by each SSH port of a pairing
     /// (`<edge ssh-tunnels>`).
     pub max_ssh_tunnels: usize,
-    /// This node has the front set (plans/Edge-Node2.md §4.3): it passes passthrough hosts' connections down links. An
+    /// This node has the front set (plans/archive/Edge-Node2.md §4.3): it passes passthrough hosts' connections down links. An
     /// edge node behind a front node (`moqui_conf__instance__node_role=edge`) does not.
     pub front: bool,
-    /// This node has the edge set (plans/Edge-Node2.md §4.3): the queue, delegated calls, replication, call signaling
+    /// This node has the edge set (plans/archive/Edge-Node2.md §4.3): the queue, delegated calls, replication, call signaling
     /// and PASS go over its links. A front node (`moqui_conf__instance__node_role=front`) has none of them and refuses each.
     pub edge: bool,
-    /// Where local nodes dial this member of an edge cluster (`edge@link-url`, plans/Edge-Node2.md §4.6); empty when
+    /// Where local nodes dial this member of an edge cluster (`edge@link-url`, plans/archive/Edge-Node2.md §4.6); empty when
     /// they dial only the URL they paired with.
     pub link_url: String,
 }
@@ -490,7 +490,7 @@ fn tunnel_address(port_name: &str, host_name: &str, what: &str) -> Option<Result
 /// The tunnel ports an edge or all-in-one node will bind, for the port check before the framework is built; none on
 /// a node that takes no links.
 pub(crate) fn tunnel_targets() -> Vec<crate::port_check::Target> {
-    // the ports are the front set's (plans/Edge-Node2.md §4.3): an edge node behind a front binds none
+    // the ports are the front set's (plans/archive/Edge-Node2.md §4.3): an edge node behind a front binds none
     if !moqui_core::edge::node_role_kind().has_front() {
         return Vec::new();
     }
@@ -522,19 +522,19 @@ pub struct LocalConfig {
     /// SHA-256 of the edge node's link key, hex.
     pub pin: String,
     /// The edge node's instance ids (`edge/node@id`, comma separated): the one pairing pinned, and the members of its
-    /// cluster learned since (plans/Edge-Node2.md §4.6). Empty for a node paired before E7.
+    /// cluster learned since (plans/archive/Edge-Node2.md §4.6). Empty for a node paired before E7.
     pub edge_id: String,
     /// Told each edge member id a link learns (the hook keeps `edge/node@id` the set of them, and writes the first to
     /// `runtime/.env` when pairing wrote none); none keeps them only for the dialer's life.
     pub on_pin: Option<OnPin>,
-    /// This node's instance id: the member its links name (plans/Edge-Node2.md §4.4). The edge node keys its rows by
+    /// This node's instance id: the member its links name (plans/archive/Edge-Node2.md §4.4). The edge node keys its rows by
     /// the pairing its key is for, which every member of a cluster shares.
     pub instance_id: String,
     pub node_name: String,
-    /// Where the edge cluster's list is kept (plans/Edge-Node2.md §4.6): a server's `runtime/db/edge_members`; none
+    /// Where the edge cluster's list is kept (plans/archive/Edge-Node2.md §4.6): a server's `runtime/db/edge_members`; none
     /// keeps it only for the dialer's life.
     pub members_file: Option<std::path::PathBuf>,
-    /// This member's own key (plans/Edge-Node2.md §4.11): a server's from `runtime/db/edge_member_key`
+    /// This member's own key (plans/archive/Edge-Node2.md §4.11): a server's from `runtime/db/edge_member_key`
     /// ([`MemberKey::load_or_create`]), else one made for this config. Clones of a config share it.
     pub member_key: Option<std::sync::Arc<MemberKey>>,
     /// What this member tells its edge node of itself and its cluster: none for its server's
@@ -553,12 +553,12 @@ pub struct LocalConfig {
     /// tunnels ([`local_web`]). With none, a forwarded request is answered 503 and a tunnel refused, and the link
     /// carries no queue, delegated calls or replication (their server is the web app's).
     pub web: Option<LocalWeb>,
-    /// The node dialed is a front node (plans/Edge-Node2.md §4.7): this is the front pairing (`front_node_*`), whose
+    /// The node dialed is a front node (plans/archive/Edge-Node2.md §4.7): this is the front pairing (`front_node_*`), whose
     /// links carry web access and ports only. No outbox, replication, call or SIP rows or TURN secret go up them, and
     /// the down connection takes no queued item, delegated call or PASS call. A link whose Hello names another role
     /// than the pairing expects is refused, so pair again.
     pub front: bool,
-    /// On the front pairing of a node that takes links (plans/Edge-Node2.md §4.7): its own `edge@link-url`, which its
+    /// On the front pairing of a node that takes links (plans/archive/Edge-Node2.md §4.7): its own `edge@link-url`, which its
     /// Hello names, so the front passes that name's connections (its local nodes' links) through to this member.
     pub link_url: String,
 }
@@ -614,7 +614,7 @@ impl LocalConfig {
     }
 
     /// The front pairing's from the properties (`edge/front-node@url`, `edge/front-node@key`, `edge/front-node@pin`,
-    /// `edge/front-node@id`; plans/Edge-Node2.md §4.7), or `None` when `edge/front-node@url` is not set.
+    /// `edge/front-node@id`; plans/archive/Edge-Node2.md §4.7), or `None` when `edge/front-node@url` is not set.
     pub(crate) fn front_from_properties(instance_id: &str) -> Option<Self> {
         let get = |name: &str| {
             moqui_core::context::conf_env::setting_or_property(name)

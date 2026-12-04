@@ -1034,7 +1034,7 @@ const page = ec.service.rest().uri().protocol("https").host("example.com").port(
 | `getJobRunner()` | The scheduled job runner's counts: `getLastExecuteTime()`, `getExecuteCount()`, `getTotalJobsRun()`, `getLastJobsActive()`, `getLastJobsPaused()` |
 | `jobWorkerPool` | The service worker pool: `getActiveCount()`, `getPoolSize()`, `getMaximumPoolSize()`, `getCorePoolSize()`, `queue.size()`, `queue.remainingCapacity()` |
 | `ssoAvailable` | Whether this build has single sign-on |
-| `passAuthority(endpoint)` | A PASS frontend's client of its authority over gRPC: `call(call)`, `upload(call, file)`, `download(call)`. Throws in a build without gRPC |
+| `passAuthority(endpoint)` | A PASS frontend's client of its authority over gRPC: `call(call)`, `upload(call, file)`, `download(call)`, and `names(siteId)`, whether the endpoint is `edge:` and an active pairing's setup names the site (mr-pass on an all-in-one node runs a site no pairing names in its local mode). Throws in a build without gRPC |
 | `callXml(...)` | A generated `<service-call>` in one call; generated code only |
 
 ## `ec.screen`

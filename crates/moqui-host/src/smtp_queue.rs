@@ -76,7 +76,7 @@ enum Lookup {
     NotLoaded,
     /// No paired node has it: 550.
     Unknown,
-    /// Two active pairings have it (plans/Edge-Node2.md §4.1): 451, logged, as on an all-in-one node when both sides
+    /// Two active pairings have it (plans/archive/Edge-Node2.md §4.1): 451, logged, as on an all-in-one node when both sides
     /// have one. Replication keeps the later claim as a conflict, so this is a race or an older copy.
     Held(Vec<String>),
 }

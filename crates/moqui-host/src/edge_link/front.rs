@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A node's second pairing, with its front node (plans/Edge-Node2.md §4.7, E19): what goes on which pairing.
+//! A node's second pairing, with its front node (plans/archive/Edge-Node2.md §4.7, E19): what goes on which pairing.
 //!
 //! - **An edge node that dials its front** (`front_edge` or `edge`) registers its host names there itself, on each new
 //!   link and whenever they change ([`names_for_front`]): the hosts of its own sites (its mr-pass sites and its chat
@@ -36,7 +36,7 @@ use moqui_core::edge::setup::{Configured, EdgeOffer, EdgeSetup, HostResult};
 use moqui_core::edge::{EdgeHostInfo, NodeRole, HOST_TERMINATE};
 use moqui_lib::error::Error;
 
-/// The host names an edge node of `role` gives its front (plans/Edge-Node2.md §4.7), in name order: its own sites'
+/// The host names an edge node of `role` gives its front (plans/archive/Edge-Node2.md §4.7), in name order: its own sites'
 /// hosts and its chat address's host (and an all-in-one node's own `webapp-list/webapp[webroot]@http-host`) as terminate hosts, and with the
 /// front set every active pairing's names in their modes. A name that is not a public host name is left out, logged.
 pub(crate) fn names_for_front(factory: &ExecutionContextFactory, role: NodeRole) -> Result<Vec<EdgeHostInfo>, Error> {
@@ -90,7 +90,7 @@ pub(crate) fn names_of(own: &[String], forwarded: &[EdgeHostInfo]) -> Vec<EdgeHo
         .collect()
 }
 
-/// A local node's setup split between its two pairings (plans/Edge-Node2.md §4.7): the web access names and the XMPP
+/// A local node's setup split between its two pairings (plans/archive/Edge-Node2.md §4.7): the web access names and the XMPP
 /// domain (its tunnel ports are the front's) for the front, the rest for the edge pairing. Each pairing hears every
 /// Configure, as each keeps its part whole: an XMPP domain cleared here is cleared on the front too. A setup that sets
 /// the host names sets none on the edge pairing, so an edge node with the front set (`front_edge`) does not forward
@@ -113,7 +113,7 @@ pub(crate) fn split_setup(setup: &EdgeSetup) -> (EdgeSetup, EdgeSetup) {
 }
 
 /// The answers for a part of a setup a pairing did not take as a whole, because its Configure failed (`why`): each of
-/// its items as a result with that error, so the rest of the answer stands (plans/Edge-Node2.md §4.7).
+/// its items as a result with that error, so the rest of the answer stands (plans/archive/Edge-Node2.md §4.7).
 pub(crate) fn failed_results(part: &EdgeSetup, pairing: &str, why: &str) -> Vec<HostResult> {
     let error = format!("the {pairing} did not take it: {why}");
     let mut results: Vec<HostResult> = part
@@ -154,9 +154,11 @@ pub(crate) fn failed_results(part: &EdgeSetup, pairing: &str, why: &str) -> Vec<
     results
 }
 
-/// The offer a local node with two pairings shows (plans/Edge-Node2.md §4.7): its edge pairing's, with the front's web
+/// The offer a local node with two pairings shows (plans/archive/Edge-Node2.md §4.7): its edge pairing's, with the front's web
 /// access (its names, modes and this node's hosts there), XMPP and SSH ports and public addresses. What the front
-/// offers is taken off the edge offer's areas not available.
+/// offers is taken off the edge offer's areas not available. The mail stays the edge pairing's: its MX host (the
+/// front's name, the edge node's `edge@mx-host`) and the edge members' sender addresses, which the front's public
+/// addresses do not replace, since mail leaves from the members and not from the front (E19).
 pub(crate) fn merge_offer(edge: EdgeOffer, front: EdgeOffer) -> EdgeOffer {
     let mut merged = edge;
     merged.public_names = front.public_names;

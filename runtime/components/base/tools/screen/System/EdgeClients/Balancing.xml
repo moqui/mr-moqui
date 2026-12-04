@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Edge Clients › Balancing (plans/Edge-Node2.md §4.4, §4.10): how this node balances each pairing's pool of members
+<!-- Edge Clients › Balancing (plans/archive/Edge-Node2.md §4.4, §4.10): how this node balances each pairing's pool of members
     (org.moqui.edge.EdgeServices.get#EdgeBalancing). The defaults are the <edge> conf element's: sticky-cookie (the
     cookie a terminate host's requests are sticky by, where the host names none on Domains), set-aside-failures and
     set-aside-seconds (the failures in a row that set a member aside, and for how long). Live, from memory since this

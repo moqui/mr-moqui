@@ -30,7 +30,7 @@ use crate::edge_link::proto::{DelegateRequest, DeliverRequest};
 use crate::edge_link::LocalConfig;
 
 /// A front pairing reaches a front node and an edge pairing anything else; the other way round is refused, naming
-/// the node's role, so the operator pairs again (plans/Edge-Node2.md §4.7).
+/// the node's role, so the operator pairs again (plans/archive/Edge-Node2.md §4.7).
 #[test]
 fn a_pairing_links_only_to_a_node_of_its_kind() {
     let mut config = LocalConfig::new("https://front.example.com", "key", "pin", "local-1");

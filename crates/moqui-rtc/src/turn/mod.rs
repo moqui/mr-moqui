@@ -28,7 +28,7 @@
 //!   unicast addresses too, never to loopback, private, link-local, shared or documentation ranges ([`is_public`]), nor
 //!   another port of a media node's address or of the listeners' own, so it cannot reach into the server's own networks
 //!   or the server itself.
-//! - **Pairings** (plans/Edge-Node2.md §4.1, E16): on an edge node a local node's legs are signed with a secret of
+//! - **Pairings** (plans/archive/Edge-Node2.md §4.1, E16): on an edge node a local node's legs are signed with a secret of
 //!   its pairing alone ([`pairing_secret`], derived from `media-server/turn-server@auth-secret`, the pairing's id and what changes each
 //!   time it pairs), which its link hands it, and their usernames name the pairing (`<expiry>:<legId>@<pairing>`,
 //!   [`PAIRING_SEPARATOR`]; only with [`TurnConfig::pairings`], on a node that takes links). Only a pairing in

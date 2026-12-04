@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A front node (conf/front/README.md; plans/Edge-Node2.md §4.3, §4.7): the front option set alone, instance@node-role front.
+<!-- A front node (conf/front/README.md; plans/archive/Edge-Node2.md §4.3, §4.7): the front option set alone, instance@node-role front.
     It faces browsers and balances the nodes behind it, which pair with it and dial it: web access by host name
     (terminate or passthrough, with the client's address passed on), TCP ports sent to a pairing, load balancing over a
     pairing's members with sticky sessions and health, web protection, TLS and certificates, and the offline page. It
@@ -55,7 +55,7 @@
     <!-- Not here: call media, TURN and SIP never go through a front. Calls and phones reach the edge members' own
         addresses (conf/full-stack), or a local cluster's own media nodes. -->
 
-    <!-- Web protection's rules per host (plans/Edge-Node2.md §4.3): a rate-limit, client-rule, path-rule or
+    <!-- Web protection's rules per host (plans/archive/Edge-Node2.md §4.3): a rate-limit, client-rule, path-rule or
         user-agent-rule with host applies to that host's requests on top of the rules without one, so one site can be
         stricter than another. In the webroot webapp of this conf, for example:
             <web-protection>
@@ -73,7 +73,7 @@
 
     <entity-facade query-stats="true"/>
 
-    <!-- Balancing a pairing's pool (plans/Edge-Node2.md §4.4): a terminate host's requests stay on the member their
+    <!-- Balancing a pairing's pool (plans/archive/Edge-Node2.md §4.4): a terminate host's requests stay on the member their
         session cookie hashes to (sticky-cookie, the session cookie; a host's own on Edge Clients › Domains), a
         passthrough host's connections and the ports' on the member of the client's address; a member whose requests
         fail or time out set-aside-failures times in a row gets no new work for set-aside-seconds. A front keeps no

@@ -430,7 +430,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         "instance",
         // the sealed start (plans/archive/Sealed-Secrets.md §3.3)
         "seal",
-        // certificates by ACME (plans/Edge-Node2.md §4.8)
+        // certificates by ACME (plans/archive/Edge-Node2.md §4.8)
         "acme",
         // the offline clients' logs and uploads (plans/archive/Mobile-Desktop.md MD5)
         "client-sync",

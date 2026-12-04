@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A member of the full stack's local cluster (conf/full-stack/README.md; plans/Edge-Node2.md §3): every member runs
+<!-- A member of the full stack's local cluster (conf/full-stack/README.md; plans/archive/Edge-Node2.md §3): every member runs
     this conf, on one external database. The cluster holds the apps and the data and is the PASS authority of the sites
     the edge cluster serves. It is conf/local-cluster/MoquiPooledConf.xml with an edge cluster in the edge node's place
     and a front node before that: that conf's comments on the shared database, the secrets, admission, balancing,

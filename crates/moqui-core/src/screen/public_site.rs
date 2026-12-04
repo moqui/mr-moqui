@@ -61,6 +61,30 @@ pub fn hosts(factory: &ExecutionContextFactory) -> Vec<String> {
     hosts
 }
 
+/// The site ids of the conf's `public-site` routes (mr-pass's sites), trimmed: on an all-in-one node the server's own
+/// sites, which no pairing's setup may name (plans/archive/Edge-Node2.md §4.1).
+pub fn site_ids(factory: &ExecutionContextFactory) -> Vec<String> {
+    let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) else {
+        return Vec::new();
+    };
+    let Some(list) = conf.first_named("webapp-list") else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for webapp in list.named_iter("webapp") {
+        for route in webapp.named_iter("public-site") {
+            if let Some(id) = route.attribute("site-id").map(|id| id.trim().to_string()) {
+                if !id.is_empty() {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// Whether `host` (a `Host` header, with or without a port) is the host of a `public-site` route.
 pub fn is_site_host(factory: &ExecutionContextFactory, host: &str) -> bool {
     let host = normalize_host(host.rsplit_once(':').map_or(host, |(name, port)| {

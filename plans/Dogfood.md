@@ -157,7 +157,7 @@ and a restore that has been tried.
 ## 4. Topology and deployment
 
 How moqui.org is deployed is not decided, and the work does not depend on it: whether it sits behind a front node or
-an edge node ([Edge-Node2](Edge-Node2.md)), on one node or a cluster with pools, is open (the user's direction, Nov 14,
+an edge node ([Edge-Node2](archive/Edge-Node2.md)), on one node or a cluster with pools, is open (the user's direction, Nov 14,
 2026). Everything here is generic framework and app functionality that works in every supported topology; what
 follows sketches one node to fix scope, not a deployment. Decided with the user the same day, for clusters and pools:
 `local` and `remote` repositories need storage every member mounts (`git-server shared-storage`, else refused); a host
@@ -705,7 +705,7 @@ them.
 | F7 | The CI engine: `ci.xml` and `mr-git-ci.xsd`, the records, the queue, job tokens, the runner's REST, logs and artifacts, `moqui ci-run`. | `git/`, `host/`, `fw/` |
 | F8 | Runner drivers: host type services for a run that ends (start with limits and an environment, remove, clean up); the Docker Engine API on Docker and on Podman, over a socket or TLS; the `moqui-build` image in `podman/`; registered runners. | `fw/service/org/moqui/dev/InstanceServices.xml`, `fw/entity/ServerEntities.xml` |
 | F9 | REST for repositories, merge requests, reviews, threads and pipeline runs, in OpenAPI, for the Dev AIDE and for anyone's tools. | `runtime/components/base/tools/service/moqui.rest.xml` |
-| F10 | Built (Nov 13, 2026, [Edge-Node2](Edge-Node2.md#48-certificates-and-acme) E15): an ACME client used only from System › Certificates, for moqui.org and for a site's own host names (TLS-ALPN-01; HTTP-01 and wildcards not built). | `host/acme/`, `host/tls.rs` |
+| F10 | Built (Nov 13, 2026, [Edge-Node2](archive/Edge-Node2.md#48-certificates-and-acme) E15): an ACME client used only from System › Certificates, for moqui.org and for a site's own host names (TLS-ALPN-01; HTTP-01 and wildcards not built). | `host/acme/`, `host/tls.rs` |
 | F11 | A file system or S3-like store behind content blobs, for artifacts, caches and LFS. In [Remaining-Work](Remaining-Work.md#git-and-git-hosting) already. moqui.org keeps them in the database (D16), with retention, so this waits until their size asks for it. | `crates/moqui-entity/src/resource/blob.rs` |
 | F12 | Later: code search over default branches. | |
 

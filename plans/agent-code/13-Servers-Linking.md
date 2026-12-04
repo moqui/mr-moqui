@@ -4,7 +4,7 @@ Part of [Agent Code](README.md). T3 sources: `t3:apps/server/src/{bin,binCli,con
 `t3:apps/server/src/cli/*.ts`, `t3:apps/server/src/{auth,peer,cloud,relay,environment}/**`, `t3:packages/{ssh,tailscale}`,
 `t3:packages/client-runtime/src/connection/**`, `t3:docs/internals/{remote,environment-auth,server-updates,t3-connect}.md`,
 `t3:docs/user/{remote-access,background-service,install,updating}.md`. MR Moqui sources:
-[plans/Edge-Node2.md](../Edge-Node2.md), [plans/archive/Vault-Instances.md](../archive/Vault-Instances.md),
+[plans/archive/Edge-Node2.md](../archive/Edge-Node2.md), [plans/archive/Vault-Instances.md](../archive/Vault-Instances.md),
 [docs/ui/Desktop-Client.md](../../docs/ui/Desktop-Client.md), `crates/moqui-host/src/{edge_link,ssh,cluster_edge}`.
 
 Boundary rule (kept from T3): work runs in the environment that owns the workspace. A client never puts its own files,

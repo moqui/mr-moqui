@@ -48,12 +48,12 @@ pub struct Hello {
     pub sip_domain: ::prost::alloc::string::String,
     #[prost(bool, tag = "14")]
     pub sip_registrar: bool,
-    /// The edge node's instance@node-role (front, front_edge, edge, all-in-one; plans/Edge-Node2.md §4.3): a local node keeps a
+    /// The edge node's instance@node-role (front, front_edge, edge, all-in-one; plans/archive/Edge-Node2.md §4.3): a local node keeps a
     /// pairing with a front node as its front pairing, whose link carries web access and ports only (§4.7). Empty from a
     /// node before E19.
     #[prost(string, tag = "15")]
     pub node_role: ::prost::alloc::string::String,
-    /// A node with the edge set's, in the Hello of its link to its front node (plans/Edge-Node2.md §4.7): its own
+    /// A node with the edge set's, in the Hello of its link to its front node (plans/archive/Edge-Node2.md §4.7): its own
     /// edge@link-url, where its local nodes dial it. The front passes its host's connections through untouched to this
     /// member alone, so their links reach it. Empty from any other node.
     #[prost(string, tag = "16")]
@@ -93,12 +93,12 @@ pub struct PairReply {
 pub struct HelloRequest {
     #[prost(message, optional, tag = "1")]
     pub hello: ::core::option::Option<Hello>,
-    /// The local node's state and its cluster's members (plans/Edge-Node2.md §4.4): the edge node admits a member that
+    /// The local node's state and its cluster's members (plans/archive/Edge-Node2.md §4.4): the edge node admits a member that
     /// is not linked only when a linked member's list has it as a live member.
     #[prost(message, optional, tag = "2")]
     pub status: ::core::option::Option<MemberStatus>,
     /// The member's own public key (Ed25519, 32 bytes), from a key each member keeps for itself and never shares
-    /// (plans/Edge-Node2.md §4.11): the edge node pins it for the member's instance id on its first link, so the pairing's
+    /// (plans/archive/Edge-Node2.md §4.11): the edge node pins it for the member's instance id on its first link, so the pairing's
     /// shared key alone cannot name a member.
     #[prost(bytes = "vec", tag = "3")]
     pub member_key: ::prost::alloc::vec::Vec<u8>,
@@ -107,7 +107,7 @@ pub struct HelloRequest {
     #[prost(bytes = "vec", tag = "4")]
     pub member_proof: ::prost::alloc::vec::Vec<u8>,
 }
-/// One member of a local node's cluster (plans/Edge-Node2.md §4.4), from its moqui.server.ClusterMember row.
+/// One member of a local node's cluster (plans/archive/Edge-Node2.md §4.4), from its moqui.server.ClusterMember row.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClusterMember {
     #[prost(string, tag = "1")]
@@ -150,21 +150,21 @@ pub struct HelloReply {
     /// tells anyone). The local node keeps it in memory and never logs or stores it.
     #[prost(string, tag = "3")]
     pub turn_secret: ::prost::alloc::string::String,
-    /// The pairing the key is for (plans/Edge-Node2.md §4.4): the id every member of the local node's cluster is known
+    /// The pairing the key is for (plans/archive/Edge-Node2.md §4.4): the id every member of the local node's cluster is known
     /// by on the edge node, which may differ from the member's own instance id.
     #[prost(string, tag = "4")]
     pub pairing_id: ::prost::alloc::string::String,
     /// A random token for this up connection's down connection, which names it after its generation in the down role
-    /// bytes (plans/Edge-Node2.md §4.11): a generation alone is guessable.
+    /// bytes (plans/archive/Edge-Node2.md §4.11): a generation alone is guessable.
     #[prost(bytes = "vec", tag = "5")]
     pub down_token: ::prost::alloc::vec::Vec<u8>,
-    /// The live members of the edge node's cluster, itself among them, each with its own link address (plans/Edge-Node2.md
+    /// The live members of the edge node's cluster, itself among them, each with its own link address (plans/archive/Edge-Node2.md
     /// §4.6): the local node dials every one. Empty from an edge node before E18, or when its member rows could not be
     /// read: the local node keeps the list it has.
     #[prost(message, repeated, tag = "6")]
     pub edge_members: ::prost::alloc::vec::Vec<EdgeMember>,
 }
-/// One member of an edge cluster (plans/Edge-Node2.md §4.6), from its moqui.server.ClusterMember row.
+/// One member of an edge cluster (plans/archive/Edge-Node2.md §4.6), from its moqui.server.ClusterMember row.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EdgeMember {
     #[prost(string, tag = "1")]
@@ -179,17 +179,17 @@ pub struct PingRequest {
     /// The link generation the sender is on.
     #[prost(uint64, tag = "1")]
     pub generation: u64,
-    /// On an up connection, the local node's state and its cluster's members (plans/Edge-Node2.md §4.4); unset down.
+    /// On an up connection, the local node's state and its cluster's members (plans/archive/Edge-Node2.md §4.4); unset down.
     #[prost(message, optional, tag = "2")]
     pub status: ::core::option::Option<MemberStatus>,
 }
-/// The edge node asks a linked member for its cluster's members now (plans/Edge-Node2.md §4.4, admission).
+/// The edge node asks a linked member for its cluster's members now (plans/archive/Edge-Node2.md §4.4, admission).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MembersRequest {
     #[prost(uint64, tag = "1")]
     pub generation: u64,
 }
-/// The edge node's operator drains a member, or brings it back (plans/Edge-Node2.md §4.4, health): the member sets its
+/// The edge node's operator drains a member, or brings it back (plans/archive/Edge-Node2.md §4.4, health): the member sets its
 /// own state and answers with it; nothing is kept on the edge node.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DrainRequest {
@@ -202,7 +202,7 @@ pub struct DrainRequest {
 pub struct PingReply {
     #[prost(uint64, tag = "1")]
     pub generation: u64,
-    /// On an up connection, the edge cluster's live members, as in HelloReply (plans/Edge-Node2.md §4.6), so a member that
+    /// On an up connection, the edge cluster's live members, as in HelloReply (plans/archive/Edge-Node2.md §4.6), so a member that
     /// joins or leaves is seen within a Ping; empty when not told.
     #[prost(message, repeated, tag = "2")]
     pub edge_members: ::prost::alloc::vec::Vec<EdgeMember>,
@@ -443,7 +443,7 @@ pub struct ReplicateRequest {
     #[prost(message, repeated, tag = "7")]
     pub changes: ::prost::alloc::vec::Vec<ReplicaChange>,
     /// When the sending member of a clustered local node took the sender lock (epoch milliseconds): the edge node refuses a
-    /// batch with an earlier one for a set a later sender wrote (plans/Edge-Node2.md §4.4).
+    /// batch with an earlier one for a set a later sender wrote (plans/archive/Edge-Node2.md §4.4).
     #[prost(uint64, tag = "8")]
     pub sender_token: u64,
 }
@@ -487,7 +487,8 @@ pub struct MailOffer {
     /// The SMTP listener is on: smtp-server@enabled is true.
     #[prost(bool, tag = "3")]
     pub listener: bool,
-    /// The host name a local node's MX records name: smtp-server@hostname, else the edge node's web host name.
+    /// The host name a local node's MX records name: edge@mx-host (a front node's name, where mail comes in, behind a
+    /// front), else smtp-server@hostname, else the edge node's web host name.
     #[prost(string, tag = "4")]
     pub mx_host: ::prost::alloc::string::String,
     /// The domain of the VERP bounce addresses (mail-delivery@bounce-domain); empty when not set.
@@ -498,6 +499,11 @@ pub struct MailOffer {
     pub dkim_selector: ::prost::alloc::string::String,
     #[prost(string, tag = "7")]
     pub dkim_record: ::prost::alloc::string::String,
+    /// The addresses the local node's mail leaves from, which its SPF record names: the edge@mail-addresses (else
+    /// edge@public-addresses) of each live member of the edge node's cluster, or the edge node's own with no cluster;
+    /// empty when none names any.
+    #[prost(string, repeated, tag = "8")]
+    pub sender_addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// Chat bridges and SMS (E6).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1901,7 +1907,7 @@ pub mod local_link_client {
                 .insert(GrpcMethod::new("moqui.edge.v1.LocalLink", "Signal"));
             self.inner.client_streaming(req, path, codec).await
         }
-        /// The member's state and its cluster's members now (plans/Edge-Node2.md §4.4).
+        /// The member's state and its cluster's members now (plans/archive/Edge-Node2.md §4.4).
         pub async fn members(
             &mut self,
             request: impl tonic::IntoRequest<super::MembersRequest>,
@@ -1988,7 +1994,7 @@ pub mod local_link_server {
             &self,
             request: tonic::Request<tonic::Streaming<super::SignalMessage>>,
         ) -> std::result::Result<tonic::Response<super::SignalReply>, tonic::Status>;
-        /// The member's state and its cluster's members now (plans/Edge-Node2.md §4.4).
+        /// The member's state and its cluster's members now (plans/archive/Edge-Node2.md §4.4).
         async fn members(
             &self,
             request: tonic::Request<super::MembersRequest>,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Balancing a pool's traffic (plans/Edge-Node2.md §4.4, E17 part B). The edge node is a real server
+//! Balancing a pool's traffic (plans/archive/Edge-Node2.md §4.4, E17 part B). The edge node is a real server
 //! (`moqui_conf__instance__node_role=front_edge`) with a certificate for `shop.localhost`, a terminate host of one pairing.
 //!
 //! - **Regression** (`a_pool_shares_a_host_by_turn_and_a_session_stays_on_one_member`): the pool is two dialers of the
@@ -409,7 +409,7 @@ fn a_pool_shares_a_host_by_turn_and_a_session_stays_on_one_member() {
     assert!(body.contains("Offline"), "{body}");
 }
 
-// ===== acceptance (plans/Edge-Node2.md §5, E17): two real members of one cluster =====
+// ===== acceptance (plans/archive/Edge-Node2.md §5, E17): two real members of one cluster =====
 
 /// The cluster directory and the link's properties a second member's child process takes; set only for that child.
 const MEMBER_CLUSTER: &str = "MOQUI_EDGE_BALANCE_CLUSTER";

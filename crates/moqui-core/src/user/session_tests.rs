@@ -953,7 +953,7 @@ fn guarantee_flush_survives_clearing_the_factory_map() {
 }
 
 /// On a node behind an edge node, eventual mode writes a session new in a request before its response, and a new id
-/// after sign-in, so another member of the pool that the new cookie hashes to finds it (plans/Edge-Node2.md §4.4); a
+/// after sign-in, so another member of the pool that the new cookie hashes to finds it (plans/archive/Edge-Node2.md §4.4); a
 /// later change of a written session waits for the flush as before. Elsewhere a new session waits too.
 #[test]
 fn a_new_session_is_written_before_its_response_behind_an_edge_node() {
@@ -1000,7 +1000,7 @@ fn a_new_session_is_written_before_its_response_behind_an_edge_node() {
 }
 
 /// On a member of a pool, a live copy that sat unused more than a few seconds is read again from its row when a request
-/// brings it back (another member may have served it, plans/Edge-Node2.md §4.4); one used just now, or on a node that
+/// brings it back (another member may have served it, plans/archive/Edge-Node2.md §4.4); one used just now, or on a node that
 /// is not pooled, is taken as it is.
 #[test]
 fn a_session_coming_back_to_a_pool_member_is_read_again() {

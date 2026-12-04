@@ -89,7 +89,7 @@ fn the_retry_wait_doubles_up_to_ten_minutes() {
     assert_eq!(settings.retry_after(30), MAX_RETRY);
 }
 
-/// Balancing's defaults (plans/Edge-Node2.md §4.4): the session cookie, three failures in a row and 30 seconds; a conf
+/// Balancing's defaults (plans/archive/Edge-Node2.md §4.4): the session cookie, three failures in a row and 30 seconds; a conf
 /// sets each, and a bad cookie name or count keeps the default (at least one failure).
 #[test]
 fn the_balancing_defaults_and_their_conf() {

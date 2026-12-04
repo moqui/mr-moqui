@@ -57,10 +57,10 @@
 //!   as a normal node's, and its paired node's as an edge node's, each item by its owner: the trunks of both sides,
 //!   an inbound call by the number called, a phone by the domain it registers to, a call's services and its fallback
 //!   by the call's owner. It registers its own `SipNode` and advertises the paired node's domain over the link.
-//! - **Several pairings** (plans/Edge-Node2.md §4.1, E16): every pairing's trunks load, each keyed by its node; an
+//! - **Several pairings** (plans/archive/Edge-Node2.md §4.1, E16): every pairing's trunks load, each keyed by its node; an
 //!   inbound call goes by the number called to the pairing whose copies have it, and a phone by its pairing's domain;
 //!   a number or a domain two pairings claim is refused. A message recorded is queued to its call's pairing.
-//! - **An edge cluster** (plans/Edge-Node2.md §4.6, E18): every member runs an engine and loads every trunk, but only
+//! - **An edge cluster** (plans/archive/Edge-Node2.md §4.6, E18): every member runs an engine and loads every trunk, but only
 //!   the holder of a lock row registers them (`trunk_lock.rs`). A phone's binding names the member it registered with
 //!   (its `SipRegistration.instanceId`, this engine's own id), so a call to the phone goes to that member. The
 //!   registrar's nonces and their counts, and the fallback's forward counts, are each member's own.

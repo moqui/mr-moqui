@@ -16,7 +16,7 @@
 //! `moqui.edge.EdgeHost` rows, and the table in memory the listener reads for each connection and request. Only a
 //! name in the table goes down a link, and only to its own node, so the edge node is no open proxy.
 //!
-//! Each member of an edge cluster keeps its own table (plans/Edge-Node2.md §4.6). A member that changes the rows loads
+//! Each member of an edge cluster keeps its own table (plans/archive/Edge-Node2.md §4.6). A member that changes the rows loads
 //! its table and tells the others ([`Hosts::changed`]), which load theirs on the notice
 //! (`moqui_core::edge::cluster_state`).
 
@@ -56,15 +56,15 @@ impl Mode {
 pub(crate) struct Route {
     pub node: String,
     pub mode: Mode,
-    /// The cookie a terminate host's requests are sticky by (plans/Edge-Node2.md §4.4); `None` for the conf's.
+    /// The cookie a terminate host's requests are sticky by (plans/archive/Edge-Node2.md §4.4); `None` for the conf's.
     pub sticky_cookie: Option<std::sync::Arc<str>>,
-    /// On a front node, an edge member's own link name (plans/Edge-Node2.md §4.7): the one member of the pairing its
+    /// On a front node, an edge member's own link name (plans/archive/Edge-Node2.md §4.7): the one member of the pairing its
     /// connections go to, refused while that member is not linked; `None` for a host of the whole pool.
     pub member: Option<std::sync::Arc<str>>,
 }
 
 /// The host names by their normal form ([`normalize`]) and what the active pairings' kept setups say, as one load
-/// wrote them (plans/Edge-Node2.md §4.1).
+/// wrote them (plans/archive/Edge-Node2.md §4.1).
 #[derive(Default)]
 pub(crate) struct Hosts {
     table: RwLock<Table>,

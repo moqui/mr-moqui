@@ -1183,7 +1183,7 @@ fn ipv6_addresses_are_limited_by_their_64() {
     assert_eq!(limit_key("::ffff:192.0.2.7".parse().unwrap()), v4);
 }
 
-/// Behind a front node (plans/Edge-Node2.md §4.7): a connection that came down the member's front link starts with a
+/// Behind a front node (plans/archive/Edge-Node2.md §4.7): a connection that came down the member's front link starts with a
 /// PROXY header, which names the client (checked against the allow-list as a direct client is); a direct client's
 /// PROXY header is never read, only answered as a command not known.
 #[tokio::test]

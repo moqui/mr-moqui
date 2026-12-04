@@ -14,7 +14,7 @@
 
 //! When an X.509 certificate expires and who issued it, read from its DER bytes: the `notAfter` of its validity, for
 //! the resource readings (plans/archive/Tools-Fancy.md §11, certificate expiry), and the issuer's name, for System ›
-//! Certificates (plans/Edge-Node2.md §4.8). It reads the few fields on the way to them and checks nothing else: a
+//! Certificates (plans/archive/Edge-Node2.md §4.8). It reads the few fields on the way to them and checks nothing else: a
 //! certificate is verified by the TLS stack, not here.
 
 /// One DER element: its tag, its content, and what follows it.

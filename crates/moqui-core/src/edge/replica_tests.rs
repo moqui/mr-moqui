@@ -301,7 +301,7 @@ fn the_edge_node_applies_batches_that_follow_its_cursor_and_asks_for_the_rest_wh
     assert!(cursors[0].snapshot_date.is_some());
 }
 
-/// A member that lost the sender lock and has not noticed yet cannot cross the new sender's batches (plans/Edge-Node2.md
+/// A member that lost the sender lock and has not noticed yet cannot cross the new sender's batches (plans/archive/Edge-Node2.md
 /// §4.4): the edge node refuses a batch whose sender took the lock before the one that last wrote the set's cursor.
 #[test]
 fn the_edge_node_refuses_a_batch_from_an_earlier_sender() {

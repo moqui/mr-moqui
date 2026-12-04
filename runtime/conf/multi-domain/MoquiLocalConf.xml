@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- One of several local nodes on one edge node (conf/multi-domain/README.md; plans/Edge-Node2.md §4.1): a production
+<!-- One of several local nodes on one edge node (conf/multi-domain/README.md; plans/archive/Edge-Node2.md §4.1): a production
     server with its own database and its own domains, which pairs with the shared edge node as conf/edge/MoquiLocalConf.xml
     does, with a pairing code of its own. Pairing writes edge/node@url, edge/node@key, edge/node@pin and edge/node@id to
     runtime/.env, and the System › Edge Node wizard writes the rest of this node's part. What differs from a local node

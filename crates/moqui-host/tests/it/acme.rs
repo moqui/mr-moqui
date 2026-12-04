@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Certificates by ACME (plans/Edge-Node2.md §4.8, E15), on real servers in the test's own process, and the self-signed
+//! Certificates by ACME (plans/archive/Edge-Node2.md §4.8, E15), on real servers in the test's own process, and the self-signed
 //! certificate of a server with none of its own (plans/archive/Runtime-Config.md §3.3).
 //!
 //! A production server with nothing in `runtime/cert` makes a self-signed certificate when its HTTPS switch is on, at
@@ -26,7 +26,7 @@
 //! takes no links. Through an edge node, a local node's passthrough name's challenge goes down the tunnel to the local
 //! node, which answers it, while the edge node answers its own terminate host's.
 //!
-//! Real issuance (Let's Encrypt staging, then production) is a hand check (plans/Edge-Node2.md §2.1).
+//! Real issuance (Let's Encrypt staging, then production) is a hand check (plans/archive/Edge-Node2.md §2.1).
 
 #![cfg(all(unix, feature = "embedded-postgres"))]
 

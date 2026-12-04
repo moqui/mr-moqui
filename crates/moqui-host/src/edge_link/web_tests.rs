@@ -196,7 +196,7 @@ async fn tried_within(
 }
 
 /// A request that fails before any byte of an answer goes once more to another member only when it is a GET or HEAD
-/// with no body (plans/Edge-Node2.md §4.4); a POST is never sent twice; one never sent at all (its member's connection
+/// with no body (plans/archive/Edge-Node2.md §4.4); a POST is never sent twice; one never sent at all (its member's connection
 /// closed) goes to another member whatever it is.
 #[tokio::test]
 async fn a_get_that_fails_before_an_answer_goes_once_more_and_a_post_never() {
@@ -280,7 +280,7 @@ async fn hung_member() -> (
 
 /// A GET to a member that never answers waits only the first-byte wait (not the long head wait meant for an answer
 /// after a stored body), then goes once more to another member, and the hung one's outcome is a failure, which sets
-/// it aside once it has failed `set-aside-failures` times in a row (plans/Edge-Node2.md §4.4). A POST with no body
+/// it aside once it has failed `set-aside-failures` times in a row (plans/archive/Edge-Node2.md §4.4). A POST with no body
 /// to it is never sent again, so it waits the head wait, not the first-byte wait, and goes to no other member.
 #[tokio::test]
 async fn a_get_held_by_a_hung_member_goes_to_another_and_the_hung_one_fails() {

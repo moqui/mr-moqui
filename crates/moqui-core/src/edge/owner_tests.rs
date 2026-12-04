@@ -69,7 +69,7 @@ fn a_dedicated_edge_node_s_items_are_its_only_paired_node_s() {
     assert_eq!(with(Owner::Own, || current(ctx.factory()).unwrap()), Owner::Own);
 }
 
-/// E16 (plans/Edge-Node2.md §4.1): with several pairings a dedicated edge node's item has an owner only by its scope;
+/// E16 (plans/archive/Edge-Node2.md §4.1): with several pairings a dedicated edge node's item has an owner only by its scope;
 /// outside one it cannot be told and is refused, and a queued item that names no node takes the scope's.
 #[test]
 fn several_pairings_need_the_items_scope() {
