@@ -84,6 +84,23 @@ const ITEM_OPS: [&str; 3] = ["item_open", "item_summary", "item_otp"];
 /// The ops a page makes on a timer, not on the user's word: they do not count as use, so a list of one-time codes left
 /// open still locks at the idle time.
 const PASSIVE_OPS: [&str; 1] = ["item_otp"];
+
+/// How [`Vaults::call_as`] finds its session and counts the call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallMode {
+    /// Only an open session: refused when there is none (a lock came), never one made anew.
+    pub(crate) existing: bool,
+    /// Not the person's use: the idle clock stays where it was (the host reading its vaults again on its own).
+    pub(crate) passive: bool,
+}
+
+impl CallMode {
+    /// A page's call: its session made when there is none, the call its use.
+    pub(crate) const PAGE: CallMode = CallMode {
+        existing: false,
+        passive: false,
+    };
+}
 /// The module's refusals of a call that needs a key the page's session does not hold (`moqui_vault::ops`).
 const LOCKED_REFUSALS: [&str; 2] = ["refused: the personal key is locked", "refused: the vault is locked"];
 /// What such a refusal adds when the app locked the page's session on its own (the phone or computer locked, the app
@@ -242,7 +259,21 @@ impl Vaults {
     /// # Errors
     ///
     /// The module's refusal, as its text.
-    pub fn call_at(&self, account: &str, page: &str, op: &str, mut args: Value, now: i64) -> Result<Value, String> {
+    pub fn call_at(&self, account: &str, page: &str, op: &str, args: Value, now: i64) -> Result<Value, String> {
+        self.call_as(account, page, op, args, now, CallMode::PAGE)
+    }
+
+    /// [`Self::call_at`] as `mode` says: whether a session is made when there is none, and whether the call counts as
+    /// the person's use (the idle clock).
+    pub(crate) fn call_as(
+        &self,
+        account: &str,
+        page: &str,
+        op: &str,
+        mut args: Value,
+        now: i64,
+        mode: CallMode,
+    ) -> Result<Value, String> {
         if !memory::plain_name(account) || page.is_empty() {
             return Err("not an account id".to_string());
         }
@@ -287,13 +318,19 @@ impl Vaults {
         moqui_vault::ops::shapes::scrub(&mut args);
         let answer = {
             let mut open = moqui_lib::sync::lock(&self.open);
-            let entry = open.entry(slot(account, page)).or_insert_with(|| Open {
-                session: Session::default(),
-                used: now,
-                memory: None,
-                host: None,
-            });
-            if !PASSIVE_OPS.contains(&op) {
+            let entry = if mode.existing {
+                // a session locked meanwhile is not made again, empty, under the reader's feet
+                open.get_mut(&slot(account, page))
+                    .ok_or_else(|| "The vault locked while it was read".to_string())?
+            } else {
+                open.entry(slot(account, page)).or_insert_with(|| Open {
+                    session: Session::default(),
+                    used: now,
+                    memory: None,
+                    host: None,
+                })
+            };
+            if !mode.passive && !PASSIVE_OPS.contains(&op) {
                 entry.used = now;
             }
             let answer = Zeroizing::new(entry.session.call(&request, &mut OsRng));

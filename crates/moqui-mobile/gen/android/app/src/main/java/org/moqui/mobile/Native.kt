@@ -2,10 +2,13 @@
 
 package org.moqui.mobile
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
@@ -180,6 +183,30 @@ object Native {
     }
 
     private var screenOffWatched = false
+
+    /**
+     * Before the autofill or the Credential Manager provider answers from a vault session: one the OS's lock should
+     * have locked is locked now, not after a screen-off broadcast still queued (a process the OS unfroze for this
+     * request gets it late). The screen off, the device locked, or the device asleep since the last check
+     * (elapsedRealtime gains on uptime only in deep sleep, which comes with the screen off): every session locks.
+     */
+    fun guardVault(context: Context) {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val asleep = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
+        val slept = synchronized(this) {
+            val before = asleepBefore
+            asleepBefore = asleep
+            before >= 0 && asleep - before > SLEPT_MS
+        }
+        if (power?.isInteractive == false || keyguard?.isDeviceLocked == true || slept) lockVault()
+    }
+
+    /** The device's time asleep at the last [guardVault] (-1 before the first). */
+    private var asleepBefore = -1L
+
+    /** More sleep than this since the last check is a sleep (the clocks' rounding stays well below). */
+    private const val SLEPT_MS = 1_000L
 
     /** The app's data directory, whose `client` is the Rust client's (Tauri's app_data_dir). */
     fun dataDir(context: Context): String = context.applicationContext.dataDir.absolutePath

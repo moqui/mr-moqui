@@ -240,6 +240,114 @@ fn the_host_reads_its_vaults_again_past_an_age() {
     assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(false));
 }
 
+/// The fake server, with what a test wants of one moment: a lock of every session while the items are read (another
+/// page or the OS locking during a refresh), the device key refused (401), or the vault no longer listed.
+struct Moment<'a> {
+    rest: &'a FakeRest,
+    vaults: &'a Vaults,
+    lock_on_items: bool,
+    revoked: bool,
+    unlisted: bool,
+}
+
+impl VaultRest for Moment<'_> {
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError> {
+        if self.revoked {
+            return Err(ServerError::Revoked);
+        }
+        if self.unlisted && (method, path) == ("GET", "/vaults") {
+            return Ok(json!({ "vaultList": [] }));
+        }
+        if self.lock_on_items && (method, path) == ("GET", "/vaults/v1/items") {
+            self.vaults.lock_all();
+        }
+        self.rest.send(method, path, body)
+    }
+}
+
+fn moment<'a>(rest: &'a FakeRest, vaults: &'a Vaults) -> Moment<'a> {
+    Moment {
+        rest,
+        vaults,
+        lock_on_items: false,
+        revoked: false,
+        unlisted: false,
+    }
+}
+
+/// A refresh that runs into a lock keeps nothing it read and makes no session anew: the host stays locked and
+/// offers no item of the locked vault.
+#[test]
+fn a_refresh_that_meets_a_lock_leaves_the_session_locked() {
+    let vaults = Vaults::new(&dir("refresh-lock"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let locking = Moment {
+        lock_on_items: true,
+        ..moment(&rest, &vaults)
+    };
+    assert!(vaults.host_refresh(ACCOUNT, &locking, 0).is_err());
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
+    assert!(vaults.host_items(ACCOUNT).is_empty());
+    assert!(!moqui_lib::sync::lock(&vaults.open).contains_key(&slot(ACCOUNT, HOST_PAGE)));
+}
+
+/// A refresh is not the person's use: the idle clock stays where it was, so it never keeps a session open.
+#[test]
+fn a_refresh_does_not_put_off_the_idle_lock() {
+    let vaults = Vaults::new(&dir("refresh-idle"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let used = now_ms() - 5 * 60_000;
+    moqui_lib::sync::lock(&vaults.open)
+        .get_mut(&slot(ACCOUNT, HOST_PAGE))
+        .unwrap()
+        .used = used;
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(true));
+    assert_eq!(
+        moqui_lib::sync::lock(&vaults.open)[&slot(ACCOUNT, HOST_PAGE)].used,
+        used
+    );
+}
+
+/// The device key refused at a refresh: every session of the account locks, nothing held is offered again.
+#[test]
+fn a_refresh_refused_for_the_device_key_locks_the_account() {
+    let vaults = Vaults::new(&dir("refresh-revoked"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let revoked = Moment {
+        revoked: true,
+        ..moment(&rest, &vaults)
+    };
+    assert_eq!(
+        vaults.host_refresh(ACCOUNT, &revoked, 0),
+        Err(ServerError::Revoked.to_string())
+    );
+    assert_eq!(vaults.host_status(ACCOUNT)["open"], json!(false));
+    assert!(vaults.host_items(ACCOUNT).is_empty());
+}
+
+/// A vault the list no longer names (the user no longer holds it) is not held, and its key is dropped.
+#[test]
+fn a_vault_no_longer_listed_goes_with_its_key() {
+    let vaults = Vaults::new(&dir("refresh-unlisted"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let unlisted = Moment {
+        unlisted: true,
+        ..moment(&rest, &vaults)
+    };
+    assert_eq!(vaults.host_refresh(ACCOUNT, &unlisted, 0), Ok(true));
+    assert!(vaults.host_items(ACCOUNT).is_empty());
+    assert_eq!(vaults.host_status(ACCOUNT)["vaults"], json!([]));
+    // the key is gone: an item of the vault no longer opens in the host's session
+    let row = moqui_lib::sync::lock(&rest.rows)[0].clone();
+    assert!(vaults
+        .call(ACCOUNT, HOST_PAGE, "item_summary", item_args("v1", &row))
+        .is_err());
+}
+
 #[test]
 fn sign_ins_are_found_by_the_frame_s_site() {
     let vaults = Vaults::new(&dir("match"));

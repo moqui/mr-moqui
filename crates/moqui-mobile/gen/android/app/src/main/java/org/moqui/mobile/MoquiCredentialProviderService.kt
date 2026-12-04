@@ -150,6 +150,8 @@ object CredentialEntries {
 
     fun call(context: Context, op: String, body: String, vaultId: String = "", itemId: String = ""): JSONObject =
         try {
+            // a session the phone's lock should have locked is not answered from (a screen-off still queued)
+            Native.guardVault(context)
             JSONObject(Native.passkey(Native.dataDir(context), op, body, vaultId, itemId) ?: "{}")
         } catch (err: org.json.JSONException) {
             JSONObject()

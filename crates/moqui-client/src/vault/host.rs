@@ -34,7 +34,7 @@ use moqui_vault::fill::{self, Candidate, ItemUri};
 use super::server::{answer_of, client, send_keyed, MemoryServer, Registered, ServerError};
 #[cfg(test)]
 use super::DEFAULT_IDLE_MINUTES;
-use super::{now_ms, slot, Vaults};
+use super::{now_ms, slot, CallMode, Vaults};
 
 /// The page label of the host's session.
 pub const HOST_PAGE: &str = "host";
@@ -456,7 +456,7 @@ impl Vaults {
         let mut args = json!({ "vault_id": vault_id, "key_version": key_version, "wrap": vault["secretWrap"] });
         args[secret_arg] = Value::String(secret.trim().to_string());
         self.call(account, HOST_PAGE, op, args)?;
-        self.load(account, rest, Some(vault_id))
+        self.load(account, rest, Some(vault_id), false)
     }
 
     /// Read `account`'s personal vaults, open those its open personal key opens, and keep the summaries of the open
@@ -466,40 +466,69 @@ impl Vaults {
     ///
     /// The server's refusal of the list, or the session locked meanwhile.
     pub fn host_load(&self, account: &str, rest: &dyn VaultRest) -> Result<Value, String> {
-        self.load(account, rest, None)
+        self.load(account, rest, None, false)
     }
 
     /// Read the open vaults of `account` again when what the host's session holds of them is older than `max_age_ms`:
     /// an item or a passkey another device or page made since is then offered. No prompt: the list is ciphertext and
-    /// the session's keys are open. Whether it was read again; `Ok(false)` when it is fresh or the session is locked.
+    /// the session's keys are open. It is not the person's use: the idle clock stays where it was. Whether it was read
+    /// again; `Ok(false)` when it is fresh or the session is locked.
     ///
     /// # Errors
     ///
-    /// The server's refusal of the list (what was held stays), or the session locked meanwhile.
+    /// The server's refusal of the list (what was held stays); the session locked meanwhile (it stays locked); the
+    /// device key no longer taken ([`ServerError::Revoked`]'s text: every session of the account locked and its device
+    /// memory forgotten, as at a sign-out).
     pub fn host_refresh(&self, account: &str, rest: &dyn VaultRest, max_age_ms: i64) -> Result<bool, String> {
         let loaded = moqui_lib::sync::lock(&self.open)
             .get(&slot(account, HOST_PAGE))
             .and_then(|entry| entry.host.as_ref())
             .map(|held| held.loaded);
         match loaded {
-            Some(loaded) if now_ms() - loaded >= max_age_ms => self.load(account, rest, None).map(|_| true),
+            Some(loaded) if now_ms() - loaded >= max_age_ms => self.load(account, rest, None, true).map(|_| true),
             _ => Ok(false),
         }
     }
 
-    /// [`Self::host_load`], with `opened` the single-secret vault whose key was just opened.
-    fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>) -> Result<Value, String> {
-        let list = rest.send("GET", "/vaults", None).map_err(|err| err.to_string())?;
+    /// A module call of the host's session while it reads its vaults: refused when the session locked meanwhile
+    /// (never one made anew), and the idle clock left alone when `passive` (a refresh).
+    fn held_call(&self, account: &str, op: &str, args: Value, passive: bool) -> Result<Value, String> {
+        self.call_as(
+            account,
+            HOST_PAGE,
+            op,
+            args,
+            now_ms(),
+            CallMode {
+                existing: true,
+                passive,
+            },
+        )
+    }
+
+    /// [`Self::host_load`], with `opened` the single-secret vault whose key was just opened, `passive` for a refresh
+    /// (not the person's use). Refused when any session of the account locked while it read: what it read is not kept.
+    fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>, passive: bool) -> Result<Value, String> {
+        let locks = self.lock_count(account);
+        let list = match rest.send("GET", "/vaults", None) {
+            Ok(list) => list,
+            Err(ServerError::Revoked) => {
+                // the device key is no longer taken: nothing held is offered again
+                self.signed_out(account);
+                return Err(ServerError::Revoked.to_string());
+            }
+            Err(err) => return Err(err.to_string()),
+        };
         let personal = self.is_open(account, HOST_PAGE);
-        // the vaults open before, with whether others hold them
-        let was_open: Vec<(String, bool)> = moqui_lib::sync::lock(&self.open)
+        // the vaults open before, with whether others hold them and their key's version
+        let was_open: Vec<(String, bool, i64)> = moqui_lib::sync::lock(&self.open)
             .get(&slot(account, HOST_PAGE))
             .and_then(|entry| entry.host.as_ref())
             .map(|held| {
                 held.vaults
                     .iter()
                     .filter(|vault| vault.open)
-                    .map(|vault| (vault.id.clone(), vault.shared))
+                    .map(|vault| (vault.id.clone(), vault.shared, vault.key_version))
                     .collect()
             })
             .unwrap_or_default();
@@ -515,17 +544,24 @@ impl Vaults {
                 continue;
             }
             let text = |name: &str| row[name].as_str().unwrap_or("").to_string();
-            let before = was_open.iter().find(|(id, _)| *id == text("vaultId"));
+            let key_version = row["keyVersion"].as_i64().unwrap_or(1);
+            let before = was_open.iter().find(|(id, _, _)| *id == text("vaultId"));
+            // its key changed on another device since it opened here: a shared-key vault opens again below with the
+            // personal key; a single-secret one asks for its secret again, and says why
+            let rotated = before.is_some_and(|(_, _, version)| *version != key_version);
             let mut vault = HeldVault {
                 id: text("vaultId"),
                 name: text("vaultName"),
                 lock: text("lockEnumId"),
                 secret_kind: text("secretKindEnumId"),
-                open: before.is_some() || opened == Some(text("vaultId").as_str()),
-                key_version: row["keyVersion"].as_i64().unwrap_or(1),
-                shared: before.is_some_and(|(_, shared)| *shared),
+                open: (before.is_some() && !rotated) || opened == Some(text("vaultId").as_str()),
+                key_version,
+                shared: before.is_some_and(|(_, shared, _)| *shared),
                 error: None,
             };
+            if rotated && !vault.open && vault.lock != SHARED_KEY {
+                vault.error = Some("Its key was changed on another device: open it again".to_string());
+            }
             if !vault.open && vault.lock == SHARED_KEY && personal {
                 let checks = match &checks {
                     Some(checks) => checks.clone(),
@@ -538,7 +574,7 @@ impl Vaults {
                         read
                     }
                 };
-                match self.open_shared(account, rest, &vault.id, &checks) {
+                match self.open_shared(account, rest, &vault.id, &checks, passive) {
                     Ok(shared) => {
                         vault.open = true;
                         vault.shared = shared || operational;
@@ -555,7 +591,7 @@ impl Vaults {
                 if let Some(cipher) = row["headerCipher"].as_str().filter(|cipher| !cipher.is_empty()) {
                     let args =
                         json!({ "vault_id": vault.id, "key_version": vault.key_version, "header_cipher": cipher });
-                    match self.call(account, HOST_PAGE, "header_open", args) {
+                    match self.held_call(account, "header_open", args, passive) {
                         Ok(opened) => vault.name = header_name(opened["header"].as_str().unwrap_or("")),
                         Err(err) => tracing::info!("The header of the vault {} does not open: {err}", vault.id),
                     }
@@ -580,7 +616,7 @@ impl Vaults {
                                 }
                                 continue;
                             }
-                            match self.call(account, HOST_PAGE, "item_summary", args.clone()) {
+                            match self.held_call(account, "item_summary", args.clone(), passive) {
                                 Ok(summary) => items.push(HeldItem {
                                     vault_id: vault.id.clone(),
                                     args,
@@ -600,8 +636,21 @@ impl Vaults {
             }
             vaults.push(vault);
         }
+        // a vault open here that the list no longer names (the user no longer holds it): its key dropped
+        for (id, _, version) in &was_open {
+            if !vaults.iter().any(|vault| vault.id == *id) {
+                let args = json!({ "vault_id": id, "key_version": version });
+                if let Err(err) = self.held_call(account, "vault_key_forget", args, true) {
+                    tracing::info!("The key of the vault {id}, no longer listed, was not dropped: {err}");
+                }
+            }
+        }
         {
             let mut open = moqui_lib::sync::lock(&self.open);
+            // a lock while it read (of any of the account's sessions) is kept: what was read goes, as at a restore
+            if self.lock_count(account) != locks {
+                return Err("The vault locked while it was read".to_string());
+            }
             let entry = open
                 .get_mut(&slot(account, HOST_PAGE))
                 .ok_or("The vault locked while it was read")?;
@@ -616,7 +665,14 @@ impl Vaults {
 
     /// Open a shared-key vault's key of its current version through its chain, as a page does. Answers whether
     /// someone besides the user (not a recovery key) holds it.
-    fn open_shared(&self, account: &str, rest: &dyn VaultRest, vault_id: &str, checks: &Value) -> Result<bool, String> {
+    fn open_shared(
+        &self,
+        account: &str,
+        rest: &dyn VaultRest,
+        vault_id: &str,
+        checks: &Value,
+        passive: bool,
+    ) -> Result<bool, String> {
         let vault = rest
             .send("GET", &format!("/vaults/{}", segment(vault_id)), None)
             .map_err(|err| err.to_string())?;
@@ -631,11 +687,11 @@ impl Vaults {
             .cloned()
             .ok_or("this user holds no wrap of the vault's current key")?;
         // `remembered` is the app's own, put in by `call`
-        self.call(
+        self.held_call(
             account,
-            HOST_PAGE,
             "vault_key_open",
             json!({ "entries": vault["entries"], "key_checks": checks, "wrap": wrap }),
+            passive,
         )?;
         let holders: std::collections::BTreeSet<&str> = vault["memberList"]
             .as_array()
@@ -776,7 +832,7 @@ impl Vaults {
                              "wrappedItemKey": made["wrapped_item_key"], "bodyCipher": made["sealed_body"] });
         rest.send("POST", &format!("/vaults/{}/items", segment(vault_id)), Some(&create))
             .map_err(|err| err.to_string())?;
-        self.load(account, rest, None)?;
+        self.load(account, rest, None, false)?;
         if let Some(fields) = made.as_object_mut() {
             fields.remove("wrapped_item_key");
             fields.remove("sealed_body");
@@ -1002,7 +1058,7 @@ impl Vaults {
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
         rest.send("POST", &format!("/vaults/{}/items", segment(vault_id)), Some(&create))
             .map_err(|err| err.to_string())?;
-        let mut status = self.load(account, rest, None)?;
+        let mut status = self.load(account, rest, None, false)?;
         status["itemId"] = json!(item_id);
         Ok(status)
     }
@@ -1042,7 +1098,7 @@ impl Vaults {
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
         rest.send("PUT", &format!("/items/{}", segment(item_id)), Some(&update))
             .map_err(|err| err.to_string())?;
-        self.load(account, rest, None)
+        self.load(account, rest, None, false)
     }
 
     /// One field of an item, opened for this one use (a copy, a reveal, a fill); the rest of its body is dropped.

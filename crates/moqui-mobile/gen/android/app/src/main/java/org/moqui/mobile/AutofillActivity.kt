@@ -157,8 +157,11 @@ class AutofillActivity : Activity() {
         }
     }
 
-    private fun call(op: String, vaultId: String = "", itemId: String = "", body: String = request): JSONObject =
-        JSONObject(Native.autofill(Native.dataDir(this), op, body, vaultId, itemId) ?: "{}")
+    private fun call(op: String, vaultId: String = "", itemId: String = "", body: String = request): JSONObject {
+        // a session the phone's lock should have locked is not answered from (a screen-off still queued)
+        Native.guardVault(this)
+        return JSONObject(Native.autofill(Native.dataDir(this), op, body, vaultId, itemId) ?: "{}")
+    }
 
     /** The matches; locked, the vault opened first (once), then the matches again. */
     private fun load(unlockIfLocked: Boolean) {
@@ -294,7 +297,7 @@ class AutofillActivity : Activity() {
     /** An app's own sign-in not found: the vault's sign-ins, to add this app to one (§3.12, at its first fill). */
     private fun showOthers() {
         Native.work {
-            val answer = JSONObject(Native.autofill(Native.dataDir(this), "others", "", "", "") ?: "{}")
+            val answer = call("others", body = "")
             val items = answer.optJSONArray("items") ?: return@work
             runOnUiThread {
                 for (i in 0 until items.length()) {
