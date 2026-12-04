@@ -1420,8 +1420,9 @@ fn the_owners_edits_and_unsend_from_the_iphone_are_hers() {
 }
 
 /// alice's edit and unsend from here come back from the Mac as echoes, never a second time, also an edit whose webhook
-/// comes before its send answers (by its words, or by its send under way when the words are a later edit's); her edit and
-/// unsend on the iPhone of messages sent from here come in as hers.
+/// comes before its send answers (by its words, or by its send under way, claimed or waiting to retry, when the words are
+/// a later edit's); an older iPhone edit come late is stale behind ours; her edit and unsend on the iPhone of messages
+/// sent from here come in as hers, an edit of other words too while one of ours stays uncertain.
 #[test]
 fn our_own_edit_and_unsend_are_taken_once() {
     let bed = bed();
@@ -1452,6 +1453,14 @@ fn our_own_edit_and_unsend_are_taken_once() {
     bed.webhook("updated-message", &remote, &secret());
     bed.webhook("updated-message", &remote, &secret());
     assert_eq!(count("CetEdit"), 1);
+    // an older edit of the iPhone's, come late: stale behind ours
+    let ours_at = bed.fake.message(&remote)["dateEdited"].as_i64().unwrap();
+    bed.fake.change(&remote, |message| {
+        message["text"] = json!("Old words");
+        message["dateEdited"] = json!(ours_at - 10_000);
+    });
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 1);
     // the Mac's webhook before the send answers
     edit("<p>See you at 6</p>");
     bed.fake.change(&remote, |message| {
@@ -1480,16 +1489,18 @@ fn our_own_edit_and_unsend_are_taken_once() {
     // two quick edits: the Mac tells of the first while its send is under way, with the second's words already here
     edit("<p>Half past 7</p>");
     edit("<p>Quarter to 8</p>");
-    let lease = |owner: Value| {
+    // a field of the room's pending deliveries
+    let pending = |field: &str, value: Value| {
         let _authz = bed.ctx.disable_authz();
         bed.facade
             .find("moqui.chat.ChatBridgeDelivery")
             .unwrap()
             .eq("chatRoomId", text(&room))
             .eq("statusEnumId", text("CdsPending"))
-            .update_all([("leaseOwner".to_string(), owner)])
+            .update_all([(field.to_string(), value)])
             .unwrap();
     };
+    let lease = |owner: Value| pending("leaseOwner", owner);
     lease(text("another-node"));
     bed.fake.change(&remote, |message| {
         message["text"] = json!("Half past 7");
@@ -1501,6 +1512,28 @@ fn our_own_edit_and_unsend_are_taken_once() {
     assert!(messages[1].1.contains("Quarter to 8"), "{messages:?}");
     lease(Value::Null);
     bed.deliver();
+    // again while the sends wait to retry (tried once, no lease): still under way
+    edit("<p>Nine</p>");
+    edit("<p>Ten</p>");
+    pending("attemptCount", Value::I64(1));
+    bed.fake.change(&remote, |message| {
+        message["text"] = json!("Nine");
+        message["dateEdited"] = json!(now() + 3_000);
+    });
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 7);
+    bed.deliver();
+    // one of ours left uncertain: an edit of other words on the iPhone is still hers
+    edit("<p>Eleven</p>");
+    pending("statusEnumId", text("CdsUncertain"));
+    bed.fake.change(&remote, |message| {
+        message["text"] = json!("Twelve, from my phone");
+        message["dateEdited"] = json!(now() + 5_000);
+    });
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 9);
+    let messages = bed.messages(&room);
+    assert!(messages[1].1.contains("Twelve, from my phone"), "{messages:?}");
     login("alice");
     ok(
         "org.moqui.chat.ChatServices.redact#Message",

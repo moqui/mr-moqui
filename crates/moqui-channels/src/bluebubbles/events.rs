@@ -587,7 +587,9 @@ impl<'a> Inbound<'a> {
         // a send of ours whose answer was lost: its echo, kept as that message's, not the owner's own a second time; an
         // edit or unsend of it made since on the iPhone or the Mac is still the owner's
         if let Some((room_id, seq)) = self.uncertain_send(message, &external) {
-            self.keep_ours(&room_id, seq, &external, guid);
+            if !self.keep_ours(&room_id, seq, &external, guid) {
+                return Taken::Left;
+            }
             return self.change(message, guid, &external, &own, true);
         }
         let Some(item) = self.message_item(message, guid, &external, &own, true) else {
@@ -681,8 +683,9 @@ impl<'a> Inbound<'a> {
         })
     }
 
-    /// Keep `guid` as the Mac's id of our message (room, eventSeq), so a repeat, a tapback or a reply finds it.
-    fn keep_ours(&self, room_id: &str, seq: i64, external: &str, guid: &str) {
+    /// Keep `guid` as the Mac's id of our message (room, eventSeq), so a repeat, a tapback or a reply finds it: whether it
+    /// was kept (a failure is logged).
+    fn keep_ours(&self, room_id: &str, seq: i64, external: &str, guid: &str) -> bool {
         let now = moqui_core::user::stamp_value(self.now);
         let result = self
             .facade
@@ -700,11 +703,17 @@ impl<'a> Inbound<'a> {
                 row.create_if_missing(self.facade)
             });
         match result {
-            Ok(_) => tracing::info!(
-                "iMessage bridge {}: {guid} is the echo of {room_id}::{seq}, whose send was uncertain",
-                self.id()
-            ),
-            Err(error) => tracing::warn!("iMessage bridge {}: {guid} was not kept: {error}", self.id()),
+            Ok(_) => {
+                tracing::info!(
+                    "iMessage bridge {}: {guid} is the echo of {room_id}::{seq}, whose send was uncertain",
+                    self.id()
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!("iMessage bridge {}: {guid} was not kept: {error}", self.id());
+                false
+            }
         }
     }
 
