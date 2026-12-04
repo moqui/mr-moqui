@@ -119,7 +119,7 @@ class CredentialActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::token.isInitialized) CredentialFlight.detach(token, this, isChangingConfigurations)
+        if (::token.isInitialized) CredentialFlight.detach(token, this)
         super.onDestroy()
     }
 
@@ -149,7 +149,7 @@ class CredentialActivity : Activity() {
     private fun verified(userVerification: String, reason: String): Boolean? {
         if (unlockedHere) return true
         if (!CredentialRules.needsVerification(userVerification)) return false
-        return if (KeyVault.verify(reason)) true else null
+        return if (KeyVault.verify(this, reason)) true else null
     }
 
     /** `task` begun once for this token, on the native code's thread; its outcome goes to the activity showing it. */
@@ -390,37 +390,32 @@ class CredentialActivity : Activity() {
 
 /**
  * The operations of [CredentialActivity] by a token its instance state keeps, so a remade activity (a configuration
- * change it does not take itself) neither begins one again (a passkey made twice, an assertion signed and recorded
- * twice) nor loses its answer: the answer goes, on the main thread, to the activity showing the token then, or waits
- * for the one being made anew. One whose activity is gone for good is dropped.
+ * change it does not take itself, or one the system destroyed in the background and makes again) neither begins one
+ * again (a passkey made twice, an assertion signed and recorded twice) nor loses its answer: the answer goes, on the
+ * main thread, to the activity showing the token then, or is held for the one made next, for [KEEP_MS] at most (a
+ * password's answer among them).
  */
 object CredentialFlight {
     class Outcome(val code: Int, val result: Intent, val message: String?)
 
+    private const val KEEP_MS = 10 * 60_000L
+
     private val main = Handler(Looper.getMainLooper())
     private val inFlight = HashSet<String>()
     private val outcomes = HashMap<String, Outcome>()
-    private val remade = HashSet<String>()
     private val shown = HashMap<String, WeakReference<CredentialActivity>>()
 
-    /** `activity` shows `token` now: an outcome that came while it was made anew, taken once. */
+    /** `activity` shows `token` now: an outcome that came while no activity showed it, taken once. */
     @Synchronized
     fun attach(token: String, activity: CredentialActivity): Outcome? {
-        remade.remove(token)
         shown[token] = WeakReference(activity)
         return outcomes.remove(token)
     }
 
-    /** `activity` goes: made anew (`changing`), its token's outcome waits; else nothing of it is kept. */
+    /** `activity` goes (made anew, destroyed in the background, or done): its token's outcome is held for a next one. */
     @Synchronized
-    fun detach(token: String, activity: CredentialActivity, changing: Boolean) {
+    fun detach(token: String, activity: CredentialActivity) {
         if (shown[token]?.get() === activity) shown.remove(token)
-        if (changing) {
-            remade.add(token)
-        } else {
-            remade.remove(token)
-            outcomes.remove(token)
-        }
     }
 
     /** An operation of `token` begun: false when one already was. */
@@ -432,15 +427,20 @@ object CredentialFlight {
 
     /**
      * `token`'s outcome, on the main thread (where an activity is never half made anew): to the activity showing it,
-     * else kept for the one being made.
+     * else held for the next one for [KEEP_MS], then dropped (with the answer's values).
      */
     fun done(token: String, outcome: Outcome) {
         main.post {
             val activity = synchronized(this) {
                 inFlight.remove(token)
-                shown[token]?.get().also { if (it == null && token in remade) outcomes[token] = outcome }
+                shown[token]?.get().also { if (it == null) outcomes[token] = outcome }
             }
-            activity?.end(outcome)
+            if (activity != null) activity.end(outcome) else main.postDelayed({ drop(token) }, KEEP_MS)
         }
+    }
+
+    @Synchronized
+    private fun drop(token: String) {
+        outcomes.remove(token)
     }
 }

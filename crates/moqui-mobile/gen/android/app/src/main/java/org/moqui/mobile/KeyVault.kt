@@ -231,15 +231,16 @@ object KeyVault {
     }
 
     /**
-     * The person verified now, with no key: BiometricPrompt over [promptActivity] (a strong biometric or the lock
-     * screen), waited for up to two minutes; false when they do not confirm, no such activity is in front, or this is
-     * the main thread. The Credential Manager provider asks it before a passkey says its user was verified
-     * (CredentialActivity, plans/Autofill-Tools.md §3.13) when the vault was already open.
+     * The person verified now, with no key: BiometricPrompt over `activity` (a strong biometric or the lock screen),
+     * waited for up to two minutes; false when they do not confirm, the activity is going, or this is the main thread.
+     * The Credential Manager provider asks it before a passkey says its user was verified (CredentialActivity,
+     * plans/Autofill-Tools.md §3.13) when the vault was already open. The activity is named by its caller, not taken
+     * from [promptActivity], which is set only once it is resumed: a call from its onCreate's work would find none.
      */
     @RequiresApi(Build.VERSION_CODES.R)
-    fun verify(reason: String): Boolean {
+    fun verify(activity: android.app.Activity, reason: String): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) return false
-        val activity = promptActivity?.get() ?: return false
+        if (activity.isFinishing || activity.isDestroyed) return false
         val answered = CountDownLatch(1)
         var confirmed = false
         val cancel = CancellationSignal()

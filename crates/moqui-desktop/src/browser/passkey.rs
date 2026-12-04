@@ -400,7 +400,7 @@ fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&
         };
         let made =
             host.vaults()
-                .host_passkey_create(&host.account, rest, vault_id, &ask.rp_id, &user, user_verified)?;
+                .host_passkey_create(&host.account, rest, vault_id, &ask.rp_id, &user, user_verified, None)?;
         Ok(
             json!({ "kind": "create", "id": made["credential_id"], "clientDataJSON": base64url(client_json.as_bytes()),
                    "attestationObject": made["attestation_object"], "authenticatorData": made["authenticator_data"],

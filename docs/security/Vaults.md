@@ -652,7 +652,8 @@ Whether an app speaks for a relying party is the site's Digital Asset Links file
 the provider makes none, so it refuses an app's passkey request unless an item of the passkey's own vault (the vault
 it is in, or is made in; the passkey item itself counts) names both the app (`androidapp://`, as the autofill's "Add
 this app" writes it) and a website the relying party id covers. One vault's item never lets an app use another
-vault's passkeys. Passwords follow the autofill's rules. A use of a shared vault's item is recorded; a personal
+vault's passkeys. A passkey made for an app keeps the app's `androidapp://` URI among its own websites
+(`passkey_create`'s `app_uri`), so it stays the app's if the sign-in that named the app goes. Passwords follow the autofill's rules. A use of a shared vault's item is recorded; a personal
 vault's is not.
 
 The module sets the authenticator data's user-verified flag (UV) only when its caller says it verified the person at

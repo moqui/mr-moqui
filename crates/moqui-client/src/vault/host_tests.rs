@@ -652,7 +652,7 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
         display_name: "Ada".to_string(),
     };
     let made = vaults
-        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user, true)
+        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user, true, None)
         .unwrap();
     assert!(made.get("sealed_body").is_none() && made.get("wrapped_item_key").is_none());
     let credential = made["credential_id"].as_str().unwrap().to_string();
@@ -691,6 +691,6 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
         .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash, true)
         .is_err());
     assert!(vaults
-        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true)
+        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true, None)
         .is_err());
 }

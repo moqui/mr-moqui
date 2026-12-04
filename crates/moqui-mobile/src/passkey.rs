@@ -189,6 +189,15 @@ impl Caller {
         }
     }
 
+    /// An app's `androidapp://<package>#sha256=<current signer>`, kept on a passkey made for it so the passkey stays
+    /// associated with the app if the sign-in that named it goes; none for a browser's page.
+    pub(crate) fn app_uri(&self) -> Option<String> {
+        match &self.origin {
+            Origin::Web(_) => None,
+            Origin::App(_) => fill_app::app_uri(&self.package, self.certificates.first()?),
+        }
+    }
+
     /// The relying party id a request that names none is for: a page's host; none for an app.
     pub(crate) fn default_rp_id(&self) -> Option<String> {
         match &self.origin {
@@ -626,13 +635,22 @@ pub(crate) fn register(
         name: options.user_name.clone(),
         display_name: options.user_display_name.clone(),
     };
-    let made = vaults.host_passkey_create(&account, &rest, vault_id, &options.rp_id, &user, user_verified)?;
+    let made = vaults.host_passkey_create(
+        &account,
+        &rest,
+        vault_id,
+        &options.rp_id,
+        &user,
+        user_verified,
+        caller.app_uri().as_deref(),
+    )?;
     Ok(json!({ "response": registration_json(&made, &client_json, options.cred_props) }))
 }
 
 /// The provider's call `op` with the Kotlin's request JSON (`{package, certificates, origin, originRefused,
 /// clientDataHash, requestJson, userVerified}`, no package when Android gave the query no calling app) and an item:
-/// `unlock` (answering `unlocked` when it opened the vault, the person verified by device memory's prompt),
+/// `unlock` (`autofill::unlock`: `unlocked` when its restore opened the vault, the person verified by device memory's
+/// prompt),
 /// `passwords` and `passkeys` (the query phase's entries), `createBegin` (where a new one may go), `password` (a
 /// pick's username and password), `assert`, `register`, `saveRequest` (the autofill save's request for a password).
 /// Answers JSON, `{error, domError}` when refused.
@@ -642,14 +660,7 @@ pub(crate) fn call(core: &Client, op: &str, request: &str, vault_id: &str, item_
     let request_json = json["requestJson"].as_str().unwrap_or("");
     let user_verified = json["userVerified"] == json!(true);
     let answer: Result<Value, Refused> = match (op, caller) {
-        ("unlock", _) => {
-            let was_open = open_session(core).is_ok_and(|(_, open)| open);
-            let mut status = autofill::unlock(core);
-            if !was_open && status["open"] == json!(true) {
-                status["unlocked"] = json!(true);
-            }
-            Ok(status)
-        }
+        ("unlock", _) => Ok(autofill::unlock(core)),
         (_, Some(Err(refused))) => Err(refused),
         ("passwords", None) => Ok(json!({ "items": [] })),
         ("passwords", Some(Ok(caller))) => Ok(autofill::matches(core, &caller.fill_request())),

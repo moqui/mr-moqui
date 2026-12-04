@@ -131,6 +131,9 @@ fn an_apps_origin_is_made_from_its_current_signer_and_its_own_hash_is_ignored() 
     assert_eq!(client_data_for(&browser, "webauthn.get", "Y2hhbGxlbmdl").1, HASH);
     assert_eq!(app().fill_request().site(), None);
     assert_eq!(app().save_request()["webDomain"], Value::Null);
+    // a passkey made for the app keeps the app (its current signer) among its websites; a page's keeps none
+    assert_eq!(app().app_uri(), moqui_vault::fill::app::app_uri("com.bank.app", APP));
+    assert_eq!(chrome("https://bank.example").app_uri(), None);
 }
 
 #[test]

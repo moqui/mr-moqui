@@ -38,6 +38,22 @@ use crate::Error;
 /// The longest relying party id, user name or display name taken.
 const TEXT_MAX: usize = 256;
 
+/// The websites of a new passkey: its relying party's, and the app it is made for (`app_uri`), which must be an
+/// `androidapp://` URI of one line.
+fn uris_of(rp_id: &str, args: &Value) -> Result<Value, Error> {
+    let mut uris = vec![json!(format!("https://{rp_id}"))];
+    if let Some(app) = args.get("app_uri").and_then(Value::as_str) {
+        let valid = app.starts_with("androidapp://")
+            && app.len() <= TEXT_MAX
+            && !app.chars().any(|ch| ch.is_control() || ch.is_whitespace());
+        if !valid {
+            return Err(Error::Format("a passkey's app is an androidapp:// URI"));
+        }
+        uris.push(json!(app));
+    }
+    Ok(Value::Array(uris))
+}
+
 /// Whether the caller verified the person at this use (`user_verified: true`); absent is not.
 fn user_verified(args: &Value) -> bool {
     args.get("user_verified").and_then(Value::as_bool).unwrap_or(false)
@@ -53,7 +69,9 @@ fn text_of<'a>(args: &'a Value, name: &'static str) -> Result<&'a str, Error> {
 
 impl Session {
     /// `passkey_create`: `{vault_id, item_id, key_version, rp_id, user_handle (base64url), user_name,
-    /// user_display_name, user_verified}`.
+    /// user_display_name, user_verified, app_uri}`: `app_uri`, when given, an Android app's
+    /// `androidapp://<package>#sha256=<fingerprint>` the passkey is made for, kept among its websites so the app stays
+    /// associated with it (crates/moqui-mobile/src/passkey.rs).
     pub(super) fn passkey_create(&self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
         let item = ItemRef {
             vault_id: str_of(args, "vault_id")?,
@@ -93,7 +111,7 @@ impl Session {
             "fields": { "rpId": rp_id, "userName": user_name, "userDisplayName": display,
                         "credentialId": base64url(&created.credential_id), "userHandle": base64url(&handle),
                         KEY_FIELD: hex(&created.wrapped_key) },
-            "uris": [format!("https://{rp_id}")] })
+            "uris": uris_of(rp_id, args)? })
         .to_string();
         let sealed = vault::seal_item_body(&item_key, item, body.as_bytes(), rng)?;
         Ok(json!({

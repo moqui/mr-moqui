@@ -951,6 +951,33 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     assert_eq!(body["fields"]["credentialId"], made["credential_id"]);
     assert_eq!(body["fields"]["userHandle"], json!("dXNlci0x"));
     assert_eq!(body["uris"], json!(["https://example.com"]));
+    // an app's passkey keeps the app among its websites; anything else is refused
+    let app = "androidapp://com.bank.app#sha256=aa11";
+    let for_app = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk3", "key_version": 1, "rp_id": "example.com",
+                "user_handle": "dXNlci0x", "user_name": "ada", "app_uri": app }),
+    )
+    .unwrap();
+    let opened_app = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "item_open", "vault_id": "v", "item_id": "pk3", "key_version": 1,
+                "wrapped_item_key": for_app["wrapped_item_key"], "sealed_body": for_app["sealed_body"] }),
+    )
+    .unwrap();
+    let app_body: Value = serde_json::from_str(opened_app["body"].as_str().unwrap()).unwrap();
+    assert_eq!(app_body["uris"], json!(["https://example.com", app]));
+    for bad in ["https://evil.example", "androidapp://a b"] {
+        assert!(call(
+            &mut session,
+            &mut rng,
+            json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk4", "key_version": 1,
+                    "rp_id": "example.com", "user_handle": "dXNlci0x", "user_name": "ada", "app_uri": bad }),
+        )
+        .is_err());
+    }
     // the key in the body is wrapped: a nonce, the 32 bytes and a tag
     assert_eq!(body["fields"]["privateKey"].as_str().unwrap().len(), 2 * (12 + 32 + 16));
     let mut summary = args.clone();

@@ -3498,7 +3498,8 @@ fn the_credential_provider_is_bound_by_the_os_alone_from_android_14() {
     // a remake of the activity
     let activity_lexed = lex(&activity_kotlin);
     let verified = body_of(&activity_lexed, "private fun verified(").expect("CredentialActivity.verified");
-    assert!(verified.contains("if (unlockedHere) return true") && verified.contains("KeyVault.verify(reason)"));
+    // the prompt over this activity, named, not KeyVault.promptActivity (set only once it is resumed)
+    assert!(verified.contains("if (unlockedHere) return true") && verified.contains("KeyVault.verify(this, reason)"));
     assert!(activity_kotlin.contains("CredentialFlight.begin(token)"));
     assert!(activity_kotlin.contains("CredentialFlight.attach(token, this)?.let { end(it); return }"));
     assert!(attribute_values(activity, "android:configChanges")

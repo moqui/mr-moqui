@@ -694,11 +694,13 @@ impl Vaults {
     /// as a new item on the server; the session's items are read again. Answers what the page gets: the credential
     /// id, the attestation object, the authenticator data and the public key (base64url), with the item's id. The
     /// authenticator data says the user was verified only when `user_verified` (the caller verified the person at
-    /// this use).
+    /// this use). `app_uri`, an Android app's `androidapp://` URI the passkey is made for, is kept among its
+    /// websites.
     ///
     /// # Errors
     ///
     /// The vault not open here, the module's refusal, or the server's.
+    #[allow(clippy::too_many_arguments)]
     pub fn host_passkey_create(
         &self,
         account: &str,
@@ -707,6 +709,7 @@ impl Vaults {
         rp_id: &str,
         user: &PasskeyUser,
         user_verified: bool,
+        app_uri: Option<&str>,
     ) -> Result<Value, String> {
         let key_version = moqui_lib::sync::lock(&self.open)
             .get(&slot(account, HOST_PAGE))
@@ -723,7 +726,7 @@ impl Vaults {
             "passkey_create",
             json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "rp_id": rp_id,
                     "user_handle": user.handle, "user_name": user.name, "user_display_name": user.display_name,
-                    "user_verified": user_verified }),
+                    "user_verified": user_verified, "app_uri": app_uri }),
         )?;
         let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
                              "wrappedItemKey": made["wrapped_item_key"], "bodyCipher": made["sealed_body"] });
