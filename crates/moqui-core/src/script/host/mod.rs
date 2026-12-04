@@ -325,8 +325,8 @@ impl HostError {
     }
 }
 
-/// The marks a thrown error carries (`moquiErrorKind`, `moquiRetryAfter`), as runtime.rs's `mark_kind` puts them; the
-/// oxide binder writes the same properties so the engine's error mapping reads them back.
+/// The marks a thrown error carries (`moquiErrorKind`, `moquiRetryAfter`, and `moquiDenied` for the framework's own
+/// authorization failure); the oxide binder writes them so the engine's error mapping (`oxide/errors.rs`) reads them back.
 pub const KIND_PROPERTY: &str = "moquiErrorKind";
 pub const RETRY_AFTER_PROPERTY: &str = "moquiRetryAfter";
 
@@ -349,12 +349,14 @@ pub fn carried_kind_name(kind: crate::context::ErrorKind) -> Option<&'static str
     })
 }
 
-/// A [`HostError::Lib`] or [`HostError::Context`] as the parts a binder throws: message, diagnostic, kind, retry.
+/// A [`HostError::Lib`] or [`HostError::Context`] as the parts a binder throws: message, diagnostic, kind, retry, and
+/// the artifact the framework's authorization refused.
 pub struct Thrown<'a> {
     pub message: &'a str,
     pub diagnostic: String,
     pub kind: Option<&'static str>,
     pub retry_after: Option<u64>,
+    pub denied: Option<&'a crate::context::DeniedArtifact>,
 }
 
 impl HostError {
@@ -366,12 +368,14 @@ impl HostError {
                 diagnostic: err.diagnostic(),
                 kind: carried_kind_name(crate::context::ErrorKind::of(err)),
                 retry_after: crate::context::Error::retry_after_of(err),
+                denied: crate::context::Error::denied_of(err),
             }),
             HostError::Context(err) => Some(Thrown {
                 message: err.message(),
                 diagnostic: err.diagnostic(),
                 kind: carried_kind_name(err.kind()),
                 retry_after: err.retry_after(),
+                denied: err.denied(),
             }),
             _ => None,
         }

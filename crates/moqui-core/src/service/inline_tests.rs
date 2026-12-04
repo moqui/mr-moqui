@@ -876,6 +876,25 @@ fn a_service_call_the_user_may_not_make_fails_the_calling_service() {
     assert_eq!(medium(&facade, "NESTED"), None);
 }
 
+/// The framework's denial of an entity write in a called service's script crosses that script and the caller's (MD5-5):
+/// it is still the framework's, which names the artifact it refused, so it passes the caller's ignore-error and the
+/// outer call is that error too, recording nothing, where an application's own Unauthorized would be recorded.
+#[test]
+fn a_denial_that_crossed_two_scripts_is_still_the_frameworks() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncok").unwrap();
+    let err = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(err.kind(), crate::context::ErrorKind::Unauthorized, "{err}");
+    let denied = err.denied().expect("the refused artifact, carried across both scripts");
+    assert_eq!(denied.artifact_type, "AT_ENTITY", "{denied:?}");
+    assert_eq!(denied.name, "moqui.test.TestEntity", "{denied:?}");
+    assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
+    crate::user::logout().unwrap();
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "NESTED"), None);
+}
+
 /// As Java's `validateCall`, input that fails validation is an error in the caller's message facade, and nothing runs.
 #[test]
 fn an_async_call_with_invalid_input_reports_it_when_queued() {

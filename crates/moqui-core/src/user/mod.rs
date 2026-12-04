@@ -24,7 +24,6 @@ mod login;
 mod password;
 pub(crate) mod policy;
 mod preference;
-pub(crate) use authz::NO_USER;
 pub mod session;
 mod setup;
 pub mod signin_core;
