@@ -1391,6 +1391,70 @@ fn pop3_fetches_by_uidl_and_deletes_only_when_told() {
     assert_eq!(pop.uidls(), vec!["u1".to_string(), "u2".to_string()]);
 }
 
+/// POP3 within the account's sync window: the Date of each new message by `TOP n 0`, newest first, and the new mail
+/// ends at the first one sent before the window; one with no Date is taken as inside it. A message already synced is
+/// not read again, and one before the window is never retrieved.
+#[test]
+fn pop3_fetches_only_the_mail_in_the_sync_window() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let dated = |id: &str, days_ago: i64| {
+        let date = jiff::Timestamp::from_millisecond(moqui_core::service::util::now_millis() - days_ago * 86_400_000)
+            .unwrap()
+            .strftime("%a, %d %b %Y %H:%M:%S +0000")
+            .to_string();
+        mail(
+            &format!("<{id}@example.com>"),
+            "x@example.com",
+            "alice@example.com",
+            id,
+            "",
+            id,
+        )
+        .replace("Mon, 19 Oct 2026 10:00:00 +0000", &date)
+    };
+    let pop = FakePop::start();
+    // the server's order, oldest first: one before the window, one in it, one with no Date
+    pop.add("old", &dated("old", 60));
+    pop.add("recent", &dated("recent", 5));
+    let undated: String = dated("undated", 0)
+        .lines()
+        .filter(|line| !line.starts_with("Date:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    pop.add("undated", &undated);
+    let account = out_text(
+        &ok(
+            "create#EmailAccount",
+            &[
+                ("emailAddress", text("alice@example.com")),
+                ("storeHost", text("127.0.0.1")),
+                ("storePort", text(&pop.port.to_string())),
+                ("storeProtocol", text("pop3")),
+                ("mailUsername", text("alice")),
+                ("mailPassword", text("pop-password")),
+                ("syncWindowDays", Value::I64(30)),
+            ],
+        ),
+        "emailAccountId",
+    );
+    let out = sync(&account);
+    assert_eq!(out_number(&out, "newCount"), 2, "{out:?}");
+    assert!(by_message_id(&facade, &account, "<recent@example.com>").is_some());
+    assert!(by_message_id(&facade, &account, "<undated@example.com>").is_some());
+    assert!(by_message_id(&facade, &account, "<old@example.com>").is_none());
+    assert_eq!(out_number(&sync(&account), "newCount"), 0);
+    let log = pop.log.lock().unwrap().clone();
+    let count = |line: &str| log.iter().filter(|entry| *entry == line).count();
+    assert_eq!(count("TOP 3 0"), 1, "a synced message is not read again: {log:?}");
+    assert_eq!(count("TOP 2 0"), 1, "{log:?}");
+    assert_eq!(count("TOP 1 0"), 2, "{log:?}");
+    assert_eq!(count("RETR 1"), 0, "{log:?}");
+}
+
 /// SEC-MAIL-85: a message over `email-client` `max-message-size`, by the size the server gives (IMAP RFC822.SIZE, POP3
 /// `LIST n`), is skipped and counted, and not read again; one under it is stored.
 #[test]

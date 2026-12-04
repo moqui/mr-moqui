@@ -1199,14 +1199,26 @@ fn serve_pop(
                 out.push_str(".\r\n");
                 write(&mut writer, &out)?;
             }
-            "RETR" => {
+            // RETR n: the message; TOP n lines: its header and the first lines of its body
+            "RETR" | "TOP" => {
                 let found = lock(messages)
                     .get(argument.saturating_sub(1))
                     .map(|(_, raw, _)| raw.clone());
                 match found {
                     Some(raw) => {
+                        let text = String::from_utf8_lossy(&raw).into_owned();
+                        let lines: Vec<&str> = if command == "TOP" {
+                            let body_lines: usize = words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
+                            let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+                            let mut lines: Vec<&str> = head.split("\r\n").collect();
+                            lines.push("");
+                            lines.extend(body.split("\r\n").take(body_lines));
+                            lines
+                        } else {
+                            text.split("\r\n").collect()
+                        };
                         let mut out = b"+OK\r\n".to_vec();
-                        for line in String::from_utf8_lossy(&raw).split("\r\n") {
+                        for line in lines {
                             if line.starts_with('.') {
                                 out.push(b'.');
                             }

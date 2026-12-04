@@ -49,7 +49,8 @@
 //! UID and skipped; a folder that fails is logged and the others go on; a sign-in the server refuses marks the account
 //! EasAuthFailed with `lastSyncError` and ends only that account's sync, as does an OAuth sign-in whose refresh token
 //! the provider refuses ([`super::oauth`]; such an account signs in with XOAUTH2). A POP3 account is fetch-only into the Inbox,
-//! by UIDL, deleting from the server only when its EmailServer says so (`storeDelete`).
+//! by UIDL, newest first and within the account's sync window by each new message's Date (`TOP n 0`, [`pop_window`]),
+//! deleting from the server only when its EmailServer says so (`storeDelete`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
@@ -3267,6 +3268,35 @@ pub(super) fn after_new_mail(account_id: &str, ids: &[String]) {
 
 // ---- POP3 ----
 
+/// The account's sync window on POP3, which has no server-side date: the `Date:` header of each new message
+/// (`TOP n 0`), newest first, up to the batch, and the new mail ends at the first one sent before `start` (the IMAP
+/// sync's `SEARCH SINCE`). A message with no Date it can read is taken as inside the window. A server that does not
+/// answer TOP (it is optional in RFC 1939) gets no window: what is new is fetched, as before.
+fn pop_window(pop: &mut Pop3, unknown: &mut Vec<(u32, String)>, start: i64, batch: usize, account_id: &str) {
+    for index in 0..unknown.len().min(batch) {
+        let (number, uidl) = &unknown[index];
+        let head = match pop.top(*number, 0) {
+            Ok(head) => head,
+            Err(err) => {
+                tracing::warn!(
+                    account = %account_id,
+                    "POP3 TOP {number} of account {account_id} failed, its new mail is fetched with no sync window: {}",
+                    err.message()
+                );
+                return;
+            }
+        };
+        let sent = mail_parser::MessageParser::default()
+            .parse_headers(&head)
+            .and_then(|message| message.date().map(|date| date.to_timestamp().saturating_mul(1000)));
+        if sent.is_some_and(|millis| millis < start) {
+            tracing::debug!(account = %account_id, "POP3 message {uidl} and older are before the sync window");
+            unknown.truncate(index);
+            return;
+        }
+    }
+}
+
 fn pop_sync(
     facade: &EntityFacade,
     account: &AccountInfo,
@@ -3321,8 +3351,18 @@ fn pop_sync(
     // the newest first, a batch at a time
     let mut unknown: Vec<(u32, String)> = listing.into_iter().filter(|(_, uidl)| !known.contains(uidl)).collect();
     unknown.sort_by_key(|item| std::cmp::Reverse(item.0));
+    let batch = usize::try_from(property_number("sync-batch", 500)).unwrap_or(500);
+    if let Some(days) = account.window_days {
+        pop_window(
+            &mut pop,
+            &mut unknown,
+            now_millis() - days * 86_400_000,
+            batch,
+            &account.id,
+        );
+    }
     let pending = unknown.len();
-    unknown.truncate(usize::try_from(property_number("sync-batch", 500)).unwrap_or(500));
+    unknown.truncate(batch);
     progress.new_mail(unknown.len(), pending, known.len());
     let mut new_ids = Vec::new();
     let max_message = super::inbound::max_message();

@@ -857,6 +857,12 @@ impl Pop3 {
         Ok(answer.split_whitespace().nth(2).and_then(|size| size.parse().ok()))
     }
 
+    /// `TOP n lines`: one message's header and the first `lines` lines of its body (RFC 1939).
+    pub(super) fn top(&mut self, number: u32, lines: u32) -> Result<Vec<u8>, Error> {
+        self.command(&format!("TOP {number} {lines}"))?;
+        self.read_dot()
+    }
+
     /// `RETR`: one message as it is on the server.
     pub(super) fn retrieve(&mut self, number: u32) -> Result<Vec<u8>, Error> {
         self.command(&format!("RETR {number}"))?;
