@@ -2149,7 +2149,11 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
     const callButton = () => Array.from(document.querySelectorAll(".m-shell-view .m-dialer button")).find((el) => /Call$/.test(el.textContent.trim()));
     const one = () => document.querySelector(".m-shell-view .m-dialer-key[aria-label='1, hold for voicemail']");
     const hold = (key) => key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    const release = (key) => { key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); key.click(); };
+    // let go, and the click a touch may bring (detail 1)
+    const release = (key) => {
+        key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        key.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    };
     const voicemails = () => simHost.dialed.filter((args) => args.voicemail);
     try {
         await open("/qapps/BasicComms/Calls/Dialer?number=%2B15557777", "dialer");
@@ -2195,11 +2199,17 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
         hold(key);
         await until(() => voicemails().length === 1, "voicemail asked of the host");
         assert.deepEqual(voicemails()[0], { voicemail: true, line: null });
-        release(key);
+        // the finger slid off: nothing typed; a keyboard's click after it (no pointer, detail 0) types a 1
+        key.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
         assert.equal(field().value, "", "the long 1 types nothing");
+        key.click();
+        await until(() => field().value === "1", "a keyboard's click types 1");
+        // a touch let go before the hold (WebView gives no click past its own long press): the 1 typed on pointerup,
+        // the click that may follow swallowed
         hold(key);
         release(key);
-        await until(() => field().value === "1", "a tap types 1");
+        await until(() => field().value === "11", "a tap types 1");
+        assert.equal(field().value, "11", "typed once");
         assert.equal(voicemails().length, 1, "a tap calls nothing");
     } finally {
         simHost.dialer = false;

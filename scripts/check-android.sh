@@ -57,6 +57,7 @@ gradle_dir=$mobile/gen/android
 gradle_files=(tauri.settings.gradle app/tauri.build.gradle.kts)
 gradle_saved=
 restore_gradle() {
+    trap '' INT TERM HUP
     [ -n "$gradle_saved" ] || return 0
     local file
     for file in "${gradle_files[@]}"; do

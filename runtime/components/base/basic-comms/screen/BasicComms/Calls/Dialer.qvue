@@ -50,8 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
         </template>
     </q-list>
     <div class="m-dialer-keys" role="group" :aria-label="t('Keypad')">
-        <q-btn v-for="k in keys" :key="k.key" outline no-caps class="m-dialer-key" @click="press(k.key)" :aria-label="voicemailKey(k.key) ? t('1, hold for voicemail') : k.key"
-                @pointerdown="holdStart(k.key)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu="phone && $event.preventDefault()">
+        <q-btn v-for="k in keys" :key="k.key" outline no-caps class="m-dialer-key" @click="press(k.key, $event)" :aria-label="voicemailKey(k.key) ? t('1, hold for voicemail') : k.key"
+                @pointerdown="holdStart(k.key)" @pointerup="holdUp(k.key)" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu="phone && $event.preventDefault()">
             <div class="column items-center"><span class="text-h6">{{k.key}}</span>
                 <q-icon v-if="voicemailKey(k.key)" name="sym_o_voicemail" size="16px" class="m-muted m-dialer-voicemail"></q-icon>
                 <span v-else class="text-caption m-muted" style="line-height:1">{{k.letters || '\u00a0'}}</span></div>
@@ -167,9 +167,13 @@ module.exports = {
                 this.loadLines();
             }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
-        press(key) {
-            // the click that ends a long 1 types nothing
-            if (this.held) { this.held = false; return; }
+        press(key, event) {
+            // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click
+            // (no pointer, detail 0) after a hold that slid off is a press of its own
+            if (this.held) {
+                this.held = false;
+                if (!event || event.detail !== 0) return;
+            }
             // 00 at the start is read as + by the server's rules; a live call's keys are m-call's keypad
             this.text = (this.text || '') + key;
             this.typed();
@@ -340,6 +344,15 @@ module.exports = {
                 this.held = true;
                 if (!typed) this.voicemail();
             }, 600);
+        },
+        // the 1 let go before its hold: typed here, since Android's WebView gives no click for a touch held past its own
+        // long press (about 0.4 s); the click that may follow is swallowed
+        holdUp(key) {
+            const pending = !!this.holdTimer;
+            this.holdEnd();
+            if (!pending || !this.voicemailKey(key)) return;
+            this.press('1');
+            this.held = true;
         },
         holdEnd() { if (this.holdTimer) { clearTimeout(this.holdTimer); this.holdTimer = null; } },
         // the SIM line picked, else the default voice SIM (the host's); the host places it, an emergency check first

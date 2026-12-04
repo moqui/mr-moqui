@@ -361,10 +361,12 @@ pub fn dial_or_voicemail(
     place: impl FnOnce(&str, i64) -> Result<String, String>,
     voicemail: impl FnOnce(i64) -> Result<String, String>,
 ) -> Result<Value, String> {
-    let typed = args
-        .get("number")
-        .and_then(Value::as_str)
-        .is_some_and(|number| !number.trim().is_empty());
+    // any number sent but null or a blank text: a JSON number (911) too
+    let typed = match args.get("number") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(number)) => !number.trim().is_empty(),
+        Some(_) => true,
+    };
     if !typed && args.get("voicemail").and_then(Value::as_bool) == Some(true) {
         voicemail_with(args, voicemail)
     } else {
@@ -380,15 +382,13 @@ pub fn dial_or_voicemail(
 ///
 /// `place` failed, or its answer is not JSON.
 pub fn dial_with(args: &Value, place: impl FnOnce(&str, i64) -> Result<String, String>) -> Result<Value, String> {
-    let text: String = args
-        .get("number")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(TEXT_MAX)
-        .collect();
+    // a text, or a JSON number (911) as its digits
+    let sent = match args.get("number") {
+        Some(Value::String(number)) => number.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    };
+    let text: String = sent.trim().chars().filter(|c| !c.is_control()).take(TEXT_MAX).collect();
     if text.is_empty() {
         return Ok(refused("noNumber"));
     }

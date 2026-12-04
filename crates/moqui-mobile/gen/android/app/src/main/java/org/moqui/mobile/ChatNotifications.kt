@@ -554,7 +554,16 @@ object ChatNotifications {
         val reposted = tag != null && synchronized(pending) { endReply(context, tag) }
         if (reposted) {
             try {
-                later.schedule(Runnable { work() }, REPOST_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                // an error of the work is logged (a scheduled task's is otherwise kept in its future, unseen); the work's
+                // own finally still finishes the receiver
+                val logged = Runnable {
+                    try {
+                        work()
+                    } catch (err: Throwable) {
+                        Log.e(TAG, "The reply's clear failed", err)
+                    }
+                }
+                later.schedule(logged, REPOST_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
                 return
             } catch (err: java.util.concurrent.RejectedExecutionException) {
                 Log.w(TAG, "The reply's clear was not put off: ${err.message}")

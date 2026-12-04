@@ -2026,9 +2026,12 @@ fn a_chat_notification_goes_after_its_reply_on_android_15() {
     let later = body_of(&chats, "fun afterReply(").expect("ChatNotifications.afterReply");
     let reposted = later.find("endReply(context, tag)").expect("posted again first");
     let scheduled = later
-        .find("later.schedule(Runnable { work() }, REPOST_MS")
+        .find("later.schedule(logged, REPOST_MS")
         .expect("the work put off");
     assert!(reposted < scheduled);
+    // an error of the put-off work is logged, not kept unseen in its future
+    let logged = &later[later.find("val logged = Runnable {").expect("the work wrapped")..scheduled];
+    assert!(logged.contains("work()") && logged.contains("Log.e(TAG"));
     let end = body_of(&chats, "fun endReply(").expect("ChatNotifications.endReply");
     assert!(
         end.contains("VERSION_CODES.VANILLA_ICE_CREAM"),

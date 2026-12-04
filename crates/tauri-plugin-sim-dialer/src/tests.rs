@@ -460,9 +460,24 @@ fn a_number_with_voicemail_still_reaches_place_and_voicemail_needs_no_number() {
         assert_eq!(answer["state"], "placed");
         assert_eq!(placed.as_deref(), Some(number.trim()));
     }
+    // a JSON number, not a text: typed all the same, and placed as its digits
+    for args in [json!({ "voicemail": true, "number": 911 }), json!({ "number": 112 })] {
+        let mut placed = None;
+        dial_or_voicemail(
+            &args,
+            |number, _| {
+                placed = Some(number.to_string());
+                Ok(json!({ "state": "placed", "emergency": true }).to_string())
+            },
+            |_| panic!("voicemail with a number sent: {args}"),
+        )
+        .unwrap();
+        assert_eq!(placed.as_deref(), Some(args["number"].to_string().as_str()), "{args}");
+    }
     for args in [
         json!({ "voicemail": true }),
         json!({ "voicemail": true, "number": "  " }),
+        json!({ "voicemail": true, "number": null }),
     ] {
         let mut asked = false;
         dial_or_voicemail(
