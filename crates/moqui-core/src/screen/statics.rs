@@ -595,6 +595,8 @@ fn lit_down(node: &MNode) -> NodeLit {
 fn sorted_attrs(node: &NodeLit) -> std::collections::BTreeMap<&str, &str> {
     node.attrs
         .iter()
+        // The generator marks assembled forms only while compiling the cached template.
+        .filter(|(key, _)| key.as_str() != "mq-assembled")
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect()
 }

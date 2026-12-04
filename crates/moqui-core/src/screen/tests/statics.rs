@@ -1744,6 +1744,17 @@ fn include_screen_and_section_include_are_written_inline_with_their_actions_in_t
         "{}/src/screen/testdata/Static/Static/Part.xml",
         env!("CARGO_MANIFEST_DIR")
     );
+    let form_part = dir.join("FormPart.xml");
+    std::fs::write(
+        &form_part,
+        r#"<screen><widgets><section name="QuickCreate"><widgets>
+            <form-single name="IncludedEdit" transition="apply">
+                <field name="save"><default-field><submit text="Save"/></default-field></field>
+            </form-single>
+        </widgets></section></widgets></screen>"#,
+    )
+    .unwrap();
+    let form_part = form_part.display();
     std::fs::write(
         dir.join("Root.xml"),
         "<screen require-authentication=\"false\"><widgets><subscreens-active/></widgets><subscreens default-item=\"Includer\"/></screen>",
@@ -1752,8 +1763,10 @@ fn include_screen_and_section_include_are_written_inline_with_their_actions_in_t
     std::fs::write(
         dir.join("Root/Includer.xml"),
         format!(
-            "<screen require-authentication=\"false\" server-static=\"qvt\"><widgets><label text=\"before\"/>\
-             <include-screen location=\"{part}\"/><section-include name=\"Shared\" location=\"{part}\"/></widgets></screen>"
+            "<screen require-authentication=\"false\" server-static=\"qvt\"><transition name=\"apply\"><default-response url=\".\"/></transition>\
+             <widgets><label text=\"before\"/>\
+             <include-screen location=\"{part}\"/><section-include name=\"Shared\" location=\"{part}\"/>\
+             <section-include name=\"QuickCreate\" location=\"{form_part}\"/></widgets></screen>"
         ),
     )
     .unwrap();
@@ -1789,6 +1802,17 @@ fn include_screen_and_section_include_are_written_inline_with_their_actions_in_t
     let json = json_of(&package);
     assert_eq!(json["partValue"], "PART-ZEBRA-VALUE", "{json}");
     assert_eq!(json["sectionValue"], "SECTION-ZEBRA", "{json}");
+    let included_form_keys: Vec<_> = json
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with("mqDisable_"))
+        .collect();
+    assert!(!included_form_keys.is_empty(), "{json}");
+    for (key, disabled) in included_form_keys {
+        assert_eq!(disabled, false, "{key} in {json}");
+        assert!(script.contains(key), "{key} missing from {script}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
