@@ -129,7 +129,8 @@ company is never changed by a card. A card stored otherwise than sent (its compa
 person's next organization once the card left out its ORG) is answered with no ETag, so the client fetches it again;
 the phone's client does. A deleted card leaves the book and is deleted when it is
 in no other of the user's books), a shared book is read only. A department (ORG's second part, Android's
-`Organization` department) is not carried: Mantle has no field for it; the card's UID and name are kept in `ContactBookParty.davUid` and `davName`. The entity
+`Organization` department) has no Mantle field: the card's reading (`read#ContactRows`, as a contact import) folds it
+into the title after a comma ("Engineer, Sales"), and the card comes back with it there; the card's UID and name are kept in `ContactBookParty.davUid` and `davName`. The entity
 tags hash the rows each text is made of; the ctag the tags.
 
 **PHOTO.** The vCard reader and writer are `moqui_lib::pim::vcard`, shared with the phone's client. A card's PHOTO reads
