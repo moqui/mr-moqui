@@ -126,7 +126,8 @@ Chat link the shell shows (a notification's room too) keeps the mode.
   the build's mode.
 - **Shared:** sign-out or a revocation deletes the account's store, its offline map packages, its chat store keys and
   its entry in `accounts.json`, and the pages clear its scoped browser storage and IndexedDB (the shell as it loads, the next app
-  window once). Before a shared sign-out the shell lists what is unsent and asks. The next sign-in creates the account
+  window once); the shell window's HTTP cache and cookies are cleared, and the account's app windows' profile is
+  deleted at the next start. Before a shared sign-out the shell lists what is unsent and asks. The next sign-in creates the account
   again with whatever mode is chosen then.
 - **Personal:** sign-out and revocation keep everything; removing the account deletes it.
 - **Removing an account** always deletes its data, going on past a failed save (`moqui_client::modes`).
@@ -135,7 +136,9 @@ Chat link the shell shows (a notification's room too) keeps the mode.
 
 Each account's data is in its store (`moqui_client::store`, `client/data/<account>.db`, one SQLite file, owner-only,
 WAL, migrated by `user_version`), opened only while the account is listed (`moqui_client::stores`), with the cap of
-`store-max-mb` (the cached reads go least recently read first, and always keep a quarter of the cap). The answers MD3 kept in `client/cache/` move into it once. It is plain SQLite: the OS's disk encryption
+`store-max-mb` (the cached reads go least recently read first, and always keep a quarter of the cap; the sizes are
+running totals, the rows' kept by the connection's own triggers and the files' in memory, measured once at open).
+The answers MD3 kept in `client/cache/` move into it once. It is plain SQLite: the OS's disk encryption
 protects it at rest, and the keys are in the key store, not in it.
 
 - **Kept:** the shell's `/qapps/clientConfig`, `/shellData` and `/shellCounts`, and the comms app's Chat (`chatData`,
@@ -417,7 +420,9 @@ files the library's `parts.json` lists for the part) are in `libs.txt`; a golden
   client config). Its Back closes what a screen opened first (a dialog, a sheet, a pane or thread, a room opened in the
   home's list, the drawer over a narrow window: `moqui.back`, [Qvt-Client](Qvt-Client.md)), then goes back in that
   history; a link followed as a layer closes by Back (a thread's) is a step back, not a new entry. A link to them from the
-  OS or a notification (`mailto:`, `tel:`, `sip:`, a chat or ring notification) is kept by the host until the shell takes it, across a sign-in or a load (`client/windows.rs` `open_page`).
+  OS or a notification (`mailto:`, `tel:`, `sip:`, a chat or ring notification) is kept by the host until the shell takes it, across a sign-in or a load (`client/windows.rs` `open_page`);
+  a sign-in keeps it only when the account that was current when it came signs in again, and another account's drops
+  it.
 - **The palette:** the header's Search and Mod+K (Ctrl+K, ⌘K on a Mac) open the web's palette (`m-shell-palette`,
   [Qvt-Client](Qvt-Client.md#the-shell-in-the-client)) over the server's `shellSearch`, with the apps' screens and actions
   (which open in app windows), and Recent and Saved finds: the server's screens opened in app windows, newest first (at
@@ -793,18 +798,17 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 
 - Device-dependent features refuse with `elsewhere` in app windows (My devices' actions, the key backup, verification);
   the shell's bundled My devices has them.
-- A shared sign-out does not clear the webview's HTTP cache. The pages' queue of scoped storage to clear is in memory,
-  so a page that closes before it runs leaves it to the next one.
-- A kept link that arrives while signed out stays for the next sign-in, which may be another account's.
+- The pages' queue of scoped storage to clear is in memory, so a page that closes before it runs leaves it to the next
+  one.
 - Send later (Send's arrow or a right click; plans/archive/Comms-Messaging.md phase 15) needs a connection: a scheduled message
   is not an outbox operation. An encrypted room's scheduled message, which the device holds, goes only while a Chat
   window of the account is open, and when one next opens if none was (sent late).
 - Invite links, join requests and text members (plans/archive/Comms-Messaging.md phases 17 and 18; `js/WebrootChatJoin.js`,
   loaded by the shell's `index.html`) need a connection: their dialogs read the server, and nothing of them is kept.
-- The store's cap keeps no running total of its size: each check measures the rows and files again, a cost that
-  grows with the store.
-- A reply or forward built offline quotes with English labels and this computer's time zone, not the user's locale and
-  zone as the server does.
+- A reply or forward built offline quotes with English labels and English day and month names, not in the user's
+  language as the server does (its date is in the user's time zone, the kept client config's). The kept client config
+  has the user's `locale` and `labels` but not the quote's labels nor the date's names: the server would publish them
+  (webroot's `QvtConfig.js` or `get#ComposeData`) for `offline.rs` `quote_of` to use.
 - MD5: a queued message change is not shown in the stored rows until its push or the feed brings it (the screen
   shows it as waiting). Compose's saves while online send no `baseStamp`, so a draft edited online in two places is
   the last save's; only a queued send carries it. A chat message's files are uploaded by the page before it is queued,

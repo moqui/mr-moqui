@@ -31,7 +31,8 @@
     },
     "linux": {
       "deb": {
-        "desktopTemplate": "linux/main.desktop"
+        "desktopTemplate": "linux/main.desktop",
+        "depends": ["xdg-desktop-portal | zenity | kdialog"]
       }
     }
   },

@@ -147,8 +147,11 @@ pub(crate) struct Job {
     pub(crate) gone: AtomicBool,
     /// Who runs it (Android's WorkManager work id), so a stop of a run that ended pauses no other.
     pub(crate) runner: Mutex<Option<String>>,
-    /// The runner the host enqueued for the job ([`Packages::expect_runner`]), or the last that took it: only it may
-    /// give the job up, so a stale run never ends a job a new tap queued.
+    /// The runner the host enqueued for the job ([`Packages::expect_runner`]), set by nothing else: it may give the job
+    /// up, also when another runner took the job before it was told (a worker the host replaced).
+    pub(crate) expected_runner: Mutex<Option<String>>,
+    /// The last runner that took the job: it may give the job up too, also when an older work's id was told after it
+    /// ([`Packages::give_up`]); a stale run of an earlier job never ends a job a new tap queued.
     pub(crate) last_runner: Mutex<Option<String>>,
     /// The bytes the run counts against the account's cap while it downloads, beside what is on disk (its whole
     /// file once it passed the check, [`Packages::reserve`]).
@@ -165,6 +168,7 @@ impl Job {
             running: AtomicBool::new(false),
             gone: AtomicBool::new(false),
             runner: Mutex::new(None),
+            expected_runner: Mutex::new(None),
             last_runner: Mutex::new(None),
             reserved: AtomicU64::new(0),
             status: Mutex::new(Status::Queued { revision }),
@@ -453,26 +457,29 @@ impl Packages {
     }
 
     /// The host enqueued `runner` (Android's WorkManager work id) for the job of `revision` it just queued: that runner
-    /// alone may give the job up, before it took it too (a worker with no network on its last run). A worker the host
-    /// replaced is another runner, so it never ends the job a new tap queued.
+    /// may give the job up, before it took it too (a worker with no network on its last run), and while a run of
+    /// another holds it (a worker the host replaced that took the new job before this was told). A worker the host
+    /// replaced is another runner, so it never ends the job a new tap queued unless it took that job last.
     pub fn expect_runner(&self, account: &str, package_id: &str, revision: i64, runner: &str) {
         let jobs = moqui_lib::sync::lock(&self.jobs);
         if let Some(job) = jobs.get(&(account.to_string(), package_id.to_string())) {
-            if job.revision == revision && !job.running.load(Ordering::SeqCst) {
-                *moqui_lib::sync::lock(&job.last_runner) = Some(runner.to_string());
+            if job.revision == revision {
+                *moqui_lib::sync::lock(&job.expected_runner) = Some(runner.to_string());
             }
         }
     }
 
     /// The host gave up on a package's download (Android's worker after its runs): its last failure is told as final
     /// (`retry` false), and a download that never ran as failed, `why` saying what stopped it ("there was no
-    /// network"), its part kept for a download asked again. Only the job of `revision` that `runner` was enqueued for
-    /// ([`Self::expect_runner`]) or last took, and that no run holds: a stale run never ends a job a new tap queued. The state the
-    /// job now has.
+    /// network"), its part kept for a download asked again. Only the job of `revision` that `runner` was enqueued
+    /// for ([`Self::expect_runner`]) or last took, and that no run holds: a stale run never ends a job a new tap
+    /// queued. The state the job now has.
     pub fn give_up(&self, account: &str, package_id: &str, revision: i64, runner: &str, why: &str) -> Option<Status> {
         let jobs = moqui_lib::sync::lock(&self.jobs);
         let job = jobs.get(&(account.to_string(), package_id.to_string()))?;
-        let own = job.revision == revision && moqui_lib::sync::lock(&job.last_runner).as_deref() == Some(runner);
+        let own = job.revision == revision
+            && (moqui_lib::sync::lock(&job.expected_runner).as_deref() == Some(runner)
+                || moqui_lib::sync::lock(&job.last_runner).as_deref() == Some(runner));
         if own && !job.running.load(Ordering::SeqCst) {
             let mut status = moqui_lib::sync::lock(&job.status);
             match &mut *status {

@@ -878,6 +878,29 @@ fn a_reply_or_forward_is_built_from_the_kept_message() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A quote's date is in the user's time zone, the kept client config's (as the server writes it), not this
+/// computer's; a zone this system does not know falls back to this computer's.
+#[test]
+fn a_quotes_date_is_in_the_users_time_zone() {
+    let (store, dir) = store("compose-zone");
+    keep_compose_base(&store);
+    keep_mail_thread(&store);
+    let quote = |zone: &str| {
+        let config = json!({ "timeZone": zone }).to_string();
+        store
+            .put_answer("/qapps/clientConfig", "", "application/json", config.as_bytes())
+            .unwrap();
+        let reply = offline(&store, Kind::Compose, COMPOSE, "replyToEmailMessageId=M1").unwrap();
+        reply["compose"]["quoteHtml"].as_str().unwrap().to_string()
+    };
+    // 1_700_000_000_000 is 2023-11-14 22:13:20 UTC
+    assert!(quote("Asia/Tokyo").contains("<p>On Wed, Nov 15, 2023 7:13 AM, Pat"));
+    assert!(quote("Pacific/Honolulu").contains("<p>On Tue, Nov 14, 2023 12:13 PM, Pat"));
+    assert!(quote("Nowhere/Else").contains(", 2023 "));
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_reply_to_a_message_not_kept_is_a_new_message_answering_it() {
     let (store, dir) = store("compose-missing");

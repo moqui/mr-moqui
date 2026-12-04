@@ -36,6 +36,8 @@ pub(crate) struct TestHost {
     pub(crate) signed_out: Mutex<Vec<String>>,
     /// How many times the host was told to clear the server pages' storage.
     pub(crate) storage_cleared: Mutex<usize>,
+    /// How many times the host was told to clear its shell's HTTP cache.
+    pub(crate) cache_cleared: Mutex<usize>,
     /// Whether the host opens the build's start screen (the mobile app's) or ignores it (the desktop's).
     pub(crate) start_screen: Mutex<bool>,
     /// What the person answers in the app's vault memory dialog (a panic when `vault_panics`, busy when `vault_busy`:
@@ -107,6 +109,10 @@ impl ShellHost for TestHost {
         *moqui_lib::sync::lock(&self.storage_cleared) += 1;
     }
 
+    fn clear_http_cache(&self) {
+        *moqui_lib::sync::lock(&self.cache_cleared) += 1;
+    }
+
     fn opens_start_path(&self) -> bool {
         *moqui_lib::sync::lock(&self.start_screen)
     }
@@ -170,6 +176,7 @@ pub(crate) fn fixture_with(name: &str, signed_in: bool, conf: fn() -> ClientConf
         secure: Mutex::new(None),
         signed_out: Mutex::new(Vec::new()),
         storage_cleared: Mutex::new(0),
+        cache_cleared: Mutex::new(0),
         start_screen: Mutex::new(false),
         vault_answer: Mutex::new(false),
         vault_panics: Mutex::new(false),
@@ -377,6 +384,56 @@ fn a_shared_sign_out_deletes_the_accounts_map_packages_and_a_personal_one_keeps_
         assert_eq!(revision.exists(), kept, "{}", mode.as_str());
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// docs/ui/Desktop-Client.md "Known gaps": a shared device's sign-out clears the shell's HTTP cache with the account's
+/// data; a personal one's keeps it.
+#[test]
+fn a_shared_sign_out_clears_the_shells_http_cache() {
+    for (mode, cleared) in [
+        (moqui_client::conf::DeviceMode::Shared, 1),
+        (moqui_client::conf::DeviceMode::Personal, 0),
+    ] {
+        let Fixture {
+            state,
+            dir,
+            account,
+            host,
+        } = fixture(&format!("http-cache-{}", mode.as_str()), true);
+        moqui_lib::sync::lock(state.core.accounts()).set_device_mode(&account, mode);
+        crate::commands::signed_out_in(&state, &account, false);
+        assert_eq!(
+            *moqui_lib::sync::lock(&host.cache_cleared),
+            cleared,
+            "{}",
+            mode.as_str()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// docs/ui/Desktop-Client.md "Known gaps": a link kept while signed out is shown after the same account signs in
+/// again, and dropped when another account signs in.
+#[test]
+fn a_link_kept_while_signed_out_is_for_the_same_accounts_sign_in() {
+    let Fixture {
+        state, dir, account, ..
+    } = fixture("kept-link", true);
+    let config = serde_json::json!({ "username": "john.doe" });
+    let link = "/qapps/BasicComms/Inbox/Compose?to=pat%40ex.com".to_string();
+    // personal: the account stays current, signed out
+    moqui_lib::sync::lock(state.core.accounts()).set_device_mode(&account, moqui_client::conf::DeviceMode::Personal);
+    crate::commands::signed_out_in(&state, &account, false);
+    *moqui_lib::sync::lock(&state.open_pending) = Some(link.clone());
+    crate::commands::signed_in_in(&state, "https://moqui.example", "john.doe", "key-2", &config, None).unwrap();
+    assert_eq!(moqui_lib::sync::lock(&state.open_pending).clone(), Some(link.clone()));
+    // another account signing in drops it
+    crate::commands::signed_out_in(&state, &account, false);
+    *moqui_lib::sync::lock(&state.open_pending) = Some(link);
+    let other = serde_json::json!({ "username": "jane.roe" });
+    crate::commands::signed_in_in(&state, "https://moqui.example", "jane.roe", "key-3", &other, None).unwrap();
+    assert_eq!(*moqui_lib::sync::lock(&state.open_pending), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// plans/archive/Maps-Offline.md §2.4: a package's file is answered to the shell's page only, by range, and a server page on

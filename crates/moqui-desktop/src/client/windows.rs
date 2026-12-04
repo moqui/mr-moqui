@@ -196,6 +196,16 @@ impl ShellHost for DesktopShell {
         webview.label() == super::SHELL_WINDOW && self.load.is_shell(webview.url().ok().as_ref(), nonce)
     }
 
+    /// Clear the shell window's HTTP cache and cookies, where the server's answers the shell showed may be kept: its
+    /// own profile's only, as the app windows' and the web tabs' are their accounts' own.
+    fn clear_http_cache(&self) {
+        if let Some(window) = self.app.get_webview_window(super::SHELL_WINDOW) {
+            if let Err(err) = window.clear_all_browsing_data() {
+                tracing::error!("The shell's HTTP cache was not cleared: {err}");
+            }
+        }
+    }
+
     fn confirm_vault_memory(
         &self,
         ask: moqui_client_tauri::vault::MemoryAsk,
