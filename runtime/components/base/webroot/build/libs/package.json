@@ -114,7 +114,7 @@
     "chart.js": "4.6.1",
     "ci-info": "4.5.0",
     "crelt": "1.0.7",
-    "dompurify": "3.4.18",
+    "dompurify": "3.5.1",
     "entities": "7.0.1",
     "esbuild": "0.28.2",
     "estree-walker": "2.0.2",

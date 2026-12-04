@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "0db12ea7d8e0cd73c19ba0d93d7db5df01565d89d19f1f2611610e22a083b5a9"
+    "sha256": "40c9864e8640ae9cb712c92e57d71547fe170c6028073392eaf4cc45299d5608"
   },
   "libraries": [
     {
@@ -639,14 +639,14 @@
         {
           "path": "mermaid/mermaid.min.js",
           "from": "build",
-          "size": 3495792,
-          "sha256": "f8cfa3329fc501d7dd53d8d72a9fa12f1f086aa7561890a6f198d572a162a051"
+          "size": 3498100,
+          "sha256": "e4193824430a5ae58f0ed448b54cf362045c064ab18546fb8f9e09f05d4bf4f6"
         },
         {
           "path": "mermaid/NOTICES.txt",
           "from": "build",
-          "size": 91421,
-          "sha256": "23ba734824eb890e17249a6a769775154e8a48cd02c94d58175f4b773a897869"
+          "size": 91420,
+          "sha256": "2872009e61feb23c8d5054df18381eeb76b1b7a25538f0747cf86f7cd96fb349"
         }
       ]
     },
@@ -671,18 +671,18 @@
     {
       "id": "dompurify",
       "name": "DOMPurify",
-      "version": "3.4.18",
+      "version": "3.5.1",
       "license": "MPL-2.0 OR Apache-2.0",
       "note": "Taken under Apache-2.0.",
-      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.18.tgz",
-      "npm": "dompurify@3.4.18",
-      "tarballIntegrity": "sha512-ofe3wI/uNm68HInABYFJYqQxRw1EaKAjNdrFVKqjUY+UZurvNd2L/HuQe097s/4RivWiZyP6tT7aoT8atjfhwg==",
+      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
+      "npm": "dompurify@3.5.1",
+      "tarballIntegrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
       "files": [
         {
           "path": "dompurify/purify.min.js",
           "from": "dist/purify.min.js",
-          "size": 29298,
-          "sha256": "8053ee2a6a09f9d50f7fcd6fb7f07072f52c7f3fa9aa12147cab4feaf65ee970"
+          "size": 31296,
+          "sha256": "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64"
         }
       ]
     },
