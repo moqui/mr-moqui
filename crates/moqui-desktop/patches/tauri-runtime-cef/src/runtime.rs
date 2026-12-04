@@ -2578,16 +2578,39 @@ where
 /// key it stores, so both spellings reach the same switch.
 fn append_command_line_args(command_line: &mut CommandLine, args: &[(String, Option<String>)]) {
   for (arg, value) in args {
-    if let Some(value) = value {
-      command_line.append_switch_with_value(
-        Some(&CefString::from(arg.as_str())),
-        Some(&CefString::from(value.as_str())),
-      );
-    } else if arg.starts_with("-") {
-      command_line.append_switch(Some(&CefString::from(arg.as_str())));
-    } else {
-      command_line.append_argument(Some(&CefString::from(arg.as_str())));
+    match command_line_entry(arg, value.as_deref()) {
+      CommandLineEntry::Switch(name, Some(value)) => command_line
+        .append_switch_with_value(Some(&CefString::from(name)), Some(&CefString::from(value))),
+      CommandLineEntry::Switch(name, None) => {
+        command_line.append_switch(Some(&CefString::from(name)))
+      }
+      CommandLineEntry::Argument(arg) => command_line.append_argument(Some(&CefString::from(arg))),
     }
+  }
+}
+
+/// How [`append_command_line_args`] appends one entry.
+#[derive(Debug, PartialEq, Eq)]
+enum CommandLineEntry<'a> {
+  Switch(&'a str, Option<&'a str>),
+  Argument(&'a str),
+}
+
+/// An entry with a value is a switch; one without is a switch when it starts with `-`, else a
+/// positional argument.
+///
+/// MR Moqui patch: a bare `--name=value` is the switch `name` with its value, as Chromium reads
+/// it from a process command line. `CommandLine::append_switch` would otherwise store a switch
+/// literally named `name=value`, which Chromium never reads, while the runtime reads the value
+/// (`--force-device-scale-factor=2`, `platform::linux::scale`).
+fn command_line_entry<'a>(arg: &'a str, value: Option<&'a str>) -> CommandLineEntry<'a> {
+  match value {
+    Some(value) => CommandLineEntry::Switch(arg, Some(value)),
+    None if arg.starts_with('-') => match arg.split_once('=') {
+      Some((name, value)) => CommandLineEntry::Switch(name, Some(value)),
+      None => CommandLineEntry::Switch(arg, None),
+    },
+    None => CommandLineEntry::Argument(arg),
   }
 }
 
@@ -4010,6 +4033,48 @@ mod child_process_api_version_tests {
       std::ffi::OsString::from("--tauri-cef-api-version=15101"),
     ];
     assert_eq!(child_process_api_version(args), Some(15101));
+  }
+}
+
+#[cfg(test)]
+mod command_line_entry_tests {
+  use super::{CommandLineEntry, command_line_entry};
+
+  #[test]
+  fn a_switch_with_its_value_after_an_equals_sign_is_split() {
+    assert_eq!(
+      command_line_entry("--force-device-scale-factor=2", None),
+      CommandLineEntry::Switch("--force-device-scale-factor", Some("2"))
+    );
+    assert_eq!(
+      command_line_entry("--js-flags=--expose-gc=1", None),
+      CommandLineEntry::Switch("--js-flags", Some("--expose-gc=1"))
+    );
+    assert_eq!(
+      command_line_entry("--ssl-key-log-file=", None),
+      CommandLineEntry::Switch("--ssl-key-log-file", Some(""))
+    );
+  }
+
+  #[test]
+  fn other_entries_are_appended_as_they_are() {
+    assert_eq!(
+      command_line_entry("--force-device-scale-factor", Some("2")),
+      CommandLineEntry::Switch("--force-device-scale-factor", Some("2"))
+    );
+    // A separate value is taken whole, `=` and all.
+    assert_eq!(
+      command_line_entry("--proxy-server", Some("a=b")),
+      CommandLineEntry::Switch("--proxy-server", Some("a=b"))
+    );
+    assert_eq!(
+      command_line_entry("--no-first-run", None),
+      CommandLineEntry::Switch("--no-first-run", None)
+    );
+    assert_eq!(
+      command_line_entry("myapp://open?a=b", None),
+      CommandLineEntry::Argument("myapp://open?a=b")
+    );
   }
 }
 

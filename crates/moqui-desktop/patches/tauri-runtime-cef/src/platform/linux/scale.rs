@@ -93,6 +93,42 @@ pub(crate) fn init(forced: Option<f64>) -> Option<(String, Option<String>)> {
   ))
 }
 
+/// Slack for the floating point of a pixel divided by the scale.
+const EPSILON: f64 = 1e-6;
+
+/// The length in pixels to give a Chromium X11 window that starts at `origin` (root
+/// coordinates) and is meant to be `length` pixels long, so that Chromium takes it as
+/// `ceil(length / scale)` DIPs, as it does a window whose origin is on the scale's grid.
+///
+/// Chromium takes an X11 window's DIP bounds as the rectangle enclosing its root-relative
+/// pixel bounds divided by the scale (the X11 geometry cache, `ToDIPRect`), so a window whose
+/// origin is off the grid (at 1.25, a root coordinate that is not a multiple of 5) is a DIP
+/// longer than its length divided by the scale, and its page one more: a 95 pixel strip at
+/// 1.25 shows a page 78 CSS pixels tall rather than 76. The length returned is the longest
+/// whose enclosing DIP span is that of `length` on the grid, never more than a pixel off it.
+pub(crate) fn chromium_window_length(origin: i32, length: i32, scale: f64) -> i32 {
+  if length <= 0 || !scale.is_finite() || scale <= 0.0 {
+    return length;
+  }
+  let start = f64::from(origin) / scale;
+  let first_dip = (start + EPSILON).floor();
+  if start - first_dip < EPSILON {
+    return length;
+  }
+  let dips = (f64::from(length) / scale - EPSILON).ceil();
+  let end = ((first_dip + dips) * scale + EPSILON).floor();
+  (end - f64::from(origin)).clamp(1.0, f64::from(i32::MAX)) as i32
+}
+
+/// The DIP span Chromium gives a window of `length` pixels at `origin` (the test's model of
+/// `ToDIPRect`).
+#[cfg(test)]
+fn chromium_dip_span(origin: i32, length: i32, scale: f64) -> i32 {
+  let start = (f64::from(origin) / scale + EPSILON).floor();
+  let end = (f64::from(origin + length) / scale - EPSILON).ceil();
+  (end - start) as i32
+}
+
 /// GDK's whole scale of the first monitor (X11 has one for the whole display, so every
 /// monitor has the same; Chromium takes the primary one's) and GTK's `gtk-xft-dpi`.
 fn read_gtk() -> Option<(i32, i32)> {
@@ -138,6 +174,59 @@ mod tests {
     assert_eq!(chromium_device_scale(1, 110 * 1024), 73.0 / 64.0);
     // Xft.dpi 97 (an odd value some desktops write) is 1.0104..., 65/64.
     assert_eq!(chromium_device_scale(1, 97 * 1024), 65.0 / 64.0);
+  }
+
+  #[test]
+  fn chromium_takes_an_off_grid_window_as_longer() {
+    // Measured on Chrome 158 under X11 at 1.25: a 500 pixel window at root y 1273 is 401 DIPs,
+    // at 1240 400; 499 pixels at 1244 is 400.
+    assert_eq!(chromium_dip_span(1273, 500, 1.25), 401);
+    assert_eq!(chromium_dip_span(1240, 500, 1.25), 400);
+    assert_eq!(chromium_dip_span(1244, 499, 1.25), 400);
+    assert_eq!(chromium_window_length(1244, 500, 1.25), 499);
+  }
+
+  #[test]
+  fn a_window_on_the_grid_keeps_its_length() {
+    for (origin, length, scale) in [
+      (0, 95, 1.25),
+      (1240, 94, 1.25),
+      (37, 95, 1.0),
+      (36, 95, 2.0),
+    ] {
+      assert_eq!(chromium_window_length(origin, length, scale), length);
+    }
+  }
+
+  #[test]
+  fn an_off_grid_window_spans_the_dips_of_its_length_on_the_grid() {
+    for scale in [1.0f64, 1.25, 1.5, 2.0, 2.5, 73.0 / 64.0] {
+      for origin in 0..40 {
+        // A window shorter than a DIP and a pixel cannot fit off the grid; it keeps a pixel.
+        for length in (1 + scale.ceil() as i32)..200 {
+          let fitted = chromium_window_length(origin, length, scale);
+          assert_eq!(
+            chromium_dip_span(origin, fitted, scale),
+            (f64::from(length) / scale - EPSILON).ceil() as i32,
+            "origin {origin}, length {length}, scale {scale}"
+          );
+          assert!(
+            (fitted - length).abs() <= scale.ceil() as i32,
+            "origin {origin}, length {length}, scale {scale}: {fitted}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn whole_dips_never_grow() {
+    // A length of whole DIPs (76 CSS pixels at 1.25 is 95) never comes out longer.
+    for origin in 0..40 {
+      for length in (5..1000).step_by(5) {
+        assert!(chromium_window_length(origin, length, 1.25) <= length);
+      }
+    }
   }
 
   #[test]

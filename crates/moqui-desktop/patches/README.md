@@ -79,3 +79,11 @@ logical pixel is a CSS pixel at zoom 100%, as on macOS and Windows.
   physical with it before winit, which would convert them with GDK's scale (window creation, size, position, min and
   max size, cursor position). The X11 host of the CEF children keeps GDK's scale, which is what converts GTK's widget
   geometry to X11 pixels.
+- `src/platform/linux/webview.rs`: Chromium takes an X11 window's DIP size as the rectangle enclosing its
+  root-relative pixel bounds divided by the scale, so a view whose root position is off the scale's grid (at 1.25 a
+  coordinate that is not a multiple of 5) was a DIP longer, and its page two (a 95 pixel chrome strip showed 78 CSS
+  pixels). Each view is sized from its root position to the length that comes out as it would on the grid
+  (`scale::chromium_window_length`). Chromium sizes a view again only when it is resized, so a window moved later keeps
+  what it was given.
+- `src/runtime.rs`: an application switch written `--name=value` is appended as the switch `name` with its value, as
+  Chromium reads it from a command line, not a switch named `name=value`.

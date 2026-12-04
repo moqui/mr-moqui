@@ -151,10 +151,20 @@ impl AppWebview {
     });
   }
 
-  pub(crate) fn apply_physical_bounds(&self, _scale: f64, x: i32, y: i32, width: i32, height: i32) {
+  pub(crate) fn apply_physical_bounds(&self, scale: f64, x: i32, y: i32, width: i32, height: i32) {
     let xid = self.xid();
 
     with_cef_display((), |xlib, display| unsafe {
+      // MR Moqui patch: Chromium takes the window's DIP size from its root position, so a
+      // window off the scale's grid is sized to come out as long as one on it
+      // (`scale::chromium_window_length`, patches/README.md).
+      let (width, height) = match root_origin(xlib, display, xid, x, y) {
+        Some((root_x, root_y)) => (
+          super::scale::chromium_window_length(root_x, width, scale),
+          super::scale::chromium_window_length(root_y, height, scale),
+        ),
+        None => (width, height),
+      };
       (xlib.XMoveResizeWindow)(
         display,
         xid,
@@ -167,4 +177,51 @@ impl AppWebview {
       // blocking `XSync` round-trip here just stalls every resize frame.
     });
   }
+}
+
+/// MR Moqui patch: where `(x, y)` of the parent of `xid` is on the root window, which is the
+/// origin `xid` has once moved there. Two round trips, as a resize of a view is not frequent
+/// enough for them to show.
+unsafe fn root_origin(
+  xlib: &xlib::Xlib,
+  display: *mut xlib::Display,
+  xid: xlib::Window,
+  x: i32,
+  y: i32,
+) -> Option<(i32, i32)> {
+  let mut root: xlib::Window = 0;
+  let mut parent: xlib::Window = 0;
+  let mut children = std::ptr::null_mut();
+  let mut count = 0;
+  let status = unsafe {
+    (xlib.XQueryTree)(
+      display,
+      xid,
+      &mut root,
+      &mut parent,
+      &mut children,
+      &mut count,
+    )
+  };
+  if !children.is_null() {
+    unsafe { (xlib.XFree)(children.cast()) };
+  }
+  if status == 0 || parent == 0 {
+    return None;
+  }
+  let (mut root_x, mut root_y) = (0, 0);
+  let mut child: xlib::Window = 0;
+  let translated = unsafe {
+    (xlib.XTranslateCoordinates)(
+      display,
+      parent,
+      root,
+      x,
+      y,
+      &mut root_x,
+      &mut root_y,
+      &mut child,
+    )
+  };
+  (translated != 0).then_some((root_x, root_y))
 }
