@@ -1101,6 +1101,7 @@ fn get_menu_items(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 ("location", Value::String(item.location)),
                 ("menuIndex", item.menu_index.map_or(Value::Null, Value::I64)),
                 ("component", Value::String(item.component)),
+                ("group", Value::String(item.group)),
             ])
         })
         .collect();

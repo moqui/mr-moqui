@@ -11,6 +11,11 @@ use crate::entity::document::Document;
 
 pub(super) const MAX_BUCKETS: usize = 4096;
 
+/// The most `le` bounds [`Histogram::classic`] writes for one series (as client_golang's default bucket limit for a
+/// native histogram): past it the population is downscaled until it fits.
+#[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+pub(super) const MAX_CLASSIC_BOUNDS: usize = 160;
+
 #[derive(Clone, Debug)]
 pub(super) struct Histogram {
     scale: i32,
@@ -280,6 +285,81 @@ impl Histogram {
         Ok(Some(current))
     }
 
+    /// Downscale to `scale` when finer; a histogram already as coarse is left as it is.
+    pub(super) fn coarsen(&mut self, scale: i32) -> Result<(), Error> {
+        if self.scale > scale {
+            self.downscale(scale)?;
+        }
+        Ok(())
+    }
+
+    // the /metrics rendering of received series reads these, under the telemetry feature
+    #[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+    pub(super) fn count(&self) -> u64 {
+        self.count
+    }
+
+    #[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+    pub(super) fn sum(&self) -> Option<f64> {
+        self.sum
+    }
+
+    /// The population as classic cumulative buckets, `(le, count of observations at or below le)` in ascending `le`,
+    /// without `+Inf` (which is [`Self::count`]): a text exposition has no native histograms. A bound is written only at
+    /// the top of a populated bucket, at scale 0 or coarser, so a power of two: `2^(i+1)` for positive bucket `i` (which
+    /// holds `(2^i, 2^(i+1)]`), `-2^i` for negative bucket `i` (`[-2^(i+1), -2^i)`), and the zero threshold (0 for exact
+    /// zeros) for the zero count. Merged buckets never lose counts, so the set only grows while the scale stays; past
+    /// [`MAX_CLASSIC_BOUNDS`] populated buckets the population is downscaled until it fits. A bound counts the buckets
+    /// whose values are all at or below it, so the negative buckets and the zero count are in every bound above them,
+    /// and no bound counts an observation above it. With half-open negative buckets that is exact but at one point: an
+    /// observation of exactly `-2^i` lies in negative bucket `i-1`, whose other values are above `-2^i`, so it is counted
+    /// from that bucket's top (`-2^(i-1)`) up, not at a bound of `-2^i`.
+    #[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+    pub(super) fn classic(&self) -> Result<Vec<(f64, u64)>, Error> {
+        let mut histogram = self.clone();
+        histogram.coarsen(0)?;
+        // at scale -10 a bucket spans 2^1024, so the f64 range is a few buckets a side and the loop ends under the cap
+        while histogram.positive.len() + histogram.negative.len() + usize::from(histogram.zero > 0) > MAX_CLASSIC_BOUNDS
+            && histogram.scale > -10
+        {
+            histogram.downscale(histogram.scale - 1)?;
+        }
+        // a bucket index at scale s <= 0 is an exponent of two in steps of 2^-s
+        let step = f64::from(1_u32 << histogram.scale.unsigned_abs().min(10));
+        let power = |index: i64| 2_f64.powf(index as f64 * step);
+        // each populated bucket's top and its count
+        let mut tops: Vec<(f64, u64)> = Vec::new();
+        for (&index, &count) in &histogram.negative {
+            tops.push((-power(i64::from(index)), count));
+        }
+        if histogram.zero > 0 {
+            tops.push((histogram.zero_threshold, histogram.zero));
+        }
+        for (&index, &count) in &histogram.positive {
+            tops.push((power(i64::from(index) + 1), count));
+        }
+        // a top past the range of f64 is +Inf's; one that underflows is zero, never -0
+        tops.retain(|(top, _)| top.is_finite());
+        for (top, _) in &mut tops {
+            if *top == 0.0 {
+                *top = 0.0;
+            }
+        }
+        tops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out: Vec<(f64, u64)> = Vec::with_capacity(tops.len());
+        let mut total = 0_u64;
+        for (top, count) in tops {
+            total = total
+                .checked_add(count)
+                .ok_or_else(|| fail("exponential bucket count overflow"))?;
+            match out.last_mut() {
+                Some(last) if last.0 == top => last.1 = total,
+                _ => out.push((top, total)),
+            }
+        }
+        Ok(out)
+    }
+
     pub(super) fn json(&self) -> Json {
         let dense = |buckets: &BTreeMap<i32, u64>| {
             let (Some(&first), Some(&last)) = (buckets.keys().next(), buckets.keys().next_back()) else {
@@ -327,6 +407,47 @@ mod tests {
         )
         .unwrap();
         (a, b)
+    }
+
+    /// A negative observation is in every classic bound at or above it: -2 is in negative bucket 0, `[-2, -1)`, so it is
+    /// counted at that bucket's top, -1, and no bound of -2 says 0. An observation of exactly -1 is in bucket -1 with
+    /// values above -1, so the bound of -1 holds only -1.5 (the conservative rule: no bound counts a value above it).
+    #[test]
+    fn classic_bounds_count_negative_observations_at_or_below_them() {
+        let classic = |negative: Json| {
+            let count: u64 = negative["bucketCounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Json::as_u64)
+                .sum();
+            Histogram::parse(&json!({"count":count,"negative":negative}))
+                .unwrap()
+                .classic()
+                .unwrap()
+        };
+        // -2
+        assert_eq!(classic(json!({"offset":0,"bucketCounts":[1]})), [(-1.0, 1)]);
+        // -1 and -1.5
+        assert_eq!(
+            classic(json!({"offset":-1,"bucketCounts":[1,1]})),
+            [(-1.0, 1), (-0.5, 2)]
+        );
+    }
+
+    /// Past [`MAX_CLASSIC_BOUNDS`] populated buckets the classic form is downscaled until it fits, with every
+    /// observation still in the highest bound.
+    #[test]
+    fn classic_bounds_are_capped() {
+        let histogram =
+            Histogram::parse(&json!({"count":300,"positive":{"offset":-150,"bucketCounts":vec![1; 300]}})).unwrap();
+        let classic = histogram.classic().unwrap();
+        assert!(classic.len() <= MAX_CLASSIC_BOUNDS, "{}", classic.len());
+        assert!(classic.len() > MAX_CLASSIC_BOUNDS / 4, "{}", classic.len());
+        assert_eq!(classic.last().map(|top| top.1), Some(300));
+        assert!(classic
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 <= pair[1].1));
     }
 
     #[test]

@@ -9,7 +9,7 @@
     <widgets>
         <dashboard id="Counters" min-width="160" style="counters">
             <number-card title="Open orders" value="${openCount}" delta="+3" icon="sym_o_receipt_long" link="Orders?statusId=Open"/>
-            <number-card title="Late shipments" value="${lateCount}" delta="+1" delta-good="down" size="lg" link="https://example.com/late"/>
+            <number-card title="Late shipments" value="${lateCount}" delta="+1" delta-good="down" size="lg" sparkline="3,5,x,4,,8" link="https://example.com/late"/>
             <number-card title="Hidden" value="0" condition="showHidden"/>
             <number-card id="Revenue" title="Revenue {{x}} &amp; more" value="$1,200" delta="-5%" icon="fa fa-dollar" size="sm" style="wide"/>
             <label text="not a card"/>

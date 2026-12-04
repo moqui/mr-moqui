@@ -21,7 +21,7 @@ use crate::context::{Authz, Error, ExecutionContext, Tarpit};
 use crate::screen::definition::{ScreenDef, SubscreensItem};
 use crate::screen::render::RenderState;
 use crate::screen::url::ScreenUrlInfo;
-use crate::{script, user};
+use crate::{l10n, script, user};
 
 /// One item of a screen's menu: a subscreen with the URL of its minimal path.
 #[derive(Clone, Debug, Default)]
@@ -44,6 +44,9 @@ pub struct MenuEntry {
     pub menu_index: Option<i64>,
     /// The component of a `component://` location, which an app list groups a suite's apps by; empty otherwise.
     pub component: String,
+    /// The item's `menu-group` (else its screen's `default-menu-group`), localized: the caption the first of a run of
+    /// items that share it is drawn under, as the menu data's `group`. Empty for none.
+    pub group: String,
 }
 
 /// `getMenuSubscreensItems` of the active screen with what the macros ask of each item's URL: the
@@ -165,6 +168,11 @@ fn menu_entry(
             .and_then(|rest| rest.split('/').next())
             .unwrap_or_default()
             .to_string(),
+        group: if item.menu_group.is_empty() {
+            String::new()
+        } else {
+            l10n::localize(&item.menu_group)?
+        },
     }))
 }
 

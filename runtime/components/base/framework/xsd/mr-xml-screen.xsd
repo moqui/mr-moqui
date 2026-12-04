@@ -1692,7 +1692,7 @@ along with this software (see the LICENSE.md file). If not, see
             outlined (sym_o_receipt_long) or Material Icons, or CSS classes when it has a space.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="sparkline" type="xs:string"><xs:annotation><xs:documentation>The value's recent history, drawn
             small under it: numbers with commas, oldest first, as a list expands (${loadSeries}); an empty place is a gap,
-            and fewer than two numbers draw nothing. A line in qvt, bars in tui; html, text and print show the value
+            and fewer than two numbers draw nothing. A line in qvt and html, bars in tui; text and print show the value
             alone.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="link" type="xs:string"><xs:annotation><xs:documentation>Where the card goes: a screen path or
             transition of this screen, as the url of a link with url-type transition, with a query string for the filter

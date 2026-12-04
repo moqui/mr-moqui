@@ -86,7 +86,8 @@ pub(super) fn render(request: &ExportMetricsServiceRequest, resource: &Resource)
 /// Received metrics after this server's own: one family per Prometheus name, labelled by their attributes and
 /// `service_name`, `service_instance_id` and `source`. A family whose name `local` already has is left out (scraping
 /// this server's own `/metrics` adds nothing), as is a series whose kind differs from its family's first one; the
-/// series not kept show as `moqui_telemetry_received_series_dropped_total`.
+/// series not kept show as `moqui_telemetry_received_series_dropped_total`. An exponential histogram is written as classic
+/// buckets with power-of-two bounds ([`super::exponential::Histogram::classic`]).
 pub(super) fn render_received(received: &super::received::Received, local: &str) -> String {
     use super::received::Kind;
     let taken: HashSet<&str> = local
@@ -140,7 +141,24 @@ pub(super) fn render_received(received: &super::received::Received, local: &str)
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
-            if kind == Kind::Histogram {
+            if let Some(histogram) = &series.exponential {
+                // an exponential histogram as classic buckets: the text exposition has no native histograms
+                let bucket = format!("{name}_bucket");
+                for (bound, cumulative) in histogram.classic().unwrap_or_default() {
+                    line(&mut out, &bucket, &labels, Some(&value(bound)), cumulative as f64);
+                }
+                line(&mut out, &bucket, &labels, Some("+Inf"), histogram.count() as f64);
+                if let Some(sum) = histogram.sum() {
+                    line(&mut out, &format!("{name}_sum"), &labels, None, sum);
+                }
+                line(
+                    &mut out,
+                    &format!("{name}_count"),
+                    &labels,
+                    None,
+                    histogram.count() as f64,
+                );
+            } else if kind == Kind::Histogram {
                 let mut cumulative = 0u64;
                 for (index, bound) in series.bounds.iter().enumerate() {
                     cumulative = cumulative.saturating_add(series.buckets.get(index).copied().unwrap_or(0));
@@ -229,6 +247,8 @@ fn number(point: Option<&number_data_point::Value>) -> f64 {
     }
 }
 
+/// A sample value or `le`: plain decimals for a modest number, Go's float form with an exponent (`1e+300`, `5e-324`)
+/// below 1e-4 or from 1e21, where the plain decimals would run to hundreds of digits.
 fn value(number: f64) -> String {
     if number.is_nan() {
         "NaN".into()
@@ -236,6 +256,15 @@ fn value(number: f64) -> String {
         "+Inf".into()
     } else if number == f64::NEG_INFINITY {
         "-Inf".into()
+    } else if number != 0.0 && !(1e-4..1e21).contains(&number.abs()) {
+        let text = format!("{number:e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        let exponent: i32 = exponent.parse().unwrap_or(0);
+        format!(
+            "{mantissa}e{}{:02}",
+            if exponent < 0 { '-' } else { '+' },
+            exponent.unsigned_abs()
+        )
     } else {
         number.to_string()
     }
@@ -353,5 +382,61 @@ mod received_tests {
         // Every sample parses back with the scrape parser.
         let parsed = super::super::scrape::parse(&text);
         assert_eq!(parsed.skipped, 0);
+    }
+
+    /// A received exponential histogram is a classic histogram family with a power-of-two `le` at the top of each
+    /// populated bucket, cumulative counts (the negative buckets and the zero count in every bound above them), and
+    /// `+Inf` equal to `_count`; a bound far from 1 is written with an exponent, so its line stays short.
+    #[test]
+    fn received_exponential_histograms_are_classic_buckets() {
+        let mut received = Received::default();
+        received.record(&[document(vec![
+            ("series_fingerprint", Value::string("e")),
+            ("name", Value::string("rpc.duration")),
+            ("unit", Value::string("s")),
+            ("aggregation", Value::string("exponential_histogram")),
+            (
+                "exponential_histogram",
+                moqui_lib::json::from_json(&serde_json::json!({"scale":0,"count":9,"zeroCount":1,"sum":3.5,
+                    "positive":{"offset":-1,"bucketCounts":[2,0,5]},"negative":{"offset":1,"bucketCounts":[1]}})),
+            ),
+        ])]);
+        let text = render_received(&received, "");
+        let expected = [
+            "# TYPE rpc_duration_seconds histogram",
+            r#"rpc_duration_seconds_bucket{le="-2"} 1"#,
+            r#"rpc_duration_seconds_bucket{le="0"} 2"#,
+            r#"rpc_duration_seconds_bucket{le="1"} 4"#,
+            r#"rpc_duration_seconds_bucket{le="4"} 9"#,
+            r#"rpc_duration_seconds_bucket{le="+Inf"} 9"#,
+            "rpc_duration_seconds_sum 3.5",
+            "rpc_duration_seconds_count 9\n",
+        ]
+        .join("\n");
+        assert!(text.starts_with(&expected), "{text}");
+        assert_eq!(super::super::scrape::parse(&text).skipped, 0);
+
+        // the smallest and the largest finite tops, from two deltas merged
+        let mut received = Received::default();
+        for offset in [-1075, 1022] {
+            received.record(&[document(vec![
+                ("series_fingerprint", Value::string("x")),
+                ("name", Value::string("extreme")),
+                ("aggregation", Value::string("exponential_histogram")),
+                (
+                    "exponential_histogram",
+                    moqui_lib::json::from_json(
+                        &serde_json::json!({"count":1,"positive":{"offset":offset,"bucketCounts":[1]}}),
+                    ),
+                ),
+            ])]);
+        }
+        let text = render_received(&received, "");
+        assert!(
+            text.contains("extreme_bucket{le=\"5e-324\"} 1\nextreme_bucket{le=\"8.98846567431158e+307\"} 2\n"),
+            "{text}"
+        );
+        assert!(text.lines().all(|line| line.len() < 80), "{text}");
+        assert_eq!(super::super::scrape::parse(&text).skipped, 0);
     }
 }
