@@ -1367,6 +1367,139 @@ fn our_echo_is_left_and_the_owners_own_message_is_hers() {
     assert!(messages[2].1.contains("Sent from my iPhone"));
 }
 
+/// alice's edit on her iPhone, twice, and her unsend there come in as hers, each once, and go back to no bridge; a
+/// message she unsent before it was ever taken stays out.
+#[test]
+fn the_owners_edits_and_unsend_from_the_iphone_are_hers() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.dm_from_bob("IN-1", "hi");
+    bed.fake
+        .put(bed.fake.mine("PHONE-1", DM_GUID, "Running late", now() - 5 * MINUTE));
+    bed.round();
+    assert_eq!(bed.messages(&room)[1].0, "alice");
+    for (words, ago) in [("Running very late", 2), ("Here soon", 1)] {
+        bed.fake.change("PHONE-1", |message| {
+            message["text"] = json!(words);
+            message["dateEdited"] = json!(now() - ago * MINUTE);
+        });
+        // taken before, so a webhook brings it at once; a repeat changes nothing
+        bed.webhook("updated-message", "PHONE-1", &secret());
+        bed.webhook("updated-message", "PHONE-1", &secret());
+        let messages = bed.messages(&room);
+        assert!(messages[1].1.contains(words) && messages[1].3, "{messages:?}");
+    }
+    let edits = |kind: &str| {
+        bed.count(
+            "moqui.chat.ChatEvent",
+            &[
+                ("chatRoomId", text(&room)),
+                ("eventTypeEnumId", text(kind)),
+                ("senderUserId", text("alice")),
+            ],
+        )
+    };
+    assert_eq!(edits("CetEdit"), 2);
+    bed.fake
+        .change("PHONE-1", |message| message["dateRetracted"] = json!(now()));
+    bed.webhook("updated-message", "PHONE-1", &secret());
+    bed.round_at(5 * MINUTE);
+    assert_eq!(bed.messages(&room)[1].1, "[deleted]");
+    assert_eq!(edits("CetRedaction"), 1);
+    assert_eq!(
+        bed.count("moqui.chat.ChatBridgeDelivery", &[("chatRoomId", text(&room))]),
+        0,
+        "nothing goes back to the Mac"
+    );
+    // unsent before it was ever taken
+    let mut gone = bed.fake.mine("PHONE-2", DM_GUID, "Oops", now() - 5 * MINUTE);
+    gone["dateRetracted"] = json!(now() - 4 * MINUTE);
+    bed.fake.put(gone);
+    bed.round_at(6 * MINUTE);
+    assert_eq!(bed.messages(&room).len(), 2);
+}
+
+/// alice's edit and unsend from here come back from the Mac as echoes, never a second time, also an edit whose webhook
+/// comes before its send answers; her edit and unsend on the iPhone of messages sent from here come in as hers.
+#[test]
+fn our_own_edit_and_unsend_are_taken_once() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.dm_from_bob("IN-1", "hi");
+    let seq = bed.send("alice", &room, "<p>See you</p>", &[]);
+    bed.deliver();
+    let remote = bed.delivery(&room, seq).2;
+    let edit = |body: &str| {
+        login("alice");
+        ok(
+            "org.moqui.chat.ChatServices.edit#Message",
+            &[
+                ("chatRoomId", text(&room)),
+                ("eventSeq", Value::I64(seq)),
+                ("body", text(body)),
+            ],
+        );
+    };
+    let count = |kind: &str| {
+        bed.count(
+            "moqui.chat.ChatEvent",
+            &[("chatRoomId", text(&room)), ("eventTypeEnumId", text(kind))],
+        )
+    };
+    edit("<p>See you soon</p>");
+    bed.deliver();
+    bed.webhook("updated-message", &remote, &secret());
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 1);
+    // the Mac's webhook before the send answers
+    edit("<p>See you at 6</p>");
+    bed.fake.change(&remote, |message| {
+        message["text"] = json!("See you at 6");
+        message["dateEdited"] = json!(now() - 30_000);
+    });
+    bed.webhook("updated-message", &remote, &secret());
+    bed.deliver();
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetEdit"), 2);
+    // her own on the iPhone
+    bed.fake.change(&remote, |message| {
+        message["text"] = json!("See you at 7");
+        message["dateEdited"] = json!(now() + 1_000);
+    });
+    bed.webhook("updated-message", &remote, &secret());
+    bed.deliver();
+    assert_eq!(count("CetEdit"), 3);
+    let messages = bed.messages(&room);
+    assert!(messages[1].1.contains("See you at 7"), "{messages:?}");
+    assert_eq!(
+        bed.fake.seen("POST", &format!("/api/v1/message/{remote}/edit")).len(),
+        2,
+        "her iPhone's edit is not sent back"
+    );
+    login("alice");
+    ok(
+        "org.moqui.chat.ChatServices.redact#Message",
+        &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(seq))],
+    );
+    bed.deliver();
+    bed.webhook("updated-message", &remote, &secret());
+    assert_eq!(count("CetRedaction"), 1);
+    // an unsend on the iPhone of one sent from here
+    let typo = bed.send("alice", &room, "<p>Typo</p>", &[]);
+    bed.deliver();
+    let typo_remote = bed.delivery(&room, typo).2;
+    bed.fake
+        .change(&typo_remote, |message| message["dateRetracted"] = json!(now()));
+    bed.webhook("updated-message", &typo_remote, &secret());
+    bed.deliver();
+    assert_eq!(count("CetRedaction"), 2);
+    assert_eq!(bed.messages(&room)[2].1, "[deleted]");
+    assert!(bed
+        .fake
+        .seen("POST", &format!("/api/v1/message/{typo_remote}/unsend"))
+        .is_empty());
+}
+
 /// The webhook: a wrong secret is refused as unsigned; one naming a guid the Mac does not know ingests nothing; its
 /// body is never read (the message is fetched); a webhook event id keeps an edit and a read of one message apart.
 #[test]

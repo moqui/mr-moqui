@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             metadata (a map kept beside the event), mentions (['@room'] only: the text's first @all or @everyone mentions
             the room), media (a message's files, up to 10: [{url, contentType, fileName, size}], each
             fetched by the bridge's adapter when the item is worked, store#BridgeMedia), ownerEcho (true: a message the
-            bridge's owner sent from another app of theirs, stored as that owner's; only with transportVerified on a bridge
+            bridge's owner sent from another app of theirs, or their edit or delete of one there, stored as that owner's; only with transportVerified on a bridge
             with an ownerUserId, else localIdentity), backfill (true: an old message the bridge brings in, a SIM import or a
             text the phone held, kept at its originDate as the event's sentDate and notifying nobody; only with
             transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
@@ -485,8 +485,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!target || target.eventSeq == null) { outcome = 'waiting'; return }
             }
 
-            // the bridge owner's own message from another app of theirs (ingest#Event let it in): the owner's actor, a member of
-            // the room already; the bridge is its source, so it is not sent back
+            // the bridge owner's own message from another app of theirs (ingest#Event let it in), or their edit or delete of
+            // one there (an iMessage edit or unsend on their iPhone): the owner's actor, a member of the room already; the
+            // bridge is its source, so it is not sent back
             let ownerActorId = null
             if (item.ownerEcho === true) {
                 const owner = ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).one()?.ownerUserId
@@ -499,7 +500,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const ownRoom = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
                 if (!ownRoom) { reject('noMapping', 'The mapped room is gone'); return }
                 if (ownRoom.archivedDate) { reject('archived', 'The room is archived'); return }
-                if (type !== 'message') { reject('malformed', 'The owner\'s own items are messages'); return }
+                if (type === 'reaction') { reject('malformed', 'The owner\'s own items are messages, edits and deletes'); return }
                 ownerActorId = ownerActor
             }
             let actor = ownerActorId ? {chatActorId: ownerActorId} : null
@@ -618,8 +619,12 @@ along with this software (see the LICENSE.md file). If not, see
                     if (originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
                         outcome = 'stale'; return }
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender edits a message'); return }
+                    // the owner's edit made here, come back before its send answered with its network id: the words are
+                    // already these, so it changes nothing
+                    const words = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+                    if (ownerActorId && words(targetEvent.bodyText) === words(text)) { outcome = 'echo'; return }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.edit#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
-                        body: htmlOf(text)}, common)).call()
+                        body: htmlOf(text), ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return
                     eventSeq = out.editEventSeq
                     target.set('lastEditOriginDate', originMillis != null ? new Date(originMillis) : now)
@@ -630,7 +635,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (ec.message.hasError()) return
                     eventSeq = out.reactionEventSeq
                 } else if (targetEvent.eventTypeEnumId === 'CetReaction') {
-                    // a reaction taken back
+                    // a reaction taken back (the owner's goes through the adapter's own service, as IMessage.js receive#Tapback)
+                    if (ownerActorId) { reject('malformed', 'The owner\'s own items are messages, edits and deletes'); return }
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender takes a reaction back'); return }
                     let reactionKey = null
                     try { reactionKey = JSON.parse(targetEvent.contentJson || '{}').key } catch (err) { reactionKey = null }
@@ -640,8 +646,8 @@ along with this software (see the LICENSE.md file). If not, see
                     eventSeq = out.reactionEventSeq
                 } else {
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender deletes a message'); return }
-                    out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq)},
-                        common)).call()
+                    out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
+                        ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return
                     eventSeq = out.redactionEventSeq
                 }
