@@ -843,7 +843,9 @@
                 const changes = CM.EditorView.updateListener.of((update) => {
                     if (update.docChanged) this.$emit("update:modified", update.state.doc.toString());
                 });
-                const modifiedExtensions = [look, this.editable ? [CM.history(), keys(CM), changes] : readOnly];
+                // the user's keymap and rebound keys, as an editor's; the diff view has no save of its own, so the save
+                // key only keeps the browser's from opening
+                const modifiedExtensions = [look, this.editable ? [CM.history(), keys(CM, () => true, editor.settings), changes] : readOnly];
                 if (this.unified) {
                     this.view = new CM.EditorView({
                         parent: this.$refs.host,
