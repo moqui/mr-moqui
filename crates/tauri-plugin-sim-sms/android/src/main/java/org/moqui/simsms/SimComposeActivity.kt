@@ -59,8 +59,8 @@ class SimComposeActivity : Activity() {
             // number has (a link's 6505551212 is the thread +16505551212), not an empty new one
             val list = JSONArray()
             numbers.take(20).forEach { number ->
-                val e164 = SimProvider.addr(this, number, null).optString("e164", "")
-                list.put(if (e164.isNotEmpty() && e164 != "null") e164 else number)
+                val addr = SimProvider.addr(this, number, null)
+                list.put(if (addr.isNull("e164")) number else addr.getString("e164"))
             }
             SimSmsNative.compose(JSONObject().put("numbers", list).put("text", text.take(4000)).toString())
         } else {

@@ -307,9 +307,9 @@ const TEXT_MAX: usize = 64;
 /// `sim_dial`: a Call of the Dialer, `{number, line}`, the host's first. Whatever was typed and whatever line was picked
 /// (one that does not parse is no SIM), it reaches `SimCalls.place`, which asks whether it is an emergency number before
 /// anything else: an emergency number goes to the carrier at once with no account handle (`{state: placed, emergency:
-/// true}`), or, when Android refuses (the role not held, so no `CALL_PHONE`), the phone's own emergency dialer opens with
-/// it (`{state: dialer, emergency: true}`). Any other number goes on its SIM line (`placed`), or the page places its
-/// provider or Moqui call as now (`goOn`); `{state: refused, reason}` when it is not placed (`noNumber`: not a number the
+/// true}`), or, when Android refuses (the role not held, so no `CALL_PHONE`), the phone's own dialer (not this app)
+/// opens with it filled in for the person to call (`{state: dialer, emergency: true}`). Any other number goes on its SIM
+/// line (`placed`), or the page places its provider or Moqui call as now (`goOn`); `{state: refused, reason}` when it is not placed (`noNumber`: not a number the
 /// phone calls, a name; `noSim`; or Android's). With `{open: "callScreen"}` (the shell's call bar) the carrier call's
 /// screen opens: `{state: shown}`.
 ///

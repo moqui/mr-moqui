@@ -31,7 +31,7 @@ import java.util.Locale
  * Android 10, `PhoneNumberUtils.isEmergencyNumber` below), and an emergency number goes to `placeCall` at once with no
  * account handle, whatever line was picked: Telecom gives it to the carrier. It never reaches the server, the page or
  * a wait, and needs no account or network. When Android does not place it (the role not held, so no `CALL_PHONE`; no
- * Telecom; anything else), the phone's own emergency dialer opens with the number ([openEmergencyDialer]), which needs
+ * Telecom; anything else), the phone's own dialer (not this app) opens with the number filled in ([openEmergencyDialer]), which needs
  * no permission, and the person presses Call there. Each emergency call is noted ([noteEmergency]): for the next 30
  * minutes every incoming call rings and the emergency centre's callback is answered only (the screening, the screen).
  */
@@ -72,7 +72,7 @@ object SimCalls {
      * A call of the Dialer (Rust's `sim_dial`, the no-account keypad): an emergency number to the carrier at once with
      * no account handle; else, on the SIM of [subId] (-1: no SIM line, so the page places its provider or Moqui call:
      * `goOn`). Answers `{state: placed | goOn | refused | dialer, emergency, reason}` as JSON: `dialer` when an
-     * emergency number was not placed and the phone's own emergency dialer opened with it instead.
+     * emergency number was not placed and the phone's own dialer opened with it instead, for the person to call.
      */
     @JvmStatic
     fun place(context: Context, number: String, subId: Long): String {
@@ -100,56 +100,50 @@ object SimCalls {
         }
     }
 
-    /** An emergency number Android did not place: the phone's own emergency dialer with it, or refused when none opens. */
+    /** An emergency number Android did not place: another dialer opened with it, or refused when none opens. */
     private fun toEmergencyDialer(context: Context, number: String, reason: String): String {
         noteEmergency(context)
         return if (openEmergencyDialer(context, number)) answer("dialer", true, reason) else answer("refused", true, reason)
     }
 
     /**
-     * The phone's own dialer with [number], which needs no permission: `ACTION_DIAL` to a dialer that is not this app
-     * ([otherDialer]), so it never comes back here, and the person places the emergency call there. Whether one opened.
-     * (Telecom's `createLaunchEmergencyDialerIntent` is a system API: no app outside the system image can call it.)
+     * The phone's own dialer (not this app) opened with [number] filled in, by `ACTION_DIAL`, which needs no permission;
+     * the person presses Call there, and that dialer places the emergency call. This app places nothing here. The
+     * dialers are tried in [SimCallRules.dialerCandidates]' order (the system's dialer first) until one starts. Whether
+     * one opened. (Telecom's `createLaunchEmergencyDialerIntent` is a system API: no app outside the system image can
+     * call it.)
      */
     fun openEmergencyDialer(context: Context, number: String): Boolean {
-        val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, number.trim(), null))
-        val dialer = otherDialer(context, intent)
-        if (dialer == null) {
-            Log.e(TAG, "No emergency dialer opened: no dialer but this app")
-            return false
-        }
-        intent.setPackage(dialer)
-        return try {
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Log.i(TAG, "The phone's own emergency dialer opened")
-            true
-        } catch (err: Exception) {
-            Log.e(TAG, "No emergency dialer opened: ${err.message}")
-            false
-        }
-    }
-
-    /**
-     * A dialer that is not this app, for [dial]: the default dialer when another app holds the role, else the system's
-     * dialer (Android 10+), else the first other app that takes `ACTION_DIAL`; none when only this app does.
-     */
-    private fun otherDialer(context: Context, dial: Intent): String? {
-        val own = context.packageName
+        val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts(PhoneAccount.SCHEME_TEL, number.trim(), null))
         val telecom = context.getSystemService(TelecomManager::class.java)
-        val named = listOfNotNull(
-            telecom?.defaultDialerPackage,
+        val others = try {
+            context.packageManager.queryIntentActivities(dial, 0).map { it.activityInfo.packageName }
+        } catch (err: Exception) {
+            emptyList()
+        }
+        val candidates = SimCallRules.dialerCandidates(
+            context.packageName,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) telecom?.systemDialerPackage else null,
+            telecom?.defaultDialerPackage,
+            others,
         )
-        named.firstOrNull { it != own }?.let { return it }
-        return context.packageManager.queryIntentActivities(dial, 0)
-            .map { it.activityInfo.packageName }
-            .firstOrNull { it != own }
+        for (dialer in candidates) {
+            try {
+                context.startActivity(Intent(dial).setPackage(dialer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Log.i(TAG, "An emergency number handed to the dialer $dialer, filled in for the person to call")
+                return true
+            } catch (err: Exception) {
+                Log.w(TAG, "The dialer $dialer did not open: ${err.message}")
+            }
+        }
+        Log.e(TAG, "No dialer but this app opened with the emergency number")
+        return false
     }
 
     private const val PREFS = "org.moqui.simdialer"
     private const val LAST_EMERGENCY = "lastEmergencyMs"
 
-    /** An emergency call was made now (placed here, handed to the emergency dialer, or shown on the call screen). */
+    /** An emergency call was made now (placed here, handed to another dialer, or shown on the call screen). */
     fun noteEmergency(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(LAST_EMERGENCY, System.currentTimeMillis()).apply()

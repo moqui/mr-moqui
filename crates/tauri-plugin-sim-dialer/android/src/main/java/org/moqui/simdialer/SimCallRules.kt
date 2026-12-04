@@ -141,4 +141,12 @@ object SimCallRules {
 
     /** Whether the screen is kept on: while a call rings, and for an emergency call for as long as it lasts. */
     fun keepScreenOn(state: Int, emergency: Boolean): Boolean = ringing(state) || (emergency && !ended(state))
+
+    /**
+     * The dialers to hand an emergency number Android did not place to, in the order tried: the system's dialer first
+     * (Telecom gives emergency calls to it, and it works over the lock screen), then the default dialer, then any other
+     * app that takes `ACTION_DIAL`; each once, never [own] (this app).
+     */
+    fun dialerCandidates(own: String, system: String?, default: String?, others: List<String>): List<String> =
+        (listOfNotNull(system, default) + others).filter { it.isNotBlank() && it != own }.distinct()
 }

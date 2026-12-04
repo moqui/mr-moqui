@@ -1980,10 +1980,17 @@ fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
     let notifications = lex(&read(&java.join("SimNotifications.kt")));
     let replied = body_of(&notifications, "fun replied(").expect("SimNotifications.replied");
     let posted = replied.find(".notify(TAG").expect("the notification posted again");
-    let cancelled = replied.find("cancel(context, threadId)").expect("then cancelled");
+    let cancelled = replied.rfind("cancel(context, threadId)").expect("then cancelled");
     assert!(posted < cancelled);
     assert!(replied.contains("LIFETIME_EXTENDED.inv()") && replied.contains("Thread.sleep(REPOST_MS)"));
     assert!(notifications.code.contains("LIFETIME_EXTENDED = 0x10000"));
+    // posted again only from Android 15, and cancelled only while it shows the message replied to (a newer text posted
+    // in that second under the same tag and id stays): SimNotifyRulesTest checks the rules
+    assert!(replied.contains("SimNotifyRules.repostFirst(Build.VERSION.SDK_INT)"));
+    let guard = replied[posted..].find("SimNotifyRules.cancelAfterReply(").expect("the cancel's guard");
+    assert!(posted + guard < cancelled);
+    let show = body_of(&notifications, "fun show(").expect("SimNotifications.show");
+    assert!(show.contains("putString(STAMP, SimNotifyRules.stamp("), "each notification names its message");
 }
 
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
@@ -2480,27 +2487,38 @@ fn the_phone_app_places_an_emergency_number_on_the_carrier_first_and_only_simcal
     );
     assert!(checked < call.find("worker.execute").unwrap_or(usize::MAX));
 
-    // Android refusing an emergency call (no CALL_PHONE without the role): the phone's own emergency dialer, which needs
-    // no permission, opens with the number
+    // Android refusing an emergency call (no CALL_PHONE without the role): the phone's own dialer, which needs no
+    // permission, opens with the number filled in, and the person calls from there
     let calls = lex(&read(&dir.join("SimCalls.kt")));
     let place = body_of(&calls, "fun place(").unwrap();
     assert!(
         place.matches("toEmergencyDialer(").count() >= 3,
-        "each way place fails for an emergency number opens the emergency dialer"
+        "each way place fails for an emergency number opens another dialer"
     );
     let opens = body_of(&calls, "fun openEmergencyDialer(").expect("openEmergencyDialer");
-    // ACTION_DIAL to a dialer that is not this app; Telecom's createLaunchEmergencyDialerIntent is a system API, which
-    // does not compile against the public SDK (the phone APK's build broke on it)
-    assert!(opens.contains("Intent.ACTION_DIAL") && opens.contains("otherDialer("));
+    // ACTION_DIAL to each dialer that is not this app until one starts (SimCallRules.dialerCandidates: the system's
+    // dialer first); Telecom's createLaunchEmergencyDialerIntent is a system API, which does not compile against the
+    // public SDK (the phone APK's build broke on it); the fallback places no call itself
+    assert!(opens.contains("Intent.ACTION_DIAL") && opens.contains("SimCallRules.dialerCandidates("));
+    let tries = opens.find("for (dialer in candidates)").expect("each candidate tried");
+    assert!(opens[tries..].contains("startActivity(") && opens[tries..].contains("catch (err: Exception)"));
+    assert!(
+        !opens.contains("placeCall") && !opens.contains("ACTION_CALL"),
+        "the fallback places no call"
+    );
+    assert!(
+        opens.contains("systemDialerPackage") && opens.contains("defaultDialerPackage") && opens.contains("context.packageName"),
+        "the system's and the default dialer are asked, and this app left out"
+    );
     assert!(
         !calls.code.contains("createLaunchEmergencyDialerIntent"),
         "createLaunchEmergencyDialerIntent is a system API: no app can call it"
     );
-    let other = body_of(&calls, "fun otherDialer(").expect("otherDialer");
-    assert!(
-        other.contains("defaultDialerPackage") && other.contains("systemDialerPackage") && other.contains("!= own"),
-        "the emergency dialer is the default or the system dialer, never this app"
-    );
+    let rules = lex(&read(&dir.join("SimCallRules.kt")));
+    // an expression body: its two lines (the system's dialer before the default, this app left out)
+    let at = rules.code.find("fun dialerCandidates(").expect("SimCallRules.dialerCandidates");
+    let order: String = rules.code[at..].lines().take(2).collect();
+    assert!(order.contains("listOfNotNull(system, default)") && order.contains("it != own"));
 
     // the emergency centre's callback always rings: the screening's first statement lets it through
     let screening = lex(&read(&dir.join("SimScreeningService.kt")));
