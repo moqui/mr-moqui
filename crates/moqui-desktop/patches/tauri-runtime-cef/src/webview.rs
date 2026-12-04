@@ -682,7 +682,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       .offscreen
       .as_ref()
       .map(|_| {
-        let scale = appwindow.window.scale_factor();
+        let scale = appwindow.scale_factor();
         let bounds = pending
           .webview_attributes
           .bounds
@@ -702,7 +702,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       });
     let parent = appwindow.cef_host_handle();
     let parent_size = appwindow.safe_surface_size();
-    let scale = appwindow.window.scale_factor();
+    let scale = appwindow.scale_factor();
     let app_wide_theme = *context.app_wide_theme.lock().unwrap();
     let theme = appwindow.resolved_theme(app_wide_theme);
     let Some(child) = Self::build_browser_child(
@@ -1133,13 +1133,13 @@ impl<T: UserEvent> WinitCefApp<T> {
     match message {
       WebviewMessage::SetBounds(bounds) => {
         let parent_size = appwindow.safe_surface_size();
-        let scale = appwindow.window.scale_factor();
+        let scale = appwindow.scale_factor();
         let child = &mut appwindow.children[child_index];
         child.set_bounds(parent_size, scale, bounds);
       }
       WebviewMessage::SetSize(size) => {
         let parent_size = appwindow.safe_surface_size();
-        let scale = appwindow.window.scale_factor();
+        let scale = appwindow.scale_factor();
         let child = &mut appwindow.children[child_index];
         let bounds = child.bounds().unwrap_or_default();
         let new_bounds = Rect {
@@ -1150,7 +1150,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       }
       WebviewMessage::SetPosition(position) => {
         let parent_size = appwindow.safe_surface_size();
-        let scale = appwindow.window.scale_factor();
+        let scale = appwindow.scale_factor();
         let child = &mut appwindow.children[child_index];
         let bounds = child.bounds().unwrap_or_default();
         let new_bounds = Rect {
@@ -1160,7 +1160,7 @@ impl<T: UserEvent> WinitCefApp<T> {
         child.set_bounds(parent_size, scale, new_bounds);
       }
       WebviewMessage::Position(tx) => {
-        let scale = appwindow.window.scale_factor();
+        let scale = appwindow.scale_factor();
         let child = &mut appwindow.children[child_index];
         let bounds = child.bounds().ok_or(Error::FailedToSendMessage);
         let position = bounds.map(|b| b.position);
@@ -1168,7 +1168,7 @@ impl<T: UserEvent> WinitCefApp<T> {
         let _ = tx.send(position);
       }
       WebviewMessage::Size(tx) => {
-        let scale = appwindow.window.scale_factor();
+        let scale = appwindow.scale_factor();
         let child = &mut appwindow.children[child_index];
         let bounds = child.bounds().ok_or(Error::FailedToSendMessage);
         let size = bounds.map(|b| b.size.to_physical::<u32>(scale));
@@ -1177,7 +1177,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       WebviewMessage::SetAutoResize(auto_resize) => {
         if auto_resize {
           let parent_size = appwindow.safe_surface_size();
-          let scale = appwindow.window.scale_factor();
+          let scale = appwindow.scale_factor();
           let child = &mut appwindow.children[child_index];
           let bounds = child.bounds();
           child.bounds_rate = compute_child_bounds_rate(bounds.as_ref(), true, parent_size, scale);
@@ -1242,7 +1242,7 @@ impl<T: UserEvent> WinitCefApp<T> {
           size: parent_size.into(),
         });
         child.reparent(target_appwindow);
-        child.set_bounds(parent_size, target_appwindow.window.scale_factor(), bounds);
+        child.set_bounds(parent_size, target_appwindow.scale_factor(), bounds);
         // Re-parenting does not preserve z-order: a view docked back into a
         // window that already owns a full-window main webview must be put back
         // on top, or it lands behind it and renders nothing.
@@ -2145,7 +2145,7 @@ pub(crate) fn layout_app_window(appwindow: &AppWindow) {
   let parent_size = appwindow.safe_surface_size();
   let win_w = parent_size.width as f32;
   let win_h = parent_size.height as f32;
-  let scale = appwindow.window.scale_factor();
+  let scale = appwindow.scale_factor();
   for child in &appwindow.children {
     let Some(rate) = child.bounds_rate else {
       continue;

@@ -2391,7 +2391,8 @@ impl<T: UserEvent> ApplicationHandler for WinitCefApp<T> {
         self.emit_window_event(
           window_id,
           WindowEvent::ScaleFactorChanged {
-            scale_factor,
+            // MR Moqui patch: the runtime's scale, not GDK's whole one (patches/README.md).
+            scale_factor: crate::platform::device_scale().unwrap_or(scale_factor),
             new_inner_size,
           },
         );
@@ -3385,6 +3386,37 @@ impl<T: UserEvent> CefRuntime<T> {
     };
 
     internal_command_line_args.push(("--no-first-run".to_string(), None));
+
+    // MR Moqui patch: on X11 a logical pixel is Chromium's CSS pixel (patches/README.md). GTK is
+    // up now that the event loop is built, and Chromium has not started. A scale the
+    // application gives, or in development the process command line, is taken as the
+    // runtime's; otherwise the runtime's is GTK's, as Chromium would compute it, and Chromium is
+    // told it, ahead of the application's switches.
+    #[cfg(any(
+      target_os = "linux",
+      target_os = "dragonfly",
+      target_os = "freebsd",
+      target_os = "netbsd",
+      target_os = "openbsd"
+    ))]
+    {
+      use crate::platform::linux::scale;
+      let process_args: Vec<String> = if allow_chromium_command_line_args || tauri::is_dev() {
+        std::env::args().skip(1).collect()
+      } else {
+        Vec::new()
+      };
+      let forced = scale::forced_scale(
+        process_args.iter().map(|arg| (arg.as_str(), None)).chain(
+          command_line_args
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_deref())),
+        ),
+      );
+      if let Some(switch) = scale::init(forced) {
+        browser_command_line_args.push(switch);
+      }
+    }
 
     // Appended last so an application switch overrides a runtime default with the same
     // name: Chromium's command line keeps the last value appended for a given switch.

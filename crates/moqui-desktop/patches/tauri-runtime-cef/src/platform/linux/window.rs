@@ -84,6 +84,8 @@ impl CefX11Host {
       let layout_webview_area = webview_area.clone();
       let layout_geometry = geometry.clone();
       surface.connect_layout(move |surface, _, _| {
+        // GDK's whole scale, not the runtime's (`super::scale`): this converts GTK's widget
+        // geometry to X11 pixels, and a GTK unit is GDK's scale in X11 pixels.
         let size = set_cef_container_bounds(
           xid,
           &gtk_window,
