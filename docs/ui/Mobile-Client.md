@@ -1143,7 +1143,8 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   `127.0.0.1:18092` and the desktop tools walk's test site on `8621`/`8622`, both through `adb reverse`. It makes the
   app Android's autofill service and sets Chrome to "Autofill using another service". The walk fills Chrome's sign-in
   form from a process the OS started (the finger, the TOTP code on the clipboard). It saves a sign-up as a new sign-in
-  from the OS's offer (turning the save screen) and updates a password. It shares a link to today's note and a PNG from
+  from the OS's offer (turning the save screen) and updates a password. It checks that the vault opened in the
+  service's own process locks with the phone's lock (the next fill asks again). It shares a link to today's note and a PNG from
   the Files app to Files, and checks both on the server. It makes the app the preferred credential service in
   Settings, gets a password through the provider's sheet, and makes and uses a passkey on `http://localhost`, verifying
   the assertion. With `--desktop-passkey FILE` it signs in with a passkey the desktop app made in a web tab. The
