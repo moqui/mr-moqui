@@ -1,13 +1,12 @@
 # Dogfood: the Moqui project's infrastructure on MR Moqui
 
-Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11, DG12 and DG13 but its static runner (Dec
-4), each with its **Built** note in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a
-staging instance, and moqui.org's cutover checklist; DG13's static runner, the user's to decide; and DG14, the walks of
-what the built phases left. Written Nov 11, 2026 as research and plan; reviewed against the code Dec 4, 2026. The
-decisions are in [§0](#0-decisions); the user made or confirmed most of them on Nov 11, in two rounds (each row says
-so), and the rest are this plan's choices, each with its reason. The questions are in
-[§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md` (DG0), what is
-built of it is `pass/plan/implementation-smithy.md`, and the Dev AIDE's part is [design-dev-aide
+Status, Dec 4, 2026: DG0 to DG8 and DG10 are built (Nov 13–14, 2026), and DG11 to DG13 (Dec 4), each with its **Built**
+note in [§13](#13-phases). Open: DG9, rewritten as the generic group server, rehearsals on a staging instance, and
+moqui.org's cutover checklist; and DG14, the walks of what the built phases left. Written Nov 11, 2026 as research and
+plan; reviewed against the code Dec 4, 2026. The decisions are in [§0](#0-decisions); the user made or confirmed most of
+them on Nov 11, in two rounds (each row says so), and the rest are this plan's choices, each with its reason. The
+questions are in [§16](#16-risks-and-open-questions). The page-by-page design of the app is `pass/plan/design-smithy.md`
+(DG0), what is built of it is `pass/plan/implementation-smithy.md`, and the Dev AIDE's part is [design-dev-aide
 §21](archive/design-dev-aide.md#21-dev-aide-with-a-group-server).
 
 The Moqui project runs on other people's software today: GitHub for the repositories, Issues and pull requests, and
@@ -754,11 +753,11 @@ suites within budget, and its **Built** note here; the acceptance test a phase n
 | DG10 | Deploy environments and the gate | mr-moqui | moqui.org deploys itself from a passed pipeline, with an approval |
 | DG11 | The Forgejo-compatible API: merge acetousk's `smithy-forgejo-api` branches (Nov 23, 2026). Built Dec 4 | mr-pass, mr-mantle | `tea` signs in with an access token and lists, opens and merges a pull request on a Smithy root site; `SmithyApi` and the Smithy specs pass |
 | DG12 | Smithy's page gaps: pinning, group avatars, a group's Releases, syntax highlighting, references in commit messages, attachments on an issue. Built Dec 4 | mr-pass, mr-mantle | each in its regression spec, one render per screen per mode |
-| DG13 | The framework's gaps: REST for deployments, deploying a tag or a commit that is not the head, a group's environments, a private repository's fetch by the target, the per-node guards across a cluster, a runner for an image without `moqui`, D11's image check. Built Dec 4 but the static runner | mr-moqui, then mr-mantle and mr-pass | each in moqui-git's or moqui-devkit's tests, and Mantle's `SmithyDeployments` and `SmithyPipelines` |
+| DG13 | The framework's gaps: REST for deployments, deploying a tag or a commit that is not the head, a group's environments, a private repository's fetch by the target, the per-node guards across a cluster, a runner for an image without `moqui`, D11's image check. Built Dec 4 (the static runner to Future-Plans) | mr-moqui, then mr-mantle and mr-pass | each in moqui-git's or moqui-devkit's tests, and Mantle's `SmithyDeployments` and `SmithyPipelines` |
 | DG14 | Walks and checks: `SmithyAccessWalk`, `SmithyPipelineWalk`, `SmithySiteWalk`, `SmithyDeployWalk` with phone widths, the scope's moderation pages rendered, the confidential issue's open readers traced | mr-pass, mr-mantle | each new acceptance spec passes alone; a leak found is fixed with its regression spec |
 
 - DG3, DG5 and DG6 do not depend on each other, and DG8's importer needs DG3 and DG4.
-- The open phases run in this order (DG11, DG12 and DG13 but its static runner are built): DG14, which walks
+- The open phases run in this order (DG11 to DG13 are built): DG14, which walks
   what DG12 and DG13 built; DG9 G; DG9 H with the user; DG9 C when the user decides. The plan is archived
   after DG9 ([plans/README](README.md), "Archiving a document").
 - The Dev AIDE's P11 follows DG2 and DG4, and P12 follows DG5. All of them were built Nov 13 and 14, 2026, P11 to P13
@@ -774,8 +773,8 @@ rehearsals, with moqui.org's own cutover a checklist)
 
 **DG12: Smithy's page gaps.** Built Dec 4, 2026 (the Built note below).
 
-**DG13: the framework's gaps.** Built Dec 4, 2026 (the Built note below), but the static runner for an image without
-`moqui`, which is the user's to decide.
+**DG13: the framework's gaps.** Built Dec 4, 2026 (the Built note below); its static runner is in
+[Future-Plans](Future-Plans.md#git-hosting-and-ci).
 
 **DG14: walks and checks.** Acceptance specs, each run alone when written (`./moq accept <component> --spec Name`);
 the suites' rules hold.
@@ -1056,30 +1055,29 @@ result goes to [Testing-Needed](Testing-Needed.md).
   `bundled_screens_are_precompiled`, whose desktop bundle the merged Phase 6 left stale: it fails without this change
   too). Not built: an image shown inline in a post; more than one file a post from these forms. Not shown: the pages in
   a browser, and a real upload through the scanner (DG14's walks).
-- **DG13**, Dec 4, 2026: the framework's gaps, but the static runner. mr-moqui: the hosting REST has `environments`
-  and `deployments` (list, request, one by id, decide, cancel), a deployment answered only under its own repository's
-  path, its writes asked of the keeping application (`deployment.request`, `.decide`, `.cancel`; Smithy names its own
-  operations); the refused pushes for review are `GitReviewRefusal` rows counted on every member, and what a
-  repository's refs reach is forgotten on every member at once (the cluster topic `git-reach`; the rows are
-  `cache="never"`, so no invalidation told the peers), where the fork and delete checks were under the cluster lease
-  already (Git-Hosting said one node's lock); `request#GitDeployment` takes an older commit of the branch and a tag
-  (`refs/tags/...` along `branch`), each branch and tag protected or named by `allowedRefs`, and the deploy step mints a
-  fetch token (`mqcd_`) beside the attestation, served as a job token's fetch is but with the commit's whole history, so
-  the target is given the branch at the deployment's commit: a private repository deploys, and so does a tag's or an
-  older commit; the target (moqui-devkit) fetches with it and stores it nowhere; an owner's environment (`ownerId`, the
-  application's) serves a repository with none of the name. D11's check: the built-in pipeline stays on `moqui-build`,
-  since the server's image has no `moq`, git or Node and a read-only tree (Pipelines, The built-in pipeline). mr-mantle
-  and mr-pass: a top-level group's environments, its Owner's, on Group Settings › Pipelines and read only on its
-  repositories', which deploy to them. Differences: a tag's or an older commit deploys only to a target that fetches
-  from this server (no `cloneUrl`, no managed instances); the deploy token is sent beside the signed text, not in it; a
-  repository's secret is scoped to its own environments only. Done when: moqui-git's REST, reach, shared, review, deploy
-  (a tag deployed through its fetch token to a fake target that fetches with it; an owner's environment) and job fetch
-  tests; moqui-devkit's deploy tests with the git feature (a one-time token kept nowhere); Mantle's `SmithyDeployments`,
-  `SmithyDevAide` and `SmithyPipelines`; PASS's `SmithyReview`, `SmithyDeploy` and `Smithy`. Not built: the static
-  `ci-run` for an image without `moqui` (it splits the runner out of moqui-git into a crate of its own, a musl build in
-  the Linux build image, and a driver that puts it in the job's container: the user's to decide); the Deploy form's
-  choice of a tag in Smithy. To §15: Windows and macOS registered runners, deploying the framework from a pipeline, a
-  sync with GitHub in both directions.
+- **DG13**, Dec 4, 2026: the framework's gaps. mr-moqui: the hosting REST has `environments` and `deployments` (list,
+  request, one by id, decide, cancel), a deployment answered only under its own repository's path, its writes asked of
+  the keeping application (`deployment.request`, `.decide`, `.cancel`; Smithy names its own operations); the refused
+  pushes for review are `GitReviewRefusal` rows counted on every member, and what a repository's refs reach is forgotten
+  on every member at once (the cluster topic `git-reach`; the rows are `cache="never"`, so no invalidation told the
+  peers), where the fork and delete checks were under the cluster lease already (Git-Hosting said one node's lock);
+  `request#GitDeployment` takes an older commit of the branch and a tag (`refs/tags/...` along `branch`), each branch
+  and tag protected or named by `allowedRefs`, and the deploy step mints a fetch token (`mqcd_`) beside the attestation,
+  served as a job token's fetch is but with the commit's whole history, so the target is given the branch at the
+  deployment's commit: a private repository deploys, and so does a tag's or an older commit; the target (moqui-devkit)
+  fetches with it and stores it nowhere; an owner's environment (`ownerId`, the application's) serves a repository with
+  none of the name. D11's check: the built-in pipeline stays on `moqui-build`, since the server's image has no `moq`,
+  git or Node and a read-only tree (Pipelines, The built-in pipeline). mr-mantle and mr-pass: a top-level group's
+  environments, its Owner's, on Group Settings › Pipelines and read only on its repositories', which deploy to them.
+  Differences: a tag's or an older commit deploys only to a target that fetches from this server (no `cloneUrl`, no
+  managed instances); the deploy token is sent beside the signed text, not in it; a repository's secret is scoped to its
+  own environments only. Done when: moqui-git's REST, reach, shared, review, deploy (a tag deployed through its fetch
+  token to a fake target that fetches with it; an owner's environment) and job fetch tests; moqui-devkit's deploy tests
+  with the git feature (a one-time token kept nowhere); Mantle's `SmithyDeployments`, `SmithyDevAide` and
+  `SmithyPipelines`; PASS's `SmithyReview`, `SmithyDeploy` and `Smithy`. Not built: the static `ci-run` for an image
+  without `moqui`, moved to [Future-Plans](Future-Plans.md#git-hosting-and-ci) (the user's call, Dec 4); the Deploy
+  form's choice of a tag in Smithy. To §15: Windows and macOS registered runners, deploying the framework from a
+  pipeline, a sync with GitHub in both directions.
 
 ---
 

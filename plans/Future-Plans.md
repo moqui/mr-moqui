@@ -383,6 +383,16 @@ and 26 are built; guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). After v0.1.0 ([§
   key (`appKey`) for a Smithy server: the user's decision, under PASS's device-key rule (mr-pass `plan/design-smithy.md`
   §5.5; question 18).
 
+## Git hosting and CI
+
+From [Dogfood](Dogfood.md), whose other later items are its [§15](Dogfood.md#15-later). After the first release:
+
+- **A small static runner for an image without `moqui`** (Dogfood DG13, moved here Dec 4, 2026): `moqui ci-run`'s work
+  (`crates/moqui-git/src/ci/runner/`, which uses no `moqui-core`) split into a crate of its own with the path and glob
+  helpers it borrows from moqui-git, built static for Linux (musl) in the `moqui-build` image by `podman/build.sh`, and
+  put in a job's container by the `docker` driver (a copy, or a read-only mount), so a job runs in any image with a
+  shell. Today a job's image needs the `moqui` binary (Pipelines, Not built).
+
 ## Agents: A2A, MCP, remote clients and the gateway
 
 From [LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md#a2a-server-mcp-server-remote-clients-and-the-gateway), moved Dec 2, 2026; each
