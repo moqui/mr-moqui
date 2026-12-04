@@ -1107,7 +1107,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="RemovedMailAccounts">
         <description>The user's own accounts removed with their mail kept (org.moqui.mail.EmailClientServices.get#EmailAccountAccess
             includeRemoved: the owner's only, never a member's), for the account list's Removed accounts: the name, the
-            address, how many messages are kept here and when it last synced.</description>
+            address, how many messages are kept here and when it last synced, and isDeleting for one removed with its mail,
+            whose mail is being deleted (it is deleted again from here should that have stopped).</description>
         <out-parameters><parameter name="removedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             removedList = []
@@ -1116,7 +1117,7 @@ along with this software (see the LICENSE.md file). If not, see
             for (const account of Array.from(access?.accountList || [])) {
                 if (!account.isRemoved || !account.isOwner) continue
                 removedList.push({emailAccountId: account.emailAccountId, accountName: account.accountName || account.emailAddress || account.emailAccountId,
-                    emailAddress: account.emailAddress ?? null, keptMessageCount: account.keptMessageCount || 0,
+                    emailAddress: account.emailAddress ?? null, keptMessageCount: account.keptMessageCount || 0, isDeleting: !!account.isDeleting,
                     lastSyncText: account.lastSyncDate ? ec.l10n.format(new Date(Number(account.lastSyncDate)), 'MMM d, yyyy') : null})
             }
         ]]></script></actions>

@@ -72,7 +72,9 @@ along with this software (see the LICENSE.md file). If not, see
             level. With emailAccountId, level and account are that account's (level 0 and account null when the user
             does not reach it). includeRemoved also lists the user's own removed accounts (EasRemoved, whose mail was kept),
             last, with isRemoved true, level 0, nothing they may do but delete them (canDelete, delete#EmailAccount) and
-            keptMessageCount; they are never in accessMap, and no member reaches one.</description>
+            keptMessageCount; one whose mail is being deleted (purge#RemovedAccount) has isDeleting true and
+            purgeRequestedDate, and may be deleted again, should the purge have failed or been lost. They are never in
+            accessMap, and no member reaches one.</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="emailAccountId"/>
@@ -148,6 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
                         statusId: 'EasRemoved', lastSyncDate: toMillis(row.lastSyncDate), lastSyncError: row.lastSyncError ?? null,
                         sequenceNum: row.sequenceNum ?? null, isOwner: true, isInternal: false, level: 0, permissionEnumId: null,
                         canSend: false, canManage: false, canDelete: true, isRemoved: true,
+                        isDeleting: row.purgeRequestedDate != null, purgeRequestedDate: toMillis(row.purgeRequestedDate),
                         keptMessageCount: ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', row.emailAccountId).count()})
                 }
             }
@@ -567,7 +570,9 @@ along with this software (see the LICENSE.md file). If not, see
             (purge#RemovedAccount), as an account's mail may be more than a request should delete; a message that another
             record still refers to is kept, out of the account. An account removed before with its mail kept
             (get#EmailAccountAccess includeRemoved) is deleted only by its owner, and always with its mail
-            (deleteLocalCopies); to anyone else it is not found.</description>
+            (deleteLocalCopies); to anyone else it is not found. An account whose mail is being deleted has
+            purgeRequestedDate; deleting it again registers the purge again, for one that failed or was lost. A shared
+            account with no owner becomes its remover's as it is removed, so it is listed to someone to delete.</description>
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="deleteLocalCopies" type="Boolean" default="false"/>
@@ -612,6 +617,11 @@ along with this software (see the LICENSE.md file). If not, see
             // the account's own removal, with its mail kept or not: no list shows it, nothing more goes to its server,
             // its members' rows end and the stored secrets of a server it owns are cleared
             account.set('statusId', 'EasRemoved')
+            // the mark of an account whose mail is being deleted: the removed list says so, not that its mail is kept
+            if (deleteLocalCopies) account.set('purgeRequestedDate', now)
+            // a shared account with no owner is its remover's, as removed: listed to them only to delete it (with its mail
+            // kept, or should the deletion of its mail stop), as no member reaches it any more
+            if (!account.ownerUserId && ec.user.userId) account.set('ownerUserId', ec.user.userId)
             account.update()
             ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
             ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
@@ -4011,7 +4021,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Send the messages whose time has come: scheduled sends and undo-send holds (ES_SCHEDULED, scheduledSendDate
             past), the oldest first. The ServiceJob send_DueDrafts_frequent runs it every minute. A client may also send its
             own held message as soon as the hold ends: emailMessageId, send permission, due. Each message is on its own: one
-            that fails is logged, waits in the Outbox with its error, and the rest go on. The job run (no emailMessageId)
+            that fails is logged, waits in the Outbox with its error, and the rest go on. Nothing of a removed account
+            (EasRemoved, its mail kept or being deleted) is sent. The job run (no emailMessageId)
             first finds mail client sends that stopped without a result, claimed more than 15 minutes ago and still being
             sent, and gives each a sendError (fail#StoppedSend) so it waits in the Outbox; it does not send them again, as
             they may have gone out. Each message is claimed, sent and recorded on its own (deliver#DraftMessage), so no
@@ -4035,6 +4046,8 @@ along with this software (see the LICENSE.md file). If not, see
             const MESSAGE = 'moqui.basic.email.EmailMessage'
             const nowMillis = Number(ec.user.nowTimestamp)
             const accountOf = new Map()
+            const removedIds = () => Array.from(ec.entity.find('moqui.basic.email.EmailAccount').condition('statusId', 'EasRemoved')
+                    .selectField('emailAccountId').disableAuthz().list()).map((row) => row.emailAccountId)
             let ids
             if (emailMessageId) {
                 const message = ec.entity.find(MESSAGE).condition('emailMessageId', emailMessageId).one()
@@ -4047,6 +4060,7 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (message == null) { ec.message.addError(`Email message ${emailMessageId} not found`); return }
                 if (message.statusId !== 'ES_SCHEDULED' || !(Number(message.scheduledSendDate) <= nowMillis + 1000)) return
+                if (message.emailAccountId && removedIds().includes(message.emailAccountId)) return
                 ids = [emailMessageId]
             } else {
                 // sends that stopped between their claim and their result (ES_READY with no sendError): each on its own
@@ -4076,8 +4090,12 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.clearErrors()
                     ec.message.popErrors()
                 }
+                // none of a removed account (its mail kept, or being deleted): it sends nothing more
+                const removed = removedIds()
                 const due = Array.from(ec.entity.find(MESSAGE).condition('statusId', 'ES_SCHEDULED')
                         .condition(ec.entity.conditionFactory.makeCondition('scheduledSendDate', 'less-equals', ec.user.nowTimestamp))
+                        .condition(removed.length ? cf.makeCondition([cf.makeCondition('emailAccountId', 'equals', null),
+                            cf.makeCondition('emailAccountId', 'not-in', removed)], 'or') : null)
                         .selectField('emailMessageId').selectField('emailAccountId').orderBy('scheduledSendDate').orderBy('emailMessageId')
                         .limit(limit > 0 ? limit : 200).list())
                 // in turn across the accounts, each account's oldest first

@@ -1449,6 +1449,25 @@ fn drafts_send_now_scheduled_held_and_failed() {
     ok("trash#Messages", &[("emailMessageId", text(&stranded))]);
     assert!(find_one(&facade, MESSAGE, "emailMessageId", &stranded).is_none());
     assert_eq!(sink.sent().len(), 6, "the five before and the Bcc-only one");
+
+    // a removed account sends nothing more: its due scheduled send stays where it is
+    let orphan = new_draft("Orphan");
+    ok(
+        "send#Draft",
+        &[
+            ("emailMessageId", text(&orphan)),
+            ("scheduledSendDate", stamp(now() + DAY)),
+        ],
+    );
+    set_message(&facade, &orphan, &[("scheduledSendDate", stamp(now() - 1000))]);
+    ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
+    let due = {
+        let _authz = ctx.disable_authz();
+        ok("send#DueDrafts", &[])
+    };
+    assert_eq!(out_number(&due, "sentCount"), 0, "{due:?}");
+    assert_eq!(message_field(&facade, &orphan, "statusId"), "ES_SCHEDULED");
+    assert_eq!(sink.sent().len(), 6);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1766,10 +1785,25 @@ fn delete_account_keeps_or_deletes_local_copies() {
         &[("emailAccountId", text(&internal))],
         "not removed",
     );
+    // a shared account with no owner, removed by a member who manages it: it is the remover's as removed, so it is
+    // listed to someone to delete
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let mut row = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account).unwrap();
+        row.set("ownerUserId", Value::Null);
+        row.update(&facade).unwrap();
+    }
+    login("dave");
     let kept = ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
     assert_eq!(out_number(&kept, "keptMessageCount"), 1);
     let stored = find_one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account).unwrap();
     assert_eq!(to_plain_string(stored.get("statusId").unwrap()), "EasRemoved");
+    assert_eq!(to_plain_string(stored.get("ownerUserId").unwrap()), "dave");
+    let removed = ok("get#EmailAccountAccess", &[("includeRemoved", Value::Bool(true))]);
+    assert!(maps(&removed, "accountList")
+        .iter()
+        .any(|item| field(item, "emailAccountId") == account));
+    login("alice");
     let server = to_plain_string(stored.get("emailServerId").unwrap());
     let server_row = find_one(&facade, "moqui.basic.email.EmailServer", "emailServerId", &server).unwrap();
     assert!(
