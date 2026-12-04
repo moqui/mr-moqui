@@ -170,6 +170,11 @@ pub trait ShellHost: Send + Sync {
     /// until its storage has been cleared (SEC-CLI-81). Desktop windows have separate browser profiles.
     fn clear_page_storage(&self) {}
 
+    /// An account's data on this device is deleted (a shared device's sign-out, a sign-out that forgets, a removal):
+    /// the desktop clears its shell window's HTTP cache, where the server's answers the shell showed may be kept
+    /// (its app windows' caches are in the account's own browser profile, deleted at the next start).
+    fn clear_http_cache(&self) {}
+
     /// Start the download of `revision` of an account's offline map package, queued already
     /// (plans/archive/Maps-Offline.md §2.4): by default a task of the host, a thread ([`packages::run_task`], the desktop's);
     /// the mobile app hands it to its `PackageDownloadWorker` (WorkManager), on an unmetered network with `wifi_only`.
@@ -239,7 +244,8 @@ pub struct ClientState {
     /// An SSO sign-in waiting for the browser to come back, with the device mode chosen for it.
     pub sso: Mutex<Option<(moqui_client::sso::Pending, Option<DeviceMode>)>>,
     /// A comms screen to show in the shell (a link of the OS or a notification), until the shell of a signed-in account
-    /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after.
+    /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after. A sign-in keeps
+    /// it only for the account that was current when it came, signed out: another account's sign-in drops it.
     pub open_pending: Mutex<Option<String>>,
     /// The token of the shell's last load by the host with a query ([`Self::load_shell`]), which the shell's
     /// `client_state` answers once: the shell takes its query (signIn, failed, server) only from such a load.

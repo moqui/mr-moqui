@@ -661,6 +661,60 @@ fn past_the_cap_the_least_read_go_and_the_outbox_and_drafts_stay() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The size cap's running totals stay what a measure of the rows and files gives, through writes, replacements,
+/// removals, a unit undone and a reopen, so a check need not measure (docs/ui/Desktop-Client.md, the store's cap).
+#[test]
+fn the_caps_running_totals_keep_to_the_rows_and_files() {
+    let dir = dir("cap-totals");
+    let check = |store: &Store, at: &str| {
+        let (running, measured) = (store.bytes(), store.measure().unwrap());
+        assert_eq!(
+            (running.reads, running.pinned),
+            (measured.reads, measured.pinned),
+            "{at}"
+        );
+    };
+    let store = Store::open(&dir, "a", 1 << 30).unwrap();
+    check(&store, "empty");
+    store.put_answer("/a", "", "application/json", &[b'x'; 500]).unwrap();
+    store.put_answer("/a", "", "application/json", &[b'x'; 900]).unwrap();
+    store.put_answer("/b", "", "application/json", &[b'x'; 300]).unwrap();
+    store.put_chat_room(&room("R1", 1)).unwrap();
+    store.put_chat_events(&events("R1", 1..=5)).unwrap();
+    store.put_mail_threads(&[thread("INBOX", "T1", 1)]).unwrap();
+    store.put_mail_messages(&[message("T1", "M1", 1)]).unwrap();
+    let mut queued = op("ref-1", "chat-send", "R1", 1);
+    queued.payload = "y".repeat(700);
+    queued.files = vec![store.save_file("a.txt", &[b'z'; 2000]).unwrap()];
+    store.outbox_add(&queued).unwrap();
+    store.outbox_set_payload("ref-1", &"y".repeat(100)).unwrap();
+    store.put_draft("d", &"w".repeat(400), &[]).unwrap();
+    store.put_draft("d", &"w".repeat(40), &[]).unwrap();
+    check(&store, "written");
+    // a unit undone undoes its counts too
+    let undone: Result<(), Error> = store.atomic(|store| {
+        store.put_answer("/c", "", "application/json", &[b'x'; 5000])?;
+        store.remove_draft("d")?;
+        Err(Error::new("undone"))
+    });
+    assert!(undone.is_err());
+    check(&store, "undone");
+    store.remove_answer("/b", "").unwrap();
+    store.remove_chat_room("R1").unwrap();
+    store.outbox_remove("ref-1").unwrap();
+    assert_eq!(store.files_bytes(), 0, "the outbox's file went with it");
+    let loose = store.save_file("b.txt", &[b'z'; 300]).unwrap();
+    assert_eq!(store.files_bytes(), 300);
+    check(&store, "removed");
+    store.remove_file(&loose).unwrap();
+    check(&store, "file removed");
+    drop(store);
+    let store = Store::open(&dir, "a", 1 << 30).unwrap();
+    check(&store, "reopened");
+    assert!(store.size_bytes() > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn writes_past_the_cap_evict_on_their_own() {
     let dir = dir("cap-writes");
