@@ -588,7 +588,9 @@ The module was not kept; what it proved and what the code says:
     BLOCKED`), no device memory keys in a process the OS started for the service alone, a share that started the app
     never reaching Share to, an upload on a Tokio worker; and, from a review of the walk's own fixes, a vault opened
     in a process the OS started for the service alone, which ran neither the sweep (the idle lock, a device memory's
-    end) nor the lock with the OS's lock: that process starts both now, and the walk's `relock` step checks it. Passed: a fill in Chrome (the code on the clipboard), a new
+    end) nor the lock with the OS's lock: that process starts both now, and the walk's `relock` step checks it. The
+    walk then found the screen-off lock lost in a cached process: Android 14 and later hold SCREEN_OFF and SCREEN_ON as
+    one most-recent delivery group, so a later SCREEN_ON replaced it; the receiver locks on both now. Passed: a fill in Chrome (the code on the clipboard), a new
     sign-in saved with the screen turned mid-way, a password updated, a link to today's note, a PNG to Files. Android
     names a browser's site without its port, so an `origin` item with a port never matches on a phone, and one saved
     there has none. Other apps stay hidden from the service unless the build asks to see them (`QUERY_ALL_PACKAGES`, a
