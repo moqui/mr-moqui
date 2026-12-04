@@ -1861,7 +1861,7 @@ fn a_job_token_reads_its_commit_of_its_repository_and_nothing_else() {
     // another commit of the same repository, a deep fetch, another repository, a push: refused
     let err = checkout("newer", &url, &second, 1, &first_token).unwrap_err();
     assert!(
-        err.contains("its job's commit and nothing else") || err.contains("not our ref"),
+        err.contains("fetches its commit and nothing else") || err.contains("not our ref"),
         "{err}"
     );
     let err = checkout("deep", &url, &first, 5000, &first_token).unwrap_err();
