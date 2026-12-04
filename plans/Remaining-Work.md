@@ -84,15 +84,11 @@ A disk-backed archive in filesystem git waits on the [LFS placement item](#git-a
 
 | Area | Item | Source |
 |---|---|---|
-| Geo data | An import's retire step reads the scope's in-date `GeoPointAssoc`, `GeoPostalCode` and `GeoPostalCodePlace` rows whole in one transaction (about 150 MB for 100,000 codes): the peak of every import; page it as the removal is paged | `moqui-tools` `geo/load.rs` `Loader::retire`, [Maps §6.3](archive/Maps.md#63-extend-the-basic-geo-model) |
-| Memory | Freed memory stays in the process until the allocator is busy again (jemalloc without background threads): after a large import the resident size stays high while idle; `background_thread:true` returned it in about 8 s in the measurement | `crates/moqui/src/main.rs` |
-| Readiness | Small follow-ups of the archive-space and COG checks: a spec of Backups.js's date rule (`scheduled`, "Outside its dates"); coverage showing a next run past the job's `thruDate`; `COG_URL_PATTERN` allowing a backslash in the host where `originOf` does not; `spaceCheck` and `archiveSpace` sharing one archive predicate; stale comments above `embeddedOf` and in BackupServices.xml | `MapSources.js`, `Backups.js` |
-| Offline packages | A note at `service/call.rs` `sync_checked` that a nested call without `throwOnError` inside a checked call has its database text marked Unprocessable (OF3 fifth review) | `crates/moqui-core/src/service/call.rs` |
+| Memory | On macOS freed memory stays in the process until the allocator is busy again: jemalloc's background threads, which return it while idle, are on for Linux (glibc) builds only (`crates/moqui/Cargo.toml`), as jemalloc has none on macOS or musl; a macOS desktop app after a large import keeps its resident size high (`dirty_decay_ms` and `muzzy_decay_ms` are the other lever, not measured) | `crates/moqui/Cargo.toml`, `scripts/moq/build.sh` |
 | Live location | Guest links: the per-client rate limit on `/location/*/read` is untested, and BOSS ShareLocation.qvue's unmount, pagehide and timer paths have no browser spec (LL6 reviews, 2026-11-27) | `runtime/components/addon/mr-mantle/service/mantle/other/LocationRecordShares.js`, mr-boss `screen/Maintenance/WorkOrders/ShareLocation.qvue` |
-| Live location | Chat links (`ChatLiveShare`): a failed `dropChatLinks` leaves an orphaned link (harmless, the revoke skips ended shares); no spec of a removal after the live location message has disappeared (LL4 review, 2026-11-27) | `runtime/components/base/framework/service/org/moqui/maps/LocationShares.js`, `chat/ChatLocation.js` |
+| Live location | Chat links (`ChatLiveShare`): no spec of a removal after the live location message has disappeared (LL4 review, 2026-11-27); a failed `dropChatLinks` now keeps its share for the next clean | `runtime/components/base/framework/service/org/moqui/maps/LocationShares.js`, `chat/ChatLocation.js` |
 | Offline packages | The account's Devices list shows each device's packages (`MapPackageDownload` records each download's device and revision; nothing shows it yet) | [Maps-Offline §4](archive/Maps-Offline.md#4-licensing-and-privacy) |
 | Live location | Monitor shows counts of live shares (the plan's rule "Monitor shows counts only"; nothing in Monitor reads them yet) | [Location-Sharing §1](archive/Location-Sharing.md#1-rules) |
-| Live location | XMPP: a contact whose client connects after a share's last position gets no last `geoloc` item until the next report | `crates/moqui-xmpp/src/session/pep.rs`, `LocationShares.js` |
 
 ## Chat and presence
 
@@ -335,13 +331,13 @@ items) and say how apps plug into the framework in §1.5. The framework items th
   `./moq trust-dev-cert --system` also changes the user's NSS stores, and `--system --untrust` removes the root from
   them too, while on macOS `--system` touches only the System keychain: decide whether that is wanted and say so in
   `moq help trust-dev-cert`.
-- **Left from the high-level review** ([High-Level-Review](archive/High-Level-Review.md), archived): the opt-in gRPC
-  listener has admission and a TLS deadline but no total connection cap (the family of HL-027 and HL-031); TURN reads
-  its UDP sockets by polling on its main thread, though its TCP and TLS connections are now tasks (HL-031); a job run
-  whose lock is lost or overdue has its scripts interrupted, but Rust code it calls runs on (HL-026);
-  `service/jobs.rs` is about 1,750 lines without its tests, `LockPlan` the next seam to split out; an `entity-create`
-  of an existing primary key inside a tx-commit rule did not fail on the in-memory test driver (noticed while testing
-  HL-025, not looked into).
+- **Left from the high-level review** ([High-Level-Review](archive/High-Level-Review.md), archived): TURN reads its UDP
+  sockets by polling on its main thread, though its TCP and TLS connections are now tasks (HL-031); a job run whose
+  lock is lost or overdue has its scripts interrupted and calls no more services, but Rust code that calls no service
+  runs on to its end (HL-026); `service/jobs.rs` is about 1,750 lines without its tests, `LockPlan` the next seam to
+  split out; an `entity-create` of an existing primary key inside a tx-commit rule did not fail on the in-memory test
+  driver (noticed while testing HL-025): the driver (`moqui-entity` `testing.rs`) knows no primary keys, so a
+  duplicate insert is kept; giving it the entities' keys needs a whole run of the unit tests to fix what it exposes.
 - **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, the QZ signer, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
 
 ## Java functionality review
