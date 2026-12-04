@@ -112,9 +112,11 @@ fn a_shared_file_is_taken_only_from_the_share_folder_within_the_caps() {
     assert_eq!(files.len(), FILES_MAX);
     assert_eq!(files[0].content_type, "application/octet-stream");
     assert!(!dir.join(format!("2-{}", FILES_MAX + 1)).exists());
-    assert!(FILE_MAX == 20 * 1024 * 1024, "the server's capture#File limit");
     assert_eq!(files_of("not json"), Vec::new());
 }
+
+// the server's capture#File limit
+const _: () = assert!(FILE_MAX == 20 * 1024 * 1024);
 
 #[test]
 fn names_and_types_are_cleaned() {
