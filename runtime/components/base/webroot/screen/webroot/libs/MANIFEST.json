@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "17a60afd036db2243cfdbbf1cf3440e64d60b63480ef26036cdc64e8e75ac584"
+    "sha256": "0db12ea7d8e0cd73c19ba0d93d7db5df01565d89d19f1f2611610e22a083b5a9"
   },
   "libraries": [
     {
@@ -227,65 +227,65 @@
     {
       "id": "vue",
       "name": "Vue",
-      "version": "3.5.45",
+      "version": "3.5.46",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/vue/-/vue-3.5.45.tgz",
-      "npm": "vue@3.5.45",
-      "tarballIntegrity": "sha512-3cvsib8m9c0vB24+MDKsgcW4+Da4xaBl9Z/5Tbm2pmSIsRPxcil4cdXjXlVsmJ2g64XJo5h+IRd7rsdGT9pZaw==",
+      "source": "https://registry.npmjs.org/vue/-/vue-3.5.46.tgz",
+      "npm": "vue@3.5.46",
+      "tarballIntegrity": "sha512-0kW5CgfjMPBqmH158049SaE1muufp+K/ZyrwvSEwrwYky6QB7zL2y8kXfruneKb9O12eh0xAJL6CVSpzb9o0Kg==",
       "files": [
         {
           "path": "vue/vue.global.prod.js",
           "from": "dist/vue.global.prod.js",
-          "size": 172939,
-          "sha256": "0287592e25a077b6190b721db9903d253d936778dab50cbde0d6010c1f51d262"
+          "size": 174069,
+          "sha256": "c2e4b888ecbb12c7b24fd5e8bf65483ceaab73c37b79402f7968023977ed3e81"
         },
         {
           "path": "vue/vue.runtime.global.prod.js",
           "from": "dist/vue.runtime.global.prod.js",
-          "size": 113544,
-          "sha256": "3decf87d416625675c52bd38e928521ba192277a26c5172ab4545a4e98ffddc3"
+          "size": 114668,
+          "sha256": "7fa5a979be40c495ff48665d5f43a3d7d961951b008fc2ff57821f2296287bf2"
         },
         {
           "path": "vue/VERSION",
           "from": "generated",
           "size": 68,
-          "sha256": "7d69c87a6040cdfa86cdee4786312c06945208cf00b9f166de17f452f92a09cd"
+          "sha256": "7b22d25632e9afa6d77c24dc3bfc43b6ecea864843e7a435c8ea47a0560f570c"
         }
       ]
     },
     {
       "id": "vue-compiler-dom",
       "name": "@vue/compiler-dom (Node build, bundled for QuickJS)",
-      "version": "3.5.45",
+      "version": "3.5.46",
       "license": "MIT AND BSD-2-Clause",
       "note": "Bundles @babel/parser (MIT), entities (BSD-2-Clause), estree-walker (MIT), @vue/* (MIT).",
-      "source": "https://registry.npmjs.org/@vue/compiler-dom/-/compiler-dom-3.5.45.tgz",
-      "npm": "@vue/compiler-dom@3.5.45",
-      "tarballIntegrity": "sha512-LbP2d19GSOYGPmvMBBCVJVlv7TKtjM1Cfeyu3cYia720pknZP+1cLX7H5MVatvruT6MuJhiPuNbQBW/MDn/EwA==",
+      "source": "https://registry.npmjs.org/@vue/compiler-dom/-/compiler-dom-3.5.46.tgz",
+      "npm": "@vue/compiler-dom@3.5.46",
+      "tarballIntegrity": "sha512-Bj3lCSw3DQnDRDxw115XqdLDd0+18Nftlgd8OXSGG+ud74hxJIE17eYrM+VWgQrTMsvJbLh9Hzf2MkwAzru36Q==",
       "build": "esbuild --bundle --minify --format=iife --global-name=VueCompilerDOM --platform=node --target=es2020 with NODE_ENV=production, source-map-js aliased to a stub that throws (only used for sourceMap:true), and an atob shim injected (QuickJS has no atob; entities decodes its tables with it at load). Exposes the global VueCompilerDOM. No Node builtins are required.",
       "files": [
         {
           "path": "vue/compiler-dom.cjs.js",
           "from": "build",
-          "size": 477309,
-          "sha256": "f00fcfb4d12caddd7ea176319ece1f6d45484d48e0f7c1bc1a1fee43b477bdfe"
+          "size": 477486,
+          "sha256": "9b59c48fec9a247673338dc73978336c5e9943df333390d9bf776ee22a825706"
         }
       ]
     },
     {
       "id": "quasar",
       "name": "Quasar",
-      "version": "2.35.4",
+      "version": "2.35.5",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/quasar/-/quasar-2.35.4.tgz",
-      "npm": "quasar@2.35.4",
-      "tarballIntegrity": "sha512-gxA1ZGD9omRi8ti+0KT7PHhArxkTL/EFIKIYZWlW7HyljFvk/bPmXFOQO/vBPPc1Qyfv+fxRQjzGZJ8vU+5NWg==",
+      "source": "https://registry.npmjs.org/quasar/-/quasar-2.35.5.tgz",
+      "npm": "quasar@2.35.5",
+      "tarballIntegrity": "sha512-SHI5EoLxEkcXYFm8qWcTwjgPku4SZgQXxfqCK8XocHKA89/TuhgEmbDPKaLhN6CsWD0wnU/ca3qMDxhstw+NHA==",
       "files": [
         {
           "path": "quasar/quasar.umd.prod.js",
           "from": "dist/quasar.umd.prod.js",
           "size": 604716,
-          "sha256": "cb0657d661563e837d7399301e2111fe4e9b84173669d819985be3b96e00821c"
+          "sha256": "0caed0da5f2b3ed961f9c1929ddf0d8c70df8439af9e0b92839de66226144593"
         },
         {
           "path": "quasar/quasar.prod.css",
@@ -297,67 +297,67 @@
           "path": "quasar/lang/en-US.umd.prod.js",
           "from": "dist/lang/en-US.umd.prod.js",
           "size": 3006,
-          "sha256": "002a896e627d5c5993f98454b4ede771369adaa5312323e5922537be98a85582"
+          "sha256": "db34957145963adc9b131486ab79855fe7d1adbe8075a9e224ce3e91c1348189"
         },
         {
           "path": "quasar/lang/de.umd.prod.js",
           "from": "dist/lang/de.umd.prod.js",
           "size": 3270,
-          "sha256": "a372367a26b4bf933bfd0354d5bcdb1999e64271ac631a7f4a0d2762870de8d2"
+          "sha256": "3ddf435f66cdd83497a58090ed0c4be6faef9bcc80527403b22f0d2b0b2f5816"
         },
         {
           "path": "quasar/lang/es.umd.prod.js",
           "from": "dist/lang/es.umd.prod.js",
           "size": 3307,
-          "sha256": "0054c36c896534350d261b3c14d354dd60d40098f53baed08fbcf31d2e3ee0bc"
+          "sha256": "0fa793068f356822a864ab7a54936040ca0526d48dff852ac9e82cb8cb13f0de"
         },
         {
           "path": "quasar/lang/fr.umd.prod.js",
           "from": "dist/lang/fr.umd.prod.js",
           "size": 3488,
-          "sha256": "a50365fc5a8323514a0932b50f4c4ec4262f1eae09de057028218820b67db90b"
+          "sha256": "eb88cbe1264bf024f1082bb7c65d35ee633b4449a92ecdc8ea6463facf42ff7a"
         },
         {
           "path": "quasar/lang/it.umd.prod.js",
           "from": "dist/lang/it.umd.prod.js",
           "size": 3338,
-          "sha256": "c773db7cd909837563604332e1a20a9f82dc0547d5adb10dd5eac9dfc43dfc38"
+          "sha256": "4de2ac1784284f372a43391624acabeca8a4bd7f22a425f810469f886c641733"
         },
         {
           "path": "quasar/lang/pt-BR.umd.prod.js",
           "from": "dist/lang/pt-BR.umd.prod.js",
           "size": 3318,
-          "sha256": "a636a5c8c9eb36beb0c63c4ebcfe20d22f4aae03affcd877357b82ebe146aea8"
+          "sha256": "29dda5d0fc102a7469759ba12efb7510a92e22397e1c99950414b3969f90aa01"
         },
         {
           "path": "quasar/lang/ja.umd.prod.js",
           "from": "dist/lang/ja.umd.prod.js",
           "size": 3427,
-          "sha256": "98de876bc737be85cc053ae5bd5aab8843394e2eff6f59857e1b8301399d1ca9"
+          "sha256": "cd5cbdeb1930f0a7147c0981b0d4a1d843a9d430a613ddb7b313ff6cee319959"
         },
         {
           "path": "quasar/lang/zh-CN.umd.prod.js",
           "from": "dist/lang/zh-CN.umd.prod.js",
           "size": 3117,
-          "sha256": "773355da19ec3ae583deb39c3e0c322847fc988beb1503e3ce6148bdbe5b3a3e"
+          "sha256": "3365871e4c4fe826d9ed89280ed984e4a06c1dfbc7db2b9e623bf5d3fe79c5d0"
         },
         {
           "path": "quasar/lang/ru.umd.prod.js",
           "from": "dist/lang/ru.umd.prod.js",
           "size": 4978,
-          "sha256": "46bb35e1e289cd409c6136d2731ca2e2c9223a42207a1e81bff4cc1f3d10f77e"
+          "sha256": "cb4e70b7ddf2876dc8ab2250dad63a5adda259cde7b015bddb6c68cb8bd2cfd0"
         },
         {
           "path": "quasar/lang/nl.umd.prod.js",
           "from": "dist/lang/nl.umd.prod.js",
           "size": 3166,
-          "sha256": "554a3e965e2c8a448267de881c17ec7896334aa4a25063839874da8e651a8ca3"
+          "sha256": "a6a2b6ba0946fa9197212c0fc4486a5a3ecc2a4fb82d4cff2a068defb1dea005"
         },
         {
           "path": "quasar/icon-set/material-symbols-outlined.umd.prod.js",
           "from": "dist/icon-set/material-symbols-outlined.umd.prod.js",
           "size": 2781,
-          "sha256": "066e73b0b313200951389a328e15cf4045bd946b47f874ea439891d729071399"
+          "sha256": "d5ee7bb7496c00605e6d8011d1d99e01392a6407b015a6564a95fad00af1defd"
         }
       ]
     },
@@ -719,19 +719,19 @@
     {
       "id": "tiptap",
       "name": "Tiptap (with ProseMirror, bundled)",
-      "version": "3.34.0",
+      "version": "3.35.0",
       "license": "MIT",
       "note": "Bundles @tiptap/core, starter-kit (and the extensions it includes), extension-link, extension-image, extension-mention, extension-placeholder, extension-table, extension-table-row, extension-table-cell, extension-table-header, extension-collaboration, extension-collaboration-caret, extensions, suggestion and pm 3.31.4, the prosemirror-* packages, @tiptap/y-tiptap, lib0, @floating-ui/*, linkifyjs, orderedmap, rope-sequence and w3c-keyname: all MIT. yjs and y-protocols are the Yjs library's (libs/yjs), which the bundle reads from the global Yjs. Each license text is below once, with the packages it is the license of.",
-      "source": "https://registry.npmjs.org/@tiptap/core/-/core-3.34.0.tgz",
-      "npm": "@tiptap/core@3.34.0",
-      "tarballIntegrity": "sha512-PwpE5MAXt586AxIO5bW2RyJ3OUXdPfG5M1M5v/LIMCkDwIgRKegx8uERlABoI6575mWqaH/P6Xm+tequJ5UUnw==",
+      "source": "https://registry.npmjs.org/@tiptap/core/-/core-3.35.0.tgz",
+      "npm": "@tiptap/core@3.35.0",
+      "tarballIntegrity": "sha512-jrtRrAfgL7bXd2ecy0T7G4b6ozwzW9h67B3iQsDmgu7PWytkqbrUPFrki6LjyysrxZEK4jqgRMNCvfe2Yx2fKg==",
       "build": "esbuild --bundle --minify --format=iife --global-name=Tiptap --platform=browser --target=es2020 --legal-comments=none of an entry that exports Editor, Extension, Node, Mark, mergeAttributes, StarterKit, Link, Image, Mention, Placeholder, Table, TableRow, TableCell, TableHeader, PluginKey, Collaboration, CollaborationCaret, Y (the yjs namespace), Awareness, encodeAwarenessUpdate, applyAwarenessUpdate and removeAwarenessStates, with yjs and y-protocols aliased to shims that read the global Yjs (libs/yjs/yjs.min.js, loaded first). Exposes the global Tiptap.",
       "files": [
         {
           "path": "tiptap/tiptap.min.js",
           "from": "build",
-          "size": 535388,
-          "sha256": "7a11adef14c8b37f875bc4ac1d44989748556bc6335c70d7cd3985ef20fce486"
+          "size": 536126,
+          "sha256": "e2225e36abad842cf99c63f081e10767794459b2b0f085160111daaa06146b2d"
         }
       ]
     },
@@ -749,8 +749,8 @@
         {
           "path": "codemirror/codemirror.min.js",
           "from": "build",
-          "size": 823441,
-          "sha256": "934c241cfeada348cb4eb51e4267fa74540e7816a00882a1dcb1bc93831cb886"
+          "size": 823850,
+          "sha256": "e235443ecc66ec38fe1232b2d409f06f2c48af9fdc820668d23c5c0ea7a2806b"
         }
       ]
     },
@@ -963,16 +963,16 @@
           "sha256": "cc5515dd950e1a17a24a5062520a6ecb4c0d56a607ff6b6eeb020c9e7420638f"
         },
         {
-          "path": "openlayers/ol-map-PI746Z24.min.js",
+          "path": "openlayers/ol-map-KACKL3OJ.min.js",
           "from": "build",
-          "size": 579442,
-          "sha256": "f7f84c20678917a587eda4f4e4711361e2a1f22f4520df67d7da64978ebf9169"
+          "size": 579653,
+          "sha256": "da499bbb5ed38dabac52243c728a65c65fe9e74c920564cb18af8fafdcb89762"
         },
         {
           "path": "openlayers/ol-map.json",
           "from": "build",
           "size": 115,
-          "sha256": "4d313ae7885dcde2a5a251418b1df112e447dfc8f1a327657c9f8edf67cb3d74"
+          "sha256": "700a98d41c36df5a8322b6c68fdcaf71a6a5e6d5779286851f99a3181e1bfd5a"
         },
         {
           "path": "openlayers/ol-raster-EEJ2SCDQ.min.js",
@@ -990,7 +990,7 @@
           "path": "openlayers/parts.json",
           "from": "build",
           "size": 121,
-          "sha256": "b70242540480e6c4658cb21b8ae45011198451602ecb4d01d85e932d25be8b9c"
+          "sha256": "eaaa47fea8d9a09dc764ea12fbf5c73d571a99c03a74f9f721316bbbbfd1d3df"
         }
       ]
     },

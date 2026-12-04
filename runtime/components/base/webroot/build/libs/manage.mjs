@@ -126,12 +126,29 @@ if (task === 'audit') {
       // update-js <package> <version>. Each is named at its exact version (outdated-js's "Compatible, cooled"): with
       // ranges npm keeps the locked tree's exact peers (Tiptap's core and pm) and refuses the set as conflicting.
       const updates = [];
-      // A pin newer than every cooled release (a --security update) stays.
-      if (all) await eachPin(Object.entries(pins), async ([pkg, pin]) => {
-        const { inMajor } = await releases(pkg, pin);
-        updates.push(pkg + '@' + (inMajor && newer(inMajor, pin) ? inMajor : pin));
-      });
-      else updates.push(name + '@' + args[1]);
+      // A pin newer than every cooled release (a --security update) stays. So does one that a locked package which is
+      // not moving (a top-level pin whose version stays) requires at exactly the pinned version (OpenLayers' pbf): npm would nest a second copy of it.
+      if (all) {
+        const next = {};
+        await eachPin(Object.entries(pins), async ([pkg, pin]) => {
+          const { inMajor } = await releases(pkg, pin);
+          next[pkg] = inMajor && newer(inMajor, pin) ? inMajor : pin;
+        });
+        const exact = {};
+        for (const [path, info] of Object.entries(read(join(cwd, 'package-lock.json')).packages)) {
+          const requirer = path.slice(path.lastIndexOf('node_modules/') + 13);
+          if (path !== 'node_modules/' + requirer || !Object.hasOwn(pins, requirer) || next[requirer] !== pins[requirer]) continue;
+          for (const [pkg, range] of Object.entries({ ...info.dependencies, ...info.peerDependencies }))
+            if (range === pins[pkg]) (exact[pkg] ??= []).push(requirer);
+        }
+        for (const [pkg, pin] of Object.entries(pins)) {
+          if (next[pkg] !== pin && exact[pkg]) {
+            console.log('Keeping', pkg, pin + ':', exact[pkg].join(', '), 'requires it exactly');
+            next[pkg] = pin;
+          }
+          updates.push(pkg + '@' + next[pkg]);
+        }
+      } else updates.push(name + '@' + args[1]);
       npm(['install', '--package-lock-only', '--save-exact', '--ignore-scripts', '--no-audit', '--no-fund',
         ...(security ? [] : ['--before=' + cutoff]), ...updates], cwd);
     }
