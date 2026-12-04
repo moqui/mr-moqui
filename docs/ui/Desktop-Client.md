@@ -475,7 +475,7 @@ you browse stays on this computer (`browser/` in the app's config folder, the ta
 
 A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
 scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
-node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/Autofill-Tools.md#32-isolation-of-a-web-tab),
+node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
 `src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
 no tabs and links open in the system browser.
 
@@ -547,7 +547,7 @@ and Leave; clicking the name brings the call's window back. It goes when the app
 it stays away until you have been back in the app. `Ctrl+Alt+Shift+M` (`⌘⌥⇧M` on a Mac), with any application in
 front, mutes and unmutes the call, or with push-to-talk talks while you hold it. The call reports its state to the
 app (`call_state`, `call_status`); the window and the key only ask the call's page to do what its own buttons do
-(`src/tools/call.rs`, [Autofill-Tools §3.9](../../plans/Autofill-Tools.md#39-calls-the-mini-controls-and-push-to-talk)).
+(`src/tools/call.rs`, [Autofill-Tools §3.9](../../plans/archive/Autofill-Tools.md#39-calls-the-mini-controls-and-push-to-talk)).
 
 ### Screen share
 

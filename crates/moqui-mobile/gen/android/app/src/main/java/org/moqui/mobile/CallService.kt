@@ -187,7 +187,7 @@ class CallService : Service() {
                         flags()
                     )
                     builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangUp))
-                    // Mute or Unmute by the page's microphone (plans/Autofill-Tools.md §3.9, AT7); none with push-to-talk,
+                    // Mute or Unmute by the page's microphone (plans/archive/Autofill-Tools.md §3.9, AT7); none with push-to-talk,
                     // whose press a notification's button cannot hold (the call's screen has Hold to talk)
                     val notice = CallManager.muteNotice(answered.id)
                     if (notice == "mute" || notice == "unmute") {

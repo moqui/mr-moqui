@@ -27,7 +27,7 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 /**
- * The autofill's unlock and picker (plans/Autofill-Tools.md §3.12, AT7), the dataset authentication of
+ * The autofill's unlock and picker (plans/archive/Autofill-Tools.md §3.12, AT7), the dataset authentication of
  * [MoquiAutofillService]: no WebView, its own task. It opens the vault from device memory (the biometric or the lock
  * screen, [KeyVault], asked over this activity), lists the sign-ins Rust's rules give the app or site (src/autofill.rs),
  * and on the person's pick answers the OS one dataset with the username and password, read again and checked against

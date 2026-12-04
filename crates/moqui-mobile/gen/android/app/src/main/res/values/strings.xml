@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">"MR-Moqui"</string>
     <string name="main_activity_title">"MR-Moqui"</string>
-    <!-- the autofill service (plans/Autofill-Tools.md §3.12) -->
+    <!-- the autofill service (plans/archive/Autofill-Tools.md §3.12) -->
     <string name="autofill_label">MR Moqui vault</string>
     <string name="autofill_unlock">Sign in with MR Moqui</string>
     <string name="autofill_pick">Pick a sign-in</string>
@@ -10,7 +10,7 @@
     <string name="autofill_save_username">Username</string>
     <string name="autofill_save_not_now">Not now</string>
     <string name="autofill_saved">Saved in your vault</string>
-    <!-- the Credential Manager provider (plans/Autofill-Tools.md §3.12, §3.13; MoquiCredentialProviderService.kt) -->
+    <!-- the Credential Manager provider (plans/archive/Autofill-Tools.md §3.12, §3.13; MoquiCredentialProviderService.kt) -->
     <string name="credential_unlock">Unlock your MR Moqui vault</string>
     <string name="credential_create_locked">Opens your vault, then asks which vault</string>
     <string name="credential_create_in">In your MR Moqui vault</string>

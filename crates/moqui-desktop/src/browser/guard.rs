@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rules of a web tab (plans/Autofill-Tools.md §3.2): what its frames may ask for, where its page may go, and
+//! The rules of a web tab (plans/archive/Autofill-Tools.md §3.2): what its frames may ask for, where its page may go, and
 //! what an address the user typed is. Pure, so each is tested by table.
 
 use std::net::IpAddr;

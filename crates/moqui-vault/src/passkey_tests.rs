@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The passkey authenticator (plans/Autofill-Tools.md §3.13): what WebAuthn reads of a creation and an assertion, a
+//! The passkey authenticator (plans/archive/Autofill-Tools.md §3.13): what WebAuthn reads of a creation and an assertion, a
 //! signature a relying party verifies with the COSE key, and a key that opens only for its own item.
 
 use p256::ecdsa::signature::Verifier;

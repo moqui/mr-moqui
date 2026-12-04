@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The host's vault session (plans/Autofill-Tools.md §3.5): the one no page reaches, for the app's own tools (the
+//! The host's vault session (plans/archive/Autofill-Tools.md §3.5): the one no page reaches, for the app's own tools (the
 //! quick viewer, a web tab's fill). It is the session of the page [`HOST_PAGE`] in [`Vaults`], so it locks as a
 //! page's does (its idle time, the OS's lock and sleep, sign-out, revocation, another account) and keeps the same
 //! rollback memory, and device memory opens it as it opens a page's.
@@ -53,7 +53,7 @@ pub trait VaultRest: Send + Sync {
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ServerError>;
 
     /// The same with another resource of the server's REST: `path` under `/rest/s1/` (`moqui/wiki/capture`), for the
-    /// app's other tools (a capture, plans/Autofill-Tools.md §3.10). None by default.
+    /// app's other tools (a capture, plans/archive/Autofill-Tools.md §3.10). None by default.
     ///
     /// # Errors
     ///
@@ -169,6 +169,8 @@ fn segment(id: &str) -> String {
 pub struct Held {
     vaults: Vec<HeldVault>,
     items: Vec<HeldItem>,
+    /// When the list was read (epoch millis): [`Vaults::host_refresh`] reads it again past an age.
+    loaded: i64,
 }
 
 struct HeldVault {
@@ -467,6 +469,24 @@ impl Vaults {
         self.load(account, rest, None)
     }
 
+    /// Read the open vaults of `account` again when what the host's session holds of them is older than `max_age_ms`:
+    /// an item or a passkey another device or page made since is then offered. No prompt: the list is ciphertext and
+    /// the session's keys are open. Whether it was read again; `Ok(false)` when it is fresh or the session is locked.
+    ///
+    /// # Errors
+    ///
+    /// The server's refusal of the list (what was held stays), or the session locked meanwhile.
+    pub fn host_refresh(&self, account: &str, rest: &dyn VaultRest, max_age_ms: i64) -> Result<bool, String> {
+        let loaded = moqui_lib::sync::lock(&self.open)
+            .get(&slot(account, HOST_PAGE))
+            .and_then(|entry| entry.host.as_ref())
+            .map(|held| held.loaded);
+        match loaded {
+            Some(loaded) if now_ms() - loaded >= max_age_ms => self.load(account, rest, None).map(|_| true),
+            _ => Ok(false),
+        }
+    }
+
     /// [`Self::host_load`], with `opened` the single-secret vault whose key was just opened.
     fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>) -> Result<Value, String> {
         let list = rest.send("GET", "/vaults", None).map_err(|err| err.to_string())?;
@@ -585,7 +605,11 @@ impl Vaults {
             let entry = open
                 .get_mut(&slot(account, HOST_PAGE))
                 .ok_or("The vault locked while it was read")?;
-            entry.host = Some(Held { vaults, items });
+            entry.host = Some(Held {
+                vaults,
+                items,
+                loaded: now_ms(),
+            });
         }
         Ok(self.host_status(account))
     }
@@ -671,7 +695,7 @@ impl Vaults {
             .collect()
     }
 
-    /// The sign-ins for an Android app's autofill request (plans/Autofill-Tools.md §3.12): a known browser's site
+    /// The sign-ins for an Android app's autofill request (plans/archive/Autofill-Tools.md §3.12): a known browser's site
     /// (`web_domain`, taken from no other app), else the app itself by its package and signing certificates
     /// (`moqui_vault::fill::app`).
     pub fn host_app_matches(
@@ -694,7 +718,7 @@ impl Vaults {
             .collect()
     }
 
-    /// The passkeys of `account`'s host session for the relying party `rp_id` (plans/Autofill-Tools.md §3.13), those
+    /// The passkeys of `account`'s host session for the relying party `rp_id` (plans/archive/Autofill-Tools.md §3.13), those
     /// of `allowed` credential ids when it names any.
     pub fn host_passkeys(&self, account: &str, rp_id: &str, allowed: &[String]) -> Vec<HostItem> {
         self.host_items(account)

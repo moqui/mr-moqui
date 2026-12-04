@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Keep a page (plans/Autofill-Tools.md §3.10): on the user's act in the chrome, the host reads the tab in front's
+//! Keep a page (plans/archive/Autofill-Tools.md §3.10): on the user's act in the chrome, the host reads the tab in front's
 //! selection, or its whole page, in an isolated world of its top document; makes markdown of it in Rust
 //! (`moqui_lib::html_md`: no raw HTML, links absolute, the readable article picked for a whole page); and sends the
 //! markdown, never the page's HTML, to the server's `capture#WikiPage` with the account's key (the host's vault

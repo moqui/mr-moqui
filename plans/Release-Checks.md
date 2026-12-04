@@ -1,6 +1,6 @@
 # Release checks
 
-Status 2026-11-30: plan, first pass; nothing built. It came out of [Autofill-Tools](Autofill-Tools.md), whose web
+Status 2026-11-30: plan, first pass; nothing built. It came out of [Autofill-Tools](archive/Autofill-Tools.md), whose web
 tabs make the desktop app a browser that must keep up with Chromium's security fixes, and it stands alone: it serves
 servers that never open a web tab. It is short on purpose and is worth expanding before it is built: the feed's exact
 format and signing, the pipeline's sources, the component cases and the screens are outlined here, not designed. The
@@ -88,7 +88,7 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   builds; a build of another's names its own in the app.
 - **Without any request,** the app knows its own build date. A build older than a set age says so in the same
   places, so an app that never asks still tells its user to look.
-- **Web tabs** ([Autofill-Tools §3.2](Autofill-Tools.md#32-isolation-of-a-web-tab)): an app that is behind a
+- **Web tabs** ([Autofill-Tools §3.2](archive/Autofill-Tools.md#32-isolation-of-a-web-tab)): an app that is behind a
   `security` release, or past the age, shows a warning in the browser's chrome on every web tab. It does not turn
   them off. A setting can make it do so (links then open the system browser), off by default (D3).
 - **A build with no update feed** (a distribution's package, a build of one's own) reads the product feed for the

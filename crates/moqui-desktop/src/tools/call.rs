@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The call controls (plans/Autofill-Tools.md §3.9): the main window's page tells the host the call it is in
+//! The call controls (plans/archive/Autofill-Tools.md §3.9): the main window's page tells the host the call it is in
 //! (`call_state`: joined, its kind, held, left) and its microphone (`call_status`: muted, push-to-talk, talking, who
 //! speaks), as it tells the counts and presence; the host keeps it here. While a call is live and the main window is
 //! not in front, a small window of the app's own page (`splash/call.html`) stays on top of the other applications
@@ -278,7 +278,7 @@ fn changed(app: &AppHandle, started: bool) {
         let inner = moqui_lib::sync::lock(&calls.inner);
         (inner.live.clone(), inner.dismissed)
     };
-    // the browser's call chip (plans/Autofill-Tools.md §3.9)
+    // the browser's call chip (plans/archive/Autofill-Tools.md §3.9)
     crate::browser::chrome::tell(app);
     if live.is_none() {
         hide_mini(app);

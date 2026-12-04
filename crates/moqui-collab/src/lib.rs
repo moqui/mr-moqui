@@ -1007,7 +1007,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
 }
 
 /// Append `markdown` to the page of `key` (`WikiPage:<id>`) while it is open on this server, as `user_id`, who may
-/// change it (a capture, plans/Autofill-Tools.md §3.10): written into the document, so the next save keeps it, and
+/// change it (a capture, plans/archive/Autofill-Tools.md §3.10): written into the document, so the next save keeps it, and
 /// its update given to the room's clients ([`Event::Update`]). Answers false when the page is not open here: then the
 /// caller writes the page's text, which the next editor to join reads. A page open on another server of a cluster
 /// gets it from the row once this one writes it.

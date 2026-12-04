@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Credential Manager provider's requests as the native half reads them (plans/Autofill-Tools.md §3.12, §3.13):
+//! The Credential Manager provider's requests as the native half reads them (plans/archive/Autofill-Tools.md §3.12, §3.13):
 //! a browser's origin taken only from a known browser, an app's origin made from its signer, the relying party checked
 //! against either, WebAuthn's request JSON read and its response JSON in the desktop's shape.
 

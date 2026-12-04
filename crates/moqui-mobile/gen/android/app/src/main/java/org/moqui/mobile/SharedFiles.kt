@@ -15,7 +15,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * The files and images another app shares to the app (`SEND`, `SEND_MULTIPLE`, plans/Autofill-Tools.md §3.12): each
+ * The files and images another app shares to the app (`SEND`, `SEND_MULTIPLE`, plans/archive/Autofill-Tools.md §3.12): each
  * `content:` address [ShareRules] allows copied to the app's cache (`cache/share`), within its counts and sizes, on a
  * thread of its own (a cloud provider downloads first) while MainActivity stays, whose read grant lasts as long as it
  * does. src/share.rs keeps the copies for the shell's Share to, sends them from there, and deletes them.

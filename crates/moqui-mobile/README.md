@@ -115,7 +115,7 @@ Without the variable, the app has no such filter and takes no web link.
 
 ### Share and autofill
 
-[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7). The Kotlin of both compiles and its rules
+[Autofill-Tools §3.12](../../plans/archive/Autofill-Tools.md#312-android) (AT7). The Kotlin of both compiles and its rules
 have JVM tests (`ShareRules`, `AutofillRules`); it has not yet run on a device (Testing-Needed). Details:
 [Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill).
 
@@ -171,6 +171,8 @@ scripts/android-maps-offline.sh   # acceptance MapsOfflinePackage, when asked: a
                                   # and searched offline, a place saved offline and sent when the network is back
 scripts/android-location-share.sh # acceptance LocationShareWalk's phone half, when asked: a live location share
                                   # confirmed in the app's dialog, sent in the background, stopped by its notification
+scripts/android-autofill.sh       # when asked: the autofill in Chrome, a save, Share to (a note, Files), the
+                                  # Credential Manager provider (a password, a passkey on http://localhost)
 ```
 
 The Kotlin has JVM tests (`./gradlew :app:testUniversalDebugUnitTest` in `gen/android`) and instrumented tests on

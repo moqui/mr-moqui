@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The tools walk (plans/Autofill-Tools.md §3.4, §3.6, §3.8, §3.10; AT4 to AT6): the app, run as `./moq desktop dev` with the node in
+// The tools walk (plans/archive/Autofill-Tools.md §3.4, §3.6, §3.8, §3.10; AT4 to AT6): the app, run as `./moq desktop dev` with the node in
 // process and its DevTools port, fills a sign-in into a web tab only where the rules allow. It serves its own site
 // (site/) on two origins, 127.0.0.1:8621 and localhost:8622 (another site), makes a single-secret vault with one
 // sign-in for the first from the node's page (the page's own vault client), unlocks it in the quick viewer, and checks:

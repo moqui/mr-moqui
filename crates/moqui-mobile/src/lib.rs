@@ -37,7 +37,7 @@
 //!   plans/archive/Comms-Messaging2.md §2, §3), the host they ask of the app, the shell's `sim_*` commands' work, their pushes
 //!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
 //! - [`autofill`] and [`passkey`]: the vault's sign-ins and passkeys to other apps and browsers, by Android's autofill
-//!   service and, from Android 14, its Credential Manager (plans/Autofill-Tools.md §3.12, §3.13).
+//!   service and, from Android 14, its Credential Manager (plans/archive/Autofill-Tools.md §3.12, §3.13).
 
 #[cfg(target_os = "android")]
 mod android;

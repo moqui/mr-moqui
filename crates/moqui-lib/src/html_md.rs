@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! HTML to markdown, for a page captured from the web (plans/Autofill-Tools.md §3.10): the desktop app converts a
+//! HTML to markdown, for a page captured from the web (plans/archive/Autofill-Tools.md §3.10): the desktop app converts a
 //! selection or an article in the host, so a server gets markdown and never a page's HTML.
 //!
 //! The output holds no raw HTML: a tag is never written, and `<` in text is escaped. Headings, paragraphs, line

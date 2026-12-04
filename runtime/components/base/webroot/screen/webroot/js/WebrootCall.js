@@ -2270,7 +2270,7 @@
             call.sendMute();
         },
         // The microphone's tracks on or off: off while muted, and with push-to-talk off but while the talk key or
-        // button is held (plans/Autofill-Tools.md §3.9). A press sends no mute frame: the others see the microphone on
+        // button is held (plans/archive/Autofill-Tools.md §3.9). A press sends no mute frame: the others see the microphone on
         // and hear silence between, as an encrypted call's off track sends.
         applyMic() {
             const stream = state.localStream;
@@ -3094,7 +3094,7 @@
         root.addEventListener("keyup", (event) => call.talkKey(event), true);
         root.addEventListener("blur", () => call.talkUp());
         // the call's side panel is chosen when it opens (wide()); a window made narrow under it (the desktop app's side
-        // column beside a web tab, plans/Autofill-Tools.md §3.3) closes the panel, and the call goes on in its
+        // column beside a web tab, plans/archive/Autofill-Tools.md §3.3) closes the panel, and the call goes on in its
         // floating window
         root.addEventListener("resize", () => call.narrowed());
     }

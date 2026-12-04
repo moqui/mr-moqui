@@ -43,7 +43,7 @@ object KeyVault {
 
     /**
      * An activity of the app's own that asks for the vault key while the app's screen is not shown: the autofill's
-     * unlock (AutofillActivity, plans/Autofill-Tools.md §3.12), while it is in front. It goes before the app's own
+     * unlock (AutofillActivity, plans/archive/Autofill-Tools.md §3.12), while it is in front. It goes before the app's own
      * activity, which is kept while it is in the background too, where a prompt would not show.
      */
     @Volatile var promptActivity: java.lang.ref.WeakReference<android.app.Activity>? = null
@@ -234,7 +234,7 @@ object KeyVault {
      * The person verified now, with no key: BiometricPrompt over `activity` (a strong biometric or the lock screen),
      * waited for up to two minutes; false when they do not confirm, the activity is going, or this is the main thread.
      * The Credential Manager provider asks it before a passkey says its user was verified (CredentialActivity,
-     * plans/Autofill-Tools.md §3.13) when the vault was already open. The activity is named by its caller, not taken
+     * plans/archive/Autofill-Tools.md §3.13) when the vault was already open. The activity is named by its caller, not taken
      * from [promptActivity], which is set only once it is resumed: a call from its onCreate's work would find none.
      */
     @RequiresApi(Build.VERSION_CODES.R)

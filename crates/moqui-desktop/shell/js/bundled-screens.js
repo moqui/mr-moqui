@@ -1706,7 +1706,7 @@ module.exports = {
         }
     },
     methods: {
-        // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
         // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
         onBrowse(event) {
             const detail = (event && event.detail) || {};
@@ -1722,7 +1722,7 @@ module.exports = {
                 if (back) this.setUrl(back);
             }
         },
-        // a web tab's page as the context of quick create (the desktop app's chrome, plans/Autofill-Tools.md §3.10): the kind
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
         // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
         onPageContext(event) {
             const detail = (event && event.detail) || {};
@@ -2475,10 +2475,11 @@ module.exports = {
         }
         // what the host had to tell after the sign-in (an account kept as a personal device's)
         if (this.state && this.state.notice) this.$q.notify({ type: 'info', message: t(this.state.notice), timeout: 12000 });
-        if (moqui.chat) moqui.chat.start(this);
+        // each start on its own: one that throws leaves the rest (the host's words below heard, which wait for it)
+        try { if (moqui.chat) moqui.chat.start(this); } catch (err) { console.error('Chat did not start', err); }
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
-        if (this.callsOn) moqui.call.start(this);
-        this.tellDialAccount();
+        try { if (this.callsOn) moqui.call.start(this); } catch (err) { console.error('Calls did not start', err); }
+        try { this.tellDialAccount(); } catch (err) { console.error('The dial account was not told', err); }
         // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
         // event); before that is there, this one dispatches it
         if (!moqui.sim) moqui.sim = {};

@@ -912,7 +912,7 @@ fn one_time_codes_come_from_the_module_without_the_seed() {
     .contains("HOTP"));
 }
 
-/// plans/Autofill-Tools.md §3.13: a passkey is made in the module, its body opens like any item's with its key wrapped
+/// plans/archive/Autofill-Tools.md §3.13: a passkey is made in the module, its body opens like any item's with its key wrapped
 /// in it, an assertion is refused for another relying party or an item that is no passkey, and a passkey body sealed
 /// with no item key of its own to move its key from is refused.
 #[test]

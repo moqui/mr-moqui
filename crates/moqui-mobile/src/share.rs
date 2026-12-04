@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The share target (plans/Autofill-Tools.md §3.12, AT7): text, links, images and files any app shares to MR Moqui, in
+//! The share target (plans/archive/Autofill-Tools.md §3.12, AT7): text, links, images and files any app shares to MR Moqui, in
 //! every build (MainActivity's `SEND` and `SEND_MULTIPLE` filters; the build's own link hosts still open as links,
 //! `links.rs`). MainActivity copies a share's files to the app's cache (another app's `content:` address only, within
 //! the counts and sizes of `ShareRules.kt`); the share is kept here and the shell is told

@@ -99,7 +99,7 @@ pub fn generate() -> Result<Value, Error> {
     }))
 }
 
-/// A passkey made and used (plans/Autofill-Tools.md §3.13): its credential, COSE key, authenticator data and attestation
+/// A passkey made and used (plans/archive/Autofill-Tools.md §3.13): its credential, COSE key, authenticator data and attestation
 /// object, its wrapped key, and an assertion's ES256 signature (deterministic, RFC 6979).
 fn passkey_vector() -> Result<Value, Error> {
     let mut rng = TestRng::new("vectors passkey");

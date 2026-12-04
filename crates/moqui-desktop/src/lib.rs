@@ -155,7 +155,7 @@ pub fn run() {
             ..
         } if label == "main" => {
             bridge::tell_focus(app, focused);
-            // the call's mini window while the main window is not in front (plans/Autofill-Tools.md §3.9)
+            // the call's mini window while the main window is not in front (plans/archive/Autofill-Tools.md §3.9)
             tools::call::main_focus(app, focused);
         }
         // the web tabs, the chrome and the side panel follow the window's size
@@ -193,7 +193,7 @@ pub fn run() {
 /// browser.
 ///
 /// On Linux a webview covered by another stays `visible` at full rate (`--disable-backgrounding-occluded-windows`): the
-/// app's page under a web tab keeps its call, chat and timers going (plans/Autofill-Tools.md D3). Chromium there takes
+/// app's page under a web tab keeps its call, chat and timers going (plans/archive/Autofill-Tools.md D3). Chromium there takes
 /// an X11 child window that another covers as occluded and hides its page (timers once a second). macOS kept a covered
 /// child webview visible without it (Autofill-Tools §9 item 6), so elsewhere the switch stays off and a window another
 /// application covers still rests its pages; Windows is a check of Testing-Needed. A webview the app hides (`hide()`, a
@@ -341,7 +341,7 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// has no node items and no backups.
 fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show MR Moqui", true, None::<&str>)?;
-    // the quick viewer (plans/Autofill-Tools.md §3.7), also on its global key
+    // the quick viewer (plans/archive/Autofill-Tools.md §3.7), also on its global key
     let quick = MenuItem::with_id(
         app,
         "quick-access",

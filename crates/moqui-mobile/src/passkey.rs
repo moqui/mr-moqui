@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Android Credential Manager provider's native half (plans/Autofill-Tools.md §3.12, §3.13; Android 14 and
+//! The Android Credential Manager provider's native half (plans/archive/Autofill-Tools.md §3.12, §3.13; Android 14 and
 //! later): the Kotlin `MoquiCredentialProviderService` and `CredentialActivity` hand each request here as JSON (the
 //! calling app's package and the SHA-256 of its signing certificates, the origin a privileged browser set, its
 //! clientDataHash, and the WebAuthn request JSON), and the vault's passwords and passkeys are answered through the
@@ -492,10 +492,14 @@ pub(crate) fn assertion_json(signed: &Value, client_json: &str) -> Value {
 
 /// The current account and whether its host session is open: `Err` with the answer to give when it is not signed in.
 fn open_session(core: &Client) -> Result<(String, bool), Value> {
-    let Ok((account, _)) = autofill::session(core) else {
+    let Ok((account, rest)) = autofill::session(core) else {
         return Err(json!({ "signedIn": false, "items": [] }));
     };
     let open = core.vault().host_status(&account)["open"] == json!(true);
+    if open {
+        // a passkey or a vault made on another device or page since the session read its list
+        autofill::refresh(core, &account, &rest);
+    }
     Ok((account, open))
 }
 

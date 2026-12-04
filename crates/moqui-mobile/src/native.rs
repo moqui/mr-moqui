@@ -321,16 +321,18 @@ impl Poster for ProxyPoster<'_> {
     }
 }
 
-/// The autofill service's call `op` (plans/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
+/// The autofill service's call `op` (plans/archive/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
 /// `unlock`, `others` or `addApp`, with the request's JSON and an item; answers JSON, `{"error"}` when refused.
 pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item_id: &str) -> String {
     let core = match core_in(dir) {
         Ok(core) => core,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    // the device memory keys, as the app's start sets them: a process the OS started for the autofill (no app screen
-    // since) had none, and the unlock said device memory did not open the vault
+    // the device memory keys and the vault's sweep (the idle lock, the lock after a sleep, a memory's end and its
+    // check), as the app's start sets them: a process the OS started for the autofill (no app screen since) had
+    // neither, and the unlock said device memory did not open the vault
     crate::keystore::set_vault_memory_keys(&core, dir);
+    moqui_client::vault::start(&core);
     let parsed = serde_json::from_str::<serde_json::Value>(request)
         .ok()
         .and_then(|json| crate::autofill::Request::of(&json));
@@ -357,7 +359,13 @@ pub(crate) fn passkey(dir: &Path, op: &str, request: &str, vault_id: &str, item_
         return crate::passkey::allowlist();
     }
     match core_in(dir) {
-        Ok(core) => crate::passkey::call(&core, op, request, vault_id, item_id).to_string(),
+        Ok(core) => {
+            // the device memory keys and the vault's sweep, as for the autofill: a process the OS started for the
+            // provider alone had neither, and its Unlock closed with the vault still locked
+            crate::keystore::set_vault_memory_keys(&core, dir);
+            moqui_client::vault::start(&core);
+            crate::passkey::call(&core, op, request, vault_id, item_id).to_string()
+        }
         Err(err) => serde_json::json!({ "error": err, "domError": crate::passkey::NOT_ALLOWED }).to_string(),
     }
 }

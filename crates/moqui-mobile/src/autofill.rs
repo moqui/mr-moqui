@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Android autofill service's native half (plans/Autofill-Tools.md §3.12, AT7): the Kotlin `MoquiAutofillService`
+//! The Android autofill service's native half (plans/archive/Autofill-Tools.md §3.12, AT7): the Kotlin `MoquiAutofillService`
 //! hands each request here as JSON (the app's package, the SHA-256 of its signing certificates the package manager
 //! reports, the web domain a browser names), and the rules of `moqui_vault::fill` decide what may be filled, through the
 //! current account's host vault session (`moqui_client::vault::host`, the same as the desktop's tools). The session
@@ -33,6 +33,10 @@ use moqui_client::vault::host::{HttpVaultRest, RestMemory, VaultRest, HOST_PAGE}
 use moqui_client::vault::Restore;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
+
+/// How old the host session's list of the open vaults may be when a fill or the provider asks for matches: past it the
+/// list is read again, so an item or a passkey made on another device or page since is offered.
+pub(crate) const REFRESH_AFTER_MS: i64 = 30_000;
 
 /// The most certificates a request names (an app signed with rotation history has a few).
 const CERTIFICATES_MAX: usize = 8;
@@ -133,16 +137,25 @@ pub(crate) fn unlock(core: &Client) -> Value {
     }
 }
 
+/// The open vaults read again when the host session's list of them is older than [`REFRESH_AFTER_MS`]; a failure is
+/// logged and what was held is answered.
+pub(crate) fn refresh(core: &Client, account: &str, rest: &HttpVaultRest) {
+    if let Err(err) = core.vault().host_refresh(account, rest, REFRESH_AFTER_MS) {
+        log::info!("Autofill: the open vaults were not read again: {err}");
+    }
+}
+
 /// The matches of a request: locked, or each item with its name, username and the URI that matched; the site a known
 /// browser named, else none (the app itself was matched).
 pub(crate) fn matches(core: &Client, request: &Request) -> Value {
-    let Ok((account, _)) = session(core) else {
+    let Ok((account, rest)) = session(core) else {
         return json!({ "signedIn": false, "items": [] });
     };
     let vaults = core.vault();
     if vaults.host_status(&account)["open"] != json!(true) {
         return json!({ "signedIn": true, "locked": true, "items": [], "site": request.site() });
     }
+    refresh(core, &account, &rest);
     let items: Vec<Value> = vaults
         .host_app_matches(
             &account,

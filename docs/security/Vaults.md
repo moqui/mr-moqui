@@ -593,7 +593,7 @@ bundled runtime, so their pages use the browser module from the app's own files.
 
 ### The app's own tools
 
-The desktop app's quick viewer ([Autofill-Tools](../../plans/Autofill-Tools.md#35-the-hosts-vault-session) §3.5,
+The desktop app's quick viewer ([Autofill-Tools](../../plans/archive/Autofill-Tools.md#35-the-hosts-vault-session) §3.5,
 §3.7) uses a session no page can reach, the host's (`moqui_client::vault::host`, the page label `host`): it locks with
 the others (idle time, the OS's lock and sleep, sign-out, revocation, another account) and keeps the same rollback
 memory, and device memory opens it after the same dialog. It reads the item ciphertexts itself with the account's

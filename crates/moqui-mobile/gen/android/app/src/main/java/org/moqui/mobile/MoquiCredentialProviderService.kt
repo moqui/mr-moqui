@@ -32,7 +32,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The vault as an Android Credential Manager provider (plans/Autofill-Tools.md §3.12, §3.13; Android 14 and later):
+ * The vault as an Android Credential Manager provider (plans/archive/Autofill-Tools.md §3.12, §3.13; Android 14 and later):
  * the OS's sign-in sheet offers the vault's passwords and passkeys to apps and to browsers, and its save sheet offers
  * to keep a new passkey or password in an open vault. The OS binds it alone (`BIND_CREDENTIAL_PROVIDER_SERVICE`).
  *

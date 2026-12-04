@@ -570,7 +570,7 @@ pub(crate) fn call_state(
     Ok(())
 }
 
-/// The shell's call `callSessionId`'s microphone (plans/Autofill-Tools.md §3.9, AT7): the call's notification shows
+/// The shell's call `callSessionId`'s microphone (plans/archive/Autofill-Tools.md §3.9, AT7): the call's notification shows
 /// Mute or Unmute by it ([`call_notice`]). The shell's only.
 #[tauri::command(async)]
 pub(crate) fn call_status(
@@ -1079,8 +1079,8 @@ pub(crate) fn opened_links(webview: tauri::Webview, done: Option<Vec<String>>) -
 /// The person's pick in the shell's Share to for a share's files (src/share.rs, `moquiDesktop.shareSend`): `files`
 /// (the user's Files), `note` (today's note in Knowledge, its images) or `drop` (Cancel). The files go from the host
 /// with the current account's key, never through the page. Only for the shell's page.
-#[tauri::command(async)]
-pub(crate) fn share_send(
+#[tauri::command]
+pub(crate) async fn share_send(
     app: AppHandle,
     webview: tauri::Webview,
     nonce: Option<String>,
@@ -1091,8 +1091,13 @@ pub(crate) fn share_send(
     if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
         return Err("Not the shell's page".to_string());
     }
-    let state = moqui_client_tauri::state(&app)?;
-    crate::share::send(&state.core, id, &to)
+    // its posts are reqwest's blocking client: on Tauri's blocking pool, never a runtime worker (there it panicked,
+    // "Cannot drop a runtime in a context where blocking is not allowed", and the shell's Sending never answered)
+    moqui_client_tauri::commands::blocking(move || {
+        let state = moqui_client_tauri::state(&app)?;
+        crate::share::send(&state.core, id, &to)
+    })
+    .await
 }
 
 /// A sign-in to a known site in the app's own screen (src/signin.rs, `moquiDesktop.siteSignIn`): the site's session

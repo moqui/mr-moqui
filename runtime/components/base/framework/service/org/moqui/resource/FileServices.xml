@@ -1416,7 +1416,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="capture" noun="File">
-        <description>A screenshot or a PDF of a web page the desktop app made (plans/Autofill-Tools.md §3.10), or a file
+        <description>A screenshot or a PDF of a web page the desktop app made (plans/archive/Autofill-Tools.md §3.10), or a file
             another app shared to the phone's app (§3.12), kept in the user's personal drive: a capture in its Captures
             folder, named by the page's title and the time; a shared file (fileName) in its Shared folder by its own
             name, with the time when that name is taken. Refused past the drive's quota, as upload#Resource counts. At

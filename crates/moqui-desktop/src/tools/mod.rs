@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's own tools beside the pages (plans/Autofill-Tools.md): the host's vault session ([`host`]) and the quick
+//! The app's own tools beside the pages (plans/archive/Autofill-Tools.md): the host's vault session ([`host`]) and the quick
 //! viewer ([`viewer`]), opened from the tray and a global key ([`keys`]), and the call controls ([`call`]): the
 //! main window's call in a mini window over the other applications, and the global call key. They are the app's
 //! bundled pages with commands of their own, never a server's page, so what they show of the vault does not depend on

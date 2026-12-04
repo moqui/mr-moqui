@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the web tabs keep on this computer (plans/Autofill-Tools.md §3.1, D8): the settings (the app's keys among
+//! What the web tabs keep on this computer (plans/archive/Autofill-Tools.md §3.1, D8): the settings (the app's keys among
 //! them), and each profile's history, bookmarks and the answers to sites' permission requests, as JSON files under
 //! the app's config folder (`browser/`). Nothing of it goes to a server. A private tab keeps nothing.
 

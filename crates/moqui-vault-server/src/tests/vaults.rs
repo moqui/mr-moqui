@@ -500,7 +500,7 @@ fn a_rename_seals_the_header_again_for_a_manager_from_the_revision_read() {
     assert_eq!(alice.call("update#VaultHeader", rename).unwrap()["revision"], json!(2));
 }
 
-/// plans/Autofill-Tools.md §3.4 and D8: a fill or a copy from a vault others share is an event with the item and its
+/// plans/archive/Autofill-Tools.md §3.4 and D8: a fill or a copy from a vault others share is an event with the item and its
 /// own URI; one from a vault the user holds alone is not sent; a non-member's ask names no item; only the two uses.
 #[test]
 fn a_use_is_recorded_for_a_vault_others_share_and_never_for_ones_own() {

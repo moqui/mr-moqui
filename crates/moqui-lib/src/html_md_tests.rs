@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! HTML to markdown (plans/Autofill-Tools.md §3.10), by table: the blocks and marks kept, links made absolute and only
+//! HTML to markdown (plans/archive/Autofill-Tools.md §3.10), by table: the blocks and marks kept, links made absolute and only
 //! of the schemes kept, no raw HTML out, a page's chrome dropped, the article picked.
 
 use url::Url;

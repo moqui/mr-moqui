@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The module's passkey calls (plans/Autofill-Tools.md §3.13, AT8; [`crate::passkey`]): the private key is made and
+//! The module's passkey calls (plans/archive/Autofill-Tools.md §3.13, AT8; [`crate::passkey`]): the private key is made and
 //! used here, and never answered.
 //!
 //! - `passkey_create`: a new `passkey` item of the vault for a relying party and a user: its body sealed (the key in it

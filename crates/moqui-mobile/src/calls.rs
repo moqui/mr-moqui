@@ -228,7 +228,7 @@ pub(crate) fn tell_script(what: &str, json: &str) -> Option<String> {
         "mute" if value.is_boolean() => ("setHostMute", value.to_string()),
         // picture-in-picture's Mute and the call notification's: the page's microphone on or off
         "muteToggle" if value.is_boolean() => ("toggleMute", String::new()),
-        // push-to-talk from a headset's or a hardware key's press and release (plans/Autofill-Tools.md §3.9)
+        // push-to-talk from a headset's or a hardware key's press and release (plans/archive/Autofill-Tools.md §3.9)
         "talk" if value.is_boolean() => (
             "hostAction",
             if value.as_bool() == Some(true) { "\"talk-down\"" } else { "\"talk-up\"" }.to_string(),

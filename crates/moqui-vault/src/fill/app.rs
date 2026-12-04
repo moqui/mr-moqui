@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The fill rules for an app on Android (plans/Autofill-Tools.md §3.12): the OS names to an autofill service the app
+//! The fill rules for an app on Android (plans/archive/Autofill-Tools.md §3.12): the OS names to an autofill service the app
 //! that asks (its package) and, from the package manager, the SHA-256 of its signing certificates; a web view or a
 //! browser may also say the web domain of what it shows.
 //!
@@ -219,7 +219,7 @@ pub fn trusted_web_domain(package: &str, certificates: &[String], web_domain: Op
 
 /// Whether `package` signed by one of `certificates` (fingerprints in any form) is a browser of [`KNOWN_BROWSERS`] by
 /// one of its release signatures: the app whose word on the site it shows is taken, by the autofill service and by the
-/// Credential Manager provider (a browser's WebAuthn origin, plans/Autofill-Tools.md §3.13).
+/// Credential Manager provider (a browser's WebAuthn origin, plans/archive/Autofill-Tools.md §3.13).
 pub fn known_browser(package: &str, certificates: &[String]) -> bool {
     let Some(browser) = KNOWN_BROWSERS.iter().find(|browser| browser.package == package) else {
         return false;

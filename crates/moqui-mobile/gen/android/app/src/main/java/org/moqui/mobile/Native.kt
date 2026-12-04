@@ -2,8 +2,12 @@
 
 package org.moqui.mobile
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 /**
@@ -154,8 +158,28 @@ object Native {
             false
         }
         ready = done
+        watchScreenOff(context.applicationContext)
         return done
     }
+
+    /**
+     * Every vault session locks with the OS's lock (the screen off), in any process of the app: the app's screen locks
+     * it at its onStop, but a process the OS started for the autofill or the Credential Manager provider has none, and
+     * a vault opened there stayed open past the phone's lock. Registered once, with the library.
+     */
+    private fun watchScreenOff(context: Context) {
+        if (screenOffWatched) return
+        screenOffWatched = true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) lockVault()
+            }
+        }
+        // a system broadcast reaches a receiver that is not exported
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private var screenOffWatched = false
 
     /** The app's data directory, whose `client` is the Rust client's (Tauri's app_data_dir). */
     fun dataDir(context: Context): String = context.applicationContext.dataDir.absolutePath

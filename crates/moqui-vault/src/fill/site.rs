@@ -209,7 +209,7 @@ fn adapt(delta: u32, points: u32, first: bool) -> u32 {
 }
 
 /// A host as people read it: each `xn--` label decoded from punycode (RFC 3492), for the chrome to show beside the
-/// ASCII form (plans/Autofill-Tools.md §3.4, "Names"). A label that does not decode stays as it is.
+/// ASCII form (plans/archive/Autofill-Tools.md §3.4, "Names"). A label that does not decode stays as it is.
 pub fn unicode_host(host: &str) -> String {
     host.split('.')
         .map(|label| {

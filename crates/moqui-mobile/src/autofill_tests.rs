@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The autofill service's requests as the native half reads them (plans/Autofill-Tools.md §3.12): a package Android
+//! The autofill service's requests as the native half reads them (plans/archive/Autofill-Tools.md §3.12): a package Android
 //! allows and its certificates, and a site taken only from a known browser; a save's password kept whole, apart from
 //! its JSON, and the website or app a saved sign-in is for.
 

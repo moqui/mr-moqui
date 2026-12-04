@@ -57,7 +57,7 @@ fn this_run() -> bool {
     false
 }
 
-/// Whether this run may have web tabs (plans/Autofill-Tools.md D7, §3.2 rule 5): never where Chromium runs without
+/// Whether this run may have web tabs (plans/archive/Autofill-Tools.md D7, §3.2 rule 5): never where Chromium runs without
 /// its sandbox, where links go to the system browser instead.
 pub(crate) fn web_tabs_allowed() -> bool {
     !this_run()

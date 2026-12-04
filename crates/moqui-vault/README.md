@@ -9,7 +9,7 @@ module overview is the doc comment of `src/lib.rs`.
   `wasm-bindgen`, so a new dependency must build for `wasm32-unknown-unknown` without them).
 - **Features:** `std` (randomness from the OS), `json` (`ops::Session`, the module's JSON calls), `wasm`,
   `test-vectors`, and `fill`: the rules of which items may be filled where (`src/fill/`,
-  [Autofill-Tools §3.4](../../plans/Autofill-Tools.md#34-the-fill-core-and-its-rules)), for the apps only.
+  [Autofill-Tools §3.4](../../plans/archive/Autofill-Tools.md#34-the-fill-core-and-its-rules)), for the apps only.
 - **The Public Suffix List** in `data/` is MPL-2.0 and kept unmodified; `scripts/psl-update.sh` refreshes it
   (`--check` compares versions).
 - **Tests:** `cargo test -p moqui-vault` (add `--features json` for the JSON shapes). The known-answer vectors are

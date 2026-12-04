@@ -3272,7 +3272,7 @@ fn the_apps_webview_client_survives_its_renderer_gone() {
     assert!(clients >= 2, "the app's own WebViewClients are gone: change this check");
 }
 
-/// plans/Autofill-Tools.md §3.12 (AT7), static (the Android build and its device run are on a machine with the
+/// plans/archive/Autofill-Tools.md §3.12 (AT7), static (the Android build and its device run are on a machine with the
 /// toolchain): the vault's autofill service is bound by the OS alone (`BIND_AUTOFILL_SERVICE`), names its settings
 /// resource, and is on only from Android 11, where the vault's device memory key opens; its unlock and picker is not
 /// exported and shows no WebView, and a save request's sign-in reaches it by a token alone; the share target for text,
@@ -3432,7 +3432,7 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
     assert!(service_kotlin.contains(".setAction(ACTION_MUTE)") && service_kotlin.contains("CallManager.muteNotice("));
 }
 
-/// plans/Autofill-Tools.md §3.12, §3.13 (the Credential Manager provider), static: the provider is bound by the OS
+/// plans/archive/Autofill-Tools.md §3.12, §3.13 (the Credential Manager provider), static: the provider is bound by the OS
 /// alone (`BIND_CREDENTIAL_PROVIDER_SERVICE`), found by Credential Manager's intent filter, declares passwords and
 /// passkeys in its `android.credentials.provider` resource, and is on only from Android 14 (API 34); its activity is
 /// not exported and shows no WebView; a browser's origin is read only through `getOrigin` against Rust's allowlist,
