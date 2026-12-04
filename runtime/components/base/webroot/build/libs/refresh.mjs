@@ -693,10 +693,12 @@ licenses/Unicode-3.0.txt, from ${UNICODE_URL}.
     licenseFiles: ['LICENSE'],
   },
   {
-    id: 'mermaid', name: 'Mermaid', npm: 'mermaid', license: 'MIT AND ISC AND BSD-3-Clause AND Apache-2.0',
+    id: 'mermaid', name: 'Mermaid', npm: 'mermaid', license: 'MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND EPL-2.0',
     copy: [],
-    licenseNote: 'Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0.',
-    build: 'esbuild of mermaid.core.mjs with the locked DOMPurify and KaTeX packages',
+    licenseNote: 'Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0. elkjs (the ELK ' +
+      'layout, Mermaid\'s default since 12) is used unmodified under EPL-2.0, of EPL-2.0 OR GPL-3.0-or-later; its source is npm ' +
+      'elkjs at the locked version and https://github.com/kieler/elkjs.',
+    build: 'esbuild of mermaid.core.mjs with the locked DOMPurify, KaTeX and elkjs packages',
     produce: ctx => ctx.esbuildMermaid(),
     licenseFiles: ['LICENSE'],
   },
@@ -1095,7 +1097,8 @@ export const atob = typeof globalThis.atob === 'function' ? globalThis.atob.bind
         if (!text) throw new Error('Missing Mermaid dependency notice for ' + info.name);
         notes.push(info.name + '@' + info.version + '\n' + text);
       }
-      for (const pkg of ['dompurify', 'katex']) {
+      // elkjs carries the EPL-2.0 of the library's license expression: a Mermaid without it needs that expression changed.
+      for (const pkg of ['dompurify', 'katex', 'elkjs']) {
         if (!packageDirs.has('node_modules/' + pkg)) throw new Error('Missing locked Mermaid dependency ' + pkg);
       }
       return [['mermaid/mermaid.min.js', bytes], ['mermaid/NOTICES.txt', Buffer.from(notes.join('\n\n') + '\n')]];

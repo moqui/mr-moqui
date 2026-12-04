@@ -1660,10 +1660,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Mermaid 11.17.2
+## Mermaid 12.3.0
 
-License: MIT AND ISC AND BSD-3-Clause AND Apache-2.0. Source: npm `mermaid@11.17.2`.
-Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0.
+License: MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND EPL-2.0. Source: npm `mermaid@12.3.0`.
+Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0. elkjs (the ELK layout, Mermaid's default since 12) is used unmodified under EPL-2.0, of EPL-2.0 OR GPL-3.0-or-later; its source is npm elkjs at the locked version and https://github.com/kieler/elkjs.
 
 ```text
 --- LICENSE ---

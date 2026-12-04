@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "40c9864e8640ae9cb712c92e57d71547fe170c6028073392eaf4cc45299d5608"
+    "sha256": "92b251ddf745fbd931304e453a9e706a67c0f4a92bf8f1e31919ac748251f4cf"
   },
   "libraries": [
     {
@@ -628,25 +628,25 @@
     {
       "id": "mermaid",
       "name": "Mermaid",
-      "version": "11.17.2",
-      "license": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0",
-      "note": "Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0.",
-      "source": "https://registry.npmjs.org/mermaid/-/mermaid-11.17.2.tgz",
-      "npm": "mermaid@11.17.2",
-      "tarballIntegrity": "sha512-V6K3C8EBdEsPFZXSKMJe6ppQOENxuHARr9GvHX4hh47lAbhMRD9qf4oEK7LoaRQxULMa80/qt5gHO73aCleBBg==",
-      "build": "esbuild of mermaid.core.mjs with the locked DOMPurify and KaTeX packages",
+      "version": "12.3.0",
+      "license": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND EPL-2.0",
+      "note": "Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0. elkjs (the ELK layout, Mermaid's default since 12) is used unmodified under EPL-2.0, of EPL-2.0 OR GPL-3.0-or-later; its source is npm elkjs at the locked version and https://github.com/kieler/elkjs.",
+      "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.3.0.tgz",
+      "npm": "mermaid@12.3.0",
+      "tarballIntegrity": "sha512-4113TdXeLAsMruJ79OpFL5O8+LTFXhQqZ260rF3tgUmiNAtRm4Uume04I+65PRN6yZ69J4f8rVYWW8zRk65UYw==",
+      "build": "esbuild of mermaid.core.mjs with the locked DOMPurify, KaTeX and elkjs packages",
       "files": [
         {
           "path": "mermaid/mermaid.min.js",
           "from": "build",
-          "size": 3498100,
-          "sha256": "e4193824430a5ae58f0ed448b54cf362045c064ab18546fb8f9e09f05d4bf4f6"
+          "size": 5375712,
+          "sha256": "76f33f4de0b79f13ce21806f6eb270f681ce386a2940311ef770c5ed38a9aff4"
         },
         {
           "path": "mermaid/NOTICES.txt",
           "from": "build",
-          "size": 91420,
-          "sha256": "2872009e61feb23c8d5054df18381eeb76b1b7a25538f0747cf86f7cd96fb349"
+          "size": 160400,
+          "sha256": "6cc09e739537698f04f1706f9450abedb73bfc36b617a5bd15b592c9f9520d4e"
         }
       ]
     },
