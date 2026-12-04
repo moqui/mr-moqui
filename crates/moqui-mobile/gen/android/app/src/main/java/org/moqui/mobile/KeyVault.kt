@@ -211,6 +211,8 @@ object KeyVault {
                         activity.mainExecutor,
                         object : BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                // the person is here, awake: a sleep before is not counted against this unlock
+                                Native.noteAwake()
                                 confirmed = result.cryptoObject?.cipher
                                 answered.countDown()
                             }
@@ -258,6 +260,7 @@ object KeyVault {
                         activity.mainExecutor,
                         object : BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                Native.noteAwake()
                                 confirmed = true
                                 answered.countDown()
                             }

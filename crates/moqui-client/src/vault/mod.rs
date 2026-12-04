@@ -43,7 +43,7 @@ pub mod server;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -84,6 +84,23 @@ const ITEM_OPS: [&str; 3] = ["item_open", "item_summary", "item_otp"];
 /// The ops a page makes on a timer, not on the user's word: they do not count as use, so a list of one-time codes left
 /// open still locks at the idle time.
 const PASSIVE_OPS: [&str; 1] = ["item_otp"];
+
+/// How [`Vaults::call_as`] finds its session and counts the call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallMode {
+    /// Only an open session: refused when there is none (a lock came), never one made anew.
+    pub(crate) existing: bool,
+    /// Not the person's use: the idle clock stays where it was (the host reading its vaults again on its own).
+    pub(crate) passive: bool,
+}
+
+impl CallMode {
+    /// A page's call: its session made when there is none, the call its use.
+    pub(crate) const PAGE: CallMode = CallMode {
+        existing: false,
+        passive: false,
+    };
+}
 /// The module's refusals of a call that needs a key the page's session does not hold (`moqui_vault::ops`).
 const LOCKED_REFUSALS: [&str; 2] = ["refused: the personal key is locked", "refused: the vault is locked"];
 /// What such a refusal adds when the app locked the page's session on its own (the phone or computer locked, the app
@@ -156,6 +173,12 @@ pub struct Vaults {
     keys: OnceLock<Box<dyn MemoryKeys>>,
     /// The sweep's thread was started ([`start`]): once for the client, however often a host starts it.
     sweeping: AtomicBool,
+    /// When the sweep began its wait, on the monotonic clock ([`mono_ms`]), or -1 while it works, before it runs, and
+    /// once a late wait locked: a wait far past its period ([`SWEEP_LATE`]) means the process was frozen
+    /// ([`Vaults::lock_if_sweep_late`]).
+    sweep_waiting_since: AtomicI64,
+    /// Each load of the host's vaults takes the next number; a load stores only over an older one's (`host::load`).
+    pub(crate) load_generation: AtomicU64,
 }
 
 /// The time now, epoch millis.
@@ -180,7 +203,38 @@ impl Vaults {
             seen_lock: Mutex::new(()),
             keys: OnceLock::new(),
             sweeping: AtomicBool::new(false),
+            sweep_waiting_since: AtomicI64::new(-1),
+            load_generation: AtomicU64::new(0),
         }
+    }
+
+    /// Lock every session when the sweep's wait has run far past its period ([`SWEEP_LATE`]) on the monotonic clock:
+    /// the process was paused while the device ran (a cached process the OS froze while the phone was locked and
+    /// unlocked with the CPU awake, a suspended VM, a debugger's stop, heavy swapping). The monotonic clock stands
+    /// still while the device sleeps, so a wake is not taken for a freeze: a sleep is the sweep's [`slept`] and the
+    /// hosts' notices. A request the OS just woke the process for checks this before it answers from a session, ahead
+    /// of the sweep's own check; one freeze locks once (the mark goes until the sweep waits again), so an unlock right
+    /// after it stays. It costs an unlock after a freeze. Whether it locked.
+    pub fn lock_if_sweep_late(&self) -> bool {
+        self.lock_if_sweep_late_at(mono_ms())
+    }
+
+    /// [`Self::lock_if_sweep_late`] at the monotonic time `now` ([`mono_ms`]).
+    pub(crate) fn lock_if_sweep_late_at(&self, now: i64) -> bool {
+        let since = self.sweep_waiting_since.load(Ordering::SeqCst);
+        if since < 0 || now.saturating_sub(since) <= SWEEP_LATE.as_millis() as i64 {
+            return false;
+        }
+        if self
+            .sweep_waiting_since
+            .compare_exchange(since, -1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return false;
+        }
+        tracing::info!("The vault's sweep is late (the process was paused): the sessions are locked");
+        self.lock_all();
+        true
     }
 
     /// Where the memory keys are kept: set once by the host. With none, device memory is not offered.
@@ -242,7 +296,21 @@ impl Vaults {
     /// # Errors
     ///
     /// The module's refusal, as its text.
-    pub fn call_at(&self, account: &str, page: &str, op: &str, mut args: Value, now: i64) -> Result<Value, String> {
+    pub fn call_at(&self, account: &str, page: &str, op: &str, args: Value, now: i64) -> Result<Value, String> {
+        self.call_as(account, page, op, args, now, CallMode::PAGE)
+    }
+
+    /// [`Self::call_at`] as `mode` says: whether a session is made when there is none, and whether the call counts as
+    /// the person's use (the idle clock).
+    pub(crate) fn call_as(
+        &self,
+        account: &str,
+        page: &str,
+        op: &str,
+        mut args: Value,
+        now: i64,
+        mode: CallMode,
+    ) -> Result<Value, String> {
         if !memory::plain_name(account) || page.is_empty() {
             return Err("not an account id".to_string());
         }
@@ -287,13 +355,19 @@ impl Vaults {
         moqui_vault::ops::shapes::scrub(&mut args);
         let answer = {
             let mut open = moqui_lib::sync::lock(&self.open);
-            let entry = open.entry(slot(account, page)).or_insert_with(|| Open {
-                session: Session::default(),
-                used: now,
-                memory: None,
-                host: None,
-            });
-            if !PASSIVE_OPS.contains(&op) {
+            let entry = if mode.existing {
+                // a session locked meanwhile is not made again, empty, under the reader's feet
+                open.get_mut(&slot(account, page))
+                    .ok_or_else(|| "The vault locked while it was read".to_string())?
+            } else {
+                open.entry(slot(account, page)).or_insert_with(|| Open {
+                    session: Session::default(),
+                    used: now,
+                    memory: None,
+                    host: None,
+                })
+            };
+            if !mode.passive && !PASSIVE_OPS.contains(&op) {
                 entry.used = now;
             }
             let answer = Zeroizing::new(entry.session.call(&request, &mut OsRng));
@@ -798,6 +872,22 @@ fn item_of(args: &Value) -> Option<(String, String, u64)> {
     Some((vault.to_string(), item.to_string(), revision))
 }
 
+/// The sweep's period.
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// The monotonic clock in millis since the process's first read: it runs while a process is frozen and stands still
+/// while the device sleeps (`Instant`: CLOCK_MONOTONIC on Linux and Android, mach_absolute_time on macOS).
+pub(crate) fn mono_ms() -> i64 {
+    static ORIGIN: OnceLock<std::time::Instant> = OnceLock::new();
+    i64::try_from(ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// A sweep wait this far past its start is a freeze or a suspension: twice the period, so one tick delayed by load
+/// (a busy device, a slow wake-up of the wait) never locks, plus 15 s for a scheduler's worst delay; a frozen cached
+/// process stays frozen for minutes, so it is caught. The sweep's work (a memory check's requests) is not counted:
+/// the clock starts again at each wait.
+const SWEEP_LATE: Duration = Duration::from_secs(2 * 30 + 15);
+
 /// How far the wall clock may run ahead of the monotonic one between two sweeps before it is a sleep.
 const SLEEP_GAP: Duration = Duration::from_secs(60);
 
@@ -846,10 +936,13 @@ pub fn start(client: &Arc<Client>) {
             let mut checked = std::time::Instant::now();
             loop {
                 let (wall_before, before) = (std::time::SystemTime::now(), std::time::Instant::now());
-                if client.wait_stopped(Duration::from_secs(30)) {
+                client.vault().sweep_waiting_since.store(mono_ms(), Ordering::SeqCst);
+                if client.wait_stopped(SWEEP_EVERY) {
                     client.vault().lock_all();
                     return;
                 }
+                // a sleep the clocks show locks every session: one opened in the seconds after the wake, before this
+                // wait ended, is locked once more (where the OS's own notice of the sleep is missing)
                 if slept(
                     std::time::SystemTime::now().duration_since(wall_before).ok(),
                     before.elapsed(),
@@ -857,6 +950,9 @@ pub fn start(client: &Arc<Client>) {
                     tracing::info!("The device slept: the vault sessions are locked");
                     client.vault().lock_all();
                 }
+                // late on the monotonic clock: the process was paused (its clock ran, its threads did not)
+                client.vault().lock_if_sweep_late();
+                client.vault().sweep_waiting_since.store(-1, Ordering::SeqCst);
                 client.vault().sweep_at(now_ms());
                 if checked.elapsed() >= MEMORY_CHECK_EVERY {
                     checked = std::time::Instant::now();
