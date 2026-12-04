@@ -88,7 +88,7 @@ impl Request {
 }
 
 /// The current account, its id and its server's vault REST with its key.
-fn session(core: &Client) -> Result<(String, HttpVaultRest), String> {
+pub(crate) fn session(core: &Client) -> Result<(String, HttpVaultRest), String> {
     let (account, key) = core.current().ok_or("Sign in to a server in the app first")?;
     let key = key.ok_or("This account has no key on this phone: sign in again")?;
     let rest = HttpVaultRest {

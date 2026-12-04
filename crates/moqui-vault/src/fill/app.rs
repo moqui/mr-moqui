@@ -214,8 +214,17 @@ pub fn for_app(package: &str, certificates: &[String], items: &[Vec<ItemUri>]) -
 /// `None` for any other app, whatever it says.
 pub fn trusted_web_domain(package: &str, certificates: &[String], web_domain: Option<&str>) -> Option<String> {
     let domain = web_domain.map(str::trim).filter(|domain| !domain.is_empty())?;
-    let browser = KNOWN_BROWSERS.iter().find(|browser| browser.package == package)?;
-    let signed = certificates
+    known_browser(package, certificates).then(|| domain.to_ascii_lowercase())
+}
+
+/// Whether `package` signed by one of `certificates` (fingerprints in any form) is a browser of [`KNOWN_BROWSERS`] by
+/// one of its release signatures: the app whose word on the site it shows is taken, by the autofill service and by the
+/// Credential Manager provider (a browser's WebAuthn origin, plans/Autofill-Tools.md §3.13).
+pub fn known_browser(package: &str, certificates: &[String]) -> bool {
+    let Some(browser) = KNOWN_BROWSERS.iter().find(|browser| browser.package == package) else {
+        return false;
+    };
+    certificates
         .iter()
         .filter_map(|certificate| fingerprint(certificate))
         .any(|certificate| {
@@ -224,8 +233,7 @@ pub fn trusted_web_domain(package: &str, certificates: &[String], web_domain: Op
                 .iter()
                 .filter_map(|known| fingerprint(known))
                 .any(|known| known == certificate)
-        });
-    signed.then(|| domain.to_ascii_lowercase())
+        })
 }
 
 /// The sign-ins for an app's request (§3.12): for a known browser that names its site, the items for that site

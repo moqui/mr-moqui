@@ -130,6 +130,11 @@ have JVM tests (`ShareRules`, `AutofillRules`); it has not yet run on a device (
   its package and signing certificate, a site only from a known browser) and fills the pick. An app with no sign-in
   can be added to one. An item's code goes to the clipboard marked sensitive. The OS's offer to save a sign-in opens
   the same activity to save it as a new item or a matching item's new password.
+- **Credential Manager provider** (Android 14 and later): `MoquiCredentialProviderService` offers the vault's
+  passwords and passkeys in the OS's sign-in sheet, and saves new ones into an open vault; `CredentialActivity` unlocks
+  and answers (`src/passkey.rs`: a browser's origin only from a known browser, an app's passkey only for a site an item
+  names it for). Turn it on in Settings › Passwords, passkeys & accounts, and in Chrome with "Autofill using another
+  service" ([Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill)).
 - **Calls:** the call's notification has Mute or Unmute by the page's microphone (`call_status`); none with
   push-to-talk, whose Hold to talk is on the call's screen.
 - The start screen is the whole app: the shell shows no account menu. The server's page must offer sign-out.

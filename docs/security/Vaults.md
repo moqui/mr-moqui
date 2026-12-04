@@ -639,6 +639,20 @@ it cannot rewrap, so no key the module did not make is planted. A passkey copied
 The host checks the relying party against the origin Chromium reports (`fill::rp_id_valid`) and makes the client data
 itself. The known-answer vectors have one (`passkey`), which the browser module answers too.
 
+On Android 14 and later the phone app is a Credential Manager provider (`MoquiCredentialProviderService`,
+`crates/moqui-mobile/src/passkey.rs`), so a passkey made in a desktop tab signs in on the phone, in a browser or an
+app, and the vault's passwords are offered in the OS's sign-in sheet too. The OS names the calling app (its package
+and signing certificates). A browser's origin is taken only from a browser on `fill::app`'s known list by a release
+signature: the list is the allowlist given to Android's `getOrigin`, and Rust checks the caller against it again; an
+app that set an origin and is not on it is refused, never taken as an app. The relying party is checked against a
+browser's origin (`fill::rp_id_valid`, so a site's Related Origin Requests are refused), and the browser's own
+clientDataHash is signed. An app's origin is `android:apk-key-hash:` and the SHA-256 of its current signer, and its
+client data is always made in the app (an app's own clientDataHash is ignored, since it could hash any origin).
+Whether an app speaks for a relying party is the site's Digital Asset Links file, which needs a fetch from the site;
+the provider makes none, so it refuses an app's passkey request unless an item of the open vaults names both the app
+(`androidapp://`, as the autofill's "Add this app" writes it) and a website the relying party id covers. Passwords
+follow the autofill's rules. A use of a shared vault's item is recorded; a personal vault's is not.
+
 ## Tests and vectors
 
 `cargo test -p moqui-vault` runs the crate's tests, one for each refusal above, and compares the known-answer

@@ -346,6 +346,19 @@ pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item
     }
 }
 
+/// The Credential Manager provider's call `op` (src/passkey.rs) on the client of `dir`, with the request's JSON and an
+/// item; `allowlist` (the privileged browsers Android's `getOrigin` takes) needs no client. Answers JSON, `{"error",
+/// "domError"}` when refused.
+pub(crate) fn passkey(dir: &Path, op: &str, request: &str, vault_id: &str, item_id: &str) -> String {
+    if op == "allowlist" {
+        return crate::passkey::allowlist();
+    }
+    match core_in(dir) {
+        Ok(core) => crate::passkey::call(&core, op, request, vault_id, item_id).to_string(),
+        Err(err) => serde_json::json!({ "error": err, "domError": crate::passkey::NOT_ALLOWED }).to_string(),
+    }
+}
+
 /// A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`) on the client of `dir`: the
 /// request's JSON, the vault and the item to update (none for a new one), and the [`crate::autofill::Save`] the
 /// password came in apart from the rest; answers `{"saved": true}` or `{"error"}`.
@@ -1353,6 +1366,32 @@ mod entries {
         env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
             let dir = client_dir(&data_dir.try_to_string(env)?);
             let answer = super::autofill(
+                &dir,
+                &op.try_to_string(env)?,
+                &request.try_to_string(env)?,
+                &vault_id.try_to_string(env)?,
+                &item_id.try_to_string(env)?,
+            );
+            env.new_string(answer)
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.passkey(dataDir, op, request, vaultId, itemId)`: the Credential Manager provider's call
+    /// (src/passkey.rs), JSON.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_passkey<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+        op: JString<'caller>,
+        request: JString<'caller>,
+        vault_id: JString<'caller>,
+        item_id: JString<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            let answer = super::passkey(
                 &dir,
                 &op.try_to_string(env)?,
                 &request.try_to_string(env)?,

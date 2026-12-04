@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The incoming call (MT2, CallManager.kt): the ring's notification (asked at run time on Android 13+, once an
         account is signed in), its full-screen screen over the lock screen (Android 14+ lets the user turn it off: a
@@ -58,6 +59,9 @@
     <!-- The vault's device memory key asks for the phone's lock or a biometric through BiometricPrompt (KeyVault.kt),
          which refuses an app without this (a normal permission, granted at install). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- androidx.biometric (a dependency of androidx.credentials, the Credential Manager provider) asks for the old
+         fingerprint permission, for Android 8 and 9's FingerprintManager; the app's prompt is BiometricPrompt alone. -->
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
     <!-- A page's navigator.vibrate (Chat's swipe to reply, Send later's long press, the message sheet): the WebView
          vibrates only for an app that declares this (a normal permission, granted at install), and does nothing
          otherwise. -->
@@ -199,6 +203,30 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.autofill"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+        <!-- The vault as a Credential Manager provider of passwords and passkeys (plans/Autofill-Tools.md §3.12, §3.13,
+            src/passkey.rs): bound by the OS only; from Android 14 (values-v34/bools.xml). -->
+        <service
+            android:name=".MoquiCredentialProviderService"
+            android:enabled="@bool/credential_provider_enabled"
+            android:label="@string/autofill_label"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/credential_provider" />
+        </service>
+        <!-- The provider's entries open this (CredentialActivity.kt): the unlock, a sign-in's answer, a save; its own
+            task, no WebView. -->
+        <activity
+            android:name=".CredentialActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.credential"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 
         <!-- The ring on the screen, over the lock screen; its own task, so it never shows the app's pages. -->

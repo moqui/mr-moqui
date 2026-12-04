@@ -338,6 +338,13 @@ fn a_site_is_taken_only_from_a_known_browser() {
     );
     assert_eq!(trusted_web_domain("com.evil.app", &chrome, Some("bank.example")), None);
     assert_eq!(trusted_web_domain("com.android.chrome", &chrome, None), None);
+    // the same check alone, as the Credential Manager provider asks it of a browser's origin
+    assert!(super::app::known_browser("com.android.chrome", &chrome));
+    assert!(!super::app::known_browser(
+        "com.android.chrome",
+        &[APP_CERT.to_string()]
+    ));
+    assert!(!super::app::known_browser("com.evil.app", &chrome));
     let bank = vec![ItemUri::new("https://bank.example", Match::Domain)];
     let evil_app = vec![ItemUri::new(app_uri("com.evil.app", APP_CERT).unwrap(), Match::Domain)];
     let items = vec![bank, evil_app];
