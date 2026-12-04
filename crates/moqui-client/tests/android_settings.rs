@@ -2151,7 +2151,10 @@ fn a_chat_notification_goes_after_its_reply_on_android_15() {
         "the receiver finishes once, after the work"
     );
     let chats = lex(&read(&java.join("ChatNotifications.kt")));
-    assert!(!chats.code.contains("Thread.sleep("), "no thread waits for Android's post");
+    assert!(
+        !chats.code.contains("Thread.sleep("),
+        "no thread waits for Android's post"
+    );
     let later = body_of(&chats, "fun afterReply(").expect("ChatNotifications.afterReply");
     let reposted = later.find("endReply(context, tag)").expect("posted again first");
     let scheduled = later
@@ -3247,9 +3250,10 @@ fn the_apps_webview_client_survives_its_renderer_gone() {
 /// plans/Autofill-Tools.md §3.12 (AT7), static (the Android build and its device run are on a machine with the
 /// toolchain): the vault's autofill service is bound by the OS alone (`BIND_AUTOFILL_SERVICE`), names its settings
 /// resource, and is on only from Android 11, where the vault's device memory key opens; its unlock and picker is not
-/// exported and shows no WebView; the share target for text is in every build's main manifest (the link hosts' build
-/// file no longer adds one); the Kotlin calls Rust by the names Rust exports; and the call's notification offers Mute
-/// by the page's microphone.
+/// exported and shows no WebView, and a save request's sign-in reaches it by a token alone; the share target for text,
+/// images and files is in every build's main manifest (the link hosts' build file no longer adds one), its files copied
+/// off the main thread within ShareRules (Rust's caps); the Kotlin calls Rust by the names Rust exports; and the call's
+/// notification offers Mute by the page's microphone.
 #[test]
 fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the_rust_expects() {
     let app = android().join("app");
@@ -3281,24 +3285,120 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
         picker.contains("ClipDescription.EXTRA_IS_SENSITIVE"),
         "a code on the clipboard is sensitive"
     );
-    // the share target: SEND text/plain on MainActivity in the main manifest, none in the link hosts' manifest
+    // the share target: SEND of text, images and files and SEND_MULTIPLE of images and files on MainActivity in the
+    // main manifest, none in the link hosts' manifest
     let main_activity = &manifest[manifest.find("android:name=\".MainActivity\"").unwrap()..];
     let main_activity = &main_activity[..main_activity.find("</activity>").unwrap()];
-    assert!(
-        main_activity.contains("android.intent.action.SEND")
-            && main_activity.contains("android:mimeType=\"text/plain\"")
-    );
+    let filter_of = |action: &str| -> String {
+        let at = main_activity
+            .find(&format!("<action android:name=\"{action}\""))
+            .unwrap_or_else(|| panic!("MainActivity takes {action}"));
+        let filter = &main_activity[main_activity[..at].rfind("<intent-filter").unwrap()..];
+        filter[..filter.find("</intent-filter>").unwrap()].to_string()
+    };
+    let send = filter_of("android.intent.action.SEND");
+    let multiple = filter_of("android.intent.action.SEND_MULTIPLE");
+    for (filter, types) in [
+        (&send, &["text/plain", "image/*", "*/*"][..]),
+        (&multiple, &["image/*", "*/*"][..]),
+    ] {
+        let declared = attribute_values(filter, "android:mimeType");
+        for kind in types {
+            assert!(declared.contains(&kind.to_string()), "{kind} in {filter}");
+        }
+    }
     assert!(!read(&app.join("build.gradle.kts")).contains("android.intent.action.SEND"));
+    // a share's files: copied off the main thread, only what ShareRules allows (another app's content: address), its
+    // counts and sizes Rust's, into the folder Rust takes them from
+    let activity_kotlin = read(&kotlin.join("MainActivity.kt"));
+    let shared = &activity_kotlin[activity_kotlin.find("private fun shared(").unwrap()..];
+    let thread_at = shared
+        .find("thread(name = \"moqui-share\")")
+        .expect("the copy's own thread");
+    assert!(shared[thread_at..].contains("SharedFiles.copy(app, streams)"));
+    assert!(
+        !shared[..thread_at].contains("SharedFiles.copy("),
+        "never on the main thread"
+    );
+    let files_kotlin = lex(&read(&kotlin.join("SharedFiles.kt")));
+    let copy = body_of(&files_kotlin, "fun copy(").expect("SharedFiles.copy");
+    let refusal = copy.find("ShareRules.refused(").expect("the refusal");
+    assert!(
+        refusal < copy.find("openInputStream(uri)").expect("the stream read"),
+        "refused before it is read"
+    );
+    assert!(copy.contains("ShareRules.FILES_MAX") && copy.contains("ShareRules.fits("));
+    let rules = read(&kotlin.join("ShareRules.kt"));
+    let share_rs = read(&root().join("crates/moqui-mobile/src/share.rs"));
+    assert!(rules.contains("const val FILES_MAX = 10") && share_rs.contains("pub(crate) const FILES_MAX: usize = 10;"));
+    assert!(
+        rules.contains("const val FILE_MAX = 20L * 1024 * 1024")
+            && share_rs.contains("pub(crate) const FILE_MAX: u64 = 20 * 1024 * 1024;")
+    );
+    assert!(rules.contains("const val DIR = \"share\"") && share_rs.contains("folder == \"share\""));
+    // the save request: the sign-in held in the process by a token, never in the intent; the fill's answer names the
+    // password to save and is a dataset's authentication, whose result is the dataset AutofillActivity answers
+    let service_source = lex(&read(&kotlin.join("MoquiAutofillService.kt")));
+    let save = body_of(&service_source, "override fun onSaveRequest(").expect("onSaveRequest");
+    assert!(
+        save.contains("AutofillSave.hold(picked)") && save.contains("putExtra(AutofillActivity.EXTRA_SAVE, token)")
+    );
+    assert_eq!(
+        save.matches("putExtra(").count(),
+        2,
+        "the intent holds the request and the token alone"
+    );
+    assert!(save.contains("callback.onSuccess(sender)"));
+    let fill = body_of(&service_source, "override fun onFillRequest(").expect("onFillRequest");
+    assert!(fill.contains("setSaveInfo(") && fill.contains("addDataset(locked("));
+    assert!(
+        !fill.contains("response.setAuthentication("),
+        "a response's authentication would need a response back"
+    );
+    // the held sign-in: read while the activity is made anew, dropped when the person leaves or saves, and by a timer
+    // whether or not the activity opened; its password to Rust as bytes apart from the JSON, read on the main thread
+    // under the holder's lock before the worker runs (a drop cannot clear it first), cleared after; the answer to
+    // whichever activity shows the token then
+    assert!(picker.contains("AutofillSave.peek(") && !picker.contains("AutofillSave.take("));
+    assert!(picker.contains("if (!isChangingConfigurations) AutofillSave.drop(token)"));
+    let picker_lexed = lex(&picker);
+    let save_fn = body_of(&picker_lexed, "private fun save(").expect("AutofillActivity.save");
+    let work_at = save_fn.find("Native.work {").expect("the save's worker");
+    assert!(save_fn[..work_at].contains("AutofillSave.passwordBytes(token)"));
+    // the bytes cleared and the answer posted in the worker's finally, an Error from the native call too, so the
+    // token never stays in flight
+    let finally_at = save_fn[work_at..].find("finally {").expect("the worker's finally") + work_at;
+    assert!(save_fn[work_at..].contains("catch (err: Throwable)"));
+    assert!(
+        save_fn[finally_at..].contains("password.fill(0)")
+            && save_fn[finally_at..].contains("AutofillSave.done(token, done)")
+    );
+    assert!(!picker.contains("String(picked.password)"), "no String of the password");
+    assert!(
+        read(&kotlin.join("MoquiAutofillService.kt")).contains("held[token]?.let { AutofillRules.utf8(it.password) }")
+    );
+    let holder = body_of(&service_source, "fun hold(").expect("AutofillSave.hold");
+    assert!(holder.contains("timer.postDelayed({ drop(token) }, KEEP_MS)"));
+    // a rotated app's signers newest first, so Rust pins the current key
+    assert!(read(&kotlin.join("MoquiAutofillService.kt"))
+        .contains("signing.signingCertificateHistory.orEmpty().reversed()"));
+    // the vault key's prompt over the autofill's activity, before the app's own (kept in the background too)
+    assert!(read(&kotlin.join("KeyVault.kt")).contains("promptActivity?.get() ?: CallManager.appActivity()"));
     // the names Rust exports, as Kotlin declares them
     let native = read(&kotlin.join("Native.kt"));
-    assert!(native.contains("external fun shared(text: String, subject: String)"));
+    assert!(native.contains("external fun shared(text: String, subject: String, files: String)"));
     assert!(native.contains(
         "external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?"
     ));
+    assert!(
+        native.contains("external fun autofillSave(")
+            && native.contains("name: String, username: String, password: ByteArray,")
+    );
     let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
     for name in [
         "Java_org_moqui_mobile_Native_shared",
-        "Java_org_moqui_mobile_Native_autofill",
+        "Java_org_moqui_mobile_Native_autofill<",
+        "Java_org_moqui_mobile_Native_autofillSave<",
     ] {
         assert!(rust.contains(name), "{name}");
     }

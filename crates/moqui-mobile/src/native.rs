@@ -321,7 +321,6 @@ impl Poster for ProxyPoster<'_> {
     }
 }
 
-/// Decline the ringing call `id` on the server of `account`, the ring's, with no WebView: what happened, for the log.
 /// The autofill service's call `op` (plans/Autofill-Tools.md §3.12) on the client of `dir`: `matches`, `values`,
 /// `unlock`, `others` or `addApp`, with the request's JSON and an item; answers JSON, `{"error"}` when refused.
 pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item_id: &str) -> String {
@@ -347,6 +346,32 @@ pub(crate) fn autofill(dir: &Path, op: &str, request: &str, vault_id: &str, item
     }
 }
 
+/// A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`) on the client of `dir`: the
+/// request's JSON, the vault and the item to update (none for a new one), and the [`crate::autofill::Save`] the
+/// password came in apart from the rest; answers `{"saved": true}` or `{"error"}`.
+pub(crate) fn autofill_save(
+    dir: &Path,
+    request: &str,
+    vault_id: &str,
+    item_id: &str,
+    save: Result<crate::autofill::Save, String>,
+) -> String {
+    let answer = (|| -> Result<serde_json::Value, String> {
+        let save = save?;
+        let core = core_in(dir)?;
+        let request = serde_json::from_str::<serde_json::Value>(request)
+            .ok()
+            .and_then(|json| crate::autofill::Request::of(&json))
+            .ok_or("not an autofill request")?;
+        crate::autofill::save(&core, &request, vault_id, item_id, &save)
+    })();
+    match answer {
+        Ok(_) => serde_json::json!({ "saved": true }).to_string(),
+        Err(err) => serde_json::json!({ "error": err }).to_string(),
+    }
+}
+
+/// Decline the ringing call `id` on the server of `account`, the ring's, with no WebView: what happened, for the log.
 pub(crate) fn decline_call(dir: &Path, id: &str, account: &str) -> String {
     let Some(id) = calls::call_id(id) else {
         return "not a call id".to_string();
@@ -1295,17 +1320,20 @@ mod entries {
         .resolve::<LogErrorAndDefault>()
     }
 
-    /// `Native.shared(text, subject)`: a text another app shared to this one (src/share.rs).
+    /// `Native.shared(text, subject, files)`: what another app shared to this one (src/share.rs), a text and the files
+    /// MainActivity copied to the cache, as JSON `[{path, name, contentType, size}]`.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_shared<'caller>(
         mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         text: JString<'caller>,
         subject: JString<'caller>,
+        files: JString<'caller>,
     ) {
         env.with_env(|env| -> Result<(), jni::errors::Error> {
-            // the service passes "" for no subject
-            crate::share::received(&text.try_to_string(env)?, &subject.try_to_string(env)?);
+            // the activity passes "" for no subject and "[]" for no file
+            let files = crate::share::files_of(&files.try_to_string(env)?);
+            crate::share::received(&text.try_to_string(env)?, &subject.try_to_string(env)?, files);
             Ok(())
         })
         .resolve::<LogErrorAndDefault>();
@@ -1330,6 +1358,45 @@ mod entries {
                 &request.try_to_string(env)?,
                 &vault_id.try_to_string(env)?,
                 &item_id.try_to_string(env)?,
+            );
+            env.new_string(answer)
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.autofillSave(dataDir, request, vaultId, itemId, name, username, password)`: a sign-in the OS asked to
+    /// save (src/autofill.rs `save`), its password apart from the JSON as UTF-8 bytes, read into a string cleared when
+    /// the call is done (the Kotlin clears its array).
+    #[no_mangle]
+    #[allow(clippy::too_many_arguments)]
+    pub extern "system" fn Java_org_moqui_mobile_Native_autofillSave<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+        request: JString<'caller>,
+        vault_id: JString<'caller>,
+        item_id: JString<'caller>,
+        name: JString<'caller>,
+        username: JString<'caller>,
+        password: JByteArray<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            let save = crate::autofill::Save::password_of(env.convert_byte_array(&password)?)
+                .ok_or_else(|| "The password did not read whole: submit the form again".to_string())
+                .and_then(|password| {
+                    crate::autofill::Save::of(
+                        &name.try_to_string(env).unwrap_or_default(),
+                        &username.try_to_string(env).unwrap_or_default(),
+                        password,
+                    )
+                });
+            let answer = super::autofill_save(
+                &dir,
+                &request.try_to_string(env)?,
+                &vault_id.try_to_string(env)?,
+                &item_id.try_to_string(env)?,
+                save,
             );
             env.new_string(answer)
         })

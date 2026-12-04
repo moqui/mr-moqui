@@ -159,12 +159,21 @@
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/mesh_usb_devices" />
-            <!-- Text and links any app shares (plans/Autofill-Tools.md §3.12, src/share.rs): the shell's Share to; a link to
-                one of a build's own hosts still opens as a link (MainActivity.shared). -->
+            <!-- Text, links, images and files any app shares (plans/Autofill-Tools.md §3.12, src/share.rs): the shell's
+                Share to; a link to one of a build's own hosts still opens as a link (MainActivity.shared). The files are
+                copied by SharedFiles within ShareRules' limits, from another app's content: address only. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

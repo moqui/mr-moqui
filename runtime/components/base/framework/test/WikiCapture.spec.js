@@ -192,6 +192,67 @@ feature("a screenshot or a PDF is kept in the user's Files, and nothing else is"
     }
 })
 
+// a file another app shared to the phone's app (plans/Autofill-Tools.md §3.12, moqui-mobile share.rs), sent as a
+// multipart upload (file) or in base64 (data)
+feature("a shared file is kept in Shared by its own name, of a type on the list whose first bytes say it is one", {
+    when() {
+        const F = "org.moqui.resource.FileServices."
+        const call = (parameters) => {
+            try {
+                const out = ec.service.sync().name(F + "capture#File").parameters(parameters).call() || {}
+                const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
+                ec.message.clearErrors()
+                return Object.assign({}, out, {error})
+            } catch (e) {
+                ec.message.clearErrors()
+                return {error: String(e.message || e)}
+            }
+        }
+        const JPEG = "ÿØÿà" + "\u0000".repeat(12)
+        const photo = call({contentType: "image/jpeg", fileName: "../Beach #1.JPEG",
+            file: uploadedFile("Beach #1.JPEG", JPEG, "image/jpeg", true)})
+        const again = call({contentType: "image/jpeg", fileName: "Beach #1.jpeg",
+            file: uploadedFile("Beach #1.jpeg", JPEG, "image/jpeg", true)})
+        const note = call({contentType: "text/plain", fileName: "notes.exe", file: uploadedFile("notes.exe", "Plain words.\n")})
+        const docx = call({contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            fileName: "Report.docx", data: StringUtilities.base64Encode("PK\u0003\u0004rest")})
+        const liar = call({contentType: "image/jpeg", fileName: "fake.jpg", file: uploadedFile("fake.jpg", "MZ not a picture")})
+        const binary = call({contentType: "text/plain", fileName: "bin.txt", file: uploadedFile("bin.txt", "a\u0000b", "text/plain", true)})
+        const html = call({contentType: "text/html", fileName: "page.html", data: StringUtilities.base64Encode("<html>")})
+        const program = call({contentType: "application/x-msdownload", fileName: "setup.exe", data: StringUtilities.base64Encode("MZ")})
+        // a capture (no fileName) is still a PNG or a PDF only
+        const capture = call({contentType: "image/jpeg", file: uploadedFile("x.jpg", JPEG, "image/jpeg", true), title: "A page"})
+        const drive = ec.service.sync().name(F + "ensure#PersonalDrive").call()
+        const root = ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", drive.driveId).one().rootLocation
+        const size = (path) => {
+            const ref = path ? ec.resource.getLocationReference(root + "/" + path) : null
+            return ref && ref.exists ? Number(ref.getSize()) : 0
+        }
+        return {photo, again, note, docx, liar, binary, html, program, capture, photoSize: size(photo.path), noteSize: size(note.path)}
+    },
+    then({photo, again, note, docx, liar, binary, html, program, capture, photoSize, noteSize}) {
+        // by its own name (an earlier run's file there, with the time), its extension its type's
+        photo.error == ""
+        photo.path.startsWith("Shared/Beach 1")
+        photo.path.endsWith(".jpg")
+        photoSize == 16
+        // never over a file of the same name
+        again.error == ""
+        again.path.startsWith("Shared/Beach 1 ")
+        again.path != photo.path
+        note.path.startsWith("Shared/notes")
+        note.path.endsWith(".txt")
+        noteSize == 13
+        docx.path.startsWith("Shared/Report")
+        docx.path.endsWith(".docx")
+        liar.error.includes("The shared file is not the file it says")
+        binary.error.includes("not the file it says")
+        html.error.includes("not kept in Files")
+        program.error.includes("not kept in Files")
+        capture.error.includes("PNG or a PDF")
+    }
+})
+
 // the desktop keeps a page through /rest/s1/moqui/wiki/capture with the user's key: open to every signed-in user
 // (MOQUI_API_WIKI_CAPTURE), while the wiki's other REST stays MOQUI_API's, the ADMIN group's
 function rest(path, body, method) {

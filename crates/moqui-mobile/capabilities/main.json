@@ -83,6 +83,7 @@
     "allow-fullscreen-orientation",
     "allow-site-sign-in",
     "allow-opened-links",
+    "allow-share-send",
     "allow-sim-state",
     "allow-sim-role-request",
     "allow-sim-sync-set",
