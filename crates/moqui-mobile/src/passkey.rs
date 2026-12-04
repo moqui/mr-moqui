@@ -492,10 +492,14 @@ pub(crate) fn assertion_json(signed: &Value, client_json: &str) -> Value {
 
 /// The current account and whether its host session is open: `Err` with the answer to give when it is not signed in.
 fn open_session(core: &Client) -> Result<(String, bool), Value> {
-    let Ok((account, _)) = autofill::session(core) else {
+    let Ok((account, rest)) = autofill::session(core) else {
         return Err(json!({ "signedIn": false, "items": [] }));
     };
     let open = core.vault().host_status(&account)["open"] == json!(true);
+    if open {
+        // a passkey or a vault made on another device or page since the session read its list
+        autofill::refresh(core, &account, &rest);
+    }
     Ok((account, open))
 }
 

@@ -169,6 +169,8 @@ fn segment(id: &str) -> String {
 pub struct Held {
     vaults: Vec<HeldVault>,
     items: Vec<HeldItem>,
+    /// When the list was read (epoch millis): [`Vaults::host_refresh`] reads it again past an age.
+    loaded: i64,
 }
 
 struct HeldVault {
@@ -467,6 +469,24 @@ impl Vaults {
         self.load(account, rest, None)
     }
 
+    /// Read the open vaults of `account` again when what the host's session holds of them is older than `max_age_ms`:
+    /// an item or a passkey another device or page made since is then offered. No prompt: the list is ciphertext and
+    /// the session's keys are open. Whether it was read again; `Ok(false)` when it is fresh or the session is locked.
+    ///
+    /// # Errors
+    ///
+    /// The server's refusal of the list (what was held stays), or the session locked meanwhile.
+    pub fn host_refresh(&self, account: &str, rest: &dyn VaultRest, max_age_ms: i64) -> Result<bool, String> {
+        let loaded = moqui_lib::sync::lock(&self.open)
+            .get(&slot(account, HOST_PAGE))
+            .and_then(|entry| entry.host.as_ref())
+            .map(|held| held.loaded);
+        match loaded {
+            Some(loaded) if now_ms() - loaded >= max_age_ms => self.load(account, rest, None).map(|_| true),
+            _ => Ok(false),
+        }
+    }
+
     /// [`Self::host_load`], with `opened` the single-secret vault whose key was just opened.
     fn load(&self, account: &str, rest: &dyn VaultRest, opened: Option<&str>) -> Result<Value, String> {
         let list = rest.send("GET", "/vaults", None).map_err(|err| err.to_string())?;
@@ -585,7 +605,11 @@ impl Vaults {
             let entry = open
                 .get_mut(&slot(account, HOST_PAGE))
                 .ok_or("The vault locked while it was read")?;
-            entry.host = Some(Held { vaults, items });
+            entry.host = Some(Held {
+                vaults,
+                items,
+                loaded: now_ms(),
+            });
         }
         Ok(self.host_status(account))
     }

@@ -195,6 +195,51 @@ fn the_host_opens_a_vault_reads_its_items_and_keeps_no_secret() {
     assert_eq!(vaults.host_search(ACCOUNT, "shop.example").len(), 1);
 }
 
+/// An item another page (or device) made after the host read the vault is not held until the host reads it again:
+/// [`Vaults::host_refresh`] reads it past the age it is given, with no secret asked, and not before.
+#[test]
+fn the_host_reads_its_vaults_again_past_an_age() {
+    let vaults = Vaults::new(&dir("refresh"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    assert_eq!(vaults.host_items(ACCOUNT).len(), 3);
+    // another page of the account opens the vault and adds a sign-in, as the server keeps it
+    let other = "other";
+    vaults
+        .call(
+            ACCOUNT,
+            other,
+            "vault_key_password_open",
+            json!({ "vault_id": "v1", "key_version": 1, "wrap": rest.wrap, "password": PASSWORD }),
+        )
+        .unwrap();
+    let body = json!({ "v": 1, "type": "login", "name": "Later", "fields": { "username": "ada.l", "password": "p2" },
+                       "uris": ["https://later.example"] });
+    let sealed = vaults
+        .call(
+            ACCOUNT,
+            other,
+            "item_seal",
+            json!({ "vault_id": "v1", "item_id": "i-later", "key_version": 1, "body": body.to_string() }),
+        )
+        .unwrap();
+    moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": "i-later", "keyVersion": 1, "revision": 1,
+        "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }));
+    vaults.lock_page(ACCOUNT, other);
+    // fresh: not read again
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 60_000), Ok(false));
+    assert_eq!(vaults.host_items(ACCOUNT).len(), 3);
+    // past its age: read again, the new sign-in held, the vault still open
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(true));
+    let items = vaults.host_items(ACCOUNT);
+    assert_eq!(items.len(), 4);
+    assert!(items.iter().any(|item| item.item_id == "i-later"));
+    assert_eq!(vaults.host_status(ACCOUNT)["vaults"][0]["open"], json!(true));
+    // locked: nothing to read
+    vaults.lock_page(ACCOUNT, HOST_PAGE);
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(false));
+}
+
 #[test]
 fn sign_ins_are_found_by_the_frame_s_site() {
     let vaults = Vaults::new(&dir("match"));
