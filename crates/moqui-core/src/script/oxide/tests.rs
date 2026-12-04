@@ -256,7 +256,7 @@ fn values_convert_back_as_on_quickjs() -> Result<(), Error> {
     assert!(matches!(value("new Date(0)")?, Value::Timestamp(_)));
     assert_eq!(value("new Uint8Array([1, 2])")?, Value::Bytes(vec![1, 2]));
     let err = value("(() => 1)").unwrap_err();
-    assert_eq!(err.message(), "cannot convert this value");
+    assert_eq!(err.message(), super::convert::NOT_A_VALUE_FUNCTION);
     let err = value("(() => { var a = []; a.push(a); return a; })()").unwrap_err();
     assert_eq!(err.message(), crate::script::runtime::TOO_DEEP);
     Ok(())
