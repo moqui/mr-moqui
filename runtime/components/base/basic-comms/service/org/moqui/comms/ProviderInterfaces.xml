@@ -235,7 +235,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="fill" noun="Source" type="interface">
         <description>fill-source: a person's or an organization's details for a form of a web page (the desktop app's "Fill
-            from a contact", plans/Autofill-Tools.md §3.8; org.moqui.ui.ShellServices.get#FillRecords calls it). Given text,
+            from a contact", plans/archive/Autofill-Tools.md §3.8; org.moqui.ui.ShellServices.get#FillRecords calls it). Given text,
             the records it finds that the user may see (at most limit; a search may leave the address out); given partyId,
             that one record with its primary email, phone and postal address, or none when the user may not see it (never an
             error: one the user may not see is not found). recordList: each {partyId, label (what the picker shows: the name

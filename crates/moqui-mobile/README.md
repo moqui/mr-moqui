@@ -115,17 +115,26 @@ Without the variable, the app has no such filter and takes no web link.
 
 ### Share and autofill
 
-[Autofill-Tools §3.12](../../plans/Autofill-Tools.md#312-android) (AT7). The Kotlin of both was written and checked
-statically (`crates/moqui-client/tests/android_settings.rs`), not yet run on a device (Testing-Needed).
+[Autofill-Tools §3.12](../../plans/archive/Autofill-Tools.md#312-android) (AT7). The Kotlin of both compiles and its rules
+have JVM tests (`ShareRules`, `AutofillRules`); it has not yet run on a device (Testing-Needed). Details:
+[Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill).
 
-- **Share target:** every build takes text any app shares (`text/plain`); it is kept (`src/share.rs`) and the shell's
-  Share to offers today's note in Knowledge, a task, a chat room (Chat's draft) and a mail. Files and images are not
-  taken yet.
+- **Share target:** every build takes text, images and files any app shares (`SEND`, `SEND_MULTIPLE`). Files are copied
+  to the cache by `SharedFiles`, from another app's `content:` address only, at most 10 of 20 MB each. They are kept
+  (`src/share.rs`), and the shell's Share to offers today's note in Knowledge, a task, a chat room (Chat's draft) and a
+  mail for text. For files it offers Files (`capture#File`, in Shared) and, for images that fit, today's note. The app
+  sends the files itself (`share_send`) and deletes its copies.
 - **Autofill service** (Android 11 and later, where the vault's device memory key opens): `MoquiAutofillService`
   answers the OS one entry, "Sign in with MR Moqui", whose `AutofillActivity` opens the vault from device memory (a
   biometric or the lock screen), lists what the rules allow (`src/autofill.rs` over `moqui_vault::fill::app`: an app by
   its package and signing certificate, a site only from a known browser) and fills the pick. An app with no sign-in
-  can be added to one. An item's code goes to the clipboard marked sensitive.
+  can be added to one. An item's code goes to the clipboard marked sensitive. The OS's offer to save a sign-in opens
+  the same activity to save it as a new item or a matching item's new password.
+- **Credential Manager provider** (Android 14 and later): `MoquiCredentialProviderService` offers the vault's
+  passwords and passkeys in the OS's sign-in sheet, and saves new ones into an open vault; `CredentialActivity` unlocks
+  and answers (`src/passkey.rs`: a browser's origin only from a known browser, an app's passkey only for a site an item
+  names it for). Turn it on in Settings › Passwords, passkeys & accounts, and in Chrome with "Autofill using another
+  service" ([Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill)).
 - **Calls:** the call's notification has Mute or Unmute by the page's microphone (`call_status`); none with
   push-to-talk, whose Hold to talk is on the call's screen.
 - The start screen is the whole app: the shell shows no account menu. The server's page must offer sign-out.
@@ -162,6 +171,8 @@ scripts/android-maps-offline.sh   # acceptance MapsOfflinePackage, when asked: a
                                   # and searched offline, a place saved offline and sent when the network is back
 scripts/android-location-share.sh # acceptance LocationShareWalk's phone half, when asked: a live location share
                                   # confirmed in the app's dialog, sent in the background, stopped by its notification
+scripts/android-autofill.sh       # when asked: the autofill in Chrome, a save, Share to (a note, Files), the
+                                  # Credential Manager provider (a password, a passkey on http://localhost)
 ```
 
 The Kotlin has JVM tests (`./gradlew :app:testUniversalDebugUnitTest` in `gen/android`) and instrumented tests on

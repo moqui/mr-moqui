@@ -142,7 +142,7 @@ function keep(p) {
 }
 
 /**
- * get#RecentCodes (plans/Autofill-Tools.md §3.7): the codes found in texts to the caller's rooms in the last `minutes`
+ * get#RecentCodes (plans/archive/Autofill-Tools.md §3.7): the codes found in texts to the caller's rooms in the last `minutes`
  * (10 by default, 1 to 30), newest first, at most 5, for the desktop's code fill to offer beside a one-time-code field.
  * Only the caller's own rooms, which they have not left; a redacted message or one gone by its expiry is not answered.
  */

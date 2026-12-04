@@ -1327,7 +1327,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="capture" noun="WikiPage">
-        <description>Something read on the web kept in a page (plans/Autofill-Tools.md §3.10): the markdown of a selection,
+        <description>Something read on the web kept in a page (plans/archive/Autofill-Tools.md §3.10): the markdown of a selection,
             an article or a link, made by the desktop app from the page (never its HTML), appended as a section under a
             heading with its source's title, its link and the time, to the page named (wikiPageId, or a path in a space),
             or a new page (parentPath and pageName); with no page named, today's note in the user's notes space (a page
@@ -3533,7 +3533,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="RecentWikiPages">
         <description>The pages the user changed last (their history), newest first, each once, at most limit (10, at most
             50), of the spaces the user may view and never a page hidden from them (get#WikiViewScope): where the desktop
-            app's Keep this page offers to keep (plans/Autofill-Tools.md §3.10). Each with its space, path, name and the
+            app's Keep this page offers to keep (plans/archive/Autofill-Tools.md §3.10). Each with its space, path, name and the
             time of the user's change (milliseconds).</description>
         <in-parameters><parameter name="limit" type="Integer" default="10"/></in-parameters>
         <out-parameters>

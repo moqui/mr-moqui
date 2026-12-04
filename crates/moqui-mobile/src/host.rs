@@ -746,7 +746,8 @@ impl MobileHost {
         current
     }
 
-    /// The shell's load of `url` finished: its document gets the load's nonce.
+    /// The shell's load of `url` finished: its document gets the load's nonce, then the shares still fresh (a share that
+    /// came before the shell was ready, src/share.rs), which only a shell with its nonce is told.
     pub(crate) fn shell_loaded(&self, url: &Url) {
         #[cfg(target_os = "android")]
         {
@@ -760,6 +761,7 @@ impl MobileHost {
         }
         if let Some(nonce) = self.page.shell_loaded(url) {
             self.eval(&nonce_script(&nonce));
+            crate::share::shell_loaded();
         }
     }
 
@@ -800,6 +802,10 @@ impl MobileHost {
         let nonce = self.page.shell_loaded(&url);
         if let Some(nonce) = nonce {
             self.eval(&nonce_script(&nonce));
+            drop(storage);
+            // the shares that came before (the shell's first load waits for this cleanup, so a share that started the
+            // app was told to a shell with no nonce yet, and dropped)
+            crate::share::shell_loaded();
         }
     }
 

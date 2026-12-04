@@ -36,6 +36,8 @@
 //! - [`sim`] and [`screening`]: the phone APK's plugins (features `sim-sms` and `sim-dialer`, `phone` both;
 //!   plans/archive/Comms-Messaging2.md §2, §3), the host they ask of the app, the shell's `sim_*` commands' work, their pushes
 //!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
+//! - [`autofill`] and [`passkey`]: the vault's sign-ins and passkeys to other apps and browsers, by Android's autofill
+//!   service and, from Android 14, its Credential Manager (plans/archive/Autofill-Tools.md §3.12, §3.13).
 
 #[cfg(target_os = "android")]
 mod android;
@@ -51,6 +53,7 @@ mod links;
 mod location;
 mod media;
 mod native;
+mod passkey;
 mod push;
 mod radio;
 mod scheme;
@@ -192,6 +195,7 @@ pub fn run() {
             commands::call_status,
             commands::opened_links,
             commands::site_sign_in,
+            commands::share_send,
             commands::sim_state,
             commands::sim_role_request,
             commands::sim_sync_set,
@@ -370,8 +374,6 @@ fn shell_webview(app: &AppHandle, host: &Arc<MobileHost>) -> tauri::Result<()> {
             if payload.url().origin().ascii_serialization() == SHELL_ORIGIN {
                 load_host.shell_loaded(payload.url());
                 log::info!("moqui-mobile: the shell loaded");
-                // a share that came before the shell was ready (src/share.rs)
-                share::shell_loaded();
             }
         }
     })

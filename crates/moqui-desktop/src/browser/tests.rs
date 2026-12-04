@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The web tabs' rules (plans/Autofill-Tools.md §3.1 to §3.3), one test per rule of §3.2 where it is the host's:
+//! The web tabs' rules (plans/archive/Autofill-Tools.md §3.1 to §3.3), one test per rule of §3.2 where it is the host's:
 //! the app's origins out of reach, where a tab goes, what an address is, the profile's folder, the window's layout,
 //! what is kept on the computer, and the chrome's commands its webview's alone (a web tab's label in none).
 

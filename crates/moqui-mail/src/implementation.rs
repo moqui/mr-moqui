@@ -2929,7 +2929,8 @@ pub(super) fn note_error(text: impl std::fmt::Display) {
 }
 
 /// A failure, not a refusal: the mail server did not answer or the store failed, so a web answer with it is a 500 that
-/// a client tries again (mr-moqui MD5-5).
+/// a client tries again (mr-moqui MD5-5). Only the inbound and sync paths, which the `imap` feature builds, call it.
+#[cfg(feature = "imap")]
 pub(super) fn note_fault(text: impl std::fmt::Display) {
     let text = text.to_string();
     ExecutionContext::with_current(|ctx| ctx.message().add_fault(text));

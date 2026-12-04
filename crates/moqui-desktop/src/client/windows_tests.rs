@@ -91,7 +91,7 @@ fn the_native_vault_is_an_app_windows_command() {
     }
 }
 
-/// plans/Autofill-Tools.md §3.9: the call controls hear of the main window's call only; an app window rings and opens
+/// plans/archive/Autofill-Tools.md §3.9: the call controls hear of the main window's call only; an app window rings and opens
 /// its calls in the main window, so its server page tells the host of none.
 #[test]
 fn only_the_shell_tells_the_host_of_its_call() {
@@ -246,7 +246,7 @@ fn only_app_windows_open_a_screen_in_the_shell_and_leave_it_the_crypto_device() 
 }
 
 /// SEC-CLI-81: each account's app windows have a browser profile of their own, a folder directly under Chromium's
-/// (Chromium makes no profile in a nested one: plans/Autofill-Tools.md §9 item 4) named by the account id; at a start
+/// (Chromium makes no profile in a nested one: plans/archive/Autofill-Tools.md §9 item 4) named by the account id; at a start
 /// the profiles of accounts no longer here go, their web tabs' profiles and browsing with them, and the old nested
 /// folder; the others, the node's, and anything that is not a folder, stay.
 #[test]

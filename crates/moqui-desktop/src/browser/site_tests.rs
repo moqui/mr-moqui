@@ -13,7 +13,7 @@
  */
 
 //! A site's permission requests decided by the answers kept, the answers kept and forgotten, the keys the chrome takes
-//! from a tab, and a site's name shown in both forms (plans/Autofill-Tools.md §3.1, §3.4).
+//! from a tab, and a site's name shown in both forms (plans/archive/Autofill-Tools.md §3.1, §3.4).
 
 use serde_json::json;
 use tauri_runtime_cef::WebKey;

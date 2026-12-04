@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-//! MR Moqui patch: the application's hooks into a browser of web content (a web tab, plans/Autofill-Tools.md §3.1 and
+//! MR Moqui patch: the application's hooks into a browser of web content (a web tab, plans/archive/Autofill-Tools.md §3.1 and
 //! §3.6): a key before the page sees it, the results of a find in the page, a page's permission requests with the
 //! origin that asks, answered now or later, and a server's request for HTTP authentication, answered from the
 //! application's own UI. Each is set with `WebviewBuilderCefExt::web_hooks` and reaches only that webview and its

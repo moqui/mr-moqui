@@ -193,7 +193,7 @@ pub const PROVIDER_HOOKS: [&str; 17] = [
     // transition; Maps' live location, plans/archive/Location-Sharing.md §3.3)
     "shell-indicator",
     // a person's details for a form of a web page: the user's own and the contacts they may see (ShellServices
-    // get#FillRecords, the desktop's "Fill from a contact"; plans/Autofill-Tools.md §3.8)
+    // get#FillRecords, the desktop's "Fill from a contact"; plans/archive/Autofill-Tools.md §3.8)
     "fill-source",
 ];
 

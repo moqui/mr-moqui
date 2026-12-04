@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="FillRecords" transaction="ignore">
         <description>A person's details for a form of a web page (the desktop app's "Fill from a contact", the REST
-            moqui/fill/sources; plans/Autofill-Tools.md §3.8): the user's own first (isSelf true: the account's name and email,
+            moqui/fill/sources; plans/archive/Autofill-Tools.md §3.8): the user's own first (isSelf true: the account's name and email,
             with what the fill-source providers answer for the account's party, its address and phone; labelled by the
             name), then what they find
             for text, each record once, at most limit in all. Given partyId, that one record alone (none when no provider

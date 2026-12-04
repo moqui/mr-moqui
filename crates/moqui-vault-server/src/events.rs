@@ -166,7 +166,7 @@ fn list_vault_events(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("eventList", Value::List(rows.iter().map(event_json).collect()))]))
 }
 
-/// The uses a member's client records of an item (plans/Autofill-Tools.md §3.4), with the words of their event.
+/// The uses a member's client records of an item (plans/archive/Autofill-Tools.md §3.4), with the words of their event.
 const USES: [(&str, &str); 2] = [("VeItemFill", "filled"), ("VeItemCopy", "copied")];
 
 /// The longest URI an event of use keeps, in characters.

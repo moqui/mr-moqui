@@ -449,13 +449,17 @@ pub(crate) fn keep_context(env: &mut jni::Env<'_>, context: &jni::objects::JObje
 }
 
 /// What the shell runs for a plugin's word `what` (letters only, at most 32) with its JSON: `moqui.sim.told(what,
-/// json)`, the page's to read (a carrier call's `simCall`, a thread's `simChanged`); none for a name that is not one.
+/// json)`, the page's to read (a carrier call's `simCall`, a thread's `simChanged`, a share's `shared`); none for a name
+/// that is not one. Before the shell's root listens (`window.moquiSimReady`: the document loaded, its screens still
+/// starting, as a share is told at the shell's load; Chat's `moqui.sim.told` may be there already, its event heard by
+/// no one) the word is kept in `window.moquiSimTold`, which the root tells when it starts.
 pub(crate) fn tell_script(what: &str, json: &Value) -> Option<String> {
     if what.is_empty() || what.len() > 32 || !what.bytes().all(|c| c.is_ascii_alphabetic()) {
         return None;
     }
     Some(format!(
-        "window.moqui && moqui.sim && typeof moqui.sim.told === \"function\" && moqui.sim.told(\"{what}\", {json})"
+        "window.moquiSimReady && window.moqui && moqui.sim && typeof moqui.sim.told === \"function\" \
+         ? moqui.sim.told(\"{what}\", {json}) : (window.moquiSimTold = window.moquiSimTold || []).push([\"{what}\", {json}])"
     ))
 }
 

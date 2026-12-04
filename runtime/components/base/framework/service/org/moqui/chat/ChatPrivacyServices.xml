@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="RecentCodes">
         <description>The codes found in texts to the caller's rooms in the last minutes (default 10, 1 to 30), newest
             first, at most 5: the desktop app's code fill offers them beside a one-time-code field
-            (plans/Autofill-Tools.md §3.7). Only rooms the caller is in; no redacted or expired message.
+            (plans/archive/Autofill-Tools.md §3.7). Only rooms the caller is in; no redacted or expired message.
             Out: codeList [{code, chatRoomId, eventSeq, roomName, sentDate}].</description>
         <in-parameters>
             <parameter name="minutes" type="Integer" default="10"/>

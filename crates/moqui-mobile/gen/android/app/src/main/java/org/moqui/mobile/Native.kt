@@ -2,8 +2,12 @@
 
 package org.moqui.mobile
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 /**
@@ -86,13 +90,30 @@ object Native {
     /** A share no longer sent by the location service: Rust's reporter of it goes too. */
     @JvmStatic external fun forgetLocation(account: String, shareId: String)
     @JvmStatic external fun vaultLock()
-    /** A text another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none. */
-    @JvmStatic external fun shared(text: String, subject: String)
+    /**
+     * What another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none, `files` the
+     * copies [SharedFiles] made, JSON `[{path, name, contentType}]` ("[]" for none).
+     */
+    @JvmStatic external fun shared(text: String, subject: String, files: String)
     /**
      * The autofill service's call (src/autofill.rs): `op` matches, values, unlock, others or addApp, with the request's
      * JSON and an item; answers JSON, `{"error"}` when refused. Never on the main thread: it may ask the server.
      */
     @JvmStatic external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
+     * The Credential Manager provider's call (src/passkey.rs): `op` allowlist, unlock, passwords, passkeys,
+     * createBegin, password, assert, register or saveRequest, with the caller's JSON and an item; answers JSON,
+     * `{"error", "domError"}` when refused. Never on the main thread: it may ask the server.
+     */
+    @JvmStatic external fun passkey(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
+     * A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`): to `itemId`'s password, or
+     * as a new one in `vaultId` when `itemId` is ""; the password apart from the JSON as UTF-8 bytes the caller clears.
+     * Answers `{"saved": true}` or `{"error"}`. Never on the main thread.
+     */
+    @JvmStatic external fun autofillSave(
+        dataDir: String, request: String, vaultId: String, itemId: String, name: String, username: String, password: ByteArray,
+    ): String?
     /**
      * Download `revision` of an account's offline map package ([PackageDownloadWorker], plans/archive/Maps-Offline.md §2.4), on
      * the worker's thread: [PackageDownloadRules.DONE] when it ended (installed, refused, cancelled, stale), or
@@ -137,8 +158,28 @@ object Native {
             false
         }
         ready = done
+        watchScreenOff(context.applicationContext)
         return done
     }
+
+    /**
+     * Every vault session locks with the OS's lock (the screen off), in any process of the app: the app's screen locks
+     * it at its onStop, but a process the OS started for the autofill or the Credential Manager provider has none, and
+     * a vault opened there stayed open past the phone's lock. Registered once, with the library.
+     */
+    private fun watchScreenOff(context: Context) {
+        if (screenOffWatched) return
+        screenOffWatched = true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) lockVault()
+            }
+        }
+        // a system broadcast reaches a receiver that is not exported
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private var screenOffWatched = false
 
     /** The app's data directory, whose `client` is the Rust client's (Tauri's app_data_dir). */
     fun dataDir(context: Context): String = context.applicationContext.dataDir.absolutePath

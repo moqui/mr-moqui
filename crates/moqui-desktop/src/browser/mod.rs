@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Web tabs in the main window (plans/Autofill-Tools.md §3.1 to §3.3). The first tab is the app as it is; every
+//! Web tabs in the main window (plans/archive/Autofill-Tools.md §3.1 to §3.3). The first tab is the app as it is; every
 //! other is a web page in a child webview of the window (`web-<n>`), under the chrome, the app's own bundled page
 //! (`splash/chrome.html`, [`chrome`]) with the tab strip and the address line. With no web tab the window is the app
 //! alone, as before.
@@ -217,7 +217,7 @@ pub(crate) fn browser(app: &AppHandle) -> &Browser {
 }
 
 /// The address of the web tab in front, as its frame events last told it (never a webview's getter, which waits on
-/// the main thread): the quick viewer lists the items for its site first (plans/Autofill-Tools.md §3.7).
+/// the main thread): the quick viewer lists the items for its site first (plans/archive/Autofill-Tools.md §3.7).
 pub(crate) fn front_url(app: &AppHandle) -> Option<String> {
     let tabs = moqui_lib::sync::lock(&browser(app).tabs);
     let front = tabs.front?;
@@ -414,9 +414,12 @@ fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
             site::tab_moved(app, label, Some(&url.origin().ascii_serialization()));
             record(app, label);
         }
+        // CEF 154 fails an HTTP authentication at once, never asking the app (plans/archive/Autofill-Tools.md §9 item 16), so
+        // a site that asks for a sign-in lands here too
         FrameEventKind::NavigationFailed { url } => changed(app, label, |tab| {
             tab.failed = Some(format!(
-                "{} did not open: there is no connection to it, or its certificate is not valid.",
+                "{} did not open: there is no connection to it, its certificate is not valid, or it asks for a sign-in \
+                 the app cannot answer yet (Open in the system browser).",
                 url.host_str().unwrap_or("The page")
             ))
         }),

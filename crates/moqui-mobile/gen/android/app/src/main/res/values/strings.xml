@@ -1,10 +1,31 @@
 <resources>
     <string name="app_name">"MR-Moqui"</string>
     <string name="main_activity_title">"MR-Moqui"</string>
-    <!-- the autofill service (plans/Autofill-Tools.md §3.12) -->
+    <!-- the autofill service (plans/archive/Autofill-Tools.md §3.12) -->
     <string name="autofill_label">MR Moqui vault</string>
     <string name="autofill_unlock">Sign in with MR Moqui</string>
     <string name="autofill_pick">Pick a sign-in</string>
+    <string name="autofill_save">Save this sign-in in your vault</string>
+    <string name="autofill_save_name">Name</string>
+    <string name="autofill_save_username">Username</string>
+    <string name="autofill_save_not_now">Not now</string>
+    <string name="autofill_saved">Saved in your vault</string>
+    <!-- the Credential Manager provider (plans/archive/Autofill-Tools.md §3.12, §3.13; MoquiCredentialProviderService.kt) -->
+    <string name="credential_unlock">Unlock your MR Moqui vault</string>
+    <string name="credential_create_locked">Opens your vault, then asks which vault</string>
+    <string name="credential_create_in">In your MR Moqui vault</string>
+    <string name="credential_create_pick">Save it in which vault?</string>
+    <string name="credential_no_vault">No vault is open to save in</string>
+    <string name="credential_opening">Opening your vault…</string>
+    <string name="credential_not_open">The vault did not open</string>
+    <string name="credential_close">Close</string>
+    <string name="credential_settings_subtitle">Passwords and passkeys</string>
+    <string name="credential_verify_title">Use your passkey</string>
+    <string name="credential_verify_get">Confirm it is you to sign in to %1$s</string>
+    <string name="credential_verify_create">Confirm it is you to make a passkey for %1$s</string>
+    <string name="credential_not_verified">You did not confirm it is you</string>
+    <string name="credential_excluded">Already in your MR Moqui vault</string>
+    <string name="credential_working">Working…</string>
 
     <!-- Notification channels (plans/archive/Comms-Messaging.md §7.4, Channels; ChatNotifications.kt) -->
     <string name="channel_messages">Messages</string>

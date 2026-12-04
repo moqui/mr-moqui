@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's tools (plans/Autofill-Tools.md §3.7): the quick viewer's commands are its webview's alone, and its window
+//! The app's tools (plans/archive/Autofill-Tools.md §3.7): the quick viewer's commands are its webview's alone, and its window
 //! stays on its own page.
 
 use std::collections::BTreeMap;

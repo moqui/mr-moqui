@@ -2151,7 +2151,10 @@ fn a_chat_notification_goes_after_its_reply_on_android_15() {
         "the receiver finishes once, after the work"
     );
     let chats = lex(&read(&java.join("ChatNotifications.kt")));
-    assert!(!chats.code.contains("Thread.sleep("), "no thread waits for Android's post");
+    assert!(
+        !chats.code.contains("Thread.sleep("),
+        "no thread waits for Android's post"
+    );
     let later = body_of(&chats, "fun afterReply(").expect("ChatNotifications.afterReply");
     let reposted = later.find("endReply(context, tag)").expect("posted again first");
     let scheduled = later
@@ -3203,6 +3206,31 @@ fn every_intent_the_app_resolves_is_in_the_manifests_queries() {
     }
 }
 
+/// Each browser whose site the autofill service takes is named in the manifest's `<queries>`: the service reads the
+/// signing certificates of the app it fills (`AutofillFields.certificates`), which Android 11 and later hide from it
+/// otherwise, and a request with none is answered with nothing (on the emulator, Android 16: "AppsFilter: interaction
+/// … org.moqui.mobile -> com.android.chrome BLOCKED", no fill offered in Chrome).
+#[test]
+fn the_autofill_services_browsers_are_in_the_manifests_queries() {
+    let manifest = without_xml_comments(&read(&android().join("app/src/main/AndroidManifest.xml")));
+    let queries = manifest
+        .find("<queries>")
+        .map(|start| {
+            &manifest[start
+                ..manifest[start..]
+                    .find("</queries>")
+                    .map_or(manifest.len(), |end| start + end)]
+        })
+        .unwrap_or("");
+    for browser in moqui_vault::fill::app::KNOWN_BROWSERS {
+        assert!(
+            queries.contains(&format!("<package android:name=\"{}\"", browser.package)),
+            "{} is a known browser of the autofill service but not in the manifest's <queries>",
+            browser.package
+        );
+    }
+}
+
 /// The WebView's renderer gone (a crash, or Android ending it for memory) mid-call: unhandled, the WebView ends the
 /// app's whole process (on the emulator, Android 16: "Force finishing activity", the call's other party left hearing
 /// nothing). The patched WebView client handles it (`onRenderProcessGone` answers true) and makes the activity again.
@@ -3244,12 +3272,13 @@ fn the_apps_webview_client_survives_its_renderer_gone() {
     assert!(clients >= 2, "the app's own WebViewClients are gone: change this check");
 }
 
-/// plans/Autofill-Tools.md §3.12 (AT7), static (the Android build and its device run are on a machine with the
+/// plans/archive/Autofill-Tools.md §3.12 (AT7), static (the Android build and its device run are on a machine with the
 /// toolchain): the vault's autofill service is bound by the OS alone (`BIND_AUTOFILL_SERVICE`), names its settings
 /// resource, and is on only from Android 11, where the vault's device memory key opens; its unlock and picker is not
-/// exported and shows no WebView; the share target for text is in every build's main manifest (the link hosts' build
-/// file no longer adds one); the Kotlin calls Rust by the names Rust exports; and the call's notification offers Mute
-/// by the page's microphone.
+/// exported and shows no WebView, and a save request's sign-in reaches it by a token alone; the share target for text,
+/// images and files is in every build's main manifest (the link hosts' build file no longer adds one), its files copied
+/// off the main thread within ShareRules (Rust's caps); the Kotlin calls Rust by the names Rust exports; and the call's
+/// notification offers Mute by the page's microphone.
 #[test]
 fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the_rust_expects() {
     let app = android().join("app");
@@ -3281,28 +3310,233 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
         picker.contains("ClipDescription.EXTRA_IS_SENSITIVE"),
         "a code on the clipboard is sensitive"
     );
-    // the share target: SEND text/plain on MainActivity in the main manifest, none in the link hosts' manifest
+    // the share target: SEND of text, images and files and SEND_MULTIPLE of images and files on MainActivity in the
+    // main manifest, none in the link hosts' manifest
     let main_activity = &manifest[manifest.find("android:name=\".MainActivity\"").unwrap()..];
     let main_activity = &main_activity[..main_activity.find("</activity>").unwrap()];
-    assert!(
-        main_activity.contains("android.intent.action.SEND")
-            && main_activity.contains("android:mimeType=\"text/plain\"")
-    );
+    let filter_of = |action: &str| -> String {
+        let at = main_activity
+            .find(&format!("<action android:name=\"{action}\""))
+            .unwrap_or_else(|| panic!("MainActivity takes {action}"));
+        let filter = &main_activity[main_activity[..at].rfind("<intent-filter").unwrap()..];
+        filter[..filter.find("</intent-filter>").unwrap()].to_string()
+    };
+    let send = filter_of("android.intent.action.SEND");
+    let multiple = filter_of("android.intent.action.SEND_MULTIPLE");
+    for (filter, types) in [
+        (&send, &["text/plain", "image/*", "*/*"][..]),
+        (&multiple, &["image/*", "*/*"][..]),
+    ] {
+        let declared = attribute_values(filter, "android:mimeType");
+        for kind in types {
+            assert!(declared.contains(&kind.to_string()), "{kind} in {filter}");
+        }
+    }
     assert!(!read(&app.join("build.gradle.kts")).contains("android.intent.action.SEND"));
+    // a share's files: copied off the main thread, only what ShareRules allows (another app's content: address), its
+    // counts and sizes Rust's, into the folder Rust takes them from
+    let activity_kotlin = read(&kotlin.join("MainActivity.kt"));
+    let shared = &activity_kotlin[activity_kotlin.find("private fun shared(").unwrap()..];
+    let thread_at = shared
+        .find("thread(name = \"moqui-share\")")
+        .expect("the copy's own thread");
+    assert!(shared[thread_at..].contains("SharedFiles.copy(app, streams)"));
+    assert!(
+        !shared[..thread_at].contains("SharedFiles.copy("),
+        "never on the main thread"
+    );
+    let files_kotlin = lex(&read(&kotlin.join("SharedFiles.kt")));
+    let copy = body_of(&files_kotlin, "fun copy(").expect("SharedFiles.copy");
+    let refusal = copy.find("ShareRules.refused(").expect("the refusal");
+    assert!(
+        refusal < copy.find("openInputStream(uri)").expect("the stream read"),
+        "refused before it is read"
+    );
+    assert!(copy.contains("ShareRules.FILES_MAX") && copy.contains("ShareRules.fits("));
+    let rules = read(&kotlin.join("ShareRules.kt"));
+    let share_rs = read(&root().join("crates/moqui-mobile/src/share.rs"));
+    assert!(rules.contains("const val FILES_MAX = 10") && share_rs.contains("pub(crate) const FILES_MAX: usize = 10;"));
+    assert!(
+        rules.contains("const val FILE_MAX = 20L * 1024 * 1024")
+            && share_rs.contains("pub(crate) const FILE_MAX: u64 = 20 * 1024 * 1024;")
+    );
+    assert!(rules.contains("const val DIR = \"share\"") && share_rs.contains("folder == \"share\""));
+    // the save request: the sign-in held in the process by a token, never in the intent; the fill's answer names the
+    // password to save and is a dataset's authentication, whose result is the dataset AutofillActivity answers
+    let service_source = lex(&read(&kotlin.join("MoquiAutofillService.kt")));
+    let save = body_of(&service_source, "override fun onSaveRequest(").expect("onSaveRequest");
+    assert!(
+        save.contains("AutofillSave.hold(picked)") && save.contains("putExtra(AutofillActivity.EXTRA_SAVE, token)")
+    );
+    assert_eq!(
+        save.matches("putExtra(").count(),
+        2,
+        "the intent holds the request and the token alone"
+    );
+    assert!(save.contains("callback.onSuccess(sender)"));
+    let fill = body_of(&service_source, "override fun onFillRequest(").expect("onFillRequest");
+    assert!(fill.contains("setSaveInfo(") && fill.contains("addDataset(locked("));
+    assert!(
+        !fill.contains("response.setAuthentication("),
+        "a response's authentication would need a response back"
+    );
+    // the held sign-in: read while the activity is made anew, dropped when the person leaves or saves, and by a timer
+    // whether or not the activity opened; its password to Rust as bytes apart from the JSON, read on the main thread
+    // under the holder's lock before the worker runs (a drop cannot clear it first), cleared after; the answer to
+    // whichever activity shows the token then
+    assert!(picker.contains("AutofillSave.peek(") && !picker.contains("AutofillSave.take("));
+    assert!(picker.contains("if (!isChangingConfigurations) AutofillSave.drop(token)"));
+    let picker_lexed = lex(&picker);
+    let save_fn = body_of(&picker_lexed, "private fun save(").expect("AutofillActivity.save");
+    let work_at = save_fn.find("Native.work {").expect("the save's worker");
+    assert!(save_fn[..work_at].contains("AutofillSave.passwordBytes(token)"));
+    // the bytes cleared and the answer posted in the worker's finally, an Error from the native call too, so the
+    // token never stays in flight
+    let finally_at = save_fn[work_at..].find("finally {").expect("the worker's finally") + work_at;
+    assert!(save_fn[work_at..].contains("catch (err: Throwable)"));
+    assert!(
+        save_fn[finally_at..].contains("password.fill(0)")
+            && save_fn[finally_at..].contains("AutofillSave.done(token, done)")
+    );
+    assert!(!picker.contains("String(picked.password)"), "no String of the password");
+    assert!(
+        read(&kotlin.join("MoquiAutofillService.kt")).contains("held[token]?.let { AutofillRules.utf8(it.password) }")
+    );
+    let holder = body_of(&service_source, "fun hold(").expect("AutofillSave.hold");
+    assert!(holder.contains("timer.postDelayed({ drop(token) }, KEEP_MS)"));
+    // a rotated app's signers newest first, so Rust pins the current key
+    assert!(read(&kotlin.join("MoquiAutofillService.kt"))
+        .contains("signing.signingCertificateHistory.orEmpty().reversed()"));
+    // the vault key's prompt over the autofill's activity, before the app's own (kept in the background too)
+    assert!(read(&kotlin.join("KeyVault.kt")).contains("promptActivity?.get() ?: CallManager.appActivity()"));
     // the names Rust exports, as Kotlin declares them
     let native = read(&kotlin.join("Native.kt"));
-    assert!(native.contains("external fun shared(text: String, subject: String)"));
+    assert!(native.contains("external fun shared(text: String, subject: String, files: String)"));
     assert!(native.contains(
         "external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?"
     ));
+    assert!(
+        native.contains("external fun autofillSave(")
+            && native.contains("name: String, username: String, password: ByteArray,")
+    );
     let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
     for name in [
         "Java_org_moqui_mobile_Native_shared",
-        "Java_org_moqui_mobile_Native_autofill",
+        "Java_org_moqui_mobile_Native_autofill<",
+        "Java_org_moqui_mobile_Native_autofillSave<",
     ] {
         assert!(rust.contains(name), "{name}");
     }
     assert!(read(&kotlin.join("CallManager.kt")).contains("fun pageCallMute(id: String, notice: String)"));
     let service_kotlin = read(&kotlin.join("CallService.kt"));
     assert!(service_kotlin.contains(".setAction(ACTION_MUTE)") && service_kotlin.contains("CallManager.muteNotice("));
+}
+
+/// plans/archive/Autofill-Tools.md §3.12, §3.13 (the Credential Manager provider), static: the provider is bound by the OS
+/// alone (`BIND_CREDENTIAL_PROVIDER_SERVICE`), found by Credential Manager's intent filter, declares passwords and
+/// passkeys in its `android.credentials.provider` resource, and is on only from Android 14 (API 34); its activity is
+/// not exported and shows no WebView; a browser's origin is read only through `getOrigin` against Rust's allowlist,
+/// and an app that set an origin without being on it is said to Rust as refused; the entries' pending intents are
+/// mutable (the OS adds the request) and never one-shot; the Kotlin calls Rust by the name Rust exports.
+#[test]
+fn the_credential_provider_is_bound_by_the_os_alone_from_android_14() {
+    let app = android().join("app");
+    let main = app.join("src/main");
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    let service_at = manifest
+        .find("android:name=\".MoquiCredentialProviderService\"")
+        .expect("the credential provider");
+    let service = &manifest[manifest[..service_at].rfind("<service").unwrap()..];
+    let service = &service[..service.find("</service>").unwrap()];
+    assert_eq!(
+        attribute_values(service, "android:permission"),
+        ["android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"]
+    );
+    assert!(service.contains("<action android:name=\"android.service.credentials.CredentialProviderService\""));
+    let meta = start_tags(service, "meta-data");
+    assert!(meta.iter().any(|tag| {
+        attribute_values(tag, "android:name") == ["android.credentials.provider"]
+            && attribute_values(tag, "android:resource") == ["@xml/credential_provider"]
+    }));
+    assert_eq!(
+        attribute_values(service, "android:enabled"),
+        ["@bool/credential_provider_enabled"]
+    );
+    let provider = without_xml_comments(&read(&main.join("res/xml/credential_provider.xml")));
+    assert!(provider.contains("<credential-provider"));
+    assert!(provider.contains("<capability name=\"android.credentials.TYPE_PASSWORD_CREDENTIAL\""));
+    assert!(provider.contains("<capability name=\"androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL\""));
+    let off = without_xml_comments(&read(&main.join("res/values/bools.xml")));
+    assert!(off.contains("<bool name=\"credential_provider_enabled\">false</bool>"));
+    let on = without_xml_comments(&read(&main.join("res/values-v34/bools.xml")));
+    assert!(on.contains("<bool name=\"credential_provider_enabled\">true</bool>"));
+    for older in ["values-v30", "values-v31", "values-v33"] {
+        let path = main.join("res").join(older).join("bools.xml");
+        if path.exists() {
+            assert!(
+                !read(&path).contains("credential_provider_enabled"),
+                "on only from API 34: {older}"
+            );
+        }
+    }
+    let activity_at = manifest
+        .find("android:name=\".CredentialActivity\"")
+        .expect("the provider's activity");
+    let activity = &manifest[manifest[..activity_at].rfind("<activity").unwrap()..];
+    let activity = &activity[..activity.find("/>").unwrap()];
+    assert_eq!(attribute_values(activity, "android:exported"), ["false"]);
+    assert!(!activity.contains("<intent-filter"));
+    let gradle = read(&app.join("build.gradle.kts"));
+    assert!(gradle.contains("implementation(\"androidx.credentials:credentials:"));
+    assert!(
+        !gradle.contains("credentials-play-services-auth"),
+        "the provider needs no Google Play services"
+    );
+    let kotlin = main.join("java/org/moqui/mobile");
+    let activity_kotlin = read(&kotlin.join("CredentialActivity.kt"));
+    assert!(
+        !activity_kotlin.contains("android.webkit"),
+        "the activity shows no WebView"
+    );
+    assert!(activity_kotlin.contains("ObscuredTouches.refuse(window.decorView)"));
+    assert!(activity_kotlin.contains("@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)"));
+    let service_kotlin = read(&kotlin.join("MoquiCredentialProviderService.kt"));
+    assert!(service_kotlin.contains("@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)"));
+    // the origin only by getOrigin against Rust's allowlist; a caller that set one and is not on it is refused
+    let service_lexed = lex(&service_kotlin);
+    let caller = body_of(&service_lexed, "fun json(").expect("CredentialCaller.json");
+    assert!(caller.contains("info.getOrigin(allowlist(context))"));
+    assert!(
+        caller.contains("catch (err: IllegalStateException)") && caller.contains("json.put(\"originRefused\", true)")
+    );
+    assert!(service_kotlin.contains("Native.passkey(Native.dataDir(context), \"allowlist\""));
+    // the pending intents: mutable, so the OS can add the request, and not one-shot (a pick may be made again)
+    let pending = body_of(&service_lexed, "fun pending(").expect("CredentialEntries.pending");
+    assert!(pending.contains("PendingIntent.FLAG_MUTABLE"));
+    assert!(!service_kotlin.contains("FLAG_ONE_SHOT"));
+    assert!(pending.contains("CredentialRules.requestCode("));
+    assert!(
+        pending.contains(".setIdentifier(CredentialRules.identifier(mode, kind, vaultId, itemId, option))"),
+        "each entry its own pending intent, whatever the request code's hash"
+    );
+    // the passkey says its user was verified only after a verification at this use, and an operation runs once over
+    // a remake of the activity
+    let activity_lexed = lex(&activity_kotlin);
+    let verified = body_of(&activity_lexed, "private fun verified(").expect("CredentialActivity.verified");
+    // the prompt over this activity, named, not KeyVault.promptActivity (set only once it is resumed)
+    assert!(verified.contains("if (unlockedHere) return true") && verified.contains("KeyVault.verify(this, reason)"));
+    assert!(activity_kotlin.contains("CredentialFlight.begin(token)"));
+    assert!(activity_kotlin.contains("CredentialFlight.attach(token, this)?.let { end(it); return }"));
+    assert!(attribute_values(activity, "android:configChanges")
+        .first()
+        .is_some_and(|changes| changes.contains("orientation") && changes.contains("screenSize")));
+    assert!(read(&root().join("crates/moqui-mobile/src/passkey.rs"))
+        .contains("let user_verified = json[\"userVerified\"] == json!(true);"));
+    // the name Rust exports, as Kotlin declares it
+    let native = read(&kotlin.join("Native.kt"));
+    assert!(native.contains(
+        "external fun passkey(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?"
+    ));
+    let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
+    assert!(rust.contains("Java_org_moqui_mobile_Native_passkey<"));
 }

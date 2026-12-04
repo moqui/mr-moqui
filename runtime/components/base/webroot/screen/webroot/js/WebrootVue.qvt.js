@@ -11404,11 +11404,11 @@
             this.loadShellData();
             this.shellKeysOff = keymap.registerScope("global", this.shellKeyBindings());
             root.document.addEventListener("keydown", this.onShellKeydown);
-            // the desktop app's side panel (plans/Autofill-Tools.md §3.3): beside a web tab this page is a column, where
+            // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this page is a column, where
             // the tray opens (on a count's tab when one was picked, else its last); the whole window again, a tray it
             // opened closes
             root.addEventListener("moqui-browse", this.onBrowse);
-            // a web tab's page as quick create's context (the desktop app's chrome, plans/Autofill-Tools.md §3.10)
+            // a web tab's page as quick create's context (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10)
             root.addEventListener("moqui-page-context", this.onPageContext);
             // a web tab's page handed to Assist (§3.11): a chip of its composer, sent as content from the web
             root.addEventListener("moqui-assist-context", this.onAssistContext);

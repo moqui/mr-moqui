@@ -62,7 +62,7 @@ Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design)
 | Model input | The agent runtime is text only (`provider::Message`, `ToolResult`) and has no computer-use tool; the `/llm/v1` pass-through gateway carries image parts to upstream models (image input for `run#Extract` is a later item) | [Remaining-Work](../Remaining-Work.md), `crates/moqui-llm/src/gateway.rs` |
 | Containers and units | `podman/chromium-seccomp.json`, a sandboxed Chromium in a container in `scripts/test-source-archive.sh`; `systemd/moqui.service` and `moqui.sysusers` | `podman/`, `systemd/` |
 | Release watch | RC1 watches the desktop app's CEF pin only; nothing watches the server's Chromium | [Release-Checks](../Release-Checks.md) |
-| Web tabs | Planned for the desktop app with isolation rules (own profile, no bridge, the app's origins out of reach, no tabs without the sandbox); "an agent that drives a web tab" and "sharing a tab into a call" left out of that plan | [Autofill-Tools](../Autofill-Tools.md) §3.2, §8 |
+| Web tabs | Planned for the desktop app with isolation rules (own profile, no bridge, the app's origins out of reach, no tabs without the sandbox); "an agent that drives a web tab" and "sharing a tab into a call" left out of that plan | [Autofill-Tools](Autofill-Tools.md) §3.2, §8 |
 
 ## 2. Design
 

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<resources>
+    <!-- the Credential Manager provider is Android 14's (values/bools.xml) -->
+    <bool name="credential_provider_enabled">true</bool>
+</resources>

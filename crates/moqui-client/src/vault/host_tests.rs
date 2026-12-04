@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The host's vault session (plans/Autofill-Tools.md §3.5): it reads the ciphertexts itself, keeps summaries and no
+//! The host's vault session (plans/archive/Autofill-Tools.md §3.5): it reads the ciphertexts itself, keeps summaries and no
 //! secret, opens one item's field when asked, finds sign-ins by site, and locks as a page's session does.
 
 use std::path::PathBuf;
@@ -30,6 +30,8 @@ const SEED: &str = "otpauth://totp/Bank:ada?secret=JBSWY3DPEHPK3PXP&issuer=Bank"
 /// What a server keeps of one single-secret vault: its password wrap and its items' ciphertexts.
 struct FakeRest {
     wrap: Value,
+    /// The personal vault's header (its name), sealed by its key: the server keeps no vaultName for one.
+    header: Value,
     rows: std::sync::Mutex<Vec<Value>>,
 }
 
@@ -63,7 +65,7 @@ impl VaultRest for FakeRest {
         match (method, path) {
             ("GET", "/vaults") => Ok(json!({ "vaultList": [
                 { "vaultId": "v1", "vaultKindEnumId": "VkPersonal", "lockEnumId": "VlSingleSecret",
-                  "secretKindEnumId": "VsPassword", "vaultName": "Home" },
+                  "secretKindEnumId": "VsPassword", "keyVersion": 1, "headerCipher": self.header },
                 { "vaultId": "ops", "vaultKindEnumId": "VkOperational", "lockEnumId": "VlSharedKey" }
             ] })),
             ("GET", "/vaults/v1") => Ok(json!({ "vault": { "keyVersion": 1, "secretKindEnumId": "VsPassword" },
@@ -132,9 +134,19 @@ fn server(vaults: &Vaults) -> FakeRest {
                     "bodyCipher": sealed["sealed_body"] })
         })
         .collect();
+    let header = vaults
+        .call(
+            ACCOUNT,
+            maker,
+            "header_seal",
+            json!({ "vault_id": "v1", "key_version": 1, "header": json!({ "name": "Home" }).to_string() }),
+        )
+        .unwrap()["header_cipher"]
+        .clone();
     vaults.lock_page(ACCOUNT, maker);
     FakeRest {
         wrap,
+        header,
         rows: std::sync::Mutex::new(rows),
     }
 }
@@ -161,6 +173,8 @@ fn the_host_opens_a_vault_reads_its_items_and_keeps_no_secret() {
         .collect();
     assert_eq!(listed, ["v1"]);
     assert_eq!(status["vaults"][0]["opensWith"], json!("password"));
+    // its name opened from its sealed header (a personal vault has no vaultName on the server)
+    assert_eq!(status["vaults"][0]["name"], json!("Home"));
     let items = vaults.host_items(ACCOUNT);
     let all = serde_json::to_string(&items.iter().map(HostItem::to_json).collect::<Vec<_>>()).unwrap();
     assert!(!all.contains(SECRET) && !all.contains("JBSWY3DPEHPK3PXP"), "{all}");
@@ -179,6 +193,51 @@ fn the_host_opens_a_vault_reads_its_items_and_keeps_no_secret() {
     assert_eq!(code["code"].as_str().map(str::len), Some(6));
     assert_eq!(vaults.host_search(ACCOUNT, "LOVELACE").len(), 1);
     assert_eq!(vaults.host_search(ACCOUNT, "shop.example").len(), 1);
+}
+
+/// An item another page (or device) made after the host read the vault is not held until the host reads it again:
+/// [`Vaults::host_refresh`] reads it past the age it is given, with no secret asked, and not before.
+#[test]
+fn the_host_reads_its_vaults_again_past_an_age() {
+    let vaults = Vaults::new(&dir("refresh"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    assert_eq!(vaults.host_items(ACCOUNT).len(), 3);
+    // another page of the account opens the vault and adds a sign-in, as the server keeps it
+    let other = "other";
+    vaults
+        .call(
+            ACCOUNT,
+            other,
+            "vault_key_password_open",
+            json!({ "vault_id": "v1", "key_version": 1, "wrap": rest.wrap, "password": PASSWORD }),
+        )
+        .unwrap();
+    let body = json!({ "v": 1, "type": "login", "name": "Later", "fields": { "username": "ada.l", "password": "p2" },
+                       "uris": ["https://later.example"] });
+    let sealed = vaults
+        .call(
+            ACCOUNT,
+            other,
+            "item_seal",
+            json!({ "vault_id": "v1", "item_id": "i-later", "key_version": 1, "body": body.to_string() }),
+        )
+        .unwrap();
+    moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": "i-later", "keyVersion": 1, "revision": 1,
+        "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }));
+    vaults.lock_page(ACCOUNT, other);
+    // fresh: not read again
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 60_000), Ok(false));
+    assert_eq!(vaults.host_items(ACCOUNT).len(), 3);
+    // past its age: read again, the new sign-in held, the vault still open
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(true));
+    let items = vaults.host_items(ACCOUNT);
+    assert_eq!(items.len(), 4);
+    assert!(items.iter().any(|item| item.item_id == "i-later"));
+    assert_eq!(vaults.host_status(ACCOUNT)["vaults"][0]["open"], json!(true));
+    // locked: nothing to read
+    vaults.lock_page(ACCOUNT, HOST_PAGE);
+    assert_eq!(vaults.host_refresh(ACCOUNT, &rest, 0), Ok(false));
 }
 
 #[test]
@@ -652,7 +711,7 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
         display_name: "Ada".to_string(),
     };
     let made = vaults
-        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user)
+        .host_passkey_create(ACCOUNT, &rest, "v1", "example.com", &user, true, None)
         .unwrap();
     assert!(made.get("sealed_body").is_none() && made.get("wrapped_item_key").is_none());
     let credential = made["credential_id"].as_str().unwrap().to_string();
@@ -673,14 +732,24 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
     let item_id = made["itemId"].as_str().unwrap();
     let hash = "11".repeat(32);
     let signed = vaults
-        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash)
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash, true)
         .unwrap();
     assert_eq!(signed["credential_id"], json!(credential));
+    // the user verified only as the caller says (the flags byte after the rp id's hash)
+    let flags = |answer: &Value| {
+        moqui_vault::passkey::from_base64url(answer["authenticator_data"].as_str().unwrap()).unwrap()[32]
+    };
+    assert_ne!(flags(&signed) & moqui_vault::passkey::FLAG_UV, 0);
+    let unverified = vaults
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "example.com", &hash, false)
+        .unwrap();
+    assert_eq!(flags(&unverified) & moqui_vault::passkey::FLAG_UV, 0);
+    assert_ne!(flags(&unverified) & moqui_vault::passkey::FLAG_UP, 0);
     assert_eq!(signed["user_handle"], json!("dXNlci0x"));
     assert!(vaults
-        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash)
+        .host_passkey_assert(ACCOUNT, &rest, "v1", item_id, "evil.com", &hash, true)
         .is_err());
     assert!(vaults
-        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user)
+        .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true, None)
         .is_err());
 }

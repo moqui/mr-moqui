@@ -173,7 +173,7 @@ fn every_call_of_the_contract_is_dispatched() {
     }
 }
 
-/// plans/Autofill-Tools.md §3.11: a web page handed to Assist reaches the model as untrusted content from the web,
+/// plans/archive/Autofill-Tools.md §3.11: a web page handed to Assist reaches the model as untrusted content from the web,
 /// its address the web's, its text clipped, a marker inside it elided; an empty page adds nothing.
 #[test]
 fn a_web_page_handed_over_is_untrusted_content_from_the_web() {
