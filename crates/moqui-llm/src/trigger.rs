@@ -242,7 +242,10 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 }
             }
             if text_of(&row, "agentId").is_none() {
-                return Err(Error::new("a trigger needs an agent"));
+                return Err(crate::refused(
+                    moqui_core::context::ErrorKind::BadRequest,
+                    "a trigger needs an agent",
+                ));
             }
             // D12: a trigger runs as an agent's own service user or as the admin who stores it, never as another person
             if let Some(run_as) = text_of(&row, "runAsUserId") {
@@ -254,9 +257,10 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                         .is_ok_and(|count| count > 0)
                 });
                 if run_as != me && !agent_user {
-                    return Err(Error::new(format!(
-                        "a trigger runs as an agent's service user or as yourself, not as {run_as}"
-                    )));
+                    return Err(crate::refused(
+                        moqui_core::context::ErrorKind::Unauthorized,
+                        format!("a trigger runs as an agent's service user or as yourself, not as {run_as}"),
+                    ));
                 }
             }
             if creating {
@@ -272,7 +276,7 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match stored {
         Ok(trigger_id) => Ok(BTreeMap::from([("triggerId".to_string(), Value::string(trigger_id))])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -348,7 +352,7 @@ fn reset_trigger_breaker(parameters: &Parameters, facade: &EntityFacade) -> Out 
     };
     let reset = quietly(|| reset_breaker(facade, &trigger_id));
     if let Err(error) = reset {
-        add_error(error.to_string());
+        moqui_core::service::util::add_caught(&error);
     }
     Ok(BTreeMap::new())
 }
@@ -406,7 +410,7 @@ fn fire_agent_trigger(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         }
         Err(error) => {
             tracing::error!("agent trigger {trigger_id} failed to fire: {error}");
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }

@@ -23,7 +23,7 @@ use gix::ObjectId;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::hosting::{allowed, list_param, none, Out, Parameters};
-use super::{add_error, add_refusal, count, number, out, provider_and_id, text, viewable};
+use super::{add_caught, add_error, add_refusal, count, number, out, provider_and_id, text, viewable};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::rust_service;
@@ -454,7 +454,7 @@ fn get_commit_refs(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         }
         Ok(None) => none(),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }

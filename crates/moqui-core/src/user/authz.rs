@@ -469,8 +469,8 @@ pub(crate) struct Permit<'a> {
     pub(crate) parameters: Option<&'a BTreeMap<String, Value>>,
 }
 
-/// The user [`denied`] names when there is none: a refusal that names it is one a sign-in may change.
-pub(crate) const NO_USER: &str = "[No User]";
+/// The user [`denied`] names when there is none.
+const NO_USER: &str = "[No User]";
 
 /// The refusal of a decision [`is_permitted`] returned `info` for, naming the user, artifact and action, and saying so
 /// when the narrowing by what the user turned off for agents made it ([`AuthInfo::withheld_by`]).

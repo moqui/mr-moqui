@@ -64,8 +64,17 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   holds a 401 (the session) until a sign-in, and fails a 403 that carries the application's reason (no permission,
   which a sign-in does not change). A delegated call's sign-in or authorization refusal is the local node's `_EDGE_`'s,
   its configuration: a fault on the edge node (`edge::delegate::as_edge`). `sync_checked` with `throwOnError` keeps a
-  sign-in or a permission refusal as its kind. A screen request with no user that is refused authorization is a 401, as
-  a REST path's is; a shared device refused for now (its address, its display account) a 503 with `Retry-After`.
+  sign-in or a permission refusal as its kind, and `ec.message.errorMark()` marks a helper's cleared sign-in or
+  permission refusal with its kind as well as `moquiRefusal`. A screen request with no user that is refused
+  authorization is a 401, as a REST path's is; a shared device refused for now (its address, its display account) a
+  503 with `Retry-After`.
+
+The framework's own authorization failure is told apart from an application's refusal of kind `Unauthorized` by the
+artifact it refused (`Error::denied`, a `DeniedArtifact`), not by its kind; a thrown error carries it across a script
+as `moquiDenied` (`{artifactType, name, action}`) beside its `moquiErrorKind`. Only that failure, as Java's
+`ArtifactAuthorizationException`, rolls back the call it fails without being recorded and passes a caller's
+ignore-error; only it makes a request with no user a 401. An application's `Unauthorized`, thrown or recorded, is
+recorded as any refusal: a 403, and the caller goes on.
 
 Otherwise 401 and 403 are sign-in and authorization errors of their kind, as before. A transition
 that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for

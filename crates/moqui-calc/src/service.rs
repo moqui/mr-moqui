@@ -192,6 +192,13 @@ fn add_error(message: impl Into<String>) {
     ExecutionContext::with_current(|ec| ec.message().add_error(message));
 }
 
+/// A caught error, recorded by its kind: a fault (a database error) unless its kind is a refusal's, so a web answer with
+/// it is a 500 a client retries (MD5-5). A refusal these services decide themselves, an edit's among them, stays
+/// [`add_error`].
+fn add_caught(err: &(dyn std::error::Error + 'static)) {
+    moqui_core::service::util::add_caught(err);
+}
+
 /// A refusal: the message as an error of the call, and no out-parameters.
 fn refused(message: impl Into<String>) -> Out {
     add_error(message);
@@ -271,7 +278,7 @@ impl Access {
         match Profile::held(facade, &id) {
             Ok(profile) => Some(Self::Profile(profile)),
             Err(err) => {
-                add_error(err.message());
+                add_caught(&err);
                 None
             }
         }
@@ -1435,7 +1442,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
                 }
                 return refused(ROOM_GONE);
             }
-            Err(err) => add_error(err.message()),
+            Err(err) => add_caught(&err),
         }
     } else if let Err(err) = held.edit(&user, &ops) {
         add_error(err.message());

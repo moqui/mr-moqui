@@ -23,7 +23,6 @@ use std::sync::{Mutex, RwLock};
 use moqui_lib::object::{HostObject, Value};
 
 use super::{lock_state, method, with_ec, Arg, Call, HostClass, HostError, Ret};
-use crate::context::ErrorKind;
 use crate::service::call::CallOptions;
 
 pub(super) static SERVICE_FACADE: HostClass = HostClass {
@@ -398,9 +397,8 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     match called {
         Ok(results) => Ok(Ret::Value(Value::Map(results.into_iter().collect()))),
-        Err(err) if state.options.throw_on_error || err.kind() == ErrorKind::Unauthorized => {
-            Err(HostError::Context(err))
-        }
+        // the framework's authorization failure passes an ignore-error, as Java's `ArtifactAuthorizationException`
+        Err(err) if state.options.throw_on_error || err.denied().is_some() => Err(HostError::Context(err)),
         Err(err) => {
             // the client sees the message; the server log has where it came from
             tracing::error!(target: "moqui_core::script::runtime::services", "Service {} failed: {}", state.name, err.diagnostic());
@@ -485,7 +483,7 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     match called {
         Ok(results) => Ok(Ret::Value(Value::Map(results.into_iter().collect()))),
-        Err(err) if err.kind() == ErrorKind::Unauthorized => Err(HostError::Context(err)),
+        Err(err) if err.denied().is_some() => Err(HostError::Context(err)),
         Err(err) => {
             tracing::error!(target: "moqui_core::script::runtime::services", "Service {name} failed: {}", err.diagnostic());
             let message = crate::context::client_text(&err.to_string());

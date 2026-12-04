@@ -531,7 +531,7 @@ fn task_service(parameters: &Parameters, facade: &EntityFacade, task_type: &str,
         ) {
             Ok(task_id) => Ok(out([("taskId", Value::string(task_id))])),
             Err(error) => {
-                add_error(error.to_string());
+                moqui_core::service::util::add_caught(&error);
                 Ok(BTreeMap::new())
             }
         };
@@ -549,7 +549,7 @@ fn task_service(parameters: &Parameters, facade: &EntityFacade, task_type: &str,
             ("modelId", Value::string(done.model_id)),
         ])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1023,7 +1023,7 @@ fn propose_ai_field_value(parameters: &Parameters, facade: &EntityFacade) -> Out
     let completion = match completion {
         Ok(completion) => completion,
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             return Ok(BTreeMap::new());
         }
     };
@@ -1058,7 +1058,7 @@ fn propose_ai_field_value(parameters: &Parameters, facade: &EntityFacade) -> Out
             result.insert("runId".to_string(), Value::string(run_id));
             result.insert("conversationId".to_string(), Value::string(conversation_id));
         }
-        Err(error) => add_error(error.to_string()),
+        Err(error) => moqui_core::service::util::add_caught(&error),
     }
     Ok(result)
 }

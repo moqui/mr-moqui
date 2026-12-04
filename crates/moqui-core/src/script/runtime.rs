@@ -679,6 +679,13 @@ pub(crate) const REFUSAL_PROPERTY: &str = "moquiRefusal";
 /// a script (a screen's render) is still sent.
 pub(crate) const RETRY_AFTER_PROPERTY: &str = "moquiRetryAfter";
 
+/// The property of a thrown error that marks it the framework's own authorization failure, `{artifactType, name,
+/// action}` of its [`crate::context::DeniedArtifact`], so it is still told apart from an application's refusal of kind
+/// `Unauthorized` after it has crossed a script: it rolls back the call it fails and passes a caller's ignore-error, as
+/// Java's `ArtifactAuthorizationException` does, where an application's refusal is recorded (MD5-5). It is read back only
+/// with the kind `Unauthorized`.
+pub(crate) const DENIED_PROPERTY: &str = "moquiDenied";
+
 /// The kind a thrown error names `name` ([`KIND_PROPERTY`]), for an error that crossed a script.
 pub(crate) fn carried_kind(name: &str) -> Option<ErrorKind> {
     CARRIED_KINDS
