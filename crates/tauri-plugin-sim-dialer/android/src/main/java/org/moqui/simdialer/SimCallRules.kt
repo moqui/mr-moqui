@@ -13,6 +13,10 @@ import java.util.Locale
  * callback (the carrier calling back while the phone is in emergency callback mode, or any call within
  * [EMERGENCY_WINDOW_MS] of an emergency call) cannot be declined or answered with a text, only answered. A call waiting
  * for its SIM (`STATE_SELECT_PHONE_ACCOUNT`, a dual-SIM phone set to ask every time) offers the SIMs.
+ *
+ * A conference (two calls merged: Telecom adds a parent call, `PROPERTY_CONFERENCE`, whose children are the calls
+ * merged) is one call on the screen: the parent, with its parts listed; End, hold and mute act on it, and Merge and Swap
+ * show by its own capabilities.
  */
 object SimCallRules {
     // android.telecom.Call's states
@@ -36,6 +40,9 @@ object SimCallRules {
     const val CAPABILITY_SWAP_CONFERENCE = 0x8
     const val CAPABILITY_RESPOND_VIA_TEXT = 0x20
     const val CAPABILITY_MUTE = 0x40
+
+    // android.telecom.Call.Details' properties
+    const val PROPERTY_CONFERENCE = 0x1
 
     /** How long after an emergency call every incoming call rings and is answered only (the centre's callback). */
     const val EMERGENCY_WINDOW_MS = 30 * 60 * 1000L
@@ -65,6 +72,26 @@ object SimCallRules {
 
     private fun has(capabilities: Int, capability: Int) = capabilities and capability != 0
 
+    /** A call as the screen weighs it: its state, and whether it is a part of a conference (`Call.getParent`). */
+    data class Shown(val state: Int, val part: Boolean = false)
+
+    /**
+     * Which of [calls] the screen shows, its index (-1 for none): a ringing one, else the live one, else any not ended,
+     * else the first. A part of a conference never shows while its conference is there: the conference does, its parts
+     * listed.
+     */
+    fun current(calls: List<Shown>): Int {
+        val whole = calls.indices.filter { !calls[it].part }.ifEmpty { calls.indices.toList() }
+        return whole.firstOrNull { ringing(calls[it].state) }
+            ?: whole.firstOrNull { calls[it].state == STATE_ACTIVE }
+            ?: whole.firstOrNull { !ended(calls[it].state) }
+            ?: whole.firstOrNull()
+            ?: -1
+    }
+
+    /** How many calls the screen counts: those not ended, a conference once (its parts are not counted). */
+    fun count(calls: List<Shown>): Int = calls.filter { !it.part }.ifEmpty { calls }.count { !ended(it.state) }
+
     /** Whether a call in [state] rings (its screen offers Answer). */
     fun ringing(state: Int) = state == STATE_RINGING || state == STATE_SIMULATED_RINGING
 
@@ -73,8 +100,9 @@ object SimCallRules {
 
     /**
      * The controls of a call in [state] with [capabilities]: [emergencyCallback] an incoming emergency callback, [calls]
-     * how many calls there are, [conferenceable] whether another call can be merged with it, [otherHeld] whether the
-     * other call is on hold.
+     * how many calls there are ([count]), [conferenceable] whether another call can be merged with it, [otherHeld]
+     * whether the other call is on hold, [conference] whether it is a conference (merged already: Merge only when its
+     * own capabilities offer it, or another call can join it).
      */
     fun controls(
         state: Int,
@@ -83,6 +111,7 @@ object SimCallRules {
         calls: Int,
         conferenceable: Boolean,
         otherHeld: Boolean,
+        conference: Boolean = false,
     ): Controls {
         if (ringing(state)) {
             return Controls(
@@ -105,7 +134,11 @@ object SimCallRules {
             hold = live && has(capabilities, CAPABILITY_HOLD),
             resume = held && has(capabilities, CAPABILITY_HOLD),
             addCall = live && calls < CALLS_MAX && (has(capabilities, CAPABILITY_HOLD) || has(capabilities, CAPABILITY_SUPPORT_HOLD)),
-            merge = calls >= 2 && (has(capabilities, CAPABILITY_MERGE_CONFERENCE) || conferenceable),
+            merge = if (conference) {
+                has(capabilities, CAPABILITY_MERGE_CONFERENCE) || (calls >= 2 && conferenceable)
+            } else {
+                calls >= 2 && (has(capabilities, CAPABILITY_MERGE_CONFERENCE) || conferenceable)
+            },
             swap = (calls >= 2 && otherHeld && live) || has(capabilities, CAPABILITY_SWAP_CONFERENCE),
         )
     }

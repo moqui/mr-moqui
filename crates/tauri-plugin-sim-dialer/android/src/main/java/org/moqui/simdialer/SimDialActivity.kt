@@ -212,13 +212,14 @@ class SimDialActivity : Activity() {
         ObscuredTouches.forCall(window.decorView, SimCalls.isEmergency(this, number))
     }
 
-    /** The keypad's long 1: the SIM's voicemail number. */
+    /** The keypad's long 1: the voicemail number of the SIM chosen, called on it ([SimCalls.voicemail]). */
     private fun voicemail() {
         val app = applicationContext
+        val sim = subId
         worker.execute {
-            val voicemail = SimCalls.voicemailNumber(app)
+            val answer = SimCalls.voicemail(app, sim)
             main.post {
-                if (voicemail == null) toast(getString(R.string.simdialer_no_voicemail)) else place(voicemail, subId)
+                if (answer.contains("\"noVoicemail\"")) toast(getString(R.string.simdialer_no_voicemail)) else answered(answer)
             }
         }
     }

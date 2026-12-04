@@ -41,7 +41,10 @@ class ChatActionReceiver : BroadcastReceiver() {
                         // queued: the room's notification goes; not: it says so, with the text kept to send from the app
                         // the room's notification is posted again (or goes) either way: Android spins its reply until then
                         if (sent) {
-                            if (!ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 })) ChatNotifications.repost(app, account, room)
+                            // replied: posted again before its cancel, which Android 15 and later drop during a reply
+                            if (!ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 }, replied = true)) {
+                                ChatNotifications.repost(app, account, room)
+                            }
                         } else {
                             ChatNotifications.replyFailed(app, account, room, text, stamp)
                             ChatNotifications.repost(app, account, room)

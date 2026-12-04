@@ -124,7 +124,7 @@ const listeners = [];
 const host = { kinds: { clientApi: 3, kinds: MD4_KINDS, internalSend: false }, added: [], retried: [], discarded: [], pendingOpen: null };
 // the SIM texts' stand-in (window.moquiDesktop.sim below): one thread, shown once a test holds the role
 const simSent = Date.now() - 60000;
-const simHost = { held: false,
+const simHost = { held: false, dialer: false, dialed: [],
     threads: [{ threadId: 1, key: "+16505551212", numbers: ["+16505551212"], snippet: "Hello from the network", date: simSent, unreadCount: 0, subId: 1, outgoing: false }],
     messages: { 1: [{ id: "s:1", date: simSent, text: "Hello from the network", outgoing: false, status: "received", sender: "+16505551212", files: [] }] } };
 const tell = (event) => listeners.slice().forEach((fn) => fn(event || { kind: "changed" }));
@@ -190,14 +190,15 @@ window.moquiDesktop = {
     setCounts() {}, setPresence() {}, storageScope: "a1",
     // the phone APK's SIM texts: not the texting app (no threads listed) until a test makes it so (simHost.held)
     sim: Object.freeze({
-        state: () => Promise.resolve({ sms: { built: true, held: simHost.held, lost: false, syncAccount: null }, dialer: { built: false } }),
+        state: () => Promise.resolve({ sms: { built: true, held: simHost.held, lost: false, syncAccount: null }, dialer: { built: simHost.dialer } }),
         threads: () => Promise.resolve({ threads: simHost.held ? simHost.threads : [] }),
         thread: (args) => Promise.resolve({ messages: simHost.messages[String(args.threadId)] || [], more: false }),
         read: () => Promise.resolve({ read: true }),
         send: () => Promise.resolve({ reasonCode: "standIn" }),
         remove: () => Promise.resolve({ deleted: true }),
         lines: () => Promise.resolve({ lines: [] }),
-        callLog: () => Promise.resolve({ calls: [] })
+        callLog: () => Promise.resolve({ calls: [] }),
+        dial: (args) => { simHost.dialed.push(args); return Promise.resolve({ state: "placed", emergency: false, reason: null }); }
     })
 };
 
@@ -2169,6 +2170,40 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
     } finally {
         delete desktop.dialChoice;
         delete desktop.dialFrom;
+        root.goHome();
+    }
+});
+
+// plans/Comms-Messaging2.md §3: in the phone APK (the host's sim_dial there) a long 1 calls the SIM's voicemail through the
+// host, typing nothing; a tap types 1; without the phone app the 1 has no voicemail
+test("in the phone APK a long 1 on the Dialer calls the SIM's voicemail through the host, and a tap types 1", async () => {
+    answers["/apps/BasicComms/Calls/Dialer/dialerData"] = () => ({ phoneActive: true, callerIdList: [], recentList: [], hideCallerId: false });
+    answers["/apps/BasicComms/Calls/Dialer/dialSearch"] = () => ({ resultList: [], number: null });
+    const field = () => document.querySelector(".m-shell-view .m-dialer input");
+    const one = () => document.querySelector(".m-shell-view .m-dialer-key[aria-label='1, hold for voicemail']");
+    try {
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        await until(() => field() && root.$refs.view.loaded, "the Dialer");
+        assert.ok(!document.querySelector(".m-shell-view .m-dialer-voicemail"), "no voicemail without the phone app");
+        root.goHome();
+        simHost.dialer = true;
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        const key = await until(() => one(), "the 1 with voicemail");
+        assert.ok(key.querySelector(".m-dialer-voicemail"), "its voicemail mark");
+        key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        await until(() => simHost.dialed.length === 1, "voicemail asked of the host");
+        assert.deepEqual(simHost.dialed[0], { voicemail: true, line: null });
+        key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        key.click();
+        assert.equal(field().value, "", "the long 1 types nothing");
+        key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        key.click();
+        await until(() => field().value === "1", "a tap types 1");
+        assert.equal(simHost.dialed.length, 1, "a tap calls nothing");
+    } finally {
+        simHost.dialer = false;
+        simHost.dialed.length = 0;
         root.goHome();
     }
 });

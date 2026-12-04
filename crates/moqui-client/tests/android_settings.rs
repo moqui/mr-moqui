@@ -1993,6 +1993,44 @@ fn a_sim_texts_notification_goes_after_its_reply_on_android_15() {
     assert!(show.contains("putString(STAMP, SimNotifyRules.stamp("), "each notification names its message");
 }
 
+/// A chat notification's Reply from the shade (Android 15 and later), as a SIM text's above: Android drops the app's
+/// cancel while a direct reply is under way (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`), so the room's notification
+/// stayed after a reply (the A3 walk over a local ntfy server). The Reply clears the room with `replied`: the
+/// notification is posted again without that flag (`endReply`, in the lock of the posts), and the cancel comes after
+/// Android has posted it, back in the lock, where a newer message posted meanwhile keeps it; a repost of a room with
+/// nothing posted here does the same before its cancel.
+#[test]
+fn a_chat_notification_goes_after_its_reply_on_android_15() {
+    let java = android().join("app/src/main/java/org/moqui/mobile");
+    let receiver = lex(&read(&java.join("ChatActionReceiver.kt")));
+    let reply = body_of(&receiver, "REPLY -> {").expect("the Reply's branch");
+    assert!(
+        reply.contains("ChatNotifications.clear(app, account, room, eventSeq.takeIf { it > 0 }, replied = true)"),
+        "the Reply clears the room as replied"
+    );
+    let chats = lex(&read(&java.join("ChatNotifications.kt")));
+    let clear = body_of(&chats, "fun clear(").expect("ChatNotifications.clear");
+    let reposted = clear
+        .find("if (replied && synchronized(pending) { endReply(context, tag) }) Thread.sleep(REPOST_MS)")
+        .expect("posted again, then the wait, after a reply");
+    let cancelled = clear
+        .find("manager(context).cancel(tag, ROOM_ID)")
+        .expect("the room's cancel");
+    assert!(reposted < cancelled, "the cancel comes after the post again");
+    let end = body_of(&chats, "fun endReply(").expect("ChatNotifications.endReply");
+    assert!(
+        end.contains("VERSION_CODES.VANILLA_ICE_CREAM"),
+        "only where Android drops the cancel"
+    );
+    assert!(end.contains("LIFETIME_EXTENDED.inv()") && end.contains("manager.notify(tag, ROOM_ID, again)"));
+    assert!(chats.code.contains("LIFETIME_EXTENDED = 0x10000"));
+    let repost = body_of(&chats, "fun repost(").expect("ChatNotifications.repost");
+    let again = repost
+        .find("endReply(context, tag)")
+        .expect("a repost with nothing to post: posted again first");
+    assert!(again < repost.find("cancel(tag, ROOM_ID)").expect("then cancelled"));
+}
+
 /// Taking the SMS role (plans/Comms-Messaging2.md §2, *Taking the role*): Android's role dialog
 /// (`RoleManager.createRequestRoleIntent(ROLE_SMS)`, and `ACTION_CHANGE_DEFAULT` below Android 10) is asked only by
 /// `SimRoleActivity`, inside the Continue of its one dialog, which shows the warning that RCS chats on this SIM fall back

@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -499,11 +500,15 @@ object ChatNotifications {
      * or a reply's message), or with none (the room shown in the app, the page's read, a mute) up to its newest here: no
      * message at or below that shows again, and its notification goes when what it shows is read, a newer message staying
      * ([ChatRules.RoomOrder.read]). The summary goes only when no other room of the account shows, by Android's list and
-     * the rooms posted here (the list lags a post), read in the lock with the cancels.
+     * the rooms posted here (the list lags a post), read in the lock with the cancels. After a Reply from the shade
+     * (`replied`) the notification is posted again before the cancel ([endReply]), which Android 15 and later drop
+     * otherwise; the reply's thread waits for it, so never on the main thread.
      */
-    fun clear(context: Context, account: String, room: String, upTo: Long? = null): Boolean {
+    fun clear(context: Context, account: String, room: String, upTo: Long? = null, replied: Boolean = false): Boolean {
         val plain = ChatRules.plainId(room) ?: return true
         val tag = ChatRules.tag(account, plain)
+        // after a Reply from the shade Android 15 and later drop the cancel below: the notification is posted again first
+        if (replied && synchronized(pending) { endReply(context, tag) }) Thread.sleep(REPOST_MS)
         synchronized(pending) {
             // a failed reply's or read's notice of the room goes with any read of it
             for (notice in listOf(failedTag(account, plain, "reply"), failedTag(account, plain, "read"))) {
@@ -529,6 +534,38 @@ object ChatNotifications {
         return true
     }
 
+    /** `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (Android 15), which a post again must not carry. */
+    private const val LIFETIME_EXTENDED = 0x10000
+
+    /** How long a cancel after a post again waits for Android to have posted it. */
+    private const val REPOST_MS = 1000L
+
+    /**
+     * The room's notification `tag` posted again as it shows, quietly and without [LIFETIME_EXTENDED], after a Reply from
+     * it in the shade: while a direct reply is under way Android 15 and later keep the notification and drop the app's
+     * cancel, until the app posts it again. Whether it was posted: a cancel then waits [REPOST_MS], since Android posts an
+     * update a moment after it is asked and cancels at once. Called in the lock of `pending`.
+     */
+    private fun endReply(context: Context, tag: String): Boolean {
+        // below Android 15 a cancel during a reply holds
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val shown = try {
+            manager.activeNotifications.firstOrNull { it.id == ROOM_ID && it.tag == tag }
+        } catch (err: Exception) {
+            null
+        } ?: return false
+        val again = shown.notification
+        again.flags = (again.flags or Notification.FLAG_ONLY_ALERT_ONCE) and LIFETIME_EXTENDED.inv()
+        return try {
+            manager.notify(tag, ROOM_ID, again)
+            true
+        } catch (err: SecurityException) {
+            // notifications turned off meanwhile
+            false
+        }
+    }
+
     /** The tag of a room's notice that a reply (`what` reply) or a read (read) from a notification failed. */
     private fun failedTag(account: String, room: String, what: String) = ChatRules.otherTag(account, "$what-failed-$room")
 
@@ -542,6 +579,8 @@ object ChatNotifications {
         val tag = ChatRules.tag(account, plain)
         val shown = shownPayload[tag]
         if (shown == null) {
+            // a cancel during the reply is dropped on Android 15 and later: posted again first ([endReply])
+            if (synchronized(pending) { endReply(context, tag) }) Thread.sleep(REPOST_MS)
             synchronized(pending) { manager(context).cancel(tag, ROOM_ID) }
             return
         }

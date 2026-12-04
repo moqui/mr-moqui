@@ -311,7 +311,8 @@ const TEXT_MAX: usize = 64;
 /// opens with it filled in for the person to call (`{state: dialer, emergency: true}`). Any other number goes on its SIM
 /// line (`placed`), or the page places its provider or Moqui call as now (`goOn`); `{state: refused, reason}` when it is not placed (`noNumber`: not a number the
 /// phone calls, a name; `noSim`; or Android's). With `{open: "callScreen"}` (the shell's call bar) the carrier call's
-/// screen opens: `{state: shown}`.
+/// screen opens: `{state: shown}`. With `{voicemail: true, line}` (the Dialer's long 1) the SIM's voicemail is called
+/// ([`voicemail_with`]).
 ///
 /// # Errors
 ///
@@ -326,6 +327,13 @@ pub fn dial(account: Option<&str>, args: &Value) -> Result<Value, String> {
         }
         #[cfg(not(target_os = "android"))]
         return Ok(refused("noCall"));
+    }
+    if args.get("voicemail").and_then(Value::as_bool) == Some(true) {
+        #[cfg(target_os = "android")]
+        return voicemail_with(args, android::voicemail);
+        // the desktop has no SIM
+        #[cfg(not(target_os = "android"))]
+        return voicemail_with(args, |_| Ok(refused("noSim").to_string()));
     }
     #[cfg(target_os = "android")]
     {
@@ -373,6 +381,23 @@ pub fn dial_with(args: &Value, place: impl FnOnce(&str, i64) -> Result<String, S
         return Ok(refused("noNumber"));
     }
     Ok(answer)
+}
+
+/// [`dial`] with `{voicemail: true, line}` (the Dialer's long 1) and the native `voicemail(subId)`: the voicemail number
+/// of the SIM of a SIM line, else of the default voice SIM (-1), which `SimCalls.voicemail` places on that SIM through
+/// `SimCalls.place` (its emergency check first, as for every call). Its answer is `place`'s, or `{state: refused,
+/// reason: noSim | noVoicemail}`. A number the page sent with it is not called.
+///
+/// # Errors
+///
+/// `voicemail` failed, or its answer is not JSON.
+pub fn voicemail_with(args: &Value, voicemail: impl FnOnce(i64) -> Result<String, String>) -> Result<Value, String> {
+    let sub_id = match args.get("line").and_then(Line::of) {
+        Some(Line::Sim(sub_id)) if sub_id >= 0 => sub_id,
+        _ => -1,
+    };
+    let text = voicemail(sub_id)?;
+    serde_json::from_str::<Value>(&text).map_err(|err| err.to_string())
 }
 
 /// A Call not placed, and why.

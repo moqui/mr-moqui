@@ -400,6 +400,51 @@ fn an_emergency_number_reaches_place_with_any_line_a_bad_line_or_none() {
     assert_eq!(dialer["state"], "dialer");
 }
 
+/// The Dialer's long 1 (`sim_dial` with `{voicemail: true}`): the SIM's voicemail on the SIM line picked, else on the
+/// default voice SIM (-1); never the number the page sent, and never `place` with it.
+#[test]
+fn the_long_1_calls_the_voicemail_of_the_sim_line_picked_or_the_default_sim() {
+    let called = |args: Value| {
+        let mut seen = None;
+        let answer = voicemail_with(&args, |sub_id| {
+            seen = Some(sub_id);
+            Ok(json!({ "state": "placed", "emergency": false, "reason": null }).to_string())
+        })
+        .unwrap();
+        assert_eq!(answer["state"], "placed", "{args}");
+        seen.unwrap()
+    };
+    assert_eq!(
+        called(json!({ "voicemail": true, "line": { "kind": "sim", "subId": 2 } })),
+        2
+    );
+    for line in [
+        Value::Null,
+        json!({ "kind": "sim", "subId": -1 }),
+        json!({ "kind": "number", "number": "+18015550100" }),
+        json!({ "kind": "moqui" }),
+        json!("SIM 1"),
+    ] {
+        assert_eq!(
+            called(json!({ "voicemail": true, "line": line, "number": "+18015550142" })),
+            -1,
+            "{line}"
+        );
+    }
+    // the SIM has none: the page says so
+    let none = voicemail_with(&json!({ "voicemail": true }), |_| {
+        Ok(json!({ "state": "refused", "emergency": false, "reason": "noVoicemail" }).to_string())
+    })
+    .unwrap();
+    assert_eq!(none["reason"], "noVoicemail");
+    assert!(voicemail_with(&json!({ "voicemail": true }), |_| Ok("not json".to_string())).is_err());
+    // the desktop has no SIM: nothing is placed, whatever number came with it
+    assert_eq!(
+        dial(None, &json!({ "voicemail": true, "number": "911" })).unwrap()["reason"],
+        "noSim"
+    );
+}
+
 #[test]
 fn the_screening_refuses_a_blocked_number_and_silences_unknown_callers_only_when_asked() {
     let none = Screening::default();

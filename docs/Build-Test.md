@@ -655,7 +655,8 @@ sdkmanager 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.
 ./moq android dev                            # build, install and run on it, or on a phone over adb
 ./moq android build --target x86_64 --apk    # debug APK; --release for a release one; aarch64 for phones
 ./moq android build --phone                  # the phone APK (SIM texts, default phone app): org.moqui.phone
-scripts/check-android.sh                     # clippy for both Android targets: moqui-client, moqui-client-tauri, the app
+scripts/check-android.sh                     # clippy for both Android targets: moqui-client, moqui-client-tauri, the app;
+                                             # then the phone plugins' Kotlin by Gradle (with a JDK and the SDK)
 scripts/android-smoke.sh                     # when asked, not in test-all: ready line, frame check, relaunch
 scripts/android-maps-offline.sh              # acceptance MapsOfflinePackage, when asked: offline map packages
 scripts/android-location-share.sh            # acceptance LocationShareWalk's phone half, when asked: live location

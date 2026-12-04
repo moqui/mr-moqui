@@ -4,7 +4,7 @@
 # kept here, not in the app's proguard-rules.pro: crates/moqui-client/tests/android_settings.rs checks that each one is.
 # The role's state and request (src/android.rs role_state, role_request)
 -keep class org.moqui.simdialer.SimRole { *; }
-# The SIMs, placing a call and the call log (src/android.rs sims, place, call_log, mark_seen)
+# The SIMs, placing a call, voicemail and the call log (src/android.rs sims, place, voicemail, call_log, mark_seen)
 -keep class org.moqui.simdialer.SimCalls { *; }
 # The Kotlin's calls into Rust (Java_org_moqui_simdialer_SimDialerNative_*)
 -keep class org.moqui.simdialer.SimDialerNative { *; }
