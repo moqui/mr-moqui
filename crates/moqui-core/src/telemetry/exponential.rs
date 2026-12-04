@@ -280,6 +280,83 @@ impl Histogram {
         Ok(Some(current))
     }
 
+    /// Downscale to `scale` when finer; a histogram already as coarse is left as it is.
+    pub(super) fn coarsen(&mut self, scale: i32) -> Result<(), Error> {
+        if self.scale > scale {
+            self.downscale(scale)?;
+        }
+        Ok(())
+    }
+
+    // the /metrics rendering of received series reads these, under the telemetry feature
+    #[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+    pub(super) fn count(&self) -> u64 {
+        self.count
+    }
+
+    #[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+    pub(super) fn sum(&self) -> Option<f64> {
+        self.sum
+    }
+
+    /// The population as classic cumulative buckets, `(le, count of observations at or below le)` in ascending `le`,
+    /// without `+Inf` (which is [`Self::count`]): a text exposition has no native histograms. The bounds are bucket
+    /// boundaries at scale 0 or coarser, so powers of two (`le` stays stable while the scale does), over the contiguous
+    /// range from the lowest populated bucket to the highest on each side: on the negative side `-2^k` for each bucket's
+    /// upper end and its lowest bucket's lower end, the zero threshold (0 for exact zeros) when there are zeros or
+    /// negative values, and on the positive side the lowest bucket's lower end and each bucket's upper end. A bound counts
+    /// every bucket whose values are all at or below it: the negative buckets and the zero count fold into each bound
+    /// above them, so a positive bound includes all of both.
+    #[cfg_attr(not(feature = "telemetry"), allow(dead_code))]
+    pub(super) fn classic(&self) -> Result<Vec<(f64, u64)>, Error> {
+        let mut histogram = self.clone();
+        histogram.coarsen(0)?;
+        // a bucket index at scale s <= 0 is an exponent of two in steps of 2^-s
+        let step = f64::from(1_u32 << histogram.scale.unsigned_abs().min(10));
+        let power = |index: i64| 2_f64.powf(index as f64 * step);
+        // each bucket's highest value and its count, ascending
+        let mut tops: Vec<(f64, u64)> = Vec::new();
+        let mut bounds: Vec<f64> = Vec::new();
+        if let (Some(&low), Some(&high)) = (histogram.negative.keys().next(), histogram.negative.keys().next_back()) {
+            bounds.push(-power(i64::from(high) + 1));
+            for index in (i64::from(low)..=i64::from(high)).rev() {
+                bounds.push(-power(index));
+            }
+            for (&index, &count) in &histogram.negative {
+                tops.push((-power(i64::from(index)), count));
+            }
+        }
+        if histogram.zero > 0 || !histogram.negative.is_empty() {
+            bounds.push(histogram.zero_threshold);
+        }
+        tops.push((histogram.zero_threshold, histogram.zero));
+        if let (Some(&low), Some(&high)) = (histogram.positive.keys().next(), histogram.positive.keys().next_back()) {
+            for index in i64::from(low)..=i64::from(high) + 1 {
+                bounds.push(power(index));
+            }
+            for (&index, &count) in &histogram.positive {
+                tops.push((power(i64::from(index) + 1), count));
+            }
+        }
+        // a boundary past the range of f64 is +Inf's, and one below it collapses onto zero
+        bounds.retain(|bound| bound.is_finite());
+        bounds.sort_by(f64::total_cmp);
+        bounds.dedup();
+        tops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Vec::with_capacity(bounds.len());
+        let (mut next, mut total) = (0, 0_u64);
+        for bound in bounds {
+            while let Some(&(_, count)) = tops.get(next).filter(|(top, _)| *top <= bound) {
+                total = total
+                    .checked_add(count)
+                    .ok_or_else(|| fail("exponential bucket count overflow"))?;
+                next += 1;
+            }
+            out.push((bound, total));
+        }
+        Ok(out)
+    }
+
     pub(super) fn json(&self) -> Json {
         let dense = |buckets: &BTreeMap<i32, u64>| {
             let (Some(&first), Some(&last)) = (buckets.keys().next(), buckets.keys().next_back()) else {
