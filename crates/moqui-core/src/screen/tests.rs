@@ -1052,7 +1052,7 @@ fn links_follow_the_listeners_while_https_enabled_is_not_set() {
 }
 
 /// A full URL made in a request to a host a `root-screen` names keeps the request's host, with the conf's scheme and
-/// port (plans/Edge-Node2.md §4.2); any other host, an odd host, a host whose root refuses the framework's routes and a
+/// port (plans/archive/Edge-Node2.md §4.2); any other host, an odd host, a host whose root refuses the framework's routes and a
 /// link made outside a request keep the conf's.
 #[test]
 fn webapp_root_url_keeps_a_root_screen_host_of_the_request() {

@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="nodeRole"/>
             <parameter name="takesLinks" type="Boolean"><description>This node takes links: instance@node-role is set (front,
-                front_edge, edge or all-in-one, plans/Edge-Node2.md §4.3).</description></parameter>
+                front_edge, edge or all-in-one, plans/archive/Edge-Node2.md §4.3).</description></parameter>
             <parameter name="state"/>
             <parameter name="url"/>
             <parameter name="generation" type="Long"/>
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="compatible" type="Boolean"/>
             <parameter name="message"/>
             <parameter name="edgeMemberList" type="List"><description>On a local node, its link to each member of its
-                edge cluster (plans/Edge-Node2.md §4.6), in instance id order; one for a single edge node. The fields
+                edge cluster (plans/archive/Edge-Node2.md §4.6), in instance id order; one for a single edge node. The fields
                 above are of the link that carries this node's work up (carriesWork), else of the first. instanceId is
                 empty until a link to the URL this node paired with came up; url is the member's edge@link-url, else that
                 URL; retired is a member gone from the edge cluster's list, not dialed again once its link
@@ -73,11 +73,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="edgeRole"><description>The role the node at the other end of the link named in its Hello
                 (front, front_edge, edge, all-in-one); empty from a node before E19.</description></parameter>
             <parameter name="frontState"><description>When this node has a front pairing beside its edge pairing
-                (edge/front-node@url, plans/Edge-Node2.md §4.7): that link's state, and its URL, the front node's name and
+                (edge/front-node@url, plans/archive/Edge-Node2.md §4.7): that link's state, and its URL, the front node's name and
                 fingerprint, its last error and when it last came up. A node paired with a front alone shows it in the
                 fields above too.</description></parameter>
             <parameter name="frontOnly" type="Boolean"><description>This node is paired with a front node alone:
-                edge/front-node@url set and edge/node@url not (plans/Edge-Node2.md §4.7). From the properties, so it holds
+                edge/front-node@url set and edge/node@url not (plans/archive/Edge-Node2.md §4.7). From the properties, so it holds
                 before the front's link first comes up, while edgeRole is still empty.</description></parameter>
             <parameter name="frontUrl"/>
             <parameter name="frontName"/>
@@ -89,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="EdgeCluster" type="rust" location="moqui_core::service::edge::get_edge_cluster"
             allow-remote="false" transaction="ignore">
-        <description>On a node that takes links: the members of its cluster (plans/Edge-Node2.md §4.6) from their
+        <description>On a node that takes links: the members of its cluster (plans/archive/Edge-Node2.md §4.6) from their
             moqui.server.ClusterMember rows, live or not, each with linkUrl (its edge@link-url, where local nodes dial
             it; empty when it has none), heartbeatAgeMs (empty when no heartbeat was written) and version; thisMember is
             the one answering. Its Hello answer lists the live ones, with their linkUrl, to every local node that links.
@@ -108,7 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
                     members' SIP engines, only that one registers them.</description></parameter>
             </parameter></parameter>
             <parameter name="frontList" type="List"><description>The front node this node is paired with
-                (edge/front-node@url, plans/Edge-Node2.md §4.7), which every member of its cluster dials with the shared
+                (edge/front-node@url, plans/archive/Edge-Node2.md §4.7), which every member of its cluster dials with the shared
                 .env: its link to each member of the front's cluster, else the one link, with the front's name and the
                 pinned fingerprint of its link key. Where the link is not running, or its front dialer is not, one row
                 from edge/front-node@url and edge/front-node@id (the front's member ids, comma-separated) with state
@@ -138,7 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="capabilities" type="List"/>
             <parameter name="publicNames" type="List"/>
             <parameter name="edgeRole"><description>The node's role as its Hello names it (front, front_edge, edge,
-                all-in-one): pairing with a front node keeps it as this node's front pairing (plans/Edge-Node2.md
+                all-in-one): pairing with a front node keeps it as this node's front pairing (plans/archive/Edge-Node2.md
                 §4.7).</description></parameter>
             <parameter name="compatible" type="Boolean"/>
             <parameter name="message"/>
@@ -167,7 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="capabilities" type="List"/>
             <parameter name="publicNames" type="List"/>
             <parameter name="edgeRole"><description>The node's role as its Hello names it (front, front_edge, edge,
-                all-in-one): pairing with a front node keeps it as this node's front pairing (plans/Edge-Node2.md
+                all-in-one): pairing with a front node keeps it as this node's front pairing (plans/archive/Edge-Node2.md
                 §4.7).</description></parameter>
             <parameter name="compatible" type="Boolean"/>
             <parameter name="message"/>
@@ -178,7 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Tell the edge node to revoke this node's key (when the link is up), close the link and remove
             edge/node@url, edge/node@key and edge/node@pin from runtime/.env. With front true, the front pairing's
-            instead (front_node_*, plans/Edge-Node2.md §4.7); a node paired with a front alone unpairs it either way.</description>
+            instead (front_node_*, plans/archive/Edge-Node2.md §4.7); a node paired with a front alone unpairs it either way.</description>
         <in-parameters><parameter name="front" type="Boolean" default-value="false"/></in-parameters>
     </service>
 
@@ -215,13 +215,13 @@ along with this software (see the LICENSE.md file). If not, see
                     names: mailDomains, chatBridgeIds and passSites; empty before one.</description></parameter>
                 <parameter name="setupDate" type="Timestamp"/>
                 <parameter name="membersLinked" type="Long"><description>Its members linked now: every member of a
-                    local cluster links with the pairing's key (plans/Edge-Node2.md §4.4); generation is the newest of
+                    local cluster links with the pairing's key (plans/archive/Edge-Node2.md §4.4); generation is the newest of
                     theirs. get#EdgeMembers has each.</description></parameter>
                 <parameter name="lastMemberId"/>
                 <parameter name="holdNewMember" type="Boolean"/>
                 <parameter name="approvedMemberId"/>
                 <parameter name="takeoverDate" type="Timestamp"><description>The last time a new node took the pairing
-                    over with none of its members linked (a standby, plans/Edge-Node2.md §4.5): from takeoverFromId to
+                    over with none of its members linked (a standby, plans/archive/Edge-Node2.md §4.5): from takeoverFromId to
                     takeoverToId.</description></parameter>
                 <parameter name="takeoverFromId"><description>While set, that node is refused "taken over" until
                     clear#EdgeTakeover.</description></parameter>
@@ -241,7 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="EdgeClient" type="rust" location="moqui_core::service::edge::update_edge_client"
             allow-remote="false" transaction="ignore">
         <description>On a node that takes links: a pairing's own caps. queueMaxMegabytes is the size cap on the items
-            waiting for it (EdgeClient.queueMaxMegabytes, plans/Edge-Node2.md §4.1), which the content it sends before
+            waiting for it (EdgeClient.queueMaxMegabytes, plans/archive/Edge-Node2.md §4.1), which the content it sends before
             its deliveries counts against too, in megabytes above 0, in place of the conf's queue-max-megabytes;
             replicaMaxRows is the cap on its replicated records (EdgeClient.replicaMaxRows, SEC-CLU-02), above 0, in
             place of the conf's replica-max-rows. Each empty unsets it. A pause at a cap ends (resumed): a send that
@@ -271,7 +271,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="EdgeDomains" type="rust" location="moqui_core::service::edge::get_edge_domains"
             allow-remote="false" transaction="ignore">
-        <description>On a node that takes links: what each active pairing claims (plans/Edge-Node2.md §4.10 Domains):
+        <description>On a node that takes links: what each active pairing claims (plans/archive/Edge-Node2.md §4.10 Domains):
             its host names (hostList, with modeEnumId), and from its last Configure its mailDomains, xmppDomain,
             sipDomain (its SIP realm), chatBridgeIds and passSites, with the phoneNumbers its replicated copies have
             (voiceFallbacks and voiceTrunks). The first claim of each holds; get#ReplicaConflicts has the records
@@ -310,7 +310,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="EdgeMembers" type="rust" location="moqui_core::service::edge::get_edge_members"
             allow-remote="false" transaction="ignore">
-        <description>On an edge node: the members of each pairing, of one with pairedNodeId (plans/Edge-Node2.md §4.4):
+        <description>On an edge node: the members of each pairing, of one with pairedNodeId (plans/archive/Edge-Node2.md §4.4):
             each member linked now with its state (starting, live, draining or stopping), each member of the cluster
             list its linked members send that is not linked, and the nodes with the pairing's key refused or held lately.
             condition is ok (live in its cluster and linked), notLinked (live in its cluster and not linked: a fault),
@@ -335,7 +335,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="EdgeBalancing" type="rust" location="moqui_core::service::edge::get_edge_balancing"
             allow-remote="false" transaction="ignore">
-        <description>On an edge node: how each pool is balanced (plans/Edge-Node2.md §4.4, §4.10 Balancing), of one
+        <description>On an edge node: how each pool is balanced (plans/archive/Edge-Node2.md §4.4, §4.10 Balancing), of one
             pairing with pairedNodeId. The defaults from the edge conf: stickyCookie (the cookie a terminate host's
             requests are sticky by where the host names none, EdgeHost.stickyCookie), setAsideFailures (the failures or
             time-outs in a row that set a member aside) and setAsideSeconds (how long, before it is tried again). For each
@@ -362,7 +362,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="drain" noun="EdgeMember" type="rust" location="moqui_core::service::edge::drain_edge_member"
             allow-remote="false" transaction="ignore">
-        <description>Drain a member of a pool, or bring it back with drain false (plans/Edge-Node2.md §4.4): a drained
+        <description>Drain a member of a pool, or bring it back with drain false (plans/archive/Edge-Node2.md §4.4): a drained
             member finishes what it has and gets no new work, so a pool can be upgraded a member at a time. On an edge
             node the member pairedNodeId and instanceId name is asked down its link; on a local node this node drains
             itself (its moqui.monitor.InstanceDrain row, so /health answers 503 too) and tells its links at once. state
@@ -377,7 +377,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="LocalCluster" type="rust" location="moqui_core::service::edge::get_local_cluster"
             allow-remote="false" transaction="ignore">
-        <description>On a local node: this member and its cluster as its links tell the edge node (plans/Edge-Node2.md
+        <description>On a local node: this member and its cluster as its links tell the edge node (plans/archive/Edge-Node2.md
             §4.4; System › Edge Node): its instanceId and state on its links (starting, live or draining; drain#EdgeMember
             with no pairing drains it), pairingId (edge/node@pairing, the id the edge node keys every member by), and each
             member of its cluster (moqui.server.ClusterMember) with its heartbeat's age (empty when none was written),
@@ -397,7 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="hold" noun="NewMembers" type="rust" location="moqui_core::service::edge::hold_new_members"
             allow-remote="false">
         <description>On an edge node: with hold true, a new node that would take pairing pairedNodeId over while none of
-            its members is linked (a standby, plans/Edge-Node2.md §4.5) is refused, "held for approval", until
+            its members is linked (a standby, plans/archive/Edge-Node2.md §4.5) is refused, "held for approval", until
             approve#EdgeMember; with hold false (the default) it is admitted, logged and told to the administrators.</description>
         <in-parameters>
             <parameter name="pairedNodeId" required="true"/>
@@ -409,7 +409,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="approve" noun="EdgeMember" type="rust" location="moqui_core::service::edge::approve_edge_member"
             allow-remote="false">
         <description>On an edge node: approve the new node instanceId held for taking pairing pairedNodeId over
-            (plans/Edge-Node2.md §4.5). Its next link is admitted, with the takeover's notice.</description>
+            (plans/archive/Edge-Node2.md §4.5). Its next link is admitted, with the takeover's notice.</description>
         <in-parameters>
             <parameter name="pairedNodeId" required="true"/>
             <parameter name="instanceId" required="true"/>
@@ -420,7 +420,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="clear" noun="EdgeTakeover" type="rust" location="moqui_core::service::edge::clear_edge_takeover"
             allow-remote="false">
         <description>On an edge node: let the node the last takeover of pairing pairedNodeId displaced
-            (EdgeClient.takeoverFromId) link again (plans/Edge-Node2.md §4.5). Until then it is refused, "taken over", so
+            (EdgeClient.takeoverFromId) link again (plans/archive/Edge-Node2.md §4.5). Until then it is refused, "taken over", so
             the link never goes back and forth between two copies of the data. The takeover's date and nodes stay.</description>
         <in-parameters><parameter name="pairedNodeId" required="true"/></in-parameters>
         <out-parameters><parameter name="cleared" type="Boolean"/></out-parameters>
@@ -429,7 +429,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="forget" noun="EdgeMember" type="rust" location="moqui_core::service::edge::forget_edge_member"
             allow-remote="false">
         <description>On an edge node: forget the key pinned for member instanceId of pairing pairedNodeId
-            (plans/Edge-Node2.md §4.11), as for a member made again with a new key (runtime/db/edge_member_key lost). Its
+            (plans/archive/Edge-Node2.md §4.11), as for a member made again with a new key (runtime/db/edge_member_key lost). Its
             next link is then a new node's: admitted by its linked members' list, or with none linked a takeover.</description>
         <in-parameters>
             <parameter name="pairedNodeId" required="true"/>
@@ -441,7 +441,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="deliver" noun="ItemsAgain" type="rust" location="moqui_core::service::edge::deliver_items_again"
             allow-remote="false">
         <description>On an edge node: queue again the items delivered to pairing pairedNodeId since sinceDate
-            (plans/Edge-Node2.md §4.5, Deliver again since), as after its standby was restored from a backup that lacks
+            (plans/archive/Edge-Node2.md §4.5, Deliver again since), as after its standby was restored from a backup that lacks
             them. Delivered items are kept for the queue's retention period; the local node's receipts make an item it
             has applied do nothing. itemCount is how many were queued again.</description>
         <in-parameters>
@@ -462,7 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="stickyCookie"><description>The cookie its requests are sticky by; empty for the edge
                     conf's sticky-cookie.</description></parameter>
                 <parameter name="memberId"><description>For EdgeHostLinkName on a front node: the edge member whose own
-                    link name it is, the one member its connections go to (plans/Edge-Node2.md §4.7).</description></parameter>
+                    link name it is, the one member its connections go to (plans/archive/Edge-Node2.md §4.7).</description></parameter>
             </parameter></parameter>
         </out-parameters>
     </service>
@@ -478,7 +478,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pairedNodeId" required="true"/>
             <parameter name="modeEnumId" default-value="EdgeHostPassthrough"/>
             <parameter name="stickyCookie"><description>For a terminate host whose pool has several members, the cookie
-                its requests are sticky by (plans/Edge-Node2.md §4.4): a cookie name, or empty for the edge conf's
+                its requests are sticky by (plans/archive/Edge-Node2.md §4.4): a cookie name, or empty for the edge conf's
                 sticky-cookie (moqui.session, the session cookie, by default). Left out, the name keeps its
                 own.</description></parameter>
         </in-parameters>
@@ -496,7 +496,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="EdgePorts" type="rust" location="moqui_core::service::edge::get_edge_ports"
             allow-remote="false">
         <description>On an edge node: the TCP ports whose connections go down one paired local node's link each
-            (moqui.edge.EdgePort, plans/Edge-Node2.md §4.10 Ports), of one node with pairedNodeId. Each has port,
+            (moqui.edge.EdgePort, plans/archive/Edge-Node2.md §4.10 Ports), of one node with pairedNodeId. Each has port,
             pairedNodeId, tunnelKind (ssh, xmpp, xmpps or smtp), listening, and errorText when it does not listen.</description>
         <in-parameters><parameter name="pairedNodeId"/></in-parameters>
         <out-parameters><parameter name="portList" type="List"/></out-parameters>
@@ -507,7 +507,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>On an edge node: a TCP port whose connections go down an active paired local node's link, to its
             SSH server (tunnelKind ssh) or its XMPP server (xmpp for STARTTLS, xmpps for direct TLS); on a front node
             (instance@node-role front) also smtp, to the SMTP listener of a member of the pairing's pool with a PROXY header
-            naming the client (port 25 before an edge cluster, plans/Edge-Node2.md §4.7), refused on any other node. A
+            naming the client (port 25 before an edge cluster, plans/archive/Edge-Node2.md §4.7), refused on any other node. A
             port of this node's own listeners (its conf's tunnel ports included; on a front node not those of the edge
             set, which it never starts), and one another row has, are refused; the same row again is no change. The edge node listens on it within seconds (get#EdgePorts tells how it
             went).</description>
@@ -649,7 +649,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>On a node that takes links: the records of the paired nodes' replicated sets not applied because
             each claims an item another owner holds, the server's own on an all-in-one node or another pairing's
-            (plans/Edge-Node2.md §4.1, the first claim holds) (moqui.edge.EdgeReplicaConflict), of one node with
+            (plans/archive/Edge-Node2.md §4.1, the first claim holds) (moqui.edge.EdgeReplicaConflict), of one node with
             pairedNodeId: the set, the entity, the item (claimKind, claimLabel, itemKey), the holder (ownerText: "the
             server's EmailAccount 100010", "paired node local-a"), and when it was first and last refused.</description>
         <in-parameters><parameter name="pairedNodeId"/></in-parameters>

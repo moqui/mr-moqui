@@ -100,7 +100,7 @@ A local server behind an edge node ([Run-Deploy](../Run-Deploy.md), [plans/archi
 §5.4) keeps its XMPP server; the edge node starts none, and its tunnel ports pipe clients down the link.
 
 - On the edge node, `edge@xmpp-port` (STARTTLS, 5222) and `edge@xmpp-tls-port` (direct TLS, 5223) on
-  `edge@xmpp-host`, one pair of ports for every local node's domain ([plans/Edge-Node2.md](../../plans/Edge-Node2.md)
+  `edge@xmpp-host`, one pair of ports for every local node's domain ([plans/archive/Edge-Node2.md](../../plans/archive/Edge-Node2.md)
   §4.1, E16), each opened, closed and moved while the server runs (its "Edge tunnels" row, plans/archive/Runtime-Config.md
   RC8), and offered to local nodes while it runs: each connection goes to the local node whose XMPP domain it names, by the TLS server name (SNI) on the
   direct TLS port and by the `to` of the stream header the client sends in the clear on the STARTTLS port. The edge
@@ -117,7 +117,7 @@ A local server behind an edge node ([Run-Deploy](../Run-Deploy.md), [plans/archi
   bound to the TLS session work as on its own ports. It needs no XMPP port of its own for the tunnel; Chat apps shows
   its own `xmpp-server@port` and `xmpp-server@tls-port`, so give them the edge node's numbers.
 - The SRV records name the edge node in public DNS, the local node in the office's.
-- **A front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19) has the tunnel ports too, and takes a domain from
+- **A front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19) has the tunnel ports too, and takes a domain from
   a node paired with it as its front pairing (the wizard sends the XMPP domain to the front when there is one). Before
   an edge cluster of `front_edge` members the members' own tunnel ports take the domains, with SRV records naming each
   member; with `edge` members, which bind none, each local node's front pairing gives the front its domain.

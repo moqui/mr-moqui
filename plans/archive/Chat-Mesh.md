@@ -38,7 +38,7 @@ Settings › Chat, a room's "Mesh" mapping), not "MeshChat": Reticulum MeshChat 
 **Federation is separate.** XMPP federation (C3b) and the Matrix client API, federation and appservice (C6a, C6b, C6c)
 are planned in [Future-Plans, Comms](../Future-Plans.md#comms), designed in
 [Comms-Framework §4.3](Comms-Framework.md#43-proposals) and, for their edge node split, in
-[Edge-Node §5.4](Edge-Node.md#54-comms-on-the-edge-node) ([Edge-Node2](../Edge-Node2.md) lists them as later
+[Edge-Node §5.4](Edge-Node.md#54-comms-on-the-edge-node) ([Edge-Node2](Edge-Node2.md) lists them as later
 items). They are built from those plans, not from this one. This plan meets them in one place: a room that relays
 between several networks (§4.13).
 

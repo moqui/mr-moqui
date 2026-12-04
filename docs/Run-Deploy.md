@@ -214,7 +214,7 @@ by the prefix of each part (`./moq r-p` is `run-production`).
 The conf is the runtime conf each node runs, under `runtime/`. A topology's directory has a conf for each kind of node,
 whose comments say what each setting does, and a README with its diagram, the `.env` names each node needs and the
 commands ([runtime/conf](../runtime/conf/README.md)). The sections below keep what each topology is, its steps and
-what is not built ([Edge-Node2 §3](../plans/Edge-Node2.md#3-topologies)).
+what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)).
 
 ## Production checklist
 
@@ -859,7 +859,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `edge/node@calls-enabled` | empty (on) | On a paired local node, whether new calls have their media on the edge node's media node; `false` keeps its media row as draining, so new calls use this node's own media nodes and calls already on the edge node go on. The wizard's Apply writes it and unpairing removes it ([Edge node](#a-local-server-with-an-edge-node)) |
 | `edge/node@sip-enabled` | empty (on) | On a paired local node, whether its trunks and phones go through the edge node's SIP engine; `false` sends the replicated sets `voiceTrunks` and `voiceFallbacks` empty, so the edge node registers no trunk and answers no number from a fallback, and keeps its `SipNode` row but gives it no new call. The wizard's Apply writes it and unpairing removes it ([SIP](interfaces/SIP.md#behind-an-edge-node)) |
 | `edge@ssh-tunnel-port`, `edge@ssh-tunnel-host` | empty | On an edge node, a port whose connections go to the SSH server of the one paired local node (refused with several, and while it is away), and the address it listens on (empty for every one); applies while the server runs. With several local nodes each gets a port of its own: a `moqui.edge.EdgePort` row (System › Edge Clients › Ports), on `edge@ssh-tunnel-host` |
-| `edge@smtp-tunnel-host` | empty | On a front node, the address an `EdgePort` row of kind `smtp` listens on (empty for every one): port 25 passed to an edge cluster's members with a PROXY header naming the client ([Mail-Inbound](interfaces/Mail-Inbound.md), plans/Edge-Node2.md §4.7) |
+| `edge@smtp-tunnel-host` | empty | On a front node, the address an `EdgePort` row of kind `smtp` listens on (empty for every one): port 25 passed to an edge cluster's members with a PROXY header naming the client ([Mail-Inbound](interfaces/Mail-Inbound.md), plans/archive/Edge-Node2.md §4.7) |
 | `edge@xmpp-s2s-port`, `edge@xmpp-s2s-host` | empty | On an edge node, the XMPP federation port (5269) of its paired nodes' domains and the address it listens on; its paired nodes set `xmpp-server@s2s-through-edge` ([XMPP, Federation behind an edge node](interfaces/XMPP.md#federation-behind-an-edge-node)) |
 | `edge@xmpp-port`, `edge@xmpp-tls-port`, `edge@xmpp-host` | empty | On an edge node, the ports for every local node's XMPP domain, STARTTLS (5222) and direct TLS (5223), and the address they listen on (empty for every one): each connection goes to the node whose domain it names; applies while the server runs. A node's own pair of ports is an `EdgePort` row each |
 | `edge@call-legs-per-pairing` | 200 | On an edge node, the most call legs of one local node on its media node at once; 0 for no cap |
@@ -2052,7 +2052,7 @@ when the first one dies takes over the pairing ([A local node with a standby](#a
 **Several edge nodes.** The edge node can be a cluster, each local node linked to every member ([An edge
 cluster](#an-edge-cluster)).
 
-**Not built** ([Edge-Node2](../plans/Edge-Node2.md#22-not-built)): a PASS read cache on the edge node, and monitoring
+**Not built** ([Edge-Node2](../plans/archive/Edge-Node2.md#22-not-built)): a PASS read cache on the edge node, and monitoring
 over the link.
 
 ## An all-in-one node
@@ -2099,7 +2099,7 @@ cluster](#an-edge-cluster)). Several paired nodes: [Several local nodes on one e
 ## Several local nodes on one edge node
 
 One edge node can serve several local nodes, each on its own database with its own domains: branch offices, or the
-separate organizations of one group ([plan](../plans/Edge-Node2.md#41-domains-on-one-edge-node) §4.1). Each local node
+separate organizations of one group ([plan](../plans/archive/Edge-Node2.md#41-domains-on-one-edge-node) §4.1). Each local node
 pairs and runs the wizard as it would alone; each is a pairing on the edge node, and the edge node routes each name,
 address, number, bridge, domain and site to the pairing that owns it.
 
@@ -2139,13 +2139,13 @@ The confs, the `.env` names and the commands are in [runtime/conf/multi-domain](
   each domain), its media and TURN ports, web protection's counts, CPU and bandwidth. Revoking a local node ends its
   link and its TURN access.
 
-**Not built** ([Edge-Node2](../plans/Edge-Node2.md#22-not-built)): an operator per local node with a view of its own.
+**Not built** ([Edge-Node2](../plans/archive/Edge-Node2.md#22-not-built)): an operator per local node with a view of its own.
 A local node may be a cluster: its members are one pairing ([A local cluster with an edge
 node](#a-local-cluster-with-an-edge-node)).
 
 ## A local cluster with an edge node
 
-An edge node can be the load balancer of a local cluster ([plan](../plans/Edge-Node2.md#44-pools-load-balancing)
+An edge node can be the load balancer of a local cluster ([plan](../plans/archive/Edge-Node2.md#44-pools-load-balancing)
 §4.4). The cluster pairs once; every member then links on its own with the pairing's key, and the edge node pools the
 members linked for the pairing and balances its names over the live ones. The members need no load balancer of your
 own, and no open port, port forward or fixed address.
@@ -2216,7 +2216,7 @@ pairing and the member.
 ## A local node with a standby
 
 A local node paired with an edge node can have a hot standby: a second machine, started when the first one dies, that
-takes its place at the edge node ([plan](../plans/Edge-Node2.md#45-failover-to-a-standby) §4.5). Nothing starts it by
+takes its place at the edge node ([plan](../plans/archive/Edge-Node2.md#45-failover-to-a-standby) §4.5). Nothing starts it by
 itself: a person does, or automation the operator adds, such as a monitor of the first machine.
 
 ```
@@ -2252,7 +2252,7 @@ The conf, the `.env` names and the commands are in
 ## An edge cluster
 
 Several edge nodes can share one external database and take links, for an edge node that can fail or more capacity at
-the edge ([plan](../plans/Edge-Node2.md#46-a-cluster-of-edge-nodes) §4.6). Each local node pairs once, with any member;
+the edge ([plan](../plans/archive/Edge-Node2.md#46-a-cluster-of-edge-nodes) §4.6). Each local node pairs once, with any member;
 every member's answer lists the cluster's live members with their link addresses, and the local node links to each,
 takes requests and items from each, and keeps the list in `runtime/db/edge_members`, so a restart finds a member when
 the one it paired with is gone.
@@ -2301,7 +2301,7 @@ cascading call media between edge members (so a phone on one member rings for a 
 
 ## A front node
 
-A front node has the front option set alone (`moqui_conf__instance__node_role=front`, [plan](../plans/Edge-Node2.md#47-a-front-node) §4.7):
+A front node has the front option set alone (`moqui_conf__instance__node_role=front`, [plan](../plans/archive/Edge-Node2.md#47-a-front-node) §4.7):
 web access by host name, terminate or passthrough; load balancing over a pairing's members, sticky by the session
 cookie, with health and set-aside; web protection with rules per host; TLS and certificates; TCP ports; the offline
 page. It has none of the edge set (no mail, call media, TURN, SIP, XMPP server, queue, delegated calls, replication or
@@ -2349,7 +2349,7 @@ The confs, the `.env` names, the DNS and the commands are in [runtime/conf/front
 
 ## Full stack
 
-A front node before an edge cluster, before a local cluster ([plan](../plans/Edge-Node2.md#3-topologies) §3, §4.7): for
+A front node before an edge cluster, before a local cluster ([plan](../plans/archive/Edge-Node2.md#3-topologies) §3, §4.7): for
 a higher-volume shop or other public site on mr-pass. The front faces visitors and mail servers; the edge cluster serves
 the mr-pass sites, the mail edge, chat webhooks, calls and SIP, and the queue of its local nodes; the local cluster
 holds the apps and the data and is the sites' PASS authority. Any one node below the front can stop and the site stays
@@ -2503,7 +2503,7 @@ values are in the conf's comments.
     ban is shared: one a member starts is told to the others on the cluster topic `web-ban` and holds there too, and
     a member takes it only from a live member of its cluster. System › Security › Web Protection shows one member's
     counts and every ban it holds, and lifts a ban on every member.
-- **With an edge node** (plans/Edge-Node2.md §4.4): each member's outbox is one queue for the pool (any linked member
+- **With an edge node** (plans/archive/Edge-Node2.md §4.4): each member's outbox is one queue for the pool (any linked member
   sends an item, the items of a key in order, each once) and an item from the edge node is applied once whichever
   member it reaches. One member sends replication and keeps the edge node's call media and SIP rows: the one holding
   the lock row `EdgeSenderLock` (claimed while its link is up, taken over 30 seconds after it stops renewing, let go

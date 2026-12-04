@@ -1,6 +1,6 @@
 # Edge Node 2: domains, pools, edge clusters and the front
 
-Status 2026-11-14: plan; E13 (example confs), E14 (root screens by host name, [§4.2](#42-root-screens-by-host-name)) and E15 (certificates by ACME, [§4.8](#48-certificates-and-acme)) are built ([§5](#5-phases)), and E16's routing by owner for web, mail, chat, PASS, delegate and the queue, with claims and limits between pairings, its comms (TURN, SIP, XMPP and ports per pairing) ([§4.1](#41-domains-on-one-edge-node), As built), and its System screens and `conf/multi-domain` ([§4.10](#410-the-system-app), As built), so E16 is built; E17 part A: the roles, every member of a local cluster linking, the member list, admission, member state and drain, and failover to a standby with its notice and Deliver again since ([§4.3](#43-the-front-option-set) to [§4.5](#45-failover-to-a-standby), As built); E17 part B: balancing by protocol with sticky sessions, health and retry, and call signaling per member ([§4.4](#44-pools-load-balancing), As built); E17 part C: work from a pool (the outbox, replication by a lock row) and web protection's rules per host, shared bans and view ([§4.3](#43-the-front-option-set), [§4.4](#44-pools-load-balancing), As built); E17 part D: the Clients screen's members, takeovers, hold and Deliver again, the Balancing tab and the sticky cookie on Domains, a local node's own cluster and drain on Edge Node, and the `local-cluster` (with an edge node) and `local-failover` confs ([§4.10](#410-the-system-app), As built); E18 part A: a local node's link to every member of an edge cluster ([§4.6](#46-a-cluster-of-edge-nodes), As built); E18 part B: the edge members' in-memory state made right by a cluster notice, admission and revocation across the edge cluster, SIP trunks registered from one member and calls on every member ([§4.6](#46-a-cluster-of-edge-nodes), As built); E18 part C: the Edge cluster tab, System › Edge Node's links to each edge member and `conf/edge-cluster` ([§4.10](#410-the-system-app), As built); E19 part A: the front node, an edge node that dials its front, and a local node's second pairing ([§4.7](#47-a-front-node), As built); E19 part B: TCP ports on a front (SMTP to an edge cluster with a PROXY header) and the edge members' link names through it ([§4.7](#47-a-front-node), As built); E19 part C: `conf/front` and `conf/full-stack`, the guides and the front node on the System screens ([§4.9](#49-example-confs-for-each-topology), [§4.10](#410-the-system-app), As built); so E13 to E19 are built; left before 0.1.0 are the hand checks of [§2.1](#21-checks-on-a-deployed-edge-node), E19's among them (the full stack with real DNS and an mr-pass site, a front's port 25 to a local cluster, two front nodes), and after it E11 and Later. It follows [Edge-Node](archive/Edge-Node.md), archived the same day
+Status: archived 2026-12-04. E13 to E19 are built (Nov 13–14, 2026), and the close-out of Dec 3–4 built what they left ([§5](#5-phases), Close-out): an all-in-one node's own PASS sites beside a pairing's, the wizard's MX and SPF behind a front, the artifact index's links in a wrapper root, the 409 on an all-in-one node's chat media path, the TURN check over TLS and the spec of `SipDevices.js`'s refusals while phones are off. What is open moved: the hand checks of [§2.1](#21-checks-on-a-deployed-edge-node) to [Testing-Needed](../Testing-Needed.md#edge-node-and-deployment-topologies), E11 and Later to [Future-Plans](../Future-Plans.md#edge-node). It follows [Edge-Node](Edge-Node.md), archived Nov 12
 with E0–E10 and E12 built: the link, web access, delegate, queue and replicate, mr-pass on gRPC, mail, chat webhooks,
 calls, SIP, the XMPP tunnel, the attach wizard and the all-in-one node. This plan carries what that one left open
 ([§2](#2-open-from-edge-node)) and adds what larger deployments need, from the user's notes and answers of Nov 12,
@@ -68,9 +68,9 @@ checks, done once, as E4's two-runtime check was over REST and direct gRPC.
 | An XMPP client (Conversations) through the tunnel ports | E9 |
 | The whole wizard in one sitting, pairing through the EdgeUrl and Connect screens included | E10 |
 | A real local node paired with a served all-in-one server, with the server's own mail, chat, calls, SIP and XMPP beside the node's | E12 |
-| A shell through the edge node in both web access modes, across a dropped link; the desktop app's pairing checks | [Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md) |
+| A shell through the edge node in both web access modes, across a dropped link; the desktop app's pairing checks | [Mobile-Desktop-Exit-Checks](../Mobile-Desktop-Exit-Checks.md) |
 | Real issuance from System › Certificates, Let's Encrypt staging then production, for an edge node's terminate host and for a local node's passthrough name through the tunnel, and their renewal by the job; the set-up check through a home router | E15 |
-| The full stack with real DNS: an mr-pass site through a front node over two edge members with a local cluster as its authority (the acceptance test serves a plain screen site), mail through the front's port 25 with the SPF, MX certificate and MTA-STS of [Mail-Inbound](../docs/interfaces/Mail-Inbound.md), each tier's node stopped in turn; a front's port 25 to a local cluster's members (no test); two front nodes as a front cluster (no test) | E19 |
+| The full stack with real DNS: an mr-pass site through a front node over two edge members with a local cluster as its authority (the acceptance test serves a plain screen site), mail through the front's port 25 with the SPF, MX certificate and MTA-STS of [Mail-Inbound](../../docs/interfaces/Mail-Inbound.md), each tier's node stopped in turn; a front's port 25 to a local cluster's members (no test); two front nodes as a front cluster (no test) | E19 |
 
 ### 2.2 Not built
 
@@ -79,19 +79,19 @@ checks, done once, as E4's two-runtime check was over REST and direct gRPC.
 | Several local nodes on one edge node (decision 1) | Built (E16): every area by its owner, claims and limits per pairing ([§4.1](#41-domains-on-one-edge-node)), the Clients, Domains and Ports screens ([§4.10](#410-the-system-app)) and `conf/multi-domain` | E16, built |
 | A clustered local node | One member was to hold the link through a lock row; the lock row is not built. The link is matched by key, so members that share a `.env` would replace each other's link (to verify). A call's socket on a member without the link is refused | E17: every member links. Built in part A ([§4.4](#44-pools-load-balancing), As built): each member's link apart, admission by the member list; in part B balancing by protocol, health and call signaling per member; in part C the outbox from any member and replication from the holder of a lock row |
 | A second edge node | A secondary MX, a second webhook URL | E18, built. Part A: a local node links to every edge member ([§4.6](#46-a-cluster-of-edge-nodes), As built); part B: the in-memory state, admission and revocation across members, SIP and calls on every member; part C: the screens and `conf/edge-cluster` ([§4.10](#410-the-system-app), As built) |
-| A clustered all-in-one server | Which member holds the edge role | E18: every member takes links. Part A: verified, and its acceptance test; [Mobile-Desktop](archive/Mobile-Desktop.md)'s open question answered (part C) |
-| PASS sites for a paired node on an all-in-one node | `pass_backend_url=edge:` means one authority for the whole node | E16: the authority by site, built: `edge:` goes to the pairing whose Configure names the call's site. Left: the server's own sites on the same node, which `edge:` sends to the one linked node when no pairing names them |
+| A clustered all-in-one server | Which member holds the edge role | E18: every member takes links. Part A: verified, and its acceptance test; [Mobile-Desktop](Mobile-Desktop.md)'s open question answered (part C) |
+| PASS sites for a paired node on an all-in-one node | `pass_backend_url=edge:` means one authority for the whole node | E16: the authority by site, built: `edge:` goes to the pairing whose Configure names the call's site. The server's own sites beside them: built in the close-out ([§5](#5-phases), Close-out) |
 | XMPP for two domains on one port | Built (E16 part B): SNI on direct TLS, the stream's `to` on STARTTLS, on the edge node's tunnel ports and an all-in-one node's own ports; a pair of ports per node is `EdgePort` rows | E16, built |
 | All-in-one gaps | Built (E16 part B): a voicemail sidecar names its pairing, so a requeue after a restart goes to it; a paired number with no fallback row is found by its `PhoneNumber` copy (`voiceTrunks`) | E16, built |
 | A TURN secret per pairing | Built (E16 part B): a secret per pairing derived from `turn_auth_secret`, the pairing in the TURN username, refused once the pairing is revoked | E16, built |
-| ACME's other challenges | TLS-ALPN-01 from System › Certificates is built (E15, [§4.8](#48-certificates-and-acme); [Dogfood](Dogfood.md) F10). HTTP-01 where port 80 is open, and DNS-01 for wildcard names, are not | Later |
+| ACME's other challenges | TLS-ALPN-01 from System › Certificates is built (E15, [§4.8](#48-certificates-and-acme); [Dogfood](../Dogfood.md) F10). HTTP-01 where port 80 is open, and DNS-01 for wildcard names, are not | Later |
 | The System menu | Built (E16): no framework change was needed, as `default-menu-include` already takes an expression (`Tools.xml` hides Load by one); Edge Clients lists itself only where `node_role` is set (`front`, `front_edge`, `edge` or `all-in-one`, E17). Edge Node still shows on every node | E16, built |
 | The edge node's backup job | Built (E13): the property `embedded_db_backup_scheduled=true`, which each boot applies, sets the paused seed job `backup_EmbeddedDatabase_daily` running; `conf/edge/MoquiEdgeConf.xml` and `conf/all-in-one/MoquiAllInOneConf.xml` set it | E13, built |
 | Filtering in moqui (E11) | Content and reputation scoring for mail, internal mail, public forms and outside chat, in place of the external Rspamd | E11, after the first release |
 | A PASS read cache on the edge node | Public pages read while the local node is away; writes fail closed | Later |
 | Monitoring over the link (§5.9) | The edge node's OTLP export to the local node's Monitor, the alerts (link down, an old queued item, a quota nearly reached), the wizard's Monitoring area | Later; with several pairings each gets its own part |
-| Sealing queued items | Each queued item sealed to the local node's public key once the edge node has made its checks | Later, with [Sealed-Secrets](archive/Sealed-Secrets.md) |
-| Matrix federation (C6b) on the edge node | Designed in [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node); XMPP federation (C3b) is built ([XMPP, Federation behind an edge node](../docs/interfaces/XMPP.md#federation-behind-an-edge-node)) | [Future-Plans, Comms](Future-Plans.md#comms) |
+| Sealing queued items | Each queued item sealed to the local node's public key once the edge node has made its checks | Later, with [Sealed-Secrets](Sealed-Secrets.md) |
+| Matrix federation (C6b) on the edge node | Designed in [Edge-Node §5.4](Edge-Node.md#54-comms-on-the-edge-node); XMPP federation (C3b) is built ([XMPP, Federation behind an edge node](../../docs/interfaces/XMPP.md#federation-behind-an-edge-node)) | [Future-Plans, Comms](../Future-Plans.md#comms) |
 | A local media node cascading to the edge node; an edge node with regional media nodes | W7's relay links need a shared database; the link carries none | Later |
 | The voicemail fallback | It follows no call-handling rules or schedules | Later |
 | The wizard | Turning an area off leaves what an earlier Apply set; the mail-out test sends nothing to an outside address | Later |
@@ -100,14 +100,16 @@ checks, done once, as E4's two-runtime check was over REST and direct gRPC.
 
 ### 2.3 Test gaps
 
-- The `_edge_` refusals of `SipDevices.js` while phones are off: the spec engine can set a process property now
-  (`setProperty`, `withProperty`, which `EdgeScreens.spec.js` uses for `node_role`), so this spec is left to write.
-- Mantle's own `handle#Call` through the host: loading mr-mantle in a host test is too slow for a fast test.
-- The TURN check over TLS only (over TCP is checked since E16 part B, `rtc::turn_probe`); the 409 on the chat media
-  path of an all-in-one node. The same SIP username in two domains is checked since E16 part B (`sip::owners`
-  `phone_key`, by its key; not with two real phones).
+- Built in the close-out: the `_edge_` refusals of `SipDevices.js` while phones are off (`EdgeVoice.spec.js`, by
+  `withConf` of `edge/node@sip-enabled`); the TURN check over TLS (`rtc::turn_probe`, `turns:`); the 409 on the chat
+  media path of an all-in-one node (built, unit tested in `chat_bridge_edge_tests`; a served test needs a delivered file).
+  The same SIP username in two domains is checked since E16 part B (`sip::owners` `phone_key`, by its key; not with
+  two real phones).
+- Moved to [Testing-Needed, Tests to write](../Testing-Needed.md#tests-to-write): Mantle's own `handle#Call` through
+  the host (loading mr-mantle in a host test is too slow for a fast test), and a served test of two pairings' SIP
+  (E16's acceptance covers web, mail, chat, PASS and delegate; XMPP is in `edge_domains_comms`).
 - `edge_link::pairing_links_both_ways_and_unpairing_cuts_the_link` failed once on a port already in use
-  ([Remaining-Work](Remaining-Work.md#tests)).
+  ([Remaining-Work](../Remaining-Work.md#tests)).
 
 ## 3. Topologies
 
@@ -345,7 +347,8 @@ static files only). The checks, as found and as built:
 7. **Per origin.** CORS already took the request's own origin; the service worker, manifest and Web Push work per
    origin with `include` (the served test checks `sw.js`'s scope header and the manifest on a wrapper host).
 8. **Tools.** `all_root_screen_locations` listed every root already; it now lists each once. The artifact index reads
-   every component file, so a wrapper's screens are in it; an absolute link in them still resolves from `webroot.xml`.
+   every component file, so a wrapper's screens are in it; an absolute link in them resolves from the wrapper root, with
+   `webroot.xml` for what the server would send there (built in the close-out).
 9. **Behind an edge node.** Docs only (Run-Deploy).
 10. **mr-pass.** No wrapper screen per app: `Pass.xml` is every PASS host's root, named by a `root-screen` with
     `refuse`, and the host's `public-site` binds the site and puts the app at `/`. Routing a site whose root is also the
@@ -700,7 +703,7 @@ of monitoring over the link (Later) is what an operator's automation would watch
 Several edge nodes share one external database and take links. This is the layout for a higher-volume shop or other
 public site on mr-pass: the edge cluster's members serve the sites, and the local cluster is their authority.
 
-**Membership.** The edge nodes are a cluster as any other ([Run-Deploy](../docs/Run-Deploy.md#cluster)): one
+**Membership.** The edge nodes are a cluster as any other ([Run-Deploy](../../docs/Run-Deploy.md#cluster)): one
 database, the same `.env`, a distinct instance id each. `edge_link_key` is in the shared `.env`, so every member has
 the same link key and a local node's one pin fits them all. They need the Enterprise package, or Maximal with an
 external database.
@@ -1010,7 +1013,7 @@ through with a PROXY header, since the link needs ALPN and client certificates e
   already, the client the front named as the remote), so `serve`, `serve_up`, `serve_down` and the pairing connection
   now take any stream (`LinkIo`).
 - **Mail through a front.** The MX of an edge cluster's domains can point at the front; the members' own port 25 may
-  stay open for a second MX record ([Mail-Inbound](../docs/interfaces/Mail-Inbound.md), the edge node's part).
+  stay open for a second MX record ([Mail-Inbound](../../docs/interfaces/Mail-Inbound.md), the edge node's part).
 - **Tests.** Unit: `moqui-core` `edge::ports` (an smtp row on a front only, the edge set's ports free on a front),
   `edge::hosts` (a link name's claims), `moqui-host` `smtp` (a front link's PROXY header names the client and is
   checked against the allow-list, a direct client's is not read), `edge_link::hosts` and `down` (an SMTP tunnel needs
@@ -1060,7 +1063,7 @@ failure shows on the System home with the expiry. A name nobody set up is never 
 - The certificate is written in certbot's layout under `runtime/cert`, which the listener already reads.
 - In a cluster one member orders, by a lock row. The challenge and the certificate are rows, the key encrypted, so
   any member answers the challenge and every member writes its own files.
-- The account key is a secret in `.env`, and a keyring's once [Sealed-Secrets](archive/Sealed-Secrets.md) is built.
+- The account key is a secret in `.env`, and a keyring's once [Sealed-Secrets](Sealed-Secrets.md) is built.
 - A library to check against the license gate in `deny.toml`: `instant-acme`.
 
 **As built (E15, Nov 13, 2026).** `crates/moqui-host/src/acme/`, `org.moqui.admin.CertificateServices`,
@@ -1339,7 +1342,7 @@ queue and sets per node, and the replica conflicts. On a node with the front set
 - **Several pairings.** The limits of [§4.1](#41-domains-on-one-edge-node), and a TURN secret per pairing.
 - **ACME.** The account key and the certificates' keys are secrets. The challenge answers only for a name the
   operator set up.
-- [Attack-Surface](../docs/security/Attack-Surface-Cluster-Edge.md) gets each phase's part: the member list on the link, the
+- [Attack-Surface](../../docs/security/Attack-Surface-Cluster-Edge.md) gets each phase's part: the member list on the link, the
   list of edge members in Hello, an edge node that dials, TCP ports on a front, the ACME challenge.
 
 ## 5. Phases
@@ -1360,6 +1363,27 @@ queue and sets per node, and the replica conflicts. On a node with the front set
 need none of them. E13, E14 and E15 stand alone and are small. E16 to E19 build on each other; if something must
 wait, it is from the end. **After:** E11 and Later.
 
+### Close-out (Dec 3–4, 2026)
+
+What E13 to E19 left, built before the plan was archived:
+- **An all-in-one node's own PASS sites** beside a pairing's. With `pass@backend-url` `edge:`, mr-pass's
+  `Transport.js` `isLocal(siteId)` runs a site no pairing's Configure names in local mode on an all-in-one node, by
+  the host's new `ec.service.passAuthority('edge:').names(siteId)` (`PassSender::names_site`,
+  `EdgeServer::names_pass_site`); the request's bound site when a caller names none. The server's own sites are its
+  `public-site` bindings (`screen::public_site_ids`), and on an all-in-one node a Configure naming one loses it
+  (`claims::own_claim`, `ClaimKind::PassSite`). Tests: `claims_tests`, mr-pass `Transport.spec.js`, `it edge_domains`.
+- **The wizard behind a front.** `edge@mx-host` names the MX (the front's name where its `smtp` port takes mail) and
+  `edge@mail-addresses` the addresses mail leaves from (else `edge@public-addresses`, which in the full stack are the
+  front's), written to each member's `ClusterMember.mailAddresses`; the offer's `MailOffer.sender_addresses` lists
+  every live member's, and the DNS check and its suggested SPF go by them (`edge_dns.rs`). `conf/full-stack` sets both.
+- **The artifact index** walks an absolute link in a wrapper root's screens from that root
+  (`screen::info::all_roots`, `index::resolve::ScreenRoots`), falling back to the default root as `root_for_path` does.
+- **The chat media path's 409** on an all-in-one node for a bridge both the server and a pairing have
+  (`chat_bridge::media_answer`, `MediaAnswer::HeldByBoth`), once a token checks out on either side.
+- **The TURN check over TLS:** `turn_probe` takes `turns:` URLs, verified by webpki roots or a pin, and the edge
+  setup's check uses one when the TURN has only a TLS listener.
+- **`SipDevices.js`'s refusals** while phones are off, in `EdgeVoice.spec.js`.
+
 ## 6. Documents to change
 
 - **Run-Deploy:** the topology table and each section, as E13 says; then a section for each new topology, and
@@ -1368,7 +1392,7 @@ wait, it is from the end. **After:** E11 and Later.
   changes them (WebRTC, SIP, TURN, XMPP, Mail-Inbound, Chat-Bridges, SMS).
 - **mr-pass:** `docs/Deployment.md`, the per-app hosts and the full stack.
 - **Plans:** Mobile-Desktop's open question on a clustered all-in-one server (E18); Dogfood F10 (E15);
-  [Remaining-Work](Remaining-Work.md#edge-node-and-deployment-topologies) lists the phases; Future-Plans has E11 and
+  [Remaining-Work](../Remaining-Work.md#edge-node-and-deployment-topologies) lists the phases; Future-Plans has E11 and
   Later.
 
 ## 7. Decisions

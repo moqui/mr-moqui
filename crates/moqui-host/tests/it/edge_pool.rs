@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Pools of local nodes and failover to a standby (plans/Edge-Node2.md §4.4, §4.5, E17 part A). The edge node is a
+//! Pools of local nodes and failover to a standby (plans/archive/Edge-Node2.md §4.4, §4.5, E17 part A). The edge node is a
 //! real server (`moqui_conf__instance__node_role=front_edge`); the members are dialers with explicit configs sharing one pairing's key, each
 //! naming its own instance id, with a [`FixedMember`] for its state and its cluster's member list (no server), except
 //! where a delivery must be applied, which a real local server does (`local_web`).
@@ -139,7 +139,7 @@ fn the_members_of_a_pairing_link_and_one_not_in_their_cluster_is_refused() {
     });
     assert_eq!(member_field(&gate, "member-a", "member-b", "condition"), "ok");
 
-    // b dialing again while its link still answers is refused (plans/Edge-Node2.md §4.11)
+    // b dialing again while its link still answers is refused (plans/archive/Edge-Node2.md §4.11)
     match rt.block_on(connect_up(&config_b)) {
         Err(LinkError::Failed(message)) => assert!(message.contains("answers"), "{message}"),
         Err(other) => panic!("not a retryable refusal: {other:?}"),
@@ -407,7 +407,7 @@ fn a_new_node_takes_a_pairing_over_with_a_notice_or_is_held_for_approval() {
     unlinked("the forgotten member's link closed");
     drop(third);
 
-    // two new nodes at once with none linked: one is admitted, never both (plans/Edge-Node2.md §4.11)
+    // two new nodes at once with none linked: one is admitted, never both (plans/archive/Edge-Node2.md §4.11)
     call(
         &gate,
         "hold#NewMembers",
@@ -634,7 +634,7 @@ fn delivered_items_go_again_and_the_receipts_make_the_repeat_do_nothing() {
     assert_eq!(to_plain_string(&none["itemCount"]), "0");
 }
 
-// ===== acceptance (plans/Edge-Node2.md §5, E17): real local servers, each with its own database unless named =====
+// ===== acceptance (plans/archive/Edge-Node2.md §5, E17): real local servers, each with its own database unless named =====
 
 /// The cluster directory a second member's child process adopts; set only for that child.
 const MEMBER_ENV: &str = "MOQUI_EDGE_POOL_MEMBER_CLUSTER";

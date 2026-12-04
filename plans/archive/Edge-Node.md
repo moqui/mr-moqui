@@ -2,7 +2,7 @@
 
 Archived 2026-11-12. E0–E10 and E12 are built, and this is their design and as-built record. Everything it left open
 (the checks on a deployed edge node, E11, the Later row, the gaps each phase names) is carried in
-[Edge-Node2](../Edge-Node2.md), with what comes next: several domains on one edge node, pools of primary nodes with
+[Edge-Node2](Edge-Node2.md), with what comes next: several domains on one edge node, pools of primary nodes with
 load balancing and failover, and a cluster of edge nodes.
 
 Status 2026-11-02: E0–E10 and E12 built, the all-in-one node last; E11 not yet. The manual checks below are

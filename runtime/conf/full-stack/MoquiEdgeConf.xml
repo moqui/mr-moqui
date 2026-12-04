@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A member of the full stack's edge cluster (conf/full-stack/README.md; plans/Edge-Node2.md §3, §4.6, §4.7): every
+<!-- A member of the full stack's edge cluster (conf/full-stack/README.md; plans/archive/Edge-Node2.md §3, §4.6, §4.7): every
     member runs this conf, on one external database, behind a front node. It is conf/edge-cluster/MoquiEdgeConf.xml with
     the front before it: that conf's comments say what each area does in an edge cluster, and this one what the front
     changes. The members serve the mr-pass sites with the local cluster as their authority, the mail edge, chat

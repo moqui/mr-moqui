@@ -421,7 +421,7 @@ fn a_kind_with_a_failed_service_is_told_when_its_item_fails_for_good() {
     );
 }
 
-/// E16 (plans/Edge-Node2.md §4.1): the size cap holds for each pairing alone, so one pairing's backlog fails only its
+/// E16 (plans/archive/Edge-Node2.md §4.1): the size cap holds for each pairing alone, so one pairing's backlog fails only its
 /// own oldest items; a pairing's own `queueMaxMegabytes` takes the place of the conf's, and one of 0 or less is unset.
 #[test]
 fn the_size_cap_holds_for_each_pairing_alone() {
@@ -580,7 +580,7 @@ fn a_pairings_own_cap_holds_in_place_of_the_confs() {
     assert_eq!(node_cap(&facade, &settings, "local-z"), 250, "no row");
 }
 
-/// Two members of a local cluster send one outbox (plans/Edge-Node2.md §4.4): the rows are keyed by the one id of the
+/// Two members of a local cluster send one outbox (plans/archive/Edge-Node2.md §4.4): the rows are keyed by the one id of the
 /// pool, and each member claims heads by its lease. Here they take turns on heads each read before the other worked
 /// (this test database has no row locks; `edge_pool` races two members on Postgres): an item the other holds or has
 /// delivered is not claimed, so every item goes once, the items of each key in order.

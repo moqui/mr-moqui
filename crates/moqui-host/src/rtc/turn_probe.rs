@@ -14,7 +14,7 @@
 
 //! The edge wizard's TURN check (plans/archive/Edge-Node.md §5.7, "As built (E10, calls)"): from the local node, as a browser
 //! would, an allocation on the edge node's TURN over UDP (or over TCP or TLS, for a TURN with no UDP listener,
-//! plans/Edge-Node2.md §2.3) with the credential `make#IceServers` gave, then a permission for the IP of the edge
+//! plans/archive/Edge-Node2.md §2.3) with the credential `make#IceServers` gave, then a permission for the IP of the edge
 //! node's media address, then the allocation deleted. A TURN permission is for an IP alone
 //! (RFC 8656); the edge node's TURN grants one only for an IP of its allowed peers, and its rule that data goes only
 //! to their ports is checked on the data, which the check sends none of. A `turn-client-proto` client on a socket of

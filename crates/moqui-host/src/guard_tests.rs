@@ -538,7 +538,7 @@ fn status_for(guard: &Guard, host: &str, client: &str, path: &str) -> u16 {
 }
 
 /// A rule with `host` applies to that host's requests only, on top of the rules without one, so one site is stricter
-/// than another (plans/Edge-Node2.md §4.3); each rule counts what it refused.
+/// than another (plans/archive/Edge-Node2.md §4.3); each rule counts what it refused.
 #[test]
 fn a_rule_for_a_host_makes_that_site_stricter() {
     let guard = guard(

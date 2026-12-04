@@ -597,7 +597,7 @@ pub fn write_new_first() {
 /// How long a [`pooled`] answer is kept before `edge/node@url` is read again.
 const POOLED_READ_EVERY_MS: i64 = 10_000;
 
-/// Whether this node may be one member of a pool behind an edge node or a front node (plans/Edge-Node2.md §4.4, §4.7):
+/// Whether this node may be one member of a pool behind an edge node or a front node (plans/archive/Edge-Node2.md §4.4, §4.7):
 /// it dials one (`edge/node@url` or `edge/front-node@url`, read at most every [`POOLED_READ_EVERY_MS`]) and its cluster has
 /// other live members (the heartbeat's list of peers, in memory). The edge node keeps a browser on the member its
 /// session cookie hashes to, and moves it when that member goes or is drained: so a new session is written before its
@@ -609,7 +609,7 @@ fn pooled(factory: &ExecutionContextFactory) -> bool {
     static DIALS: AtomicBool = AtomicBool::new(false);
     let now = now_millis();
     if now.saturating_sub(READ_AT.load(Ordering::Acquire)) > POOLED_READ_EVERY_MS {
-        // pooled by an edge node, or by a front node (plans/Edge-Node2.md §4.7)
+        // pooled by an edge node, or by a front node (plans/archive/Edge-Node2.md §4.7)
         let dials = [crate::edge::NODE_URL, crate::edge::FRONT_URL]
             .iter()
             .any(|name| !crate::context::conf_env::setting(name).is_empty());

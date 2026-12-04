@@ -431,7 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
         authorized to call those directly here. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.OperationServices\.(find#Jobs|get#Job|store#Job|find#JobRuns|get#JobRun|get#JobRunItems|find#Topics|get#Topic|store#TopicDefaults|store#TopicSubscription)"/>
-    <!-- Web protection (plans/Edge-Node2.md §4.3): get#WebProtection checks ADMIN_OPERATION_VIEW, lift#WebBan
+    <!-- Web protection (plans/archive/Edge-Node2.md §4.3): get#WebProtection checks ADMIN_OPERATION_VIEW, lift#WebBan
         ADMIN_OPERATION_MANAGE. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.OperationServices\.(get#WebProtection|lift#WebBan)"/>

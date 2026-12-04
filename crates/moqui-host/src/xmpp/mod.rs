@@ -48,7 +48,7 @@
 //!   ports (`edge@xmpp-port`, `edge@xmpp-tls-port`) pipe each client down the link, and [`serve_tunneled`] serves the
 //!   stream here as a connection from the client the edge node names, with this node's certificates and TLS, so
 //!   channel binding keeps its exporter. This node needs no listener of its own for that.
-//! - **On an all-in-one node** (plans/Edge-Node2.md §4.1, E16) its own client ports serve its pairings' domains too:
+//! - **On an all-in-one node** (plans/archive/Edge-Node2.md §4.1, E16) its own client ports serve its pairings' domains too:
 //!   a connection that names a paired node's XMPP domain (the TLS server name, the stream header's `to`) goes down
 //!   that node's link (`edge_link::tunnel::xmpp_to_pairing`), and the rest are served here, so one pair of ports
 //!   takes every domain.

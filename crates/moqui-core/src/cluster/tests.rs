@@ -340,7 +340,7 @@ fn a_member_publishes_its_edge_key_from_the_rows_first_write() {
 
 /// A member of an edge cluster writes the addresses its mail leaves from on its row, `edge@mail-addresses` (else its
 /// `edge@public-addresses`, which in the full stack are the front's), and the member report carries them, for its edge
-/// node's offer of the mail's sender addresses (plans/Edge-Node2.md E19).
+/// node's offer of the mail's sender addresses (plans/archive/Edge-Node2.md E19).
 #[test]
 fn a_member_row_carries_its_mail_addresses() {
     let _lock = lock();

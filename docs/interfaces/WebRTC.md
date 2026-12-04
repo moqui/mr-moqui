@@ -441,15 +441,15 @@ the edge node is not a member of the local node's cluster:
 - **TURN** runs on the edge node; the local node signs its credentials with its pairing's secret, which the edge node
   derives from its own and hands it, and names its pairing in each username, so revoking a pairing ends its TURN
   access ([TURN](TURN.md#on-an-edge-node)).
-- **Several local nodes** ([Edge-Node2](../../plans/Edge-Node2.md) §4.1, E16): rooms are keyed by node and call, so
+- **Several local nodes** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.1, E16): rooms are keyed by node and call, so
   each local node's calls keep apart on one media node, and each has its own TURN secret. A local node has at most
   `edge@call-legs-per-pairing` legs there at once (200; 0 for no cap): a leg past it is refused (`rtcError`).
-- **An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18): each member is a media node of its own,
+- **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18): each member is a media node of its own,
   with its own `media-server@public-address` and TURN. The local node keeps a `CallMediaNode` row for each, written by the
   replication sender of a clustered local node from its link to that member, and keeps each member's TURN secret (the
   same for all, as they share `media-server/turn-server@auth-secret` and the pairing row). A call's legs are all on the member its call
   chose, and its signaling goes over the link to that member. Cascading between edge members is later work.
-- **Not through a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19): a front node is no media node and
+- **Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19): a front node is no media node and
   takes no call signaling, so a front pairing keeps no `CallMediaNode` row. Before an edge cluster
   ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) the edge members' `media-server@public-address` and media ports are
   their own; a local cluster behind a front alone has its own media nodes.
@@ -463,7 +463,7 @@ the edge node is not a member of the local node's cluster:
   local node only frames whose replies go back to it, and media controls. Run as the link's delegate user, each
   delegated or queued service refuses a call whose media is not on the edge node.
 - **Pinned, alone, not cascaded.** Pairing pins the edge node's link key, and its instance id (`edge/node@id`) is
-  learned on a link with that key: the members of an edge cluster each, all with the one key (plans/Edge-Node2.md
+  learned on a link with that key: the members of an edge cluster each, all with the one key (plans/archive/Edge-Node2.md
   §4.6); a link naming this node's own id or a cluster member's is refused. A call on the edge node does not cascade (`media-server@cascade-enabled`
   leaves its legs there).
 - **A clustered local node.** Only the member that holds the link has the route to the edge node. A frame or control

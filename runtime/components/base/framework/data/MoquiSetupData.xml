@@ -88,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <parameters parameterName="systemMessageRemoteId" parameterValue="EmbeddedDbBackup"/>
     </moqui.service.job.ServiceJob>
 
-    <!-- Certificates by ACME (plans/Edge-Node2.md §4.8): the statuses of a name set up on System › Certificates, and the
+    <!-- Certificates by ACME (plans/archive/Edge-Node2.md §4.8): the statuses of a name set up on System › Certificates, and the
          job that renews those names before they run out. Paused until a name is set up there, which unpauses it; it
          is paused again when the last such name is removed. It renews only names set up there (moqui.server.AcmeName)
          and never asks for a certificate for any other. -->

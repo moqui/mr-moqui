@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.admin.CertificateServices` (plans/Edge-Node2.md §4.8): what System › Certificates lists and does, and
+//! `org.moqui.admin.CertificateServices` (plans/archive/Edge-Node2.md §4.8): what System › Certificates lists and does, and
 //! the renewal job. A refusal adds an error and answers a `reasonCode`.
 
 use std::collections::{BTreeMap, BTreeSet};

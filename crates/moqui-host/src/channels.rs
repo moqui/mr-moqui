@@ -127,7 +127,7 @@ async fn webhook(
         }
     }
     // over HTTP/2 the host is the URI's authority: kept as `host`, which a webhook through an edge node goes by
-    // (plans/Edge-Node2.md §4.1)
+    // (plans/archive/Edge-Node2.md §4.1)
     if !headers.iter().any(|(name, _)| name == "host") {
         if let Some(authority) = parts.uri.authority() {
             headers.push(("host".to_string(), authority.as_str().to_string()));
@@ -177,7 +177,7 @@ async fn media(
     if !valid_id(&bridge) || token.len() > 200 {
         return plain(404, "not found");
     }
-    // the host name, by which an edge node serves a pairing's files at its own name only (plans/Edge-Node2.md §4.1)
+    // the host name, by which an edge node serves a pairing's files at its own name only (plans/archive/Edge-Node2.md §4.1)
     let host = headers
         .get(axum::http::header::HOST)
         .and_then(|value| value.to_str().ok())

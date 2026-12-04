@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Pools of local nodes and failover to a standby (plans/Edge-Node2.md §4.4, §4.5), as far as they need no network.
+//! Pools of local nodes and failover to a standby (plans/archive/Edge-Node2.md §4.4, §4.5), as far as they need no network.
 //!
 //! A pairing (`moqui.edge.EdgeClient`) is one local node or one cluster of them; every member links with the
 //! pairing's key and names its own instance id. On a local node this is the member's state on its links
@@ -35,9 +35,9 @@ const MAX_VERSION: usize = 40;
 
 /// The refusal of a node with a pairing's key that its linked members do not list as a live member of their cluster.
 pub const JOIN_FIRST: &str = "join the cluster first: this pairing's linked members do not list this node as a live \
-                              member of their cluster (plans/Edge-Node2.md §4.4)";
+                              member of their cluster (plans/archive/Edge-Node2.md §4.4)";
 /// The refusal of the node a takeover displaced (`EdgeClient.takeoverFromId`), until the operator clears it: so the
-/// link never goes back and forth between two copies of the data (plans/Edge-Node2.md §4.5).
+/// link never goes back and forth between two copies of the data (plans/archive/Edge-Node2.md §4.5).
 pub const DISPLACED: &str = "taken over: another node took this pairing over from this one; its operator clears the \
                              takeover on the edge node first (System › Edge Clients)";
 /// The most member keys a pairing keeps pinned; the oldest goes first.
@@ -47,7 +47,7 @@ pub const MAX_PINNED: usize = 64;
 pub const HELD_FOR_APPROVAL: &str = "held for approval: this node would take over its pairing, which the edge node's \
                                      operator approves first (System › Edge Clients)";
 
-/// A linked member's state (plans/Edge-Node2.md §4.4, health): told on each of its links with its Hello and every
+/// A linked member's state (plans/archive/Edge-Node2.md §4.4, health): told on each of its links with its Hello and every
 /// Ping. Only a live member gets new work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MemberState {
@@ -112,7 +112,7 @@ pub fn valid_member_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID && !id.chars().any(|ch| ch.is_whitespace() || ch.is_control() || ch == '@')
 }
 
-/// Check a member list a linked node sent, as input from any client (plans/Edge-Node2.md §4.11): at most
+/// Check a member list a linked node sent, as input from any client (plans/archive/Edge-Node2.md §4.11): at most
 /// [`MAX_CLUSTER_MEMBERS`], each id a member id and named once, each version short and printable, each key fingerprint
 /// hex of at most 64. A list that fails is not taken whole; the reason names what failed.
 pub fn check_member_list(members: &[ClusterMemberInfo]) -> Result<(), String> {
@@ -157,7 +157,7 @@ pub fn check_member_list(members: &[ClusterMemberInfo]) -> Result<(), String> {
     Ok(())
 }
 
-/// What the edge node does with a link of a pairing's key from a member that is not linked (plans/Edge-Node2.md §4.4
+/// What the edge node does with a link of a pairing's key from a member that is not linked (plans/archive/Edge-Node2.md §4.4
 /// Admission, §4.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Admission {
@@ -203,7 +203,7 @@ pub struct AdmissionFacts<'a> {
     pub member_key: &'a str,
 }
 
-/// Admission (plans/Edge-Node2.md §4.4, §4.11). A member id is its own only with the key pinned for it: one named
+/// Admission (plans/archive/Edge-Node2.md §4.4, §4.11). A member id is its own only with the key pinned for it: one named
 /// with another key is a new node. A member linked already reconnects (the caller checks its old link no longer
 /// answers). The node a takeover displaced is refused ([`DISPLACED`]) until its operator clears it. With members
 /// linked, a new one is admitted only when the list a linked member gave has it as a live member, else refused with
@@ -291,7 +291,7 @@ pub fn pin_key(pins: &[(String, String)], member: &str, fingerprint: &str) -> St
 
 /// Pin `fingerprint` for `member`, newest last (an admitted link moves its member to the end, so recency is the last
 /// link), at most [`MAX_PINNED`]. Past the cap a forgotten marker goes first, then the oldest member not in `keep`
-/// (the members linked now, the member last linked and the kept list's: plans/Edge-Node2.md §4.11, so container churn
+/// (the members linked now, the member last linked and the kept list's: plans/archive/Edge-Node2.md §4.11, so container churn
 /// never evicts a stable member, whose id a stolen `.env` could then take quietly), then the oldest. The JSON to keep.
 pub fn pin_key_keeping(pins: &[(String, String)], member: &str, fingerprint: &str, keep: &[String]) -> String {
     let mut pins: Vec<(String, String)> = pins.iter().filter(|(id, _)| id != member).cloned().collect();
@@ -310,7 +310,7 @@ pub fn pin_key_keeping(pins: &[(String, String)], member: &str, fingerprint: &st
     serde_json::to_string(&pins).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// What claiming `member`'s key on its link does (plans/Edge-Node2.md §4.11): pin it when none is (or it was
+/// What claiming `member`'s key on its link does (plans/archive/Edge-Node2.md §4.11): pin it when none is (or it was
 /// forgotten), keep it when it matches, re-pin it on a decided takeover; otherwise the link is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyClaim {
@@ -341,7 +341,7 @@ pub fn unpin_key(pins: &[(String, String)], member: &str) -> String {
     serde_json::to_string(&kept).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// How a member of a pairing stands, for Clients (plans/Edge-Node2.md §4.4, "the edge node reports on the cluster").
+/// How a member of a pairing stands, for Clients (plans/archive/Edge-Node2.md §4.4, "the edge node reports on the cluster").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberCondition {
     /// Live in its cluster and linked.
@@ -401,7 +401,7 @@ pub struct RefusedMember {
     pub held: bool,
 }
 
-/// One member of a pairing as balancing sees it (plans/Edge-Node2.md §4.4, §4.10 Balancing): its traffic and whether
+/// One member of a pairing as balancing sees it (plans/archive/Edge-Node2.md §4.4, §4.10 Balancing): its traffic and whether
 /// it is set aside, kept in memory on the edge node from its first request to the next restart.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BalanceMemberInfo {
@@ -425,7 +425,7 @@ pub struct BalanceMemberInfo {
     pub set_aside_until: Option<i64>,
 }
 
-/// Balancing on an edge node (plans/Edge-Node2.md §4.10 Balancing): the defaults from the `<edge>` conf, and each
+/// Balancing on an edge node (plans/archive/Edge-Node2.md §4.10 Balancing): the defaults from the `<edge>` conf, and each
 /// member that is linked or was sent work.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BalancingInfo {
@@ -462,7 +462,7 @@ pub struct PoolMemberInfo {
     pub last_seen: Option<i64>,
 }
 
-/// The members of pairing `paired` (plans/Edge-Node2.md §4.4): each linked member, each member of the latest list
+/// The members of pairing `paired` (plans/archive/Edge-Node2.md §4.4): each linked member, each member of the latest list
 /// that is not linked (live: [`MemberCondition::NotLinked`], a fault), and each node refused or held lately that is not
 /// linked now, in that order and each by id. A member whose version differs from most of the pool's is
 /// [`MemberCondition::OtherVersion`].
@@ -603,7 +603,7 @@ pub fn member_state(factory: &ExecutionContextFactory) -> MemberState {
     }
 }
 
-/// This member's cluster as its links tell the edge node (plans/Edge-Node2.md §4.4): the `moqui.server.ClusterMember`
+/// This member's cluster as its links tell the edge node (plans/archive/Edge-Node2.md §4.4): the `moqui.server.ClusterMember`
 /// rows, at most [`MAX_CLUSTER_MEMBERS`], with this member always in it (a node with no cluster has no row). Rows that
 /// cannot be read are logged, and the list is this member alone.
 pub fn cluster_members(factory: &ExecutionContextFactory) -> Vec<ClusterMemberInfo> {
@@ -639,7 +639,7 @@ pub fn cluster_members(factory: &ExecutionContextFactory) -> Vec<ClusterMemberIn
     members
 }
 
-/// Drain this member, or bring it back (plans/Edge-Node2.md §4.4): its own `InstanceDrain` row, so `/health` answers
+/// Drain this member, or bring it back (plans/archive/Edge-Node2.md §4.4): its own `InstanceDrain` row, so `/health` answers
 /// 503 too and the state holds across its links and a restart. The state after.
 ///
 /// # Errors
@@ -662,7 +662,7 @@ pub const TAKEOVER_TOPIC: &str = "EdgeMemberTakeover";
 const ADMINISTRATORS: &str = "ADMIN";
 
 /// Tell the edge node's administrators that `to` took pairing `paired` over from `from` with none of its members
-/// linked (plans/Edge-Node2.md §4.5), or, `held`, that it is held for their approval. In the current context.
+/// linked (plans/archive/Edge-Node2.md §4.5), or, `held`, that it is held for their approval. In the current context.
 ///
 /// # Errors
 ///

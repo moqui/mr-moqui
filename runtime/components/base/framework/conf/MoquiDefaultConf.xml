@@ -9,7 +9,7 @@
         ec.factory.getConfValue('instance@purpose')); set it by moqui_conf__instance__purpose or the runtime conf, as a
         component's conf merges after the components are chosen for it. id: this server's id, else a cluster member
         keeps its own in runtime/db/instance_id. node-role: empty for a normal node, else front, front_edge, edge or
-        all-in-one (plans/Edge-Node2.md §4.3). default-locale and default-time-zone: of a session with no user locale or
+        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: of a session with no user locale or
         zone, and the server's own times (the entity facade's database-time-zone is the zone times are stored in). -->
     <instance purpose="production" id="" node-role="" default-locale="en_US" default-time-zone="UTC"/>
 
@@ -39,7 +39,7 @@
             transit-url="" transit-mount="transit" transit-key="" transit-namespace="" transit-ca-file=""
             transit-token=""/>
 
-    <!-- Certificates by ACME, from System › Certificates only (plans/Edge-Node2.md §4.8): nothing is requested for a name
+    <!-- Certificates by ACME, from System › Certificates only (plans/archive/Edge-Node2.md §4.8): nothing is requested for a name
         nobody set up there. directory-url fills in the authority's directory on that screen, Let's Encrypt's; the screen
         offers its staging directory for a first try and takes any other authority's. account-key is the seed of the ACME
         account's key (P-256), one account per authority, generated into runtime/.env (moqui_conf__acme__account_key); a
@@ -412,7 +412,7 @@
         an account's verification, sso-flows the auth flows a client may start, comma separated. A client is a client
         child by its id: sites (its site ids, comma separated), callback (its SSO callback URL) and secret (a secret,
         moqui_conf__pass_authority__client__FORUM__secret for the forum client); the Edge Apply wizard writes the edge
-        node's (plans/Edge-Node2.md). -->
+        node's (plans/archive/Edge-Node2.md). -->
     <pass-authority grpc-enabled="false" grpc-insecure="false"
             service="mantle.pass.PassAuthorityServices.handle#Call" verification-template="" sso-flows=""/>
 
@@ -1629,14 +1629,14 @@
         sends as mailOut, and the edge node answers each with a mailStatus (from its relay, or a later bounce to its
         VERP address); a mailOut that fails for good puts its message back in the Outbox. With the MTA in moqui (E5b) the
         edge node answers from its MX delivery: bounced for the recipients refused, accepted once all are delivered.
-        The link (plans/archive/Edge-Node.md §5.1, §5.6; plans/Edge-Node2.md §4.3): the instance element's node-role is
+        The link (plans/archive/Edge-Node.md §5.1, §5.6; plans/archive/Edge-Node2.md §4.3): the instance element's node-role is
         empty on a normal node; any other role takes links from paired local nodes on its HTTPS listener (ALPN
         moqui-edge/1) and names the option sets it has: front_edge for an edge node as built (web access, ports and
         balancing, and the edge set: delegate, queue, replicate, mail, chat, calls, SIP, PASS;
         runtime/conf/edge/MoquiEdgeConf.xml), front for the front set alone (a front node, E19), edge for the edge set alone
         (behind a front node, which forwards its web access), or all-in-one for a full server that also takes the links of
         paired local nodes (runtime/conf/all-in-one/MoquiAllInOneConf.xml). A local node needs no role: it dials its edge
-        node when node url is set, and every member of its cluster links (plans/Edge-Node2.md §4.4). Pairing (System ›
+        node when node url is set, and every member of its cluster links (plans/archive/Edge-Node2.md §4.4). Pairing (System ›
         Edge Node) writes the node element's url, key (this node's private key, base64 PKCS#8; a secret), pin (the
         SHA-256 of the edge node's link key), id and pairing (the id the pairing is known by, which every member of the
         cluster keeps) to runtime/.env under their environment names (moqui_conf__edge__node__url and so on), and

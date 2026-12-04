@@ -1545,7 +1545,7 @@ fn deliver_head(
         return Ok(Step::Done);
     }
     // read FOR UPDATE and checked in one transaction: an entity update_all reads and then writes by key, so two members
-    // could both claim (plans/Edge-Node2.md §4.4, as the edge queue's claim)
+    // could both claim (plans/archive/Edge-Node2.md §4.4, as the edge queue's claim)
     let claimed = force_new(facade, DELIVERY, || {
         let row = facade
             .find(DELIVERY)?

@@ -17,7 +17,7 @@ use moqui_core::edge::{EdgeInfo, NodeRole};
 use super::{pairing_properties, pairing_slot, Pairing};
 
 /// Pairing with a front node keeps it as the front pairing; anything else is the edge pairing, which a node that takes
-/// links does not have; a front node pairs with nothing (plans/Edge-Node2.md §4.7).
+/// links does not have; a front node pairs with nothing (plans/archive/Edge-Node2.md §4.7).
 #[test]
 fn a_pairing_goes_where_the_other_nodes_role_says() {
     assert_eq!(pairing_slot(NodeRole::Normal, Some("front")), Ok(Pairing::Front));

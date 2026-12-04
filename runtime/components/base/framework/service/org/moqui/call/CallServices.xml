@@ -709,7 +709,7 @@ along with this software (see the LICENSE.md file). If not, see
             password base64 of HMAC-SHA1 of it with media-server/turn-server@auth-secret. Empty without URLs or a secret. The URLs of
             mediaNodeId when it is this node's edge node get a credential signed with this node's pairing's secret there,
             which its link told this node (plans/archive/Edge-Node.md §5.4), whose username names the pairing
-            (&lt;expiry&gt;:&lt;callLegId&gt;@&lt;pairing&gt;, plans/Edge-Node2.md §4.1), and the external ones
+            (&lt;expiry&gt;:&lt;callLegId&gt;@&lt;pairing&gt;, plans/archive/Edge-Node2.md §4.1), and the external ones
             another.</description>
         <in-parameters>
             <parameter name="callLegId" required="true"/>

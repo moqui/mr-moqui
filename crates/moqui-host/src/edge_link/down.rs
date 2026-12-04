@@ -28,7 +28,7 @@
 //!   came over this authenticated connection; that header and every other forwarding header are removed before the
 //!   app sees the request, so web protection and the logs see the client, never a header a client wrote.
 //!
-//! An edge node that dials its front node (plans/Edge-Node2.md §4.7) serves its front's down connection the same way:
+//! An edge node that dials its front node (plans/archive/Edge-Node2.md §4.7) serves its front's down connection the same way:
 //! a forwarded request goes to its app with its own web front, so a terminate host of a node linked here goes on down
 //! that node's link, and a passthrough tunnel whose server name is a passthrough host of a node linked here goes on
 //! down that node's link with a new PROXY header naming the same client. A passthrough tunnel whose ClientHello offers
@@ -69,7 +69,7 @@ const MAX_STREAMS: u32 = 1024;
 pub struct LocalWeb {
     serve: DownServe,
     factory: Weak<ExecutionContextFactory>,
-    /// On a node that takes links and dials a front (plans/Edge-Node2.md §4.7): its own edge server, whose passthrough
+    /// On a node that takes links and dials a front (plans/archive/Edge-Node2.md §4.7): its own edge server, whose passthrough
     /// hosts a tunnel from the front goes on to.
     relay: Option<Weak<super::accept::EdgeServer>>,
 }
@@ -428,13 +428,13 @@ where
         return;
     };
     // an edge node behind a front: a passthrough host of a node linked here goes on down its link
-    // (plans/Edge-Node2.md §4.7); anything else is this node's own
+    // (plans/archive/Edge-Node2.md §4.7); anything else is this node's own
     let stream = match web.relay.as_ref().and_then(Weak::upgrade) {
         Some(server) => {
             let Some((accepted, hello)) = passthrough_hello(&mut stream, client).await else {
                 return;
             };
-            // a local node's link, dialed at this edge member's link name on the front (plans/Edge-Node2.md §4.7)
+            // a local node's link, dialed at this edge member's link name on the front (plans/archive/Edge-Node2.md §4.7)
             if super::accept::offers_link(&accepted) {
                 if !server.take_link(accepted, stream, client).await {
                     tracing::debug!("edge passthrough: a link from {client}, but this node takes no links");

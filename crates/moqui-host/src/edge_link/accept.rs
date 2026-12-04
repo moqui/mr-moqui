@@ -30,7 +30,7 @@
 //! the bytes read so far go down that node's link ([`super::tunnel`], plans/archive/Edge-Node.md §5.3). The server name of a
 //! passthrough host whose node is not linked closes the connection.
 //!
-//! **On a front node** (plans/Edge-Node2.md §4.7) an edge member's link name (`EdgeHostLinkName`, [`link_names`]) is
+//! **On a front node** (plans/archive/Edge-Node2.md §4.7) an edge member's link name (`EdgeHostLinkName`, [`link_names`]) is
 //! read before the ALPN: a local node's link to that member, dialed at the name, goes down its tunnel with its ALPN and
 //! client certificate untouched. A link name goes to its one member, never another; while that member is not linked
 //! it is refused, and a connection to it that offers no link or ACME ALPN is refused. A link ALPN with any other server
@@ -38,7 +38,7 @@
 //! node takes its local nodes' links whatever name they dial). A link that came that way down an edge member's own
 //! front link is taken by [`EdgeServer::take_link`].
 //!
-//! **Pools** (plans/Edge-Node2.md §4.4, §4.5). A pairing is one local node or one cluster of them: every member links
+//! **Pools** (plans/archive/Edge-Node2.md §4.4, §4.5). A pairing is one local node or one cluster of them: every member links
 //! with the pairing's key and names its own instance id in its Hello. The registry keeps the live links by pairing and
 //! member; the pairing's one generation counter numbers every member's connections, a new member's link sits beside
 //! the others, and a member that dials again replaces only its own older one. A member not linked is admitted
@@ -47,7 +47,7 @@
 //! pairing over is logged, noted on the pairing's row and told to the administrators, or held for approval. Each
 //! member's state (starting, live, draining, stopping) and its cluster's member list come with its Hello and every
 //! Ping, and are kept in memory only. [`EdgeServer::link_of`] picks a member that takes work as [`super::balance`]
-//! says for the kind of work (plans/Edge-Node2.md §4.4), and counts it in flight until it is answered.
+//! says for the kind of work (plans/archive/Edge-Node2.md §4.4), and counts it in flight until it is answered.
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
@@ -88,7 +88,7 @@ use super::{
 use crate::tls_pin::{hex, public_key_sha256, Pin, PinVerifier};
 
 /// What a front node answers a call of the edge set's: the queue, replication, a delegated call, PASS
-/// (plans/Edge-Node2.md §4.7).
+/// (plans/archive/Edge-Node2.md §4.7).
 pub(crate) const FRONT_REFUSES: &str =
     "this is a front node (instance@node-role front): it has no queue, replication, delegated calls, calls or PASS";
 
@@ -166,7 +166,7 @@ pub(crate) fn offers_link(accepted: &rustls::server::Accepted) -> bool {
 }
 
 /// The bytes under a link connection's TLS: a TCP connection to this node's listener, or a passthrough tunnel a front
-/// node sent down this node's own front link (plans/Edge-Node2.md §4.7).
+/// node sent down this node's own front link (plans/archive/Edge-Node2.md §4.7).
 pub(crate) trait LinkStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static {}
 
 impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static> LinkStream for S {}
@@ -200,7 +200,7 @@ pub(crate) use crate::link::read_hello;
 impl Acceptor {
     /// The start of a connection to the HTTPS listener: the link's settings when the client offers one of the link's
     /// ALPN protocols, a passthrough host's link when its server name is one, `http` otherwise. On a front node the
-    /// server name comes first (plans/Edge-Node2.md §4.7): a passthrough host, an edge member's link name among them,
+    /// server name comes first (plans/archive/Edge-Node2.md §4.7): a passthrough host, an edge member's link name among them,
     /// goes down its tunnel whatever ALPN the client offers.
     pub(crate) async fn accept(
         &self,
@@ -232,7 +232,7 @@ impl Acceptor {
         } else {
             None
         };
-        // on a front node an edge member's link name is picked by its name before the ALPN (plans/Edge-Node2.md §4.7);
+        // on a front node an edge member's link name is picked by its name before the ALPN (plans/archive/Edge-Node2.md §4.7);
         // any other passthrough host comes after, so a pairing that claims a name the front is dialed at takes no
         // other pairing's links
         let front_only = self.server.config.front && !self.server.config.edge;
@@ -317,18 +317,18 @@ struct Linked {
     _close: watch::Sender<bool>,
     hello: Option<Hello>,
     down: Option<Down>,
-    /// As its last Hello or Ping said (plans/Edge-Node2.md §4.4).
+    /// As its last Hello or Ping said (plans/archive/Edge-Node2.md §4.4).
     state: MemberState,
     /// The same, for its down connection's queue delivery, which runs only while it is live.
     state_watch: watch::Sender<MemberState>,
     /// When its last Hello or Ping came (epoch milliseconds).
     seen: i64,
-    /// The token its down connection must name after its generation (plans/Edge-Node2.md §4.11).
+    /// The token its down connection must name after its generation (plans/archive/Edge-Node2.md §4.11).
     down_token: [u8; super::DOWN_TOKEN],
     /// When it was registered.
     linked_at: Instant,
     /// The fingerprint of the member's own key, as admitted: a link whose pin was forgotten or changed since, on any
-    /// edge member, is closed by the periodic check (plans/Edge-Node2.md §4.6).
+    /// edge member, is closed by the periodic check (plans/archive/Edge-Node2.md §4.6).
     member_key: String,
 }
 
@@ -338,7 +338,7 @@ struct Down {
 }
 
 /// One pairing's members linked now, by instance id, with the latest member list one of them sent and the nodes with
-/// its key refused or held lately (plans/Edge-Node2.md §4.4). In memory only: a restart loses it, and the first link
+/// its key refused or held lately (plans/archive/Edge-Node2.md §4.4). In memory only: a restart loses it, and the first link
 /// brings it back.
 #[derive(Default)]
 struct Pool {
@@ -489,10 +489,10 @@ pub(crate) struct EdgeServer {
     tunnel_slots: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// The takeover and hold notices sent lately, by pairing ([`EdgeServer::notice_allowed`]).
     notices: Mutex<HashMap<String, Vec<Instant>>>,
-    /// Balancing's settings, from the `<edge>` conf (plans/Edge-Node2.md §4.4).
+    /// Balancing's settings, from the `<edge>` conf (plans/archive/Edge-Node2.md §4.4).
     balance: Rules,
     /// The edge cluster's live members as Hello and Ping answers list them, and when they were read
-    /// (plans/Edge-Node2.md §4.6).
+    /// (plans/archive/Edge-Node2.md §4.6).
     edge_members: Mutex<Option<(Instant, Vec<super::members::EdgeMember>)>>,
     /// Wakes the writer of this edge member's `EdgeMemberLinks` row when a link comes or goes
     /// ([`EdgeServer::keep_member_links`]).
@@ -639,14 +639,14 @@ impl EdgeServer {
     }
 
     /// The node a connection whose server name is `name` passes through to: a passthrough host's, on a node with the
-    /// front set (plans/Edge-Node2.md §4.3); an edge node behind a front passes no host through.
+    /// front set (plans/archive/Edge-Node2.md §4.3); an edge node behind a front passes no host through.
     pub(crate) fn passthrough_node(&self, name: &str) -> Option<String> {
         self.passthrough_route(name)
             .filter(|(_, member)| member.is_none())
             .map(|(node, _)| node)
     }
 
-    /// [`Self::passthrough_node`] with an edge member's link name too (plans/Edge-Node2.md §4.7): the pairing, and the
+    /// [`Self::passthrough_node`] with an edge member's link name too (plans/archive/Edge-Node2.md §4.7): the pairing, and the
     /// one member a link name goes to.
     pub(crate) fn passthrough_route(&self, name: &str) -> Option<(String, Option<String>)> {
         if !self.config.front {
@@ -701,7 +701,7 @@ impl EdgeServer {
             .collect()
     }
 
-    /// The members of each pairing (of `node` when given) for Clients (plans/Edge-Node2.md §4.4): the links, the
+    /// The members of each pairing (of `node` when given) for Clients (plans/archive/Edge-Node2.md §4.4): the links, the
     /// latest member lists and the nodes refused or held lately.
     pub(crate) fn members(&self, node: Option<&str>) -> Result<Vec<PoolMemberInfo>, Error> {
         let registry = lock(&self.registry);
@@ -731,7 +731,7 @@ impl EdgeServer {
     }
 
     /// Add one to the counter `name`, of a forward, tunnel or call `kind` to member `member` of pairing `node`
-    /// (plans/Edge-Node2.md §4.10, metrics).
+    /// (plans/archive/Edge-Node2.md §4.10, metrics).
     pub(crate) fn count_member(&self, name: &str, kind: &str, node: &str, member: &str) {
         let mut attributes = moqui_core::entity::document::Document::default();
         for (attribute, value) in [
@@ -750,7 +750,7 @@ impl EdgeServer {
     }
 
     /// The work of `picked` of `kind` failed or timed out before an answer: counted toward setting its member aside
-    /// (plans/Edge-Node2.md §4.4, health), logged and counted when it does.
+    /// (plans/archive/Edge-Node2.md §4.4, health), logged and counted when it does.
     pub(crate) fn failed(&self, picked: &Picked, kind: &str) {
         if picked.flight.failed() {
             self.count_member("moqui.edgelink.set_asides", kind, &picked.node, &picked.member);
@@ -764,7 +764,7 @@ impl EdgeServer {
         }
     }
 
-    /// Balancing's defaults and each member's traffic, of pairing `node` when given (plans/Edge-Node2.md §4.10
+    /// Balancing's defaults and each member's traffic, of pairing `node` when given (plans/archive/Edge-Node2.md §4.10
     /// Balancing): every member linked or with health kept, by pairing and id.
     pub(crate) fn balancing(&self, node: Option<&str>) -> moqui_core::edge::BalancingInfo {
         let now = Instant::now();
@@ -928,7 +928,7 @@ impl EdgeServer {
         .await
     }
 
-    /// The live members of this node's cluster with their link addresses, itself first (plans/Edge-Node2.md §4.6): what
+    /// The live members of this node's cluster with their link addresses, itself first (plans/archive/Edge-Node2.md §4.6): what
     /// its Hello and Ping answers list, read again at most every [`EDGE_MEMBERS_FOR`]. Empty when the member rows
     /// cannot be read (logged), which a local node takes as not told: it keeps the list it has.
     async fn edge_members(&self) -> Vec<super::proto::EdgeMember> {
@@ -960,7 +960,7 @@ impl EdgeServer {
         }
     }
 
-    /// The members of this node's cluster with their link addresses, live or not (plans/Edge-Node2.md §4.6), for
+    /// The members of this node's cluster with their link addresses, live or not (plans/archive/Edge-Node2.md §4.6), for
     /// `get#EdgeCluster`. In the current context.
     pub(crate) fn edge_cluster(&self) -> Result<Vec<moqui_core::edge::EdgeClusterMember>, Error> {
         let factory = self
@@ -983,7 +983,7 @@ impl EdgeServer {
     /// The secret this node's embedded TURN checks the credentials of local node `node` with, while it runs: for that
     /// node's Hello answer and a Ping answer telling the Hello again on the same up connection only, so it signs the
     /// credentials of this node's TURN URLs (E7, plans/archive/Runtime-Config.md RC11-b). It is the pairing's own
-    /// (plans/Edge-Node2.md §4.1, E16), derived from `media-server/turn-server@auth-secret`, the pairing's id and `salt`
+    /// (plans/archive/Edge-Node2.md §4.1, E16), derived from `media-server/turn-server@auth-secret`, the pairing's id and `salt`
     /// (its key's fingerprint and when it paired, `moqui_core::edge::media::pairing_turn_salt`), never the shared
     /// secret: the TURN server takes it only while the pairing is active and has that salt, so revoking a pairing ends
     /// its TURN access with no new `media-server/turn-server@auth-secret`, and pairing it again gives it a new secret.
@@ -1025,9 +1025,9 @@ impl EdgeServer {
     }
 
     /// Register member `member`'s new up connection of pairing `node`, closing only that member's link of an older
-    /// generation, which it replaces (plans/Edge-Node2.md §4.4); its `close` closes this one when dropped. A revoked
+    /// generation, which it replaces (plans/archive/Edge-Node2.md §4.4); its `close` closes this one when dropped. A revoked
     /// pairing, a generation older than the member's live one, and a pairing whose linked members are no longer the
-    /// ones the admission was decided on (two new nodes at once, plans/Edge-Node2.md §4.11) are refused. The answer is
+    /// ones the admission was decided on (two new nodes at once, plans/archive/Edge-Node2.md §4.11) are refused. The answer is
     /// the token the member's down connection must name.
     fn register(
         &self,
@@ -1126,7 +1126,7 @@ impl EdgeServer {
         removed.is_some_and(|pool| !pool.members.is_empty())
     }
 
-    /// Do to the links held here what another member of an edge cluster did to its own (plans/Edge-Node2.md §4.6,
+    /// Do to the links held here what another member of an edge cluster did to its own (plans/archive/Edge-Node2.md §4.6,
     /// `moqui_core::edge::cluster_state`): a pairing revoked or unpaired, paired again, or a member's key forgotten.
     pub(crate) fn apply_link_op(&self, op: &LinkOp) {
         match op {
@@ -1208,7 +1208,7 @@ impl EdgeServer {
     }
 
     /// The links this edge member holds whose pairing is no longer active, or whose member's pinned key is forgotten
-    /// or another (plans/Edge-Node2.md §4.6): what another member did and this one may not have heard.
+    /// or another (plans/archive/Edge-Node2.md §4.6): what another member did and this one may not have heard.
     fn stale_links(&self, factory: &ExecutionContextFactory) -> Result<StaleLinks, Error> {
         let held: Vec<(String, Vec<(String, String)>)> = {
             let registry = lock(&self.registry);
@@ -1245,7 +1245,7 @@ impl EdgeServer {
         Ok(StaleLinks { revoked, forgotten })
     }
 
-    /// Keep this edge member's `EdgeMemberLinks` row (plans/Edge-Node2.md §4.6, §4.11) and check its links against the
+    /// Keep this edge member's `EdgeMemberLinks` row (plans/archive/Edge-Node2.md §4.6, §4.11) and check its links against the
     /// shared rows, while another member of its cluster is live (a node alone writes and checks nothing; it reads its
     /// cluster's member rows each time unless the heartbeat already knows a peer): every
     /// [`moqui_core::edge::cluster_state::MEMBER_LINK_BEAT`] and at once when a link comes or goes, until the
@@ -1322,7 +1322,7 @@ impl EdgeServer {
         }
     }
 
-    /// Take what a member's Hello or Ping said of its state and its cluster (plans/Edge-Node2.md §4.4): the state on
+    /// Take what a member's Hello or Ping said of its state and its cluster (plans/archive/Edge-Node2.md §4.4): the state on
     /// its link, and the member list, checked as input, as the pairing's latest. A list that fails the check is
     /// logged and not taken.
     fn note_status(&self, node: &str, member: &str, generation: u64, status: Option<&MemberStatus>) {
@@ -1369,7 +1369,7 @@ impl EdgeServer {
     }
 
     /// Ask the members of pairing `node` other than `asking`, with their down connections open, for their cluster's
-    /// members now (plans/Edge-Node2.md §4.4, admission): all at once, within one [`ASK_MEMBERS`], the first good
+    /// members now (plans/archive/Edge-Node2.md §4.4, admission): all at once, within one [`ASK_MEMBERS`], the first good
     /// answer taken and kept as the pairing's latest list. `None` when none answered in time; each list is checked as
     /// input.
     async fn ask_members(&self, node: &str, asking: &str) -> Option<Vec<ClusterMemberInfo>> {
@@ -1443,7 +1443,7 @@ impl EdgeServer {
             .map(|link| link.linked_at.elapsed())
     }
 
-    /// Close member `member`'s link of pairing `node` (its key was forgotten, plans/Edge-Node2.md §4.11): its next link
+    /// Close member `member`'s link of pairing `node` (its key was forgotten, plans/archive/Edge-Node2.md §4.11): its next link
     /// is admitted afresh.
     pub(crate) fn close_member(&self, node: &str, member: &str) -> bool {
         let removed = lock(&self.registry)
@@ -1455,7 +1455,7 @@ impl EdgeServer {
     }
 
     /// Whether member `member`'s link of pairing `node` still answers a Ping on its down connection within
-    /// [`STILL_LIVE`]: a reconnect of its id does not replace a link that does (plans/Edge-Node2.md §4.11).
+    /// [`STILL_LIVE`]: a reconnect of its id does not replace a link that does (plans/archive/Edge-Node2.md §4.11).
     async fn still_answers(&self, node: &str, member: &str) -> bool {
         let (send, generation) = {
             let registry = lock(&self.registry);
@@ -1488,7 +1488,7 @@ impl EdgeServer {
         true
     }
 
-    /// Ask member `member` of pairing `node` down its link to drain, or to come back (plans/Edge-Node2.md §4.4): its
+    /// Ask member `member` of pairing `node` down its link to drain, or to come back (plans/archive/Edge-Node2.md §4.4): its
     /// state after, which its link then has.
     pub(crate) async fn drain_member(&self, node: &str, member: &str, drain: bool) -> Result<MemberState, String> {
         let (send, generation) = {
@@ -1654,7 +1654,7 @@ impl EdgeServer {
             let _ = write_answer(&mut stream, Answer::Refused, NOT_PAIRED).await;
             return;
         }
-        // a member's proof of its own key is bound to this connection (plans/Edge-Node2.md §4.11)
+        // a member's proof of its own key is bound to this connection (plans/archive/Edge-Node2.md §4.11)
         let Some(binding) = super::member_key::binding(stream.get_ref().1) else {
             let _ = write_answer(&mut stream, Answer::Failed, "the link's TLS gave no exporter value").await;
             return;
@@ -1662,7 +1662,7 @@ impl EdgeServer {
         if write_answer(&mut stream, Answer::Ok, "").await.is_err() {
             return;
         }
-        // the member is named in its Hello, which registers the link once it is admitted (plans/Edge-Node2.md §4.4);
+        // the member is named in its Hello, which registers the link once it is admitted (plans/archive/Edge-Node2.md §4.4);
         // until then the connection closes when this sender goes, with the service
         let (close, closed) = watch::channel(false);
         let helloed = Arc::new(AtomicBool::new(false));
@@ -1782,7 +1782,7 @@ impl EdgeServer {
         let (generation, token) = raw.split_at(8);
         let generation = u64::from_be_bytes(generation.try_into().unwrap_or_default());
         // the pairing's one counter numbers every member's connections, so a key and a generation name one member; the
-        // token from its Hello answer proves it is that member's (plans/Edge-Node2.md §4.11), and a down connection
+        // token from its Hello answer proves it is that member's (plans/archive/Edge-Node2.md §4.11), and a down connection
         // already open and alive is not replaced
         let found = key.as_deref().and_then(|fingerprint| {
             let registry = lock(&self.registry);
@@ -1884,7 +1884,7 @@ impl EdgeServer {
         }
         tracing::info!("Edge link of {node} member {member} is up (generation {generation}, from {remote})");
         // the messages of the node's calls whose media is here go down while this connection lasts (E7), the replies for
-        // a leg to the member whose socket bound it, by its own route (plans/Edge-Node2.md §4.4)
+        // a leg to the member whose socket bound it, by its own route (plans/archive/Edge-Node2.md §4.4)
         let (route, signals) = super::signal::member_route(&node, &member, generation);
         let signal_client = send.clone();
         let signaling = tokio::spawn(super::signal::forward(signals, move |messages| {
@@ -1893,12 +1893,12 @@ impl EdgeServer {
             call
         }));
         // the node's queued items go down while this connection lasts (plans/archive/Edge-Node.md §5.2), each member's
-        // while it is live: its delivery pauses while it drains, starts or stops (plans/Edge-Node2.md §4.4), so it
+        // while it is live: its delivery pauses while it drains, starts or stops (plans/archive/Edge-Node2.md §4.4), so it
         // claims nothing then. Items are claimed by lease, and receipts in the pool's database apply each once
         let states = lock(&self.registry)
             .link(&node, &member)
             .map(|link| link.state_watch.subscribe());
-        // a front node has no queue (plans/Edge-Node2.md §4.7)
+        // a front node has no queue (plans/archive/Edge-Node2.md §4.7)
         let edge_set = self.config.edge;
         let delivery = tokio::spawn({
             let factory = Weak::clone(&self.factory);
@@ -1948,7 +1948,7 @@ impl EdgeServer {
 
     /// The link of the only active pairing, a member chosen by `affinity`: what a delegated call with no owner goes
     /// down, and a PASS authority call for a site no pairing names. Counted by the pairings, not the links up, so with
-    /// one pairing away such a call is [`OFFLINE`] rather than sent to another (plans/Edge-Node2.md §4.1). [`OFFLINE`]
+    /// one pairing away such a call is [`OFFLINE`] rather than sent to another (plans/archive/Edge-Node2.md §4.1). [`OFFLINE`]
     /// at once while no node is paired or that node's link is down, and refused while several are paired: such a call
     /// needs its owner.
     ///
@@ -1962,7 +1962,7 @@ impl EdgeServer {
             ))),
             _ => Err(Error::new(
                 "several local nodes are paired; a call down the link needs its owner, the node of the item it is for \
-                 (plans/Edge-Node2.md §4.1)",
+                 (plans/archive/Edge-Node2.md §4.1)",
             )),
         }
     }
@@ -1974,7 +1974,7 @@ impl EdgeServer {
         !site.trim().is_empty() && !matches!(self.hosts.site_node(site), Ok(None))
     }
 
-    /// The link a PASS authority call for site `site` goes down (plans/Edge-Node2.md §4.1): the pairing whose Configure
+    /// The link a PASS authority call for site `site` goes down (plans/archive/Edge-Node2.md §4.1): the pairing whose Configure
     /// names the site (from the host table, which Configure, pairing and revoking load again); with none naming it,
     /// the only pairing's, as before E16 (a pairing that names no sites); on an all-in-one node mr-pass runs such a
     /// site in its local mode instead, as the server's own ([`Self::names_pass_site`]). Refused when no pairing names the site and
@@ -2013,7 +2013,7 @@ impl EdgeServer {
         }
     }
 
-    /// The member of pairing `node` a piece of work goes to (plans/Edge-Node2.md §4.4): of the members linked with
+    /// The member of pairing `node` a piece of work goes to (plans/archive/Edge-Node2.md §4.4): of the members linked with
     /// their down connection open and live, the one `affinity` chooses ([`balance::choose`]), passing over those set
     /// aside while another takes work. The work counts in flight until the answer drops. [`OFFLINE`] at once while no
     /// member is linked, or none takes new work.
@@ -2079,7 +2079,7 @@ impl EdgeServer {
     }
 
     /// Whether member `member` of pairing `node` is linked with its down connection open: where its link name's
-    /// connections go (plans/Edge-Node2.md §4.7), whatever its state, as a link to it is not balanced work.
+    /// connections go (plans/archive/Edge-Node2.md §4.7), whatever its state, as a link to it is not balanced work.
     pub(crate) fn member_linked(&self, node: &str, member: &str) -> bool {
         lock(&self.registry)
             .link(node, member)
@@ -2087,7 +2087,7 @@ impl EdgeServer {
     }
 
     /// The link of member `member` of pairing `node`, as [`Self::member_linked`] says, never another member: where a
-    /// connection to its link name goes (plans/Edge-Node2.md §4.7). [`OFFLINE`] while it is not linked.
+    /// connection to its link name goes (plans/archive/Edge-Node2.md §4.7). [`OFFLINE`] while it is not linked.
     ///
     /// [`OFFLINE`]: moqui_core::edge::OFFLINE
     pub(crate) fn link_to_member(&self, node: &str, member: &str) -> Result<Picked, Error> {
@@ -2113,7 +2113,7 @@ impl EdgeServer {
         })
     }
 
-    /// Take a link connection that came down this node's own front link (plans/Edge-Node2.md §4.7): a front node passed
+    /// Take a link connection that came down this node's own front link (plans/archive/Edge-Node2.md §4.7): a front node passed
     /// a local node's link, dialed at this edge member's link name, through untouched, its ClientHello read already
     /// (`accepted`). Served as a link to this node's listener from `remote`, the client the front named. False when
     /// this node's listener has no link settings (it takes no links).
@@ -2175,7 +2175,7 @@ impl EdgeServer {
     }
 
     /// A Ping down the down connection of member `member` of pairing `node`, whatever its state: its round trip
-    /// (Clients' Ping on a member row, plans/Edge-Node2.md §4.10).
+    /// (Clients' Ping on a member row, plans/archive/Edge-Node2.md §4.10).
     pub(crate) async fn ping_member(&self, node: &str, member: &str) -> Result<Duration, String> {
         let (send, generation) = {
             let registry = lock(&self.registry);
@@ -2210,7 +2210,7 @@ impl EdgeServer {
         if !self.config.edge {
             return Err(Error::new(FRONT_REFUSES));
         }
-        // of the pool, by the call's conversation, so one call's events reach one member (plans/Edge-Node2.md §4.4)
+        // of the pool, by the call's conversation, so one call's events reach one member (plans/archive/Edge-Node2.md §4.4)
         let conversation = balance::conversation(&call.parameters);
         let affinity = conversation.as_deref().map_or(Affinity::Fewest, Affinity::Key);
         let picked = match call.node.as_deref() {
@@ -2331,7 +2331,7 @@ impl EdgeServer {
         let factory = self.factory()?;
         let revoked = store::revoke_client(&factory, node)?;
         self.revoked(node);
-        // the other members of an edge cluster close the links they hold too (plans/Edge-Node2.md §4.6)
+        // the other members of an edge cluster close the links they hold too (plans/archive/Edge-Node2.md §4.6)
         tell_links(&factory, LinkOp::Revoked { node: node.to_string() });
         // its setup no longer names sites or bridges, and the only-pairing rule counts it out
         if let Err(err) = self.hosts.changed(&factory) {
@@ -2363,7 +2363,7 @@ impl EdgeServer {
     }
 
     /// Tell the administrators that `to` took pairing `node` over from `from`, or is held for their approval
-    /// (plans/Edge-Node2.md §4.5); a failure is logged.
+    /// (plans/archive/Edge-Node2.md §4.5); a failure is logged.
     async fn tell_takeover(&self, node: &str, from: &str, to: &str, remote: &str, held: bool) {
         if !self.notice_allowed(node) {
             tracing::warn!(
@@ -2523,11 +2523,11 @@ fn hello_with(mut hello: Hello, running: &Running) -> Hello {
     ];
     hello.capabilities.retain(|area| !now.contains(&area.as_str()));
     // so a node pairing with a front keeps it as its front pairing, and a front pairing reaches a front
-    // (plans/Edge-Node2.md §4.7)
+    // (plans/archive/Edge-Node2.md §4.7)
     if let Some(role) = running.role {
         hello.node_role = role.as_str().to_string();
     }
-    // mail, the media node and SIP are the edge set's, XMPP's ports the front set's (plans/Edge-Node2.md §4.3)
+    // mail, the media node and SIP are the edge set's, XMPP's ports the front set's (plans/archive/Edge-Node2.md §4.3)
     let edge_set = running.role.is_some_and(moqui_core::edge::NodeRole::has_edge);
     let front_set = running.role.is_some_and(moqui_core::edge::NodeRole::has_front);
     // each in its place among the areas, as `offer::areas` orders them
@@ -2718,7 +2718,7 @@ impl LinkService {
         Status::permission_denied("this node's key is not paired with this edge node, or was revoked; pair again")
     }
 
-    /// Admit member `member` of pairing `node` (plans/Edge-Node2.md §4.4, §4.5, §4.11) and register its link, naming it
+    /// Admit member `member` of pairing `node` (plans/archive/Edge-Node2.md §4.4, §4.5, §4.11) and register its link, naming it
     /// on this connection before anything else is awaited. Its id is its own only with the key pinned for it
     /// (`member_key`, its fingerprint). A member linked already reconnects, unless its link still answers a Ping. With
     /// others linked, they are asked for their cluster's members now. The node a takeover displaced is refused until
@@ -2763,7 +2763,7 @@ impl LinkService {
             (linked, known)
         };
         let reconnect = linked.iter().any(|linked| linked == member);
-        // in an edge cluster a member linked on another edge member is linked too (plans/Edge-Node2.md §4.6, §4.11):
+        // in an edge cluster a member linked on another edge member is linked too (plans/archive/Edge-Node2.md §4.6, §4.11):
         // its link here is another of its links, not a takeover, and a node with only the key is refused while one is.
         // Read at each admission, also on a member that does not know its peers yet (just started)
         let elsewhere = self.server.linked_elsewhere(node).await.map_err(|err| {
@@ -2780,7 +2780,7 @@ impl LinkService {
             }
         }
         // a linked id with no key pinned yet is a first link racing another of the same id: the older one is given
-        // [`YOUNG_LINK`] to pin its key before a link of that id can replace it (plans/Edge-Node2.md §4.11)
+        // [`YOUNG_LINK`] to pin its key before a link of that id can replace it (plans/archive/Edge-Node2.md §4.11)
         if reconnect && pinned.is_none() && self.server.link_age(node, member).is_some_and(|age| age < YOUNG_LINK) {
             return Err(Status::unavailable(
                 "this member's first link is being taken: a second link of the same member is not taken yet",
@@ -2969,7 +2969,7 @@ impl LinkService {
             let address = remote.clone();
             tokio::spawn(async move { server.tell_first_pin(&key, &to, &address).await });
         }
-        // the serial writer keeps this edge member's row from now on (plans/Edge-Node2.md §4.6)
+        // the serial writer keeps this edge member's row from now on (plans/archive/Edge-Node2.md §4.6)
         self.server.member_links.notify_one();
         if let Some(from) = takeover {
             tracing::warn!("Edge link of {node}: new node {member} from {remote} takes the pairing over from {from}");
@@ -2989,7 +2989,7 @@ impl LinkService {
         Ok(token)
     }
 
-    /// Refused on a front node, which has no queue, replication or PASS (plans/Edge-Node2.md §4.7).
+    /// Refused on a front node, which has no queue, replication or PASS (plans/archive/Edge-Node2.md §4.7).
     fn edge_set(&self) -> Result<(), Status> {
         if self.server.config.edge {
             Ok(())
@@ -3107,7 +3107,7 @@ impl Link for LinkService {
         let request = request.into_inner();
         let local = request.hello.unwrap_or_default();
         check_versions(LINK_VERSION, local.link_version, "local node").map_err(Status::failed_precondition)?;
-        // the member is its own instance id, the pairing the key's (plans/Edge-Node2.md §4.4)
+        // the member is its own instance id, the pairing the key's (plans/archive/Edge-Node2.md §4.4)
         let member = local.instance_id.clone();
         if !pool::valid_member_id(&member) {
             return Err(Status::invalid_argument(
@@ -3117,7 +3117,7 @@ impl Link for LinkService {
         if named.get().is_some() {
             return Err(Status::failed_precondition("Hello was said already on this connection"));
         }
-        // the member's own key, proved over this connection (plans/Edge-Node2.md §4.11)
+        // the member's own key, proved over this connection (plans/archive/Edge-Node2.md §4.11)
         let Mode::Up { binding, .. } = &self.mode else {
             return Err(Status::failed_precondition("not an up connection"));
         };
@@ -3127,7 +3127,7 @@ impl Link for LinkService {
                 self.remote
             );
             return Err(Status::permission_denied(
-                "this member does not prove a key of its own (plans/Edge-Node2.md §4.11)",
+                "this member does not prove a key of its own (plans/archive/Edge-Node2.md §4.11)",
             ));
         }
         let member_key = super::member_key::fingerprint(&request.member_key);
@@ -3139,7 +3139,7 @@ impl Link for LinkService {
         let down_token = self.admit(node, &member, &member_key, &local, state).await?;
         self.server
             .note_status(node, &member, generation, request.status.as_ref());
-        // an edge member's own link name, passed through to it alone on a front (plans/Edge-Node2.md §4.7)
+        // an edge member's own link name, passed through to it alone on a front (plans/archive/Edge-Node2.md §4.7)
         link_names::claim(&self.server, node, &member, &local.node_role, &local.link_url).await;
         let key = node.to_string();
         let saved_member = member.clone();
@@ -3173,7 +3173,7 @@ impl Link for LinkService {
             turn_secret,
             pairing_id: node.to_string(),
             down_token: down_token.to_vec(),
-            // the edge cluster's live members, each of which the local node dials (plans/Edge-Node2.md §4.6)
+            // the edge cluster's live members, each of which the local node dials (plans/archive/Edge-Node2.md §4.6)
             edge_members: self.server.edge_members().await,
         }))
     }
@@ -3183,7 +3183,7 @@ impl Link for LinkService {
         if !self.helloed.load(Ordering::Acquire) {
             return Err(Status::failed_precondition("Hello first"));
         }
-        // the member's state and its cluster's members, every Ping (plans/Edge-Node2.md §4.4)
+        // the member's state and its cluster's members, every Ping (plans/archive/Edge-Node2.md §4.4)
         self.server
             .note_status(node, member, generation, request.into_inner().status.as_ref());
         // this node's Hello again when it changed since this connection was told, so the local node follows call
@@ -3208,7 +3208,7 @@ impl Link for LinkService {
         } else {
             None
         };
-        // so a member that joins or leaves the edge cluster is seen within a Ping (plans/Edge-Node2.md §4.6)
+        // so a member that joins or leaves the edge cluster is seen within a Ping (plans/archive/Edge-Node2.md §4.6)
         let edge_members = self.server.edge_members().await;
         Ok(Response::new(ping_reply(generation, edge_members, update)))
     }
@@ -3245,7 +3245,7 @@ impl Link for LinkService {
         }
         // the up connection is the generation; each message's own is not checked again. Only what this node may send
         // is taken, its frames' replies addressed to itself (E7), each stamped with the node (E12)
-        // a front node takes a web protection ban only: it has no calls (plans/Edge-Node2.md §4.7)
+        // a front node takes a web protection ban only: it has no calls (plans/archive/Edge-Node2.md §4.7)
         let take = super::signal::edge_takes(node, member, self.server.config.edge);
         let reply = super::signal::receive(request.into_inner(), |_| Ok(()), take).await?;
         Ok(Response::new(reply))
@@ -3389,7 +3389,7 @@ impl Drop for Admitting {
     }
 }
 
-/// Tell the other members of an edge cluster what was done here to a pairing's links (plans/Edge-Node2.md §4.6).
+/// Tell the other members of an edge cluster what was done here to a pairing's links (plans/archive/Edge-Node2.md §4.6).
 pub(crate) fn tell_links(factory: &ExecutionContextFactory, op: LinkOp) {
     if let Ok(facade) = store::facade(factory) {
         moqui_core::edge::cluster_state::tell_links(&facade, &[op]);

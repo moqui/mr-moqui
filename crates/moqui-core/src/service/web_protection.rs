@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.admin.OperationServices.get#WebProtection` and `lift#WebBan` (plans/Edge-Node2.md §4.3): what this
+//! `org.moqui.admin.OperationServices.get#WebProtection` and `lift#WebBan` (plans/archive/Edge-Node2.md §4.3): what this
 //! server's web protection is limiting, denying and banning, and lifting a ban, through the host's
 //! [`crate::web::protection_view`]. Each server has its own; a ban made or lifted on one is told to the others. No Java
 //! counterpart.

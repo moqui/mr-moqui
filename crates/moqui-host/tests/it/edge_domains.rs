@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Several local nodes on one edge node (plans/Edge-Node2.md §4.1, E16). Two local nodes on separate databases pair with
+//! Several local nodes on one edge node (plans/archive/Edge-Node2.md §4.1, E16). Two local nodes on separate databases pair with
 //! one dedicated edge node, all three real servers in the test's own process; each local node's link is a dialer with
 //! an explicit `LocalConfig` serving its own app, as in `edge_mail.rs`. Each node has a host name, a mail domain, a chat
 //! bridge (the same id on both, as two databases' sequences give) and a PASS site, and a test component whose services
@@ -694,7 +694,7 @@ fn two_pairings_each_get_only_their_own_work() {
 /// their own parts'): both pairings at once, then one local node away and then overloaded (its delivery paused, a
 /// backlog queued for it), while the other keeps working; the one away gets its queued work once when it is back.
 #[test]
-#[ignore = "acceptance: plans/Edge-Node2.md §5 E16, one local node away or overloaded leaves the other working"]
+#[ignore = "acceptance: plans/archive/Edge-Node2.md §5 E16, one local node away or overloaded leaves the other working"]
 fn one_node_away_or_overloaded_leaves_the_other_working() {
     if !crate::common::own_process() {
         return;

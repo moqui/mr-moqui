@@ -958,7 +958,7 @@ pub(crate) fn request_secure() -> Option<bool> {
 /// request whose security matches `use_encryption`; otherwise the scheme and host. Those are the render's base URL
 /// when it has one (an email, a render with no socket), else the conf `webapp`'s host and port. The request's `Host`
 /// header, which the sender of the request picks (Parity-Diffs P8-08), is used only when a `root-screen` of the
-/// webapp that does not refuse the framework's routes names that host (a site of its own, plans/Edge-Node2.md §4.2;
+/// webapp that does not refuse the framework's routes names that host (a site of its own, plans/archive/Edge-Node2.md §4.2;
 /// [`crate::screen::info::link_host`]): the link keeps the request's site, with the conf's scheme and port. Outside a
 /// request it is always the conf's.
 pub fn webapp_root_url(webapp_name: &str, require_full_url: bool, use_encryption: Option<bool>) -> String {

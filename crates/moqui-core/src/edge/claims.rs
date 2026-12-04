@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Who holds a name, address, number, bridge or site (plans/archive/Edge-Node.md §10, E12; plans/Edge-Node2.md §4.1,
+//! Who holds a name, address, number, bridge or site (plans/archive/Edge-Node.md §10, E12; plans/archive/Edge-Node2.md §4.1,
 //! E16). Ownership is exclusive: each item belongs to the server itself or to one paired node, and on a node with
 //! several pairings to one of them. [`own_claim`] finds the server's own holder of an item and [`replica_claim`] the
 //! paired node whose copies (its replicated sets, its Configure) hold it; [`pairing_claim`] the same among the other
@@ -121,7 +121,7 @@ pub fn copy_claim(
     }
 }
 
-/// What a paired node is told of an item another pairing holds: never which one (plans/Edge-Node2.md §4.1).
+/// What a paired node is told of an item another pairing holds: never which one (plans/archive/Edge-Node2.md §4.1).
 pub const HELD_BY_ANOTHER: &str = "another node has this name";
 
 /// An item of a paired node's Configure that the server or another pairing holds, so it was taken out of the setup

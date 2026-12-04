@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Web protection's bans shared (plans/Edge-Node2.md §4.3), and its view for the System app.
+//! Web protection's bans shared (plans/archive/Edge-Node2.md §4.3), and its view for the System app.
 //!
 //! A ban a rule starts here, and a lift from System › Security › Web Protection, is told on the cluster topic
 //! [`moqui_core::notify::WEB_BAN`] to the other members of this node's cluster, and **up** each edge link this node
@@ -142,7 +142,7 @@ fn tell(factory: &ExecutionContextFactory, notice: &BanNotice) {
         }
     }
     // up only: the edge nodes this node is paired with (edge/node@id) and its front node (edge/front-node@id,
-    // plans/Edge-Node2.md §4.7), never the pairings at the other end of the links this node takes
+    // plans/archive/Edge-Node2.md §4.7), never the pairings at the other end of the links this node takes
     let ids = [moqui_core::edge::NODE_ID, moqui_core::edge::FRONT_ID]
         .iter()
         .map(|name| moqui_core::context::conf_env::setting(name))

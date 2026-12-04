@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Edge Clients (plans/archive/Edge-Node.md §5.7, plans/Edge-Node2.md §4.10): on a node that takes links (instance@node-role
+<!-- Edge Clients (plans/archive/Edge-Node.md §5.7, plans/archive/Edge-Node2.md §4.10): on a node that takes links (instance@node-role
     front, front_edge or edge, a dedicated edge node, or all-in-one, a full server that also takes links), the local nodes paired with it, one
     pairing each (one local node, or the members of one cluster), in five tabs: Clients (each pairing's link, queue,
     queue cap and replicated sets; its members, takeovers and the hold of new nodes; ping, drain, revoke, Deliver again,
@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     setup its mail domains, XMPP domain, SIP realm, numbers, chat bridges and PASS sites; the replica conflicts) and
     Ports (the TCP ports that go to one pairing each, as SSH or XMPP tunnels), Balancing (the defaults, and each
     member's work in flight and set-asides) and Edge cluster (this node's own cluster members and the link address local
-    nodes dial each at, plans/Edge-Node2.md §4.6). The menu shows it only on such a node
+    nodes dial each at, plans/archive/Edge-Node2.md §4.6). The menu shows it only on such a node
     (default-menu-include reads instance@node-role); elsewhere, and in a build without the edge link, the page is a notice. While
     the link is not running (no HTTPS listener started it) the tabs show the rows, with a warning: nothing links, and
     ping cannot reach a node. Every call goes through org.moqui.edge.EdgeServices (get#LinkStatus here). -->
@@ -33,13 +33,13 @@ along with this software (see the LICENSE.md file). If not, see
     <always-actions><script><![CDATA[
         const link = ec.service.sync().name('org.moqui.edge.EdgeServices.get#LinkStatus').call() || {}
         notBuilt = link.state === 'notBuilt'
-        // every instance@node-role takes links: a dedicated edge node of any set and an all-in-one node (plans/Edge-Node2.md §4.3)
+        // every instance@node-role takes links: a dedicated edge node of any set and an all-in-one node (plans/archive/Edge-Node2.md §4.3)
         takesLinks = link.takesLinks === true
         notEdge = !notBuilt && !takesLinks
         isEdge = !notBuilt && takesLinks
         notStarted = isEdge && link.state === 'notStarted'
         allInOne = isEdge && link.nodeRole === 'all-in-one'
-        // a front node alone passes SMTP to a pairing (Ports, plans/Edge-Node2.md §4.7)
+        // a front node alone passes SMTP to a pairing (Ports, plans/archive/Edge-Node2.md §4.7)
         frontNode = isEdge && link.nodeRole === 'front'
         // empty while the HTTPS listener is off: the link key is loaded with it
         linkFingerprint = isEdge ? link.linkFingerprint || '' : ''

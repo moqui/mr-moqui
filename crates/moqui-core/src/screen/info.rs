@@ -42,7 +42,7 @@ struct RootEntry {
 }
 
 /// What a host's root screen serves beside its own screens: the `root-screen` `framework-routes` attribute
-/// (plans/Edge-Node2.md §4.2, docs/Run-Deploy.md "Several sites by host name").
+/// (plans/archive/Edge-Node2.md §4.2, docs/Run-Deploy.md "Several sites by host name").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameworkRoutes {
     /// Not set, as Moqui Java: the root's own screens. The shared static files (`/js`, `/css`, `/libs`, `/images`) come

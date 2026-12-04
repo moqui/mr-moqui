@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A pool member's own key (plans/Edge-Node2.md §4.11). The members of a local cluster share the pairing's key, from
+//! A pool member's own key (plans/archive/Edge-Node2.md §4.11). The members of a local cluster share the pairing's key, from
 //! the `.env` they share, which says only which pairing a link is for. Each member also has an Ed25519 key of its own,
 //! which its Hello proves it holds by signing the TLS connection's exporter value; the edge node pins the key for the
 //! member's instance id on its first link, so a node with the shared key alone (a stolen `.env`, a staging copy) cannot

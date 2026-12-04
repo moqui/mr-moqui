@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The view of a server's web protection for the System app (plans/Edge-Node2.md §4.3): what each rule refused and the
+//! The view of a server's web protection for the System app (plans/archive/Edge-Node2.md §4.3): what each rule refused and the
 //! clients banned now, and lifting a ban. Web protection is the host's, in memory per server; the host installs its
 //! view on the factory when its listeners start, and `org.moqui.admin.OperationServices.get#WebProtection` and
 //! `lift#WebBan` read it ([`view`]). A factory whose host started no listener has none.

@@ -623,7 +623,7 @@ request, the gate and the decision, and changes what follows them:
    changes.
 5. **Back up first.** The kind's backup service runs before a change that touches the database.
 6. **Roll.** One cluster member at a time:
-   1. drain it (`InstanceDrain`, the member drain of [Edge-Node2](../Edge-Node2.md));
+   1. drain it (`InstanceDrain`, the member drain of [Edge-Node2](Edge-Node2.md));
    2. change it: a new container from the new image with the same volumes and secrets, or Component-Deploy's update
       over the link;
    3. wait until it reports healthy and unsealed;

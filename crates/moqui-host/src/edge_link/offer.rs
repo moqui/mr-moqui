@@ -253,7 +253,7 @@ fn own_senders() -> Vec<String> {
     })
 }
 
-/// The addresses a local node's mail leaves from (plans/Edge-Node2.md E19), for its SPF record: this node's own
+/// The addresses a local node's mail leaves from (plans/archive/Edge-Node2.md E19), for its SPF record: this node's own
 /// (`own`, [`own_senders`]) and each live member's of its cluster (`rows`, their `mailAddresses`), each once, in that
 /// order. A row whose list has an item that is not an address is left that item: its own member logs it.
 pub(crate) fn sender_addresses(own: &[String], rows: &[moqui_core::cluster::MemberReport]) -> Vec<String> {
@@ -285,7 +285,7 @@ fn cluster_rows(factory: &ExecutionContextFactory) -> Vec<moqui_core::cluster::M
     })
 }
 
-/// What a node of `role` offers of its option sets (plans/Edge-Node2.md §4.3): a front node (`front`) web access and
+/// What a node of `role` offers of its option sets (plans/archive/Edge-Node2.md §4.3): a front node (`front`) web access and
 /// ports only, an edge node behind a front (`edge`) no web access or ports of its own, which the front forwards; the
 /// rest both. Each area it does not have is named not available.
 pub(crate) fn for_role(offer: &mut Offer, role: moqui_core::edge::NodeRole) {
@@ -372,7 +372,7 @@ fn host_setting(host: &EdgeHostInfo) -> HostSetting {
     }
 }
 
-/// The XMPP part of the offer to local node `node` (plans/Edge-Node2.md §4.1, E16): the ports of its own `EdgePort`
+/// The XMPP part of the offer to local node `node` (plans/archive/Edge-Node2.md §4.1, E16): the ports of its own `EdgePort`
 /// rows when it has any (a pair of ports per node), else the ports of every domain (`edge@xmpp-port`,
 /// `edge@xmpp-tls-port`; on an all-in-one node without them, its own XMPP ports), which take its clients by the XMPP
 /// domain of its last Configure. `needs_node` when those cannot find it: it named no domain and is not the one active
@@ -521,7 +521,7 @@ pub(crate) fn offer(
 }
 
 /// The text a Configure answers for a name another node holds: which node is not the asker's business
-/// (plans/Edge-Node2.md §4.1).
+/// (plans/archive/Edge-Node2.md §4.1).
 const HELD: &str = moqui_core::edge::claims::HELD_BY_ANOTHER;
 /// The text for a name of the edge node's own.
 const OWN: &str = "the edge node answers for this name itself";
@@ -593,7 +593,7 @@ fn refuse_claimed_items(
         .collect())
 }
 
-/// What a Configure of local node `node` asks of a set this node's `role` has not (plans/Edge-Node2.md §4.3): host names
+/// What a Configure of local node `node` asks of a set this node's `role` has not (plans/archive/Edge-Node2.md §4.3): host names
 /// and the XMPP domain on a node without the front set (an edge node behind a front node, whose web access the front
 /// forwards), mail domains, chat bridges, PASS sites and the SIP domain on a node without the edge set (a front node).
 /// Each is answered refused and taken out of `checked`.
@@ -687,7 +687,7 @@ pub(crate) fn configure(
         },
     };
     let mut checked = setup::check_setup(&setup_of(request))?;
-    // only what this node's role offers (plans/Edge-Node2.md §4.3, for_role): each item of a set it has not is refused
+    // only what this node's role offers (plans/archive/Edge-Node2.md §4.3, for_role): each item of a set it has not is refused
     results.extend(refuse_other_sets(
         moqui_core::edge::settings(factory).role,
         node,
@@ -746,7 +746,7 @@ pub(crate) fn configure(
             }
             results.push(result);
         }
-        // an edge member's link name is kept from its Hello, not its pairing's Configure (plans/Edge-Node2.md §4.7)
+        // an edge member's link name is kept from its Hello, not its pairing's Configure (plans/archive/Edge-Node2.md §4.7)
         let own = all
             .iter()
             .filter(|held| held.paired_node_id == node && held.mode_enum_id != moqui_core::edge::HOST_LINK_NAME);

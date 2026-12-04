@@ -300,7 +300,7 @@ fn a_pairings_phones_register_in_its_own_domain() {
     assert_eq!(setup_domain("not json"), "");
 }
 
-/// Of two members of an edge cluster, one registers the trunks at a time (plans/Edge-Node2.md §4.6): the first to claim
+/// Of two members of an edge cluster, one registers the trunks at a time (plans/archive/Edge-Node2.md §4.6): the first to claim
 /// holds the lock and renews it, the other does not get it while the lease lasts, takes it over once it lapsed, and
 /// the first then no longer holds it; a member that stops lets it go to the next claim.
 #[test]

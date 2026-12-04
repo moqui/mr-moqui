@@ -62,7 +62,7 @@ pub fn hosts(factory: &ExecutionContextFactory) -> Vec<String> {
 }
 
 /// The site ids of the conf's `public-site` routes (mr-pass's sites), trimmed: on an all-in-one node the server's own
-/// sites, which no pairing's setup may name (plans/Edge-Node2.md §4.1).
+/// sites, which no pairing's setup may name (plans/archive/Edge-Node2.md §4.1).
 pub fn site_ids(factory: &ExecutionContextFactory) -> Vec<String> {
     let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) else {
         return Vec::new();

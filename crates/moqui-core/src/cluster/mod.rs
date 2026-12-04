@@ -625,7 +625,7 @@ pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &Entity
     crate::seal::keyring::reload_notice();
     let cleared = crate::entity::cache::clear_all_list_caches(facade).map_err(Error::from);
     if let Some(factory) = factory {
-        // an edge cluster member's host table and what it built from the replicated copies (plans/Edge-Node2.md §4.6)
+        // an edge cluster member's host table and what it built from the replicated copies (plans/archive/Edge-Node2.md §4.6)
         crate::edge::cluster_state::recovered(factory, facade);
         match crate::user::session::retire_gone(factory) {
             Ok(0) => {}
@@ -770,7 +770,7 @@ pub fn is_live_member(
         .any(|member| member.instance_id == instance_id && is_live(member.heartbeat, now, window)))
 }
 
-/// One member of this factory's cluster as an edge node is told it (plans/Edge-Node2.md §4.4): its id, how long ago
+/// One member of this factory's cluster as an edge node is told it (plans/archive/Edge-Node2.md §4.4): its id, how long ago
 /// its heartbeat was written by the database's clock, whether that is within the liveness window, and its version.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberReport {
@@ -778,14 +778,14 @@ pub struct MemberReport {
     pub heartbeat_age_ms: u64,
     pub live: bool,
     pub version: String,
-    /// Where a local node dials it, on a member of an edge cluster (`edge@link-url`, plans/Edge-Node2.md §4.6).
+    /// Where a local node dials it, on a member of an edge cluster (`edge@link-url`, plans/archive/Edge-Node2.md §4.6).
     pub edge_link_url: String,
     /// The fingerprint of its own edge link key (`runtime/db/edge_member_key`), which a linked member tells its edge
     /// node with its cluster's list, so the edge node admits that id only with that key (SEC-CLU-81). Empty before it
     /// has one.
     pub edge_member_key: String,
     /// The addresses its mail leaves from ([`mail_addresses`]), on a member of an edge cluster: the mail of the edge
-    /// node's local nodes leaves from any live member, so their SPF records name each one's (plans/Edge-Node2.md E19).
+    /// node's local nodes leaves from any live member, so their SPF records name each one's (plans/archive/Edge-Node2.md E19).
     pub mail_addresses: String,
 }
 
@@ -983,9 +983,9 @@ struct Member {
     cert_fp: String,
     /// This member's SSH host key, which a peer pins for the `ssh://` cluster channel. Empty without one.
     ssh_fp: String,
-    /// The moqui binary's version, which an edge node reports its pool's members with (plans/Edge-Node2.md §4.4).
+    /// The moqui binary's version, which an edge node reports its pool's members with (plans/archive/Edge-Node2.md §4.4).
     version: String,
-    /// Where a local node dials this member of an edge cluster (`edge@link-url`, plans/Edge-Node2.md §4.6), read at
+    /// Where a local node dials this member of an edge cluster (`edge@link-url`, plans/archive/Edge-Node2.md §4.6), read at
     /// start as `cluster-member@base-url` is. Empty on any other node.
     edge_link_url: String,
     /// The fingerprint of this member's own edge link key ([`EDGE_MEMBER_KEY_PROPERTY`]); empty before the host has it.
@@ -994,11 +994,11 @@ struct Member {
     mail_addresses: String,
 }
 
-/// The property that names where a local node dials this member of an edge cluster (plans/Edge-Node2.md §4.6).
+/// The property that names where a local node dials this member of an edge cluster (plans/archive/Edge-Node2.md §4.6).
 pub const EDGE_LINK_URL_PROPERTY: &str = "edge@link-url";
 
 /// The setting of the addresses this node's mail leaves from, which a member's row publishes for its edge node's offer
-/// (plans/Edge-Node2.md E19); empty for [`PUBLIC_ADDRESSES_SETTING`].
+/// (plans/archive/Edge-Node2.md E19); empty for [`PUBLIC_ADDRESSES_SETTING`].
 pub const MAIL_ADDRESSES_SETTING: &str = "edge@mail-addresses";
 /// The setting of this node's public addresses, which its host names' A and AAAA records name (behind a front node in
 /// the full stack, the front's).

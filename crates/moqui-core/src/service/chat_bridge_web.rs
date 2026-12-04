@@ -497,7 +497,7 @@ pub fn media(factory: &ExecutionContextFactory, bridge_id: &str, token: &str, no
 }
 
 /// [`media`] for a request to host name `host` (its `Host`): on a node that takes links, a pairing's host name serves
-/// only that pairing's files (plans/Edge-Node2.md §4.1).
+/// only that pairing's files (plans/archive/Edge-Node2.md §4.1).
 pub fn media_at(
     factory: &ExecutionContextFactory,
     host: Option<&str>,

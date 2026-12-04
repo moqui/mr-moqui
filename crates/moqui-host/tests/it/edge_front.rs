@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A front node, and the nodes that dial it (plans/Edge-Node2.md §4.7, E19 part A). Every node is a real server in the
+//! A front node, and the nodes that dial it (plans/archive/Edge-Node2.md §4.7, E19 part A). Every node is a real server in the
 //! test's own process. `instance@node-role` is a process property each server reads as it starts and keeps, so the order of the
 //! starts decides each one's role; the edge link hook the services reach is the last one started.
 //!
@@ -562,7 +562,7 @@ fn a_local_node_with_two_pairings_routes_web_by_the_front_and_work_by_the_edge()
     assert!(link.unpair_front().is_err(), "no front pairing left");
 }
 
-// ===== acceptance (plans/Edge-Node2.md §5, E19) =====
+// ===== acceptance (plans/archive/Edge-Node2.md §5, E19) =====
 
 /// The front's web protection: it believes X-Forwarded-For from loopback, so the test plays clients, and denies one
 /// range.

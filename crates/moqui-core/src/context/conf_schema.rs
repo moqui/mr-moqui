@@ -398,7 +398,7 @@ pub static CATALOG: &[Unit] = &[
             ("xmpp-s2s-port", LISTENERS),
             ("xmpp-s2s-host", LISTENERS),
             ("smtp-tunnel-host", Class::Live),
-            // the MX host of the offer behind a front node (plans/Edge-Node2.md E19), read at each offer
+            // the MX host of the offer behind a front node (plans/archive/Edge-Node2.md E19), read at each offer
             ("mx-host", Class::Live),
             // the addresses a member's mail leaves from, which it writes on its ClusterMember row at start (E19)
             (

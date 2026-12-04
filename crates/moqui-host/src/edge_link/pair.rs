@@ -49,7 +49,7 @@ pub struct PairConfig {
     /// certificate. A deployment leaves it `None`; it never turns the check off.
     pub trust_root: Option<CertificateDer<'static>>,
     pub connect_timeout: Duration,
-    /// Pair only with a front node (plans/Edge-Node2.md §4.7, §4.11): a node with a role of its own pairs with nothing
+    /// Pair only with a front node (plans/archive/Edge-Node2.md §4.7, §4.11): a node with a role of its own pairs with nothing
     /// else. The node's role is read from its Probe answer, before the code is spent.
     pub only_front: bool,
 }
@@ -299,7 +299,7 @@ pub async fn check(
     Ok(edge_info(&hello, &hex(&fingerprint)))
 }
 
-/// Why a node with a role of its own does not pair with a node of `role` (plans/Edge-Node2.md §4.7).
+/// Why a node with a role of its own does not pair with a node of `role` (plans/archive/Edge-Node2.md §4.7).
 pub(crate) fn not_front(role: &str) -> String {
     format!(
         "this node takes links (instance@node-role is set), so it pairs only with a front node, and that node's role is {}",

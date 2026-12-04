@@ -100,7 +100,7 @@ fn put_edge(out: &mut BTreeMap<String, Value>, edge: &EdgeInfo) {
     out.insert("publicNames".to_string(), strings(&edge.public_names));
     out.insert("mediaAddress".to_string(), Value::string(&edge.media_address));
     out.insert("turnUrls".to_string(), strings(&edge.turn_urls));
-    // its role: a front node is kept as this node's front pairing (plans/Edge-Node2.md §4.7)
+    // its role: a front node is kept as this node's front pairing (plans/archive/Edge-Node2.md §4.7)
     out.insert("edgeRole".to_string(), Value::string(&edge.role));
     out.insert("compatible".to_string(), Value::Bool(edge.compatible));
     out.insert("message".to_string(), Value::string(&edge.message));
@@ -119,9 +119,9 @@ fn get_link_status(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade
     let mut out = BTreeMap::new();
     let role = crate::edge::node_role_kind();
     out.insert("nodeRole".to_string(), Value::string(role.as_str()));
-    // any role takes links (plans/Edge-Node2.md §4.3): what a screen asks rather than the role's names
+    // any role takes links (plans/archive/Edge-Node2.md §4.3): what a screen asks rather than the role's names
     out.insert("takesLinks".to_string(), Value::Bool(role.takes_links()));
-    // paired with a front node alone (plans/Edge-Node2.md §4.7), by what pairing wrote: the other node's role in the
+    // paired with a front node alone (plans/archive/Edge-Node2.md §4.7), by what pairing wrote: the other node's role in the
     // status is empty until its link first comes up
     out.insert(
         "frontOnly".to_string(),
@@ -148,7 +148,7 @@ fn get_link_status(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade
     out.insert("reconnects".to_string(), generation(status.reconnects));
     out.insert("linkFingerprint".to_string(), Value::string(&status.link_fingerprint));
     put_edge(&mut out, &status.peer);
-    // its link to each member of its edge cluster (plans/Edge-Node2.md §4.6)
+    // its link to each member of its edge cluster (plans/archive/Edge-Node2.md §4.6)
     let members = status
         .members
         .iter()
@@ -168,7 +168,7 @@ fn get_link_status(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade
         })
         .collect();
     out.insert("edgeMemberList".to_string(), Value::List(members));
-    // its front pairing beside the edge pairing (plans/Edge-Node2.md §4.7); a node paired with a front alone shows it
+    // its front pairing beside the edge pairing (plans/archive/Edge-Node2.md §4.7); a node paired with a front alone shows it
     // above as its only link too
     if let Some(front) = link.front_status() {
         out.insert("frontState".to_string(), Value::string(front.state.as_str()));
@@ -182,7 +182,7 @@ fn get_link_status(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade
 }
 
 /// `get#EdgeCluster`: on a node that takes links, the members of its cluster with their link addresses
-/// (`edge@link-url`), live or not; its Hello answer lists the live ones to local nodes (plans/Edge-Node2.md §4.6).
+/// (`edge@link-url`), live or not; its Hello answer lists the live ones to local nodes (plans/archive/Edge-Node2.md §4.6).
 ///
 /// Where no link serves (none installed, or its HTTPS listener off) the same list from the rows and this node's own
 /// properties, so System › Edge Clients › Edge cluster shows it; on a node that takes no links, refused.
@@ -192,7 +192,7 @@ fn get_edge_cluster(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade
         Some(link) => link.edge_cluster()?,
         None => cluster_rows()?,
     };
-    // which member registers the SIP trunks (plans/Edge-Node2.md §4.6, SIP)
+    // which member registers the SIP trunks (plans/archive/Edge-Node2.md §4.6, SIP)
     let registrar = {
         let factory = current_factory()?;
         let own = members
@@ -228,7 +228,7 @@ fn get_edge_cluster(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade
             Value::Map(row)
         })
         .collect();
-    // the front node this node (and so its cluster, which shares its .env) is paired with (plans/Edge-Node2.md §4.10)
+    // the front node this node (and so its cluster, which shares its .env) is paired with (plans/archive/Edge-Node2.md §4.10)
     // from the front dialer when one runs, else from what pairing wrote (the link not serving, or its dialer not
     // started)
     let running = crate::edge::serving_link().and_then(|link| link.front_status());
@@ -249,7 +249,7 @@ fn front_only(edge_url: &str, front_url: &str) -> bool {
     edge_url.trim().is_empty() && !front_url.trim().is_empty()
 }
 
-/// `get#EdgeCluster`'s `frontList`: this node's link to each front node of its front pairing (plans/Edge-Node2.md
+/// `get#EdgeCluster`'s `frontList`: this node's link to each front node of its front pairing (plans/archive/Edge-Node2.md
 /// §4.7), from `front` when a link serves (its link to each member of the front's cluster, else the one link), else
 /// from what pairing wrote, `url` (`edge/front-node@url`) and `ids` (`edge/front-node@id`), as one row `notStarted`; none without
 /// a front pairing.
@@ -364,7 +364,7 @@ fn pair_edge_node(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) 
 }
 
 /// `unpair#EdgeNode`: revoke this node's key on the edge node and forget the link; with `front` true, its front
-/// pairing's (plans/Edge-Node2.md §4.7).
+/// pairing's (plans/archive/Edge-Node2.md §4.7).
 fn unpair_edge_node(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     if flag(parameters, "front") {
         crate::edge::link()?.unpair_front()?;
@@ -554,7 +554,7 @@ fn pairing_numbers(facade: &EntityFacade, node: &str) -> (Vec<String>, bool) {
     (numbers.into_iter().collect(), cut)
 }
 
-/// `get#EdgeDomains`: on a node that takes links, what each pairing claims (plans/Edge-Node2.md §4.10 Domains): its
+/// `get#EdgeDomains`: on a node that takes links, what each pairing claims (plans/archive/Edge-Node2.md §4.10 Domains): its
 /// host names with their modes, and from its last Configure its mail domains, XMPP domain, SIP realm, chat bridges and
 /// PASS sites, with the phone numbers its replicated copies have. Revoked pairings are left out.
 fn get_edge_domains(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
@@ -652,7 +652,7 @@ fn member_value(member: &crate::edge::PoolMemberInfo) -> Value {
 }
 
 /// `get#EdgeMembers`: on an edge node, the members of each pairing (of one with `pairedNodeId`), from the links, the
-/// member lists they send and the nodes refused or held lately (plans/Edge-Node2.md §4.4). On a node that takes links
+/// member lists they send and the nodes refused or held lately (plans/archive/Edge-Node2.md §4.4). On a node that takes links
 /// where no link serves (none installed, or its HTTPS listener off) none is linked and no list came, so there are none.
 fn get_edge_members(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     takes_links("pool members")?;
@@ -668,7 +668,7 @@ fn get_edge_members(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade
 }
 
 /// `get#EdgeBalancing`: on an edge node, balancing's defaults (the sticky cookie, the set-aside failures and time)
-/// and each member's requests in flight and in all, failures in a row and set-asides (plans/Edge-Node2.md §4.10
+/// and each member's requests in flight and in all, failures in a row and set-asides (plans/archive/Edge-Node2.md §4.10
 /// Balancing), of one pairing with `pairedNodeId`.
 ///
 /// On a node that takes links where no link serves (none installed, or its HTTPS listener off), the conf's defaults and no members,
@@ -720,7 +720,7 @@ fn get_edge_balancing(parameters: &BTreeMap<String, Value>, _facade: &EntityFaca
     ]))
 }
 
-/// `drain#EdgeMember`: drain a member, or bring it back with `drain` false (plans/Edge-Node2.md §4.4, health). On an
+/// `drain#EdgeMember`: drain a member, or bring it back with `drain` false (plans/archive/Edge-Node2.md §4.4, health). On an
 /// edge node the member named by `pairedNodeId` and `instanceId` is asked down its link; on a local node this node
 /// drains itself and tells its links. The state is the member's; the edge node keeps nothing.
 fn drain_edge_member(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
@@ -742,7 +742,7 @@ fn drain_edge_member(parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
 }
 
 /// `get#LocalCluster`: on a local node, this member and its cluster as its links tell the edge node
-/// (plans/Edge-Node2.md §4.4, §4.10 "On a local node"): its instance id and state, the pairing it is known by, and each
+/// (plans/archive/Edge-Node2.md §4.4, §4.10 "On a local node"): its instance id and state, the pairing it is known by, and each
 /// member of its cluster with its heartbeat's age, whether it is live and its version. The rows come from this node's
 /// database, so the list is there with the link down too.
 fn get_local_cluster(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
@@ -795,7 +795,7 @@ fn update_client(facade: &EntityFacade, node: &str, fields: &[(&str, Value)]) ->
 }
 
 /// `hold#NewMembers`: on an edge node, whether a new node taking pairing `pairedNodeId` over is held for approval
-/// (plans/Edge-Node2.md §4.5) rather than admitted with a notice.
+/// (plans/archive/Edge-Node2.md §4.5) rather than admitted with a notice.
 fn hold_new_members(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("pairings")?;
     let node = required(parameters, "pairedNodeId")?;
@@ -820,7 +820,7 @@ fn hold_new_members(parameters: &BTreeMap<String, Value>, facade: &EntityFacade)
 }
 
 /// `approve#EdgeMember`: on an edge node, approve the new node `instanceId` held for taking pairing `pairedNodeId`
-/// over (plans/Edge-Node2.md §4.5); its next link is admitted, as a takeover with its notice.
+/// over (plans/archive/Edge-Node2.md §4.5); its next link is admitted, as a takeover with its notice.
 fn approve_edge_member(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("pairings")?;
     let node = required(parameters, "pairedNodeId")?;
@@ -837,7 +837,7 @@ fn approve_edge_member(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
 }
 
 /// `clear#EdgeTakeover`: on an edge node, let the node the last takeover of pairing `pairedNodeId` displaced link
-/// again (plans/Edge-Node2.md §4.5): until then it is refused, so the link does not go back and forth between two copies
+/// again (plans/archive/Edge-Node2.md §4.5): until then it is refused, so the link does not go back and forth between two copies
 /// of the data. The takeover's date and nodes stay for Clients.
 fn clear_edge_takeover(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("pairings")?;
@@ -850,7 +850,7 @@ fn clear_edge_takeover(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
 }
 
 /// `forget#EdgeMember`: on an edge node, forget the key pinned for member `instanceId` of pairing `pairedNodeId`
-/// (plans/Edge-Node2.md §4.11), as for a member made again with a new key: its next link is a new node's.
+/// (plans/archive/Edge-Node2.md §4.11), as for a member made again with a new key: its next link is a new node's.
 fn forget_edge_member(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("pairings")?;
     let node = required(parameters, "pairedNodeId")?;
@@ -903,7 +903,7 @@ fn forget_edge_member(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 }
 
 /// `deliver#ItemsAgain`: queue again the items delivered to pairing `pairedNodeId` since `sinceDate`
-/// (plans/Edge-Node2.md §4.5, "Deliver again since"), as after a standby was restored from a backup; receipts make an
+/// (plans/archive/Edge-Node2.md §4.5, "Deliver again since"), as after a standby was restored from a backup; receipts make an
 /// item its node has applied do nothing.
 fn deliver_items_again(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("pairings' queues")?;
@@ -942,7 +942,7 @@ fn host_value(host: &EdgeHostInfo) -> Value {
 }
 
 /// `get#EdgeHosts`: on a node that takes links, the public host names of the paired nodes (of one with
-/// `pairedNodeId`); an edge member's link name on a front (plans/Edge-Node2.md §4.7) with its `memberId`.
+/// `pairedNodeId`); an edge member's link name on a front (plans/archive/Edge-Node2.md §4.7) with its `memberId`.
 fn get_edge_hosts(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("host names")?;
     let node = text(parameters, "pairedNodeId");
@@ -973,7 +973,7 @@ fn get_edge_hosts(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
 
 /// `add#EdgeHost`: on a node that takes links, a public host name for a paired node, passthrough unless `modeEnumId`
 /// says terminate; for a name the node has already, its mode changes. `stickyCookie`, when given, is the cookie its
-/// requests are sticky by (empty for the conf's, plans/Edge-Node2.md §4.4); left out, the name keeps its own. The edge
+/// requests are sticky by (empty for the conf's, plans/archive/Edge-Node2.md §4.4); left out, the name keeps its own. The edge
 /// link loads its table again.
 fn add_edge_host(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("host names")?;
@@ -1042,7 +1042,7 @@ fn port_value(port: &crate::edge::ports::EdgePort, state: Option<&crate::edge::p
 }
 
 /// `get#EdgePorts`: on an edge node, the TCP ports that go to one paired node each (of one with `pairedNodeId`), with
-/// whether each listens now (plans/Edge-Node2.md §4.10 Ports, E16).
+/// whether each listens now (plans/archive/Edge-Node2.md §4.10 Ports, E16).
 fn get_edge_ports(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     takes_links("tunnel ports")?;
     let factory = current_factory()?;

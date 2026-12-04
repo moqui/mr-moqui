@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The TCP ports an edge node pipes to one pairing (plans/Edge-Node2.md §4.1 "SSH", §4.10 "Ports", E16): the
+//! The TCP ports an edge node pipes to one pairing (plans/archive/Edge-Node2.md §4.1 "SSH", §4.10 "Ports", E16): the
 //! `moqui.edge.EdgePort` rows the System app sets, each a port, the pairing its connections go to, and the tunnel's
 //! kind (SSH, XMPP with STARTTLS or direct TLS, and on a front node SMTP: §4.7, E19). They change while the node runs: [`add`] and [`remove`] write a row
 //! and say so ([`changed`]), and the host's edge link opens or closes the port's listener within seconds, telling how
@@ -39,7 +39,7 @@ const CLIENT: &str = "moqui.edge.EdgeClient";
 /// SMTP listener (the edge link's tunnel kinds).
 pub const KINDS: [&str; 4] = ["ssh", "xmpp", "xmpps", SMTP];
 
-/// The kind of a front node's mail port (plans/Edge-Node2.md §4.7, E19): port 25 passed to an edge cluster's mail edge,
+/// The kind of a front node's mail port (plans/archive/Edge-Node2.md §4.7, E19): port 25 passed to an edge cluster's mail edge,
 /// a member of the pairing's pool by the client's address, behind a PROXY v2 header naming the client. Only on a front
 /// node (`moqui_conf__instance__node_role=front`): a node with the edge set takes mail itself.
 pub const SMTP: &str = "smtp";
@@ -254,7 +254,7 @@ pub fn add(
     let front = super::settings(factory).role == super::NodeRole::Front;
     if kind == SMTP && !front {
         return Err(Error::new(
-            "an smtp port is a front node's (instance@node-role front, plans/Edge-Node2.md §4.7): a node with the edge set takes \
+            "an smtp port is a front node's (instance@node-role front, plans/archive/Edge-Node2.md §4.7): a node with the edge set takes \
              mail on its own SMTP listener",
         ));
     }

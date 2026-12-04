@@ -160,7 +160,7 @@ pub fn root_for_request(
     info::root_for_host(factory, host, webapp_name).map(|root| root_for_path(factory, &root, path))
 }
 
-/// The root a request is served under on a host whose root screen is `root` (plans/Edge-Node2.md §4.2): the host's
+/// The root a request is served under on a host whose root screen is `root` (plans/archive/Edge-Node2.md §4.2): the host's
 /// root, or the default root ([`info::default_root`], `webroot.xml`) for a first path name the host's root does not
 /// have, a subscreen, transition or file: a shared static file (`/js`, `/css`, `/libs`, `/images`) on any host, and
 /// any name with `framework-routes="include"`.
@@ -719,7 +719,7 @@ fn dispatch_request(
         }
     }
     // A public site's path is routed once, here, to its site's root with the site bound by the conf (also when the
-    // host's root screen is the site's root, plans/Edge-Node2.md §4.2). Any other request has no bound site: a
+    // host's root screen is the site's root, plans/archive/Edge-Node2.md §4.2). Any other request has no bound site: a
     // `resolvedSiteId` it sends is not one.
     let routed_request;
     let routed_root;
@@ -984,7 +984,7 @@ fn error_page(
     );
     context.insert("showErrorDetail".to_string(), Value::Bool(!production && signed_in));
     let path = format!("/{page}");
-    // the root screen a host's root-screen names (a wrapper root, plans/Edge-Node2.md §4.2), without this error screen,
+    // the root screen a host's root-screen names (a wrapper root, plans/archive/Edge-Node2.md §4.2), without this error screen,
     // shows the default root's
     let default_root;
     let host_root = info::root_for_host(factory, request.header("host").unwrap_or(""), "webroot")
@@ -1111,7 +1111,7 @@ fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
         if !(choice.discard || choice.declined) {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool
             // behind an edge node, whose next request (a page's own files, fetched while it streams) can go to another
-            // member (plans/Edge-Node2.md §4.4)
+            // member (plans/archive/Edge-Node2.md §4.4)
             if parts.presented.as_deref() != Some(parts.cookies.session_id().as_str()) {
                 user::session::write_new_first();
             }

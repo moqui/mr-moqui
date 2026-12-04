@@ -245,12 +245,12 @@ cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1).
 - **Recipients.** `RCPT TO` is answered from the local node's accounts, replicated to the edge node
   (`mailRecipients`), and each message is queued for the local node, which delivers it as its own listener would,
   trusting the edge node's `Authentication-Results`.
-- **An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18). Every member listens, with an MX record each
+- **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18). Every member listens, with an MX record each
   (or one name with an address per member). The copies of the accounts are shared rows; each member builds its
   recipients from them, again when a batch is applied on any member (the one that applied it tells the others on the
   cluster topic `edge-state`). A message taken by any member is one queue item, delivered once to the local node; with
   one member stopped, the others take the mail, and mail out goes on, as any member claims a delivery row.
-- **Behind a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19; [Run-Deploy, Full
+- **Behind a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19; [Run-Deploy, Full
   stack](../Run-Deploy.md#full-stack)). The MX points at the front, whose port 25 is an `EdgePort` row of kind `smtp`
   (System › Edge Clients › Ports on the front, to the edge cluster's pairing; only a front node takes the kind, and it
   binds on `edge@smtp-tunnel-host`, every address when empty, at most 128 connections at once). Each connection goes

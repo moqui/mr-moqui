@@ -221,7 +221,7 @@ fn host(name: &str) -> WebhookRequest {
     request
 }
 
-/// E16 (plans/Edge-Node2.md §4.1): two pairings with the same bridge id, from their separate databases. The request's
+/// E16 (plans/archive/Edge-Node2.md §4.1): two pairings with the same bridge id, from their separate databases. The request's
 /// host name picks the pairing first: at a pairing's own host its copy alone; at a name of no pairing the id is
 /// ambiguous and refused. An id one pairing has is found at any name.
 #[test]

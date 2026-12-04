@@ -78,7 +78,7 @@ pub(crate) struct WebApp {
     #[cfg(feature = "grpc")]
     pub grpc_serves: Option<GrpcServes>,
     /// Whether a host refuses the framework's routes, the gRPC services among them: a call to such a host goes to the
-    /// router, which answers Not Found (plans/Edge-Node2.md §4.2).
+    /// router, which answers Not Found (plans/archive/Edge-Node2.md §4.2).
     #[cfg(feature = "grpc")]
     pub refusing_host: Option<RefusingHost>,
     /// The `Host` names a request straight to a listener must give (`webapp-list/webapp[webroot]@allowed-hosts`); `None` takes any
@@ -673,7 +673,7 @@ where
         .or_else(|| request.uri().authority().map(axum::http::uri::Authority::as_str))
         .unwrap_or_default()
         .to_string();
-    // the host a request is for, for the web protection rules of that host (plans/Edge-Node2.md §4.3)
+    // the host a request is for, for the web protection rules of that host (plans/archive/Edge-Node2.md §4.3)
     let host = crate::guard::request_host(&raw_host);
     // a CI token whose answer says it was found good is recorded for web protection, here and on an edge node in front
     let ci_token = crate::guard::ci_credential(request.uri().path(), request.headers());
@@ -743,7 +743,7 @@ where
             .as_ref()
             .and_then(|front| Some((front, front.target(&request)?)));
         match target {
-            // a ban the target's own node told this edge node holds for its hosts (plans/Edge-Node2.md §4.3)
+            // a ban the target's own node told this edge node holds for its hosts (plans/archive/Edge-Node2.md §4.3)
             Some((_, target)) if target.node().is_some_and(|node| web.guard.banned_for(node, client)) => {
                 refused = Some(plain(403, "forbidden"));
             }

@@ -6,8 +6,7 @@ account, server or device, another operating system or browser, a deployment, or
 by anyone with that platform at hand; record the run, its date and the platform in the linked plan or guide, and remove
 the row. **Tests to write** are missing automated tests that an open item names.
 
-Testing that another open plan already lists as needed stays in that plan: the deployed edge node checks
-([Edge-Node2 §2.1](Edge-Node2.md#21-checks-on-a-deployed-edge-node)), the Dogfood pipeline and deploy runs on a
+Testing that another open plan already lists as needed stays in that plan: the Dogfood pipeline and deploy runs on a
 second machine ([Dogfood](Dogfood.md)), the live Qwen 3.8 and 8B evaluation runs and the Constitution's published
 anchors ([LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md#3-the-constitution)), the sealed start's TPM reboot `SealedStart` and the stored
 secrets' live checks ([Sealed-Secrets](archive/Sealed-Secrets.md)), relevance and cover density on a real corpus
@@ -257,6 +256,26 @@ and Windows.
 | Ubuntu 26.04 hosts | Rootless Podman cannot stop a network's pasta process (its AppArmor profile for pasta refuses Podman's signal), so every container removal there answers 500; the driver takes a removal as done when the container is gone, but the pasta processes may stay. Check that a profile allowing `signal (receive) peer=podman` ends them, and file it upstream | [Build-Test](../docs/Build-Test.md) |
 - Live location on a real Android phone: the confirmation, Not now, the notification's Stop, a removed location permission, sign-out while sharing, Android 14's dismissed notification, and the XMPP opt-in with a real XMPP client (the emulator walk covers the start, the notification and Stop; on the emulator Not now and sign-out end the share, and a removed permission ends the app's process, so the share stays listed for its audience until its end: issue #242).
 
+### Edge node and deployment topologies
+
+None has been run. Each needs a served Maximal build with a publicly trusted certificate and real DNS, and is done
+once by hand, as Edge-Node's E4 two-runtime check was. From [Edge-Node2](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) (archived 2026-12-04, E13 to E19
+built); guides [Run-Deploy](../docs/Run-Deploy.md) and the confs under `runtime/conf/`.
+
+| Area | Item | Source |
+|---|---|---|
+| PASS | mr-pass's two-runtime check (RemoteHttp) with the authority on the edge link; an all-in-one node's own sites beside its paired node's with `edge:` | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E4 |
+| Mail | Mail out DKIM-signed and passing DMARC at a large provider: with the MTA in moqui (MTA-STS, reverse DNS), and with Postfix and Rspamd beside the edge node | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E5a, E5b |
+| SMS | A Telnyx round trip: a text in while the local node is away, an MMS out served by the edge node | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E6 |
+| Calls | A call between an outside browser and an office browser over the internet, through the edge node's media address and TURN (a real `turn_public_host` in DNS), and over TURN on TLS alone; captions through the edge node, with a transcription provider | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E7, E10 |
+| Phones | A real trunk and desk phones, with real SRV records; the voicemail fallback's forward end to end | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E8, E10 |
+| XMPP | An XMPP client (Conversations) through the tunnel ports | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E9 |
+| Wizard | The whole wizard in one sitting, pairing through the EdgeUrl and Connect screens included; behind a front, its MX at the front's name and its SPF of the edge members' mail addresses passing at a large provider | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E10, E19 |
+| All-in-one | A real local node paired with a served all-in-one server, with the server's own mail, chat, calls, SIP and XMPP beside the node's | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E12 |
+| Shell | A shell through the edge node in both web access modes, across a dropped link; the desktop app's pairing checks | [Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md) |
+| Certificates | Real issuance from System › Certificates, Let's Encrypt staging then production, for an edge node's terminate host and for a local node's passthrough name through the tunnel, and their renewal by the job; the set-up check through a home router | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E15 |
+| Full stack | With real DNS: an mr-pass site through a front node over two edge members with a local cluster as its authority (the acceptance test serves a plain screen site), mail through the front's port 25 with the SPF, MX certificate and MTA-STS of [Mail-Inbound](../docs/interfaces/Mail-Inbound.md), each tier's node stopped in turn; a front's port 25 to a local cluster's members (no test); two front nodes as a front cluster (no test) | [§2.1](archive/Edge-Node2.md#21-checks-on-a-deployed-edge-node) E19 |
+
 ### Services and ports
 
 The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.md), archived 2026-11-28); guide
@@ -286,6 +305,8 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 | Chat | A Chromium smoke of an agent's card in the room view (`m-chat-assist-card` in `BasicComms/Chat.qvue`): an approval decided by another member, a question's options, a form question answered by the asker and shown answered to the others | [Assist2](archive/LLM-A2A-Assist2.md#2-phases) AS11; 13.9 |
 | Shell | The 390 px header check (`gate3_browser` tray test) runs without theme plugins: mr-marble's `ActiveOrgNav.qvue` adds a button and its organization's pseudoId as a label, which a long id can still push past a phone's width | framework gaps 2026-10-19 |
 | Co-editing | Co-editing across servers has no test: `cluster::publish` giving a message its `message_id` (without one a peer refuses `collab-update` posts) is checked only by a unit test of the post. A two-server test of a co-edited document should edit on one and see it on the other | `notws/collab.rs`, `cluster/mod.rs` |
+| Edge node | A served test of two pairings' SIP on one edge node (E16's acceptance covers web, mail, chat, PASS and delegate, `edge_domains_comms` XMPP and TURN; two pairings' numbers and realms are unit tested in `sip::owners`); a served test of the chat media path's 409 on an all-in-one node (it needs a delivered file on one side; unit tested in `chat_bridge_edge_tests`) | [Edge-Node2 §2.3](archive/Edge-Node2.md#23-test-gaps) |
+| Edge node | Mantle's own `handle#Call` through the host: loading mr-mantle in a host test is too slow for a regression test | [Edge-Node2 §2.3](archive/Edge-Node2.md#23-test-gaps) |
 | BOSS walks | Projects and Commons have no golden-path client walk in the regression suite (one per app) | [Test-Reduction, Order of work](archive/Test-Reduction.md#order-of-work) |
 
 ## Checks to run, after v0.1.0
@@ -294,15 +315,15 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 
 The tests use fakes, loopback and headless Chromium; these need a deployment, a provider's consent or real devices
 ([Comms-Framework §7.4](archive/Comms-Framework.md#74-built) "Left for later"). TURN on a real host, the UDP-blocked
-path, captions through an edge node and the Recordings player with real media are in Edge-Node2 and
-[ui-review-basic-comms](ui-review-basic-comms.md). The messaging app's checks on a phone and with live providers are
+path, captions through an edge node and the Recordings player with real media are under [Edge node and deployment
+topologies](#edge-node-and-deployment-topologies) and in [ui-review-basic-comms](ui-review-basic-comms.md). The messaging app's checks on a phone and with live providers are
 for v0.1.0, under [Comms on a phone](#comms-on-a-phone) and [Comms with live providers](#comms-with-live-providers).
 
 | Area | Item | Source |
 |---|---|---|
 | Phone | Telnyx OPTIONS pings, simultaneous ring and `Privacy: id`; an emergency call | [Comms-Framework §7.4](archive/Comms-Framework.md#74-built) |
 | Network | Hairpin NAT; cascading media nodes between two hosts | same |
-| Clients | Element against the key endpoints; the XMPP apps Monal, Dino and Gajim (Conversations through the tunnel is in Edge-Node2); the XEP-0479 compliance tester; a push reaching an app server; Firefox and Safari for encrypted chat and calls | same |
+| Clients | Element against the key endpoints; the XMPP apps Monal, Dino and Gajim (Conversations through the tunnel is under [Edge node and deployment topologies](#edge-node-and-deployment-topologies)); the XEP-0479 compliance tester; a push reaching an app server; Firefox and Safari for encrypted chat and calls | same |
 | Media | What headless Chromium cannot drive: screen share and the active speaker, a recorded greeting (its microphone is a steady tone), QR verification (a camera) | same |
 
 ### Desktop and mobile apps

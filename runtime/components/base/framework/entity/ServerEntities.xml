@@ -103,16 +103,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sshHostKeyFingerprint" type="text-medium"><description>The member's SSH host key (SHA256:...), which
             peers pin when cluster-member@transport is ssh and the clusterBaseUrl is ssh://host:port.</description></field>
         <field name="binaryVersion" type="text-short"><description>The moqui binary's version the member runs, which a
-            linked member tells its edge node with its cluster's member list (plans/Edge-Node2.md §4.4).</description></field>
+            linked member tells its edge node with its cluster's member list (plans/archive/Edge-Node2.md §4.4).</description></field>
         <field name="edgeLinkUrl" type="text-medium"><description>On a member of an edge cluster, where a local node dials
-            it (its edge@link-url): the edge node's Hello answer lists each live member with it (plans/Edge-Node2.md
+            it (its edge@link-url): the edge node's Hello answer lists each live member with it (plans/archive/Edge-Node2.md
             §4.6).</description></field>
         <field name="edgeMemberKey" type="text-medium"><description>The fingerprint of the member's own edge link key
             (runtime/db/edge_member_key), which a linked member tells its edge node with its cluster's member list: the
             edge node admits that member id only with that key (SEC-CLU-81).</description></field>
         <field name="mailAddresses" type="text-medium"><description>On a member of an edge cluster, the addresses its
             mail leaves from (its edge@mail-addresses, else its edge@public-addresses): the mail of the edge node's local
-            nodes leaves from any live member, so the offer names each one's for their SPF records (plans/Edge-Node2.md
+            nodes leaves from any live member, so the offer names each one's for their SPF records (plans/archive/Edge-Node2.md
             E19).</description></field>
         <field name="listenerSummary" type="text-medium"><description>What the member's switched listeners are doing,
             written with its heartbeat from its listener registry (plans/archive/Runtime-Config.md 3.6): each that is not off as
@@ -1227,7 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="providerKey"/></relationship>
     </entity>
 
-    <!-- ========== Certificates by ACME (plans/Edge-Node2.md §4.8): System › Certificates, moqui-host src/acme ========== -->
+    <!-- ========== Certificates by ACME (plans/archive/Edge-Node2.md §4.8): System › Certificates, moqui-host src/acme ========== -->
     <entity entity-name="AcmeName" package="moqui.server" use="configuration" cache="never">
         <description>A host name an operator set up on System › Certificates to get its certificate from an ACME
             authority (Let's Encrypt by default). Nothing is ever requested for a name with no row. The order answers the

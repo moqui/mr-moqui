@@ -138,7 +138,7 @@ fn each_pairings_call_audio_is_kept_apart_and_capped() {
     );
 }
 
-/// A local node keeps the TURN secret of each edge cluster member its links reached (plans/Edge-Node2.md §4.6): each
+/// A local node keeps the TURN secret of each edge cluster member its links reached (plans/archive/Edge-Node2.md §4.6): each
 /// member's calls sign their credentials with it; a member whose TURN is off is forgotten, and unpairing forgets all.
 #[test]
 fn each_edge_members_turn_secret_is_kept_apart() {

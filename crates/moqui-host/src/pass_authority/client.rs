@@ -18,7 +18,7 @@
 //!   ALPN h2), one connection per endpoint kept and dialed again when it closes; the client is `pass@client-id`, its
 //!   secret `pass@client-secret` in the metadata.
 //! - `edge:`: on an edge node, a local node down the link: the pairing whose Configure names the call's site, else the
-//!   only one linked (`EdgeServer::pass_link`, plans/Edge-Node2.md §4.1); "local node offline" at once while that
+//!   only one linked (`EdgeServer::pass_link`, plans/archive/Edge-Node2.md §4.1); "local node offline" at once while that
 //!   link is down. Of the pairing's pool, the member the session handle hashes to while a sign-in is in progress, else
 //!   the one with the fewest calls in flight (§4.4); a call that times out or loses its connection counts toward
 //!   setting its member aside.
@@ -239,7 +239,7 @@ fn edge_link(endpoint: &Endpoint, call: &Call) -> Result<Option<Picked>, Error> 
     Ok(Some(picked))
 }
 
-/// Count a call's first answer on its member (plans/Edge-Node2.md §4.4, health): a time-out or a lost connection
+/// Count a call's first answer on its member (plans/archive/Edge-Node2.md §4.4, health): a time-out or a lost connection
 /// counts toward setting it aside, any answer (a refusal too) clears its count.
 fn note<T>(link: Option<&Picked>, answered: &Result<Result<T, tonic::Status>, tokio::time::error::Elapsed>) {
     let (Some(picked), Some(server)) = (link, crate::edge_link::hook::edge_server()) else {

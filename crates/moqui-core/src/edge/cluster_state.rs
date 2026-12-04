@@ -13,7 +13,7 @@
  */
 
 //! What an edge node keeps in memory from the shared rows, made right on every member of an edge cluster
-//! (plans/Edge-Node2.md §4.6). Each member keeps its own host table (the host names, the active pairings, their PASS
+//! (plans/archive/Edge-Node2.md §4.6). Each member keeps its own host table (the host names, the active pairings, their PASS
 //! sites, chat bridges and XMPP domains) and builds its mail recipients and SIP trunks from the replicated copies when a
 //! set's [`super::replica::applied_count`] moves. Those were built again only on the member that made the change, so
 //! a host added, a pairing or a Configure on one member, or a batch applied there, did not reach the others until they
@@ -298,7 +298,7 @@ pub fn recovered(factory: &ExecutionContextFactory, facade: &EntityFacade) {
     request_reload(factory);
 }
 
-/// The row of the local members each edge member holds links of (plans/Edge-Node2.md §4.6, §4.11): one per edge
+/// The row of the local members each edge member holds links of (plans/archive/Edge-Node2.md §4.6, §4.11): one per edge
 /// member, so its heartbeat is one write.
 const MEMBER_LINKS: &str = "moqui.edge.EdgeMemberLinks";
 /// How often an edge member writes its row again while another member of its cluster is live.
@@ -386,7 +386,7 @@ pub struct Elsewhere {
 
 /// The members of pairing `node` linked on edge members other than `edge`, by rows whose heartbeat is within
 /// [`MEMBER_LINK_FRESH_MS`] of the database's time, and whether a live member of the edge cluster has none
-/// (plans/Edge-Node2.md §4.11).
+/// (plans/archive/Edge-Node2.md §4.11).
 ///
 /// # Errors
 ///

@@ -407,7 +407,7 @@ where
 
 /// What every lease of one sender's deliveries starts with: its owner without the link's generation (the text after
 /// the last `/`), so a delivery on a new link lets go of the leases its earlier links left and of no other member's
-/// (plans/Edge-Node2.md §4.4).
+/// (plans/archive/Edge-Node2.md §4.4).
 pub(crate) fn owner_prefix(owner: &str) -> String {
     match owner.rfind('/') {
         Some(at) => owner[..=at].to_string(),

@@ -228,7 +228,7 @@ pub(crate) fn pair_client(
         client.set("linkVersion", Value::I64(i64::from(local.link_version)));
         client.set("features", Value::string(local.features.join(",")));
         client.set("nodeName", Value::string(&local.node_name));
-        // the node that paired is the pairing's first member (plans/Edge-Node2.md §4.4)
+        // the node that paired is the pairing's first member (plans/archive/Edge-Node2.md §4.4)
         client.set("lastMemberId", Value::string(node));
         client.set("approvedMemberId", Value::Null);
         // a pairing starts with no member keys, takeover or hold of before
@@ -244,14 +244,14 @@ pub(crate) fn pair_client(
     })
 }
 
-/// What admission reads of a pairing's row (plans/Edge-Node2.md §4.4, §4.5).
+/// What admission reads of a pairing's row (plans/archive/Edge-Node2.md §4.4, §4.5).
 #[derive(Debug, Default)]
 pub(crate) struct MemberSettings {
     /// The member last linked, else the node that paired.
     pub last_member: String,
     pub hold: bool,
     pub approved: String,
-    /// The member keys pinned, by instance id (plans/Edge-Node2.md §4.11).
+    /// The member keys pinned, by instance id (plans/archive/Edge-Node2.md §4.11).
     pub pins: Vec<(String, String)>,
     /// The node the last takeover displaced, until the operator clears it.
     pub displaced: String,
@@ -274,7 +274,7 @@ pub(crate) fn member_settings(factory: &ExecutionContextFactory, node: &str) -> 
     })
 }
 
-/// Note on pairing `node`'s row that new node `to` took it over from `from` (plans/Edge-Node2.md §4.5); an approval
+/// Note on pairing `node`'s row that new node `to` took it over from `from` (plans/archive/Edge-Node2.md §4.5); an approval
 /// for it is used up.
 pub(crate) fn note_takeover(factory: &ExecutionContextFactory, node: &str, from: &str, to: &str) -> Result<(), Error> {
     let facade = facade(factory)?;
@@ -327,7 +327,7 @@ pub(crate) struct KeyClaim<'a> {
 
 /// Claim a member's key for its id on its pairing's row ([`KeyClaim`]), read for update, in one transaction of its
 /// own committed before the link registers and before the answer, so two first links of one id cannot both pin
-/// (plans/Edge-Node2.md §4.11, `moqui_core::edge::pool::claim_key`). In the same transaction, so two edge members of a
+/// (plans/archive/Edge-Node2.md §4.11, `moqui_core::edge::pool::claim_key`). In the same transaction, so two edge members of a
 /// cluster admitting at once see each other (§4.6): `recheck` reads the other edge members' links again (`None`:
 /// another member linked since, `Some(true)`: this member is linked on another one now, so this is not a takeover),
 /// and `write_own` writes this edge member's row with the link.

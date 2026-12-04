@@ -167,12 +167,29 @@ iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a ph
 
 ## Edge node
 
-[Edge-Node2](Edge-Node2.md)'s phases E13 to E19 are for the first release
-([Remaining-Work](Remaining-Work.md#edge-node-and-deployment-topologies)). After it: E11, filtering in moqui (content
-and reputation scoring for mail, internal mail, public forms and outside chat, in place of the external Rspamd), and
-the plan's [Later row](Edge-Node2.md#5-phases): a PASS read cache on the edge node, monitoring over the link, sealing
-queued items, media cascading between a local node and the edge node, the voicemail fallback following rules and
-schedules, QUIC and DANE.
+From [Edge-Node2](archive/Edge-Node2.md), archived 2026-12-04 with E13 to E19 built (domains, pools, failover to a
+standby, edge clusters, the front node, ACME certificates and the example confs); its deployed checks are in
+[Testing-Needed](Testing-Needed.md#edge-node-and-deployment-topologies). After the first release:
+
+- **E11, filtering in moqui:** content and reputation scoring for mail, internal mail, public forms and outside chat,
+  in place of the external Rspamd.
+- **Certificates:** ACME's HTTP-01 challenge where port 80 is open, and DNS-01 for wildcard names (TLS-ALPN-01 is
+  built).
+- **The front:** response compression, security headers per host and a cache for static files.
+- **The edge node:** a PASS read cache, so public pages read while the local node is away (writes fail closed);
+  monitoring over the link (the edge node's OTLP export to the local node's Monitor, the alerts for a link down, an
+  old queued item and a quota nearly reached, the wizard's Monitoring area, a part per pairing), whose link-down alert
+  is what a standby's automation would watch; each queued item sealed to the local node's public key.
+- **Media:** a local media node cascading to the edge node, regional media nodes, and cascading between the members
+  of an edge cluster (until then a phone rings only for calls whose media is on its member).
+- **Comms:** the voicemail fallback following call-handling rules and schedules; Matrix federation on the edge node
+  ([Comms](#comms)).
+- **The wizard:** turning an area off undoes what an earlier Apply set; the mail-out test sends to an outside
+  address.
+- **Transports:** QUIC for the link; DANE for the MTA's outbound TLS; mutual TLS or request signing and typed
+  messages for PASS over direct gRPC.
+- **Sign-in:** the framework as the SSO provider for a server's own other hosts (PASS's Account does it for PASS
+  sites now).
 
 ## Desktop and mobile apps
 

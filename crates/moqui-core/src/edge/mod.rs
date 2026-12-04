@@ -55,7 +55,7 @@ pub use setup::{Configured, EdgeOffer, EdgeSetup};
 pub const NOT_BUILT: &str = "edge link not built into this host";
 
 /// The property that sets a node's role ([`NodeRole`]): `front`, `front_edge`, `edge`, `all-in-one`, or empty for a
-/// normal node (plans/Edge-Node2.md §4.3).
+/// normal node (plans/archive/Edge-Node2.md §4.3).
 pub const NODE_ROLE: &str = "instance@node-role";
 /// A local node's link properties, in `runtime/.env`, written by pairing and removed by unpairing (§5.1).
 pub const NODE_URL: &str = "edge/node@url";
@@ -64,12 +64,12 @@ pub const NODE_PIN: &str = "edge/node@pin";
 /// The edge node's instance id, pinned at pairing beside its key (E7): the node its calls' media is on, which a link
 /// whose Hello names another id is refused for, so an edge node cannot take another media node's id.
 pub const NODE_ID: &str = "edge/node@id";
-/// The pairing this node and the members of its cluster are known by on the edge node (plans/Edge-Node2.md §4.4): the
+/// The pairing this node and the members of its cluster are known by on the edge node (plans/archive/Edge-Node2.md §4.4): the
 /// instance id of the member that paired, written beside the key at pairing. The edge node keys its rows by it and
 /// the local node its queue rows and receipts, so every member of a pool, and a standby that takes over, is the same
 /// pairing. A node paired before E17 has none, and is its own instance id.
 pub const NODE_PAIRING: &str = "edge/node@pairing";
-/// A node's link properties for its front node (plans/Edge-Node2.md §4.7), in `runtime/.env`, written by pairing with a
+/// A node's link properties for its front node (plans/archive/Edge-Node2.md §4.7), in `runtime/.env`, written by pairing with a
 /// node whose Hello names the role `front` and removed by unpairing it: a second pairing beside `edge_node_*`. A local
 /// node pairs with the front for its web names when its edge cluster's members are `edge` (they forward no web access),
 /// and an edge node (`front_edge` or `edge`) pairs with the front that faces its visitors. Over this pairing go web
@@ -88,17 +88,17 @@ pub const LINK_KEY: &str = "edge@link-key";
 pub const HOST_PASSTHROUGH: &str = "EdgeHostPassthrough";
 /// A host whose TLS the edge node ends, forwarding each request down the link as HTTP/2 (§5.3).
 pub const HOST_TERMINATE: &str = "EdgeHostTerminate";
-/// On a front node, an edge member's own link name (plans/Edge-Node2.md §4.7): passed through untouched, as a
+/// On a front node, an edge member's own link name (plans/archive/Edge-Node2.md §4.7): passed through untouched, as a
 /// passthrough host, but to that one member of its pairing (`EdgeHost.memberId`), never balanced. The front writes it
 /// from the member's Hello; Configure and the System app do not set it.
 pub const HOST_LINK_NAME: &str = "EdgeHostLinkName";
 
-/// Why a front node starts none of the edge set's services (plans/Edge-Node2.md §4.7): call media and TURN, SIP, the
+/// Why a front node starts none of the edge set's services (plans/archive/Edge-Node2.md §4.7): call media and TURN, SIP, the
 /// SMTP listener and MX delivery, an XMPP server; the startup report shows each off with it.
 pub const FRONT_ONLY: &str = "a front node (instance@node-role front) has only the front set";
 
 /// Whether `factory`'s node is a front node, logging once per area named in `what` that its setting is ignored when
-/// `configured`: the start of an edge set's service asks it (plans/Edge-Node2.md §4.7).
+/// `configured`: the start of an edge set's service asks it (plans/archive/Edge-Node2.md §4.7).
 pub fn front_refuses(factory: &crate::context::ExecutionContextFactory, what: &str, configured: bool) -> bool {
     if !settings(factory).role.front_only() {
         return false;
@@ -122,7 +122,7 @@ pub fn role_of(factory: &crate::context::ExecutionContextFactory) -> NodeRole {
     NodeRole::parse(&crate::context::conf_env::setting_on(factory, NODE_ROLE))
 }
 
-/// A node's role (`instance@node-role`, plans/Edge-Node2.md §4.3, decision 16): which of the two option sets it has. The
+/// A node's role (`instance@node-role`, plans/archive/Edge-Node2.md §4.3, decision 16): which of the two option sets it has. The
 /// **front** set faces browsers: links taken, web access by host name, TCP ports, balancing, web protection and
 /// certificates. The **edge** set is the rest of an edge node: delegate, queue and replicate, the mail edge, chat
 /// webhooks, the media node and TURN, SIP, mr-pass's sites. Every role but a normal node's takes links.
@@ -131,7 +131,7 @@ pub enum NodeRole {
     /// A normal node (`instance@node-role` empty): its own data, and a local node when paired with an edge node.
     #[default]
     Normal,
-    /// A front node (`moqui_conf__instance__node_role=front`, plans/Edge-Node2.md §4.7): the front set alone. Its Hello offers only web
+    /// A front node (`moqui_conf__instance__node_role=front`, plans/archive/Edge-Node2.md §4.7): the front set alone. Its Hello offers only web
     /// access and ports; it starts none of the edge set's services and refuses the edge set's calls on its links, and
     /// dials no other node.
     Front,
@@ -192,12 +192,12 @@ impl NodeRole {
         self == Self::AllInOne
     }
 
-    /// The front set: web access by host name, TCP ports, balancing (plans/Edge-Node2.md §4.3).
+    /// The front set: web access by host name, TCP ports, balancing (plans/archive/Edge-Node2.md §4.3).
     pub fn has_front(self) -> bool {
         matches!(self, Self::Front | Self::FrontEdge | Self::AllInOne)
     }
 
-    /// The edge set: delegate, queue and replicate, mail, chat, calls, SIP and PASS (plans/Edge-Node2.md §4.3).
+    /// The edge set: delegate, queue and replicate, mail, chat, calls, SIP and PASS (plans/archive/Edge-Node2.md §4.3).
     pub fn has_edge(self) -> bool {
         matches!(self, Self::FrontEdge | Self::Edge | Self::AllInOne)
     }
@@ -209,12 +209,12 @@ impl NodeRole {
     }
 
     /// A front node (`front`): the front set alone, with no mail, media, SIP, queue, replication or mr-pass
-    /// (plans/Edge-Node2.md §4.7).
+    /// (plans/archive/Edge-Node2.md §4.7).
     pub fn front_only(self) -> bool {
         self == Self::Front
     }
 
-    /// The node may dial a front node (plans/Edge-Node2.md §4.7, §4.11): every role but `front`. A normal node's link
+    /// The node may dial a front node (plans/archive/Edge-Node2.md §4.7, §4.11): every role but `front`. A normal node's link
     /// to its front is its second pairing; a node with the edge set dials its front as well as taking links.
     pub fn dials_front(self) -> bool {
         self != Self::Front
@@ -321,13 +321,13 @@ pub struct LinkStatus {
     /// On an edge node, the fingerprint of its own link key (SHA-256 of the public key, hex), for the operator to
     /// compare with what a local node's check shows; empty on any other node.
     pub link_fingerprint: String,
-    /// On a local node, its link to each member of its edge cluster (plans/Edge-Node2.md §4.6), in instance id order:
+    /// On a local node, its link to each member of its edge cluster (plans/archive/Edge-Node2.md §4.6), in instance id order:
     /// one link for a single edge node. The fields above are of the link that carries this node's work up, else of the
     /// first.
     pub members: Vec<EdgeMemberLink>,
 }
 
-/// A local node's link to one member of its edge cluster (plans/Edge-Node2.md §4.6), for System › Edge Node.
+/// A local node's link to one member of its edge cluster (plans/archive/Edge-Node2.md §4.6), for System › Edge Node.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeMemberLink {
     /// The edge member's instance id, as its Hello named it; empty until a link to the URL it was paired with came up.
@@ -347,7 +347,7 @@ pub struct EdgeMemberLink {
     pub retired: bool,
 }
 
-/// A member of this edge node's cluster as its Hello answer lists it (plans/Edge-Node2.md §4.6), for System › Edge
+/// A member of this edge node's cluster as its Hello answer lists it (plans/archive/Edge-Node2.md §4.6), for System › Edge
 /// Clients.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EdgeClusterMember {
@@ -398,7 +398,7 @@ pub struct EdgeClientInfo {
     pub setup_json: String,
     /// When its last Configure came.
     pub setup_date: Option<i64>,
-    /// Its members linked now (plans/Edge-Node2.md §4.4): each links with the pairing's key; `generation` is the
+    /// Its members linked now (plans/archive/Edge-Node2.md §4.4): each links with the pairing's key; `generation` is the
     /// newest of theirs.
     pub members_linked: u32,
     /// The member last linked (`lastMemberId`), the node that paired before any.
@@ -427,7 +427,7 @@ pub struct EdgeHostInfo {
     pub paired_node_id: String,
     /// [`HOST_PASSTHROUGH`] or [`HOST_TERMINATE`].
     pub mode_enum_id: String,
-    /// The cookie a terminate host's requests are sticky by (plans/Edge-Node2.md §4.4), a cookie name; empty for the
+    /// The cookie a terminate host's requests are sticky by (plans/archive/Edge-Node2.md §4.4), a cookie name; empty for the
     /// conf's `<edge sticky-cookie>`. On a save, `None` leaves the row's as it is (a Configure's host names).
     pub sticky_cookie: Option<String>,
 }
@@ -488,13 +488,13 @@ pub trait EdgeLink: Send + Sync {
     fn revoke(&self, paired_node_id: &str) -> Result<bool, Error>;
     /// On an edge node: a Ping down the local node's down connection, in milliseconds.
     fn ping_client(&self, paired_node_id: &str) -> Result<f64, Error>;
-    /// On an edge node: the members of each pairing, of one when `paired_node_id` is given (plans/Edge-Node2.md §4.4),
+    /// On an edge node: the members of each pairing, of one when `paired_node_id` is given (plans/archive/Edge-Node2.md §4.4),
     /// from the links, the latest member lists and the nodes refused or held lately.
     fn members(&self, paired_node_id: Option<&str>) -> Result<Vec<PoolMemberInfo>, Error> {
         let _ = paired_node_id;
         Err(Error::new(NOT_BUILT))
     }
-    /// On an edge node: balancing's defaults and each member's traffic and set-aside (plans/Edge-Node2.md §4.10
+    /// On an edge node: balancing's defaults and each member's traffic and set-aside (plans/archive/Edge-Node2.md §4.10
     /// Balancing), of one pairing when `paired_node_id` is given; in memory only.
     fn balancing(&self, paired_node_id: Option<&str>) -> Result<BalancingInfo, Error> {
         let _ = paired_node_id;
@@ -507,17 +507,17 @@ pub trait EdgeLink: Send + Sync {
         Err(Error::new(NOT_BUILT))
     }
     /// On an edge node: a Ping down the down connection of member `instance_id` of pairing `paired_node_id`, in
-    /// milliseconds (Clients' Ping on a member row, plans/Edge-Node2.md §4.10).
+    /// milliseconds (Clients' Ping on a member row, plans/archive/Edge-Node2.md §4.10).
     fn ping_member(&self, paired_node_id: &str, instance_id: &str) -> Result<f64, Error> {
         let _ = (paired_node_id, instance_id);
         Err(Error::new(NOT_BUILT))
     }
     /// On a node that takes links: the members of its cluster with their link addresses, live or not, as its Hello
-    /// answer lists the live ones to local nodes (plans/Edge-Node2.md §4.6).
+    /// answer lists the live ones to local nodes (plans/archive/Edge-Node2.md §4.6).
     fn edge_cluster(&self) -> Result<Vec<EdgeClusterMember>, Error> {
         Err(Error::new(NOT_BUILT))
     }
-    /// The node's link to its front node, its second pairing ([`FRONT_URL`], plans/Edge-Node2.md §4.7); `None` when
+    /// The node's link to its front node, its second pairing ([`FRONT_URL`], plans/archive/Edge-Node2.md §4.7); `None` when
     /// it has none.
     fn front_status(&self) -> Option<LinkStatus> {
         None
@@ -531,7 +531,7 @@ pub trait EdgeLink: Send + Sync {
     /// at the next Ping.
     fn state_changed(&self) {}
     /// On an edge node: the key pinned for member `instance_id` of pairing `paired_node_id` was forgotten, so close its
-    /// link: its next one is admitted afresh (plans/Edge-Node2.md §4.11).
+    /// link: its next one is admitted afresh (plans/archive/Edge-Node2.md §4.11).
     fn member_forgotten(&self, paired_node_id: &str, instance_id: &str) {
         let _ = (paired_node_id, instance_id);
     }
