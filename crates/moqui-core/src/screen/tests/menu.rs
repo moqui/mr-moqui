@@ -1064,6 +1064,84 @@ fn a_screen_condition_leaves_the_screen_out_where_it_is_not_offered() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// CS-UI-003: a shared screen mounted under several apps picks its default subscreen by the app's `appRoot`, which the
+/// app root sets in its always-actions (BOSS's Customer360 under Customer Service). The menu data, whose last path is
+/// the path the shell loads, chooses the conditional default with those always-actions run, as the screen's own
+/// condition is checked: the first open of the shared screen lands on the app's default, not on the plain default the
+/// app does not offer, whether or not a subscreen of the path has a condition of its own.
+#[test]
+fn the_menu_data_chooses_a_conditional_default_with_the_always_actions_of_the_path_run() {
+    let dir = std::env::temp_dir().join(format!("moqui-menu-conditional-default-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/App/Shared")).unwrap();
+    std::fs::create_dir_all(dir.join("Root/App/Loose")).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text.replace("{dir}", &base)).unwrap();
+    write("Root.xml", ROOT);
+    write(
+        "Root/App.xml",
+        r#"<screen require-authentication="true" default-menu-title="The App">
+            <always-actions><set field="appRoot" value="Here"/></always-actions>
+            <subscreens default-item="Shared">
+                <subscreens-item name="Shared" location="{dir}/Root/App/Shared.xml"/>
+                <subscreens-item name="Loose" location="{dir}/Root/App/Loose.xml"/>
+            </subscreens>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    );
+    // Shared's plain default is not offered under this app; Loose's has no condition of its own
+    for (name, plain_condition) in [
+        (
+            "Shared",
+            "<condition><expression>appRoot != 'Here'</expression></condition>",
+        ),
+        ("Loose", ""),
+    ] {
+        write(
+            &format!("Root/App/{name}.xml"),
+            &format!(
+                r#"<screen default-menu-title="{name}">
+                    <subscreens default-item="Plain">
+                        <conditional-default condition="appRoot == 'Here'" item="Mine"/>
+                        <subscreens-item name="Plain" location="{{dir}}/Root/App/{name}/Plain.xml"/>
+                        <subscreens-item name="Mine" location="{{dir}}/Root/App/{name}/Mine.xml"/>
+                    </subscreens>
+                    <widgets><subscreens-panel id="tabs"/></widgets></screen>"#
+            ),
+        );
+        write(
+            &format!("Root/App/{name}/Plain.xml"),
+            &format!(
+                r#"<screen default-menu-title="Plain">{plain_condition}<widgets><label text="Plain"/></widgets></screen>"#
+            ),
+        );
+        write(
+            &format!("Root/App/{name}/Mine.xml"),
+            r#"<screen default-menu-title="Mine"><widgets><label text="Mine"/></widgets></screen>"#,
+        );
+    }
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    world.user("plain", None);
+
+    for name in ["Shared", "Loose"] {
+        let (status, menu) = get_menu(
+            &world,
+            &root,
+            Some("plain"),
+            &format!("/menuData/App/{name}?partyId=P1"),
+        );
+        assert_eq!(status, 200, "{menu}");
+        let last = menu
+            .as_array()
+            .and_then(|levels| levels.last())
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(last["name"], "Mine", "{name}: {menu}");
+        assert_eq!(last["path"], format!("/App/{name}/Mine"), "{name}: {menu}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A screen on the path has the group of its own entry among its parent's subscreens, so the drawer, which draws that
 /// path entry in its entry's place, keeps it in the run of its group: the item's menu-group over the target's
 /// default-menu-group, for the path's screens and the last one alike; a screen in no group has no group.
