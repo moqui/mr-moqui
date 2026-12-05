@@ -1154,6 +1154,7 @@ fn mail(
     rendered: &Rendered,
     schedule: &moqui_core::entity::EntityValue,
     image: Option<Vec<u8>>,
+    checked: bool,
 ) -> Result<Parameters, Error> {
     let image_id = "report-image@moqui";
     let inline: Vec<Value> = image
@@ -1201,23 +1202,31 @@ fn mail(
     if !inline.is_empty() {
         body.insert("reportImageCid".into(), Value::string(image_id));
     }
-    Ok(moqui_core::service::call::sync_checked(
-        "org.moqui.mail.EmailServices.send#EmailTemplate",
-        &BTreeMap::from([
-            ("emailTemplateId".into(), Value::string(template)),
-            ("toAddresses".into(), Value::string(to)),
-            ("attachments".into(), Value::List(attachments)),
-            ("inlineAttachments".into(), Value::List(inline)),
-            ("createEmailMessage".into(), Value::Bool(false)),
-            ("bodyParameters".into(), Value::Map(body)),
-        ]),
-        &moqui_core::service::call::CallOptions {
-            ignore_transaction: Some(true),
-            require_new_transaction: Some(true),
-            no_remember_parameters: true,
-            ..Default::default()
-        },
-    )?)
+    let parameters = BTreeMap::from([
+        ("emailTemplateId".into(), Value::string(template)),
+        ("toAddresses".into(), Value::string(to)),
+        ("attachments".into(), Value::List(attachments)),
+        ("inlineAttachments".into(), Value::List(inline)),
+        ("createEmailMessage".into(), Value::Bool(false)),
+        ("bodyParameters".into(), Value::Map(body)),
+    ]);
+    let options = moqui_core::service::call::CallOptions {
+        ignore_transaction: Some(true),
+        require_new_transaction: Some(true),
+        no_remember_parameters: true,
+        ..Default::default()
+    };
+    // unchecked, the answer stands with the errors the call added left on the context, for the caller to read its
+    // deliveryOutcome and take them off (delivery.rs send_each)
+    Ok(if checked {
+        moqui_core::service::call::sync_checked(
+            "org.moqui.mail.EmailServices.send#EmailTemplate",
+            &parameters,
+            &options,
+        )?
+    } else {
+        moqui_core::service::call::sync_with("org.moqui.mail.EmailServices.send#EmailTemplate", &parameters, &options)?
+    })
 }
 
 /// Run a schedule: a cron occurrence (`scheduled`), the owner's Send now, or a retry of an occurrence's failed
@@ -1475,12 +1484,17 @@ pub(crate) fn deliver(
                         mail: &|address, rendered| {
                             let image = match rendered.extension {
                                 "png" => rendered.files.first().map(|(_, bytes)| bytes.clone()),
-                                "pdf" => {
-                                    Some(moqui_core::screen::PdfRenderer::render_png(&rendered.html).map_err(fail)?)
-                                }
+                                "pdf" => match moqui_core::screen::PdfRenderer::render_png(&rendered.html) {
+                                    Ok(image) => Some(image),
+                                    // the picture could not be made, so no message was: not sent
+                                    Err(error) => {
+                                        return Ok(out(json!({"deliveryOutcome": "not-sent",
+                                            "notSentReason": format!("the report's picture could not be made: {error}")})))
+                                    }
+                                },
                                 _ => None,
                             };
-                            mail(template, address, rendered, &schedule, image)
+                            mail(template, address, rendered, &schedule, image, false)
                         },
                     },
                     &mut attempted,
@@ -1565,7 +1579,7 @@ pub(crate) fn deliver(
                     };
                     lease.check()?;
                     attempted = true;
-                    let mail = mail(template, &recipients.join(","), &rendered, &schedule, image)?;
+                    let mail = mail(template, &recipients.join(","), &rendered, &schedule, image, true)?;
                     if mail
                         .get("sendError")
                         .and_then(Value::as_str)

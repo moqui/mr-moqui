@@ -70,7 +70,7 @@ pub(super) fn send_template(
     moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Mail, "send#EmailTemplate")?;
     let template_id = param_text(parameters, "emailTemplateId");
     let Some(template) = find_one(facade, TEMPLATE, "emailTemplateId", &template_id)? else {
-        return fail(format!("No EmailTemplate record found for ID [{template_id}]"));
+        return refuse_unsent(format!("No EmailTemplate record found for ID [{template_id}]"), "");
     };
     // The script's context: the parameters, then the bodyParameters over them, then the template values.
     let _frame = moqui_core::script::ContextFrame::push();
@@ -96,7 +96,7 @@ pub(super) fn send_template(
     let supplied_text = param_text(parameters, "bodyText");
     let screen = field_text(&template, "bodyScreenLocation");
     if screen.is_empty() && supplied_body.is_empty() && supplied_text.is_empty() {
-        return fail("email has no body");
+        return refuse_unsent("email has no body", "");
     }
     let server_web_base_url = find_one(facade, SERVER, "emailServerId", &server_id)?
         .map(|server| field_text(&server, "webBaseUrl"))
@@ -130,7 +130,7 @@ pub(super) fn send_template(
     }
     let (body, body_text) = match render_bodies(&env, &screen, supplied_body, supplied_text) {
         Ok(pair) => pair,
-        Err(err) => return Ok(send_error(&err, &email_message_id, &template_id)),
+        Err(err) => return Ok(unsent_error(&err, &email_message_id, &template_id)),
     };
     if !email_message_id.is_empty() {
         update_ready(facade, &email_message_id, &body, &body_text)?;
@@ -138,13 +138,13 @@ pub(super) fn send_template(
     // a captured send is captured with no server at all, as through a server with no host
     let server = find_one(facade, SERVER, "emailServerId", &server_id)?;
     if server.is_none() && !capturing() {
-        return fail_with(
+        return refuse_unsent(
             format!("No EmailServer record found for EmailTemplate {template_id}"),
             &email_message_id,
         );
     }
     if headers.from_address.is_empty() {
-        return fail_with(
+        return refuse_unsent(
             format!("From address is empty for EmailTemplate {template_id}"),
             &email_message_id,
         );
@@ -162,14 +162,14 @@ pub(super) fn send_template(
                 template = %template_id,
                 "SMTP Host is empty, not sending email"
             );
-            return Ok(ids(&email_message_id, ""));
+            return Ok(not_sent(&email_message_id, "SMTP Host is empty, not sending email"));
         }
     } else if let Err(text) = require_host(&host) {
-        return fail_with(text, &email_message_id);
+        return refuse_unsent(text, &email_message_id);
     }
     let message_id = match new_message_id(&headers.from_address) {
         Ok(message_id) => message_id,
-        Err(text) => return fail_with(text, &email_message_id),
+        Err(text) => return refuse_unsent(text, &email_message_id),
     };
     let thread = template_thread_fields(parameters);
     let mut letter = Letter {
@@ -206,16 +206,19 @@ pub(super) fn send_template(
         &email_message_id,
         false,
     ) {
-        return Ok(ids(&email_message_id, ""));
+        return Ok(not_sent(
+            &email_message_id,
+            "no To address is in the domains the email server is allowed to send to",
+        ));
     }
     letter.attachments = match collect_attachments(facade, parameters, &template_id, &env) {
         Ok(attachments) => attachments,
-        Err(err) => return Ok(send_error(&err, &email_message_id, &template_id)),
+        Err(err) => return Ok(unsent_error(&err, &email_message_id, &template_id)),
     };
     if let Some(Value::List(items)) = parameters.get("inlineAttachments") {
         for item in items {
             let Value::Map(map) = item else {
-                return Ok(send_error(
+                return Ok(unsent_error(
                     &Error::new("inline attachment must be an object"),
                     &email_message_id,
                     &template_id,
@@ -228,7 +231,7 @@ pub(super) fn send_template(
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"_.@-".contains(&byte))
             {
-                return Ok(send_error(
+                return Ok(unsent_error(
                     &Error::new("inline attachment requires a safe Content-ID"),
                     &email_message_id,
                     &template_id,
@@ -236,7 +239,7 @@ pub(super) fn send_template(
             }
             let mut attachments = Vec::new();
             if let Err(error) = push_parameter_attachment(&mut attachments, map, &env) {
-                return Ok(send_error(&error, &email_message_id, &template_id));
+                return Ok(unsent_error(&error, &email_message_id, &template_id));
             }
             for attachment in attachments {
                 letter.inline.push((content_id.clone(), attachment));
@@ -766,6 +769,33 @@ fn send_error(err: &Error, email_message_id: &str, template_id: &str) -> BTreeMa
     tracing::error!(template = %template_id, message = %email_message_id, error = %err, "Error in sendEmailTemplate");
     note_message(format!("Error sending email: {err}"));
     ids(email_message_id, "")
+}
+
+/// [`send_error`] for a template send refused before any transport: the answer says it was not sent.
+fn unsent_error(err: &Error, email_message_id: &str, template_id: &str) -> BTreeMap<String, Value> {
+    let mut out = send_error(err, email_message_id, template_id);
+    out.insert("deliveryOutcome".into(), Value::string("not-sent"));
+    out.insert(
+        "notSentReason".into(),
+        Value::string(format!("Error sending email: {err}")),
+    );
+    out
+}
+
+/// A template send stopped before the message was handed to any transport: deliveryOutcome `not-sent` and why, so a
+/// caller that keeps a ledger knows nothing went out (BOSS INS-UI-001).
+fn not_sent(email_message_id: &str, reason: impl std::fmt::Display) -> BTreeMap<String, Value> {
+    let mut out = ids(email_message_id, "");
+    out.insert("deliveryOutcome".into(), Value::string("not-sent"));
+    out.insert("notSentReason".into(), Value::string(reason.to_string()));
+    out
+}
+
+/// [`fail_with`] for a template send refused before any transport: the error, and the [`not_sent`] answer.
+fn refuse_unsent(text: impl std::fmt::Display, email_message_id: &str) -> Result<BTreeMap<String, Value>, LibError> {
+    let text = text.to_string();
+    note_error(&text);
+    Ok(not_sent(email_message_id, text))
 }
 
 fn put_context(name: &str, value: Value) -> Result<(), LibError> {

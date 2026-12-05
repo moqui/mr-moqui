@@ -1022,7 +1022,10 @@ owner mode, to one address line.
   message to their one address, or records why not. Each recipient has a `moqui.report.ReportRecipientDelivery` row: `sent`
   with its message id, `skipped` with a safe reason (`scope-differs`, `inactive`, `no-address`, `over-cap`,
   `owner-unauthorized`, `delivery-blocked`, `schedule-changed`, `removed-audience`), `failed` (`transport-failure`,
-  `source-failure`) or `uncertain` (the transport does not know whether the message was accepted). One recipient's failure
+  `source-failure`, or `not-sent`: the message was refused before it reached any transport, such as no From address, no
+  mail server or host, a body or attachment that could not be made, or no recipient in the server's allowed domains,
+  which send#EmailTemplate answers as deliveryOutcome `not-sent`) or `uncertain` (the transport does not know whether
+  the message was accepted, or the mail call failed with no answer: errors it added alone never make a delivery failed). One recipient's failure
   does not stop the others. An occurrence that runs again (a run that ended before its schedule's last run time was
   kept) sends to nobody whose delivery is `sent` or `uncertain`. One render serves every recipient of a locale (`renderCount`): they share the definition's
   version and the fingerprint. A data export's message carries its files; a PDF's or a picture's also the dashboard inline.
