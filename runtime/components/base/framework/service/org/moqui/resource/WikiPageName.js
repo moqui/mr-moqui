@@ -10,6 +10,18 @@
 //                              the WikiPage record (other than exceptWikiPageId) of the page at a file's page path: the
 //                              one at that path, else one whose path is the same ignoring case (a case-insensitive file
 //                              system finds Restricted.md for restricted), else null
+// A folder space (docs/data/Revision-Management.md, Folder spaces) has a directory as its root page location: the root
+// page and each plain subdirectory (one no file page names) are folder pages, whose text is the README.md in the folder:
+//   isFolderRoot(rootLocation) the root is a directory: a location whose last segment has no extension, but no file
+//   isReadme(fileName)         the file is a folder's text (README.md, any case)
+//   folderText(dirLocation)    the reference of a folder page: its README.md, there or not, with matchingDirectoryLocation
+//                              the folder, so findMatchingDirectory, getChildren and getChild('_attachments') are the folder's
+//   childPages(pageRef, folder, pageNameOf)
+//                              the pages under a page as {name, fileName, folder, ref}: in a file space the files of its
+//                              directory (getChildren); in a folder space its files of a page type but not its own README,
+//                              and the subdirectories no file page names (not _attachments or a dot directory), ref the
+//                              subdirectory's folderText
+//   hasChildPages(pageRef, folder, pageNameOf)
 // CC0 plus patent grant.
 function normalPath(path) {
     return String(path == null ? "" : path)
@@ -52,4 +64,58 @@ function pageOfFile(wikiSpaceId, filePagePath, exceptWikiPageId) {
     return Array.from(find().condition(cf.makeCondition("pagePath", "equals", path, false, true)).orderBy("wikiPageId").list())[0] || null
 }
 
-;({normalPath, pageNameOf, namer, pageOfFile})
+function isFolderRoot(rootLocation) {
+    const location = String(rootLocation == null ? "" : rootLocation).replace(/\/+$/, "")
+    // a root page file has an extension: no lookup for it (a get#WikiPageFile is made for every page read)
+    if (!location || location.includes("#") || location.substring(location.lastIndexOf("/") + 1).includes(".")) return false
+    const ref = ec.resource.getLocationReference(location)
+    return !ref.exists || !!ref.directory
+}
+function isReadme(fileName) {
+    return String(fileName == null ? "" : fileName).toLowerCase() === "readme.md"
+}
+function folderText(dirLocation) {
+    const dir = String(dirLocation).replace(/\/+$/, "")
+    let ref = ec.resource.getLocationReference(dir + "/README.md")
+    if (!ref.exists) {
+        const dirRef = ec.resource.getLocationReference(dir)
+        const other = dirRef.exists && dirRef.directory ? Array.from(dirRef.getDirectoryEntries())
+            .find(entry => entry.isFile() && isReadme(entry.fileName)) : null
+        if (other) ref = other
+    }
+    ref.matchingDirectoryLocation = dir
+    return ref
+}
+function childPages(pageRef, folder, pageNameOf = namer()) {
+    if (pageRef == null) return []
+    if (!folder) return Array.from(pageRef.getChildren() || [])
+        .map(ref => ({name: pageNameOf(ref.fileName), fileName: ref.fileName, folder: false, ref}))
+    const dirRef = pageRef.findMatchingDirectory()
+    if (dirRef == null || !dirRef.exists || !dirRef.directory) return []
+    const types = pageTypes()
+    const pageType = fileName => {
+        const lower = String(fileName).toLowerCase()
+        return types.some(type => lower.length > type.length + 1 && lower.endsWith("." + type))
+    }
+    const ownText = !!pageRef.matchingDirectoryLocation
+    const entries = Array.from(dirRef.getDirectoryEntries())
+    const pages = entries.filter(entry => entry.isFile() && !String(entry.fileName).startsWith(".") && pageType(entry.fileName)
+            && !(ownText && isReadme(entry.fileName)))
+        .map(ref => ({name: pageNameOf(ref.fileName), fileName: ref.fileName, folder: false, ref}))
+    const named = new Set(pages.map(page => page.name))
+    for (const entry of entries) {
+        const name = String(entry.fileName)
+        if (!entry.isDirectory() || name.startsWith(".") || name === "_attachments" || named.has(name)) continue
+        pages.push({name, fileName: name, folder: true, ref: folderText(entry.location)})
+    }
+    return pages
+}
+function hasChildPages(pageRef, folder, pageNameOf = namer()) {
+    try {
+        return childPages(pageRef, folder, pageNameOf).length > 0
+    } catch (err) {
+        return false
+    }
+}
+
+;({normalPath, pageNameOf, namer, pageOfFile, isFolderRoot, isReadme, folderText, childPages, hasChildPages})

@@ -1992,6 +1992,7 @@
         <load-data location="component://framework/data/EdgeSetupData.xml"/>
         <load-data location="component://framework/data/DatabaseSetupData.xml"/>
         <load-data location="component://framework/data/SftpDemoData.xml"/>
+        <load-data location="component://framework/data/WikiPlansDemoData.xml"/>
         <load-data location="component://framework/data/AdminConfigurationData.xml"/>
         <load-data location="component://framework/data/AdminAuditData.xml"/>
         <load-data location="component://framework/data/TerminalTypeData.xml"/>

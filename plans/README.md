@@ -1,6 +1,8 @@
 # Plans
 
 Design, status and review documents for MR Moqui. User guides for built features are in [`../docs/`](../docs/), not here.
+In a development runtime the framework's demo data makes this folder the Knowledge space *Plans: MR Moqui*, with each
+component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revision-Management.md#folder-spaces)).
 
 **Start here**
 - [Remaining-Work.md](Remaining-Work.md): what is still open, in one place, grouped by domain (agents, mail, git, screens, apps, tests and the rest), each item linking to its detail.

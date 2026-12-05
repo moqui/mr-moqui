@@ -359,6 +359,25 @@ extension, the directories of the parent path, then the file named as the page. 
 space's tree for a file of that name: a new top-level page `Travel` would be written over `Policies/Travel`. A path with a
 `.` or `..` segment is no page.
 
+### Folder spaces
+
+A space whose `rootPageLocation` is a directory (a location whose last segment has no extension and that is no file,
+`WikiPageName.js` `isFolderRoot`) is a folder space: a tree of files on the server, read and written in place. Its root
+page and each subdirectory no file page names (`archive/` with no `archive.md`) are folder pages, whose text is the
+`README.md` in the folder. A folder page's reference is that `README.md`, there or not, with `matchingDirectoryLocation`
+set to the folder, so its children and `_attachments` are the folder's; the page exists when its folder does
+(`get#WikiPageFile`, `get#WikiPageInfo` and `get#WikiPageChildren` answer `exists` and `folderPage`). Its first save
+writes the `README.md`. A folder page's `README` is no page of its own (an error), and a link to it is a link to the
+folder's page; a folder page's links are from the page itself, since its text is in its folder. The children are the
+files of a page type, not binaries or dot files, then the folders. A folder page is not moved, and a folder space is
+not cloned. Writes are refused when the space's folder is not there. The storage is `files` (Knowledge says "Files on
+the server").
+
+The demo data mounts mr-moqui's `plans/` (`PLANS_MOQUI`, `runtime://../plans`, in the framework's
+`WikiPlansDemoData.xml`) and each add-on's `plan/` (`PLANS_BOSS`, `component://mr-boss/plan`, in the add-on's own
+data) for every user to read, with `restrictUpdate` so that only administrators, whose saves write into the source tree,
+change them. A package has no plan folders, and production loads no demo data.
+
 The wiki screens show a page with `sri.baseLinkUrl` set to the space's screen URL (`.../SPACE`), so a relative markdown
 link or image in the page (`[x](Other)`, `![i](img.png)`, `../OTHER/Page`) resolves against the space, as Java's did;
 an absolute one (`/...`, `//host`, `#anchor`, `?query`, `https:`, `mailto:`) and a link in raw HTML stay as written.

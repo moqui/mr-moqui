@@ -1,0 +1,157 @@
+// A wiki space whose root is a directory (a folder space, docs/data/Revision-Management.md, Folder spaces; the plan spaces
+// of the demo data): the root page and each folder no file page names are folder pages, whose text is the README.md in
+// the folder and whose children and attachments are the folder's (WikiPageName.js, get#WikiPageFile); the README is no
+// page of its own, and only files of a page type are listed. Saving a folder page writes its README.md, and a space whose
+// folder is not there makes none. A space whose root is a file lists exactly its files as before. The root here goes
+// through a '..', as the demo's runtime://../plans does, so a file page with no folder of its own finds none (not the
+// directory a dot before the '..' would cut to, findMatchingDirectory).
+// Run: ./moq test framework --spec WikiFolderSpaces
+const W = "org.moqui.resource.WikiServices."
+const userId = "SPEC_WF_USER"
+const DIR = "runtime://tmp/spec-wiki-folder"
+const ROOT = "runtime://tmp/../tmp/spec-wiki-folder"
+const SPACE = "SPWFOLD"
+const FILES = "SPWFILE"
+const GONE = "SPWFGONE"
+function asSystem(run) {
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return run()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+// a call as the user, with the services' own authorization off (the apps' screens give it): the wiki's rules still hold
+function invokeAs(verb, parameters) {
+    ec.user.internalLoginUser("spec.wf.user")
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        const result = ec.service.sync().name(W + verb).parameters(parameters).call() || {}
+        return Object.assign({}, result, {error: ec.message.hasError() ? ec.message.getErrorsString() : ""})
+    } catch (e) {
+        return {error: String(e.message || e)}
+    } finally {
+        ec.message.clearErrors()
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+        ec.user.logoutUser()
+    }
+}
+const put = (path, text) => asSystem(() => ec.resource.getLocationReference(`${DIR}/${path}`).putText(text))
+const textAt = (path) => asSystem(() => {
+    const ref = ec.resource.getLocationReference(`${DIR}/${path}`)
+    return ref.exists ? ref.getText() : null
+})
+const removeDir = () => asSystem(() => {
+    if (ec.resource.getLocationReference(DIR).exists) ec.resource.makeChangeSet("runtime://tmp").delete("spec-wiki-folder").commit(null)
+})
+const children = (spaceId, pagePath) => Array.from(invokeAs("get#WikiPageChildren", {wikiSpaceId: spaceId, pagePath})
+    .childPageInfoList || []).map((child) => child.pageName).sort()
+
+spec({
+    setupSpec() {
+        removeDir()
+        put("README.md", "# Folder home\n\nSee [the notes](Notes.md) and [the guide](guide/README.md).\n")
+        put("Notes.md", "# Notes\n")
+        put(".hidden.md", "# Hidden\n")
+        put("pic.png", "not really a picture")
+        put("archive/Old.md", "# Old\n")
+        put("archive/_attachments/n.txt", "zq-archive-file")
+        put("guide/README.md", "# Guide\n")
+        put("guide/Step.md", "# Step\n")
+        put("Foo.md", "# Foo\n")
+        put("Foo/README.md", "# Foo readme\n")
+        asSystem(() => {
+            const make = (entityName, fields) => {
+                const row = ec.entity.makeValue(entityName)
+                row.setFields(fields, true, null, null)
+                row.create()
+            }
+            make("moqui.security.UserAccount", {userId, username: "spec.wf.user", userFullName: "Spec Wiki Folder"})
+            make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: SPACE, description: "Spec folder space", rootPageLocation: ROOT})
+            make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: GONE, description: "Spec folder not there",
+                rootPageLocation: "runtime://tmp/spec-wiki-folder-not-there"})
+        })
+        invokeAs("create#WikiSpace", {wikiSpaceId: FILES, description: "Spec file space"})
+        // a folder with no page file of its name, in a space whose root is a file: no page
+        asSystem(() => ec.resource.getLocationReference(`dbresource://WikiSpace/${FILES}/Orphan/x.md`).putText("# x\n"))
+    },
+    cleanupSpec() {
+        removeDir()
+    }
+})
+
+feature("a folder space's root page is its README.md, and its pages are its files of a page type and its folders", {
+    when() {
+        return {
+            info: invokeAs("get#WikiPageInfo", {wikiSpaceId: SPACE, pagePath: ""}),
+            rendered: invokeAs("render#WikiPage", {wikiSpaceId: SPACE, pagePath: ""}),
+            top: children(SPACE, ""),
+            notes: children(SPACE, "Notes")
+        }
+    },
+    then(r) {
+        r.info.error == "" && r.info.exists && r.info.folderPage && r.info.wikiType == "md"
+        r.info.pageName == "spec-wiki-folder" && r.info.pagePath == ""
+        r.rendered.error == "" && r.rendered.pageHtml.includes("Folder home")
+        JSON.stringify(r.top) == JSON.stringify(["Foo", "Notes", "archive", "guide"])
+        r.notes.length == 0
+    }
+})
+
+feature("a folder is a page: its README.md its text, or none, its folder's files its pages and attachments; its README no page", {
+    when() {
+        return {
+            archive: invokeAs("get#WikiPageInfo", {wikiSpaceId: SPACE, pagePath: "archive"}),
+            archiveText: invokeAs("render#WikiPage", {wikiSpaceId: SPACE, pagePath: "archive"}),
+            archiveChildren: children(SPACE, "archive"),
+            guide: invokeAs("render#WikiPage", {wikiSpaceId: SPACE, pagePath: "guide"}),
+            guideChildren: children(SPACE, "guide"),
+            readme: invokeAs("get#WikiPageInfo", {wikiSpaceId: SPACE, pagePath: "guide/README"}),
+            fooChildren: children(SPACE, "Foo"),
+            attachment: invokeAs("get#WikiPageAttachment", {wikiSpaceId: SPACE, pagePath: "archive", filename: "n.txt"})
+        }
+    },
+    then(r) {
+        r.archive.error == "" && r.archive.exists && r.archive.folderPage && r.archive.pageName == "archive"
+        r.archiveText.error == "" && r.archiveText.exists && r.archiveText.pageText == ""
+        JSON.stringify(r.archiveChildren) == JSON.stringify(["Old"])
+        r.guide.pageHtml.includes("Guide") && JSON.stringify(r.guideChildren) == JSON.stringify(["Step"])
+        r.readme.error.includes("README.md is its page's text")
+        r.fooChildren.includes("README")
+        r.attachment.error == "" && r.attachment.attachmentReference?.getText() == "zq-archive-file"
+    }
+})
+
+feature("saving a folder page writes its README.md, a new page under it goes in its folder, and the space lists it", {
+    when() {
+        const root = invokeAs("update#WikiPage", {wikiSpaceId: SPACE, pageName: SPACE, pageText: "# Home again\n"})
+        const archive = invokeAs("update#WikiPage", {wikiSpaceId: SPACE, pagePath: "archive", pageName: "archive", pageText: "# Archive\n"})
+        const created = invokeAs("update#WikiPage", {wikiSpaceId: SPACE, parentPath: "archive", pageName: "New", wikiType: "md",
+            pageText: "# New\n"})
+        const pages = invokeAs("get#WikiSpacePages", {wikiSpaceId: SPACE})
+        return {
+            root, archive, created,
+            rootText: textAt("README.md"),
+            archiveText: textAt("archive/README.md"),
+            newText: textAt("archive/New.md"),
+            paths: Array.from(pages.allChildFileFlatList || []).map((item) => item.path),
+            gone: invokeAs("update#WikiPage", {wikiSpaceId: GONE, pageName: GONE, pageText: "# Nowhere\n"}),
+            goneMade: asSystem(() => ec.resource.getLocationReference("runtime://tmp/spec-wiki-folder-not-there").exists)
+        }
+    },
+    then(r) {
+        r.root.error == "" && r.archive.error == "" && r.created.error == ""
+        r.rootText.includes("Home again") && r.archiveText.includes("Archive") && r.newText.includes("New")
+        r.paths.includes("archive/New") && r.paths.includes("guide/Step") && !r.paths.some((path) => /readme$/i.test(path) && !path.startsWith("Foo/"))
+        r.gone.error.includes("folder is not there") && !r.goneMade
+    }
+})
+
+feature("a space whose root is a file lists its files only: a folder with no page file of its name is no page", {
+    when() {
+        return {top: children(FILES, "")}
+    },
+    then(r) {
+        !r.top.includes("Orphan")
+    }
+})

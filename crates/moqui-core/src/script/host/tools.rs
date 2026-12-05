@@ -586,12 +586,15 @@ macro_rules! tools_js {
             // html, stats: {insertions, deletions, hunks}, hunks}
             getVersionDiff: (versionNameLhs, versionNameRhs) => host.resourceVersionDiff(ref.location,
                 versionNameLhs == null ? "" : String(versionNameLhs), versionNameRhs == null ? "" : String(versionNameRhs)),
-            // the directory named as this file without its extensions, or this directory
+            // the directory named as this file without its extensions (only the file name's: a dot in a directory
+            // name, as runtime://../x, is not one), or this directory; a reference with matchingDirectoryLocation (a
+            // folder's README.md as a wiki folder page) stands for that directory
             findMatchingDirectory: function () {
                 derivable();
                 if (ref.directory) return ref;
+                if (ref.matchingDirectoryLocation) return makeRef(String(ref.matchingDirectoryLocation));
                 let dirLoc = ref.location, directoryRef = ref;
-                while (!(directoryRef.exists && directoryRef.directory) && dirLoc.lastIndexOf(".") > 0) {
+                while (!(directoryRef.exists && directoryRef.directory) && dirLoc.lastIndexOf(".") > Math.max(0, dirLoc.lastIndexOf("/"))) {
                     dirLoc = dirLoc.substring(0, dirLoc.lastIndexOf("."));
                     directoryRef = makeRef(dirLoc);
                 }

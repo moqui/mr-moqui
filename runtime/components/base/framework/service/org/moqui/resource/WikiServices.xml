@@ -27,17 +27,17 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!pageName || pageName === wikiSpaceId"><return error="true" message="Choose a board name"/></if>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="existing"
                     in-map="{rootPageLocation:spaceRow.rootPageLocation, pagePath:pageName}"/>
-            <if condition="numberDuplicates &amp;&amp; existing.pageReference?.exists"><script><![CDATA[
+            <if condition="numberDuplicates &amp;&amp; existing.exists"><script><![CDATA[
                 const base = pageName
                 let n = 1
-                while (existing.pageReference?.exists) {
+                while (existing.exists) {
                     pageName = base + ' (' + (++n) + ')'
                     existing = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
                             .parameters({rootPageLocation:spaceRow.rootPageLocation,pagePath:pageName}).call()
                     if (ec.message.hasError()) break
                 }
             ]]></script></if>
-            <if condition="existing.pageReference?.exists"><return error="true" message="A page with this name already exists"/></if>
+            <if condition="existing.exists"><return error="true" message="A page with this name already exists"/></if>
             <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="saved"
                     in-map="{wikiSpaceId, pageName, wikiType:'excalidraw', pageText:JSON.stringify({type:'excalidraw',version:2,elements:[],appState:{},files:{}})}"/>
             <set field="wikiPageId" from="saved.wikiPageId"/>
@@ -262,7 +262,10 @@ along with this software (see the LICENSE.md file). If not, see
             search of the directory tree would find: a new top-level page Travel would write over Policies/Travel. When
             no file is there, the location a new page gets (with wikiType as its extension), exists false. A path with a
             . or .. segment, or with an _attachments one (a page's attachments are no page: one named .fancy would run as
-            a script page), is no page of the space and an error, and so is a wikiType check#WikiPageType refuses.</description>
+            a script page), is no page of the space and an error, and so is a wikiType check#WikiPageType refuses.
+            In a folder space (the root a directory, WikiPageName.js isFolderRoot) the root page and a subdirectory no file
+            page names are folder pages: the reference is the folder's README.md (there or not, folderText), and the page
+            exists when its folder does; a README page under a folder page is its text, no page of its own, and an error.</description>
         <in-parameters>
             <parameter name="rootPageLocation"><description>The space's root page; or wikiSpaceId</description></parameter>
             <parameter name="wikiSpaceId"/>
@@ -276,12 +279,18 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="filePagePath"><description>When the file is there, the path of the page it is the file of: the
                 parent path as given and the file's own name less its type (get#WikiPageReference finds the page's record
                 by it, SEC-BOS-85)</description></parameter>
+            <parameter name="folderSpace" type="Boolean"><description>The space's root is a directory</description></parameter>
+            <parameter name="folderPage" type="Boolean"><description>The page is a folder page: pageReference is its README.md</description></parameter>
+            <parameter name="pageDirectoryLocation"><description>A folder page's folder</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             pageReference = null
             pageLocation = null
             exists = false
             filePagePath = null
+            folderSpace = false
+            folderPage = false
+            pageDirectoryLocation = null
             let root = rootPageLocation
             if (!root && wikiSpaceId) root = ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId', wikiSpaceId)
                     .useCache(true).disableAuthz().one()?.rootPageLocation
@@ -295,8 +304,35 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) return
             }
             const rootRef = ec.resource.getLocationReference(String(root))
-            if (!parts.length) {
-                pageReference = rootRef
+            const names = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js')
+            folderSpace = names.isFolderRoot(root)
+            const pageNameOf = names.namer()
+            // the file of page name in a directory: the usual names first, then the directory's files, only a file whose
+            // name less its type is the page's name, as get#WikiPageChildren names a file's page: Restricted.md is page
+            // Restricted's file, Name.md.fancy page Name's, never a page of their own whose record (none) and access rules
+            // are not the page's (SEC-BOS-85)
+            const fileOf = (dirLocation, name) => {
+                for (const fileName of [name, `${name}.md`, `${name}.html`]) {
+                    const direct = ec.resource.getLocationReference(`${dirLocation}/${fileName}`)
+                    if (direct.exists && direct.isFile() && pageNameOf(direct.fileName) === name) return direct
+                }
+                const dir = ec.resource.getLocationReference(dirLocation)
+                if (!dir.exists || !dir.isDirectory()) return null
+                return Array.from(dir.getDirectoryEntries()).filter((entry) => entry.isFile())
+                    .find((entry) => pageNameOf(entry.fileName) === name) || null
+            }
+            const asFolderPage = (dirLocation) => {
+                const dirRef = ec.resource.getLocationReference(dirLocation)
+                pageReference = names.folderText(dirLocation)
+                folderPage = true
+                pageDirectoryLocation = pageReference.matchingDirectoryLocation
+                return !!(dirRef.exists && dirRef.isDirectory())
+            }
+            let folderExists = false
+            const rootPage = !parts.length
+            if (rootPage) {
+                if (folderSpace) folderExists = asFolderPage(String(root).replace(/\/+$/, ''))
+                else pageReference = rootRef
             } else {
                 // the root page's directory: its location without one extension at a time, the first that is a directory,
                 // else without them all (only the file name's; not findMatchingDirectory, which goes on into the path)
@@ -310,36 +346,35 @@ along with this software (see the LICENSE.md file). If not, see
                     const candidateRef = ec.resource.getLocationReference(candidate)
                     if (candidateRef.exists && candidateRef.isDirectory()) break
                 }
+                rootDir = rootDir.replace(/\/+$/, '')
                 const name = parts.pop()
-                const dirLocation = [rootDir.replace(/\/+$/, '')].concat(parts).join('/')
-                const dir = ec.resource.getLocationReference(dirLocation)
-                // a file is a page's only when named as the page with its type or no extension, as get#WikiPageChildren
-                // names a file's page: Restricted.md is page Restricted's file, Name.md.fancy page Name's, never a page of
-                // their own whose record (none) and access rules are not the page's (SEC-BOS-85)
-                const pageNameOf = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').namer()
-                let found = null
-                // the usual names first, then the directory's files
-                for (const fileName of [name, `${name}.md`, `${name}.html`]) {
-                    const direct = ec.resource.getLocationReference(`${dirLocation}/${fileName}`)
-                    if (direct.exists && direct.isFile() && pageNameOf(direct.fileName) === name) { found = direct; break }
+                const dirLocation = [rootDir].concat(parts).join('/')
+                // a folder page's README is its text: under a folder page (the root, or a folder no file page names)
+                if (folderSpace && name.toLowerCase() === 'readme' && (!parts.length ||
+                        fileOf([rootDir].concat(parts.slice(0, -1)).join('/'), parts[parts.length - 1]) == null)) {
+                    ec.message.addError(ec.l10n.localize("A folder's README.md is its page's text, not a page of its own")); return }
+                let found = fileOf(dirLocation, name)
+                if (found == null && folderSpace && !name.startsWith('.')) {
+                    const sub = ec.resource.getLocationReference(`${dirLocation}/${name}`)
+                    if (sub.exists && sub.isDirectory()) folderExists = asFolderPage(sub.location)
                 }
-                if (found == null && dir.exists && dir.isDirectory()) {
-                    const files = Array.from(dir.getDirectoryEntries()).filter((entry) => entry.isFile())
-                    found = files.find((entry) => pageNameOf(entry.fileName) === name) || null
+                if (folderPage) {
+                    filePagePath = parts.concat([name]).join('/')
+                } else {
+                    if (found == null) {
+                        const fallback = ec.resource.getLocationReference(`${dirLocation}/${name}${wikiType ? '.' + wikiType : ''}`)
+                        // the file of another page at the location a new page would get: no page of this name
+                        if (fallback.exists && fallback.isFile() && pageNameOf(fallback.fileName) !== name) {
+                            ec.message.addError(ec.l10n.localize('A page is named without its file\'s extension')); return }
+                        found = fallback
+                    }
+                    pageReference = found
+                    if (pageReference.exists) filePagePath = parts.concat([pageNameOf(pageReference.fileName)]).join('/')
                 }
-                if (found == null) {
-                    const fallback = ec.resource.getLocationReference(`${dirLocation}/${name}${wikiType ? '.' + wikiType : ''}`)
-                    // the file of another page at the location a new page would get: no page of this name
-                    if (fallback.exists && fallback.isFile() && pageNameOf(fallback.fileName) !== name) {
-                        ec.message.addError(ec.l10n.localize('A page is named without its file\'s extension')); return }
-                    found = fallback
-                }
-                pageReference = found
-                if (pageReference.exists) filePagePath = parts.concat([pageNameOf(pageReference.fileName)]).join('/')
             }
             pageLocation = pageReference.location
-            exists = !!pageReference.exists
-            if (pageReference === rootRef && exists) filePagePath = ''
+            exists = folderPage ? folderExists : !!pageReference.exists
+            if (rootPage && exists) filePagePath = ''
         ]]></script></actions>
     </service>
 
@@ -401,12 +436,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="rootPageRef" type="ResourceReference"/>
             <parameter name="spaceRootName"/>
             <parameter name="pageReference" type="ResourceReference"/>
+            <parameter name="exists" type="Boolean"><description>The page is there: its file, or a folder page's folder (whose
+                README.md, the pageReference, may not be)</description></parameter>
+            <parameter name="folderPage" type="Boolean"><description>A folder page of a folder space (get#WikiPageFile)</description></parameter>
         </out-parameters>
         <actions>
             <!-- every location out-parameter is set, null until found, so a caller's out-map="context" never keeps a value
                 of the same name from its request (a pageLocation it would render, SEC-SCR-81) -->
             <set field="wikiSpace" from="null"/><set field="wikiPage" from="null"/><set field="rootPageLocation" from="null"/>
             <set field="rootPageRef" from="null"/><set field="spaceRootName" from="null"/><set field="pageReference" from="null"/>
+            <set field="exists" from="null"/><set field="folderPage" from="null"/>
             <if condition="wikiPageId">
                 <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="wikiPage" cache="true"/>
                 <set field="wikiSpaceId" from="wikiPage.wikiSpaceId"/>
@@ -449,6 +488,8 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{rootPageLocation:wikiSpace.rootPageLocation, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="pageReference" from="fileOut.pageReference"/>
+            <set field="exists" from="!!fileOut.exists"/>
+            <set field="folderPage" from="!!fileOut.folderPage"/>
             <!-- no record at the path, but a file: the record of the page that file is (a name another case finds on a
                 case-insensitive file system), so the page's own access rules are asked, never the space's alone (SEC-BOS-85) -->
             <if condition="wikiPage == null &amp;&amp; fileOut.filePagePath != null">
@@ -502,6 +543,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!viewAccess.canView">
                 <set field="pageReference" from="null"/><set field="rootPageRef" from="null"/><set field="rootPageLocation" from="null"/>
                 <set field="wikiSpace" from="null"/><set field="wikiPage" from="null"/>
+                <set field="exists" from="null"/><set field="folderPage" from="null"/>
                 <return error="true" message="Page not found"/>
             </if>
 
@@ -511,6 +553,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="wikiType" from="pageName.substring(pageName.lastIndexOf('.')+1)"/>
                 <set field="pageName" from="pageName.substring(0, pageName.lastIndexOf('.'))"/>
             </if>
+            <!-- a folder page is named as its folder (the root as the space's root), never README -->
+            <if condition="folderPage">
+                <set field="pageName" from="pagePath ? pagePath.substring(pagePath.lastIndexOf('/') + 1) : spaceRootName"/></if>
 
             <set field="pathForParentPath" from="pageReference.getActualChildPath() || pagePath"/>
             <set field="parentPath" from="pathForParentPath?.includes('/') ? pathForParentPath.substring(0, pathForParentPath.lastIndexOf('/')) : ''"/>
@@ -601,11 +646,12 @@ along with this software (see the LICENSE.md file). If not, see
                 pagePath: pagePath, wikiPageId: wikiPageId, extraPathNameList: extraPathNameList, versionName: versionName}).call()
             if (ec.message.hasError() || info == null) return
             const ref = info.pageReference
-            if (ref == null || !ref.exists) return
+            if (ref == null || !info.exists) return
             exists = true
             const space = info.wikiSpace
             const version = versionName && info.currentVersionName != versionName ? String(versionName) : null
-            const text = version ? ref.getText(version) : ref.getText()
+            // a folder page with no README.md has no text yet
+            const text = version ? ref.getText(version) : (ref.getText() ?? (info.folderPage ? '' : null))
             if (text == null) { ec.message.addError(ec.resource.expand(ec.l10n.localize('This page has no version ${versionName}'), '', {versionName})); return }
             pageText = text
             const type = ec.service.sync().name('org.moqui.resource.WikiServices.check#WikiPageType')
@@ -659,17 +705,13 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="wikiPage != null ? {wikiPageId:wikiPage.wikiPageId} : {wikiSpaceId:wikiSpaceId}"/>
             <if condition="ec.message.hasError() || !childrenAccess?.canView"><return error="true" message="Page not found"/></if>
 
-            <set field="childPageRefList" from="pageReference.getChildren()"/>
-            <!-- each page's name by its file's name, the types looked up once for the list -->
-            <script><![CDATA[
-                const pageNameOf = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').namer()
-                childPageNames = {}
-                for (const childRef of Array.from(childPageRefList || [])) childPageNames[childRef.getFileName()] = pageNameOf(childRef.getFileName())
-            ]]></script>
+            <!-- each page's name by its file's name, the types looked up once for the list; in a folder space its folders
+                too, and not a folder page's own README.md (WikiPageName.js childPages) -->
+            <set field="childPageList" from="ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').childPages(pageReference, ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').isFolderRoot(rootPageLocation))"/>
             <set field="childPageInfoList" from="[]"/>
-            <iterate list="childPageRefList" entry="childPageRef">
-                <set field="childFilename" from="childPageRef.getFileName()"/>
-                <set field="childPageName" from="childPageNames[childFilename]"/>
+            <iterate list="childPageList" entry="childPage">
+                <set field="childFilename" from="childPage.fileName"/>
+                <set field="childPageName" from="childPage.name"/>
                 <set field="childPagePath" from="(pagePath ? pagePath + '/' : '') + childPageName"/>
                 <!-- <log level="warn" message="wikiSpaceId ${wikiSpaceId} childPagePath '${childPagePath}' childFilename '${childFilename}' pagePath '${pagePath}'"/> -->
 
@@ -685,7 +727,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="childVisible" from="!!childAccess?.canView"/>
                 </if>
 
-                <if condition="childVisible"><script>childPageInfoList.push({filename:childFilename, pagePath:childPagePath, pageName:childPageName, sequenceNum:sequenceNum})</script></if>
+                <if condition="childVisible"><script>childPageInfoList.push({filename:childFilename, pagePath:childPagePath, pageName:childPageName,
+                        sequenceNum:sequenceNum, folder:childPage.folder})</script></if>
             </iterate>
 
             <order-map-list list="childPageInfoList"><order-by field-name="sequenceNum"/><order-by field-name="childPageName"/></order-map-list>
@@ -1027,6 +1070,9 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{rootPageLocation:rootPageLocation, pagePath:pagePath, wikiType:wikiType}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="pageReference" from="fileOut.pageReference"/>
+            <!-- a folder space whose folder is not there (a package leaves plan folders out) makes none -->
+            <if condition="fileOut.folderSpace &amp;&amp; !ec.resource.getLocationReference(String(rootPageLocation).replace(/\/+$/, '')).exists">
+                <return error="true" message="This space's folder is not there"/></if>
             <!-- a new record whose file is already another page's (a name another case finds on a case-insensitive file
                 system) is no new page: that page's file is not written past its own rules (SEC-BOS-85) -->
             <if condition="createdRecord &amp;&amp; fileOut.filePagePath != null &amp;&amp; ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').pageOfFile(wikiSpaceId, fileOut.filePagePath, wikiPageId) != null">
@@ -1060,7 +1106,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="updatedPage" from="false"/>
             <set field="versionName" from="null"/>
             <script>
-                if (pageText != pageReference.getText()) {
+                // a folder page with no README.md has empty text: saving it empty writes none
+                if (pageText != (pageReference.getText() ?? (fileOut.folderPage &amp;&amp; !pageText ? pageText : null))) {
                     pageReference.putText(pageText ?? '', versionNote || null)
                     if (pageReference.supportsVersion()) versionName = pageReference.getCurrentVersion()?.versionName
                     updatedPage = true
@@ -1517,6 +1564,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="baseWikiSpace == null"><return error="true" message="Space not found"/></if>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" in-map="{wikiSpaceId:baseWikiSpaceId}" out-map="baseAccess"/>
             <if condition="!baseAccess.canView"><return error="true" message="Space not found"/></if>
+            <if condition="ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').isFolderRoot(baseWikiSpace.rootPageLocation)">
+                <return error="true" message="A space kept in a folder is not cloned yet"/></if>
 
             <if condition="repositoryKind">
                 <if condition="repositoryKind == 'remote'"><return error="true" message="A clone is written to, so it cannot be a read-only mirror"/></if>
@@ -1703,7 +1752,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="parentPath" from="parentPath || basePageInfo.parentPath"/>
                     <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" out-map="parentPageInfo"
                             in-map="{wikiSpaceId:wikiSpaceId, pagePath:parentPath}"/>
-                    <if condition="parentPageInfo.pageReference == null || !parentPageInfo.pageReference.exists">
+                    <if condition="parentPageInfo.pageReference == null || !parentPageInfo.exists">
                         <message>Parent page not found at ${parentPath}, copying under Root Page</message>
                         <set field="parentPath" from="null"/>
                     </if>
@@ -1723,7 +1772,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- make sure page doesn't already exist -->
                 <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" out-map="existingPageInfo"
                         in-map="{wikiSpaceId:wikiSpaceId, pagePath:((parentPath ? parentPath+'/' : '') + (pageName||''))}"/>
-                <if condition="existingPageInfo.pageReference?.exists">
+                <if condition="existingPageInfo.exists">
                     <return type="danger" message="Page already exists in space ${wikiSpaceId} at ${parentPath||''}/${pageName}"/></if>
 
                 <if condition="copyHistory &amp;&amp; basePageInfo.pageReference?.exists"><then>
@@ -2028,15 +2077,16 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError()"><return/></if>
             <set field="pageReference" from="pageInfo.pageReference"/>
             <set field="wikiPageId" from="pageInfo.wikiPageId"/>
-            <if condition="!wikiPageId &amp;&amp; !pageReference?.exists"><return error="true" message="Page not found"/></if>
+            <if condition="!wikiPageId &amp;&amp; !pageInfo.exists"><return error="true" message="Page not found"/></if>
             <if condition="!pagePath"><return error="true" message="The home page of a space is not deleted"/></if>
             <!-- the user may update the page (get#WikiPageAccess) -->
             <set field="updateAccessIn" from="wikiPageId ? {wikiPageId:wikiPageId} : {wikiSpaceId:pageInfo.wikiSpaceId}"/>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="updateAccess" in-map="updateAccessIn"/>
             <if condition="updateAccess.readOnly"><return error="true" message="This space is a read-only mirror: its pages change where it is copied from"/></if>
             <if condition="!updateAccess.canUpdate"><return error="true" message="You may not delete this page"/></if>
-            <!-- the page's own directory (its child pages and attachments): its file's location without the extension -->
-            <set field="pageDirLocation" from="pageReference.exists ? pageReference.location.replace(/\.[^/.]*$/, '') : pageReference.location"/>
+            <!-- the page's own directory (its child pages and attachments): its file's location without the extension, or
+                a folder page's folder -->
+            <set field="pageDirLocation" from="pageInfo.folderPage ? pageReference.matchingDirectoryLocation : (pageReference.exists ? pageReference.location.replace(/\.[^/.]*$/, '') : pageReference.location)"/>
             <set field="matchingDirRef" from="ec.resource.getLocationReference(pageDirLocation)"/>
             <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="wikiPage" for-update="true"/>
 
@@ -2049,7 +2099,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- check for child pages -->
             <!-- FUTURE: option to delete child pages as well -->
-            <set field="childPageList" from="matchingDirRef.exists &amp;&amp; matchingDirRef.isDirectory() ? Array.from(matchingDirRef.getDirectoryEntries()).filter((entry) => entry.isFile()) : []"/>
+            <set field="childPageList" from="pageInfo.folderPage ? ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').childPages(pageReference, true) : (matchingDirRef.exists &amp;&amp; matchingDirRef.isDirectory() ? Array.from(matchingDirRef.getDirectoryEntries()).filter((entry) => entry.isFile()) : [])"/>
             <if condition="childPageList?.length"><return error="true" message="This page has pages under it: move or delete them first"/></if>
 
             <!-- if has attachments delete if deleteAttachments else return -->
@@ -2085,7 +2135,8 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
             <!-- NOTE: if main page delete fails allow exception to bubble up and rollback other changes; a page record
                 without a file has none to delete -->
-            <if condition="pageReference.exists"><script>pageReference.delete()</script></if>
+            <!-- a folder page's README.md went with its folder -->
+            <if condition="!pageInfo.folderPage &amp;&amp; pageReference.exists"><script>pageReference.delete()</script></if>
 
             <!-- set the out page path to the parent -->
             <set field="wikiSpaceId" from="pageInfo.wikiSpaceId || wikiSpaceId"/>
@@ -2118,13 +2169,34 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- a space the user may not view is not found; its pages with restrictView the user may not view are left out -->
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" in-map="{wikiSpaceId:wikiSpaceId}" out-map="spaceAccess"/>
             <if condition="!spaceAccess.canView"><return error="true" message="Space not found"/></if>
-            <set field="rootPageRef" from="ec.resource.getLocationReference(wikiSpace.rootPageLocation)"/>
-            <set field="rootPageDirRef" from="rootPageRef.findMatchingDirectory()"/>
-            <!-- walk the entire tree of pages under the space root and add them to the flat list and the tree of pages -->
+            <!-- walk the entire tree of pages under the space root and add them to the flat list and the tree of pages; in a
+                folder space by its pages (WikiPageName.js childPages: its folders too, a folder page's location its README.md) -->
             <set field="allChildFileFlatList" from="[]"/>
-            <script>allChildFileFlatList.push({path:'', name:ec.l10n.localize('Root Page'), location:rootPageRef.getLocation()})</script>
             <set field="rootChildResourceList" from="[]"/>
-            <script>rootPageDirRef.walkChildTree(allChildFileFlatList, rootChildResourceList)</script>
+            <script><![CDATA[
+                const names = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js')
+                spaceIsFolder = names.isFolderRoot(wikiSpace.rootPageLocation)
+                if (spaceIsFolder) {
+                    const rootRef = names.folderText(String(wikiSpace.rootPageLocation).replace(/\/+$/, ''))
+                    allChildFileFlatList.push({path:'', name:ec.l10n.localize('Root Page'), location:rootRef.location})
+                    const pageNameOf = names.namer()
+                    const walk = (pageRef, basePath, treeList, depth) => {
+                        if (depth > 32) return
+                        for (const child of names.childPages(pageRef, true, pageNameOf)) {
+                            const path = (basePath ? basePath + '/' : '') + child.name
+                            const childList = []
+                            allChildFileFlatList.push({path, name: child.name, location: child.ref.location})
+                            treeList.push({path, name: child.name, location: child.ref.location, childResourceList: childList})
+                            walk(child.ref, path, childList, depth + 1)
+                        }
+                    }
+                    walk(rootRef, '', rootChildResourceList, 0)
+                } else {
+                    const rootPageRef = ec.resource.getLocationReference(wikiSpace.rootPageLocation)
+                    allChildFileFlatList.push({path:'', name:ec.l10n.localize('Root Page'), location:rootPageRef.getLocation()})
+                    rootPageRef.findMatchingDirectory().walkChildTree(allChildFileFlatList, rootChildResourceList)
+                }
+            ]]></script>
 
             <if condition="currentPagePath">
                 <script><![CDATA[
@@ -2185,8 +2257,10 @@ along with this software (see the LICENSE.md file). If not, see
                         item.wikiPageId = page?.wikiPageId || null
                         let text = ''
                         try {
-                            text = ec.resource.getLocationText(item.location) || ''
-                            const change = ec.resource.getLastChange(item.location)
+                            // a folder page with no README.md has no text and no change
+                            const there = !spaceIsFolder || ec.resource.getLocationReference(item.location).exists
+                            text = there ? (ec.resource.getLocationText(item.location) || '') : ''
+                            const change = there ? ec.resource.getLastChange(item.location) : null
                             item.modifiedDate = change?.date ?? null
                             item.modifiedByUserId = change?.userId ?? null
                         } catch (e) {
@@ -2217,8 +2291,9 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.EntityServices.add#ManualDocumentData"/>
         <actions>
             <!-- primaryEntityValue is a WikiPage entity value, fields will be in the root document Map -->
-            <!-- The page text is all the search document needs, so this finds the page file at its exact path the way
-                get#WikiPageFile does (under the root page's directory) without the rest of get#WikiPageInfo. -->
+            <!-- The page text is all the search document needs, so this finds the page file at its exact path with
+                get#WikiPageFile (under the root page's directory, or a folder space's folders) without the rest of
+                get#WikiPageInfo. -->
             <!-- TODO: add attachments too (for indexing)? -->
             <!-- Besides content, what the Knowledge screens list a hit with: pageName, title (the first heading, else the
                 name), updatedDate (milliseconds) and updatedByUserId of the newest version, createdByUserId, and
@@ -2228,18 +2303,23 @@ along with this software (see the LICENSE.md file). If not, see
                 const wikiSpace = ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", document.wikiSpaceId)
                         .useCache(true).one();
                 if (wikiSpace == null || !wikiSpace.rootPageLocation) return;
-                let pageLocation = wikiSpace.rootPageLocation;
                 const segments = document.pagePath ? String(document.pagePath).split("/") : [];
                 const pageName = segments.length ? segments.pop() : (wikiSpace.description || document.wikiSpaceId);
-                if (document.pagePath) {
-                    // the child pages are under a directory named as the root page without its extension
-                    const directory = [pageLocation.replace(/\.[^/.]*$/, "")].concat(segments).join("/");
-                    const page = ec.resource.getLocationReference(directory).getDirectoryEntries().find((entry) => entry.isFile() &&
-                            (entry.getFileName() === pageName || entry.getFileName().replace(/\.[^.]*$/, "") === pageName));
-                    if (page == null) return;
-                    pageLocation = page.getLocation();
+                // the page's file at its exact path (get#WikiPageFile): a folder page's is its README.md, which may not be there
+                ec.message.pushErrors();
+                let fileOut = null;
+                try {
+                    fileOut = ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageFile")
+                            .parameters({rootPageLocation: wikiSpace.rootPageLocation, pagePath: document.pagePath || ""}).call();
+                    if (ec.message.hasError()) fileOut = null;
+                } finally {
+                    ec.message.clearErrors();
+                    ec.message.popErrors();
                 }
-                const text = ec.resource.getLocationText(pageLocation);
+                if (fileOut == null || !fileOut.exists) return;
+                const pageLocation = fileOut.pageLocation;
+                const there = !fileOut.folderPage || !!fileOut.pageReference?.exists;
+                const text = there ? (ec.resource.getLocationText(pageLocation) || "") : "";
                 if (pageLocation.endsWith('.excalidraw')) {
                     try {
                         const elements = JSON.parse(text).elements
@@ -2255,7 +2335,7 @@ along with this software (see the LICENSE.md file). If not, see
                 document.pageName = pageName;
                 const heading = String(document.content || "").match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m) || String(document.content || "").match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
                 document.title = heading ? heading[1].replace(/<[^>]+>/g, "").trim() : pageName;
-                try {
+                if (there) try {
                     const change = ec.resource.getLastChange(pageLocation);
                     document.updatedDate = change?.date ?? null;
                     document.updatedByUserId = change?.userId ?? null;
@@ -2296,7 +2376,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="canView" type="Boolean"/>
             <parameter name="canUpdate" type="Boolean"/>
             <parameter name="canAdmin" type="Boolean"/>
-            <parameter name="storage"><description>db (database files), git, or other</description></parameter>
+            <parameter name="storage"><description>db (database files), git, files (a file:, runtime:// or component:// root:
+                files on the server, as a plan folder), or other</description></parameter>
             <parameter name="repositoryId"><description>For git, the GitRepository</description></parameter>
             <parameter name="repositoryKind"><description>For git: db, local or remote</description></parameter>
             <parameter name="readOnly" type="Boolean"><description>The storage takes no writes (a mirror)</description></parameter>
@@ -2331,7 +2412,7 @@ along with this software (see the LICENSE.md file). If not, see
                     repositoryKind = repo?.repositoryKind || null
                     readOnly = repositoryKind === 'remote'
                 } else {
-                    storage = root.startsWith('dbresource://') ? 'db' : 'other'
+                    storage = root.startsWith('dbresource://') ? 'db' : /^(file:|runtime:|component:)/.test(root) ? 'files' : 'other'
                 }
                 if (!userId && authzOff) {
                     canView = true
@@ -2458,7 +2539,7 @@ along with this software (see the LICENSE.md file). If not, see
                         in-map="{wikiSpaceId:wikiSpaceId, pagePath:pagePath}"/>
                 <if condition="ec.message.hasError()"><return/></if>
                 <set field="wikiPageId" from="refOut.wikiPageId"/>
-                <if condition="!wikiPageId &amp;&amp; refOut.pageReference?.exists">
+                <if condition="!wikiPageId &amp;&amp; refOut.exists">
                     <service-call name="org.moqui.resource.WikiServices.get#WikiPageId" out-map="idOut"
                             in-map="{wikiSpaceId:refOut.wikiSpaceId, pagePath:refOut.pagePath, createIfMissing:true}"/>
                     <set field="wikiPageId" from="idOut.wikiPageId"/>
@@ -2527,6 +2608,9 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 const fromRootDir = rootDirOf(fromSpace)
                 const toRootDir = rootDirOf(toSpace)
+                const fileOf = (spaceId, path) => ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
+                        .parameters({wikiSpaceId: spaceId, pagePath: path}).call() || {}
+                if (fileOf(fromSpaceId, fromPath).folderPage) return fail('A folder page is moved where its files are kept')
                 const pageRef = pageFileOf(fromRootDir, fromPath)
                 if (pageRef == null) return fail('This page has no file to move')
                 const fileName = pageRef.fileName
@@ -2545,7 +2629,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) return
                 if (pageFileOf(toRootDir, toPath) != null || ec.resource.getLocationReference(toLoc).exists ||
                         ec.resource.getLocationReference(toDirLoc).exists) return fail('There is a page named ${name} there already', {name: toPageName})
-                if (toParentPath && pageFileOf(toRootDir, toParentPath) == null) return fail('Parent page not found')
+                if (toParentPath && !fileOf(toWikiSpaceId, toParentPath).exists) return fail('Parent page not found')
                 const under = (spaceId, path) => Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', spaceId)
                         .condition('pagePath', 'like', path + '%').list()).filter((row) => row.pagePath === path || String(row.pagePath).startsWith(path + '/'))
                 if (under(toWikiSpaceId, toPath).some((row) => !(toWikiSpaceId === fromSpaceId && (row.pagePath === fromPath || String(row.pagePath).startsWith(fromPath + '/')))))
@@ -2822,8 +2906,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const space = ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId', page.wikiSpaceId).useCache(true).one()
                 if (space == null || !space.rootPageLocation) return
                 // the page's file at its exact path, not a page of that name elsewhere in the space
-                const pageRef = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
-                        .parameters({rootPageLocation: space.rootPageLocation, pagePath: page.pagePath || ''}).call()?.pageReference
+                const fileOut = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
+                        .parameters({rootPageLocation: space.rootPageLocation, pagePath: page.pagePath || ''}).call()
+                const pageRef = fileOut?.pageReference
                 let text = pageText
                 if (text == null) text = pageRef?.exists ? (pageRef.getText() ?? '') : ''
                 const isHtml = /\.html?$/i.test(pageRef?.fileName || '')
@@ -2857,7 +2942,8 @@ along with this software (see the LICENSE.md file). If not, see
                 }
 
                 const ownPath = page.pagePath || ''
-                const parentPath = ownPath.includes('/') ? ownPath.slice(0, ownPath.lastIndexOf('/')) : ''
+                // a folder page's text (its README.md) is in its folder: its links are from the page itself
+                const parentPath = fileOut?.folderPage ? ownPath : (ownPath.includes('/') ? ownPath.slice(0, ownPath.lastIndexOf('/')) : '')
                 const spaces = new Map()
                 const isSpace = (id) => {
                     if (!spaces.has(id)) spaces.set(id, ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId', id).useCache(true).one() != null)
@@ -2888,6 +2974,8 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                     if (parts == null) return null
                     if (parts.length) parts[parts.length - 1] = parts[parts.length - 1].replace(/\.(md|markdown|html?|txt)$/i, '')
+                    // in a folder space a link to a folder's README.md is to the folder's page
+                    if (fileOut?.folderSpace && toSpace === page.wikiSpaceId && parts.length && parts[parts.length - 1].toLowerCase() === 'readme') parts.pop()
                     return {wikiSpaceId: toSpace, pagePath: parts.join('/')}
                 }
                 const seen = new Set()
@@ -3192,7 +3280,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" out-map="info"
                     in-map="{wikiPageId:wikiPageId, wikiSpaceId:wikiSpaceId, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
-            <if condition="!info.wikiPageId &amp;&amp; info.pageReference?.exists">
+            <if condition="!info.wikiPageId &amp;&amp; info.exists">
                 <service-call name="org.moqui.resource.WikiServices.get#WikiPageId" out-map="idOut"
                         in-map="{wikiSpaceId:info.wikiSpaceId, pagePath:info.pagePath, createIfMissing:true}"/>
                 <set field="info.wikiPageId" from="idOut.wikiPageId"/>
