@@ -12,14 +12,15 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Customizations (plans/archive/design-dev-aide.md 7.2, D17): every extension the site components make (an extend-entity, a
-    screen-extend and each anchor it names, an ECA rule on an upstream service or entity), with whether what it extends is
-    still there: the upgrade checklist after a pull. Broken first. Below them the DbForms that change a screen form, each
-    with Convert (7.2, question 16: one way): the review of the site's screen-extend it writes and the rows that go, and
-    Accept, which writes the file and deletes the rows in one step. -->
+<!-- Customization, Implementation's (plans/Dev-HEMP.md 4): the customizations (plans/archive/design-dev-aide.md
+    7.2, D17): every extension the site components make (an extend-entity, a screen-extend and each anchor it names,
+    an ECA rule on an upstream service or entity), with whether what it extends is still there: the upgrade
+    checklist after a pull. Broken first. Below them the DbForms that change a screen form, each with Convert (7.2,
+    question 16: one way): the review of the site's screen-extend it writes and the rows that go, and Accept, which
+    writes the file and deletes the rows in one step. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Customizations" default-menu-index="3">
-    <transition name="refs"><default-response url="../Refs"/></transition>
+        default-menu-title="Customization" default-menu-index="5">
+    <transition name="refs"><default-response url="../../Artifacts/Refs"/></transition>
     <transition name="convert"><default-response url="."/></transition>
     <transition name="acceptConversion"><service-call name="org.moqui.devaide.ArtifactServices.convert#DbForm" out-map="converted"/>
         <actions><if condition="converted.path"><message type="success">Wrote ${converted.path} and deleted DbForm ${formId}</message></if></actions>

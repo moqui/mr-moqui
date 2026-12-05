@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     The contents beside the text, and Search over the chapters' lines (service/org/moqui/devaide/Book.js). A plain
     markdown-view, so the terminal reads it too. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Book" default-menu-index="12" allow-extra-path="true" menu-image="sym_o_menu_book" menu-image-type="icon">
+        default-menu-title="Book" default-menu-index="14" allow-extra-path="true" menu-image="sym_o_menu_book" menu-image-type="icon">
     <parameter name="query"/>
 
     <!-- a figure of the book by its file name (an image's link in a chapter, figures/<name>), sent inline; the policy

@@ -12,14 +12,14 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Services (plans/archive/design-dev-aide.md 9, D18 guided): the services by name with their SECA count and the calls of the
-    last spec run; each opens in the service view (its parameters, its actions in the logic composer, Try in sim, Save as
-    spec, its SECA rules). -->
+<!-- Data Model, Technical Design's (plans/Dev-HEMP.md 4): the entity modeler (plans/archive/design-dev-aide.md 8,
+    D18 guided): the entities and view entities by package and component; each opens in the entity view (Edit, the
+    artifact in its view with Save, Text one click away, Problems and Assist). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Services" default-menu-index="6" menu-image="sym_o_bolt" menu-image-type="icon">
+        default-menu-title="Data Model" default-menu-index="2" menu-image="sym_o_schema" menu-image-type="icon">
     <subscreens default-item="List">
-        <subscreens-item name="List" menu-title="Services" menu-index="1" location="component://dev-aide/screen/DevAide/Services/List.xml"/>
-        <subscreens-item name="Edit" menu-title="Edit" menu-index="2" menu-include="false" location="component://dev-aide/screen/DevAide/Services/Edit.xml"/>
+        <subscreens-item name="List" menu-title="Entities" menu-index="1" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/List.xml"/>
+        <subscreens-item name="Edit" menu-title="Edit" menu-index="2" menu-include="false" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/Edit.xml"/>
     </subscreens>
     <widgets>
         <subscreens-active/>

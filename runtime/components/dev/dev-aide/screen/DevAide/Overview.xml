@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Overview (plans/Dev-HEMP.md 6, H8, H16), Dev AIDE's landing page: the HEMP artifacts by the artifact diagram's groups
+    in the process's order, a heading per group linking its page and a row per artifact type linking its screen where
+    Dev AIDE has one (service/org/moqui/devaide/Hemp.js). This is the list form of the Overview, which the terminal and a
+    phone show; the diagram and the counts are a later step, with this list as its twin. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Overview" default-menu-index="1" menu-image="sym_o_account_tree" menu-image-type="icon">
+
+    <actions>
+        <set field="groups" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').groups()"/>
+    </actions>
+    <widgets>
+        <container id="OverviewIntro">
+            <label type="p" text="The artifacts of HEMP, the process of the book, by group in the order the work goes: requirements, the existing system, the designs, what is built, and its review. Each opens its screen where Dev AIDE has one, and the menu follows the same order."/>
+            <link url="/qapps/dev/Book/The-Story-of-HEMP.md" url-type="plain" text="About HEMP" link-type="anchor" icon="sym_o_menu_book"/>
+        </container>
+        <section-iterate name="OverviewGroups" list="groups" entry="group"><widgets>
+            <container style="q-mt-md">
+                <link url="${group.url}" url-type="plain" text="${group.title}" link-type="anchor" style="text-h6" condition="group.url"/>
+                <label type="h6" text="${group.title}" condition="!group.url"/>
+                <form-list name="OverviewArtifacts" list="group.artifacts" skip-form="true" paginate="false">
+                    <field name="name"><conditional-field condition="url" title="Artifact">
+                        <link url="${url}" url-type="plain" text="${name}" link-type="anchor"/></conditional-field>
+                        <default-field title="Artifact"><display/></default-field></field>
+                    <field name="text"><default-field title="What it is"><display/></default-field></field>
+                    <field name="role"><default-field title="Made by"><display/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="name"/><field-ref name="role"/></column>
+                        <column><field-ref name="text"/></column>
+                    </columns>
+                </form-list>
+            </container>
+        </widgets></section-iterate>
+    </widgets>
+</screen>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Technical Design (plans/Dev-HEMP.md 4, H6): its page (Summary, template/HempParts.xml), the Data Model (the entity
+    modeler) and Initial Data (the data files). Data Statements, Data Mapping, Process Outlines and System Interfaces
+    are P4's. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Technical Design" default-menu-index="5" menu-image="sym_o_architecture" menu-image-type="icon">
+    <subscreens default-item="Summary">
+        <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/TechnicalDesign/Summary.xml"/>
+        <subscreens-item name="DataModel" menu-title="Data Model" menu-index="2" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataModel.xml"/>
+        <subscreens-item name="InitialData" menu-title="Initial Data" menu-index="3" location="component://dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml"/>
+    </subscreens>
+    <widgets>
+        <subscreens-panel id="dev-aide-technical-design" type="popup"/>
+    </widgets>
+</screen>

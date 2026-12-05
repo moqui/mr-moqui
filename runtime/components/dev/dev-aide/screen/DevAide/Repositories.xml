@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     hosted root makes a root of a repository of this server's git hosting at a branch (4.10), one the user may update:
     edited in the Workspace with each Save a commit, never loaded or run. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Repositories" default-menu-index="3" menu-image="sym_o_folder_data" menu-image-type="icon">
+        default-menu-title="Repositories" default-menu-index="10" menu-image="sym_o_folder_data" menu-image-type="icon">
 
     <transition name="fetchAll"><service-call name="org.moqui.devaide.VcsServices.fetch#All" out-map="done"/>
         <actions><script>for (const row of done.results || []) {

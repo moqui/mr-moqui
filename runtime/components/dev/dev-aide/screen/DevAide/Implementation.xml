@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Implementation (plans/Dev-HEMP.md 4, H6): its page (Summary, template/HempParts.xml), the Screen (the screen
+    builder), Service & API (the service writer), the ECA rules, and the site's Customizations with their summary. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Implementation" default-menu-index="6" menu-image="sym_o_construction" menu-image-type="icon">
+    <subscreens default-item="Summary">
+        <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/Implementation/Summary.xml"/>
+        <subscreens-item name="Screens" menu-title="Screen" menu-index="2" location="component://dev-aide/screen/DevAide/Implementation/Screens.xml"/>
+        <subscreens-item name="Services" menu-title="Service &amp; API" menu-index="3" location="component://dev-aide/screen/DevAide/Implementation/Services.xml"/>
+        <subscreens-item name="Rules" menu-title="ECA Rule" menu-index="4" location="component://dev-aide/screen/DevAide/Implementation/Rules.xml"/>
+        <subscreens-item name="Customizations" menu-title="Customization" menu-index="5" location="component://dev-aide/screen/DevAide/Implementation/Customizations.xml"/>
+    </subscreens>
+    <widgets>
+        <subscreens-panel id="dev-aide-implementation" type="popup"/>
+    </widgets>
+</screen>
