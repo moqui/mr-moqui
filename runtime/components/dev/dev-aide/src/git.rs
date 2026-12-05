@@ -652,7 +652,8 @@ fn trailer_form(line: &str) -> bool {
 }
 
 /// A commit message with a task's trailer ([`trailer_line`]) and an `Activity:` trailer for each of `activities`, each
-/// line once: one the message has already (a whole line) is not written again. The `Key: value` lines go in one last
+/// line once: a task line the message has already, or an activity its body names ([`activity_lines`]), is not written
+/// again. The `Key: value` lines go in one last
 /// paragraph, joining one the message ends with when every line of it has that form; a closing keyword (`Fixes #12`)
 /// has a paragraph of its own before it, since git's trailer parsing reads no paragraph that has a line not of that
 /// form (plans/Dev-HEMP.md §12).
@@ -672,9 +673,11 @@ pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -
             }
         }
     }
+    // an activity the body names already, as activity_lines reads it (an indented line is none)
+    let named = activity_lines(message);
     for activity in activities.iter().map(|activity| activity.trim()) {
         let line = format!("{ACTIVITY_KEY}{activity}");
-        if !activity.is_empty() && !have(&line) && !trailers.contains(&line) {
+        if !activity.is_empty() && !named.iter().any(|have| have == activity) && !trailers.contains(&line) {
             trailers.push(line);
         }
     }

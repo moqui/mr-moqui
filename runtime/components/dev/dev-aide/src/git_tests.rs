@@ -152,6 +152,15 @@ fn activity_trailers_each_once() {
         "Signed-off-by: x\n\nActivity: my-site:story/FulfilOrder#a7k2\n"
     );
     assert_eq!(with_trailers("Pack it", None, &[]), "Pack it\n");
+    // an indented line names no activity, so the trailer is still written
+    assert_eq!(
+        with_trailers(
+            "Pack it\n\n    Activity: my-site:story/FulfilOrder#a7k2",
+            None,
+            std::slice::from_ref(&a)
+        ),
+        "Pack it\n\n    Activity: my-site:story/FulfilOrder#a7k2\n\nActivity: my-site:story/FulfilOrder#a7k2\n"
+    );
     // a reference is one activity's, with its component, on one line
     assert!(activity_reference_valid(&a));
     for bad in [

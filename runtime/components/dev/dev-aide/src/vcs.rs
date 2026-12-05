@@ -14,10 +14,10 @@
 
 //! `org.moqui.devaide.VcsServices`: the git of a root (plans/archive/design-dev-aide.md 4.5 and 4.6): status, diffs and the log;
 //! stage, unstage and discard by file; commit with the current task's trailer and the `Activity:` trailers of the
-//! activities it delivers (plans/Dev-HEMP.md H21), the user as author and the server's git identity as committer; fetch,
-//! pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the site component's changes
-//! staged, committed and pushed, to the publish branch when one is set (question 15), with the activities offered from
-//! what changed (`crate::activity`).
+//! activities it delivers (plans/Dev-HEMP.md H21), the user as author and the server's git identity as committer;
+//! fetch, pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the site component's
+//! changes staged, committed and pushed, to the publish branch when one is set (question 15), with the activities
+//! offered from what changed (`crate::activity`).
 //! Network commands answer git's own message on failure; in shared mode they are off until an admin enables them.
 
 use moqui_core::context::{Error, ExecutionContext};
@@ -1241,8 +1241,10 @@ pub(crate) fn site_dirs(root: &Root) -> Result<Vec<String>, LibError> {
     Ok(dirs)
 }
 
-/// `publish#Site`: the site component's changes in this root staged, committed with `summary` (or "Customize: <files>"),
-/// the task trailer and an `Activity:` trailer for each of `activities` (which `get#PublishActivities` offers), and pushed: to the publish branch when one is set, else to the current branch's upstream.
+/// `publish#Site`: the site component's changes in this root staged, committed with `summary` (or "Customize:
+/// <files>"), the task trailer and an `Activity:` trailer for each of `activities` (which `get#PublishActivities`
+/// offers), and pushed: to the publish branch when one is set, else to the current branch's upstream. The message is
+/// made, and its task key and activities checked, before anything is staged.
 fn publish_site(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1270,10 +1272,6 @@ fn publish_site(
         );
         return Ok(out);
     }
-    let mut add = vec!["add".to_string(), "-A".to_string(), "--".to_string()];
-    add.extend(site_dirs.iter().cloned());
-    let argv: Vec<&str> = add.iter().map(String::as_str).collect();
-    git.run(&root.path, Mode::Write, &argv, &[], None)?.checked("add")?;
     let mut parameters = parameters.clone();
     if text(&parameters, "summary").trim().is_empty() {
         let names: Vec<&str> = changed
@@ -1291,7 +1289,12 @@ fn publish_site(
             Value::string(format!("Customize: {}{more}", names.join(", "))),
         );
     }
+    // the message first, so a task key or an activity it refuses leaves nothing staged
     let message = message_of(root, &parameters)?;
+    let mut add = vec!["add".to_string(), "-A".to_string(), "--".to_string()];
+    add.extend(site_dirs.iter().cloned());
+    let argv: Vec<&str> = add.iter().map(String::as_str).collect();
+    git.run(&root.path, Mode::Write, &argv, &[], None)?.checked("add")?;
     let (id, commit_output) = commit(&context, root, &message, &parameters)?;
     network_allowed(&context)?;
     let branch = current_branch(&context, root)?;

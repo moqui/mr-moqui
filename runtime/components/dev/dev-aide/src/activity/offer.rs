@@ -59,10 +59,13 @@ pub(crate) struct Changed {
 }
 
 /// The files of `git diff -U0` with the ranges of their hunks on the new side; a hunk that only removes lines is the
-/// line after which they were.
+/// line after which they were. A file with no hunk is whole when it is new or binary, and has no lines when only its
+/// mode changed or it was deleted.
 #[must_use]
 pub(crate) fn parse_diff(out: &str) -> Vec<Changed> {
     let mut files: Vec<Changed> = Vec::new();
+    // each file's: a change of mode, and a binary file
+    let mut marks: Vec<(bool, bool)> = Vec::new();
     let mut old: Option<String> = None;
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
@@ -72,7 +75,20 @@ pub(crate) fn parse_diff(out: &str) -> Vec<Changed> {
                 path,
                 ..Changed::default()
             });
+            marks.push((false, false));
             old = None;
+        } else if line.starts_with("deleted file mode ") {
+            if let Some(file) = files.last_mut() {
+                file.deleted = true;
+            }
+        } else if line.starts_with("old mode ") {
+            if let Some(mark) = marks.last_mut() {
+                mark.0 = true;
+            }
+        } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            if let Some(mark) = marks.last_mut() {
+                mark.1 = true;
+            }
         } else if let Some(rest) = line.strip_prefix("--- ") {
             old = (rest != "/dev/null").then(|| strip_side(rest));
         } else if let Some(rest) = line.strip_prefix("+++ ") {
@@ -96,14 +112,15 @@ pub(crate) fn parse_diff(out: &str) -> Vec<Changed> {
             }
         }
     }
-    for file in &mut files {
-        file.whole = !file.deleted && file.ranges.is_empty();
+    for (file, (mode, binary)) in files.iter_mut().zip(marks) {
+        file.whole = !file.deleted && file.ranges.is_empty() && (binary || !mode);
     }
     files.retain(|file| !file.path.is_empty());
     files
 }
 
-/// `a/path` or `b/path` of a `---`/`+++` line as the path, unquoted, without the tab git adds after a name with a space.
+/// `a/path` or `b/path` of a `---`/`+++` line as the path, unquoted, without the tab git adds after a name with a
+/// space.
 fn strip_side(text: &str) -> String {
     let text = unquote(text.trim_end_matches('\t'));
     text.strip_prefix("a/")
@@ -128,7 +145,7 @@ fn new_range(header: &str) -> Option<(u32, u32)> {
         None => (new.parse::<u32>().ok()?, 1),
     };
     let start = start.max(1);
-    Some((start, start + count.saturating_sub(1)))
+    Some((start, start.saturating_add(count.saturating_sub(1))))
 }
 
 /// A changed file as the offer reads it: its path in the root, its path on disk (as the index names it), its changed
@@ -217,6 +234,11 @@ pub(crate) fn offer(inputs: &[Input], sources: &Sources<'_>) -> Offer {
     };
     let mut traced: HashMap<String, Found> = HashMap::new();
     for input in inputs.iter().take(MAX_FILES) {
+        // past the cap of traces no file is looked at: the offer says it is partial
+        if traced.len() >= MAX_ARTIFACTS {
+            out.truncated = true;
+            break;
+        }
         let gave = !input.changed.deleted && {
             let rows: Vec<ArtifactRow> = (sources.of_file)(&input.file)
                 .into_iter()
@@ -319,6 +341,10 @@ fn up_from(row: &ArtifactRow, sources: &Sources<'_>, traced: &mut HashMap<String
         let Some(parent) = current.parent.as_deref() else {
             break;
         };
+        if traced.len() >= MAX_ARTIFACTS {
+            out.truncated = true;
+            break;
+        }
         match sources.index.describe(parent) {
             Ok(Some(parent)) => current = parent,
             _ => break,
@@ -365,7 +391,8 @@ fn traced_activities(
 }
 
 /// The offer of a file the index has nothing of (a new file not read yet, a worktree's, one it does not read): a story
-/// file's activities by line, else the file's `hemp:` tags, an activity's as itself and any other by its trace.
+/// file's activities by line, else the `hemp:` tags nearest the changed lines ([`nearest_tags`]), an activity's as
+/// itself and any other by its trace.
 fn from_text(input: &Input, sources: &Sources<'_>, traced: &mut HashMap<String, Found>, out: &mut Offer) -> bool {
     let Some(text) = (sources.read)(&input.file) else {
         return false;
@@ -389,7 +416,7 @@ fn from_text(input: &Input, sources: &Sources<'_>, traced: &mut HashMap<String, 
         }
         return gave;
     }
-    for (line, references) in tag_lines(&text) {
+    for (line, references) in nearest_tags(tag_lines(&text), &input.changed) {
         for reference in references {
             let written = reference.to_string();
             let why = Why {
@@ -409,6 +436,30 @@ fn from_text(input: &Input, sources: &Sources<'_>, traced: &mut HashMap<String, 
         }
     }
     gave
+}
+
+/// The tags of a file nearest its changed lines: for each range the last tag at or above its start and those in it; for
+/// a whole file every tag. A change above the first tag has none. Each tag line once, in file order.
+pub(crate) fn nearest_tags<T>(tags: Vec<(u32, T)>, changed: &Changed) -> Vec<(u32, T)> {
+    if changed.whole {
+        return tags;
+    }
+    let lines: Vec<u32> = tags.iter().map(|(line, _)| *line).collect();
+    let mut keep = vec![false; tags.len()];
+    for &(start, end) in &changed.ranges {
+        if let Some(at) = lines.iter().rposition(|line| *line <= start) {
+            keep[at] = true;
+        }
+        for (at, line) in lines.iter().enumerate() {
+            if *line > start && *line <= end {
+                keep[at] = true;
+            }
+        }
+    }
+    tags.into_iter()
+        .zip(keep)
+        .filter_map(|(tag, kept)| kept.then_some(tag))
+        .collect()
 }
 
 /// Whether `reference` names an activity: an item of a story file.

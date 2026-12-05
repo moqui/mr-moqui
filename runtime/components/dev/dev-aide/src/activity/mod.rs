@@ -67,6 +67,7 @@ fn changed_files(context: &Context, root: &Root, dirs: &[String]) -> Result<(Vec
     let mut changed: Vec<Changed> = Vec::new();
     let mut cut = false;
     if has_head {
+        // Git::run passes core.quotepath=off, so a path of other than ASCII is written as it is, as status writes it
         let mut diff_args = vec![
             "diff",
             "--no-color",
@@ -93,10 +94,17 @@ fn changed_files(context: &Context, root: &Root, dirs: &[String]) -> Result<(Vec
     Ok((changed, cut))
 }
 
-/// A changed file as the offer reads it: its file (canonical, as the index names it) and the component it is in.
+/// A changed file as the offer reads it: its file (canonical, as the index names it) and the component it is in. A
+/// symbolic link, or a path that leads out of the root, is no file here (empty): it is neither read nor looked up.
 fn input_of(root: &Root, changed: Changed) -> Input {
     let joined = root.path.join(&changed.path);
-    let file = std::fs::canonicalize(&joined).unwrap_or(joined);
+    let link = std::fs::symlink_metadata(&joined).is_ok_and(|meta| meta.file_type().is_symlink());
+    let file = match std::fs::canonicalize(&joined) {
+        Ok(real) if !link && crate::confine::inside(&real, &root.path) => real,
+        // a deleted file: its path, which is read as nothing
+        Err(_) if !link => joined,
+        _ => PathBuf::new(),
+    };
     // the component whose directory holds the path, the deepest
     let component = root
         .components
@@ -115,10 +123,13 @@ fn input_of(root: &Root, changed: Changed) -> Input {
     }
 }
 
-/// A file's text for its tags, unless it is large.
+/// A file's text for its tags, unless it is large or not a plain file ([`input_of`] confined it to the root).
 fn read_small(path: &Path) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    (size <= MAX_FILE_BYTES).then(|| std::fs::read_to_string(path).ok())?
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    (meta.is_file() && meta.len() <= MAX_FILE_BYTES).then(|| std::fs::read_to_string(path).ok())?
 }
 
 /// `get#PublishActivities`: the activities Publish offers for the root's unpublished site changes, each with why
@@ -136,12 +147,14 @@ fn get_publish_activities(
     let inputs: Vec<Input> = changed.into_iter().map(|changed| input_of(root, changed)).collect();
     let factory = Arc::clone(&context.factory);
     let index = DbSource::new(Arc::clone(&factory));
-    let of_file = |path: &Path| match moqui_devkit::index::of_file(&factory, &path.display().to_string()) {
-        Ok(rows) => rows,
-        Err(err) => {
+    let of_file = |path: &Path| {
+        if path.as_os_str().is_empty() {
+            return Vec::new();
+        }
+        moqui_devkit::index::of_file(&factory, &path.display().to_string()).unwrap_or_else(|err| {
             tracing::debug!("Publish's activities: no index rows of {}: {err}", path.display());
             Vec::new()
-        }
+        })
     };
     let sources = Sources {
         index: &index,

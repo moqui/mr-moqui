@@ -74,10 +74,10 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
     ),
 ];
 
-/// The index the extractor and the resolver make of [`FILES`], each file at `/c/my-site/<file>`.
-fn index() -> MemoryIndex {
+/// The index the extractor and the resolver make of [`FILES`] and `more`, each file at `/c/my-site/<file>`.
+fn index(more: &[(ArtifactKind, &str, &str)]) -> MemoryIndex {
     let mut index = MemoryIndex::default();
-    for (kind, file, text) in FILES {
+    for (kind, file, text) in FILES.iter().chain(more) {
         let location = format!("component://my-site/{file}");
         let path = format!("/c/my-site/{file}");
         let info = FileInfo {
@@ -110,7 +110,12 @@ fn input(path: &str, ranges: &[(u32, u32)]) -> Input {
 
 /// The offer of `inputs` over the fixture, with `texts` for the files the index has nothing of.
 fn offered(inputs: &[Input], texts: &[(&str, &str)]) -> Offer {
-    let index = index();
+    offered_with(&[], inputs, texts)
+}
+
+/// [`offered`] over the fixture with the files `more`.
+fn offered_with(more: &[(ArtifactKind, &str, &str)], inputs: &[Input], texts: &[(&str, &str)]) -> Offer {
+    let index = index(more);
     let source = MemorySource::new(&index);
     let of_file = |path: &Path| {
         let path = path.display().to_string();
@@ -152,14 +157,47 @@ fn a_diff_parses_to_the_new_side_of_each_hunk() {
         @@ -9,3 +10,0 @@\n-x\n-y\n-z\n\
         diff --git a/data/Old Seed.xml b/data/Old Seed.xml\ndeleted file mode 100644\n--- a/data/Old Seed.xml\t\n+++ /dev/null\n\
         @@ -1,2 +0,0 @@\n-a\n-b\n\
-        diff --git a/bin/run.sh b/bin/run.sh\nold mode 100644\nnew mode 100755\n";
+        diff --git a/bin/run.sh b/bin/run.sh\nold mode 100644\nnew mode 100755\n\
+        diff --git a/img/Old.png b/img/Old.png\ndeleted file mode 100644\nindex 1..0\nBinary files a/img/Old.png and /dev/null differ\n\
+        diff --git a/img/New.png b/img/New.png\nnew file mode 100644\nindex 0..1\nBinary files /dev/null and b/img/New.png differ\n\
+        diff --git a/x.xml b/x.xml\n--- a/x.xml\n+++ b/x.xml\n@@ -1 +4294967295,9 @@\n";
     let files = parse_diff(diff);
-    assert_eq!(files.len(), 3, "{files:?}");
+    assert_eq!(files.len(), 6, "{files:?}");
     assert_eq!(files[0].path, "screen/MySite/Pack.xml");
     assert_eq!(files[0].ranges, [(5, 6), (10, 10)]);
     assert!(!files[0].whole && !files[0].deleted);
     assert_eq!((files[1].path.as_str(), files[1].deleted), ("data/Old Seed.xml", true));
-    assert_eq!((files[2].path.as_str(), files[2].whole), ("bin/run.sh", true));
+    // a change of mode alone has no lines; a deleted binary file is deleted, a new one whole
+    assert_eq!((files[2].path.as_str(), files[2].whole), ("bin/run.sh", false));
+    assert_eq!(
+        (files[3].path.as_str(), files[3].deleted, files[3].whole),
+        ("img/Old.png", true, false)
+    );
+    assert_eq!((files[4].path.as_str(), files[4].whole), ("img/New.png", true));
+    assert_eq!(files[5].ranges, [(u32::MAX, u32::MAX)]);
+}
+
+/// A file the index has not read gives the tags nearest each changed range: the last at or above its start and those
+/// in it, never one below a range; a whole file gives every tag.
+#[test]
+fn the_tags_nearest_the_changed_lines() {
+    let tags = vec![(3, "a"), (10, "b"), (20, "c"), (30, "d")];
+    let changed = |ranges: &[(u32, u32)]| Changed {
+        path: "f.js".to_string(),
+        ranges: ranges.to_vec(),
+        whole: ranges.is_empty(),
+        deleted: false,
+    };
+    let kept = |ranges: &[(u32, u32)]| -> Vec<&str> {
+        nearest_tags(tags.clone(), &changed(ranges))
+            .into_iter()
+            .map(|(_, tag)| tag)
+            .collect()
+    };
+    assert_eq!(kept(&[(12, 12)]), ["b"]);
+    assert_eq!(kept(&[(12, 21), (31, 31)]), ["b", "c", "d"]);
+    assert!(kept(&[(1, 2)]).is_empty());
+    assert_eq!(kept(&[]), ["a", "b", "c", "d"]);
 }
 
 /// A hunk in the tagged form: its nearest artifact is the form, whose tag's element designs a7k2; why says the file,
@@ -250,4 +288,26 @@ fn a_large_diff_traces_each_artifact_once_and_stops_at_its_cap() {
     let capped = offered(&inputs, &[]);
     assert!(capped.truncated);
     assert_eq!((capped.files, capped.unmatched.len()), (MAX_FILES + 5, MAX_FILES));
+}
+
+/// A screen of more untagged forms than the cap of traces: each is traced, then its screen, until the cap; past it no
+/// parent is asked and no other file is looked at, and the offer says it is partial.
+#[test]
+fn past_the_cap_of_traces_the_offer_stops() {
+    let forms: String = (0..MAX_ARTIFACTS + 10)
+        .map(|at| format!("        <form-single name=\"F{at}\"/>\n"))
+        .collect();
+    let screen = format!("<screen>\n    <widgets>\n{forms}    </widgets>\n</screen>\n");
+    let lines = u32::try_from(MAX_ARTIFACTS + 15).unwrap();
+    let found = offered_with(
+        &[(ArtifactKind::Screen, "screen/MySite/Big.xml", screen.as_str())],
+        &[
+            input("screen/MySite/Big.xml", &[(3, lines)]),
+            input("hemp/story/FulfilOrder.xml", &[(3, 3)]),
+        ],
+        &[],
+    );
+    assert!(found.truncated, "{found:?}");
+    assert!(found.activities.is_empty(), "{found:?}");
+    assert_eq!(found.unmatched, ["screen/MySite/Big.xml"]);
 }

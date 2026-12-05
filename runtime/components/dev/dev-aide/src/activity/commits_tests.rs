@@ -25,8 +25,12 @@ const PACK: &str = "my-site:story/FulfilOrder#a7k2";
 const PREFIX: &str = "my-site:story/FulfilOrder#a7k";
 
 fn record(id: &str, subject: &str, body: &str) -> String {
+    record_at(id, 1_764_583_200, subject, body)
+}
+
+fn record_at(id: &str, time: i64, subject: &str, body: &str) -> String {
     format!(
-        "{id}\u{1f}{}\u{1f}Ann\u{1f}ann@example.com\u{1f}2026-12-01T10:00:00+00:00\u{1f}{subject}\u{1f}{body}\u{1e}\n",
+        "{id}\u{1f}{}\u{1f}Ann\u{1f}ann@example.com\u{1f}2026-12-01T10:00:00+00:00\u{1f}{time}\u{1f}{subject}\u{1f}{body}\u{1e}\n",
         &id[..3]
     )
 }
@@ -69,6 +73,31 @@ fn a_log_gives_the_commits_that_name_an_activity() {
     );
     let story = by_activity(&roots, &|activity| activity.starts_with("my-site:story/FulfilOrder#"));
     assert_eq!(story.keys().collect::<Vec<_>>(), [PREFIX, PACK]);
+}
+
+/// The commits of an activity in two repositories, newest first across them.
+#[test]
+fn an_activitys_commits_are_newest_first_across_roots() {
+    let body = format!("Activity: {PACK}\n");
+    let (site, _) = parse_activity_log(
+        &[
+            record_at("aaa1", 300, "Third", &body),
+            record_at("bbb2", 100, "First", &body),
+        ]
+        .concat(),
+        false,
+    );
+    let (other, _) = parse_activity_log(&record_at("ccc3", 200, "Second", &body), false);
+    let roots = vec![
+        ("site".to_string(), Arc::new(site)),
+        ("other".to_string(), Arc::new(other)),
+    ];
+    let found = by_activity(&roots, &|activity| activity == PACK);
+    let subjects: Vec<(&str, &str)> = found[PACK]
+        .iter()
+        .map(|listed| (listed.subject.as_str(), listed.root.as_str()))
+        .collect();
+    assert_eq!(subjects, [("Third", "site"), ("Second", "other"), ("First", "site")]);
 }
 
 /// The environment that keeps git from the desktop, with a fixed identity, in the scratch tree `root`.
@@ -186,6 +215,11 @@ fn the_commits_of_a_scratch_repository() {
         ]
     );
     assert_eq!(named[2].commit.author_name, "Ann Dev");
+    // of_root reads it once for its HEAD, by the same arguments
+    let (first, cut) = of_root(&git, &root);
+    let (again, _) = of_root(&git, &root);
+    assert_eq!((first.len(), cut), (3, false));
+    assert!(Arc::ptr_eq(&first, &again), "read once for one HEAD");
     // git's own parsing of the hand-written message reads no more than the whole lines do
     let parsed = run(&["interpret-trailers", "--parse"], Some(&by_hand));
     let ours = crate::git::activity_lines(&by_hand);
