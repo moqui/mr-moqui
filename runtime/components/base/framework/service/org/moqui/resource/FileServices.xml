@@ -1909,31 +1909,19 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             driveId = null; path = null
-            const trash = ec.entity.find('moqui.resource.ResourceTrash').condition('trashId', trashId).one()
+            const trash = ec.entity.find('moqui.resource.ResourceTrash').condition('trashId', trashId).forUpdate(true).one()
             if (trash == null) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: trash.driveId, path: trash.path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
+            // Record attachments have their own write policy and a relation to recover along with the bytes.
+            if (trash.restoreServiceName && access.drive.driveKindEnumId === 'RdkRecords') {
+                const restored = ec.service.sync().name(trash.restoreServiceName).parameter('trashId', trashId).call()
+                if (!ec.message.hasError()) { driveId = restored.driveId; path = restored.path }
+                return
+            }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
-            const root = access.drive.rootLocation.replace(/\/+$/, '')
-            if (ec.resource.getLastChange(`${root}/${trash.path}`) != null) {
-                ec.message.addError(ec.l10n.localize('Something else is at that path now; move or rename it first')); return
-            }
-            if (root.startsWith('git:')) {
-                if (!trash.versionName) { ec.message.addError(ec.l10n.localize('No version to restore')); return }
-                ec.resource.restoreVersion(`${root}/${trash.path}`, trash.versionName, `Restore ${trash.path} from the trash`)
-            } else {
-                const from = String(trash.trashLocation || '').startsWith(root + '/') ? String(trash.trashLocation).slice(root.length + 1) : null
-                if (!from) { ec.message.addError(ec.l10n.localize('No trash copy to restore')); return }
-                const result = ec.resource.makeChangeSet(root).move(from, trash.path).commit(`Restore ${trash.path}`)
-                if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
-                // the emptied trash folder of the item
-                const holder = from.slice(0, from.lastIndexOf('/'))
-                ec.resource.makeChangeSet(root).delete(holder).commit(null)
-            }
-            driveId = trash.driveId
-            path = trash.path
-            trash.delete()
-            ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: [path]}).disableAuthz().call()
+            const restored = ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').restoreDriveItem(trash, access.drive)
+            if (restored) { driveId = restored.driveId; path = restored.path }
         ]]></script></actions>
     </service>
 
@@ -1942,7 +1930,7 @@ along with this software (see the LICENSE.md file). If not, see
             drive the trash row (the file stays in the drive's history). Edit permission.</description>
         <in-parameters><parameter name="trashId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const trash = ec.entity.find('moqui.resource.ResourceTrash').condition('trashId', trashId).one()
+            const trash = ec.entity.find('moqui.resource.ResourceTrash').condition('trashId', trashId).forUpdate(true).one()
             if (trash == null) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: trash.driveId, path: trash.path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
@@ -1967,7 +1955,7 @@ along with this software (see the LICENSE.md file). If not, see
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', driveId).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Drive not found')); return }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
-            for (const trash of ec.entity.find('moqui.resource.ResourceTrash').condition('driveId', driveId).list()) {
+            for (const trash of ec.entity.find('moqui.resource.ResourceTrash').condition('driveId', driveId).orderBy('trashId').list()) {
                 ec.message.pushErrors()
                 ec.service.sync().name('org.moqui.resource.FileServices.delete#TrashForever').parameter('trashId', trash.trashId).call()
                 const failed = ec.message.hasError() ? ec.message.errorsString : null

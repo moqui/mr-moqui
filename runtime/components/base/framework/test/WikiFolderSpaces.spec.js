@@ -13,6 +13,8 @@ const ROOT = "runtime://tmp/../tmp/spec-wiki-folder"
 const SPACE = "SPWFOLD"
 const FILES = "SPWFILE"
 const GONE = "SPWFGONE"
+// a component's folder, as the docs spaces of the seed data are (DOCS_BOSS on mr-boss's docs/)
+const INSTALLED = "SPWFCOMP"
 function asSystem(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
     try {
@@ -70,6 +72,8 @@ spec({
             make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: SPACE, description: "Spec folder space", rootPageLocation: ROOT})
             make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: GONE, description: "Spec folder not there",
                 rootPageLocation: "runtime://tmp/spec-wiki-folder-not-there"})
+            make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: INSTALLED, description: "Spec component folder",
+                rootPageLocation: "component://framework/docs"})
         })
         invokeAs("create#WikiSpace", {wikiSpaceId: FILES, description: "Spec file space"})
         // a folder with no page file of its name, in a space whose root is a file: no page
@@ -153,5 +157,17 @@ feature("a space whose root is a file lists its files only: a folder with no pag
     },
     then(r) {
         !r.top.includes("Orphan")
+    }
+})
+
+// only the access is asked: a save that was let through would write into the framework's own folder
+feature("a component's folder is the installed software's: on a production instance no one may change it", {
+    when() {
+        const access = () => invokeAs("get#WikiPageAccess", {wikiSpaceId: INSTALLED})
+        return {test: access(), production: withConf("instance@purpose", "production", access)}
+    },
+    then(r) {
+        r.test.canView && r.test.canUpdate && r.test.storage == "files"
+        r.production.canView && !r.production.canUpdate && !r.production.readOnly
     }
 })

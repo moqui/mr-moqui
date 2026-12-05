@@ -203,8 +203,8 @@ impl Session {
         &self.history
     }
 
-    /// The screen's documents, title and index.
-    pub fn docs(&self) -> &[(String, String)] {
+    /// The documents of the screen and the screens above it: title, index and the path of the screen that sends it.
+    pub fn docs(&self) -> &[(String, String, String)] {
         &self.docs
     }
 
@@ -871,9 +871,9 @@ impl Session {
         );
     }
 
-    /// The last entry of `menuData` is the screen: its `screenDocList` for the help, and its `savedFinds` for the drawer.
-    /// Each entry is a level of the path with its subscreens: those below the app's top-level screens are nested in the
-    /// drawer (`drawer_rows_with_levels`).
+    /// The last entry of `menuData` is the screen: its `savedFinds` for the drawer. Each entry is a level of the path with
+    /// its subscreens: those below the app's top-level screens are nested in the drawer (`drawer_rows_with_levels`), and
+    /// its `screenDocList` in the help, as a screen's documents show on its subscreens (a title once).
     pub(super) fn menu_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
         let Ok(value) = result else {
             // The help and drawer work without them.
@@ -883,16 +883,21 @@ impl Session {
             return;
         };
         self.deep_menu = entries.iter().filter_map(menu_level).collect();
+        let mut docs: Vec<(String, String, String)> = Vec::new();
+        for doc in entries
+            .iter()
+            .filter_map(|entry| entry.get("screenDocList").and_then(serde_json::Value::as_array))
+            .flatten()
+        {
+            let title = json_text(doc, "title");
+            if !docs.iter().any(|(seen, _, _)| *seen == title) {
+                docs.push((title, json_text(doc, "index"), json_text(doc, "path")));
+            }
+        }
+        self.docs = docs;
         let Some(screen) = entries.last() else {
             return;
         };
-        self.docs = screen
-            .get("screenDocList")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|doc| (json_text(doc, "title"), json_text(doc, "index")))
-            .collect();
         self.ext_actions = screen
             .get("extActions")
             .and_then(serde_json::Value::as_array)
@@ -949,7 +954,7 @@ impl Session {
 
     /// A document's number in the help: its text, converted on the server, in a dialog.
     pub(super) fn open_doc(&mut self, digit: char) {
-        let Some((title, index)) = digit
+        let Some((title, index, path)) = digit
             .to_digit(10)
             .and_then(|n| usize::try_from(n).ok())
             .and_then(|n| n.checked_sub(1))
@@ -960,7 +965,8 @@ impl Session {
         };
         self.set_extra(DOC, &title, Vec::new());
         self.show_extra(DOC);
-        let url = format!("{}/screenDoc", self.path());
+        // the screen that has the document; a server that names none has only the screen's own
+        let url = format!("{}/screenDoc", if path.is_empty() { self.path() } else { &path });
         self.lanes.push(
             Purpose::Help,
             LinkCall::Json {

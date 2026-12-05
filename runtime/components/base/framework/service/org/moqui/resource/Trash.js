@@ -62,10 +62,10 @@ function driveOf(path) {
   }
   if (!roots.length) return null
   let found = null
-  for (const drive of find(DRIVE).condition('rootLocation', 'in', roots).selectField('driveId,rootLocation').list()) {
+  for (const drive of find(DRIVE).condition('rootLocation', 'in', roots).selectField('driveId,driveKindEnumId,rootLocation').list()) {
     const rootPath = dbPath(String(drive.rootLocation || ''))
     if (found == null || rootPath.length > found.rootPath.length) {
-      found = {driveId: drive.driveId, root: 'dbresource://' + rootPath, rootPath, path: path.slice(rootPath.length + 1)}
+      found = {driveId: drive.driveId, kind: drive.driveKindEnumId, root: 'dbresource://' + rootPath, rootPath, path: path.slice(rootPath.length + 1)}
     }
   }
   return found
@@ -89,6 +89,7 @@ function trashLocation(p) {
   const location = trimmed(p.location)
   if (!location) refuse('No location to trash')
   if (!isDb(location)) {
+    if (p.requiredDriveKindEnumId) refuse('This storage cannot retain the file for recovery')
     if (ec.resource.getLastChange(location) == null) return {trashId: null, driveId: null}
     deleteTree(location)
     return {trashId: null, driveId: null}
@@ -106,6 +107,9 @@ function trashLocation(p) {
     trash.setSequencedIdPrimary()
     const name = nameOf(path)
     const drive = driveOf(path)
+    if (p.requiredDriveKindEnumId && drive?.kind !== p.requiredDriveKindEnumId) {
+      refuse('This file is outside the drive that keeps its trash')
+    }
     let trashLocation
     if (drive != null) {
       // as FileServices.trash#Resource: a change set on the drive's root, so its locks and paths are the drive's
@@ -129,6 +133,32 @@ function trashLocation(p) {
   })
 }
 
+/** Restore a drive item after the caller has locked its trash row and checked the right to restore it.
+ * A drive checks edit permission; a record attachment checks its owning record and content policy. */
+function restoreDriveItem(trash, drive) {
+  const root = drive.rootLocation.replace(/\/+$/, '')
+  if (ec.resource.getLastChange(`${root}/${trash.path}`) != null) {
+    ec.message.addError(ec.l10n.localize('Something else is at that path now; move or rename it first')); return
+  }
+  if (root.startsWith('git:')) {
+    if (!trash.versionName) { ec.message.addError(ec.l10n.localize('No version to restore')); return }
+    ec.resource.restoreVersion(`${root}/${trash.path}`, trash.versionName, `Restore ${trash.path} from the trash`)
+  } else {
+    const from = String(trash.trashLocation || '').startsWith(root + '/') ? String(trash.trashLocation).slice(root.length + 1) : null
+    if (!from) { ec.message.addError(ec.l10n.localize('No trash copy to restore')); return }
+    const result = ec.resource.makeChangeSet(root).move(from, trash.path).commit(`Restore ${trash.path}`)
+    if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
+    // the emptied trash folder of the item
+    const holder = from.slice(0, from.lastIndexOf('/'))
+    ec.resource.makeChangeSet(root).delete(holder).commit(null)
+  }
+  const driveId = trash.driveId
+  const path = trash.path
+  trash.delete()
+  ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: [path]}).disableAuthz().call()
+  return {driveId, path}
+}
+
 /** list#Items: the root trash (no drive), newest first. */
 function listItems() {
   const days = trashDays()
@@ -144,7 +174,7 @@ function listItems() {
 
 /** restore#Item: move an item of the root trash back to where it was. */
 function restoreItem(p) {
-  const trash = find(TRASH).condition('trashId', p.trashId || '').one()
+  const trash = find(TRASH).condition('trashId', p.trashId || '').forUpdate(true).one()
   if (trash == null) refuse('Not in the trash')
   if (trash.driveId) refuse('This item is in a drive\'s trash: restore it from the drive in Files')
   const location = String(trash.path || '')
@@ -172,7 +202,7 @@ function deleteCopy(trash) {
 
 /** delete#Item: delete an item of a trash for good. */
 function deleteItem(p) {
-  const trash = find(TRASH).condition('trashId', p.trashId || '').one()
+  const trash = find(TRASH).condition('trashId', p.trashId || '').forUpdate(true).one()
   if (trash == null) refuse('Not in the trash')
   deleteCopy(trash)
   return {}
@@ -252,4 +282,4 @@ function execute(op, parameters) {
   }
 }
 
-;({execute})
+;({execute, restoreDriveItem})

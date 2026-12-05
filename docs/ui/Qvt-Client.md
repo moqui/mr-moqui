@@ -233,6 +233,12 @@ the `/qapps` shell and in the public shell (`qvt.quasarPlugins`), so a `.qvue` s
 `this.$q.dialog({title, message, cancel: true, persistent: true}).onOk(() => ...)` rather than `window.confirm` (`data-confirm` on a button stays
 the synchronous confirm).
 
+**The documentation** button lists the help of the page: the `ScreenDocument` rows of each screen on the path, which the
+menu data gives each level as its `screenDocList` (title, index, and the `path` of that level's screen), so a screen's
+documents show on its subscreens too, a detail screen's on each of its tabs; a title shows once. Each opens in a dialog from
+`<path>/screenDoc?docIndex=<index>`, the document of the screen that has it, rendered by its location's renderer (`.md` as
+markdown). The terminal lists the same in its help (F1). How the applications write them: mr-mantle's `docs/screen/README.md`.
+
 **The drawer** (`m-menu-drawer`) draws the rows of `moqui.drawerRows(navMenuList)`, a flat list opened along the current path only,
 since the menu data has only the subscreens of the path's screens. There is no row for the apps root: each app is a header row
 (its icon, or the first letter of its title), with a divider between apps. The open app's rows share one tinted panel. Its top-level
@@ -1743,7 +1749,7 @@ level at the path itself (no walk down the default subscreens), which is how the
   `validationErrors` (or `sendJsonResponse`'s `messages` and `errors`); a 401 asks for a login. The shell data's `tui` key carries the theme's
   `breakpoints`, `colors` and `keys` (the `STRT_TUI_*` resource types) and the user's `drawerOpen` (`TUI_DRAWER_OPEN`, posted to
   `/apps/setPreference`). The client also reads the shell data's `apps`, `providers` (`quickCreate`, `paletteActions`), the tray screens and
-  `counts`; `/shellSearch`, `/shellCounts`, `/menuData` (the screen's `screenDocList` and `savedFinds`) and a screen's `screenDoc` with
+  `counts`; `/shellSearch`, `/shellCounts`, `/menuData` (each level's `screenDocList` and the screen's `savedFinds`) and a screen's `screenDoc` with
   `renderMode=tui` (an `html` node).
 
 ## Not here

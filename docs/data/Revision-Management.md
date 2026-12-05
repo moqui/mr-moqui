@@ -77,6 +77,13 @@ drive's trash), elFinder's `rm`, and SFTP's remove of a file under a `dbresource
 `ResourceReference.delete()` or a change set stays a delete: internal cleanup, retention and expiry (chat, voicemail,
 agent files, temporary files) take the content for good, as they mean to.
 
+In Commons, open Files → Trash → Records. Removing an attachment from its record panel saves its original
+content row in the trash entry. Restore puts the file, its versions and that
+row back on the original record. The user must still have permission to change that attachment. A retained file from
+before attachment snapshots is marked **File only** for a user with edit access to its original drive path. Restore
+puts its bytes and versions back at that path. Download the restored file from that path and use **Upload** on the original record
+to attach a new copy with the appropriate classification. The old trash entry has no saved content row with the former attachment key, classification and author.
+
 These rows, the content blobs and the objects of `db` git repositories are the `content` entity group, in a database
 of their own ([Run-Deploy](../Run-Deploy.md#content-database)). Only the resource implementations use them, so read and
 write files through `ec.resource` (`ResourceFacade` in Rust), never by finding these entities.
@@ -397,6 +404,13 @@ The demo data mounts mr-moqui's `plans/` (`PLANS_MOQUI`, `runtime://../plans`, i
 `WikiPlansDemoData.xml`) and each add-on's `plan/` (`PLANS_BOSS`, `component://mr-boss/plan`, in the add-on's own
 data) for every user to read, with `restrictUpdate` so that only administrators, whose saves write into the source tree,
 change them. A package has no plan folders, and production loads no demo data.
+
+Each component's `docs/` is a space too, in its seed data, so in every instance: `DOCS_BOSS` (`component://mr-boss/docs`,
+mr-boss's `data/BossDocsWikiData.xml`), `DOCS_MANTLE`, `DOCS_MARBLE`, `DOCS_PASS` and `DOCS_L10N`, each readable by everyone,
+with the folder's `README.md` as its home page; mr-moqui's own `docs/` is `DOCS_MOQUI` (`runtime://../docs`, the
+framework's `WikiDocsDemoData.xml`), demo data like the plans, since no package carries it. A component's folder is the
+installed software, which an upgrade replaces, so on a production instance (`instance@purpose`) no one may change a space
+rooted in one (`get#WikiPageAccess` answers no `canUpdate`); on another an administrator's save writes the file in place.
 
 The wiki screens show a page with `sri.baseLinkUrl` set to the space's screen URL (`.../SPACE`), so a relative markdown
 link or image in the page (`[x](Other)`, `![i](img.png)`, `../OTHER/Page`) resolves against the space, as Java's did;

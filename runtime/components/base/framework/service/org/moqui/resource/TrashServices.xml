@@ -23,7 +23,11 @@ along with this software (see the LICENSE.md file). If not, see
             A location of other storage is deleted with everything under it (on git:// in one commit, which the history
             keeps) and has no trashId. Refused for the dbresource root, a location in a trash, and nothing there. The
             caller has checked the user may delete it: this checks no access.</description>
-        <in-parameters><parameter name="location" required="true" allow-html="any"/></in-parameters>
+        <in-parameters>
+            <parameter name="location" required="true" allow-html="any"/>
+            <parameter name="requiredDriveKindEnumId"><description>When supplied, refuse before changing storage unless the
+                location can be moved into a database drive of this kind. Used for recoverable record attachments.</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="trashId"/>
             <parameter name="driveId"><description>The drive whose trash it went to; empty for the root trash</description></parameter>

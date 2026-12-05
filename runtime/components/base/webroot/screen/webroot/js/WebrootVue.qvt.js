@@ -1417,10 +1417,10 @@
     // Gives its slot a scope over the map of a form-single or an entry: names are looked up in extra, then value, then the scope around it.
     component("m-scope", {
         name: "mScope",
-        props: { value: null, extra: null },
+        props: { value: null, extra: null, parentScope: null },
         inject: { mqScope: { default: null } },
         provide() {
-            const scope = qvt.makeScope(() => this.value, this.mqScope, () => this.extra);
+            const scope = qvt.makeScope(() => this.value, this.parentScope || this.mqScope, () => this.extra);
             this.scopeObj = scope;
             return { mqScope: scope };
         },
@@ -10241,8 +10241,8 @@
         "        <q-btn v-if=\"documentMenuList.length\" flat round dense icon=\"help_outline\" :aria-label=\"labels.documentation\">\n" +
         "            <q-tooltip>{{labels.documentation}}</q-tooltip>\n" +
         "            <q-menu><q-list dense style=\"min-width:200px;\">\n" +
-        "                <q-item v-for=\"screenDoc in documentMenuList\" :key=\"screenDoc.index\"><q-item-section>\n" +
-        "                    <m-dynamic-dialog :url=\"currentPath + '/screenDoc?docIndex=' + screenDoc.index\" :button-text=\"screenDoc.title\" :title=\"screenDoc.title\"></m-dynamic-dialog>\n" +
+        "                <q-item v-for=\"screenDoc in documentMenuList\" :key=\"screenDoc.path + '#' + screenDoc.index\"><q-item-section>\n" +
+        "                    <m-dynamic-dialog :url=\"screenDoc.path + '/screenDoc?docIndex=' + screenDoc.index\" :button-text=\"screenDoc.title\" :title=\"screenDoc.title\"></m-dynamic-dialog>\n" +
         "                </q-item-section></q-item>\n" +
         "            </q-list></q-menu>\n" +
         "        </q-btn>\n" +
@@ -11405,9 +11405,15 @@
             paletteRecent() {
                 return this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
             },
+            // the help: the documents of each level of the path, as a screen's show on its subscreens (a detail screen's on
+            // each tab), each sent by its own screen's screenDoc; a title once, where a screen and its tab name one document
             documentMenuList() {
                 const docList = [];
-                this.navMenuList.forEach((item) => { if (item.screenDocList && item.screenDocList.length) item.screenDocList.forEach((doc) => docList.push(doc)); });
+                this.navMenuList.forEach((item) => {
+                    (item.screenDocList || []).forEach((doc) => {
+                        if (!docList.some((seen) => seen.title === doc.title)) docList.push({ ...doc, path: doc.path || item.path || this.currentPath });
+                    });
+                });
                 return docList;
             }
         },

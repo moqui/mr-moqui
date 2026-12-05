@@ -1131,3 +1131,59 @@ fn a_screen_on_the_path_keeps_the_group_of_its_menu_entry() {
     assert!(sibling(&menu[0], "Plain").get("group").is_none(), "{menu}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A screen's help documents are in the menu data at its own level, each with the path of the screen whose `screenDoc`
+/// sends it, so the shell's help on a subscreen (a detail screen's tab) also lists the documents of the screens above.
+#[test]
+fn menu_data_lists_the_documents_of_each_level_with_the_path_that_sends_them() {
+    use moqui_lib::object::Value;
+    let (dir, root) = tree("docs");
+    let world = World::open("");
+    world.user("admin", Some("ADMIN"));
+    let doc = |screen: &str, title: &str, file: &str, text: &str| {
+        std::fs::write(dir.join(file), text).unwrap();
+        let mut row = world.facade.make_value("moqui.screen.ScreenDocument").unwrap();
+        row.set(
+            "screenLocation",
+            Value::string(dir.join(screen).to_string_lossy().into_owned()),
+        );
+        row.set("docIndex", Value::I64(100));
+        row.set("docTitle", Value::string(title));
+        row.set(
+            "docLocation",
+            Value::string(dir.join(file).to_string_lossy().into_owned()),
+        );
+        row.create(&world.facade).unwrap();
+    };
+    doc("Root/App.xml", "App guide", "AppGuide.html", "<h2>The app</h2>");
+    doc(
+        "Root/App/Open.xml",
+        "Open help",
+        "OpenHelp.html",
+        "<h2>The open screen</h2>",
+    );
+
+    let (status, menu) = get_menu(&world, &root, Some("admin"), "/menuData/App/Open");
+    assert_eq!(status, 200, "{menu}");
+    assert_eq!(
+        menu[0]["screenDocList"],
+        serde_json::json!([{"title": "App guide", "index": 100, "path": "/App"}]),
+        "{menu}"
+    );
+    let last = menu.as_array().unwrap().last().unwrap();
+    assert_eq!(
+        last["screenDocList"],
+        serde_json::json!([{"title": "Open help", "index": 100, "path": "/App/Open"}]),
+        "{menu}"
+    );
+    // each path's screenDoc sends its own screen's document
+    let send = |path: &str| {
+        let mut get = request("GET", path);
+        get.query.push(("docIndex".to_string(), "100".to_string()));
+        get.set_header("authorization", basic("admin"));
+        serve_at(&world.factory, get, &root).body_text()
+    };
+    assert!(send("/App/screenDoc").contains("The app"));
+    assert!(send("/App/Open/screenDoc").contains("The open screen"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
