@@ -1,6 +1,6 @@
 // The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9): every relative link of a chapter opens a chapter, a heading of one
-// or a figure of the book; every Dev AIDE screen the book links to exists, unless README.md's table of the artifacts
-// marks it planned; and the Book screen shows a chapter with the contents and finds a search's lines, in one render.
+// or a figure of the book; every Dev AIDE screen the book links to exists (one not built yet is named without a link);
+// and the Book screen shows a chapter with the contents and finds a search's lines, in one render.
 // Run: ./moq test dev-aide --spec Book
 const BOOK_JS = "component://dev-aide/service/org/moqui/devaide/Book.js"
 const DEV_AIDE = "component://dev-aide/screen/DevAide.xml"
@@ -90,16 +90,9 @@ feature("every relative link of the book opens a chapter, a heading of one or a 
     }
 })
 
-feature("every Dev AIDE screen the book links to exists, unless the README marks it planned", {
+feature("every Dev AIDE screen the book links to exists", {
     when() {
         const lib = book()
-        const readme = lib.chapter("README.md").text
-        planned = new Set(
-            readme
-                .split("\n")
-                .filter(line => /\|\s*planned\s*\|\s*$/.test(line))
-                .flatMap(line => linksOf(line))
-        )
         missing = []
         checked = 0
         for (const entry of lib.CHAPTERS) {
@@ -107,7 +100,7 @@ feature("every Dev AIDE screen the book links to exists, unless the README marks
                 if (!href.startsWith("/qapps/dev")) continue
                 const path = href.slice("/qapps/dev".length).split(/[?#]/)[0]
                 checked++
-                if (!screenOf(path) && !planned.has(href)) missing.push(entry.file + ": " + href)
+                if (!screenOf(path)) missing.push(entry.file + ": " + href)
             }
         }
         bookScreen = screenOf("Book")
