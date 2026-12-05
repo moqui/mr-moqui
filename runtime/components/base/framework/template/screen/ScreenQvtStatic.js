@@ -1478,7 +1478,7 @@
             if (at(n, "encode") === "false") note("encode-false", n, "button-menu with encode=false writes text as html");
             let out = (at(n, "condition") ? '<template v-if="' + e(X(at(n, "condition"), n, "condition")) + '">' : "") +
                 // the menu's name for assistive technology: its text (Quasar names a slot-labelled dropdown "Expand"; ACC-UI-041)
-                "<q-btn-dropdown" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
+                "<q-btn-dropdown" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, "content-class": "m-button-menu",
                     ":toggle-aria-label": text ? textOf(n) : at(n, "tooltip") ? exp(at(n, "tooltip"), n, "tooltip", true) : "ec.l10n.localize('Menu')" },
                     btnKindOf(n, at(n, "style") || null))) + "><template v-slot:label>";
             if (at(n, "tooltip")) out += '<q-tooltip><span v-text="' + e(exp(at(n, "tooltip"), n, "tooltip", true)) + '"></span></q-tooltip>';
@@ -1491,8 +1491,9 @@
             return out + "</template><q-list>";
         };
         // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu.
-        // the row is no second focus stop around its button or link (ACC-UI-041)
-        const buttonMenuItem = (kid) => "<q-item clickable tabindex=\"-1\"" + (at(kid, "condition") ? ' v-if="' + e(X(at(kid, "condition"), kid, "condition")) + '"' : "") + "><q-item-section>";
+        // The row is a plain one around its button or link, the one entry of the action, and the menu's keyboard moves
+        // between those (ACC-UI-041, ScreenQvt.js buttonMenuMacro).
+        const buttonMenuItem = (kid) => "<q-item class=\"m-button-menu-item\"" + (at(kid, "condition") ? ' v-if="' + e(X(at(kid, "condition"), kid, "condition")) + '"' : "") + "><q-item-section>";
         const buttonMenuClose = (n) => "</q-list></q-btn-dropdown>" + (at(n, "condition") ? "</template>" : "") + "\n";
 
         // An XML condition element as one expression, as XmlActions.js writes it for an if: and, or and not join their parts, an expression

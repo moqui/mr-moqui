@@ -87,17 +87,20 @@ fn containers_links_and_labels() {
     let out = check("containers", &[]);
     // data is text and not an interpolation
     assert!(!out.contains("{{"), "{out}");
-    // a button-menu is named by its text, not Quasar's "Expand", and its rows are no focus stop around their controls
-    // (ACC-UI-041)
+    // a button-menu is named by its text, not Quasar's "Expand"; its rows are plain rows around their controls, so each
+    // action is one entry (a clickable row was a second button of the same name), and its menu has the keyboard of
+    // m-button-menu (ACC-UI-041)
     assert!(
-        out.contains(r#"<q-btn-dropdown dense unelevated no-caps toggle-aria-label="Actions""#),
+        out.contains(
+            r#"<q-btn-dropdown dense unelevated no-caps toggle-aria-label="Actions" content-class="m-button-menu""#
+        ),
         "{out}"
     );
     assert!(
-        out.contains(r#"<q-item clickable tabindex="-1"><q-item-section>"#),
+        out.contains(r#"<q-item class="m-button-menu-item"><q-item-section>"#),
         "{out}"
     );
-    assert!(!out.contains("<q-item clickable><q-item-section>"), "{out}");
+    assert!(!out.contains("<q-item clickable"), "{out}");
     // a container-dialog's tooltip, expanded; a hidden-form-link is a flat button with its text at the left, and its
     // background-* attributes are the m-form's submit-* properties, as a form-single's
     for expected in [

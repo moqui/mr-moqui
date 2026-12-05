@@ -210,6 +210,28 @@
         else vm.setUrl(path);
     };
 
+    // The keyboard of a button-menu (its menu has the content class m-button-menu): its rows are plain, so each action is
+    // one entry, its own button or link (ACC-UI-041). ArrowDown and ArrowUp move the focus between those, wrapping, Home and
+    // End to the first and the last; Enter and Space are the control's own (a dialog's button opens its dialog).
+    qvt.buttonMenuControls = (menu) => Array.from(menu.querySelectorAll(".q-item"))
+        .map((item) => item.querySelector('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), [tabindex="0"]'))
+        .filter((control) => control && !control.closest("[aria-disabled='true']"));
+    qvt.onButtonMenuKeydown = (event) => {
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+        const menu = event.target && event.target.closest ? event.target.closest(".q-menu.m-button-menu") : null;
+        if (!menu) return;
+        const controls = qvt.buttonMenuControls(menu);
+        if (!controls.length) return;
+        event.preventDefault();
+        const at = controls.findIndex((control) => control === event.target || control.contains(event.target));
+        let next;
+        if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = controls.length - 1;
+        else if (at < 0) next = event.key === "ArrowDown" ? 0 : controls.length - 1;
+        else next = (at + (event.key === "ArrowDown" ? 1 : controls.length - 1)) % controls.length;
+        controls[next].focus();
+    };
+
     /* ========== back layers ========== */
 
     // What Back closes (plans/archive/Comms-Messaging.md §2.2): each open layer of the page (a sheet, a details pane, a thread, a
@@ -11594,6 +11616,8 @@
         doc.addEventListener("click", qvt.onConfirmClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
+        // a button-menu's arrow keys (ACC-UI-041)
+        doc.addEventListener("keydown", qvt.onButtonMenuKeydown);
         const options = rootOptions(config);
         Object.assign(options.methods, qvt.rootMethods);
         // the shell's render function when it is precompiled, else its template for the compiler build

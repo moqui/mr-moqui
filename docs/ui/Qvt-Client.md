@@ -156,7 +156,9 @@ container-dialog's button comes through the component's `button` slot (`q-btn de
 `open_in_new`). The exports of a list (csv, xlsx, text, print) are the items of one `q-btn-dropdown`, and the page buttons are a
 `q-pagination`, in a `form-list-nav-row` above the table (with the tools) and another below it. A list's Find Options with a find field and
 no header-field `submit` has a primary Find submit after Clear Parameters (`m-find-submit`; html and server-static qvt too), so it can be
-applied; a declared header-field submit is the only one ([Parity-Diffs](../../plans/Parity-Diffs.md)).
+applied; a declared header-field submit is the only one ([Parity-Diffs](../../plans/Parity-Diffs.md)). A `button-menu` is a
+`q-btn-dropdown` whose menu has the class `m-button-menu`: each item is a plain row around its own button or link, the one entry of
+the action, and ArrowDown and ArrowUp (Home, End) move between those (`qvt.onButtonMenuKeydown`); Enter is the control's own.
 
 The `icon` attribute of `link`, `submit`, `button-menu` and the dialogs is a Quasar icon name, Material Symbols outlined (`sym_o_add`, the
 style guide's names) or Material Icons (`add`, `edit`), written as `<q-icon name="…" size="sm">`, or CSS classes when the value has a space or

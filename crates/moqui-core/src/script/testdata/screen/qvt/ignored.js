@@ -10,12 +10,12 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN screen[@location=" + sri.get
         let $icon = "";
         if (!$icon && $text) $icon = sri.getThemeIconClass($text) || "";
         const $badge = ec.resource.expand("", "");
-        sri.write("<q-btn-dropdown" + $v.A(Object.assign({dense: true, unelevated: true, "no-caps": true, "toggle-aria-label": $name}, $v.btnKind(null, null))) + "><template v-slot:label>" +
+        sri.write("<q-btn-dropdown" + $v.A(Object.assign({dense: true, unelevated: true, "no-caps": true, "toggle-aria-label": $name, "content-class": "m-button-menu"}, $v.btnKind(null, null))) + "><template v-slot:label>" +
             ($icon ? $v.iconTag($icon, !!$text) : ""));
         // as Java: the image child in the place of the text
         sri.write($text);
         sri.write(($badge ? "<q-badge class=\"on-right\" transparent>" + $v.t($badge) + "</q-badge>" : "") + "</template><q-list>");
-        sri.write("<q-item clickable tabindex=\"-1\"><q-item-section>");
+        sri.write("<q-item class=\"m-button-menu-item\"><q-item-section>");
         sri.write("</q-item-section></q-item>");
         sri.write("</q-list></q-btn-dropdown>\n");
     }

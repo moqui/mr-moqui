@@ -83,3 +83,48 @@ feature("a drop-down whose options transition is GET-only asks with GET and its 
         statuses.every((item) => item.method == "POST" && item.url == "/apps/mfg/getStatuses" && item.body.startsWith("statusTypeId=WE"))
     },
 })
+
+// ACC-UI-041: a record header's More menu (a button-menu) holding a dialog's button showed two "Reopen period" buttons, the
+// clickable row (role button, tabindex -1) and the button in it; ArrowDown focused the row and Enter on it opened nothing.
+// The rows are plain now, as the qvt renderers write them (ScreenQvt.js buttonMenuMacro): one button per action, the arrow
+// keys move between the actions and Enter opens the one with the focus.
+feature("a button menu has one entry per action, which the arrow keys reach and Enter opens", {
+    expect() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+                <q-btn-dropdown id="more" dense unelevated no-caps toggle-aria-label="More" content-class="m-button-menu" label="More"><q-list>
+                    <q-item class="m-button-menu-item"><q-item-section><q-btn id="reopen" dense no-caps label="Reopen period" @click="opened.push('reopen')"></q-btn></q-item-section></q-item>
+                    <q-item class="m-button-menu-item"><q-item-section><q-btn id="close" dense no-caps label="Close period" @click="opened.push('close')"></q-btn></q-item-section></q-item>
+                    <q-item class="m-button-menu-item"><q-item-section><a id="history" href="/apps/acctg/History" @click.prevent="opened.push('history')">History</a></q-item-section></q-item>
+                </q-list></q-btn-dropdown>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QMenu.props.transitionDuration.default=0;
+            const app=Vue.createApp({data(){return {opened:[]};}});
+            app.use(Quasar);window.vm=app.mount('#app');
+            document.addEventListener('keydown',moqui.qvt.onButtonMenuKeydown);
+            </script></body></html>`)
+        page.waitFor(() => !!(window.vm && document.querySelector("#more")))
+        page.getByRole("button", { name: "More" }).click()
+        page.waitFor(() => !!document.querySelector(".q-menu.m-button-menu #reopen"))
+        // one button of each name: the row is no button of its own
+        page.getByRole("button", { name: "Reopen period" }).count() == 1
+        page.evaluate(() => document.querySelectorAll(".q-menu [role=button]:not(button)").length) == 0
+        const focused = () => page.evaluate(() => document.activeElement && document.activeElement.id)
+        page.keyboard.press("ArrowDown")
+        focused() == "reopen"
+        page.keyboard.press("ArrowDown")
+        focused() == "close"
+        page.keyboard.press("ArrowDown")
+        focused() == "history"
+        page.keyboard.press("ArrowDown")
+        focused() == "reopen"
+        page.keyboard.press("ArrowUp")
+        focused() == "history"
+        page.keyboard.press("Home")
+        focused() == "reopen"
+        page.keyboard.press("Enter")
+        page.waitFor(() => vm.opened.length > 0)
+        page.evaluate(() => vm.opened.slice()) == ["reopen"]
+    },
+})
