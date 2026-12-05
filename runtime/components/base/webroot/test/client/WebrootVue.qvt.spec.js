@@ -495,7 +495,8 @@ feature("chart text follows the rendered theme without replacing chart state or 
 
 // Issue #200: a plain anchor in server-rendered content (a wiki page's markdown) to a screen under /apps is followed in the
 // shell as its /qapps address, as an m-link is; an anchor with a target or download, to another origin, outside the screens'
-// base, or one a component already handled, is left to the browser.
+// base, or one a component already handled, is left to the browser. A print view (renderMode=html-print) is a document, left to the
+// browser as a csv export is (BOSS MNT-UI-001).
 feature("a plain anchor to a screen in rendered content stays in the shell", {
     expect() {
         const page = browser.newPage()
@@ -505,6 +506,7 @@ feature("a plain anchor to a screen in rendered content stays in the shell", {
                 <a id="blank" href="/apps/marble/Wiki/wiki/EXAMPLE/Other" target="_blank">New tab</a>
                 <a id="standard" href="/apps/AppList" data-browser-navigation>Standard</a>
                 <a id="csv" href="/apps/gallery/List?renderMode=csv">CSV</a>
+                <a id="print" href="/apps/gallery/List?renderMode=html-print&amp;lastStandalone=true">Print</a>
                 <a id="xlsx" href="/apps/gallery/List?saveFilename=List.xlsx">Spreadsheet</a>
                 <a id="file" href="/apps/marble/Wiki/wiki/EXAMPLE/file.pdf" download>File</a>
                 <a id="away" href="https://example.com/apps/x">Away</a>
@@ -527,7 +529,7 @@ feature("a plain anchor to a screen in rendered content stays in the shell", {
             return { routes: routes.slice(), shellTook: window.lastDefaultPrevented }
         }, id)
         assert.deepEqual(click("wiki"), { routes: ["/qapps/marble/Wiki/wiki/EXAMPLE/Other?x=1#part"], shellTook: true })
-        for (const id of ["blank", "standard", "csv", "xlsx", "file", "away", "static"]) {
+        for (const id of ["blank", "standard", "csv", "print", "xlsx", "file", "away", "static"]) {
             const before = page.evaluate(() => routes.length)
             const result = click(id)
             assert.equal(result.routes.length, before, id + " is left to the browser")

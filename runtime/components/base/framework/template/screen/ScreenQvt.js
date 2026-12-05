@@ -401,7 +401,9 @@
             deps.forEach((dep) => { dependsOn[at(dep, "parameter") || at(dep, "field")] = at(dep, "field") + row; delete params[at(dep, "parameter") || at(dep, "field")]; });
             const clean = {};
             Object.keys(params).forEach((key) => { if (params[key] !== null && params[key] !== undefined && params[key] !== "") clean[key] = params[key]; });
-            return { url: url.url, params: clean, dependsOn, hasDepends: deps.length > 0 };
+            // a transition declared method="get" answers GET alone (any other method is a 405), so the drop-down asks with GET
+            const method = typeof url.getTransitionMethod === "function" && url.getTransitionMethod() === "get" ? "get" : null;
+            return { url: url.url, params: clean, dependsOn, hasDepends: deps.length > 0, method };
         };
 
         // ---- values of the fields of a form, for fields-initial ----
@@ -610,7 +612,7 @@
                 w("<m-drop-down" + A(Object.assign({
                     name, id, label: label(n), form: owner(), disable: st.disabled || null, "allow-empty": true, "server-search": true,
                     "server-min-length": at(n, "ac-min-length") || null, "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null,
-                    "options-url": remoteInfo.url, ":options-parameters": js_(remoteInfo.params), ":depends-on": js_(remoteInfo.dependsOn),
+                    "options-url": remoteInfo.url, "options-method": remoteInfo.method, ":options-parameters": js_(remoteInfo.params), ":depends-on": js_(remoteInfo.dependsOn),
                     "depends-optional": at(n, "depends-optional") === "true" ? true : null, tooltip: tip(n),
                     ":options": value ? js_([{ value, label: initialText || value }]) : "[]", "options-load-init": value ? true : null
                 }, bind(name, value))) + "></m-drop-down>");
@@ -838,7 +840,7 @@
             if (dyn) {
                 const remoteInfo = remote(dyn, at(dyn, "transition"));
                 Object.assign(attrs, {
-                    "options-url": remoteInfo.url, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
+                    "options-url": remoteInfo.url, "options-method": remoteInfo.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": js_(remoteInfo.dependsOn),
                     ":options-parameters": js_(remoteInfo.params), "server-search": at(dyn, "server-search") === "true" ? true : null,
                     ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
@@ -1490,7 +1492,11 @@
             const listName = at(n, "list");
             const formId = cfg.formId;
             const paginated = isPaginated(n);
-            if (!(cfg.headerDialog || cfg.savedFinds || cfg.selectColumns || paginated) || ctx("hideNav") === "true") return;
+            // an export alone is a tool too: an unpaginated list with only show-csv-button has its Export menu (COM-UI-006), as
+            // ScreenQvtStatic.js navSlot counts it
+            const exports = ["show-csv-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true") ||
+                (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"));
+            if (!(cfg.headerDialog || cfg.savedFinds || cfg.selectColumns || paginated || exports) || ctx("hideNav") === "true") return;
             let out = '<div class="form-list-nav-row row items-center"><div class="col-xs-12 col-sm-6"><div class="row items-center">';
             const flush = () => { if (out) { w(out); out = ""; } };
             const tool = (icon, text) => '<q-btn dense unelevated no-caps class="m-btn-tonal" icon="' + icon + '" label="' + e(text) + '"></q-btn>';
@@ -1522,7 +1528,7 @@
             if (csv || xlsx || text || pdf) {
                 out += '<q-btn-dropdown dense flat no-caps icon="download" label="' + e(L("Export")) + '"><q-list dense>';
                 if (csv) out += exportItem(exportUrl("csv", at(n, "name") + ".csv"), L("CSV"));
-                if (xlsx) out += exportItem(exportUrl("xlsx", at(n, "name") + ".xlsx"), L("XLS"));
+                if (xlsx) out += exportItem(exportUrl("xlsx", at(n, "name") + ".xlsx"), L("XLSX"));
                 if (text) {
                     flush();
                     textDialog(n, cfg);
@@ -1658,6 +1664,11 @@
                 }) + '></m-drop-down></div><div class="m-dialog-actions">');
                 w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm" label="' + e(L("Clear Parameters")) + '"></q-btn>');
                 headerFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
+                // find fields and no header-field submit: a Find submit of its own, styled as a declared one, or the dialog
+                // could not be applied (Java writes none; plans/Parity-Diffs.md)
+                if (!headerFields.some((f) => f.dialogAction) && headerFields.some((f) => f.findField)) {
+                    w('<q-btn dense :outline="!formProps.hasFieldsChanged" :unelevated="formProps.hasFieldsChanged" no-caps color="primary" class="m-find-submit" type="submit" label="' + e(L("Find")) + '"></q-btn>');
+                }
                 w('</div>');
             } finally {
                 sri.popContext();
@@ -2844,7 +2855,7 @@
                         const header = child(field, "header-field");
                         const orderBy = attr(header, "show-order-by");
                         return `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(header)},
-                            "orderBy": ${lit(orderBy === "false" ? "" : orderBy)}, "dialogAction": ${!!child(header, "submit")}, "dialogField": ${dialogFieldCode(field) || "null"}}`;
+                            "orderBy": ${lit(orderBy === "false" ? "" : orderBy)}, "dialogAction": ${!!child(header, "submit")}, "findField": ${S.headerFindField(field)}, "dialogField": ${dialogFieldCode(field) || "null"}}`;
                     }).join(",\n")}
                 ],
                 "allFields": [
@@ -3007,7 +3018,10 @@
         }
     `);
 
-    // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu.
+    // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu. An item is a plain
+    // row around its own button or link, the one entry of the action (ACC-UI-041): a clickable row was a second button of
+    // the same name that Enter did nothing on. The menu's content class, m-button-menu, gives it the keyboard of a menu
+    // (qvt.onButtonMenuKeydown: ArrowDown and ArrowUp move between the items' controls).
     const buttonMenuMacro = stmt((node) => {
         const condition = attr(node, "condition");
         const image = child(node, "image");
@@ -3024,13 +3038,13 @@
                     let $icon = ${attr(node, "icon") ? noL10n(attr(node, "icon")) : '""'};
                     if (!$icon && $text) $icon = sri.getThemeIconClass($text) || "";
                     const $badge = ec.resource.expand(${lit(attr(node, "badge"))}, "");
-                    sri.write("<q-btn-dropdown" + $v.A(Object.assign({dense: true, unelevated: true, "no-caps": true, "toggle-aria-label": $name}, $v.btnKind(${attr(node, "btn-type") ? noL10n(attr(node, "btn-type")) : "null"}, ${attr(node, "style") ? noL10n(attr(node, "style")) : "null"}))) + "><template v-slot:label>" +
+                    sri.write("<q-btn-dropdown" + $v.A(Object.assign({dense: true, unelevated: true, "no-caps": true, "toggle-aria-label": $name, "content-class": "m-button-menu"}, $v.btnKind(${attr(node, "btn-type") ? noL10n(attr(node, "btn-type")) : "null"}, ${attr(node, "style") ? noL10n(attr(node, "style")) : "null"}))) + "><template v-slot:label>" +
                         ${attr(node, "tooltip") ? `$v.tooltipTag(ec.resource.expand(${lit(attr(node, "tooltip"))}, "")) + ` : ""}
                         ($icon ? $v.iconTag($icon, !!$text) : ""));
                     // as Java: the image child in the place of the text
                     ${image ? image.source : "sri.write($text);"}
                     sri.write(($badge ? "<q-badge class=\\"on-right\\" transparent>" + $v.t($badge) + "</q-badge>" : "") + "</template><q-list>");
-                    ${linkItems.map((kid) => condGuard(attr(kid, "condition"), `sri.write("<q-item clickable tabindex=\\"-1\\"><q-item-section>");\n${kid.source}sri.write("</q-item-section></q-item>");\n`)).join("")}
+                    ${linkItems.map((kid) => condGuard(attr(kid, "condition"), `sri.write("<q-item class=\\"m-button-menu-item\\"><q-item-section>");\n${kid.source}sri.write("</q-item-section></q-item>");\n`)).join("")}
                     sri.write("</q-list></q-btn-dropdown>\\n");
                 }
             }

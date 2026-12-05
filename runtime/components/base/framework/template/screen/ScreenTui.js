@@ -1088,7 +1088,7 @@ try {
             code += push("csv", "CSV", [["renderMode", "csv"], ["pageNoLimit", "true"], ["lastStandalone", "true"], ["saveFilename", formName + ".csv"]]);
         }
         if (flag(node, "show-xlsx-button")) {
-            code += `if (ec.screen.isRenderModeValid("xlsx")) ${push("xlsx", "XLS", [["renderMode", "xlsx"], ["pageNoLimit", "true"], ["lastStandalone", "true"], ["saveFilename", formName + ".xlsx"]])}`;
+            code += `if (ec.screen.isRenderModeValid("xlsx")) ${push("xlsx", "XLSX", [["renderMode", "xlsx"], ["pageNoLimit", "true"], ["lastStandalone", "true"], ["saveFilename", formName + ".xlsx"]])}`;
         }
         if (flag(node, "show-text-button")) {
             code += push("text", "Text", [["renderMode", "text"], ["pageNoLimit", "true"], ["lastStandalone", "true"], ["lineCharacters", "132"],

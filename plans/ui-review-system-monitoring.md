@@ -1,5 +1,11 @@
 # MR Moqui — UI review: System monitoring and recovery
 
+## December 5 follow-up
+
+At desktop and phone widths, System → Monitor → Artifacts rendered the report and its filters. With sparse data, the report repeated notices for partial and empty time buckets before the Type filter. At 390 px the native report area measured 366 CSS px across with 692 px of content. This is a presentation finding even when the filter values are correct.
+
+The December 4 Tools handoff remains the verification for the artifact/service filters and seven-day range. The new cross-app check followed System home’s link into Dashboards and Back. That is a separate entry point. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 | Activity | Change | Browser action and evidence |

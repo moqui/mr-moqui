@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Dashboards
 
+## December 5 follow-up
+
+At both widths, the catalog exposed New dashboard, Explore data and the shipped definitions. Alerts showed its state and rule list. Explore opened with the logs dataset, query controls and a results area. From System home, **Open in Dashboards** carried the `system-home` definition and the selected time bounds into the view. Browser Back returned to System home at both widths.
+
+The December 4 mounted-theme check and no-data alert evaluation remain the evidence for those branches. The catalog and navigation observations do not extend them to a populated chart tooltip, a firing alert or recovery. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 | Activity | Change | Browser action and evidence |

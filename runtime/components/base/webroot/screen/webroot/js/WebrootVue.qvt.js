@@ -166,6 +166,24 @@
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
     // another origin, or a path outside the base.
+    // The render modes that are documents, not the shell's pages (a print view, an export, a report): the browser opens a
+    // URL with one, or with a saveFilename, at the screens' own path ("/apps/..."), never through the shell, which renders
+    // only its own page (/qapps answers such a GET with a redirect to /apps).
+    qvt.documentModes = ["html-print", "xsl-fo", "csv", "xlsx", "text", "xml"];
+    qvt.isDocumentUrl = (url) => !!url && (url.searchParams.has("saveFilename") || qvt.documentModes.includes(url.searchParams.get("renderMode")));
+    // Whether a link's target opens another window or tab: one that is set and is not _self.
+    qvt.opensWindow = (target) => !!target && target !== "_self";
+    // The address a screen link with such a target opens: the screens' own path for a document, else the shell's address
+    // (vm.getLinkPath), so the new tab opens the screen in the shell.
+    qvt.windowHref = (href, vm, location) => {
+        let url = null;
+        try { url = new URL(href, location.href); } catch (err) { url = null; }
+        if (url && url.origin === location.origin && qvt.isDocumentUrl(url)) {
+            const appRoot = (vm && vm.appRootPath) || "";
+            return appRoot && href.indexOf(appRoot) !== 0 ? appRoot + href : href;
+        }
+        return vm && typeof vm.getLinkPath === "function" ? vm.getLinkPath(href) : href;
+    };
     qvt.screenAnchorPath = (anchor, vm, location) => {
         if (!anchor || !vm || !vm.basePath || typeof vm.getLinkPath !== "function" || !location) return null;
         const target = anchor.getAttribute("target");
@@ -174,8 +192,7 @@
         if (!raw || raw.charAt(0) === "#") return null;
         let url;
         try { url = new URL(raw, location.href); } catch (err) { return null; }
-        if (url.origin !== location.origin || url.searchParams.has("saveFilename") ||
-                ["csv", "xlsx", "text", "xsl-fo"].includes(url.searchParams.get("renderMode"))) return null;
+        if (url.origin !== location.origin || qvt.isDocumentUrl(url)) return null;
         const base = (vm.appRootPath || "") + vm.basePath;
         if (url.pathname !== base && url.pathname.indexOf(base + "/") !== 0) return null;
         return vm.getLinkPath(url.pathname + url.search + url.hash);
@@ -191,6 +208,28 @@
         event.preventDefault();
         if (event.ctrlKey || event.metaKey) root.open(path, "_blank");
         else vm.setUrl(path);
+    };
+
+    // The keyboard of a button-menu (its menu has the content class m-button-menu): its rows are plain, so each action is
+    // one entry, its own button or link (ACC-UI-041). ArrowDown and ArrowUp move the focus between those, wrapping, Home and
+    // End to the first and the last; Enter and Space are the control's own (a dialog's button opens its dialog).
+    qvt.buttonMenuControls = (menu) => Array.from(menu.querySelectorAll(".q-item"))
+        .map((item) => item.querySelector('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), [tabindex="0"]'))
+        .filter((control) => control && !control.closest("[aria-disabled='true']"));
+    qvt.onButtonMenuKeydown = (event) => {
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+        const menu = event.target && event.target.closest ? event.target.closest(".q-menu.m-button-menu") : null;
+        if (!menu) return;
+        const controls = qvt.buttonMenuControls(menu);
+        if (!controls.length) return;
+        event.preventDefault();
+        const at = controls.findIndex((control) => control === event.target || control.contains(event.target));
+        let next;
+        if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = controls.length - 1;
+        else if (at < 0) next = event.key === "ArrowDown" ? 0 : controls.length - 1;
+        else next = (at + (event.key === "ArrowDown" ? 1 : controls.length - 1)) % controls.length;
+        controls[next].focus();
     };
 
     /* ========== back layers ========== */
@@ -1698,19 +1737,21 @@
 
     // A screen link: setUrl in the shell. An external href (another scheme or host, as a ${} url of a server-static screen can give)
     // is a plain anchor the browser follows. With loadId it loads that container instead; loadMethod "post" (a tree link through a
-    // transition that changes data) sends it as a POST first.
+    // transition that changes data) sends it as a POST first. A target other than _self (target-window="_blank") is the
+    // browser's too: it opens the shell's address in that target, or for a document (renderMode=html-print, a csv or xlsx
+    // export, a saveFilename) the screens' own address, so a print view is the standalone document and not the shell around it.
     component("m-link", {
         name: "mLink",
-        props: { href: { type: String, required: true }, loadId: String, loadMethod: String, confirmation: String, disable: Boolean },
-        template: '<a :href="disable ? undefined : linkHref" :aria-disabled="disable || undefined" :tabindex="disable ? -1 : undefined" @click="go" class="q-link"><slot></slot></a>',
+        props: { href: { type: String, required: true }, loadId: String, loadMethod: String, confirmation: String, disable: Boolean, target: String },
+        template: '<a :href="disable ? undefined : anchorHref" :target="target || undefined" :aria-disabled="disable || undefined" :tabindex="disable ? -1 : undefined" @click="go" class="q-link"><slot></slot></a>',
         methods: {
             go(event) {
                 if (this.disable) { event.preventDefault(); return; }
                 const message = this.confirmation;
-                const linkHref = this.linkHref, loadId = this.loadId;
-                if (message && qvt.confirmClick(event, this.$el, message,
-                        () => !this.disable && this.confirmation === message && this.linkHref === linkHref && this.loadId === loadId)) return;
-                if (this.external) return;
+                const linkHref = this.linkHref, anchorHref = this.anchorHref, loadId = this.loadId;
+                if (message && qvt.confirmClick(event, this.$el, message, () => !this.disable && this.confirmation === message &&
+                        this.linkHref === linkHref && this.anchorHref === anchorHref && this.loadId === loadId)) return;
+                if (this.external || this.inWindow) return;
                 event.preventDefault();
                 if (event.button !== 0) return;
                 if (this.loadId && this.loadId.length > 0) this.$root.loadContainer(this.loadId, this.href, this.loadMethod);
@@ -1720,7 +1761,10 @@
         },
         computed: {
             external() { return moqui.isExternalLink(this.href); },
-            linkHref() { return this.external ? this.href : this.$root.getLinkPath(this.href); }
+            linkHref() { return this.external ? this.href : this.$root.getLinkPath(this.href); },
+            // opened by the browser in its target, not loaded in the shell (a loadId still loads its container)
+            inWindow() { return qvt.opensWindow(this.target) && !(this.loadId && this.loadId.length > 0); },
+            anchorHref() { return this.inWindow && !this.external ? qvt.windowHref(this.href, this.$root, root.location) : this.linkHref; }
         }
     });
 
@@ -2565,10 +2609,12 @@
         }
     });
 
-    // A form that goes to a screen: its fields become the query of the URL.
+    // A form that goes to a screen: its fields become the query of the URL. With a target other than _self (a link's
+    // target-window) the URL opens in that target, as an m-link's does: the screens' own address for a document, else the
+    // shell's. A form with body parameters, which do not go in a URL, stays in the shell.
     component("m-form-link", {
         name: "mFormLink",
-        props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, focusField: String, noValidate: Boolean, bodyParameterNames: Array },
+        props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, focusField: String, noValidate: Boolean, bodyParameterNames: Array, target: String },
         data() { return { fields: Object.assign({}, this.fieldsInitial), fieldsOriginal: Object.assign({}, this.fieldsInitial), buttonClicked: null }; },
         provide() { return { mForm: this }; },
         template:
@@ -2621,7 +2667,11 @@
                 if (btnName && btnValue && btnValue.trim().length) parms.push(encodeURIComponent(btnName) + "=" + encodeURIComponent(btnValue));
                 const parmStr = parms.join("&");
                 const url = this.action.indexOf("?") > 0 ? this.action + "&" + parmStr : this.action + "?" + parmStr;
-                this.$root.setUrl(url, bodyParameters);
+                if (qvt.opensWindow(this.target) && !bodyParameters) root.open(moqui.isExternalLink(url) ? url : qvt.windowHref(url, this.$root, root.location), this.target);
+                else {
+                    if (qvt.opensWindow(this.target)) console.info("m-form-link: " + this.action + " has body parameters, which do not go in a URL, so it opens in the shell and not in its target " + this.target);
+                    this.$root.setUrl(url, bodyParameters);
+                }
             },
             resetForm() { this.fields = Object.assign({}, this.fieldsInitial); },
             clearForm() { this.fields = {}; },
@@ -3234,6 +3284,8 @@
         mixins: [fieldMixin],
         props: { modelValue: [Array, String, Number], options: { type: Array, default: () => [] }, combo: Boolean, allowEmpty: Boolean, multiple: Boolean,
             requiredManualSelect: Boolean, submitOnSelect: Boolean, optionsUrl: String, optionsParameters: Object, optionsLoadInit: Boolean, serverSearch: Boolean,
+            // "get" for a transition declared method="get", which answers no POST: the parameters go in the query
+            optionsMethod: String,
             serverDelay: { type: Number, default: 300 }, serverMinLength: { type: Number, default: 1 }, labelField: { type: String, default: "label" },
             valueField: { type: String, default: "value" }, dependsOn: Object, dependsOptional: Boolean, form: String, fields: Object, tooltip: String,
             label: String, name: String, id: String, disable: Boolean, onSelectGoTo: String,
@@ -3319,7 +3371,8 @@
                     return;
                 }
                 this.loading = true;
-                moqui.request(this.optionsUrl, { method: "POST", params: reqData }).then((result) => {
+                const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
+                moqui.request(this.optionsUrl, { method, params: reqData }).then((result) => {
                     this.loading = false;
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;
@@ -11566,6 +11619,8 @@
         doc.addEventListener("click", qvt.onConfirmClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
+        // a button-menu's arrow keys (ACC-UI-041)
+        doc.addEventListener("keydown", qvt.onButtonMenuKeydown);
         const options = rootOptions(config);
         Object.assign(options.methods, qvt.rootMethods);
         // the shell's render function when it is precompiled, else its template for the compiler build

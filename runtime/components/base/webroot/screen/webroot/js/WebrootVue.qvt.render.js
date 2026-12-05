@@ -8745,19 +8745,20 @@
               ], 8, ["data-state", "data-blocked"]))
             }
         } },
-        "m-link": { hash: "52f8ba4d", make: function (Vue) {
+        "m-link": { hash: "b796de11", make: function (Vue) {
             const { renderSlot: _renderSlot, openBlock: _openBlock, createElementBlock: _createElementBlock } = Vue
 
             return function render(_ctx, _cache) {
               return (_openBlock(), _createElementBlock("a", {
-                href: _ctx.disable ? undefined : _ctx.linkHref,
+                href: _ctx.disable ? undefined : _ctx.anchorHref,
+                target: _ctx.target || undefined,
                 "aria-disabled": _ctx.disable || undefined,
                 tabindex: _ctx.disable ? -1 : undefined,
                 onClick: _ctx.go,
                 class: "q-link"
               }, [
                 _renderSlot(_ctx.$slots, "default")
-              ], 8, ["href", "aria-disabled", "tabindex", "onClick"]))
+              ], 8, ["href", "target", "aria-disabled", "tabindex", "onClick"]))
             }
         } },
         "m-list-tree": { hash: "f5d4492", make: function (Vue) {

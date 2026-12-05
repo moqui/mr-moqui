@@ -16,6 +16,29 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" screen-theme-type-enum-id="STT_INTERNAL_QUASAR" default-menu-title="Applications" allow-extra-path="true">
     <!-- NOTE: require-authentication=false so no permission required but in pre-actions if no user logged in goes to login screen -->
 
+    <!-- A document render mode (html-print, xsl-fo, csv, xlsx, text, xml...) is not the shell's: this screen renders only
+        html, so /qapps/...?renderMode=html-print answered the empty wrapper. A GET or HEAD with such a renderMode goes to
+        the same path and query under /apps, where the screens render it; a URL a screen builds as /qapps (a print link in
+        its JSON) works so. The modes the shell and the clients load (html, qvt, qvue, qjs, tui) stay here, and so does a
+        POST, which a redirect would turn into a GET. The location is this request's own path under /apps, never one the
+        request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The answer is a
+        302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's 205), and
+        sendRedirectAndStopRender then stops the render. -->
+    <always-actions><script><![CDATA[
+        const qappsMode = String(ec.web.parameters.renderMode || '')
+        const qappsRequest = ec.web.request
+        if (qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode) && qappsRequest &&
+                ['GET', 'HEAD'].includes(String(qappsRequest.method || '').toUpperCase())) {
+            const match = /^\/qapps(\/[^?#]*)?$/.exec(String(qappsRequest.requestURI || ''))
+            if (match) {
+                const query = String(qappsRequest.queryString || '')
+                const location = '/apps' + (match[1] || '') + (query ? '?' + query : '')
+                ec.web.response.sendRedirect(location)
+                sri.sendRedirectAndStopRender(location)
+            }
+        }
+    ]]></script></always-actions>
+
     <!-- The settings of the qvt client for the desktop client's bundled shell (plans/archive/Mobile-Desktop.md, MD3), which signs
         in by key and has no /qapps page to carry them: what this page writes (QvtConfig.js), under this screen's theme
         type, with no session token or page trace, for the runtime build of Vue, and server: {name, moquiVersion,

@@ -64,6 +64,7 @@ return function render(_ctx, _cache) {
       dense: "",
       unelevated: "",
       "no-caps": "",
+      "content-class": "m-button-menu",
       "toggle-aria-label": _ctx.ec.resource.expand('Menu of ${productName}',{'productName':()=>(_ctx.$mq.inMap((_ctx.product),'productName')?_ctx.$mq.inMap((_ctx.product),'productName',true):(_ctx.productName))}),
       class: "m-btn-tonal text-primary"
     }, {
@@ -76,10 +77,7 @@ return function render(_ctx, _cache) {
       default: _withCtx(() => [
         _createVNode(_component_q_list, null, {
           default: _withCtx(() => [
-            _createVNode(_component_q_item, {
-              clickable: "",
-              tabindex: "-1"
-            }, {
+            _createVNode(_component_q_item, { class: "m-button-menu-item" }, {
               default: _withCtx(() => [
                 _createVNode(_component_q_item_section, null, {
                   default: _withCtx(() => [
@@ -104,8 +102,7 @@ return function render(_ctx, _cache) {
             ((_ctx.qty > 3))
               ? (_openBlock(), _createBlock(_component_q_item, {
                   key: 0,
-                  clickable: "",
-                  tabindex: "-1"
+                  class: "m-button-menu-item"
                 }, {
                   default: _withCtx(() => [
                     _createVNode(_component_q_item_section, null, {
@@ -127,8 +124,7 @@ return function render(_ctx, _cache) {
             ((_ctx.qty <= 3))
               ? (_openBlock(), _createBlock(_component_q_item, {
                   key: 1,
-                  clickable: "",
-                  tabindex: "-1"
+                  class: "m-button-menu-item"
                 }, {
                   default: _withCtx(() => [
                     _createVNode(_component_q_item_section, null, {
