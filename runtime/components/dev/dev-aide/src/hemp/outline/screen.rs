@@ -387,12 +387,34 @@ fn form_path(node: &OutlineNode, name: &str) -> Option<Vec<usize>> {
     node.children.iter().find_map(|item| form_path(item, name))
 }
 
-/// `text`, an outline of `component`, with its `prototype` link to the screen `artifact` (an old link to a screen that
-/// is not there, `old`, taken out) and each element of `elements` linked to the form made for it.
+/// Each element of an outline with the index id of each form or transition its `implements` links name.
+fn element_parts(outline: &OutlineNode) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut stack = vec![outline];
+    while let Some(node) = stack.pop() {
+        if node.name == "element" {
+            if let Some(id) = node.attr("id") {
+                for link in node.children.iter().filter(|link| link.name == "link") {
+                    if let (Some("implements"), Some(part)) = (link.attr("type").map(str::trim), link.attr("artifact"))
+                    {
+                        found.push((id.to_string(), part.trim().to_string()));
+                    }
+                }
+            }
+        }
+        stack.extend(node.children.iter());
+    }
+    found
+}
+
+/// `text`, an outline of `component`, with its `prototype` link to the screen `artifact` and each element of
+/// `elements` linked to the form made for it. An old link to a screen that is not there, `old`, is taken out, with the
+/// elements' `implements` links into that screen's forms and transitions, which went with it (a screen made again at
+/// the same path has new forms, linked again). A link that is there already is left as it is.
 ///
 /// # Errors
 ///
-/// Returns an error when the outline already has the link or an element is not there.
+/// Returns an error when the outline already has the prototype link or an element is not there.
 pub(crate) fn with_prototype_text(
     text: &str,
     component: &str,
@@ -409,7 +431,23 @@ pub(crate) fn with_prototype_text(
             old.kind,
             &LinkTarget::Artifact(old.artifact.clone()),
         )?;
+        let location = old.artifact.split_once(':').map_or("", |(_, location)| location);
+        let parts = [format!("form:{location}#"), format!("transition:{location}#")];
+        let gone: Vec<(String, String)> = element_parts(&outline_of(&current)?)
+            .into_iter()
+            .filter(|(_, part)| parts.iter().any(|prefix| part.starts_with(prefix.as_str())))
+            .collect();
+        for (element, part) in gone {
+            current = remove_link_text(
+                &current,
+                component,
+                Some(&element),
+                "implements",
+                &LinkTarget::Artifact(part),
+            )?;
+        }
     }
+    let mut have = element_parts(&outline_of(&current)?);
     current = add_link_text(
         &current,
         component,
@@ -418,6 +456,9 @@ pub(crate) fn with_prototype_text(
         &LinkTarget::Artifact(artifact.to_string()),
     )?;
     for (element, form) in elements {
+        if have.iter().any(|(id, part)| id == element && part == form) {
+            continue;
+        }
         current = add_link_text(
             &current,
             component,
@@ -425,6 +466,7 @@ pub(crate) fn with_prototype_text(
             "implements",
             &LinkTarget::Artifact(form.clone()),
         )?;
+        have.push((element.clone(), form.clone()));
     }
     Ok(current)
 }

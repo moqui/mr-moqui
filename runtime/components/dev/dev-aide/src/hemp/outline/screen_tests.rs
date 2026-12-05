@@ -87,6 +87,32 @@ fn create_screen_makes_the_screen_with_its_tag_and_the_outline_its_prototype_lin
         replaced.contains(other) && !replaced.contains(&format!("artifact=\"{SCREEN}\"")),
         "{replaced}"
     );
+    // the forms of the screen that is gone go with it
+    assert!(!replaced.contains(&format!("form:{LOCATION}#")), "{replaced}");
+    // made again at the same path: the prototype and the form's link once each
+    let remade = with_prototype_text(&new_outline, "site", SCREEN, Some(&link), &forms).unwrap();
+    assert_eq!(remade.matches(&format!("artifact=\"{SCREEN}\"")).count(), 1, "{remade}");
+    assert_eq!(
+        remade
+            .matches(&format!("artifact=\"form:{LOCATION}#PackedQuantitiesForm2\""))
+            .count(),
+        1,
+        "{remade}"
+    );
+    // a link that is there already is not added twice
+    assert_eq!(
+        with_prototype_text(
+            &outline_text,
+            "site",
+            SCREEN,
+            None,
+            &[forms[0].clone(), forms[0].clone()]
+        )
+        .unwrap()
+        .matches("PackedQuantitiesForm2")
+        .count(),
+        1
+    );
 }
 
 #[test]
