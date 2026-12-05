@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Story editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Process Story › Edit (plans/Dev-HEMP.md §5, H34, H17): one story's sentences as rows,
+        each activity edited in its row, rows added, moved, cut, copied, moved to another story, made a detailed story,
+        deleted and restored, with the detailed story and the objectives of an activity in dialogs. Every write is given
+        the story's hash as read, so a change saved by someone else first is refused.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/AddActivity.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Detail.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Objectives.xml"/>
+    <section id="sq7dk" title="Head">
+        <element id="eu2mc" kind="field" label="Component">
+            <shows>the component whose stories are edited, the site component first; the story's file with Text, and
+                read only with the reason for an upstream set</shows>
+            <interaction>another component picked and Show clicked</interaction>
+            <response>its stories, with no story picked</response>
+            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+        </element>
+        <element id="eh5vr" kind="label" label="Story">
+            <shows>the story's title, whether it is a story or a time flow, and its reference; View, and in More its title
+                and description, Rename, New actor, Add period (a time flow) and Paste at the end</shows>
+            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
+            <link type="designs" ref="story/GatherRequirements#acowv"/>
+        </element>
+        <element id="eir2g" kind="form" label="Filters">
+            <interaction>an actor picked, a text recorded or a state picked, and Find clicked</interaction>
+            <response>only the activities that pass the filters; Show every row takes the filters off</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryFilter"/>
+            <link type="designs" ref="story/GatherRequirements#abpg4"/>
+            <link type="designs" ref="story/GatherRequirements#alsgp"/>
+            <field id="fm3xq" label="Actor"><description>the actors the story names</description></field>
+            <field id="fk8tz" label="Text"><description>a text in the sentence, any case</description></field>
+            <field id="fw1jd" label="State"><description>the activity's derived state, where the rows have one</description></field>
+        </element>
+        <element id="e4hsg" kind="table" label="Clipboard">
+            <shows>the activities cut or copied, the story they are from, and whether Paste moves them or adds copies</shows>
+            <interaction>Paste at the end, or Clear</interaction>
+            <response>the activities below the last row, or the clipboard emptied</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#ClipboardItems"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+        </element>
+    </section>
+    <section id="sbn6w" title="Rows">
+        <element id="ey3l5" kind="table" label="Story rows">
+            <shows>each row in the file's order: an activity's number (2a in an alternate flow), its actors, condition,
+                action and phase, its period in a time flow, its derived state where it has one, and its detailed story;
+                a paragraph break and a period as rows of their own; and a last, empty row</shows>
+            <interaction>an activity's fields changed and Save clicked, or the last row filled and Add clicked; Move up
+                and Move down; Paragraph and Paste in the last row</interaction>
+            <response>the story saved with the one change; a refusal or the save's problems shown</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:any"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
+            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <field id="fp4ce" label="Actors"><description>the actors the activity names, from the component's Actor
+                Definitions</description></field>
+            <field id="fy0gh" label="Condition"><description>when it happens, optional, shown in italics</description></field>
+            <field id="fs6vn" label="Action"><description>what the actor does, an active verb phrase</description></field>
+            <field id="fc2kb" label="Phase"><description>for trimming scope: now, next, later or a name of the
+                team's</description></field>
+            <field id="fd9ra" label="Period"><description>a time flow's period</description></field>
+        </element>
+        <element id="eb459" kind="button" label="More of a row">
+            <interaction>Add below, Paragraph below, Paste below, Alternate flow, Detailed story, Objectives, Remove period
+                or Delete</interaction>
+            <response>an activity added below the row or in its alternate flow (a dialog), a break or the clipboard put
+                below it, the dialogs of its detailed story and its objectives, or the row deleted</response>
+            <link type="designs" ref="story/GatherRequirements#atelo"/>
+            <link type="designs" ref="story/GatherRequirements#ae3dv"/>
+            <link type="designs" ref="story/GatherRequirements#aslet"/>
+        </element>
+        <element id="eyyg4" kind="form" label="Detailed story">
+            <shows>the activity and its detailed story</shows>
+            <interaction>a story of any component picked, or a new one made, or the detailed story cleared</interaction>
+            <response>the high-level activity names the story; a loop of detailed stories is refused with the loop
+                named</response>
+            <link type="designs" ref="story/GatherRequirements#a08v4"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj"/>
+        </element>
+        <element id="e8vhh" kind="form" label="Objectives of the activity">
+            <shows>every objective of the business case, those the activity serves checked</shows>
+            <interaction>objectives checked and Save clicked</interaction>
+            <response>the business case links exactly the objectives checked to the activity</response>
+            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="designs" ref="story/GatherRequirements#asyg9"/>
+        </element>
+        <element id="evjgx" kind="button" label="Selected rows">
+            <interaction>rows selected, then Cut, Copy, Copy to, Move to, Make a detailed story or Delete</interaction>
+            <response>the activities on the clipboard; copied or moved to a story of this or another component below a
+                row of it, a moved activity keeping its id and every link and tag to it rewritten; made a detailed story
+                that a new high-level activity names; or deleted, an activity left as its tombstone</response>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#deleteRows:any"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <link type="designs" ref="story/GatherRequirements#ajs4m"/>
+        </element>
+        <element id="e63rh" kind="table" label="Deleted activities">
+            <shows>the activities deleted, each with its sentence as it was</shows>
+            <interaction>Restore</interaction>
+            <response>the activity back where it was</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#RemovedActivities"/>
+            <link type="designs" ref="story/GatherRequirements#aslet"/>
+        </element>
+    </section>
+</screen-outline>

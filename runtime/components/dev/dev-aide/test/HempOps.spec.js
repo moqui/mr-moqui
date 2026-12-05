@@ -4,7 +4,8 @@
 // links and tags that name it in both components, renames its analysis with it and leaves an alias; an activity moved
 // to another component's story keeps its id and links and records where it was; a pasted copy has a new id and no
 // links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
-// read at is refused once the story changed. The features run in order on the same files. No screen is rendered.
+// read at is refused once the story changed. The features run in order on the same files. The last renders the story
+// editor once, in the terminal's mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -219,5 +220,32 @@ feature("a delete leaves a tombstone with its content, and Restore drops the mar
             '<activity id="a3col" actors="Carrier" detail="hops-base:story/Returns"><action>collects the shipment</action></activity>'
         )
         !story.includes("removed")
+    }
+})
+
+// The story editor (Requirements/Stories/Edit.xml), rendered once, in the terminal's mode, which has its row-selection:
+// its head (the help link, the file with Text), each activity edited in its row, a detailed story in another component
+// linked, the new row, the selection's actions, every write given the hash the story was read at, and a deleted activity
+// with Restore. Its operations are the features above.
+feature("the story editor shows the rows to edit, the selection, the deleted activities and the hash it read", {
+    expect() {
+        site("delete#HempRows", {story: "Fulfilment", keys: ["a1ord"]}).saved.length == 1
+        const hash = site("get#HempStory", {story: "Fulfilment"}).hash
+        const page = ec.screen
+            .makeTest()
+            .rootScreen("component://dev-aide/screen/DevAide.xml")
+            .renderMode("tui")
+            .render("Requirements/Stories/Edit", {component: "hops-site", rootId: ROOT, story: "Fulfilment"}, null)
+        const out = String(page.output)
+        page.status == 200 && page.errorMessages.length == 0
+        !out.includes("Error rendering") && !out.includes("Exception in render")
+        out.includes('"button":"About Process Stories"')
+        out.includes("hops-site/hemp/story/Fulfilment.xml")
+        out.includes('"name":"actionText"') && out.includes('"value":"collects the shipment"')
+        out.includes('"text":"Returns (hops-base)"')
+        out.includes('"rowSelection":{"idField":"key","listMode":"true","parameter":"keys"}')
+        out.includes('"text":"Add"') && out.includes('"text":"Make detailed story"')
+        out.includes("moveRow?component=hops-site&rootId=" + ROOT + "&story=Fulfilment&key=a3col&direction=up&hash=" + hash)
+        out.includes("Customer places an order.") && out.includes("restoreActivity?")
     }
 })

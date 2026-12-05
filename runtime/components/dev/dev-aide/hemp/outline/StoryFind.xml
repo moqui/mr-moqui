@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#createStory:any"/>
             <link type="designs" ref="story/GatherRequirements#atmpg"/>
             <link type="designs" ref="story/GatherRequirements#a5fnj"/>
+            <link type="target" ref="outline/StoryEditor"/>
             <field id="fu5nh" label="Title"><description>the story's title; a detailed story's is its high-level
                 activity's sentence</description></field>
             <field id="fa8yv" label="Kind"><description>a story, or a time flow of activities by period</description></field>
@@ -46,6 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#StoryTree"/>
             <link type="designs" ref="story/GatherRequirements#a08v4"/>
             <link type="designs" ref="story/GatherRequirements#axxjj"/>
+            <link type="target" ref="outline/StoryEditor"/>
         </element>
     </section>
 </screen-outline>
