@@ -42,13 +42,18 @@ pub(crate) struct FlowEdge {
     pub to: Reference,
 }
 
-/// A Mermaid node id of a name: letters, digits and `_`.
+/// A Mermaid node id of a name: its letters and digits as they are, and every other byte `_` and its two hex digits,
+/// so two names never share an id (`Pack-List` is `n_Pack_2DList`, `Pack_List` is `n_Pack_5FList`).
 fn node_id(prefix: &str, name: &str) -> String {
-    let safe: String = name
-        .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-        .collect();
-    format!("{prefix}_{safe}")
+    let mut id = format!("{prefix}_");
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            id.push(char::from(byte));
+        } else {
+            id.push_str(&format!("_{byte:02X}"));
+        }
+    }
+    id
 }
 
 /// Text in a Mermaid label's quotes.
@@ -80,7 +85,7 @@ pub(crate) fn flow_mermaid(component: &str, nodes: &[(String, String)], edges: &
             }
             id
         } else {
-            let id = node_id("x", &format!("{target_component}_{name}"));
+            let id = node_id("x", &format!("{target_component}:{name}"));
             if outside.insert(id.clone()) {
                 lines.push(format!(
                     "    {id}([\"{}: {}\"])",

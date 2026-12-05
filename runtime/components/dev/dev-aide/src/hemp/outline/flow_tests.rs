@@ -44,8 +44,8 @@ fn the_screen_flow_is_mermaid_of_the_targets_with_an_outside_screen_named_with_i
     n_Pack[\"Pack #quot;open#quot;\"]
     n_Ship[\"Ship\"]
     n_Pack -->|\"Pack\"| n_Ship
-    x_base_Track([\"base: Track\"])
-    n_Ship -->|\"Track {x}\"| x_base_Track
+    x_base_3ATrack([\"base: Track\"])
+    n_Ship -->|\"Track {x}\"| x_base_3ATrack
     n_Gone[\"Gone (not there)\"]
     n_Ship --> n_Gone"
     );
@@ -66,4 +66,19 @@ fn the_screen_flow_is_mermaid_of_the_targets_with_an_outside_screen_named_with_i
     assert_eq!((summary.sections, summary.elements, summary.fields), (1, 2, 2));
     assert_eq!(summary.targets.len(), 1);
     assert_eq!(summary.targets[0].1.to_string(), "site:outline/Ship");
+}
+
+#[test]
+fn two_outline_names_never_share_a_node() {
+    assert_eq!(node_id("n", "Pack-List"), "n_Pack_2DList");
+    assert_eq!(node_id("n", "Pack_List"), "n_Pack_5FList");
+    let nodes = vec![
+        ("Pack-List".to_string(), "A".to_string()),
+        ("Pack_List".to_string(), "B".to_string()),
+    ];
+    let mermaid = flow_mermaid("site", &nodes, &[]);
+    assert!(
+        mermaid.contains("n_Pack_2DList[\"A\"]") && mermaid.contains("n_Pack_5FList[\"B\"]"),
+        "{mermaid}"
+    );
 }
