@@ -174,25 +174,39 @@ fn get_data_mapping(
         }
     }
     rows.sort_by(|a, b| (&a.0.entity, &a.0.field, &a.0.from).cmp(&(&b.0.entity, &b.0.field, &b.0.from)));
-    // whether each field is in the model: the index's, once a field, for an indexed set
+    // whether each field is in the model: the index's, in one query, for the fields an indexed set's design names
     let mut exists: HashMap<String, Option<bool>> = HashMap::new();
-    let built = moqui_devkit::index::is_built(&context.factory);
-    for (mapping, other, _) in &rows {
-        if exists.contains_key(&mapping.artifact) {
-            continue;
-        }
-        let known = if built && other.indexed {
-            match moqui_devkit::index::describe(&context.factory, &mapping.artifact) {
-                Ok(row) => Some(row.is_some()),
-                Err(err) => {
-                    tracing::error!("HEMP data mapping: {} was not looked up: {err}", mapping.artifact);
-                    None
+    let asked_ids: Vec<String> = rows
+        .iter()
+        .filter(|(_, other, _)| other.indexed)
+        .map(|(mapping, _, _)| mapping.artifact.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !asked_ids.is_empty() && moqui_devkit::index::is_built(&context.factory) {
+        use moqui_core::entity::Condition;
+        let found = context.facade.find("moqui.devtools.DevArtifact").and_then(|find| {
+            find.disable_authz()
+                .condition(Condition::is_in(
+                    "artifactId",
+                    asked_ids.iter().map(|id| Value::string(id.as_str())).collect(),
+                ))
+                .select_field("artifactId")
+                .list()
+        });
+        match found {
+            Ok(found) => {
+                let have: std::collections::HashSet<String> = found
+                    .iter()
+                    .filter_map(|row| row.get("artifactId").map(moqui_lib::object::to_plain_string))
+                    .collect();
+                for id in asked_ids {
+                    let known = have.contains(&id);
+                    exists.insert(id, Some(known));
                 }
             }
-        } else {
-            None
-        };
-        exists.insert(mapping.artifact.clone(), known);
+            Err(err) => tracing::error!("HEMP data mapping: the index was not read: {err}"),
+        }
     }
     let mut entities: BTreeMap<String, (usize, std::collections::BTreeSet<String>)> = BTreeMap::new();
     let mapped: Vec<Json> = rows

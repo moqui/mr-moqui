@@ -50,7 +50,7 @@ use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{self, comments, Locator, Op, OutlineNode};
 
 use super::changes::{self, FileChange};
-use super::links::{add_link_text, kind_in, link_allowed, remove_link_text, LinkTarget};
+use super::links::{add_link_text, has_link, kind_in, link_allowed, remove_link_text, LinkTarget};
 use super::{outline_of, Loaded, Set};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
@@ -692,10 +692,10 @@ pub(crate) fn plan(
         ))
     })?;
     check_built(link_type, from, built)?;
-    let new_hemp = match add_link_text(&hemp.text, component, id, link_type, &built.target()) {
-        Ok(new) => new,
-        Err(err) if err.to_string().ends_with("is there already") => hemp.text.clone(),
-        Err(err) => return Err(err),
+    let new_hemp = if has_link(&outline, component, id, link_type, &built.target())? {
+        hemp.text.clone()
+    } else {
+        add_link_text(&hemp.text, component, id, link_type, &built.target())?
     };
     let new_target = tagged(target, built, &reference.to_string(), line)?;
     let mut out = Vec::new();
@@ -982,7 +982,7 @@ fn component_dirs(context: &Context, set: &Set) -> Vec<(String, String)> {
     dirs
 }
 
-/// The most files a search of a component's directory reads.
+/// The most files a search of one component's directory collects and reads.
 const SEARCH_LIMIT: usize = 2_000;
 
 /// The file of the artifact `id` among the files of the components of `set`'s root, with no index row to go by.
@@ -1033,16 +1033,20 @@ fn search(context: &Context, set: &Set, id: &str) -> Result<Located, LibError> {
             )))
         }
     };
-    let mut read = 0;
-    for (_, dir) in &dirs {
+    for (component, dir) in &dirs {
         let mut files = Vec::new();
-        collect(&root.path.join(in_component(dir, subdir)), suffix, &mut files);
+        if collect(
+            &root.path.join(in_component(dir, subdir)),
+            suffix,
+            SEARCH_LIMIT,
+            &mut files,
+        ) {
+            tracing::warn!(
+                "HEMP built-for link: {component} has over {SEARCH_LIMIT} {suffix} files; the rest were not searched"
+            );
+        }
         files.sort();
         for file in files {
-            read += 1;
-            if read > SEARCH_LIMIT {
-                break;
-            }
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
@@ -1059,19 +1063,26 @@ fn search(context: &Context, set: &Set, id: &str) -> Result<Located, LibError> {
     )))
 }
 
-/// The files under `dir` whose names end with `suffix`.
-fn collect(dir: &Path, suffix: &str, into: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            collect(&path, suffix, into);
-        } else if path.to_string_lossy().ends_with(suffix) {
-            into.push(path);
+/// The files under `dir` whose names end with `suffix`, at most `limit`: the walk stops there and answers true.
+fn collect(dir: &Path, suffix: &str, limit: usize, into: &mut Vec<std::path::PathBuf>) -> bool {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&at) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                stack.push(path);
+            } else if path.to_string_lossy().ends_with(suffix) {
+                if into.len() >= limit {
+                    return true;
+                }
+                into.push(path);
+            }
         }
     }
+    false
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

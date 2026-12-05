@@ -420,8 +420,14 @@ pub(crate) fn data_model_text(
             })
         }
         Place::Own => {
-            let element = entity_element(&outline, &["entity"])
+            let element = entity_element(&outline, &["entity", "view-entity"])
                 .ok_or_else(|| LibError::new(format!("{full} is not defined in {location}")))?;
+            if element.name == "view-entity" && field.is_some() {
+                return Err(LibError::new(format!(
+                    "{full} is a view entity: its fields are aliases of its members' fields; add the alias in the \
+                     entity modeler, and link the statement to the view entity or to the member's field"
+                )));
+            }
             match field {
                 None => Ok(Made {
                     text,
@@ -766,15 +772,132 @@ fn update_data_statement(
     edit.save(&context, new)
 }
 
+/// The field types Add to data model makes a field of (the entity definition's own, mr-entity-definition.xsd).
+pub(crate) const FIELD_TYPES: &[&str] = &[
+    "id",
+    "id-long",
+    "text-indicator",
+    "text-short",
+    "text-medium",
+    "text-intermediate",
+    "text-long",
+    "text-very-long",
+    "date-time",
+    "time",
+    "date",
+    "number-integer",
+    "number-float",
+    "number-decimal",
+    "currency-amount",
+    "currency-precise",
+    "binary-very-long",
+];
+
+/// Whether `name` is an identifier: a letter or `_` first, then letters, digits and `_`.
+pub(crate) fn valid_identifier(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Refuse an entity name that is not a package and a name of identifiers (`my.site.Pack`).
+pub(crate) fn check_entity_name(full: &str) -> Result<(), LibError> {
+    if full.contains('.') && full.split('.').all(valid_identifier) {
+        Ok(())
+    } else {
+        Err(LibError::new(format!(
+            "{full} is no entity name: its package and its name, letters, digits and _ (my.site.Pack)"
+        )))
+    }
+}
+
+/// Refuse a field type that is not one of [`FIELD_TYPES`]; empty is the default, text-medium.
+pub(crate) fn check_field_type(field_type: &str) -> Result<(), LibError> {
+    let field_type = field_type.trim();
+    if field_type.is_empty() || FIELD_TYPES.contains(&field_type) {
+        Ok(())
+    } else {
+        Err(LibError::new(format!(
+            "{field_type} is no field type: {}",
+            FIELD_TYPES.join(", ")
+        )))
+    }
+}
+
+/// The most entity files a scan of a component's `entity/` reads for an entity's definition.
+const ENTITY_SCAN_LIMIT: usize = 500;
+
+/// The file of the design's component (its path in the set's root) that defines the entity `full` (an `entity` or a
+/// `view-entity`): the index's row when the index has it and its file is in the component (moved to the set's root
+/// when that is a worktree of the row's), else a scan of the component's `entity/` files, bounded.
+fn own_entity_file(context: &Context, set: &Set, full: &str) -> Option<String> {
+    let in_component = |relative: &str| set.dir.is_empty() || relative.starts_with(&format!("{}/", set.dir));
+    if moqui_devkit::index::is_built(&context.factory) {
+        if let Ok(Some(row)) = moqui_devkit::index::describe(&context.factory, &format!("entity:{full}")) {
+            if let Some((root, relative)) = crate::roots::locate(&context.roots, std::path::Path::new(&row.path)) {
+                let same_root = root.id == set.root_id
+                    || context
+                        .root(&set.root_id)
+                        .is_ok_and(|own| own.worktree_of.as_deref() == Some(root.id.as_str()));
+                if same_root && in_component(&relative) {
+                    return Some(relative);
+                }
+            }
+            if set.indexed {
+                return None;
+            }
+        }
+    }
+    let root = context.root(&set.root_id).ok()?;
+    let dir = set.component_dir().join("entity");
+    let mut stack = vec![dir];
+    let mut read = 0;
+    while let Some(at) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&at) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                stack.push(path);
+                continue;
+            }
+            if !path.to_string_lossy().ends_with(".xml") {
+                continue;
+            }
+            read += 1;
+            if read > ENTITY_SCAN_LIMIT {
+                return None;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let defines = outline_of(&text).is_ok_and(|outline| {
+                outline.children.iter().any(|node| {
+                    matches!(node.name.as_str(), "entity" | "view-entity")
+                        && full_entity_name(node).as_deref() == Some(full)
+                })
+            });
+            if defines {
+                return crate::roots::locate(std::slice::from_ref(root), &path).map(|(_, relative)| relative);
+            }
+        }
+    }
+    None
+}
+
 /// Where the entity `full` is for Add to data model in the component of `set`, whose entities file is `file`
 /// (`Place::Own` when that file defines it), and its fields when it is upstream.
 fn place_of(context: &Context, file_text: Option<&str>, full: &str) -> Place {
     if let Some(text) = file_text {
         if outline_of(text).is_ok_and(|outline| {
-            outline
-                .children
-                .iter()
-                .any(|node| node.name == "entity" && full_entity_name(node).as_deref() == Some(full))
+            outline.children.iter().any(|node| {
+                matches!(node.name.as_str(), "entity" | "view-entity")
+                    && full_entity_name(node).as_deref() == Some(full)
+            })
         }) {
             return Place::Own;
         }
@@ -821,27 +944,40 @@ fn add_data_model(
         return Err(LibError::new("pick or name the entity"));
     }
     let full = full_name(&context, &asked);
+    check_entity_name(&full)?;
     let field = text(parameters, "field");
     let field_type = text(parameters, "fieldType");
     let field = Some(field.trim()).filter(|field| !field.is_empty());
     if let Some(field) = field {
-        if !field.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+        if !valid_identifier(field) {
             return Err(LibError::new(format!("{field} is no field name")));
         }
+        check_field_type(&field_type)?;
     }
     let (_, short) = split_entity(&full)?;
-    // the entities file of the design's component, by the entity modeler's rule (crate::site)
+    // the file that defines the entity in the design's component (any file of its entity/, a view entity too), else
+    // the entities file the entity modeler writes an edit to (crate::site)
     let root = context.root(&set.root_id)?;
-    let class = crate::site::class_of(&set.component);
-    let file = crate::site::file_in(
-        root,
-        &set.dir,
-        &set.component,
-        "entity",
-        &format!("{class}Entities.xml"),
-        ".xml",
-        Some(&format!("entity-name=\"{short}\"")),
-    );
+    let file = match own_entity_file(&context, &set, &full) {
+        Some(relative) => crate::site::SiteFile {
+            root_id: set.root_id.clone(),
+            path: relative,
+            component: set.component.clone(),
+            exists: true,
+        },
+        None => {
+            let class = crate::site::class_of(&set.component);
+            crate::site::file_in(
+                root,
+                &set.dir,
+                &set.component,
+                "entity",
+                &format!("{class}Entities.xml"),
+                ".xml",
+                Some(&format!("entity-name=\"{short}\"")),
+            )
+        }
+    };
     let loaded = if file.exists {
         super::read_relative(&context, &file.root_id, &file.path)?
     } else {

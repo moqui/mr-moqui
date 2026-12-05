@@ -200,7 +200,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <column><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>
-            <section name="NewStep" condition="mayWrite"><widgets>
+            <container-dialog id="NewStepDialog" button-text="New step" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                 <form-single name="NewStep" transition="createStep">
                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -209,7 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="text"><default-field title="New step" tooltip="In pseudo code: for each item of the order, reserve the quantity at the facility"><text-area rows="2" cols="70"/></default-field></field>
                     <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                 </form-single>
-            </widgets></section>
+            </container-dialog>
             <section name="RemovedSteps" condition="removedSteps.length"><widgets>
                 <container-box><box-header title="Deleted steps"/><box-body>
                     <form-list name="RemovedStepRows" list="removedSteps" skip-form="true" paginate="false">

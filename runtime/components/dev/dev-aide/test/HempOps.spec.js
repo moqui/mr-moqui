@@ -91,6 +91,9 @@ const MADE = [
     SITE + "story/ScratchSummary.xml",
     SITE + "experience/Customer.xml",
     SITE + "business-case.xml",
+    SITE + "scenario/Scratch.xml",
+    SITE + "board/Talk.excalidraw",
+    "hops-site/test/Scratch.spec.js",
     "hops-site/entity/HopsSiteEntities.xml"
 ]
 
@@ -565,8 +568,24 @@ feature("a story is deleted only while nothing links to it, and an experience st
         )
         site("delete#HempStory", {story: "ScratchSummary"}).saved.length == 1
         read(SITE + "story/ScratchSummary.xml") == null
-        site("delete#HempStory", {story: "Scratch"}).saved.length == 1
+        // the story's scenario goes with it: a board linking the scenario, and a spec's tag naming its step, refuse it
+        fixture().setup(ROOT, {
+            [SITE + "scenario/Scratch.xml"]: `${XML}<test-scenario story="story/Scratch" title="Scratch">
+    <step id="c1aaa"><text>scratch</text></step>
+</test-scenario>
+`,
+            [SITE + "board/Talk.excalidraw"]: `{"elements":[{"id":"x","link":"${TAG}hops-site:scenario/Scratch"}]}`,
+            "hops-site/test/Scratch.spec.js": `// ${TAG} hops-site:scenario/Scratch#c1aaa\nfeature("scratch", {expect() {}})\n`
+        })
+        refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes(
+            "from hops-site:board/Talk"
+        )
+        fixture().setup(ROOT, {[SITE + "board/Talk.excalidraw"]: `{"elements":[]}`})
+        refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes("test/Scratch.spec.js:1")
+        fixture().setup(ROOT, {"hops-site/test/Scratch.spec.js": `feature("scratch", {expect() {}})\n`})
+        site("delete#HempStory", {story: "Scratch"}).saved.length == 2
         read(SITE + "story/Scratch.xml") == null
+        read(SITE + "scenario/Scratch.xml") == null
         site("create#HempExperienceStory", {actor: "Customer", title: "Buying"})
         const read0 = site("get#HempExperience", {actor: "Customer"})
         read0.hash.length > 0
@@ -603,5 +622,17 @@ feature("a write at a stale hash of actors.xml is refused, and a narrative renam
         site("set#HempNarrative", {hash: read1.hash, title: "Mission", newTitle: "Our mission"})
         site("get#HempBusinessCase", {}).narratives == [{title: "Our mission", text: "We ship & pack."}]
         site("get#HempActivityObjectives", {activity: "story/Fulfilment#a3col"}).hash == site("get#HempBusinessCase", {}).hash
+    }
+})
+
+// get#HempActivities over an indexed set (Dev AIDE's own, loaded): from the artifact index when it is built, else its
+// files; a story title matches all of its activities, and the component asked for comes first.
+feature("get#HempActivities matches a story title, the component asked for first", {
+    expect() {
+        const found = call(S + "get#HempActivities", {component: "dev-aide", term: "models data and defines", limit: 50})
+        const references = found.activities.map(row => row.reference)
+        references.includes("dev-aide:story/TechnicalDesign#a5p2b")
+        references.every(reference => reference.startsWith("dev-aide:story/TechnicalDesign#"))
+        call(S + "get#HempActivities", {component: "dev-aide", limit: 3}).activities.every(row => row.component == "dev-aide")
     }
 })

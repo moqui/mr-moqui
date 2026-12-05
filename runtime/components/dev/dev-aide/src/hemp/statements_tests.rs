@@ -238,3 +238,24 @@ fn a_url_query_value_keeps_an_artifact_id_readable() {
     assert_eq!(urlencoding("entity:mantle.party.Party"), "entity:mantle.party.Party");
     assert_eq!(urlencoding("a b&c#d"), "a%20b%26c%23d");
 }
+
+#[test]
+fn entity_names_field_types_and_view_entities_are_checked() {
+    assert!(check_entity_name("my.site.Pack").is_ok());
+    assert!(check_entity_name("Pack").is_err());
+    assert!(check_entity_name("my.site.Pa ck").is_err());
+    assert!(check_entity_name("my..Pack").is_err());
+    assert!(check_field_type("").is_ok() && check_field_type("date-time").is_ok());
+    assert!(check_field_type("varchar(20)").is_err());
+    let view = r#"<entities>
+    <view-entity entity-name="PackView" package="site.pack"><member-entity entity-alias="P" entity-name="site.pack.Pack"/></view-entity>
+</entities>
+"#;
+    let linked = data_model_text(Some(view), LOCATION, "site.pack.PackView", None, &Place::Own).unwrap();
+    assert_eq!(linked.target, "entity:site.pack.PackView");
+    assert_eq!(linked.text, view);
+    let err = data_model_text(Some(view), LOCATION, "site.pack.PackView", Some(("x", "")), &Place::Own)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("is a view entity"), "{err}");
+}

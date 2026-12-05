@@ -697,6 +697,7 @@ pub(crate) fn refuse_named(what: &str, naming: &[serde_json::Value], tags: &[Str
         })
         .collect();
     from.extend(tags.iter().cloned());
+    from.sort();
     from.dedup();
     let shown: Vec<String> = from.iter().take(5).cloned().collect();
     let more = if from.len() > shown.len() {
@@ -734,6 +735,30 @@ fn files_of_story(context: &Context, set: &Set, name: &str) -> Result<Vec<(Strin
     Ok(found)
 }
 
+/// The index ids of the files `gone` (each reference with its text) and of every item in them: what a tag may name.
+pub(crate) fn gone_ids(gone: &[(Reference, String)]) -> Result<Vec<String>, LibError> {
+    let mut ids = Vec::new();
+    for (file, text) in gone {
+        let outline = outline_of(text)?;
+        let component = file.component.clone().unwrap_or_default();
+        if let Some(kind) = super::links::kind_in(&outline, None) {
+            ids.push(file.index_id(kind, &component));
+        }
+        let mut items: Vec<String> = ids_of(&outline).into_iter().collect();
+        items.sort();
+        for id in items {
+            if let Some(kind) = super::links::kind_in(&outline, Some(&id)) {
+                let item = Reference {
+                    id: Some(id),
+                    ..file.clone()
+                };
+                ids.push(item.index_id(kind, &component));
+            }
+        }
+    }
+    Ok(ids)
+}
+
 /// `delete#HempStory`: a whole story removed with the files named for it (its analysis, scenario and review), in one
 /// change set; refused while a live link of another file (another story's `detail`, a design's `designs`, a board) or
 /// an implementation file's tag names it or one of its activities, naming where. The file is in git: its history keeps
@@ -754,17 +779,29 @@ fn delete_story(
     let name = file.name().to_string();
     let own = files_of_story(&context, &set, &name)?;
     let catalog = Catalog::new(&context, &set);
+    // what goes: the story and the files named for it; a link from any other file to one of them refuses the delete
+    let mut gone: Vec<(Reference, String)> = vec![(file.clone(), loaded.text.clone())];
+    for (other, other_loaded) in &own {
+        gone.push((
+            Reference {
+                component: Some(set.component.clone()),
+                path: super::file_ref(other).to_string(),
+                id: None,
+            },
+            other_loaded.text.clone(),
+        ));
+    }
+    let files: Vec<Reference> = gone.iter().map(|(reference, _)| reference.clone()).collect();
     let skip = |component: &str, other: &str| {
         component == set.component && (other == path || own.iter().any(|(own, _)| own == other))
     };
-    let naming = super::read::incoming_links(&context, &catalog, &|reference| reference.file() == file, &skip)?;
-    let mut ids = vec![file.index_id("story", &set.component)];
-    ids.extend(
-        ids_of(&outline_of(&loaded.text)?)
-            .into_iter()
-            .map(|id| format!("activity:{file}#{id}")),
-    );
-    let tags = super::read::tags_naming(&context, &set, &ids);
+    let naming = super::read::incoming_links(
+        &context,
+        &catalog,
+        &|reference| files.contains(&reference.file()),
+        &skip,
+    )?;
+    let tags = super::read::tags_naming(&context, &set, &gone_ids(&gone)?);
     refuse_named(&format!("{file}"), &naming, &tags)?;
     let mut changes = vec![FileChange::remove(
         &set.root_id,

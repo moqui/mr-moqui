@@ -137,8 +137,9 @@ and restored. A statement that designs no activity of the stories is listed afte
 What was made for a statement in the model is its `implements` link to the entity, field, relationship or data file, by
 its exact name in the artifact index (`field:mantle.party.Party.nickname`). **Add to data model** in a statement's Data
 model dialog does the work: pick an entity of the model, or name a new one with its package, and optionally a field (a
-new one, or one the entity has in this component). It is made in the component's entities file, the one the entity
-modeler writes to: a new entity, a new field on the component's own entity, or for an entity of an upstream component
+new one, or one the entity has in this component). It is made in the file of the component that defines the entity
+(a view entity is linked as it is: its fields are aliases), else in the entities file the entity modeler writes to: a
+new entity, a new field on the component's own entity, or for an entity of an upstream component
 an `extend-entity` there (made, or the one there extended) with the new field, since an upstream file is never edited.
 The link and the tag in the entities file are written in one change, and the entity modeler opens on the entity to
 finish it. A field the upstream entity has already is refused: nothing is built for the statement there, and its use is

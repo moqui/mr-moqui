@@ -211,7 +211,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <column><field-ref name="mapsText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>
-            <section name="NewField" condition="mayWrite"><widgets>
+            <container-dialog id="NewFieldDialog" button-text="New field" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                 <form-single name="NewField" transition="createField">
                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -222,7 +222,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                     <field-layout><field-row-big><field-ref name="label"/><field-ref name="description"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
-            </widgets></section>
+            </container-dialog>
             <section name="RemovedFields" condition="removedFields.length"><widgets>
                 <container-box><box-header title="Deleted fields"/><box-body>
                     <form-list name="RemovedFieldRows" list="removedFields" skip-form="true" paginate="false">

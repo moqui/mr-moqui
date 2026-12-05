@@ -289,7 +289,7 @@ fn a_story_named_by_a_live_link_is_not_deleted() {
 
 #[test]
 fn an_activity_choice_matches_its_story_title_sentence_or_reference() {
-    let choice = crate::hemp::read::ActivityChoice {
+    let choice = crate::hemp::read::activities::ActivityChoice {
         reference: "site:story/Fulfil#a1aaa".into(),
         component: "site".into(),
         story: "story/Fulfil".into(),
@@ -297,7 +297,7 @@ fn an_activity_choice_matches_its_story_title_sentence_or_reference() {
         id: "a1aaa".into(),
         sentence: "Packer packs the shipment.".into(),
     };
-    let matches = crate::hemp::read::activity_matches;
+    let matches = crate::hemp::read::activities::activity_matches;
     assert!(matches(&choice, ""));
     assert!(matches(&choice, "packs"));
     assert!(matches(&choice, "fulfil order"));

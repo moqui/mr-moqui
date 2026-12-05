@@ -76,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reference"/><parameter name="story"/><parameter name="title"/>
             <parameter name="kind"><description>story or time-flow.</description></parameter>
             <parameter name="description"/><parameter name="path"/><parameter name="hash"/>
+            <parameter name="actorsHash"><description>The component's actors.xml as read, for create#HempActor.</description></parameter>
             <parameter name="rows" type="List"><description>Maps: key, kind (activity, break, period, supporting),
                 id, actors (ids as written), actorNames, condition, action, phase, detail (as written),
                 detailReference (with its component), removed, was, sentence (Markdown: *condition,* **Actor** action.),
@@ -91,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
                 the story names, for the actor filter.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempActors" type="rust" location="dev_aide::hemp::read::get_actors" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempActors" type="rust" location="dev_aide::hemp::read::files::get_actors" allow-remote="false" read-only="true">
         <description>The Actor Definitions of a component, each with the activities of every story in scope that name
             it.</description>
         <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="showRemoved" type="Boolean"/></in-parameters>
@@ -105,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
                 sentence).</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempRequirements" type="rust" location="dev_aide::hemp::read::get_requirements" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempRequirements" type="rust" location="dev_aide::hemp::read::files::get_requirements" allow-remote="false" read-only="true">
         <description>The Requirement Statements and Ideas to Incorporate of a component, in file order.</description>
         <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="showRemoved" type="Boolean"/></in-parameters>
         <out-parameters>
@@ -118,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
                 reference, summary).</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempBusinessCase" type="rust" location="dev_aide::hemp::read::get_business_case" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempBusinessCase" type="rust" location="dev_aide::hemp::read::files::get_business_case" allow-remote="false" read-only="true">
         <description>The Business Case of a component: title, description, narratives, and the objectives (general
             with detailed ones under them, in file order).</description>
         <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="showRemoved" type="Boolean"/></in-parameters>
@@ -133,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
                 parentId, reference, links (each linked activity with its sentence as summary).</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempActivityObjectives" type="rust" location="dev_aide::hemp::read::get_activity_objectives" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempActivityObjectives" type="rust" location="dev_aide::hemp::read::files::get_activity_objectives" allow-remote="false" read-only="true">
         <description>The Objectives of an activity dialog: every live objective of the component's business case, with
             whether it links to the activity.</description>
         <in-parameters>
@@ -152,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
                 linked.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempExperience" type="rust" location="dev_aide::hemp::read::get_experience" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempExperience" type="rust" location="dev_aide::hemp::read::files::get_experience" allow-remote="false" read-only="true">
         <description>The Experience Stories of a component; with actor, that story's paragraphs too.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
@@ -169,7 +170,7 @@ along with this software (see the LICENSE.md file). If not, see
                 links.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempActivities" type="rust" location="dev_aide::hemp::read::get_activities" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempActivities" type="rust" location="dev_aide::hemp::read::activities::get_activities" allow-remote="false" read-only="true">
         <description>The activities a link from the component may name (the activity pickers): the live activities of
             the stories of every set in scope, the component's own first, those whose story title or sentence has term
             (any case), bounded by limit; from the artifact index for the indexed sets when it is built (one query) and
@@ -190,7 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="truncated" type="Boolean"><description>More activities matched than limit.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempLinks" type="rust" location="dev_aide::hemp::read::get_links" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempLinks" type="rust" location="dev_aide::hemp::read::links::get_links" allow-remote="false" read-only="true">
         <description>The links of a HEMP item or file both ways: its own, every link in the HEMP files and boards of
             the sets in scope that names it, and the implementation files whose tag names it (from the index, for an
             indexed set).</description>
@@ -202,6 +203,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
             <parameter name="reference"/><parameter name="summary"/>
+            <parameter name="hash"><description>The item's file as read, given back with add#HempLink and
+                remove#HempLink.</description></parameter>
             <parameter name="outgoing" type="List"><description>Maps: type, attribute (ref, artifact, file, actors,
                 detail), target (as written), reference (with its component), summary.</description></parameter>
             <parameter name="incoming" type="List"><description>Maps: type, from (the item's reference), summary,
@@ -737,7 +740,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
             <parameter name="type" required="true"><description>objective, requires, incorporates, experience, analysed,
-                existing, designs, target, maps, prototype, implements, code, spec, tests, reviews.</description></parameter>
+                existing, designs, target, maps, tests, reviews. A built-for type (implements, prototype, spec, code) is
+                refused: link#HempBuilt writes it with its tag.</description></parameter>
             <parameter name="ref"/><parameter name="artifact"/><parameter name="file"/>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>

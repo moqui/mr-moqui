@@ -206,7 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="createActor">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('create#HempActor', {component, rootId, name: actorName || '', nature: nature || '', description: actorDescription || ''})
+                .write('create#HempActor', {component, rootId, hash: actorsHash || '', name: actorName || '', nature: nature || '', description: actorDescription || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -299,6 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
                             <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="actorsHash" from="storyRead.actorsHash"><default-field><hidden/></default-field></field>
                             <field name="actorName"><default-field title="Name"><text-line size="30"/></default-field></field>
                             <field name="nature"><default-field title="Nature"><drop-down no-current-selected-key="person">
                                 <option key="person" text="Person"/><option key="organization" text="Organization"/><option key="system" text="Another system"/></drop-down></default-field></field>

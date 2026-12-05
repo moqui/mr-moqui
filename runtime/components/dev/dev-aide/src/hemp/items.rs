@@ -907,12 +907,7 @@ fn delete_experience_story(
         &|reference| reference.file() == file,
         &|owner, other| owner == component && other == path,
     )?;
-    let mut ids = vec![file.index_id("experience", &edit.set.component)];
-    ids.extend(
-        super::ids_of(&outline_of(&loaded.text)?)
-            .into_iter()
-            .map(|id| format!("paragraph:{file}#{id}")),
-    );
+    let ids = super::story::gone_ids(&[(file.clone(), loaded.text.clone())])?;
     let tags = super::read::tags_naming(&context, &edit.set, &ids);
     super::story::refuse_named(&file.to_string(), &naming, &tags)?;
     changes::commit(
