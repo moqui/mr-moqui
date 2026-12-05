@@ -163,7 +163,7 @@ fn a_link_or_tag_to_nothing_is_broken_and_one_into_a_component_not_loaded_is_not
     assert!(at("Pack.xml", 7).contains("does not exist"), "{}", at("Pack.xml", 7));
     assert!(at("Pack.xml", 6).contains("mantle"), "{}", at("Pack.xml", 6));
     assert!(
-        at("Pack.xml", 5).contains("mantle-usl, which is not loaded"),
+        at("Pack.xml", 5).contains("mantle-usl is not loaded"),
         "{}",
         at("Pack.xml", 5)
     );
@@ -403,6 +403,51 @@ fn a_files_text_has_its_duplicate_ids_wrong_link_types_ideas_and_sentences() {
         "{\"elements\": [",
     );
     assert_eq!(rules(&board).first().map(|rule| rule.0), Some("hemp.board"));
+}
+
+/// The links of one file into one package not loaded are one warning, with their count and the first one's column;
+/// another package's are another; a tombstone's children are not checked.
+#[test]
+fn links_into_one_package_not_loaded_are_one_warning_a_file() {
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/outline/Pack.xml",
+            r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+    <field id="f1aa"><link type="maps" artifact="field:mantle.order.OrderHeader.statusId"/></field>
+    <field id="f2aa"><link type="maps" artifact="field:mantle.order.OrderItem.quantity"/></field>
+    <field id="f3aa"><link type="maps" artifact="field:mantle.order.OrderItem.productId"/></field>
+    <field id="f4aa"><link type="maps" artifact="field:mantle.party.Party.partyId"/></field>
+</element></section></screen-outline>"#,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.unverifiable", "Pack.xml", 2),
+            ("hemp.unverifiable", "Pack.xml", 5)
+        ],
+        "{problems:#?}"
+    );
+    assert!(
+        problems[0]
+            .message
+            .ends_with("anything in mantle.order, so it is not verifiable (and 2 more links into it in this file)"),
+        "{problems:#?}"
+    );
+    assert_eq!(problems[0].column, 22);
+    let story = file_problems(
+        "/c/my-site/hemp/story/F.xml",
+        "component://my-site/hemp/story/F.xml",
+        "my-site",
+        r#"<process-story title="F"><activity id="a1aa" removed="true"><action>Enters it</action></activity>
+</process-story>"#,
+    );
+    assert!(story.is_empty(), "{story:#?}");
 }
 
 #[test]

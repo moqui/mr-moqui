@@ -210,6 +210,82 @@ pub fn lookup(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<Look
     })
 }
 
+/// Up to `limit` artifacts of `kinds` in the rows whose short name is `short`, in one bounded query.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn with_short_name(
+    factory: &Arc<ExecutionContextFactory>,
+    kinds: &[&str],
+    short: &str,
+    limit: usize,
+) -> Result<Vec<ArtifactRow>, Error> {
+    ensure(factory)?;
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let _lifted = fence::lift();
+    Ok(facade
+        .find(ARTIFACT)?
+        .disable_authz()
+        .condition(Condition::is_in(
+            "artifactKind",
+            kinds.iter().map(|kind| Value::string(*kind)).collect(),
+        ))
+        .eq("shortName", Value::string(short))
+        .order_by("artifactId", false)
+        .limit(i64::try_from(limit).unwrap_or(i64::MAX))
+        .list()?
+        .values()
+        .iter()
+        .map(artifact_of)
+        .collect())
+}
+
+/// Whether an artifact's id in the rows starts with `prefix` (`entity:mantle.order.`), in one query of one row. A `%`
+/// or `_` in the prefix matches as `LIKE` reads it, so the answer may be yes for a near prefix, never no for a present
+/// one.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn has_id_prefix(factory: &Arc<ExecutionContextFactory>, prefix: &str) -> Result<bool, Error> {
+    ensure(factory)?;
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let _lifted = fence::lift();
+    Ok(!facade
+        .find(ARTIFACT)?
+        .disable_authz()
+        .select_field("artifactId")
+        .condition(Condition::like("artifactId", Value::string(format!("{prefix}%"))))
+        .limit(1)
+        .list()?
+        .values()
+        .is_empty())
+}
+
+/// Every artifact the file `path` defines in the rows, its items in theirs too, in file order (`in_file` keeps the
+/// top-level ones).
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn of_file(factory: &Arc<ExecutionContextFactory>, path: &str) -> Result<Vec<ArtifactRow>, Error> {
+    ensure(factory)?;
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let _lifted = fence::lift();
+    let path = super::canonical(std::path::Path::new(path)).display().to_string();
+    Ok(facade
+        .find(ARTIFACT)?
+        .disable_authz()
+        .eq("filePath", Value::string(path))
+        .order_by("sequenceNum", false)
+        .list()?
+        .values()
+        .iter()
+        .map(artifact_of)
+        .collect())
+}
+
 #[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;

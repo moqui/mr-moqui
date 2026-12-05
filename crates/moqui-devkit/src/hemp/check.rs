@@ -35,7 +35,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::node::MNode;
 
 use super::registry::{self, Tag, Target};
-use super::{Reference, REF_TYPE_PREFIX};
+use super::{owner, Reference, REF_TYPE_PREFIX};
 use crate::autodoc::source::{DocIndex, MemorySource};
 use crate::index::extract::{short_of, ArtifactRow, FileInfo};
 use crate::index::hemp::{self as indexed, BrokenLink, Dropped, FILE_KIND, TAG_REF_TYPE};
@@ -209,15 +209,16 @@ fn board_problems(path: &str, text: &str) -> Vec<Problem> {
 }
 
 /// The checks of §8 that read one item: an idea marked incorporated with no `incorporates` link; an activity with no
-/// actor, with System as one, or whose action starts with a verb the book replaces. A removed item is not checked.
+/// actor, with System as one, or whose action starts with a verb the book replaces. A removed item is not checked, nor
+/// anything in it.
 fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
         for child in node.child_iter() {
-            stack.push(child.clone());
             if child.attribute_is("removed", "true") {
                 continue;
             }
+            stack.push(child.clone());
             let id = child.attribute("id").unwrap_or_default();
             let at = (child.line(), child.column());
             match (root.name().as_str(), child.name().as_str()) {
@@ -305,62 +306,6 @@ pub struct Scope<'a> {
     pub writable: &'a dyn Fn(&str) -> bool,
 }
 
-/// The owner of a link's target, for telling a target not there from one not loaded.
-enum Owner {
-    /// A component named in the target (a HEMP reference, a `component://` location).
-    Component(String),
-    /// The first segment of an entity's, a service's or a REST path's name, with the kinds that have such names.
-    Package(&'static [&'static str], String),
-    Unknown,
-}
-
-/// The owner of a link's target written as `to_name`, a reference ([`crate::index::ToKind::Hemp`], `to_kind` "hemp")
-/// or an index id.
-fn owner_of(to_kind: &str, to_name: &str) -> Owner {
-    if to_kind == "hemp" {
-        return Reference::parse(to_name)
-            .and_then(|reference| reference.component)
-            .map_or(Owner::Unknown, Owner::Component);
-    }
-    if let Some((_, rest)) = to_name.split_once("component://") {
-        return rest
-            .split_once('/')
-            .map_or(Owner::Unknown, |(component, _)| Owner::Component(component.to_string()));
-    }
-    let Some((kind, name)) = to_name.split_once(':') else {
-        return Owner::Unknown;
-    };
-    if indexed::is_hemp_kind(kind) {
-        return name
-            .split_once(':')
-            .map_or(Owner::Unknown, |(component, _)| Owner::Component(component.to_string()));
-    }
-    const ENTITIES: &[&str] = &["entity", "view-entity"];
-    let head = |separator: char| name.split(separator).next().unwrap_or(name).to_string();
-    match kind {
-        "entity" | "view-entity" | "extend-entity" | "field" | "relationship" => Owner::Package(ENTITIES, head('.')),
-        "service" => Owner::Package(&["service"], head('.')),
-        "rest" => Owner::Package(
-            &["rest"],
-            name.trim_start_matches('/').split('/').next().unwrap_or("").to_string(),
-        ),
-        _ => Owner::Unknown,
-    }
-}
-
-/// The first segment of an artifact's name, as [`owner_of`] takes it for its kind.
-fn head_of(artifact: &ArtifactRow) -> String {
-    let name = artifact
-        .id
-        .split_once(':')
-        .map_or(artifact.id.as_str(), |(_, name)| name);
-    if artifact.kind == "rest" {
-        name.trim_start_matches('/').split('/').next().unwrap_or("").to_string()
-    } else {
-        name.split('.').next().unwrap_or(name).to_string()
-    }
-}
-
 /// The kinds and short name of what a link names, for offering where it may have moved: of a HEMP reference its item
 /// kinds and id, or its file's kind and name; of an index id its kind and short name.
 fn kinds_and_short(to_kind: &str, to_name: &str) -> Option<(Vec<&'static str>, String)> {
@@ -394,88 +339,70 @@ fn kinds_and_short(to_kind: &str, to_name: &str) -> Option<(Vec<&'static str>, S
     Some((vec![kind], short))
 }
 
-/// The checks of links over one index, with what it read once kept.
+/// The most places a broken link's message offers as where its target may have moved.
+const MOVED_TO: usize = 3;
+
+/// A link problem, with the owner its target is not verifiable in (for one warning per owner and file).
+type Found = (Problem, Option<String>);
+
+/// The checks of links over one index. Each asks the index a bounded question: a link's refs, a short name with a
+/// small limit, one id by prefix.
 struct Links<'a> {
     source: &'a dyn DocIndex,
     scope: &'a Scope<'a>,
-    /// The first segments of the names of each kind's artifacts ([`Owner::Package`]), read at the first need.
-    heads: RefCell<HashMap<&'static str, HashSet<String>>>,
-    /// The artifacts of each kind, read at the first need of a moved-to candidate.
-    of_kind: RefCell<HashMap<&'static str, Vec<ArtifactRow>>>,
 }
 
 impl Links<'_> {
-    /// Whether a loaded artifact of `kinds` has a name starting with `head`.
-    fn head_known(&self, kinds: &'static [&'static str], head: &str) -> bool {
-        let mut heads = self.heads.borrow_mut();
-        kinds.iter().any(|kind| {
-            heads
-                .entry(kind)
-                .or_insert_with(|| {
-                    self.source
-                        .artifacts(&[kind])
-                        .unwrap_or_default()
-                        .iter()
-                        .map(head_of)
-                        .collect()
-                })
-                .contains(head)
-        })
-    }
-
-    /// The names of up to three artifacts of the kinds and short name of what a broken link names.
+    /// The names of up to [`MOVED_TO`] artifacts of the kinds and short name of what a broken link names.
     fn moved_to(&self, to_kind: &str, to_name: &str) -> Vec<String> {
         let Some((kinds, short)) = kinds_and_short(to_kind, to_name) else {
             return Vec::new();
         };
-        let mut of_kind = self.of_kind.borrow_mut();
-        let mut found = Vec::new();
-        for kind in kinds {
-            let artifacts = of_kind
-                .entry(kind)
-                .or_insert_with(|| self.source.artifacts(&[kind]).unwrap_or_default());
-            found.extend(
-                artifacts
-                    .iter()
-                    .filter(|artifact| artifact.short_name == short && !indexed::is_removed(artifact))
-                    .map(indexed::link_name),
-            );
-        }
+        // one more than kept, so a tombstone among them does not hide a live one
+        let mut found: Vec<String> = self
+            .source
+            .with_short_name(&kinds, &short, MOVED_TO + 1)
+            .unwrap_or_default()
+            .iter()
+            .filter(|artifact| !indexed::is_removed(artifact))
+            .map(indexed::link_name)
+            .collect();
         found.sort();
         found.dedup();
-        found.truncate(3);
+        found.truncate(MOVED_TO);
         found
     }
 
-    /// The problem of a link or tag that resolves to nothing: not verifiable when its component is not loaded, else
-    /// broken.
-    fn unresolved(&self, path: &str, line: u32, ref_type: &str, to_kind: &str, to_name: &str) -> Problem {
+    /// The problem of a link or tag at `at` (path, line, column) that resolves to nothing: not verifiable when the
+    /// owner of its target is not loaded or not told ([`owner::target_loaded`]), else broken.
+    fn unresolved(&self, at: (&str, u32, u32), ref_type: &str, to_kind: &str, to_name: &str) -> Found {
+        let (path, line, column) = at;
         let what = match ref_type {
             TAG_REF_TYPE => "the tag",
             _ => "the link",
         };
-        match owner_of(to_kind, to_name) {
-            Owner::Component(component) if !self.source.loaded(&component) => {
-                return problem(
-                    path,
-                    line,
-                    0,
-                    UNVERIFIABLE,
-                    format!("{what} names {to_name} in {component}, which is not loaded, so it is not verifiable"),
-                );
-            }
-            Owner::Package(kinds, head) if !self.head_known(kinds, &head) => {
-                return problem(
-                    path,
-                    line,
-                    0,
-                    UNVERIFIABLE,
-                    format!(
-                        "{what} names {to_name}, and no loaded component has a name in {head}, so it is not verifiable"
+        let owner = owner::owner_of(to_kind, to_name);
+        match owner::owner_loaded(self.source, &owner) {
+            Some(true) => {}
+            loaded => {
+                let why = match (&owner, loaded) {
+                    (owner::Owner::Component(component), _) => format!("{component} is not loaded"),
+                    (owner::Owner::Package { package, .. }, _) => {
+                        format!("no loaded component has anything in {package}")
+                    }
+                    (owner::Owner::Unknown, _) => "its name does not tell its component".to_string(),
+                };
+                return (
+                    problem(
+                        path,
+                        line,
+                        column,
+                        UNVERIFIABLE,
+                        format!("{what} names {to_name}, and {why}, so it is not verifiable"),
                     ),
+                    owner.label(),
                 );
             }
-            _ => {}
         }
         let message = match ref_type {
             "hemp-actor" => {
@@ -491,12 +418,15 @@ impl Links<'_> {
             "hemp-detail" => format!("the detailed story {to_name} does not exist"),
             _ => format!("{what} names {to_name}, which does not exist"),
         };
-        problem(
-            path,
-            line,
-            0,
-            BROKEN,
-            with_moved_to(message, &self.moved_to(to_kind, to_name)),
+        (
+            problem(
+                path,
+                line,
+                column,
+                BROKEN,
+                with_moved_to(message, &self.moved_to(to_kind, to_name)),
+            ),
+            None,
         )
     }
 
@@ -513,7 +443,7 @@ impl Links<'_> {
             return vec![problem(
                 &entry.path,
                 entry.line,
-                0,
+                entry.column,
                 BROKEN,
                 with_moved_to(message, &self.moved_to(&entry.to_kind, &entry.to_name)),
             )];
@@ -523,7 +453,7 @@ impl Links<'_> {
             problems.push(problem(
                 &entry.path,
                 entry.line,
-                0,
+                entry.column,
                 ALIAS,
                 format!("{what} names {}, which moved: it is {} now", entry.to_name, target.name),
             ));
@@ -538,7 +468,7 @@ impl Links<'_> {
                 problems.push(problem(
                     &entry.path,
                     entry.line,
-                    0,
+                    entry.column,
                     KIND,
                     format!(
                         "a {} link from {} {from_kind} names {}, {} {}: it points to {} only",
@@ -564,8 +494,8 @@ impl Links<'_> {
         }
         let component = match target {
             Some(target) => target.component.clone(),
-            None => match owner_of(&entry.to_kind, &entry.to_name) {
-                Owner::Component(component) => component,
+            None => match owner::owner_of(&entry.to_kind, &entry.to_name) {
+                owner::Owner::Component(component) => component,
                 _ => return None,
             },
         };
@@ -586,7 +516,7 @@ impl Links<'_> {
         Some(problem(
             &entry.path,
             entry.line,
-            0,
+            entry.column,
             UNTAGGED,
             format!(
                 "{} {} {shown}, which has no tag naming it: add `hemp: {}` in a comment before it",
@@ -607,7 +537,7 @@ impl Links<'_> {
             problem(
                 &entry.path,
                 entry.line,
-                0,
+                entry.column,
                 UNLINKED,
                 format!(
                     "the tag names {}, which has no link to {}: add the link in its HEMP file, or remove the tag",
@@ -616,6 +546,36 @@ impl Links<'_> {
             )
         })
     }
+}
+
+/// `found` with the not-verifiable warnings of one file into one owner (a component or a package) made one, at the
+/// first, saying how many more there are: a design that maps fifty fields of a component not loaded says so once.
+fn collapse(found: Vec<Found>) -> Vec<Problem> {
+    let mut first: HashMap<(String, String), usize> = HashMap::new();
+    let mut more: Vec<usize> = Vec::new();
+    let mut problems: Vec<Problem> = Vec::new();
+    for (problem, owner) in found {
+        if let Some(owner) = owner {
+            let key = (problem.path.clone(), owner);
+            if let Some(at) = first.get(&key) {
+                more[*at] += 1;
+                continue;
+            }
+            first.insert(key, problems.len());
+        }
+        problems.push(problem);
+        more.push(0);
+    }
+    for (problem, more) in problems.iter_mut().zip(more) {
+        if more > 0 {
+            problem.message = format!(
+                "{} (and {more} more link{} into it in this file)",
+                problem.message,
+                if more == 1 { "" } else { "s" }
+            );
+        }
+    }
+    problems
 }
 
 /// `message`, with where the target may have moved when anything of its kind and short name is there.
@@ -637,28 +597,26 @@ fn article(word: &str) -> &'static str {
 }
 
 /// The problems of the HEMP links and tags from `from` (HEMP items and files, and artifacts carrying tags) in `source`:
-/// broken, not verifiable, through an alias, of a kind the type does not point to, a built-for link with no tag in a
-/// writable component ([`Scope::writable`]), and a tag with no link (on an artifact of a file the index reads, not a
-/// `file:` one read only for its tags). An index that cannot be read gives what was found before.
+/// broken, not verifiable (one warning per owner and file, [`collapse`]), through an alias, of a kind the type does not
+/// point to, a built-for link with no tag in a writable component ([`Scope::writable`]), and a tag with no link (on an
+/// artifact of a file the index reads, not a `file:` one read only for its tags). An index that cannot be read gives
+/// what was found before.
 #[must_use]
 pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<'_>) -> Vec<Problem> {
     let by_id: HashMap<&str, &ArtifactRow> = from.iter().map(|artifact| (artifact.id.as_str(), artifact)).collect();
     let ids: Vec<&str> = by_id.keys().copied().collect();
-    let entries = match source.refs_of_type_ids(&ids, Direction::Out, REF_TYPE_PREFIX) {
+    let mut entries = match source.refs_of_type_ids(&ids, Direction::Out, REF_TYPE_PREFIX) {
         Ok(entries) => entries,
         Err(err) => {
             tracing::error!("HEMP check: the links were not read: {err}");
             return Vec::new();
         }
     };
-    let links = Links {
-        source,
-        scope,
-        heads: RefCell::default(),
-        of_kind: RefCell::default(),
-    };
+    // in file order, so the first of a file's links into an owner not loaded is the one reported
+    entries.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    let links = Links { source, scope };
     let mut seen = HashSet::new();
-    let mut problems = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     for entry in &entries {
         // a parent's list has its children's links too
         let Some(item) = by_id.get(entry.from.as_str()) else {
@@ -667,6 +625,7 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
         if !seen.insert((
             entry.path.clone(),
             entry.line,
+            entry.column,
             entry.from.clone(),
             entry.ref_type.clone(),
             entry.to_name.clone(),
@@ -674,7 +633,12 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
             continue;
         }
         if !entry.resolved {
-            problems.push(links.unresolved(&entry.path, entry.line, &entry.ref_type, &entry.to_kind, &entry.to_name));
+            found.push(links.unresolved(
+                (&entry.path, entry.line, entry.column),
+                &entry.ref_type,
+                &entry.to_kind,
+                &entry.to_name,
+            ));
             continue;
         }
         let target = match (&entry.other, &entry.to_id) {
@@ -683,22 +647,79 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
             (None, None) => None,
         };
         if let Some(target) = &target {
-            let found = links.resolved(entry, &item.kind, target);
-            let removed = found.iter().any(|problem| problem.rule == BROKEN);
-            problems.extend(found);
+            let problems = links.resolved(entry, &item.kind, target);
+            let removed = problems.iter().any(|problem| problem.rule == BROKEN);
+            found.extend(problems.into_iter().map(|problem| (problem, None)));
             if removed {
                 continue;
             }
         }
-        if entry.ref_type == TAG_REF_TYPE {
-            if let Some(target) = target.as_ref().filter(|_| item.kind != FILE_KIND) {
-                problems.extend(links.unlinked(entry, item, target));
-            }
+        let problem = if entry.ref_type == TAG_REF_TYPE {
+            target
+                .as_ref()
+                .filter(|_| item.kind != FILE_KIND)
+                .and_then(|target| links.unlinked(entry, item, target))
         } else {
-            problems.extend(links.untagged(entry, item, target.as_ref()));
+            links.untagged(entry, item, target.as_ref())
+        };
+        found.extend(problem.map(|problem| (problem, None)));
+    }
+    collapse(found)
+}
+
+/// The way from the story `next` back to the story `start` by detail links (`details_of` a story: the stories it
+/// details), walked with a visited set: `start → next → ... → start`, or `None` when there is none.
+fn way_back(start: &str, next: &str, details_of: &dyn Fn(&str) -> Vec<String>) -> Option<Vec<String>> {
+    let mut back: HashMap<String, String> = HashMap::new();
+    let mut queue = VecDeque::from([next.to_string()]);
+    let mut visited = HashSet::from([next.to_string()]);
+    let mut found = next == start;
+    while let (false, Some(at)) = (found, queue.pop_front()) {
+        for to in details_of(&at) {
+            if visited.insert(to.clone()) {
+                back.insert(to.clone(), at.clone());
+                if to == start {
+                    found = true;
+                    break;
+                }
+                queue.push_back(to);
+            }
         }
     }
-    problems
+    if !found {
+        return None;
+    }
+    // back from the start to the detailed one, then the start in front
+    let mut way = vec![start.to_string()];
+    let mut at = start.to_string();
+    while at != next {
+        let Some(before) = back.get(&at) else {
+            break;
+        };
+        way.push(before.clone());
+        at = before.clone();
+    }
+    way.push(start.to_string());
+    way.reverse();
+    Some(way)
+}
+
+/// A loop's stories as a problem names them: `my-site:story/A → my-site:story/B → my-site:story/A`.
+fn loop_named(way: &[String]) -> String {
+    way.iter()
+        .map(|id| id.strip_prefix("story:").unwrap_or(id))
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
+
+/// The detail links of `story` in `source` that resolve to a story.
+fn story_details(source: &dyn DocIndex, story: &str) -> Vec<RefEntry> {
+    source
+        .refs_of_type(story, Direction::Out, "hemp-detail")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.to_id.as_deref().is_some_and(|id| id.starts_with("story:")))
+        .collect()
 }
 
 /// The loops of detailed stories through each of `stories` (§3.5: a loop can arrive by a merge or a pull as well as by
@@ -706,72 +727,33 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
 #[must_use]
 pub fn loop_problems(source: &dyn DocIndex, stories: &[ArtifactRow]) -> Vec<Problem> {
     let details = RefCell::new(HashMap::<String, Vec<RefEntry>>::new());
-    let details_of = |story: &str| -> Vec<RefEntry> {
+    let entries_of = |story: &str| -> Vec<RefEntry> {
         details
             .borrow_mut()
             .entry(story.to_string())
-            .or_insert_with(|| {
-                source
-                    .refs_of_type(story, Direction::Out, "hemp-detail")
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|entry| entry.to_id.as_deref().is_some_and(|id| id.starts_with("story:")))
-                    .collect()
-            })
+            .or_insert_with(|| story_details(source, story))
             .clone()
     };
+    let details_of =
+        |story: &str| -> Vec<String> { entries_of(story).into_iter().filter_map(|entry| entry.to_id).collect() };
     let mut problems = Vec::new();
     for story in stories.iter().filter(|story| story.kind == "story") {
-        for detail in details_of(&story.id) {
+        for detail in entries_of(&story.id) {
             let Some(next) = detail.to_id.as_deref() else {
                 continue;
             };
-            // the way from the detailed story back to this one, by a walk with a visited set
-            let mut back: HashMap<String, String> = HashMap::new();
-            let mut queue = VecDeque::from([next.to_string()]);
-            let mut visited = HashSet::from([next.to_string()]);
-            let mut found = next == story.id;
-            while let (false, Some(at)) = (found, queue.pop_front()) {
-                for step in details_of(&at) {
-                    let Some(to) = step.to_id else {
-                        continue;
-                    };
-                    if visited.insert(to.clone()) {
-                        back.insert(to.clone(), at.clone());
-                        if to == story.id {
-                            found = true;
-                            break;
-                        }
-                        queue.push_back(to);
-                    }
-                }
+            if let Some(way) = way_back(&story.id, next, &details_of) {
+                problems.push(problem(
+                    &detail.path,
+                    detail.line,
+                    detail.column,
+                    LOOP,
+                    format!(
+                        "the detailed stories loop: {}; a walk of the stories would never end",
+                        loop_named(&way)
+                    ),
+                ));
             }
-            if !found {
-                continue;
-            }
-            // back from this story to the detailed one, then this story in front: this → next → ... → this
-            let mut way = vec![story.id.clone()];
-            let mut at = story.id.clone();
-            while at != next {
-                let Some(before) = back.get(&at) else {
-                    break;
-                };
-                way.push(before.clone());
-                at = before.clone();
-            }
-            way.push(story.id.clone());
-            way.reverse();
-            let named: Vec<&str> = way.iter().map(|id| id.strip_prefix("story:").unwrap_or(id)).collect();
-            problems.push(problem(
-                &detail.path,
-                detail.line,
-                0,
-                LOOP,
-                format!(
-                    "the detailed stories loop: {}; a walk of the stories would never end",
-                    named.join(" → ")
-                ),
-            ));
         }
     }
     problems
@@ -807,10 +789,79 @@ pub fn broken_link_problem(link: &BrokenLink) -> Problem {
 // ---------------------------------------------------------------------------------------------------------------------
 // A save.
 
+/// The file `location` (in `component`, at `path`) as the index reads it: a HEMP XML file or a board.
+fn located(path: &Path, location: &str, component: &str) -> crate::index::Located {
+    crate::index::Located {
+        path: path.to_path_buf(),
+        component: component.to_string(),
+        location: location.to_string(),
+        kind: if location.ends_with(".excalidraw") {
+            ArtifactKind::Board
+        } else {
+            ArtifactKind::Hemp
+        },
+    }
+}
+
+/// Why a save of `text` as the story at `path` (`location` in `component`) is refused (§3.5, §8: "the save that would
+/// make one is refused"): its detail links reach a story that leads back to it over the index's rows, named as
+/// `A → B → A`. `None` for a file that is no story, text that does not read (the XML check says why), no loop, or an
+/// index not built here (the check after the save, and `moqui check --hemp`, still find it).
+#[must_use]
+pub fn save_loop(
+    factory: &std::sync::Arc<ExecutionContextFactory>,
+    path: &Path,
+    location: &str,
+    component: &str,
+    text: &str,
+) -> Option<String> {
+    let in_stories = location
+        .strip_prefix(&format!("component://{component}/"))
+        .and_then(|inner| inner.strip_prefix("hemp/story/"))
+        .is_some_and(|name| name.ends_with(".xml") && !name.contains('/'));
+    if !in_stories || !crate::index::is_built(factory) {
+        return None;
+    }
+    let read = located(path, location, component).extract_text(factory, text).ok()?;
+    let story = read
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == "story")?
+        .id
+        .clone();
+    // this story's details as the text has them, every other story's as the rows do
+    let own: Vec<String> = read
+        .refs
+        .iter()
+        .filter(|row| row.ref_type == "hemp-detail")
+        .map(|row| format!("story:{}", row.to_name))
+        .collect();
+    let source = crate::autodoc::source::DbSource::new(std::sync::Arc::clone(factory));
+    let details = RefCell::new(HashMap::<String, Vec<String>>::new());
+    let details_of = |at: &str| -> Vec<String> {
+        if at == story {
+            return own.clone();
+        }
+        details
+            .borrow_mut()
+            .entry(at.to_string())
+            .or_insert_with(|| {
+                story_details(&source, at)
+                    .into_iter()
+                    .filter_map(|entry| entry.to_id)
+                    .collect()
+            })
+            .clone()
+    };
+    own.iter().find_map(|next| {
+        way_back(&story, next, &details_of).map(|way| format!("the detailed stories would loop: {}", loop_named(&way)))
+    })
+}
+
 /// The HEMP problems of a save of `text`, the HEMP file or board at `path` (`location` in `component`), for the
 /// Problems of a save in Dev AIDE (§8): [`file_problems`], and with `indexed` (a file the save reloaded, so the rows
 /// hold its links now) and the server's index built, its own links and tags ([`link_problems`]) and the detail loops
-/// through its story ([`loop_problems`]) over the rows. One file's links: a few queries.
+/// through its story ([`loop_problems`]) over the rows. One file's rows and its links: a few bounded queries.
 #[must_use]
 pub fn save_problems(
     factory: &std::sync::Arc<ExecutionContextFactory>,
@@ -826,23 +877,16 @@ pub fn save_problems(
     if !indexed || !crate::index::is_built(factory) {
         return problems;
     }
-    let located = crate::index::Located {
-        path: path.to_path_buf(),
-        component: component.to_string(),
-        location: location.to_string(),
-        kind: if location.ends_with(".excalidraw") {
-            ArtifactKind::Board
-        } else {
-            ArtifactKind::Hemp
-        },
-    };
-    // the artifacts of the text saved; a file that does not read has its problem from the XML check
-    let Ok(read) = located.extract_text(factory, text) else {
-        return problems;
+    let artifacts = match crate::index::of_file(factory, &display) {
+        Ok(artifacts) => artifacts,
+        Err(err) => {
+            tracing::error!("HEMP check: the rows of {} were not read: {err}", path.display());
+            return problems;
+        }
     };
     let source = crate::autodoc::source::DbSource::new(std::sync::Arc::clone(factory));
-    problems.extend(link_problems(&source, &read.artifacts, scope));
-    problems.extend(loop_problems(&source, &read.artifacts));
+    problems.extend(link_problems(&source, &artifacts, scope));
+    problems.extend(loop_problems(&source, &artifacts));
     problems.sort_by_key(|problem| (problem.line, problem.column));
     problems.dedup();
     problems
@@ -852,13 +896,27 @@ pub fn save_problems(
 // The command line.
 
 /// The components `moqui check --hemp` treats as written by the user (§3.4: a built-for link's target carries its tag
-/// only in one): every loaded component but those of the framework's own `base` set
-/// (`runtime/components/base/...`), which an application does not edit. Dev AIDE uses its own rule, the site
-/// components and the upstream lock.
+/// only in one), by Dev AIDE's rule as the conf has it: the site components (`dev-aide@site-component`), every loaded
+/// one when `dev-aide@allow-upstream-edits` is true. When no site component is set, every loaded component but those
+/// of the framework's own `base` set (`runtime/components/base/...`), which an application does not edit. (Dev AIDE
+/// itself also reads the site components stored in its settings and each user's upstream lock.)
 #[must_use]
 pub fn writable_components(factory: &ExecutionContextFactory) -> HashSet<String> {
-    factory
-        .components()
+    let loaded = factory.components();
+    let sites: HashSet<String> = factory
+        .conf_setting("dev-aide", "site-component")
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !sites.is_empty() {
+        if factory.conf_setting("dev-aide", "allow-upstream-edits") == "true" {
+            return loaded.iter().map(|component| component.name.clone()).collect();
+        }
+        return sites;
+    }
+    loaded
         .iter()
         .filter(|component| {
             component
@@ -901,7 +959,7 @@ pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<
 
 /// The tags in the Rust files under `crates_dir` (the framework's `crates/`, §3.4), resolved in `index`: a tag to
 /// nothing or to a removed item is broken, one into a component not loaded not verifiable, one through an alias
-/// named. They have no HEMP side, so they are never unlinked.
+/// named. They have no HEMP side, so they are never unlinked. A file that does not read is logged and passed over.
 #[must_use]
 pub fn crate_tag_problems(index: &MemoryIndex, crates_dir: &Path) -> Vec<Problem> {
     let source = MemorySource::new(index);
@@ -909,26 +967,29 @@ pub fn crate_tag_problems(index: &MemoryIndex, crates_dir: &Path) -> Vec<Problem
     let links = Links {
         source: &source,
         scope: &scope,
-        heads: RefCell::default(),
-        of_kind: RefCell::default(),
     };
     let mut files = Vec::new();
     rust_files(crates_dir, &mut files);
-    let mut problems = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(err) => {
+                tracing::error!("HEMP check: {} not read: {err}", file.display());
+                continue;
+            }
         };
         let path = file.display().to_string();
         for (line, refs) in indexed::tag_lines(&text) {
             for reference in refs {
                 let name = reference.to_string();
                 match index.resolver.hemp_target(&name).and_then(|id| index.describe(&id)) {
-                    None => problems.push(links.unresolved(&path, line, TAG_REF_TYPE, "hemp", &name)),
+                    None => found.push(links.unresolved((&path, line, 1), TAG_REF_TYPE, "hemp", &name)),
                     Some(target) => {
                         let entry = RefEntry {
                             path: path.clone(),
                             line,
+                            column: 1,
                             ref_type: TAG_REF_TYPE.to_string(),
                             from: format!("{FILE_KIND}:{path}"),
                             to_kind: "hemp".to_string(),
@@ -942,20 +1003,30 @@ pub fn crate_tag_problems(index: &MemoryIndex, crates_dir: &Path) -> Vec<Problem
                             origin: String::new(),
                             origin_hash: String::new(),
                         };
-                        problems.extend(links.resolved(&entry, FILE_KIND, &target));
+                        found.extend(
+                            links
+                                .resolved(&entry, FILE_KIND, &target)
+                                .into_iter()
+                                .map(|problem| (problem, None)),
+                        );
                     }
                 }
             }
         }
     }
-    problems
+    collapse(found)
 }
 
 /// The `.rs` files under `dir`, but in a `target`, `tests`, `testdata` or hidden directory, and the tests beside the
-/// code (`*_tests.rs`, `tests.rs`), whose tags are fixtures' text.
+/// code (`*_tests.rs`, `tests.rs`), whose tags are fixtures' text. A directory that does not read is logged and passed
+/// over.
 fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            tracing::error!("HEMP check: {} not read: {err}", dir.display());
+            return;
+        }
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
@@ -974,7 +1045,8 @@ fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
 /// `moqui check --hemp` over `components` (names of loaded components): the text of each of their HEMP files and
 /// boards ([`file_problems`]), their links and tags and the detail loops through their stories over the memory index
 /// of every loaded component ([`index_problems`], writable by [`writable_components`]), and with `crates_dir` the
-/// framework's Rust tags ([`crate_tag_problems`]). In file and line order.
+/// framework's Rust tags ([`crate_tag_problems`]). In file and line order. A file that does not read is logged and
+/// passed over.
 #[must_use]
 pub fn check_components(
     factory: &ExecutionContextFactory,
@@ -992,8 +1064,12 @@ pub fn check_components(
         .filter(|file| matches!(file.kind, ArtifactKind::Hemp | ArtifactKind::Board))
         .filter(|file| components.contains(&file.component))
     {
-        let Ok(text) = std::fs::read_to_string(&file.path) else {
-            continue;
+        let text = match std::fs::read_to_string(&file.path) {
+            Ok(text) => text,
+            Err(err) => {
+                tracing::error!("HEMP check: {} not read: {err}", file.path.display());
+                continue;
+            }
         };
         problems.extend(file_problems(
             &file.path.display().to_string(),

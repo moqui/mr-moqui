@@ -19,6 +19,7 @@
 //! HEMP links is [`trace`] (§3.5), and the check of links, tags, ids and loops [`check`] (§3.5, §8).
 
 pub mod check;
+pub mod owner;
 pub mod registry;
 pub mod trace;
 

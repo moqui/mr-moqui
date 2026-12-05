@@ -34,7 +34,10 @@ pub mod resolve;
 pub mod rows;
 mod sources;
 
-pub use self::query::{children_of_ids, exact, exact_ids, lookup, type_filter_problem, type_matches, Lookup};
+pub use self::query::{
+    children_of_ids, exact, exact_ids, has_id_prefix, lookup, of_file, type_filter_problem, type_matches,
+    with_short_name, Lookup,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -384,6 +387,9 @@ fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
 pub struct RefEntry {
     pub path: String,
     pub line: u32,
+    /// The reference's column, 0 when not known (an observed call); not in the JSON answers, which never had it.
+    #[serde(skip)]
+    pub column: u32,
     pub ref_type: String,
     pub from: String,
     pub to_kind: String,
@@ -957,6 +963,7 @@ fn entry(path: &str, row: &RefRow, other: Option<ArtifactRow>) -> RefEntry {
     RefEntry {
         path: path.to_string(),
         line: row.line,
+        column: row.column,
         ref_type: row.ref_type.clone(),
         from: row.from.clone(),
         to_kind: row.to_kind.as_str().to_string(),
@@ -3605,6 +3612,7 @@ pub fn refs_of_ids_typed(
         entries.push(RefEntry {
             path: other.as_ref().map(|artifact| artifact.path.clone()).unwrap_or_default(),
             line: other.as_ref().map_or(0, |artifact| artifact.line),
+            column: 0,
             ref_type: "observed".into(),
             to_kind: to.split(':').next().unwrap_or("").to_string(),
             to_name: to.split_once(':').map(|(_, name)| name.to_string()).unwrap_or_default(),
