@@ -91,7 +91,7 @@ feature("a drop-down whose options transition is GET-only asks with GET and its 
 feature("a button menu has one entry per action, which the arrow keys reach and Enter opens", {
     expect() {
         const page = browser.newPage()
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+        page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <q-btn-dropdown id="more" dense unelevated no-caps toggle-aria-label="More" content-class="m-button-menu" label="More"><q-list>
                     <q-item class="m-button-menu-item"><q-item-section><q-btn id="reopen" dense no-caps label="Reopen period" @click="opened.push('reopen')"></q-btn></q-item-section></q-item>
                     <q-item class="m-button-menu-item"><q-item-section><q-btn id="close" dense no-caps label="Close period" @click="opened.push('close')"></q-btn></q-item-section></q-item>
@@ -110,19 +110,14 @@ feature("a button menu has one entry per action, which the arrow keys reach and 
         // one button of each name: the row is no button of its own
         page.getByRole("button", { name: "Reopen period" }).count() == 1
         page.evaluate(() => document.querySelectorAll(".q-menu [role=button]:not(button)").length) == 0
-        const focused = () => page.evaluate(() => document.activeElement && document.activeElement.id)
+        // the first ArrowDown is a real key from the menu as Quasar focuses it; the rest are dispatched in one go, each
+        // from the element with the focus (a real press waits for the page to settle each time)
         page.keyboard.press("ArrowDown")
-        focused() == "reopen"
-        page.keyboard.press("ArrowDown")
-        focused() == "close"
-        page.keyboard.press("ArrowDown")
-        focused() == "history"
-        page.keyboard.press("ArrowDown")
-        focused() == "reopen"
-        page.keyboard.press("ArrowUp")
-        focused() == "history"
-        page.keyboard.press("Home")
-        focused() == "reopen"
+        page.evaluate(() => document.activeElement.id) == "reopen"
+        page.evaluate(() => ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"].map((key) => {
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
+            return document.activeElement.id
+        })) == ["close", "history", "reopen", "history", "history", "reopen"]
         page.keyboard.press("Enter")
         page.waitFor(() => vm.opened.length > 0)
         page.evaluate(() => vm.opened.slice()) == ["reopen"]
