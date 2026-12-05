@@ -110,17 +110,30 @@ impl Root {
     }
 }
 
-/// The directory holding `.git` (a directory, or a file of a worktree) at or above `dir`.
+/// The directory holding a repository's `.git` (a directory, or a file of a worktree) at or above `dir`.
 #[must_use]
 pub fn git_top(dir: &Path) -> Option<PathBuf> {
     let mut current = Some(dir);
     while let Some(at) = current {
-        if at.join(".git").exists() {
+        if is_repository(at) {
             return Some(at.to_path_buf());
         }
         current = at.parent();
     }
     None
+}
+
+/// Whether `dir` is a repository's top, as git finds one: a `.git` directory with a `HEAD`, or a `.git` file naming
+/// its `gitdir:` (a worktree or submodule). Any other `.git` is not one: an empty `/tmp/.git` made every test runtime
+/// under `/tmp` a component of a `/tmp` root, its site paths relative to `/tmp`.
+#[must_use]
+pub(crate) fn is_repository(dir: &Path) -> bool {
+    let marker = dir.join(".git");
+    if marker.is_dir() {
+        marker.join("HEAD").is_file()
+    } else {
+        std::fs::read_to_string(&marker).is_ok_and(|text| text.starts_with("gitdir:"))
+    }
 }
 
 /// A root found: its directory, its kind, and its components with their directories.
@@ -172,7 +185,7 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
     for (location, label) in &settings.roots {
         let path = canonical(location);
         if path.is_dir() {
-            let kind = if path.join(".git").exists() {
+            let kind = if is_repository(&path) {
                 RootKind::Git
             } else {
                 RootKind::Plain
@@ -200,7 +213,7 @@ pub fn roots(factory: &ExecutionContextFactory, settings: &Settings, facade: Opt
                     tracing::warn!("Dev AIDE root {} is not a directory; left out", path.display());
                     continue;
                 }
-                let kind = if path.join(".git").exists() {
+                let kind = if is_repository(&path) {
                     RootKind::Git
                 } else {
                     RootKind::Plain
@@ -347,3 +360,7 @@ pub fn root_row(facade: &EntityFacade, location: &Path) -> Option<moqui_core::en
         .one()
         .ok()?
 }
+
+#[cfg(test)]
+#[path = "roots_tests.rs"]
+mod tests;
