@@ -435,6 +435,19 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   whether the commit's author has signed.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
+- **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
+  from code to the designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
+  story, an outline element) to the screens, forms, services and tagged files built for it. The name is looked up
+  exactly: an artifact id, a HEMP reference with its component (`example:story/GroupManagerReviewsGroupTasks#a3wcn`), or
+  a file or `component://` location, which starts from every artifact it defines; any other name prints candidates and
+  exits 1. It goes toward implementation from a HEMP item or file and toward requirements from anything else
+  (`--toward requirements|implementation` says which), holds at most `--limit` artifacts (500) and says when it was
+  truncated. It prints the artifacts grouped by step (requirements; stories and activities; designs; implementation and
+  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), and the
+  broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
+  over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
+  /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` or
+  `componentDirs` a memory index of those components' files.
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key
