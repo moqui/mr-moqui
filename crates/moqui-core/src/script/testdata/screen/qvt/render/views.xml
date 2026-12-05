@@ -23,7 +23,7 @@
         <markdown-view text="" condition="false"/>
         <form-list name="Tasks" list="taskList" views="board,list,calendar" transition="open">
             <view-board group-field="stage" card-title-field="name" card-fields="owner,points" badge-field="points" sum-field="points"
-                    transition="moveTask" column-labels="todo:To begin"/>
+                    transition="moveTask" column-labels="todo:Owner&apos;s \ part"/>
             <view-calendar start-field="start" end-field="thru" title-field="name" color-field="stage" color-map="todo:info,doing:warning"
                     resource-field="room" transition="planTask" create-transition="newTask" modes="week,month,day,list" range-find="true"/>
             <hidden-parameters><parameter name="projectId" value="P9"/></hidden-parameters>

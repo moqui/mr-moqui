@@ -1382,7 +1382,7 @@ try {
                 }
                 ${vb("column-labels") ? `// column-labels: the app's titles of the columns it names, over their descriptions
                 const $labels = ${S.columnLabelsCode(vb("column-labels"), `view-board of form-list ${formName}`)};
-                for (const $g of $groups) if ($labels[$g.value]) $g.label = $labels[$g.value];
+                for (const $g of $groups) if (Object.prototype.hasOwnProperty.call($labels, $g.value)) $g.label = $labels[$g.value];
                 ` : ""}const $move = ${vb("transition") ? `${vb("move-condition") ? `!${S.heldCode(vb("move-condition"), `moves of the view-board of form-list ${formName}`)} ? null : ` : ""}sri.makeUrlByType(${jsString(vb("transition"))}, "transition", null, "false")` : "null"};
                 $list.views.board = {groups:$groups,rows:$viewRows,groupId:"value",groupLabel:"label",groupColor:"color",groupOf:"group",id:"id",title:"title",
                     fields:${boardFieldNames},open:"{_open}",move:$move && !$move.getDisableLink() ? ($move.getUrlWithParams() || "") : "",

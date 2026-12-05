@@ -6346,12 +6346,25 @@
             return lvText(value).split(",").map((item) => item.trim()).filter((item) => item);
         },
         isStatusField(name) { return /^statusId$|StatusId$/.test(lvText(name)); },
-        // a board's column-labels (columnLabels): an object of a column's value to its title, from an object, a Map or value:title
-        // comma text (a server-static screen's expression); a value with an empty title is left out
+        // a board's column-labels (columnLabels): an object of a column's value to its title, each an own property (looked up with
+        // hasOwnProperty, so a value such as constructor is no inherited member), from an object, a Map, value:title comma text or a
+        // list of value:title texts or [value, title] pairs (a server-static screen's expression); a value with an empty title is
+        // left out
         labels(value) {
             const out = {};
-            const put = (key, title) => { if (key !== null && key !== undefined && lvText(title).trim()) out[lvText(key).trim()] = lvText(title).trim(); };
-            if (typeof value === "string") value.split(",").forEach((pair) => { const cut = pair.indexOf(":"); if (cut > 0) put(pair.slice(0, cut), pair.slice(cut + 1)); });
+            const put = (key, title) => {
+                const name = lvText(key).trim();
+                const text = lvText(title).trim();
+                if (name && text) Object.defineProperty(out, name, { value: text, enumerable: true, writable: true, configurable: true });
+            };
+            const pair = (entry) => {
+                if (Array.isArray(entry)) { put(entry[0], entry[1]); return; }
+                const text = lvText(entry);
+                const cut = text.indexOf(":");
+                if (cut > 0) put(text.slice(0, cut), text.slice(cut + 1));
+            };
+            if (typeof value === "string") value.split(",").forEach(pair);
+            else if (Array.isArray(value)) value.forEach(pair);
             else if (value instanceof Map) value.forEach((title, key) => put(key, title));
             else if (value && typeof value === "object") Object.keys(value).forEach((key) => put(key, value[key]));
             return out;
@@ -6408,8 +6421,10 @@
             const given = Array.isArray(known) ? known : [];
             // column-labels: the app's titles of the columns it names, over the descriptions
             const titles = lv.labels(cfg.columnLabels);
+            const titleOf = (key) => (Object.prototype.hasOwnProperty.call(titles, key) ? titles[key] : "");
             const columns = [];
-            const byValue = {};
+            // by a column's value, with no prototype: a value such as constructor is no inherited member
+            const byValue = Object.create(null);
             const labelInRows = (value) => {
                 const hit = (items || []).find((item) => lvText(item.row[group]) === value);
                 return hit ? lv.text(hit.row, group) : "";
@@ -6417,7 +6432,7 @@
             const add = (value, label, color) => {
                 const key = lvText(value);
                 if (byValue[key]) return byValue[key];
-                const column = { value: key, label: titles[key] || label || labelInRows(key) || key || lvLocalize("None"), color: color || "", items: [], count: 0, sum: 0 };
+                const column = { value: key, label: titleOf(key) || label || labelInRows(key) || key || lvLocalize("None"), color: color || "", items: [], count: 0, sum: 0 };
                 byValue[key] = column;
                 columns.push(column);
                 return column;

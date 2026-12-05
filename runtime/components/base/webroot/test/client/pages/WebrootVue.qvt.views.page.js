@@ -56,7 +56,12 @@ test("a board has the known columns in order, then a column for each other value
         ["EXST_APPROVED:Released", "EXST_DEFINED:Defined", "EXST_IN_DESIGN:In Design", "OTHER:Odd", ":None"]);
     assert.deepEqual(lv.labels("EXST_APPROVED: Released, OTHER:Odd: two,BLANK:"), { EXST_APPROVED: "Released", OTHER: "Odd: two" });
     assert.deepEqual(lv.labels(new Map([["A", "Ay"]])), { A: "Ay" });
+    assert.deepEqual(lv.labels(["A:Ay", ["B", "Bee"], ["C", ""]]), { A: "Ay", B: "Bee" });
     assert.deepEqual(lv.labels(null), {});
+    // a value that names an Object member is a column of its own, titled only when column-labels names it
+    const members = [{ statusId: "constructor" }, { statusId: "toString" }, { statusId: "constructor" }].map((row, index) => ({ index, row }));
+    assert.deepEqual(lv.boardColumns(members, { groupField: "statusId", columnLabels: { toString: "Text" } }, null, {})
+        .map((column) => column.value + ":" + column.label + ":" + column.count), ["constructor:constructor:2", "toString:Text:1"]);
 });
 
 test("a click on a control of a card (a link, a button, a field, an in-place edit) is the control's, not the card's", () => {

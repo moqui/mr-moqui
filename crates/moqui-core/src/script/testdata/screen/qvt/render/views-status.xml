@@ -4,6 +4,8 @@
         <set field="syncList" from="[{syncId: 'S1', statusId: 'EsRunning', start: '1792519200000'}, {syncId: 'S2', statusId: 'EsComplete', start: '1792594800000'},
             {syncId: 'S3', statusId: 'ZZ_UNKNOWN', start: null}]"/>
         <set field="syncLabels" from="{EsNotStarted: 'Draft', EsRunning: 'Released', EsComplete: ''}"/>
+        <set field="goingTitle" value="Going"/>
+        <set field="memberList" from="[{syncId: 'M1', statusId: 'constructor'}, {syncId: 'M2', statusId: 'toString'}, {syncId: 'M3', statusId: 'EsRunning'}]"/>
     </actions>
     <widgets>
         <form-list name="Syncs" list="syncList" skip-form="true" paginate="false">
@@ -25,11 +27,16 @@
             <field name="syncId"><default-field><display/></default-field></field>
         </form-list>
         <form-list name="Paired" list="syncList" skip-form="true" paginate="false">
-            <view-board group-field="statusId" column-labels="EsRunning:Going, ZZ_UNKNOWN:Unknown"/>
+            <view-board group-field="statusId" column-labels="EsRunning:${goingTitle}, ZZ_UNKNOWN:Unknown"/>
+            <field name="syncId"><default-field><display/></default-field></field>
+        </form-list>
+        <!-- values that name Object members, and a list of [value, title] pairs and value:title texts -->
+        <form-list name="Members" list="memberList" skip-form="true" paginate="false">
+            <view-board group-field="statusId" column-labels="${[['toString', 'Text'], 'EsRunning:Going']}"/>
             <field name="syncId"><default-field><display/></default-field></field>
         </form-list>
         <form-list name="Failed" list="syncList" skip-form="true" paginate="false">
-            <view-board group-field="statusId" column-labels="${noSuchLabels.byStatus}"/>
+            <view-board group-field="statusId" column-labels="${noSuchLabels.call()}"/>
             <field name="syncId"><default-field><display/></default-field></field>
         </form-list>
     </widgets>

@@ -1760,7 +1760,8 @@ fn form_list_views_and_the_markdown_view() {
         "'createTransition':'/newTask'",
         "'modes':['week','month','day','list']",
         // column-labels with no known columns: the map, which the board's columns of the rows' values take
-        "'columns':[],'flow':{},'columnLabels':{'todo':'To begin'}",
+        // a title with a quote and a backslash is one string literal
+        r"'columns':[],'flow':{},'columnLabels':{'todo':'Owner\'s \\ part'}",
         "'columns':[],'flow':{},'columnLabels':{'Ada':'Ada L.'}",
         // range-find: the calendar asks the screen's form request for the rows of the dates it shows
         "'rangeFind':true,'rangeUrl':'/actions/Tasks','listName':'taskList'",
@@ -1926,19 +1927,38 @@ fn a_status_board_has_the_columns_and_flow_of_the_status_type() {
 }
 
 /// A board's column-labels titles the columns it names over their descriptions, an empty column of column-order too, from a
-/// `${}` map or value:title pairs; a column it leaves out, or gives an empty title, keeps its description, and an expression
-/// that fails leaves every column its description.
+/// `${}` map, value:title pairs (a `${}` in them expanded) or a `${}` list of pairs; a column it leaves out, or gives an empty
+/// title, keeps its description, a value that names an Object member (constructor) is no title, and an expression that fails
+/// is logged as an error and leaves every column its description.
 #[test]
 fn a_boards_column_labels_title_its_columns() {
     let context = status_context();
     let _entered = context.enter();
-    let out = make_render(context.factory())
-        .root_screen(render_dir().join("views-status.xml").to_string_lossy().into_owned())
-        .screen_path("")
-        .render_mode("qvt")
-        .render()
-        .unwrap_or_else(|err| panic!("views-status: {err}"))
-        .body_text();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let out = tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
+        make_render(context.factory())
+            .root_screen(render_dir().join("views-status.xml").to_string_lossy().into_owned())
+            .screen_path("")
+            .render_mode("qvt")
+            .render()
+            .unwrap_or_else(|err| panic!("views-status: {err}"))
+            .body_text()
+    });
+    let logged = lines.lock().unwrap().join("\n");
+    assert!(
+        logged.contains("The column-labels of the view-board of form-list Failed in screen ")
+            && logged.contains("views-status.xml failed, its columns keep their descriptions"),
+        "{logged}"
+    );
+    let members = part_of(&out, r#"<m-list-views id="Members_views""#, ">");
+    for expected in [
+        "{'value':'constructor','label':'constructor','color':''}",
+        "{'value':'toString','label':'Text','color':''}",
+        "{'value':'EsRunning','label':'Going','color':'primary'}",
+        "'columnLabels':{'toString':'Text','EsRunning':'Going'}",
+    ] {
+        assert!(members.contains(expected), "{expected} in {members}");
+    }
     let labelled = part_of(&out, r#"<m-list-views id="Labelled_views""#, ">");
     for expected in [
         // EsNotStarted has no card: the column-order column is titled too

@@ -1372,8 +1372,9 @@ fn a_row_selection_condition_and_a_board_move_condition_turn_them_off() {
 }
 
 /// A board's column-labels titles the columns it names over their descriptions, an empty column of column-order too, from a
-/// `${}` map or value:title pairs; a column it leaves out, or gives an empty title, keeps its description, and an expression
-/// that fails leaves every column its description.
+/// `${}` map, value:title pairs or a `${}` list of pairs; a column it leaves out, or gives an empty title, keeps its
+/// description, a value that names an Object member (constructor) is no title, and an expression that fails leaves every
+/// column its description.
 #[test]
 fn a_boards_column_labels_title_its_columns() {
     let context = super::qvt::status_context();
@@ -1414,6 +1415,14 @@ fn a_boards_column_labels_title_its_columns() {
         title("ZZ_UNKNOWN", "Unknown"),
     ] {
         assert!(paired.contains(&expected), "{expected:?} in {paired:?}");
+    }
+    let members = titles("Members");
+    for expected in [
+        title("constructor", "constructor"),
+        title("toString", "Text"),
+        title("EsRunning", "Going"),
+    ] {
+        assert!(members.contains(&expected), "{expected:?} in {members:?}");
     }
     assert!(titles("Failed").contains(&title("EsRunning", "Running")), "{body}");
     client_model(&body);

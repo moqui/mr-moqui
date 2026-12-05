@@ -1990,8 +1990,9 @@
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
                 return "@@" + (exprs.length - 1) + "@@";
             };
-            // a board's column-labels: value:title pairs with each title localized, or one ${} expression of a map (or of such a list)
-            // the template evaluates over the scope, no titles when it fails; null when not given
+            // a board's column-labels: value:title pairs with each title localized, or one ${} expression (of what the client's
+            // moqui.listViews.labels reads) the template evaluates over the scope, no titles when it fails; pairs with a ${} in them
+            // are not expanded (noted, as column-order's are); null when not given
             const columnLabels = (el) => {
                 const text = of(el, "column-labels");
                 if (!text) return null;
@@ -2001,11 +2002,12 @@
                     return "@@" + (exprs.length - 1) + "@@";
                 }
                 const out = {};
-                names(text).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
+                names(literal(el, "column-labels")).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
                     const title = pair.slice(pair.indexOf(":") + 1).trim();
                     if (!title) return;
                     exprs.push("ec.l10n.localize(" + sq(title) + ")");
-                    out[pair.slice(0, pair.indexOf(":")).trim()] = "@@" + (exprs.length - 1) + "@@";
+                    Object.defineProperty(out, pair.slice(0, pair.indexOf(":")).trim(),
+                        { value: "@@" + (exprs.length - 1) + "@@", enumerable: true, writable: true, configurable: true });
                 });
                 return out;
             };

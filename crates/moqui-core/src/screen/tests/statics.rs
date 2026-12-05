@@ -2036,7 +2036,8 @@ fn form_list_views_and_the_markdown_view_in_a_static_template() {
         "'colors':{'todo':'info','doing':'warning'}",
         r#"views-location="/#Tasks""#,
         // column-labels: value:title pairs localized, or the expression over the scope, no titles when it fails
-        "'columnLabels':{'todo':ec.l10n.localize('To begin')}",
+        // a title with a quote and a backslash is one string literal
+        r"'columnLabels':{'todo':ec.l10n.localize('Owner\'s \\ part')}",
         "'columnLabels':(() =&gt; { try { return (ownerTitles); } catch { return null; } })()",
         r#"<template v-slot:card="_ctx"><div class="m-card-head row no-wrap"><div class="m-card-title">"#,
         r#"<span class="m-card-label m-muted" v-text="ec.l10n.localize('Owner')"></span>"#,

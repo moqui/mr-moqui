@@ -2169,7 +2169,7 @@
                 // server did not list (a value of all-rows' rows)
                 const labels = v.labels ? v.labels() : {};
                 if (Object.keys(labels).length) {
-                    boardCfg.columns.forEach((column) => { if (labels[column.value]) column.label = labels[column.value]; });
+                    boardCfg.columns.forEach((column) => { if (Object.prototype.hasOwnProperty.call(labels, column.value)) column.label = labels[column.value]; });
                     boardCfg.columnLabels = labels;
                 }
                 // group-fields: the Group by choice, each field with its title and, for a status field, its statuses and flow
