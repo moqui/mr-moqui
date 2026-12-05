@@ -19,10 +19,13 @@
 //! rules decide them:
 //!
 //! - toward requirements, the artifacts one link away (an activity's story, objectives, requirement statements, ideas
-//!   and experience paragraphs), and the items and file the center is in;
+//!   and experience paragraphs) and, further, every objective, requirement statement, idea and experience paragraph and
+//!   every high-level activity above (by its `detail` link) the trace reaches; and the items and file the center is in;
 //! - toward implementation, the artifacts one link away (an activity's overlap or gap, outline elements, data
 //!   statements, process outlines, interfaces, scenario steps and reviews, with the files they are in) and, through
 //!   them, every implementation artifact the trace reaches (the screens, entities and services);
+//! - a node the trace reached only as a part of a neighbour (an element's fields, a detailed story's activities) is
+//!   left to the Trace list, so it does not crowd a side;
 //! - the links the trace never walks, by what they are: an activity's actors toward requirements and an actor's
 //!   activities toward implementation, a Screen Flow target forward and its sources back, and the boards (`hemp-drawn`).
 //!
@@ -38,7 +41,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::native::{Parameters, ServiceInfo};
 use moqui_devkit::autodoc::source::{DbSource, DocIndex};
 use moqui_devkit::hemp::registry::{self, Flow, Target};
-use moqui_devkit::hemp::trace::{self, Toward, Trace, TraceNode, Unresolved, PARENT};
+use moqui_devkit::hemp::trace::{self, Toward, Trace, TraceEdge, TraceNode, Unresolved, PARENT};
 use moqui_devkit::hemp::REF_TYPE_PREFIX;
 use moqui_devkit::index::{self, hemp::is_hemp_kind, hemp::is_removed, ArtifactRow, Direction, RefEntry};
 use moqui_lib::error::Error as LibError;
@@ -65,8 +68,9 @@ pub(crate) enum Side {
     Drawn,
 }
 
-/// A neighbour on a side: its id and how it is joined to the center (the links' types without `hemp-`, `parent` for an
-/// item or file the center is in, `part` for one of its own parts).
+/// A neighbour on a side: its id and how it is joined to the center: the links' types without `hemp-`, `parent` for
+/// an item or file that the center or a neighbour is in. A node the trace reached only as a part of a neighbour (an
+/// outline's other elements and fields) is no neighbour: it is in the Trace list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Neighbour {
     pub side: Side,
@@ -105,90 +109,141 @@ fn push_way(ways: &mut Vec<String>, way: String) {
     }
 }
 
-/// The items and file `center` is in, by the trace's [`PARENT`] edges up from it.
-fn ancestors<'a>(center: &str, trace: &'a Trace) -> HashSet<&'a str> {
-    let mut found: HashSet<&'a str> = HashSet::new();
-    let mut at = vec![center.to_string()];
-    while let Some(child) = at.pop() {
-        for edge in trace
-            .edges
-            .iter()
-            .filter(|edge| edge.ref_type == PARENT && edge.from == child)
-        {
-            if found.insert(edge.to.as_str()) {
-                at.push(edge.to.clone());
+/// A trace read once for its sides and its list: each node's depth and the edges at each node, so that how each node
+/// was reached and what the center is in take one pass over the edges.
+pub(crate) struct Graph<'a> {
+    trace: &'a Trace,
+    depth: HashMap<&'a str, usize>,
+    edges_at: HashMap<&'a str, Vec<&'a TraceEdge>>,
+}
+
+impl<'a> Graph<'a> {
+    pub(crate) fn new(trace: &'a Trace) -> Self {
+        let depth = trace.nodes.iter().map(|node| (node.id.as_str(), node.depth)).collect();
+        let mut edges_at: HashMap<&'a str, Vec<&'a TraceEdge>> = HashMap::new();
+        for edge in &trace.edges {
+            edges_at.entry(edge.from.as_str()).or_default().push(edge);
+            if edge.to != edge.from {
+                edges_at.entry(edge.to.as_str()).or_default().push(edge);
             }
         }
+        Self { trace, depth, edges_at }
     }
-    found
-}
 
-/// How the trace reached `id`: the types of its edges to nodes no further from the start than it, the structural ones
-/// (`parent`, `part`) only when there is no other, and `parent` over `part`.
-pub(crate) fn how_of(id: &str, trace: &Trace) -> Vec<String> {
-    let depth: HashMap<&str, usize> = trace.nodes.iter().map(|node| (node.id.as_str(), node.depth)).collect();
-    let Some(mine) = depth.get(id).copied() else {
-        return Vec::new();
-    };
-    let mut ways = Vec::new();
-    for edge in &trace.edges {
-        let other = if edge.from == id {
-            &edge.to
-        } else if edge.to == id {
-            &edge.from
-        } else {
-            continue;
-        };
-        if depth.get(other.as_str()).is_none_or(|at| *at > mine) {
-            continue;
+    /// The items and file `center` is in, by the trace's [`PARENT`] edges up from it.
+    fn ancestors(&self, center: &str) -> HashSet<&'a str> {
+        let mut found: HashSet<&'a str> = HashSet::new();
+        let mut at: Vec<&str> = vec![center];
+        while let Some(child) = at.pop() {
+            for edge in self.edges_at.get(child).into_iter().flatten() {
+                if edge.ref_type == PARENT && edge.from == child && found.insert(edge.to.as_str()) {
+                    at.push(edge.to.as_str());
+                }
+            }
         }
-        let named = if edge.ref_type != PARENT {
-            way(&edge.ref_type)
-        } else if edge.to == id {
-            "parent".to_string()
-        } else {
-            "part".to_string()
+        found
+    }
+
+    /// How the trace reached `id`: the types of its edges to nodes no further from the start than it, the structural
+    /// ones (`parent`, `part`) only when there is no other, and `parent` over `part`.
+    pub(crate) fn how(&self, id: &str) -> Vec<String> {
+        let Some(mine) = self.depth.get(id).copied() else {
+            return Vec::new();
         };
-        push_way(&mut ways, named);
+        let mut ways = Vec::new();
+        for edge in self.edges_at.get(id).into_iter().flatten() {
+            let other = if edge.from == id { &edge.to } else { &edge.from };
+            if self.depth.get(other.as_str()).is_none_or(|at| *at > mine) {
+                continue;
+            }
+            let named = if edge.ref_type != PARENT {
+                way(&edge.ref_type)
+            } else if edge.to == id {
+                "parent".to_string()
+            } else {
+                "part".to_string()
+            };
+            push_way(&mut ways, named);
+        }
+        if ways.iter().any(|way| way != "parent" && way != "part") {
+            ways.retain(|way| way != "parent" && way != "part");
+        } else if ways.iter().any(|way| way == "parent") {
+            // an item between the center and the file it is in (a section) is the center's, not the file's
+            ways.retain(|way| way != "part");
+        }
+        ways
     }
-    if ways.iter().any(|way| way != "parent" && way != "part") {
-        ways.retain(|way| way != "parent" && way != "part");
-    } else if ways.iter().any(|way| way == "parent") {
-        // an item between the center and the file it is in (a section) is the center's, not the file's
-        ways.retain(|way| way != "part");
+
+    /// Whether the trace reached `id` as a high-level activity, by its `detail` link to a story on the way.
+    fn details(&self, id: &str) -> bool {
+        self.edges_at
+            .get(id)
+            .into_iter()
+            .flatten()
+            .any(|edge| edge.ref_type == DETAIL && edge.from == id)
     }
-    ways
 }
 
-/// The neighbours of `center` that `trace` gives its side: the nodes one link away, toward implementation also every
-/// implementation artifact it reached; the items and file the center is in go toward requirements whichever way the
-/// trace went.
-pub(crate) fn walked(center: &str, trace: &Trace) -> Vec<Neighbour> {
-    let ancestors = ancestors(center, trace);
+/// The type of a high-level activity's link to its detailed story.
+const DETAIL: &str = "hemp-detail";
+
+/// The roots of the files that hold what an activity is asked for by (the business case, the requirements, the
+/// experience stories), as the trace has them.
+const REQUIREMENT_ROOTS: &[&str] = &["business-case", "requirements", "experience-story"];
+
+/// Whether `kind` is what an activity is asked for by: an objective, a requirement statement, an idea, an experience
+/// paragraph, or their files.
+pub(crate) fn requirement_kind(kind: &str) -> bool {
+    registry::item_of_kind(kind)
+        .map(|item| item.root)
+        .or_else(|| registry::file_of_kind(kind).map(|file| file.root))
+        .is_some_and(|root| REQUIREMENT_ROOTS.contains(&root))
+}
+
+/// How `graph` is read for its side ([`walked`]).
+fn walked_in(center: &str, graph: &Graph<'_>) -> Vec<Neighbour> {
+    let trace = graph.trace;
+    let ancestors = graph.ancestors(center);
     let toward = match trace.toward {
         Toward::Requirements => Side::Requirements,
         Toward::Implementation => Side::Implementation,
     };
-    trace
-        .nodes
-        .iter()
-        .filter(|node| node.id != center)
-        .filter_map(|node| {
-            let side = if ancestors.contains(node.id.as_str()) {
-                Side::Requirements
-            } else if node.depth == 1 || (toward == Side::Implementation && node.depth > 1 && !is_hemp_kind(&node.kind))
-            {
-                toward
-            } else {
-                return None;
-            };
-            Some(Neighbour {
-                side,
-                id: node.id.clone(),
-                how: how_of(&node.id, trace),
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    for node in trace.nodes.iter().filter(|node| node.id != center) {
+        let side = if ancestors.contains(node.id.as_str()) {
+            Side::Requirements
+        } else if node.depth == 1
+            || (node.depth > 1
+                && match toward {
+                    Side::Implementation => !is_hemp_kind(&node.kind),
+                    _ => requirement_kind(&node.kind) || (node.kind == "activity" && graph.details(&node.id)),
+                })
+        {
+            toward
+        } else {
+            continue;
+        };
+        let how = graph.how(&node.id);
+        // a part of a neighbour reached as nothing else (an element's fields) is the Trace list's only
+        if !ancestors.contains(node.id.as_str()) && how.iter().all(|way| way == "part") && !how.is_empty() {
+            continue;
+        }
+        out.push(Neighbour {
+            side,
+            id: node.id.clone(),
+            how,
+        });
+    }
+    out
+}
+
+/// The neighbours of `center` that `trace` gives its side: the nodes one link away; further, toward implementation every
+/// implementation artifact it reached (the screens, entities and services built through the designs), toward
+/// requirements every objective, requirement statement, idea and experience paragraph and every high-level activity
+/// above (by its `detail` link); the items and file the center is in go toward requirements whichever way the trace
+/// went. A node reached only as a part of a neighbour is left out. The trace's limit bounds each side.
+pub(crate) fn walked(center: &str, trace: &Trace) -> Vec<Neighbour> {
+    walked_in(center, &Graph::new(trace))
 }
 
 /// The neighbours by the center's own links that the trace never walks (flow none, §3.3): an activity's actors toward
@@ -536,6 +591,7 @@ pub(crate) fn trace_rows(up: Option<&Trace>, down: Option<&Trace>, show: &dyn Fn
         let Some(trace) = trace else {
             continue;
         };
+        let graph = Graph::new(trace);
         for node in &trace.nodes {
             if !seen.insert(node.id.as_str()) {
                 continue;
@@ -546,7 +602,7 @@ pub(crate) fn trace_rows(up: Option<&Trace>, down: Option<&Trace>, show: &dyn Fn
             shown_row["label"] = json!(label(&row.kind, &row.short_name, &row.summary));
             shown_row["step"] = json!(step);
             shown_row["stepText"] = json!(step_text(step));
-            shown_row["how"] = json!(how_of(&node.id, trace).join(", "));
+            shown_row["how"] = json!(graph.how(&node.id).join(", "));
             shown_row["removed"] = json!(node.removed);
             shown_row["mark"] = json!(if node.removed { "removed" } else { "" });
             rows.push((step, rows.len(), shown_row));

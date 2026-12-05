@@ -30,10 +30,17 @@ const SCREEN: &str = "screen:component://site/screen/Site/Pack.xml";
 const FORM: &str = "form:component://site/screen/Site/Pack.xml#PackForm";
 const BOARD: &str = "board:site:board/Review";
 const GONE: &str = "form:component://site/screen/Site/Pack.xml#Gone";
+const SUMMARY: &str = "story:site:story/Summary";
+const HIGH: &str = "activity:site:story/Summary#a2aaa";
+const CASE: &str = "business-case:site:business-case";
+const OBJECTIVE: &str = "objective:site:business-case#o1aaa";
+const FIELD: &str = "outline-field:site:outline/Pack#f1aaa";
+const OTHER_ELEMENT: &str = "outline-element:site:outline/Pack#e2aaa";
 
-/// A HEMP set as the index has it: a story's activity, the experience paragraph it came from and its actor; the outline
-/// element that designs it, in a section of the outline whose prototype is a screen; a board that draws the activity;
-/// and the element's link to a form that is gone.
+/// A HEMP set as the index has it: a story's activity, the experience paragraph it came from and its actor, the
+/// high-level activity of a summary story that the story details and the objective that activity serves; the outline
+/// element that designs it, with a field, in a section of the outline whose prototype is a screen, beside another
+/// element; a board that draws the activity; and the element's link to a form that is gone.
 struct Index {
     rows: Vec<ArtifactRow>,
     links: Vec<(&'static str, &'static str, Option<&'static str>, &'static str)>,
@@ -73,6 +80,12 @@ fn set() -> Index {
             row(SCREEN, "", None),
             row(FORM, "", Some(SCREEN)),
             row(BOARD, "", None),
+            row(SUMMARY, "Run the shop", None),
+            row(HIGH, "fulfils orders", Some(SUMMARY)),
+            row(CASE, "", None),
+            row(OBJECTIVE, "Ship on the day", Some(CASE)),
+            row(FIELD, "Quantity", Some(ELEMENT)),
+            row(OTHER_ELEMENT, "Totals", Some(SECTION)),
         ],
         links: vec![
             (ACTIVITY, "hemp-actor", Some(ACTOR), ACTOR),
@@ -82,6 +95,8 @@ fn set() -> Index {
             (SCREEN, "hemp-tag", Some(OUTLINE), OUTLINE),
             (BOARD, "hemp-drawn", Some(ACTIVITY), ACTIVITY),
             (ELEMENT, "hemp-implements", None, GONE),
+            (HIGH, "hemp-detail", Some(STORY), STORY),
+            (OBJECTIVE, "hemp-objective", Some(HIGH), HIGH),
         ],
     }
 }
@@ -197,17 +212,20 @@ fn an_activitys_sides_are_by_flow_with_its_boards_apart() {
     let groups = groups(&index, &activity, &show).unwrap();
     assert!(groups.hemp);
     // what it came from: its story, the experience paragraph and its actor (a link written under the paragraph, read
-    // backward, and one written under the activity, side by side)
+    // backward, and one written under the activity, side by side); further, the high-level activity above its story
+    // and that activity's objective, but not the summary story they are in
     assert_eq!(
         joined(&groups.requirements),
         [
+            pair(HIGH, "detail"),
             pair(ACTOR, "actor"),
+            pair(OBJECTIVE, "objective"),
             pair(PARAGRAPH, "experience"),
-            pair(STORY, "parent")
+            pair(STORY, "parent"),
         ]
     );
     // what it led to: the element that designs it with its section and outline, the outline's screen through them, and
-    // the element's link to a form that is gone, marked broken
+    // the element's link to a form that is gone, marked broken; not the element's field, reached only as its part
     assert_eq!(
         joined(&groups.implementation),
         [
@@ -244,12 +262,17 @@ fn an_activitys_sides_are_by_flow_with_its_boards_apart() {
 fn an_elements_outline_is_what_it_is_in_and_its_screen_what_it_led_to() {
     let index = set();
     let groups = groups(&index, &index.find(ELEMENT).unwrap(), &show).unwrap();
+    // the activity it designs, and further what that activity came from: the experience paragraph, the high-level
+    // activity above and its objective, as far as the implementation side reaches the screen
     assert_eq!(
         joined(&groups.requirements),
         [
             pair(ACTIVITY, "designs"),
+            pair(HIGH, "detail"),
+            pair(OBJECTIVE, "objective"),
             pair(SECTION, "parent"),
-            pair(OUTLINE, "parent")
+            pair(OUTLINE, "parent"),
+            pair(PARAGRAPH, "experience"),
         ]
     );
     assert_eq!(
@@ -319,8 +342,13 @@ fn the_trace_both_ways_is_one_list_by_step() {
         .iter()
         .map(|row| (row["step"].as_i64().unwrap(), row["id"].as_str().unwrap()))
         .collect();
-    assert_eq!(steps.first(), Some(&(-1, STORY)));
+    assert_eq!(steps.first().map(|step| step.0), Some(-3));
+    assert!(steps.contains(&(-1, STORY)));
     assert!(steps.contains(&(-1, PARAGRAPH)));
+    // the Trace list keeps what the sides leave out: the element's field, reached only as its part; never the outline's
+    // other elements, which the trace does not walk
+    assert!(steps.contains(&(1, FIELD)));
+    assert!(!steps.iter().any(|step| step.1 == OTHER_ELEMENT));
     assert!(steps.contains(&(0, ACTIVITY)));
     assert!(steps.contains(&(1, ELEMENT)));
     assert_eq!(steps.last(), Some(&(2, SCREEN)));
