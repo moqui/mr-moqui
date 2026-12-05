@@ -292,12 +292,13 @@ pub(crate) fn label(kind: &str, short: &str, summary: &str) -> String {
     format!("{short} {}", cut(summary, LABEL_SUMMARY))
 }
 
-/// A trace's node as an artifact row: the trace keeps no short name, so it is the item's id, the file's name, or the
-/// last part of the full name (`OrderHeader`, `place#Order`, `Pack` for a screen's location).
+/// A trace's node as an artifact row: the trace keeps no short name, so it is the item's id, the file's name (a HEMP
+/// file's, or a tagged file's with its extension, `browser.rs`), or the last part of the full name (`OrderHeader`,
+/// `place#Order`, `Pack` for a screen's location).
 pub(crate) fn row_of(node: &TraceNode) -> ArtifactRow {
     let short = if registry::item_of_kind(&node.kind).is_some() {
         node.name.rsplit('#').next().unwrap_or(&node.name).to_string()
-    } else if registry::file_of_kind(&node.kind).is_some() {
+    } else if registry::file_of_kind(&node.kind).is_some() || node.kind == index::hemp::FILE_KIND {
         node.name.rsplit('/').next().unwrap_or(&node.name).to_string()
     } else {
         let name = node.name.trim_end_matches(".xml");

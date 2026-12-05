@@ -358,6 +358,11 @@ fn a_row_names_an_item_by_its_id_and_summary_and_anything_else_by_its_short_name
         "name": "component://site/screen/Site/Pack.xml", "component": "site", "path": "", "line": 1, "depth": 1}))
     .unwrap();
     assert_eq!(row_of(&screen).short_name, "Pack");
+    // a tagged file is named by its file, not its extension
+    let file: TraceNode = serde_json::from_value(json!({"id": "file:component://site/src/pack.rs", "kind": "file",
+        "name": "component://site/src/pack.rs", "component": "site", "path": "", "line": 1, "depth": 2}))
+    .unwrap();
+    assert_eq!(row_of(&file).short_name, "pack.rs");
     assert_eq!(dangling_kind("hemp-designs", "site:story/Fulfil#a9zzz"), "activity");
     assert_eq!(dangling_kind("hemp-implements", GONE), "form");
     assert_eq!(dangling_kind("hemp-code", "src/pack.rs"), "file");
