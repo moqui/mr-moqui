@@ -61,7 +61,9 @@ Before changing an artifact in a component with a `hemp/` set, find what it was 
 and from a HEMP item the code built for it. A design names what is built for it with a link
 (`<link type="implements" artifact="form:component://...#Name"/>`) and the code names the design with a tag on its own
 line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust or JavaScript);
-write or change the link and the tag in the same change, and keep a tag when you move or rename what it is on.
+write or change the link and the tag in the same change, and keep a tag when you move or rename what it is on. A
+commit that delivers an activity names it in a trailer at the end of its message, one a line with the component:
+`Activity: my-site:story/FulfilOrder#a7k2`.
 
 - No entity or view entity has this name.
 - No service has this name, and it is not an entity-auto name of an entity.

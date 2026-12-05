@@ -47,7 +47,8 @@ Before changing a screen, form, service or entity of a component with a `hemp/` 
 HEMP item (`<component>:story/<Name>#<id>`) the trace lists what is built for it. A design names its code with a link
 (`<link type="implements" artifact="..."/>` in the `hemp/` file) and the code names the design with a tag directly
 before the element (the `set-tag` op: `{op: "set-tag", at: "screen/widgets/form-list[name=Tasks]", refs:
-["my-site:outline/Tasks#e3m9"]}`). Write the link and the tag in one change set.
+["my-site:outline/Tasks#e3m9"]}`). Write the link and the tag in one change set. A commit that delivers an activity
+names it in a trailer, one a line with the component: `Activity: my-site:story/FulfilOrder#a7k2`.
 
 To see what a service change does before or after you propose it, `try_service` it on the proposed text: `files`
 takes the same list as `propose_edit` (nothing is proposed), and `changeSet` takes the approval id of a change set you

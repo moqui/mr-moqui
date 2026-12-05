@@ -6,7 +6,8 @@
 // conflict's diff (and no References for a file that defines no artifact), with the artifacts of a file the index has,
 // which the File menu's References takes; Repositories' rows of the root opening the Workspace at it with no path, with
 // its Create dialogs; and the Overview's one render in each mode with its list twin's, the HEMP artifacts by group with
-// their counts and Publish for a root with site changes only; and Existing System's Overlaps and Gaps, its one render.
+// their counts and Publish for a root with site changes only; Publish's dialog in the terminal, its one render; and
+// Existing System's Overlaps and Gaps, its one render.
 // The directory goes with the scratch runtime.
 // Run: ./moq test dev-aide --spec WorkspaceTui
 const WS = "org.moqui.devaide.WorkspaceServices."
@@ -264,6 +265,24 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase"')
         phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
         phaseOut.includes("About Requirements")
+    }
+})
+
+// The Overview list's Publish dialog (OverviewList/Publish.xml, plans/Dev-HEMP.md H21), its one render, in the terminal:
+// the spec's root holds no site component, so get#PublishActivities refuses it, and the dialog says the activities could
+// not be offered and still has its summary and Publish. The offer itself is the crate's (src/activity/offer_tests.rs).
+feature("Publish's dialog in the terminal goes on with no activity when they cannot be offered", {
+    when() {
+        const page = devAide().renderMode("tui").render("OverviewList/Publish", {rootId: rootOf().id}, null)
+        return {page, out: String(page.output)}
+    },
+    then({page, out}) {
+        page.status == 200
+        page.errorMessages.length == 0
+        out.includes("The activities could not be offered")
+        out.includes("holds no site component")
+        out.includes("PublishSite")
+        out.includes("Summary")
     }
 })
 

@@ -539,10 +539,10 @@ The others are warnings, with the story checks of §8.
 
 **Commits (H21).**
 
-- The trailer is `Activity: <reference>`, one a line, several allowed; Dev AIDE's `with_trailer` (`DA/src/git.rs`)
-  writes one task line today.
+- The trailer is `Activity: <reference>`, one a line, several allowed; Dev AIDE's `with_trailers` (`DA/src/git.rs`)
+  writes them with the task's line, each once, and a closing keyword (`Fixes #12`) in a paragraph of its own (§12).
 - It is read from the message's body by matching the whole line, in every root: not with git's trailer parsing,
-  which may give nothing when a `Fixes #12` line (no colon) is in the same paragraph (to be tested in P5), and not
+  which gives nothing when a `Fixes #12` line (no colon) is in the same paragraph (tested in P5, §12), and not
   with `--grep`, where `#a7k` matches `#a7k2`.
 - Publish offers activities from what changed: for each changed hunk the nearest artifact by line, and from it the
   trace toward requirements; the tags of changed files the index does not read; and a changed HEMP file's own
@@ -1051,6 +1051,12 @@ Proposed on 2026-12-05 and open to change: H29, H31, H32, H33 and H34. Left open
   feature. Proposed: later (§11).
 - **Rust in `crates/`.** Its tags have no link on the HEMP side, since no component holds it (§3.4). Accepted for Dev
   AIDE's own set unless a way to name a crate's file from a HEMP file is wanted.
-- **Git's trailer parsing** beside a `Fixes` line, to be tested in P5 (§3.5); the plan does not depend on it.
+- **Git's trailer parsing** beside a `Fixes` line: tested in P5 (§3.5) with git 2.54. `git interpret-trailers --parse`
+  and `git log --format=%(trailers:key=Activity)` give nothing for a message whose last paragraph is `Fixes #12` and two
+  `Activity:` lines: git takes a paragraph as trailers only when every line is `Key: value`, or when a quarter are and
+  one is a trailer git knows (`Signed-off-by:`), and `Fixes #12` has no colon. With the `Fixes` line in a paragraph of
+  its own, or with a `Signed-off-by:` among them, both give the activities; an indented line is never one. So Dev AIDE
+  reads whole lines (`activity_lines`), and `with_trailers` writes a closing keyword in a paragraph of its own, which
+  keeps its own commits readable by git's parsing too (`DA/src/activity/commits_tests.rs`). Closed.
 
 Editing stories on a board waits for the process editing plan (H26).

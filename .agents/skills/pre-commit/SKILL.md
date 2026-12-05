@@ -37,5 +37,6 @@ procedure.
 4. **Format only your files** (`rustfmt --edition 2021 --config-path rustfmt.toml <file>`, Prettier for JS and XML),
    then read `git diff -U0` for hunks that are not yours and put them back.
 5. **Commit in each repository that changed**, one topic a commit, the message saying what changed and why (and any
-   behaviour a caller sees change). Fix a failure before committing; if one is unrelated and fails alone on the
-   committed tree too, say so in the report rather than hide it.
+   behaviour a caller sees change). A commit that delivers a HEMP activity ends with its trailer, one a line with the
+   component: `Activity: my-site:story/FulfilOrder#a7k2`. Fix a failure before committing; if one is unrelated and
+   fails alone on the committed tree too, say so in the report rather than hide it.

@@ -19,16 +19,13 @@ along with this software (see the LICENSE.md file). If not, see
     screen where Dev AIDE has one ("no screen yet" where not) and its section of the book, and the activities counted by
     their derived state (plans/Dev-HEMP.md 3.6)
     (service/org/moqui/devaide/Hemp.js). Its header has what Home had (H16): Publish of each root's unpublished site
-    changes, the restart a change waits for with Rebuild and Restart, and the way to a site component when there is
+    changes (its dialog, OverviewList/Publish.xml, with the activities the commit delivers, H21), the restart a change waits for with Rebuild and Restart, and the way to a site component when there is
     none. -->
 <!-- hemp: dev-aide:outline/Overview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overview" default-menu-include="false">
     <parameter name="component"/>
 
-    <transition name="publish"><service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId}"/>
-        <actions><message type="${published ? 'success' : 'warning'}">${(message || 'Published')}</message></actions>
-        <default-response url="."/></transition>
     <transition name="restart"><service-call name="org.moqui.dev.DevToolsServices.restart#Server"/>
         <actions><message type="warning">Restarting: the server comes back in a few seconds</message></actions>
         <default-response url="."/></transition>
@@ -55,8 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="/qapps/dev/Book/The-Story-of-HEMP.md" url-type="plain" text="About HEMP" link-type="anchor" icon="sym_o_menu_book"/>
         </row-col><row-col md="4" style="text-right">
             <section-iterate name="OverviewPublish" list="siteRoots" entry="siteRoot"><widgets>
-                <link url="publish" text="Publish ${siteRoot.siteChanges}${siteRoots.length > 1 ? ' of ' + siteRoot.label : ''}" parameter-map="{rootId: siteRoot.rootId}"
-                        link-type="hidden-form" btn-type="primary" confirmation="Commit and push the ${siteRoot.siteChanges} changed files of ${siteRoot.label}'s site component?"/>
+                <!-- Publish's dialog (OverviewList/Publish.xml): the activities offered from what changed, and a summary -->
+                <dynamic-dialog id="OverviewPublish_${String(siteRoot.rootId).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Publish ${siteRoot.siteChanges}${siteRoots.length > 1 ? ' of ' + siteRoot.label : ''}"
+                        title="Publish the site's changes" transition="Publish" parameter-map="{rootId: siteRoot.rootId}"/>
             </widgets></section-iterate>
             <label type="p" text="No unpublished site changes" style="m-muted" condition="hasSite &amp;&amp; !siteRoots.length" id="OverviewNothingToPublish"/>
             <section name="OverviewNoSite" condition="!hasSite"><widgets>

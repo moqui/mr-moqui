@@ -81,8 +81,9 @@ Finally it is helpful to have some sort of project management system for tasks a
 be an online system easily accessible by everyone involved with the project. This is very important for the actual
 software development, but also useful for managing the requirement gathering and design efforts. Dev AIDE's
 [Tasks](/qapps/dev/Tasks) lists your open tasks from a task source, this instance's own or another server's such as a
-group server's, and opens each in its task app. A commit will name the activities it delivers in `Activity:` lines, so
-that a story's activities list the commits that delivered them, whoever made them and wherever the task was tracked.
+group server's, and opens each in its task app. A commit names the activities it delivers in `Activity:` lines, which
+Publish offers from what changed, so that a story's activities list the commits that delivered them, whoever made them
+and wherever the task was tracked.
 
 Other development tools such as a development environment (IDE) and code repository are critical for software projects.
 A single hosted code repository is vital, even if developers involved are spread across multiple internal and external

@@ -36,6 +36,17 @@ function read(noun, parameters) {
     return Object.assign({}, out, {error})
 }
 
+// The commits that name each activity of a story (H21: VcsServices.get#ActivityCommits, every root's history read by
+// whole Activity: lines), by activity reference; none when they cannot be read. A list for the rows: it changes no state.
+function commitsOf(story) {
+    if (!story) return {commits: {}, truncated: false}
+    ec.message.pushErrors()
+    const out = ec.service.sync().name("org.moqui.devaide.VcsServices.get#ActivityCommits").parameters({story}).call() || {}
+    ec.message.clearErrors()
+    ec.message.popErrors()
+    return {commits: out.commits || {}, truncated: !!out.truncated}
+}
+
 // A problem of a save as a line: its file and line, and its message.
 function problemText(problem) {
     const where = problem.file ? problem.file.replace(/^.*\/hemp\//, "") + (problem.line ? ":" + problem.line : "") : ""
@@ -223,7 +234,7 @@ function storyUrl(reference, component, screen, rootId) {
 // flow, the alternate flow it is in, its detailed story's link, its derived state when the answer has one (state,
 // stateText), and whether it is edited in the row; then, unless read only or filtered, the new row in which an
 // activity is added at the end (of the last period of a time flow).
-function editorRows(answer, editable, filtered) {
+function editorRows(answer, editable, filtered, commits) {
     const rows = []
     let number = 0
     let lastPeriod = ""
@@ -249,6 +260,10 @@ function editorRows(answer, editable, filtered) {
         out.detailText = detail ? detail.story + (detail.component !== answer.component ? " (" + detail.component + ")" : "") : ""
         out.stateLabel = row.stateText || row.state || ""
         out.activityReference = row.kind === "activity" && row.id ? answer.reference + "#" + row.id : ""
+        // the commits naming it (H21): a count, their list in a dialog
+        const named = (out.activityReference && commits && commits[out.activityReference]) || []
+        out.commitCount = named.length
+        out.commitsText = named.length ? named.length + (named.length === 1 ? " commit" : " commits") : ""
         out.briefText = brief(row.text)
         // the row's key as a dialog id may hold it (@2.1 is a break's)
         out.domKey = String(row.key || "").replace(/[^A-Za-z0-9]/g, "_")
@@ -634,6 +649,7 @@ function after(value) {
     storyUrl,
     treeRows,
     editorRows,
+    commitsOf,
     stateOptions,
     storyView,
     actorsMarkdown,
