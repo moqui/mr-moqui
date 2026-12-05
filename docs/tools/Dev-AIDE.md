@@ -567,9 +567,14 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key
-  maps, data records); it is refused, naming the place, where a reference does not resolve, something reads the name
-  under another, an edit would land in an upstream component under the lock, or under `--server`. Its last gate is a
-  strict plain-text scan of every component for the old name, so renaming a common name practically always refuses.
+  maps, data records), and rewrites the HEMP links that name the renamed artifact by its index id: a `<link
+  artifact="...">` in a `hemp/` file (an outline's or interface's `maps`, a process outline's `implements`, an
+  overlap's `existing`) and a board element's `artifact:` link, found by the index's `hemp-` references and edited in
+  that value alone. A tag names a design item, not the artifact it is on, so it needs no edit and stays before the
+  renamed element. The rename is refused, naming the place, where a reference does not resolve, something reads the
+  name under another, an edit would land in an upstream component under the lock, or under `--server`. Its last gate is
+  a strict plain-text scan of every component for the old name (HEMP files and boards included: the name in a
+  description or a board's text refuses it), so renaming a common name practically always refuses.
   **Code actions** offer the nearest known names for an unknown entity, service, field or parameter, and **Extend in
   my-site** for an in-place edit of an upstream component while the lock is on: the open text against the file at git's
   `HEAD` is reported as `upstream.edit`, and where the edit is mechanical (fields added to an upstream entity, a field

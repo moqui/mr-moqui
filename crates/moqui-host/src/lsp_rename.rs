@@ -22,6 +22,12 @@
 //! form's `field-ref`s, a relationship's or view member's `key-map` that names it in its `field-name` or `related`,
 //! and in data files a record's attribute of the field, or a value that is the service's name.
 //!
+//! It rewrites the HEMP links that name one of them by its index id (plans/Dev-HEMP.md §3.5, H32): a `<link
+//! artifact="...">` in a `hemp/` file (an outline's or interface's `maps`, a process outline's `implements`, an
+//! overlap's `existing`) and a board element's `artifact:` link, found by the index's `hemp-` references to the exact
+//! id ([`hemp_links`]). A tag names a HEMP item, not the artifact it is on, so it has no edit: its comment stays before
+//! the element whose name the rename edits, and the index reads it from the new id.
+//!
 //! It is refused, with what stops it:
 //! - when one of them is read by another name (a prefixed `alias-all`, a REST path parameter, a form field posting to a
 //!   parameter outside the rename);
@@ -34,6 +40,7 @@
 //! - by the safety scan, which decides: the name (and its upper snake form, and a service's name without `#`) as a
 //!   plain-text token in any text file of every component and in every open buffer, markup and CDATA included,
 //!   anywhere but an edit of the rename or another entity's field definition ([`safety_scan`]): each place is listed;
+//!   a HEMP file or board is read as any other, so a mention in its prose (a description, a board's text) refuses it;
 //!   a file that cannot be read, is not UTF-8 or is too large refuses it too;
 //! - when an edit would land in an upstream component while the upstream lock applies. The model-only boot knows the
 //!   split from the conf (`dev-aide@site-component`, `dev-aide@allow-upstream-edits`), not from the database's
@@ -45,9 +52,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_devkit::hemp;
 use moqui_devkit::index::extract::{is_expanded, parse_parameter_id, ToKind, ORIGIN_DERIVED};
 use moqui_devkit::index::resolve::{ExcludeOf, NameDependents};
-use moqui_devkit::index::{self, ArtifactRow, MemoryIndex};
+use moqui_devkit::index::{self, ArtifactRow, Direction, MemoryIndex};
 
 use super::edit::{edit_of, line_offset, Edit};
 
@@ -583,6 +591,7 @@ pub(crate) fn rename_edits(
     };
     definitions(index, target, &new, &ids, &mut plan)?;
     references(index, old, &new, &ids, is_service, &mut plan)?;
+    hemp_links(index, old, &new, &family.ids, &mut plan)?;
     name_edits(index, old, &new, &family, &mut plan)?;
     if !is_service {
         field_refs(index, old, &new, &family.ids, &mut plan)?;
@@ -760,6 +769,10 @@ fn references(
         if !row.to_id.as_deref().is_some_and(|to| ids.contains(to)) {
             continue;
         }
+        if row.ref_type.starts_with(hemp::REF_TYPE_PREFIX) {
+            // a HEMP link, which writes the whole index id ([`hemp_links`])
+            continue;
+        }
         let file = PathBuf::from(path);
         let text = plan.text(&file)?;
         let at = format!("{path}:{}", row.line);
@@ -795,6 +808,96 @@ fn references(
         plan.edit(&file, attribute.value.clone(), new);
     }
     Ok(())
+}
+
+/// Each HEMP link to one of `ids` (plans/Dev-HEMP.md §3.5, H32), by the index's `hemp-` references to the exact id: a
+/// `<link>`'s `artifact` in a `hemp/` file, or the `link` of a board's element (`artifact:<index id>`). A link writes
+/// the whole index id ([`ToKind::Id`]), so the edit is of the name at its end (a field's or parameter's after its
+/// owner, a service's whole name after `service:`), and nothing else of the file changes; a board's JSON stays valid,
+/// as neither name has a character JSON escapes. Refused where the link is not written so.
+fn hemp_links(index: &MemoryIndex, old: &str, new: &str, ids: &[String], plan: &mut Plan<'_>) -> Result<(), String> {
+    for id in ids {
+        for entry in index.refs_of_type(id, Direction::In, hemp::REF_TYPE_PREFIX) {
+            if entry.to_id.as_deref() != Some(id.as_str()) || entry.to_kind != ToKind::Id.as_str() {
+                continue;
+            }
+            let file = PathBuf::from(&entry.path);
+            let text = plan.text(&file)?;
+            let at = format!("{}:{}", entry.path, entry.line);
+            let written = entry.to_name.as_str();
+            let ends_with_name = written
+                .strip_suffix(old)
+                .and_then(|head| head.chars().next_back())
+                .is_some_and(|before| !before.is_ascii_alphanumeric() && before != '_');
+            let ranges = if entry.origin == "json" {
+                board_links(&text, entry.line, written)
+            } else {
+                link_artifacts(&text, entry.line, written)
+            };
+            if !ends_with_name || ranges.is_empty() {
+                return Err(format!(
+                    "rename refused: the HEMP link at {at} does not write {written} as a value the rename can edit"
+                ));
+            }
+            for range in ranges {
+                plan.edit(&file, range.end - old.len()..range.end, new);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The bytes `start..end` of the 1-based `line` of `text`, without its line break.
+fn line_range(text: &str, line: u32) -> Option<Range<usize>> {
+    let start = line_offset(text, line)?;
+    let end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+    Some(start..end)
+}
+
+/// The byte ranges of `written` in the `artifact` of each `<link>` that starts on the 1-based `line` of a HEMP file's
+/// `text` and names it, past the whitespace around it.
+fn link_artifacts(text: &str, line: u32, written: &str) -> Vec<Range<usize>> {
+    let Some(range) = line_range(text, line) else {
+        return Vec::new();
+    };
+    tags_in(text, range)
+        .iter()
+        .filter(|tag| tag.element == "link")
+        .filter_map(|tag| tag.attribute("artifact"))
+        .filter_map(|attribute| {
+            let value = &text[attribute.value.clone()];
+            let start = attribute.value.start + (value.len() - value.trim_start().len());
+            (value.trim() == written).then(|| start..start + written.len())
+        })
+        .collect()
+}
+
+/// The byte ranges of `written` in each element `link` of `artifact:<written>` on the 1-based `line` of a board's JSON
+/// `text`: a string that is the value of a `"link"` key, not one in an element's text.
+fn board_links(text: &str, line: u32, written: &str) -> Vec<Range<usize>> {
+    let Some(range) = line_range(text, line) else {
+        return Vec::new();
+    };
+    let link = format!("{}:{written}", hemp::ARTIFACT_SCHEME);
+    let quoted = format!("\"{link}\"");
+    // the id as JSON writes it: nothing escaped, or it is not found here
+    if serde_json::to_string(&link).ok().as_deref() != Some(quoted.as_str()) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut from = range.start;
+    while let Some(at) = text[from..range.end].find(&quoted).map(|at| from + at) {
+        from = at + quoted.len();
+        let is_link = text[..at]
+            .trim_end()
+            .strip_suffix(':')
+            .is_some_and(|key| key.trim_end().ends_with("\"link\""));
+        if is_link {
+            let end = from - 1;
+            found.push(end - written.len()..end);
+        }
+    }
+    found
 }
 
 /// The attribute of `tag` whose value is `old` and that names an artifact by the reference rules
