@@ -15,6 +15,16 @@ browser.runInPage({
     test: "/files/component/dev-aide/test/client/pages/DevAideBrowser.page.js",
 })
 
+// The Artifact Browser mounted with Vue and Quasar on answers made in the page: a center drawn on a board (H9).
+
+browser.runInPage({
+    styles: ["/libs/quasar/quasar.prod.css"],
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js",
+        "/files/component/dev-aide/screen/devstatic/DevAide.js",
+        "/files/component/dev-aide/screen/devstatic/DevAideBrowser.js"],
+    test: "/files/component/dev-aide/test/client/pages/DevAideBrowserMount.page.js",
+})
+
 // From DevAideGit.spec.js, merged here to share a spec run.
 // The Workspace's git depth (DevAideGit.js), its pure parts in the page.
 

@@ -152,7 +152,7 @@
             };
         },
         computed: {
-            center() { return this.cards.find((card) => card.generation === 0) || null; },
+            center() { return this.cards.find((card) => !card.parentId) || null; },
             places() { return pure.browserLayout(this.cards, this.sizes, { vertical: this.vertical, columnWidth: 280, gap: this.vertical ? 40 : 80 }); },
             allKinds() { return pure.browserKinds(this.cards, this.hempKinds); },
             // a HEMP item, or an artifact a design names or a board draws, has a trace worth listing
@@ -286,7 +286,7 @@
             },
             style(card) {
                 const place = this.places[card.id];
-                return place ? { left: place.x + "px", top: place.y + "px", width: card.generation === 0 ? "260px" : "280px" }
+                return place ? { left: place.x + "px", top: place.y + "px", width: !card.parentId ? "260px" : "280px" }
                     : { left: "0px", top: "0px", width: "280px", visibility: "hidden" };
             },
             centerLinks(artifact) {
@@ -326,8 +326,8 @@
           stroke-width="1.5" :stroke-dasharray="line.dashed ? '5 4' : null" :data-connector="line.id"></path></svg>
     </template>
     <q-card v-for="card in cards" :key="card.id" :ref="'card-' + card.id" flat bordered class="m-dev-browser-card absolute" :style="style(card)"
-        :class="{ 'm-dev-browser-center': card.generation === 0 }" :data-card="card.id" :data-generation="card.generation">
-      <template v-if="card.generation === 0">
+        :class="{ 'm-dev-browser-center': !card.parentId }" :data-card="card.id" :data-generation="card.generation">
+      <template v-if="!card.parentId">
         <q-card-section class="q-pa-sm">
           <div class="text-caption m-muted"><q-icon :name="icon(card.artifact.kind)" size="xs"></q-icon> {{card.artifact.kind}}</div>
           <div class="text-subtitle2" style="word-break: break-all">{{card.artifact.shortName}}</div>
