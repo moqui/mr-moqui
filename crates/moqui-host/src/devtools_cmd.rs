@@ -716,6 +716,9 @@ struct RefsArgs {
     limit: usize,
 }
 
+/// The most artifacts the artifact tool's `trace` holds, which `--server` asks.
+const SERVER_TRACE_LIMIT: usize = 2000;
+
 fn parse_refs(args: &[String]) -> Result<RefsArgs, Error> {
     let usage = || crate::usage::command_usage("refs");
     let mut parsed = RefsArgs {
@@ -769,6 +772,12 @@ fn parse_refs(args: &[String]) -> Result<RefsArgs, Error> {
     }
     if !parsed.hemp && (parsed.toward.is_some() || parsed.limit != DEFAULT_LIMIT) {
         return Err(Error::new("moqui refs: --toward and --limit are for --hemp"));
+    }
+    if parsed.server.is_some() && parsed.limit > SERVER_TRACE_LIMIT {
+        return Err(Error::new(format!(
+            "moqui refs: --limit {} is over the {SERVER_TRACE_LIMIT} artifacts a server's trace holds at most",
+            parsed.limit
+        )));
     }
     Ok(parsed)
 }

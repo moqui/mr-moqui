@@ -84,6 +84,7 @@ fn refs_hemp_takes_its_own_flags() {
         &["x", "--hemp", "--limit", "0"],
         &["x", "--toward", "implementation"],
         &["x", "--type", "hemp_"],
+        &["x", "--hemp", "--server", "https://localhost:8443", "--limit", "2001"],
     ] {
         assert!(parse_refs(&args(refused)).is_err(), "{refused:?}");
     }

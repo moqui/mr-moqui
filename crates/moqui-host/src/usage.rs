@@ -366,7 +366,7 @@ implementation from a HEMP item or file and toward requirements from anything el
 which. The trace prints grouped by step (requirements, stories and activities, designs,
 implementation, tagged files), then the removed items, the links through an earlier reference (was),
 and the broken and not verifiable links; --json prints the trace as one JSON object. It holds at most
---limit artifacts (500), and says when it was truncated.
+--limit artifacts (500; with --server at most 2000), and says when it was truncated.
 --project DIR reads another Moqui project, its layout told from marker paths (no walk of the tree):
 Java Moqui when DIR has framework/src/main/java or framework/src/main/groovy (or framework/build.gradle
 with .java or .groovy files under framework/src) beside runtime/; else MR Moqui when DIR has
