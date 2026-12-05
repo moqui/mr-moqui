@@ -429,7 +429,9 @@ task list is named by the element of each task's fields (an optional `implements
 ![Group Tasks by Milestone Screen](figures/GroupMilestoneWireframe1.svg)
 
 **In Dev AIDE.** A wireframe drawn with another tool is kept as an image beside its outline, named for it:
-`hemp/outline/GroupTasksByMilestone.svg` is this one.
+`hemp/outline/GroupTasksByMilestone.svg` is this one. The same drawing is also a board, the outline's layout sketch
+`hemp/outline/GroupTasksByMilestone.excalidraw`, each shape linked to the element of the outline it shows, which opens
+in [Boards](/qapps/dev/Boards/List) to be worked on.
 
 ## Screen data mapping
 

@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     <description>The screen outline of the HEMP book's appendix with its screen data mapping
         (dev-aide/book/Examples.md#screen-outline): each field's description is the book's mapping, and its maps links name
         the Mantle and framework entity fields the mapping shows. A condition of a query (the left column's tasks) has no
-        field to map. The wireframe is the image beside this file, GroupTasksByMilestone.svg. No screen is built from it
+        field to map. The wireframe is the image beside this file, GroupTasksByMilestone.svg, and the same drawing as a board,
+        each shape linked to its element, is the layout sketch GroupTasksByMilestone.excalidraw. No screen is built from it
         yet but its prototype (the Functional Wireframe), the gallery's hidden GroupTasksByMilestone screen, whose task
         list is made for the element of each task's fields.</description>
     <link type="prototype" artifact="screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"/>
