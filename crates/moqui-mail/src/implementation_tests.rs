@@ -1497,6 +1497,18 @@ fn a_template_send_refused_before_any_transport_answers_not_sent() {
     template("NS_HOSTLESS", "NS_NO_HOST", "from@example.com", "");
     template("NS_OTHER_DOMAIN", "NS_DOMAINS", "from@example.com", "");
     template("NS_ATTACH", "NS_SMTP", "from@example.com", "");
+    // a subject whose expression fails: the service body's error, which the call would record and answer with nothing
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailTemplate",
+        &[
+            ("emailTemplateId", "NS_BAD_SUBJECT"),
+            ("emailServerId", "NS_SMTP"),
+            ("fromAddress", "from@example.com"),
+            ("subject", "${noSuchThing.call()}"),
+        ],
+    );
     let sink = SinkGuard::install();
     let send = |id: &str, extra: Vec<(&str, Value)>| {
         let mut params = BTreeMap::new();
@@ -1528,6 +1540,13 @@ fn a_template_send_refused_before_any_transport_answers_not_sent() {
             "NS_ATTACH",
             vec![("inlineAttachments", unsafe_inline.clone())],
             "Content-ID",
+        ),
+        ("NS_BAD_SUBJECT", vec![], "The email could not be made"),
+        // a To the message cannot carry fails its build before any connection: refused, not a transport failure
+        (
+            "NS_ATTACH",
+            vec![("toAddresses", Value::string("not an address"))],
+            "not an address",
         ),
     ] {
         let out = send(id, extra);

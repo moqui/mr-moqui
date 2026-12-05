@@ -67,10 +67,64 @@ pub(super) fn send_template(
     if facade.sim_active() {
         return Ok(ids("SIM", ""));
     }
+    // Everything before the transport hand-off: a refusal or a failure there sent nothing, so the answer says not-sent
+    // (BOSS INS-UI-001), with the error noted by its class (a refusal, or a fault such as a store failure). Only the
+    // framework's authorization refusal goes on as an error, as the service call treats it.
+    let Ready {
+        letter,
+        server,
+        email_message_id,
+    } = match prepare_template(parameters, facade) {
+        Ok(Ok(ready)) => ready,
+        Ok(Err(answer)) => return Ok(answer),
+        Err(err) if moqui_core::context::Error::denied_of(&err).is_some() => return Err(err),
+        Err(err) => {
+            ExecutionContext::with_current(|ctx| ctx.message().add_caught(&err));
+            let text = moqui_core::context::client_text(&err.to_string());
+            return Ok(not_sent("", format!("The email could not be made: {text}")));
+        }
+    };
+    let delivered = match &server {
+        Some(server) => deliver(facade, &letter, server, &email_message_id, true),
+        // no server is reached only when capturing, which keeps the letter
+        None => {
+            captured(&letter);
+            Ok(())
+        }
+    };
+    if let Err(err) = delivered {
+        note_message(format!("Error sending email: {err}"));
+        let outcome = server
+            .as_ref()
+            .map_or("retryable", |server| delivery_outcome(server, &err));
+        record_send_failure(facade, &email_message_id, &err, outcome);
+        let mut out = ids(&email_message_id, "");
+        out.insert("deliveryOutcome".into(), Value::string(outcome));
+        return Ok(out);
+    }
+    if !email_message_id.is_empty() {
+        update_sent(facade, &email_message_id, &letter.message_id)?;
+    }
+    Ok(ids(&email_message_id, &letter.message_id))
+}
+
+/// A template send made ready for the transport: its letter, its server (none when capturing) and its stored message.
+struct Ready {
+    letter: Letter,
+    server: Option<EntityValue>,
+    email_message_id: String,
+}
+
+/// The part of [`send_template`] before the transport hand-off: the letter, or the answer of a send refused before it
+/// (`Err` of the inner result: not-sent, with its reason), or an error that stops it.
+fn prepare_template(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<Result<Ready, BTreeMap<String, Value>>, LibError> {
     moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Mail, "send#EmailTemplate")?;
     let template_id = param_text(parameters, "emailTemplateId");
     let Some(template) = find_one(facade, TEMPLATE, "emailTemplateId", &template_id)? else {
-        return refuse_unsent(format!("No EmailTemplate record found for ID [{template_id}]"), "");
+        return refuse_unsent(format!("No EmailTemplate record found for ID [{template_id}]"), "").map(Err);
     };
     // The script's context: the parameters, then the bodyParameters over them, then the template values.
     let _frame = moqui_core::script::ContextFrame::push();
@@ -96,7 +150,7 @@ pub(super) fn send_template(
     let supplied_text = param_text(parameters, "bodyText");
     let screen = field_text(&template, "bodyScreenLocation");
     if screen.is_empty() && supplied_body.is_empty() && supplied_text.is_empty() {
-        return refuse_unsent("email has no body", "");
+        return refuse_unsent("email has no body", "").map(Err);
     }
     let server_web_base_url = find_one(facade, SERVER, "emailServerId", &server_id)?
         .map(|server| field_text(&server, "webBaseUrl"))
@@ -130,7 +184,7 @@ pub(super) fn send_template(
     }
     let (body, body_text) = match render_bodies(&env, &screen, supplied_body, supplied_text) {
         Ok(pair) => pair,
-        Err(err) => return Ok(unsent_error(&err, &email_message_id, &template_id)),
+        Err(err) => return Ok(Err(unsent_error(&err, &email_message_id, &template_id))),
     };
     if !email_message_id.is_empty() {
         update_ready(facade, &email_message_id, &body, &body_text)?;
@@ -141,13 +195,15 @@ pub(super) fn send_template(
         return refuse_unsent(
             format!("No EmailServer record found for EmailTemplate {template_id}"),
             &email_message_id,
-        );
+        )
+        .map(Err);
     }
     if headers.from_address.is_empty() {
         return refuse_unsent(
             format!("From address is empty for EmailTemplate {template_id}"),
             &email_message_id,
-        );
+        )
+        .map(Err);
     }
     let host = server
         .as_ref()
@@ -162,14 +218,17 @@ pub(super) fn send_template(
                 template = %template_id,
                 "SMTP Host is empty, not sending email"
             );
-            return Ok(not_sent(&email_message_id, "SMTP Host is empty, not sending email"));
+            return Ok(Err(not_sent(
+                &email_message_id,
+                "SMTP Host is empty, not sending email",
+            )));
         }
     } else if let Err(text) = require_host(&host) {
-        return refuse_unsent(text, &email_message_id);
+        return refuse_unsent(text, &email_message_id).map(Err);
     }
     let message_id = match new_message_id(&headers.from_address) {
         Ok(message_id) => message_id,
-        Err(text) => return refuse_unsent(text, &email_message_id),
+        Err(text) => return refuse_unsent(text, &email_message_id).map(Err),
     };
     let thread = template_thread_fields(parameters);
     let mut letter = Letter {
@@ -206,23 +265,23 @@ pub(super) fn send_template(
         &email_message_id,
         false,
     ) {
-        return Ok(not_sent(
+        return Ok(Err(not_sent(
             &email_message_id,
             "no To address is in the domains the email server is allowed to send to",
-        ));
+        )));
     }
     letter.attachments = match collect_attachments(facade, parameters, &template_id, &env) {
         Ok(attachments) => attachments,
-        Err(err) => return Ok(unsent_error(&err, &email_message_id, &template_id)),
+        Err(err) => return Ok(Err(unsent_error(&err, &email_message_id, &template_id))),
     };
     if let Some(Value::List(items)) = parameters.get("inlineAttachments") {
         for item in items {
             let Value::Map(map) = item else {
-                return Ok(unsent_error(
+                return Ok(Err(unsent_error(
                     &Error::new("inline attachment must be an object"),
                     &email_message_id,
                     &template_id,
-                ));
+                )));
             };
             let content_id = map_text(map, "contentId");
             if content_id.is_empty()
@@ -231,43 +290,30 @@ pub(super) fn send_template(
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"_.@-".contains(&byte))
             {
-                return Ok(unsent_error(
+                return Ok(Err(unsent_error(
                     &Error::new("inline attachment requires a safe Content-ID"),
                     &email_message_id,
                     &template_id,
-                ));
+                )));
             }
             let mut attachments = Vec::new();
             if let Err(error) = push_parameter_attachment(&mut attachments, map, &env) {
-                return Ok(unsent_error(&error, &email_message_id, &template_id));
+                return Ok(Err(unsent_error(&error, &email_message_id, &template_id)));
             }
             for attachment in attachments {
                 letter.inline.push((content_id.clone(), attachment));
             }
         }
     }
-    let delivered = match &server {
-        Some(server) => deliver(facade, &letter, server, &email_message_id, true),
-        // no server is reached only when capturing, which keeps the letter
-        None => {
-            captured(&letter);
-            Ok(())
-        }
-    };
-    if let Err(err) = delivered {
-        note_message(format!("Error sending email: {err}"));
-        let outcome = server
-            .as_ref()
-            .map_or("retryable", |server| delivery_outcome(server, &err));
-        record_send_failure(facade, &email_message_id, &err, outcome);
-        let mut out = ids(&email_message_id, "");
-        out.insert("deliveryOutcome".into(), Value::string(outcome));
-        return Ok(out);
+    // a mailbox or header the message cannot carry fails its build, before any connection: refused here, not sent
+    if let Err(err) = check_letter_headers(&letter) {
+        return refuse_unsent(err, &email_message_id).map(Err);
     }
-    if !email_message_id.is_empty() {
-        update_sent(facade, &email_message_id, &letter.message_id)?;
-    }
-    Ok(ids(&email_message_id, &letter.message_id))
+    Ok(Ok(Ready {
+        letter,
+        server,
+        email_message_id,
+    }))
 }
 
 /// `send#EmailMessage`: one stored message, through its `emailServerId`, else the server of its mail client account
@@ -777,9 +823,37 @@ fn unsent_error(err: &Error, email_message_id: &str, template_id: &str) -> BTree
     out.insert("deliveryOutcome".into(), Value::string("not-sent"));
     out.insert(
         "notSentReason".into(),
-        Value::string(format!("Error sending email: {err}")),
+        Value::string(format!("The email could not be made: {err}")),
     );
     out
+}
+
+/// The mailboxes and header fields of `letter` as [`build_lettre`] reads them (From, To, Cc, Bcc, Reply-To, the bounce
+/// address and the extra header names): one the message cannot carry fails its build before any connection, so a
+/// template send refuses it as not sent rather than answering a transport failure whose outcome is not known.
+fn check_letter_headers(letter: &Letter) -> Result<(), Error> {
+    mailbox(&letter.from_address, &letter.from_name)?;
+    for address in letter
+        .to
+        .iter()
+        .chain(&letter.cc)
+        .chain(&letter.bcc)
+        .chain(&letter.reply_to)
+    {
+        mailbox(address, "")?;
+    }
+    if !letter.bounce.is_empty() {
+        letter
+            .bounce
+            .trim()
+            .parse::<lettre::Address>()
+            .map_err(|err| Error::new(format!("bounce address {} is not valid: {err}", letter.bounce)))?;
+    }
+    for name in letter.extra_headers.iter().map(|(name, _)| name) {
+        lettre::message::header::HeaderName::new_from_ascii(name.clone())
+            .map_err(|err| Error::new(format!("header {name} is not valid: {err}")))?;
+    }
+    Ok(())
 }
 
 /// A template send stopped before the message was handed to any transport: deliveryOutcome `not-sent` and why, so a
