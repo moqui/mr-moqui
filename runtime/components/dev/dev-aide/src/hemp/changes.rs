@@ -112,6 +112,7 @@ fn serial() -> &'static std::sync::Mutex<()> {
     SERIAL.get_or_init(|| std::sync::Mutex::new(()))
 }
 
+// hemp: dev-aide:process/ChangeSetCommit
 /// Write `changes`, all or none, into an answer: `saved` (each file's root, path and hash, or `removed`), `problems`
 /// (each save's, with its file), and `restart`.
 ///

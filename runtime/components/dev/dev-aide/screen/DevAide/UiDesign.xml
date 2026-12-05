@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- User Interface Design (plans/Dev-HEMP.md 4, 7.2, H20, H26): its page (Summary, template/HempParts.xml), the Screen
     Outlines of a component with Create screen, the Functional Wireframe and attached images (Outlines), and the Screen
     Flow Diagram made from the outlines (Flow). -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="User Interface Design" default-menu-index="4" menu-image="sym_o_design_services" menu-image-type="icon">
     <subscreens default-item="Summary">

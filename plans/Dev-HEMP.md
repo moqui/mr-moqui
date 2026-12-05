@@ -1,7 +1,7 @@
 # Dev AIDE by HEMP
 
-2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05 (the schema and the
-link registry, §2.4). This plan makes HEMP the structure of
+2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05. Status: P0 to P4 done
+2026-12-05, P5 in progress, P6 and P7 not started (§11). This plan makes HEMP the structure of
 [Dev AIDE](archive/design-dev-aide.md): its terms, its process as the menu, Coarchy's screens adapted for the
 requirements work, and a diagram-like overview of a site. It adds to the Dev AIDE design and changes its menu (this
 document's §4; the design's menu is the table in its §1); the decisions D1 to D22 cited here are that design's. The
@@ -243,7 +243,8 @@ tree for the implementation also found:
   `save_text`), not the guided editors, which stage edits in buffers (`DA/src/buffers.rs`) until Save.
 - The book's figures as boards are made in P4 with the Boards screen, so that they are drawn and exported with the
   tool; until then the chapters show SVGs converted from the original OmniGraffle sheets ("New Artifact Flow" and
-  "Group Milestone Wireframe" in `diagrams/HempArtifactAndExampleDiagrams.graffle`).
+  "Group Milestone Wireframe" in `diagrams/HempArtifactAndExampleDiagrams.graffle`). (Amended 2026-12-05: so it was
+  built; §11's P0 row, which names the figures as boards, is P4's for them.)
 
 ---
 
@@ -813,6 +814,8 @@ The Boards screen lists the component's boards, `board/` and the outlines' layou
 the artifacts their elements link to; New board, and Open in each row. A board opens in `m-whiteboard` in file mode
 (H23) with the wireframe and flowchart libraries, and with `hemp:` and `artifact:` links (H24): selecting a linked
 element shows the artifact's name and Open, and Link to on an element picks an artifact by the index's search.
+(Amended 2026-12-05, in P4: a board's preview is kept in the runtime's cache, `runtime/tmp/dev-aide/board-previews/`,
+never in the repository, made by each Save; a board changed outside its editor shows none until its next Save.)
 
 - **Interview boards.** A requirements session with the Expert User is drawn on a board; the analyst writes the
   activities in the story editor and links the board's notes to them (Link to).
@@ -986,7 +989,22 @@ prompts do today.
 | P7 | The role skills | Agent evals with replays, as `DA/test/agent/` has |
 | Later | Stories edited on a board, after the process editing plan ([Comms-Whiteboard §7](archive/Comms-Whiteboard.md#7-process-editing-on-a-board)); Graphic Design, End User Documentation, Deployment and Migration Plan; a design pinned to the story revision it was made from, with the differences since; a spec feature's result shown on its scenario step | |
 
-The whiteboard is built: P0 uses its file type for the figures, and P4 its file mode, skeletons, links and libraries.
+The whiteboard is built: P4 uses its file type for the book's figures, and its file mode, skeletons, links and libraries
+for the Boards.
+
+**Status.** P0, P1, P2, P3 and P4 are done (2026-12-05), each with its part of Dev AIDE's own set in `DA/hemp/` and its
+chapters. P5 is in progress. P6 and P7 are not started. Where the build departed from this plan, the plan was amended
+where it says so:
+
+- The book's figures were drawn as boards in P4, with the Boards screen, not in P0; the chapters showed converted SVGs
+  until then (§2.4, amended).
+- A board's preview is kept in the runtime's cache (`runtime/tmp/dev-aide/board-previews/`), never in the repository,
+  and a board changed outside its editor shows none until its next Save (§7.6, amended in P4).
+- A tombstone keeps its item's content, so Restore is undoing the delete (§3.2, amended in P2).
+- The derived state's order puts an overlap and no system interaction beside implemented, and says which of several
+  analysis items and review items decides (§3.6, amended in P3).
+- The existing screens moved with their paths and no old path is kept (§4, amended in P1); a data statement mapped to an
+  upstream entity with no field names the site's `extend-entity:` (§3.1, amended in P4).
 
 **Rules for every phase.**
 

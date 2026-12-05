@@ -68,6 +68,12 @@ A phase's page quotes the high-level activity chapter 2 of the book gives it, sa
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
+Dev AIDE's own requirements and designs are a HEMP set, `runtime/components/dev/dev-aide/hemp/`: the book's chapter 2 as
+its summary story with a detailed story for each phase, the roles, the business case, an outline of each HEMP screen
+and the menu, and process outlines of the services more than one screen uses; its screens, services and Rust modules
+carry the tags. Pick `dev-aide` in the Overview to see it, and check it with
+`moqui check --hemp runtime/components/dev/dev-aide`.
+
 ### The Overview
 
 The Overview ([Dev-HEMP §6](../../plans/Dev-HEMP.md#6-overview-and-trace)) draws the book's artifact diagram for one
@@ -139,7 +145,11 @@ the screens make of the answers).
   component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
   activities with Restore; filters on actor and text (and the state, where the rows have one); a time flow's period
   column, Add period and Remove period. Every write passes the story's hash as read, so a story saved by another first
-  is refused ("changed since it was read; reload") and the page shows it again.
+  is refused ("changed since it was read; reload") and the page shows it again. Rename, in the story's More
+  (`move#HempFile`), gives the file a new name and rewrites every link and tag that names the story or its activities,
+  in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
+  keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
+  story rewrite the links of the activities they move the same way.
 - **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
   stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); Print is the screen in
   `html-print`.

@@ -57,6 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
                 loaded), repeated (shown before: not expanded again), loop.</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/DerivedState -->
     <service verb="get" noun="HempStory" type="rust" location="dev_aide::hemp::read::get_story" allow-remote="false" read-only="true">
         <description>A story's rows in file order, each activity with its derived state (plans/Dev-HEMP.md 3.6), with
             the filters on actor, text and state; its tombstones in removedRows (and in rows too with showRemoved).</description>
@@ -363,6 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ChangeSetCommit -->
     <service verb="split" noun="HempActivities" type="rust" location="dev_aide::hemp::story::split_activities" allow-remote="false">
         <description>A run of activities made a detailed story: they move with their ids, links and alternate flows to
             a new story (each recording where it was), and a high-level activity naming it takes their place. Every link
@@ -447,6 +449,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="ids" type="List"/><parameter name="skipped" type="List"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ChangeSetCommit -->
     <service verb="moveTo" noun="HempActivities" type="rust" location="dev_aide::hemp::clipboard::move_activities_to" allow-remote="false">
         <description>The selected activities moved to another story of this or another component, below its row after
             (else at its end), with their alternate flows: each keeps its id (a new one when the target has it) and
@@ -491,6 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ChangeSetCommit -->
     <service verb="rename" noun="HempActor" type="rust" location="dev_aide::hemp::rename::rename_actor" allow-remote="false">
         <description>An actor's name; when its id changes, every actors attribute and every link and tag naming it is
             rewritten in one change set, its earlier id recorded (was), and its experience story renamed with it.</description>
@@ -662,6 +666,7 @@ along with this software (see the LICENSE.md file). If not, see
         delete#HempItem's tombstone (reference analysis/Story#n...), its undoing restore#HempItem; one upstream screen or
         service more or less is add#HempLink and remove#HempLink of the type existing. ===== -->
 
+    <!-- hemp: dev-aide:process/DerivedState -->
     <service verb="get" noun="HempAnalysis" type="rust" location="dev_aide::hemp::analysis::get_analysis" allow-remote="false" read-only="true">
         <description>The Existing System of a story: its live activities in order, each with its derived state and the
             descriptions naming it; the story's analysis file's descriptions; the component's stories. With no story,
@@ -844,6 +849,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="add" noun="HempDataModel" type="rust" location="dev_aide::hemp::statements::add_data_model" allow-remote="false">
         <description>Add to data model: for a statement, the entity (a new one by its full name, or one the model has)
             and the optional field (made with fieldType, text-medium when none, when it is not there) made in the design's
@@ -1033,6 +1039,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ===== Built-for links (plans/Dev-HEMP.md 3.4, H30): a design's link to what was built from it, and its tag
         there, in one change set (src/hemp/built.rs) ===== -->
 
+    <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="link" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::link_built" allow-remote="false">
         <description>A built-for link of type (implements, prototype, spec, code) from the design item reference to
             artifact (an exact index id) or file (a Rust, .qvue or client JavaScript file of the component), and its tag
@@ -1053,6 +1060,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="targetPath"/><parameter name="targetRootId"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="unlink" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::unlink_built" allow-remote="false">
         <description>A built-for link taken out with its tag (the tag left when its file is gone or this user may not
             write it), in one change set.</description>
@@ -1067,6 +1075,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ===== Rename and Move ===== -->
 
+    <!-- hemp: dev-aide:process/ChangeSetCommit -->
     <service verb="move" noun="HempFile" type="rust" location="dev_aide::hemp::rename::move_file" allow-remote="false">
         <description>A HEMP file renamed (name) or moved to another component (toComponent), with the files named for it
             (a story's analysis, scenario and review), in one change set: every link and tag to it or its items
@@ -1302,6 +1311,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="create" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::screen::create_outline_screen" allow-remote="false">
         <description>Create screen: the outline's screen, a subscreen of parentPath in targetComponent, from the gallery's
             archetype (an empty screen for none) with a box for each section and a form for each form or table element,
@@ -1327,6 +1337,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="builderUrl"><description>The screen builder on the new screen (Implementation/Screens/Design).</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/BuiltForLink -->
     <service verb="finish" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::screen::finish_outline_screen" allow-remote="false">
         <description>Finish: the outline's prototype link made its implements link; refused unless the screen is there.</description>
         <in-parameters>

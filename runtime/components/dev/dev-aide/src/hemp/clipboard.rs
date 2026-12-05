@@ -44,6 +44,7 @@ use super::{apply, attr, find_id, ids_of, outline_of, require_file, set_of, stor
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
 
+// hemp: dev-aide:outline/StoryEditor
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(cut_activities), cut_activities)?;
     registry.service_function(moqui_core::service_location!(copy_activities), copy_activities)?;

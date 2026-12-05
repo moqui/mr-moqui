@@ -17,6 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
     <description>Requirements › Actor Definition (plans/Dev-HEMP.md §5): a component's actors.xml, edited in rows, and
         read as the glossary with each actor's activities.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Actors.xml"/>
+    <link type="code" file="src/hemp/read/files.rs"/>
+    <link type="code" file="src/hemp/items.rs"/>
+    <link type="code" file="src/hemp/rename.rs"/>
     <section id="s2wfh" title="Head">
         <element id="ecz4t" kind="button" label="New actor">
             <interaction>a name, a nature and a description recorded, and Add actor clicked</interaction>

@@ -50,17 +50,18 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Dev tools**
 - [Dev-HEMP.md](Dev-HEMP.md): Dev AIDE structured by HEMP (design of 2026-11-18, reviewed for implementation
-  2026-12-05, not built): the book's terms, the menu by its process (Requirements, Existing System, User Interface
-  Design, Technical Design, Implementation, Review), HEMP artifacts as XML files in a component's `hemp/` directory
-  and in the artifact index, Coarchy's process story, actor, value and gap and overlap screens adapted, an overview of
-  a site drawn as the HEMP artifact diagram with an item's trace in the Artifact Browser, the HEMP book re-released
-  under CC0 as Markdown in the component, adapted to the screens as their guide and online help and versioned with
-  the repository, and role skills for the dev agent as a later phase. Requirements, designs and code are found from
-  one another (its §3.1 to §3.6): one form of reference, an id on every item, a registry of the links, a `hemp:` tag
-  in what is built from a design, `moqui refs --hemp` for the trace either way and `moqui check --hemp` for a broken
-  or one-sided link. It uses the whiteboard of [Comms-Whiteboard](archive/Comms-Whiteboard.md), which is built:
-  optional layout sketches, interview and design boards in `hemp/` whose elements link to artifacts, and stories and
-  the screen flow opened on a board; editing stories on a board waits for the whiteboard plan's process editing.
+  2026-12-05; P0 to P4 built 2026-12-05, P5 in progress): the book's terms, the menu by its process (Requirements,
+  Existing System, User Interface Design, Technical Design, Implementation, Review), HEMP artifacts as XML files in a
+  component's `hemp/` directory and in the artifact index, Coarchy's process story, actor, value and gap and overlap
+  screens adapted, an overview of a site drawn as the HEMP artifact diagram with an item's trace in the Artifact
+  Browser, the HEMP book re-released under CC0 as Markdown in the component, adapted to the screens as their guide and
+  online help and versioned with the repository, and role skills for the dev agent as a later phase. Requirements,
+  designs and code are found from one another (its §3.1 to §3.6): one form of reference, an id on every item, a
+  registry of the links, a `hemp:` tag in what is built from a design, `moqui refs --hemp` for the trace either way
+  and `moqui check --hemp` for a broken or one-sided link. It uses the whiteboard of
+  [Comms-Whiteboard](archive/Comms-Whiteboard.md), which is built: optional layout sketches, interview and design
+  boards in `hemp/` whose elements link to artifacts, and stories and the screen flow opened on a board; editing
+  stories on a board waits for the whiteboard plan's process editing.
 
 **Security**
 - [Proofs-Initial.md](Proofs-Initial.md): the plan for a public library of security proofs filed under OWASP ASVS 5.0.0 requirements, with the Top 10, CWE and NIST SP 800-63B as cross-references: what a proof is, the standards and their licenses (ids and links only, no standard's text), a responsibility matrix for the framework and PASS at levels 1 and 2 (framework, configuration, application, gap), proofs as a third kind of test in `test/proofs` that a certifier runs against their own deployment, and the phases. Plan; nothing built.

@@ -119,8 +119,9 @@ System Architect defines initial and test data to demonstrate how data is struct
 **In Dev AIDE.** This is [Technical Design](/qapps/dev/TechnicalDesign). Its
 [Data Model](/qapps/dev/TechnicalDesign/DataModel) is the entity modeler, where an upstream entity is extended in the
 site component, and its [Initial Data](/qapps/dev/TechnicalDesign/InitialData) is the data files with their loads and
-checks. Data statements, data mappings, process outlines and system interfaces will have screens of their own beside
-them.
+checks. Beside them are the screens of the designs: [Data Statement](/qapps/dev/TechnicalDesign/DataStatements),
+[Data Mapping](/qapps/dev/TechnicalDesign/DataMapping), [Process Outline](/qapps/dev/TechnicalDesign/ProcessOutlines)
+and [System Interface](/qapps/dev/TechnicalDesign/SystemInterfaces).
 
 **Software Developer implements user and system interface designs.** Software Developer reviews business process story
 to understand the context of what needs to be built. Software Developer implements software described in user interface

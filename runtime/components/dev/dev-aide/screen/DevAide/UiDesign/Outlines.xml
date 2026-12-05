@@ -247,8 +247,10 @@ along with this software (see the LICENSE.md file). If not, see
             const pick = lib.picker(component, rootId)
             const list = lib.read('get#HempOutlines', {component: pick.component, rootId: pick.rootId})
             const stateColors = {none: 'grey', prototype: 'info', finished: 'positive', missing: 'negative'}
+            const counted = (count, one, many) => (count || 0) + ' ' + (count == 1 ? one : many)
             outlineRows = (list.outlines || []).map(row => Object.assign({}, row, {
-                countsText: (row.sections || 0) + ' sections, ' + (row.elements || 0) + ' elements, ' + (row.fields || 0) + ' fields',
+                countsText: counted(row.sections, 'section', 'sections') + ', ' + counted(row.elements, 'element', 'elements') + ', ' +
+                    counted(row.fields, 'field', 'fields'),
                 activitiesText: String(row.activities || 0),
                 imagesText: (row.images || []).join(', '),
                 stateColor: stateColors[row.screenState] || 'grey',
@@ -262,7 +264,7 @@ along with this software (see the LICENSE.md file). If not, see
             outlineHash = found.hash || ''
             screenInfo = found.screen || {}
             screenColor = stateColors[screenInfo.state] || 'grey'
-            const brief = (items, key) => (items || []).map(item => item[key] || item.reference || item).join('; ')
+            const brief = (items, key) => lib.joinSentences((items || []).map(item => item[key] || item.reference || item))
             sectionRows = (found.sections || []).map(row => Object.assign({}, row, {
                 domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'), titleText: row.title + (row.removed ? ' (deleted)' : '')}))
             elementRows = (found.elements || []).map(row => Object.assign({}, row, {

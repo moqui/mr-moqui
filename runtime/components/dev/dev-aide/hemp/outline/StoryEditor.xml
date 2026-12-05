@@ -22,6 +22,10 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/AddActivity.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Detail.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Objectives.xml"/>
+    <link type="code" file="src/hemp/read/mod.rs"/>
+    <link type="code" file="src/hemp/story.rs"/>
+    <link type="code" file="src/hemp/clipboard.rs"/>
+    <link type="code" file="src/hemp/links.rs"/>
     <section id="sq7dk" title="Head">
         <element id="eu2mc" kind="field" label="Component">
             <shows>the component whose stories are edited, the site component first; the story's file with Text, and

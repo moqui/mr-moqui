@@ -35,6 +35,7 @@ use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_f
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
+// hemp: dev-aide:outline/Actors dev-aide:outline/Statements dev-aide:outline/BusinessCase dev-aide:outline/Experience
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(create_actor), create_actor)?;
     registry.service_function(moqui_core::service_location!(update_actor), update_actor)?;

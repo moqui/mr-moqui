@@ -154,7 +154,7 @@ an actor that `actors.xml` does not define, and a detailed story that is not the
 that would make a loop is refused, with the loop named. The Overview's Process Story card counts the stories and their
 activities, and the activities without an actor definition; for the site component it follows the detailed stories
 into the other components and says how many are theirs. The state of each activity, whether it is analysed, designed
-and implemented (chapters 4 to 7), will show on its row and filter the rows; and the commits that deliver an activity
+and implemented (chapters 4 to 7), shows on its row and filters the rows; and the commits that deliver an activity
 will be listed with it.
 
 ## Requirement statement and idea to incorporate

@@ -19,6 +19,11 @@ along with this software (see the LICENSE.md file). If not, see
         in, and its change goes on through the artifacts based on it.</description>
     <activity id="afj9h" actors="SoftwareDeveloper"><action>reviews the business process stories the designs are based
         on</action></activity>
+    <activity id="aq7zv" actors="SoftwareDeveloper">
+        <condition>Before changing an entity, service or screen</condition>
+        <action>finds the design items it was built from and the activities they design, and changes the design's link and
+            the tag in what was built together</action>
+    </activity>
     <activity id="ar4da" actors="SoftwareDeveloper"><action>implements the software described in the user interface designs
         and technical designs</action></activity>
     <break/>

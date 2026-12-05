@@ -611,6 +611,7 @@ impl TreeWalk<'_, '_> {
     }
 }
 
+// hemp: dev-aide:outline/StoryFind
 /// `get#HempStoryTree`: the stories of a component as the tree their `detail` links make (H18, §5): from each summary
 /// story (a story no other story of the component details) through its high-level activities to the detailed stories,
 /// in any component, to any depth; a story reached twice is shown again as `repeated` and not expanded, one that leads
@@ -663,6 +664,7 @@ fn get_story_tree(
     Ok(out)
 }
 
+// hemp: dev-aide:outline/StoryEditor dev-aide:outline/StoryView
 /// `get#HempStory`: a story's rows in file order (§5, H34): each activity's id, actors, condition, action, phase,
 /// detailed story, tombstone and earlier references, its sentence ("*condition,* **Actor** action."), the period of a
 /// time flow and the activity an alternate flow follows, and its derived state (§3.6, [`super::state`]); breaks,

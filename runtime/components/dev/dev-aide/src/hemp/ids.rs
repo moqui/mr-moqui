@@ -29,6 +29,7 @@ const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 /// How many ids are tried before giving up: a file would need tens of thousands of items of one kind to need more.
 const TRIES: usize = 1000;
 
+// hemp: dev-aide:process/ChangeSetCommit
 /// A new id of the kind whose letter is `prefix`, none of `taken`.
 ///
 /// # Errors

@@ -455,12 +455,17 @@ function actorsMarkdown(actors, component, rootId) {
     return ["## Glossary", glossary.join("\n"), "## Activities by actor"].concat(sections).join("\n\n")
 }
 
+// Texts as one line: a sentence that ends in its own stop is followed by a space, any other text by "; ".
+function joinSentences(texts) {
+    const parts = (texts || []).filter(text => text)
+    return parts.map((text, index) => (index < parts.length - 1 && !/[.!?]$/.test(text) ? text + ";" : text)).join(" ")
+}
+
 // The linked activities of an item as one line of their sentences.
 function linksText(links, type) {
-    return (links || [])
-        .filter(link => !type || link.type === type)
-        .map(link => link.summary || link.reference || link.target)
-        .join("; ")
+    return joinSentences(
+        (links || []).filter(link => !type || link.type === type).map(link => link.summary || link.reference || link.target)
+    )
 }
 
 // The business case: its title and description, its narratives, and its objectives, general ones with the detailed under
@@ -633,6 +638,7 @@ function after(value) {
     storyView,
     actorsMarkdown,
     linksText,
+    joinSentences,
     businessCaseMarkdown,
     experienceMarkdown,
     activityChoices,

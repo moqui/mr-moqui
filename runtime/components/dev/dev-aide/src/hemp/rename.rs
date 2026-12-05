@@ -35,6 +35,7 @@ use super::{apply, outline_of, qualified, read_file, set_of, written};
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
 
+// hemp: dev-aide:outline/Actors dev-aide:process/ChangeSetCommit
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(move_file), move_file)?;
     registry.service_function(moqui_core::service_location!(rename_actor), rename_actor)

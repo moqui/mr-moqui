@@ -14,9 +14,9 @@ The book is released with MR Moqui and has no revision number of its own: its re
 shows. What changed between releases is the git history of this directory. The first commit of it is revision 1.0 as
 published; every change since is a commit of its own.
 
-Dev AIDE shows it in its Book ([/qapps/dev/Book](/qapps/dev/Book) on a dev instance). As Dev AIDE gains a screen for
-each HEMP artifact, the chapter about that artifact will say how its step is done there, so that the book is the guide
-to those screens and the reference the dev agent's skills will cite.
+Dev AIDE shows it in its Book ([/qapps/dev/Book](/qapps/dev/Book) on a dev instance). The chapter about each HEMP
+artifact Dev AIDE has a screen for says how its step is done there, so that the book is the guide to those screens and
+the reference the dev agent's skills will cite.
 
 ## Changed since revision 1.0
 
@@ -52,6 +52,10 @@ to those screens and the reference the dev agent's skills will cite.
   statements by story flow and by data concept, Add to data model and the extension of an upstream entity, the data
   mapping on an outline's or an interface's fields and the view of it by entity, the process outlines and system
   interfaces, and the link to what was built with its tag in the code.
+- Chapters 1, 2, 3 and 8 say in the present tense what Dev AIDE now does: the screen flow drawn from the outlines, the
+  screens of the technical designs, each activity's state on its story row, References and Designed by showing the
+  HEMP links both ways, the trace on the command line, the tags and their check, and the prototype as the functional
+  wireframe.
 
 ## Contents
 

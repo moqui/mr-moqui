@@ -36,6 +36,8 @@ use super::{
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
+// hemp: dev-aide:outline/StoryEditor dev-aide:outline/Statements dev-aide:outline/BusinessCase
+// hemp: dev-aide:outline/Experience dev-aide:process/ChangeSetCommit
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(add_link), add_link)?;
     registry.service_function(moqui_core::service_location!(remove_link), remove_link)?;

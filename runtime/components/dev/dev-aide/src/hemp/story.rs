@@ -42,6 +42,7 @@ use super::{
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
+// hemp: dev-aide:outline/StoryEditor dev-aide:outline/StoryFind
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(create_story), create_story)?;
     registry.service_function(moqui_core::service_location!(update_story), update_story)?;

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Change set commit" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>How a HEMP operation writes (plans/Dev-HEMP.md §3.2, §5, H7, H28): one operation a submit, read at the hash
+        the screen showed, its new items given random ids, and every file it changes written in one change set, all or
+        none. Rename and Move, Move to and the split of a run of activities into a detailed story rewrite the links and
+        tags that name what moved, in the HEMP files of every set in scope and in the implementation files' tags, in the
+        same change set.</description>
+    <link type="designs" ref="story/GatherRequirements#a08v4"/>
+    <link type="designs" ref="story/GatherRequirements#a0hor"/>
+    <link type="designs" ref="story/GatherRequirements#alsgp"/>
+    <link type="designs" ref="story/GatherRequirements#av2ln"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.move#HempFile"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.rename#HempActor"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.moveTo#HempActivities"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.split#HempActivities"/>
+    <link type="code" file="src/hemp/mod.rs"/>
+    <link type="code" file="src/hemp/ids.rs"/>
+    <link type="code" file="src/hemp/changes.rs"/>
+    <link type="code" file="src/hemp/rename.rs"/>
+    <link type="code" file="src/hemp/links.rs"/>
+    <trigger>A user submits an operation on a HEMP screen: an edit of one item, or a Rename, Move, Move to or split that
+        changes more than one file.</trigger>
+    <step id="tq3vm"><text>Refuse the operation unless the user's tier allows it: View to read; Extend for a site component, or
+        Full with upstream editing on for any other.</text></step>
+    <step id="t8kdw"><text>Read each file the operation changes; refuse it when the file's hash is not the one the screen
+        read ("changed since it was read; reload").</text></step>
+    <step id="tb5xn"><text>Give each new item an id: the letter of its kind and four random lowercase letters or digits not yet
+        in the file.</text></step>
+    <step id="tj0pf"><text>Apply the operation through the lossless XML layer, so the file changes only where the operation
+        does.</text></step>
+    <step id="t2zeh"><text>For a Rename or a Move, find every link and tag that names what moved (the index for an indexed set,
+        a scan of the component for one that is not) and rewrite each, leaving the alias (was) on what moved.</text></step>
+    <step id="tw6ra"><text>Check every file before any is written: its root, the confinement, the upstream lock, the text it
+        was read at, a new file not there yet.</text></step>
+    <step id="tg4cy"><text>Save each file through the save pipeline, the removals last; when one fails, put back the files
+        written before it, so nothing of the operation stays.</text></step>
+    <step id="tn7ul"><text>Answer the files saved, the save's problems with the hemp.* checks and the links the change broke,
+        and whether a restart is needed.</text></step>
+</process-outline>

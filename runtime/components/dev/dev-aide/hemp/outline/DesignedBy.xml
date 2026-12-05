@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
                 its reference, its kind and how it names it (prototype, implements, maps, tag); nothing while none does,
                 and 50 at most</shows>
             <link type="designs" ref="story/Implement#afj9h"/>
+            <link type="designs" ref="story/Implement#aq7zv"/>
             <link type="designs" ref="story/ReviewImplementation#axizl"/>
             <link type="designs" ref="story/ReviewImplementation#aufec"/>
             <field id="ftt8s" label="Design item"><description>its reference, component:dir/Name#id</description></field>
@@ -35,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>the Artifact Browser opens on the design item</response>
             <link type="designs" ref="story/Implement#afj9h"/>
+            <link type="designs" ref="story/Implement#aq7zv"/>
         </element>
     </section>
 </screen-outline>

@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Technical Design (plans/Dev-HEMP.md 4, H6, 7.3, 7.4): its page (Summary, template/HempParts.xml), the Data
     Statements (with Add to data model), the Data Model (the entity modeler), the Data Mapping (by entity), Initial Data
     (the data files), the Process Outlines and the System Interfaces. -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Technical Design" default-menu-index="5" menu-image="sym_o_architecture" menu-image-type="icon">
     <subscreens default-item="Summary">

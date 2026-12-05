@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Process Stories (plans/Dev-HEMP.md 4, 5, H34): a tab for each way to work on a component's stories, Find first. A
     tab of one story takes the story found (component, story), which the tabs carry. -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Process Story" default-menu-index="3">
     <subscreens default-item="Find">
