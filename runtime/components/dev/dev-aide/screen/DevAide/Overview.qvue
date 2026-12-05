@@ -28,7 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
             </div>
             <div class="col text-caption m-muted">
                 {{ t('The artifacts of HEMP for one component, as the book draws them: each card opens its screen, or its section of the book.') }}
-                <a :href="aboutUrl" @click.prevent="go(aboutUrl)">{{ t('About HEMP') }}</a>
+                <a :href="aboutUrl" @click.prevent="go(aboutUrl)">{{ t('About HEMP') }}</a> ·
+                <a :href="listUrl" @click.prevent="go(listUrl)" id="OverviewListLink">{{ t('List') }}</a>
             </div>
             <q-btn v-for="root in siteRoots" :key="root.rootId" unelevated no-caps color="primary" :loading="busy === 'publish:' + root.rootId"
                 :label="t('Publish') + ' ' + root.siteChanges + (siteRoots.length > 1 ? ' ' + t('of') + ' ' + root.label : '')"
@@ -80,17 +81,21 @@ along with this software (see the LICENSE.md file). If not, see
                     <span class="q-ml-sm">{{ t(role.name) }}</span>
                 </div>
             </div>
+            <!-- a card: one link to its screen (or its book section), and beside it, not in it, About -->
             <div v-for="card in cards" :key="card.name" class="m-dev-hemp-card absolute" :class="{ 'm-dev-hemp-dimmed': card.dimmed }"
-                :style="cardStyle(card)" role="link" tabindex="0" data-no-pan :data-card="card.name" :aria-label="label(card)" :title="label(card)"
-                @click="go(card.url)" @keydown.enter="go(card.url)">
-                <div class="row no-wrap items-start">
-                    <div class="col text-weight-bold ellipsis m-dev-hemp-name">{{ t(card.name) }}</div>
-                    <a v-if="card.hasScreen && card.bookUrl" class="m-dev-hemp-about" :href="card.bookUrl" :aria-label="t('About') + ' ' + card.name"
-                        @click.stop.prevent="go(card.bookUrl)"><q-icon name="sym_o_help" size="16px"></q-icon></a>
-                    <span class="m-dev-hemp-role q-ml-xs" :style="{ borderColor: card.ink }">{{ card.role }}</span>
-                </div>
-                <div class="m-dev-hemp-count ellipsis">{{ card.countText }}</div>
-                <div class="m-dev-hemp-coverage">{{ card.coverageText }}</div>
+                :style="cardStyle(card)" data-no-pan :data-card="card.name">
+                <a class="m-dev-hemp-open" :href="card.url" :aria-label="label(card)" :title="label(card)" @click.prevent="go(card.url)">
+                    <div class="row no-wrap items-start" :class="{ 'm-dev-hemp-with-about': card.hasScreen && card.bookUrl }">
+                        <div class="col text-weight-bold ellipsis m-dev-hemp-name">{{ t(card.name) }}</div>
+                        <span class="m-dev-hemp-role q-ml-xs" :style="{ borderColor: card.ink }">{{ card.role }}</span>
+                    </div>
+                    <div class="m-dev-hemp-count ellipsis">{{ card.countText }}</div>
+                    <div class="m-dev-hemp-coverage" :class="{ 'm-dev-hemp-one-line': !card.hasScreen }">{{ card.coverageText }}</div>
+                    <div v-if="!card.hasScreen" class="m-dev-hemp-book ellipsis"><q-icon name="sym_o_menu_book" size="14px"></q-icon>
+                        {{ t('No screen yet: opens the book') }}</div>
+                </a>
+                <a v-if="card.hasScreen && card.bookUrl" class="m-dev-hemp-about" :href="card.bookUrl" :aria-label="t('About') + ' ' + card.name"
+                    :title="t('About') + ' ' + card.name" @click.prevent="go(card.bookUrl)"><q-icon name="sym_o_help" size="16px"></q-icon></a>
             </div>
         </m-pan-zoom>
     </template>
@@ -158,7 +163,8 @@ module.exports = {
         arrowPath(arrow) { return this.pure().hempArrowPath(arrow); },
         label(card) {
             return [card.name + ', ' + this.t('made by') + ' ' + card.roleName, card.countText, card.coverageText,
-                card.splitText ? this.t('By component:') + ' ' + card.splitText : ''].filter((part) => part).join('. ');
+                card.splitText ? this.t('By component:') + ' ' + card.splitText : '',
+                card.hasScreen ? '' : this.t('No screen yet: opens its section of the book')].filter((part) => part).join('. ');
         },
         // the map's width in the frame, its top in view: the cards stay readable, and Fit shows it whole
         fitWidth() {
@@ -233,16 +239,19 @@ module.exports = {
             const style = document.createElement('style');
             style.id = 'm-dev-overview-style';
             style.textContent = '.m-dev-overview-map{min-height:28rem;border:1px solid var(--m-border,rgba(0,0,0,.12));border-radius:6px}' +
-                '.m-dev-hemp-card{box-sizing:border-box;border:1px solid;border-radius:6px;padding:6px 8px;cursor:pointer;line-height:1.3;' +
+                '.m-dev-hemp-card{box-sizing:border-box;border:1px solid;border-radius:6px;line-height:1.3;' +
                 'box-shadow:0 1px 2px rgba(0,0,0,.08);transition:box-shadow .15s}' +
-                '.m-dev-hemp-card:hover,.m-dev-hemp-card:focus-visible{box-shadow:0 2px 8px rgba(0,0,0,.25);outline:none}' +
-                '.m-dev-hemp-card:focus-visible{outline:2px solid currentColor;outline-offset:2px}' +
+                '.m-dev-hemp-card:hover,.m-dev-hemp-card:focus-within{box-shadow:0 2px 8px rgba(0,0,0,.25)}' +
+                '.m-dev-hemp-open{display:block;height:100%;box-sizing:border-box;padding:6px 8px;color:inherit;text-decoration:none;cursor:pointer}' +
+                '.m-dev-hemp-open:focus-visible,.m-dev-hemp-about:focus-visible{outline:2px solid currentColor;outline-offset:2px}' +
+                '.m-dev-hemp-with-about{padding-right:20px}' +
+                '.m-dev-hemp-one-line{-webkit-line-clamp:1!important}.m-dev-hemp-book{font-size:12px;opacity:.85;margin-top:1px}' +
                 '.m-dev-hemp-dimmed{opacity:.45;border-style:dashed}' +
                 '.m-dev-hemp-name{font-size:14px}.m-dev-hemp-count{font-size:13px;margin-top:2px}' +
                 '.m-dev-hemp-coverage{font-size:12px;opacity:.85;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
                 '.m-dev-hemp-role{display:inline-block;min-width:2.1em;text-align:center;font-size:11px;font-weight:700;line-height:16px;' +
                 'padding:0 4px;border:1px solid;border-radius:8px}' +
-                '.m-dev-hemp-about{color:inherit;opacity:.7;line-height:16px}.m-dev-hemp-about:hover{opacity:1}' +
+                '.m-dev-hemp-about{position:absolute;top:6px;right:6px;color:inherit;opacity:.7;line-height:16px}.m-dev-hemp-about:hover{opacity:1}' +
                 '.m-dev-overview-legend{box-sizing:border-box;border:1px solid currentColor;border-radius:4px;padding:10px 14px;font-size:14px}';
             document.head.appendChild(style);
         }

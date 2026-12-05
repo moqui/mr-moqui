@@ -315,11 +315,13 @@ function phase(key) {
     }
 }
 
-// The Overview's groups in the process's order, each with the artifacts the diagram draws.
+// The Overview's groups in the process's order, each with the artifacts the diagram draws, titled as the diagram's
+// boxes: the Review phase's artifacts the diagram draws are the test scenarios, its Test Definition group, which keeps
+// the link to the Review page.
 function groups() {
     return PHASES.concat([BUSINESS_IMPLEMENTATION]).map(group => ({
         key: group.key,
-        title: group.title,
+        title: group.key === "Review" ? "Test Definition" : group.title,
         url: group.key ? DEV + group.key : "",
         bookUrl: BOOK + group.book,
         artifacts: group.artifacts.filter(artifact => artifact[4]).map(rowOf)

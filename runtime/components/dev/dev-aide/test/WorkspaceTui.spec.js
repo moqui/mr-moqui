@@ -233,7 +233,7 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         answer.hemp.cards.find(card => card.name == "Gap Description").count == 11
         answer.hemp.components.some(item => item.value == "example")
         answer.groups[0].artifacts.find(row => row.name == "Process Story").countText == "2 stories, 11 activities"
-        answer.restart.needed == false || answer.restart.needed == true
+        typeof answer.restart.needed == "boolean"
         // the list
         page.status == 200
         page.errorMessages.length == 0

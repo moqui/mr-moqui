@@ -112,8 +112,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
                             tooltip="${name} in the HEMP book"/></default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="name"/><field-ref name="countText"/></column>
-                        <column><field-ref name="coverageText"/><field-ref name="about"/></column>
+                        <column><field-ref name="name"/><field-ref name="countText"/><field-ref name="splitText"/></column>
+                        <column><field-ref name="coverageText"/><field-ref name="role"/><field-ref name="about"/></column>
                     </columns>
                 </form-list>
             </container>
