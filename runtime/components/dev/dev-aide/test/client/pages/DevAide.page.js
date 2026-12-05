@@ -419,6 +419,33 @@ test("Replace sends the chosen matches with each file's hash, and refuses a file
     assert.deepEqual(pure.openBuffers(tabs, "r").map((open) => open.rootId + ":" + open.path), ["r:a.xml", "r:d.xml", "other:a.xml", "r:b.xml"]);
 });
 
+test("a pull's broken HEMP links are worded as a save's problems, in the root where they are, and Show lists them", () => {
+    const items = pure.brokenHempLinks([
+        { path: "/w/site/hemp/outline/Pack.xml", line: 7, refType: "hemp-implements", toName: "service:my.Pack.pack#Shipment",
+            target: "service:my.Pack.pack#Shipment", movedTo: ["service:my.Pack.pack#Box"] },
+        { path: "/elsewhere/Pack.xml", line: 3, refType: "hemp-tag", toName: "site:outline/Pack", target: "outline:site:outline/Pack" }], "/w/");
+    assert.equal(items[0].label, "the link names service:my.Pack.pack#Shipment, which the pull removed or renamed (my.Pack.pack#Shipment); moved to service:my.Pack.pack#Box?");
+    assert.equal(items[0].relativePath, "site/hemp/outline/Pack.xml");
+    assert.equal(items[0].caption, "hemp-implements · site/hemp/outline/Pack.xml:7");
+    assert.equal(items[1].label, "the tag names site:outline/Pack, which the pull removed or renamed (site:outline/Pack)");
+    assert.equal(items[1].relativePath, "");
+    assert.deepEqual(pure.brokenHempLinks(null, "/w"), []);
+    // the warning stays until closed, with the first three and Show, which opens the first in the root and lists them all
+    const methods = moqui.devAide.components["m-dev-workspace"].methods, notes = [], opened = [];
+    const vm = { rootId: "r", refs: {}, $q: { notify: (note) => notes.push(note) }, openFile: (path, line) => opened.push(path + ":" + line) };
+    vm.showBrokenHempLinks = methods.showBrokenHempLinks;
+    const four = items.concat(items);
+    methods.notifyBrokenHempLinks.call(vm, 4, four);
+    assert.equal(notes[0].message, "HEMP links broken: 4");
+    assert.equal(notes[0].timeout, 0);
+    assert.ok(notes[0].caption.endsWith(" · and 1 more"), notes[0].caption);
+    notes[0].actions[0].handler();
+    assert.deepEqual(opened, ["site/hemp/outline/Pack.xml:7"]);
+    assert.equal(vm.refs.title, "HEMP links the pull broke");
+    assert.equal(vm.refs.items.length, 4);
+    assert.equal(vm.refs.items[0].rootId, "r");
+});
+
 test("a .qvue saves after its XML screen, and a companion's draft is not its file's tab's", () => {
     const xml = { path: "screen/A/Board.xml", text: "x", saved: "" }, qvue = { path: "screen/A/Board.qvue", text: "y", saved: "" };
     assert.deepEqual(pure.saveOrder([qvue, xml]).map((buffer) => buffer.path), ["screen/A/Board.xml", "screen/A/Board.qvue"]);

@@ -438,6 +438,22 @@
         }
         return { files, refused, count: files.reduce((sum, file) => sum + file.matches.length, 0) };
     };
+    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/Dev-HEMP.md §3.5, H32) as items of the
+    // References panel: what each names and the target the pull removed or renamed, worded as a save's problem is, and
+    // where it is, relative to the root at `rootPath` when it is in it (an item with no relativePath opens nothing).
+    pure.brokenHempLinks = (links, rootPath) => {
+        const prefix = String(rootPath || "").replace(/\\/g, "/").replace(/\/+$/, "") + "/";
+        return (links || []).map((link) => {
+            const path = String(link.path || "").replace(/\\/g, "/");
+            const relativePath = prefix !== "/" && path.startsWith(prefix) ? path.slice(prefix.length) : "";
+            const where = (relativePath || path) + ":" + (link.line || 0);
+            const target = String(link.target || "").replace(/^[^:]*:/, "");
+            const moved = (link.movedTo || []).length ? "; moved to " + link.movedTo.join(" or ") + "?" : "";
+            const label = (link.refType === "hemp-tag" ? "the tag" : "the link") + " names " + link.toName +
+                ", which the pull removed or renamed" + (target ? " (" + target + ")" : "") + moved;
+            return { label, name: label, caption: link.refType + " · " + where, short: where + " " + link.toName, relativePath, line: link.line || 0 };
+        });
+    };
 
     // The unsaved drafts (a whole file each, by root and path) in IndexedDB, where a few large files do not fill the
     // origin's few MB of localStorage: store's API, each call a promise (set and drop answer whether they were written).
@@ -1601,6 +1617,8 @@
                     if (answer.extensionsAffected) this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close",
                         message: "Extensions affected: " + answer.extensionsAffected, actions: [{ label: "Customizations", color: "white",
                             handler: () => { window.location.href = "/qapps/dev/Implementation/Customizations"; } }] });
+                    // beside them, the HEMP links and tags whose target the pull removed or renamed: the first few, and Show lists them all
+                    if (answer.hempLinksAffected) this.notifyBrokenHempLinks(answer.hempLinksAffected, pure.brokenHempLinks(answer.brokenHempLinks, this.root && this.root.path));
                     this.refreshStatus(); this.treeKey++;
                     return answer;
                 }, (error) => {
@@ -1616,6 +1634,17 @@
                     }
                     this.fail(error); throw error;
                 });
+            },
+            notifyBrokenHempLinks(count, items) {
+                this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close", multiLine: true, message: "HEMP links broken: " + count,
+                    caption: items.slice(0, 3).map((item) => item.short).join(" · ") + (items.length > 3 ? " · and " + (items.length - 3) + " more" : ""),
+                    actions: items.length ? [{ label: "Show", color: "white", handler: () => this.showBrokenHempLinks(items) }] : [] });
+            },
+            // the References panel lists them, under the first one's file opened at its line (the panel is the editor's)
+            showBrokenHempLinks(items) {
+                const first = items.find((item) => item.relativePath);
+                if (first) this.openFile(first.relativePath, first.line);
+                this.refs = { title: "HEMP links the pull broke", items: items.map((item) => Object.assign({ rootId: this.rootId }, item)), loading: false };
             },
             mergeUpstream() {
                 const upstream = this.status && this.status.upstream;
