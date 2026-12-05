@@ -424,7 +424,8 @@ fn a_link_the_registry_does_not_allow_there_is_no_reference() {
         r#"<screen-outline title="Pack"><section id="s1aa">
             <element id="e1aa"><link type="reviews" ref="story/F#a7k2"/><link type="implements" ref="story/F"/>
                 <link type="bogus" ref="story/F"/><link type="designs" artifact="screen:component://c/screen/A.xml"/>
-                <link type="designs" ref="::"/><link type="designs" ref="story/F#a7k2"/></element>
+                <link type="designs" ref="::"/><link type="designs" ref="story/F#a7k2"/>
+                <link type="code" file="../other/src/a.rs"/><link type="code" file="src/./a.rs"/></element>
             <element><link type="designs" ref="story/F#a1aa"/><field id="f1aa" label="Kept"/></element>
         </section></screen-outline>"#,
     );
@@ -584,6 +585,29 @@ fn a_tag_in_an_xml_file_is_a_reference_from_the_element_it_is_before() {
         .collect();
     assert_eq!(lines, [3, 8, 8, 10]);
 
+    // a tag inside an element, before a child on the same line: the child's, by its column
+    let one_line = crate::index::extract::extract(
+        &info(ArtifactKind::Screen, "component://c/screen/One.xml"),
+        r#"<screen><widgets><!-- hemp: c:outline/One#e1aa --><form-single name="F"/></widgets></screen>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        refs_of(&one_line),
+        [(
+            "form:component://c/screen/One.xml#F",
+            "hemp",
+            "c:outline/One#e1aa",
+            "hemp-tag"
+        )]
+    );
+    // a comment on the line the previous element ends on is that element's, not the next one's tag
+    let after = crate::index::extract::extract(
+        &info(ArtifactKind::Screen, "component://c/screen/After.xml"),
+        "<screen><widgets><form-single name=\"A\"/><!-- hemp: c:outline/One#e1aa -->\n<form-single name=\"B\"/></widgets></screen>",
+    )
+    .unwrap();
+    assert!(refs_of(&after).is_empty(), "{:?}", refs_of(&after));
+
     // a service file's root makes no artifact: a tag before a service is the service's
     let services = crate::index::extract::extract(
         &info(ArtifactKind::Service, "component://my-site/service/my/PackServices.xml"),
@@ -661,6 +685,19 @@ fn a_tag_in_rust_or_a_qvue_makes_a_file_artifact_with_its_references_by_line() {
     assert!(is_tag_scanned(
         ArtifactKind::Client,
         "component://webroot/screen/webroot/js/WebrootVue.js"
+    ));
+    // generated bundles and webroot's test scripts are not
+    for generated in [
+        "component://webroot/screen/webroot/js/WebrootVue.qvt.js",
+        "component://webroot/screen/webroot/js/WebrootVue.qvt.render.js",
+        "component://webroot/screen/webroot/js/a.min.js",
+        "component://webroot/test/client/Webroot.spec.js",
+    ] {
+        assert!(!is_tag_scanned(ArtifactKind::Client, generated), "{generated}");
+    }
+    assert!(!is_tag_scanned(
+        ArtifactKind::ScreenText,
+        "component://c/screen/static/a.render.js"
     ));
     assert!(!is_tag_scanned(
         ArtifactKind::Client,

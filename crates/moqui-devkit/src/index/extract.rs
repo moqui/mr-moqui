@@ -209,9 +209,8 @@ pub enum ToKind {
     /// A REST resource by its path (`/mantle/orders`), as an artifact group's member names it.
     Rest,
     /// An artifact by its exact index id: a HEMP link's `artifact` and a board's `artifact:` link, and a HEMP link's
-    /// `file` as `file:<location>` (plans/Dev-HEMP.md §3.1, §3.5). Resolved by the id, then (a HEMP item's id) by an
-    /// alias, never loosely as a screen or an entity is; a `file:` id with no artifact (a file with no tag) resolves,
-    /// to none, while the file exists.
+    /// `file` as `file:<location>` (plans/Dev-HEMP.md §3.1, §3.5). Resolved by the id alone, never loosely as a screen
+    /// or an entity is; a `file:` id with no artifact (a file with no tag) resolves, to none, while the file exists.
     Id,
     /// A HEMP file or item by its reference with its component (`my-site:story/FulfilOrder#a7k2`): a HEMP link's `ref`,
     /// an activity's `actors` and `detail`, a board's `hemp:` link and a tag. Resolved exactly, through the references
@@ -464,9 +463,8 @@ struct Reader<'a> {
     origin: &'static str,
     /// The file's hash, each reference's `origin_hash`.
     hash: String,
-    /// The HEMP tags before the elements of an XML file, by the element's line, each taken by the first element of its
-    /// line ([`super::hemp::xml_tags`]).
-    tags: HashMap<u32, Vec<crate::hemp::Reference>>,
+    /// The HEMP tags before the elements of an XML file, by the element's line and column ([`super::hemp::xml_tags`]).
+    tags: HashMap<(u32, u32), Vec<crate::hemp::Reference>>,
 }
 
 /// The language of a script at `location`, by its extension: `groovy`, else `js`.
@@ -570,7 +568,7 @@ impl Reader<'_> {
     /// The tags before `node` (plans/Dev-HEMP.md §3.4): from the artifact it made, the first made since `made` when it
     /// is at the element, else from `from`, the artifact the element is in.
     fn element_tags(&mut self, node: &MNode, made: usize, from: &str) {
-        let Some(refs) = self.tags.remove(&node.line()) else {
+        let Some(refs) = self.tags.remove(&(node.line(), node.column())) else {
             return;
         };
         let own = self
@@ -661,9 +659,11 @@ impl Reader<'_> {
                 }
                 self.records(root, &id);
                 // a data file's tags name it, wherever they are
-                for (line, refs) in std::mem::take(&mut self.tags) {
+                let mut tags: Vec<_> = std::mem::take(&mut self.tags).into_iter().collect();
+                tags.sort_by_key(|(at, _)| *at);
+                for ((line, column), refs) in tags {
                     for reference in &refs {
-                        self.tag(&id, reference, line, 1);
+                        self.tag(&id, reference, line, column);
                     }
                 }
                 return;

@@ -743,12 +743,13 @@ const HEMP_OUTLINE: &str = r#"<screen-outline title="Pack">
         <link type="designs" ref="story/G#a2bb"/>
         <link type="designs" ref="story/Old#a9zz"/>
         <link type="designs" ref="story/F#a4dd"/>
+        <link type="designs" ref="story/Gone#a5ee"/>
     </element></section>
 </screen-outline>"#;
 
 /// HEMP links resolve exactly through the rows (plans/Dev-HEMP.md §3.5): to the item of the reference, to a tombstone
-/// (removed), through an alias; and a link waiting for an item or an artifact resolves when its file is added, with no
-/// rebuild.
+/// (removed), through an alias; and a link waiting for an item, an alias or an artifact resolves when its file is
+/// added, with no rebuild.
 #[test]
 fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_added() {
     let bed = RowsBed::new("hemp");
@@ -762,6 +763,7 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
     assert_eq!(
         targets(element),
         [
+            "",
             "",
             "activity:rows:story/F#a1aa",
             // an alias: the item that was at story/Old#a9zz
@@ -785,7 +787,8 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
     // the story and the screen the outline names, and the actors, added: their links resolve with no rebuild
     let story = bed.write(
         "hemp/story/G.xml",
-        r#"<process-story title="G"><activity id="a2bb"><action>waits</action></activity></process-story>"#,
+        r#"<process-story title="G"><activity id="a2bb"><action>waits</action></activity>
+            <activity id="a6ff" was="story/Gone#a5ee"><action>moved</action></activity></process-story>"#,
     );
     let screen = bed.write("screen/Rows/Pack.xml", "<screen/>");
     let actors = bed.write("hemp/actors.xml", r#"<actors><actor name="Packer"/></actors>"#);
@@ -797,6 +800,8 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
             "activity:rows:story/F#a3cc",
             "activity:rows:story/F#a4dd",
             "activity:rows:story/G#a2bb",
+            // a link waiting for a reference an item added was at before
+            "activity:rows:story/G#a6ff",
         ]
     );
     assert_eq!(
@@ -819,12 +824,88 @@ fn a_hemp_file_with_a_duplicate_id_has_no_rows_and_the_others_are_read() {
         "hemp/story/Bad.xml",
         r#"<process-story title="Bad"><activity id="a1aa"/><activity id="a1aa"/></process-story>"#,
     );
+    let board = bed.write("hemp/board/Bad.excalidraw", "{");
+    let wrong = bed.write("hemp/story/Wrong.xml", "<actors/>");
     bed.write("hemp/story/F.xml", HEMP_STORY);
     let _enter = bed.ctx.enter();
     let _authz = bed.ctx.disable_authz();
     build_files(bed.factory(), bed.files(), false).unwrap();
     assert!(bed.has_artifact("story:rows:story/F"));
     assert!(!bed.has_artifact("story:rows:story/Bad"));
-    let problems = bed.ids(FILE, "filePath", &bad.display().to_string(), "problem");
+    let problem = |path: &PathBuf| bed.ids(FILE, "filePath", &path.display().to_string(), "problem");
+    let problems = problem(&bad);
     assert!(problems.len() == 1 && problems[0].contains("a1aa"), "{problems:?}");
+    // a board that does not read and a file of the wrong root are refused the same way
+    let problems = problem(&board);
+    assert!(
+        problems.len() == 1 && problems[0].contains("board does not read"),
+        "{problems:?}"
+    );
+    assert!(!bed.has_artifact("board:rows:board/Bad"));
+    let problems = problem(&wrong);
+    assert!(
+        problems.len() == 1 && problems[0].contains("is actors, not process-story"),
+        "{problems:?}"
+    );
+    assert!(!bed.has_artifact("actors:rows:actors"));
+}
+
+/// A HEMP link to a file of the component (`file=`) follows the file's tags in the rows: resolved to none while the file
+/// has no tag, to its `file:` artifact once it has one, to none again when the tag goes, and unresolved when the file
+/// goes.
+#[test]
+fn a_hemp_file_link_follows_the_files_tags() {
+    let bed = RowsBed::new("hemp-file");
+    bed.write(
+        "hemp/outline/Pack.xml",
+        r#"<screen-outline title="Pack"><link type="code" file="src/pack.rs"/></screen-outline>"#,
+    );
+    let code = bed.write("src/pack.rs", "pub fn pack() {}\n");
+    let _enter = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    build_files(bed.factory(), bed.files(), false).unwrap();
+    let from = "outline:rows:outline/Pack";
+    let link = || {
+        (
+            bed.ids(REF, "fromArtifactId", from, "toArtifactId"),
+            bed.ids(REF, "fromArtifactId", from, "resolved"),
+        )
+    };
+    assert_eq!(
+        link(),
+        (vec![String::new()], vec!["Y".to_string()]),
+        "there, with no tag"
+    );
+
+    std::fs::write(&code, "// hemp: rows:outline/Pack\npub fn pack() {}\n").unwrap();
+    update_files(bed.factory(), std::slice::from_ref(&code)).unwrap();
+    assert_eq!(
+        link(),
+        (
+            vec!["file:component://rows/src/pack.rs".to_string()],
+            vec!["Y".to_string()]
+        ),
+        "the file's artifact once it has a tag"
+    );
+    assert_eq!(
+        bed.ids(
+            REF,
+            "fromArtifactId",
+            "file:component://rows/src/pack.rs",
+            "toArtifactId"
+        ),
+        [from]
+    );
+
+    std::fs::write(&code, "pub fn pack() {}\n").unwrap();
+    update_files(bed.factory(), std::slice::from_ref(&code)).unwrap();
+    assert_eq!(
+        link(),
+        (vec![String::new()], vec!["Y".to_string()]),
+        "the tag gone, the file there"
+    );
+
+    std::fs::remove_file(&code).unwrap();
+    update_files(bed.factory(), std::slice::from_ref(&code)).unwrap();
+    assert_eq!(link(), (vec![String::new()], vec!["N".to_string()]), "the file gone");
 }

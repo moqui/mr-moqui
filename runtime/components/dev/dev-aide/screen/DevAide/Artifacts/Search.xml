@@ -39,12 +39,20 @@ along with this software (see the LICENSE.md file). If not, see
                 <option key="rest" text="REST resource"/><option key="extend-entity" text="Entity extension"/>
                 <option key="screen-extend" text="Screen extension"/><option key="data" text="Data file"/><option key="script" text="Script"/>
                 <option key="job" text="Service job"/><option key="dbform" text="DbForm"/>
-                <option key="story" text="Process story"/><option key="activity" text="Activity"/><option key="actor" text="Actor"/>
-                <option key="requirement" text="Requirement statement"/><option key="idea" text="Idea"/><option key="objective" text="Objective"/>
-                <option key="outline" text="Screen outline"/><option key="outline-element" text="Outline element"/>
-                <option key="data-statement" text="Data statement"/><option key="process-outline" text="Process outline"/>
-                <option key="interface" text="System interface"/><option key="scenario" text="Test scenario"/>
-                <option key="review" text="Implementation review"/><option key="board" text="Board"/><option key="file" text="Tagged file"/>
+                <option key="business-case" text="Business case"/><option key="objective" text="Objective"/>
+                <option key="actors" text="Actor definitions"/><option key="actor" text="Actor"/>
+                <option key="requirements" text="Requirements"/><option key="requirement" text="Requirement statement"/><option key="idea" text="Idea"/>
+                <option key="story" text="Process story"/><option key="activity" text="Activity"/>
+                <option key="experience" text="Experience story"/><option key="paragraph" text="Experience paragraph"/>
+                <option key="analysis" text="Analysis"/><option key="overlap" text="Overlap"/><option key="gap" text="Gap"/>
+                <option key="outline" text="Screen outline"/><option key="outline-section" text="Outline section"/>
+                <option key="outline-element" text="Outline element"/><option key="outline-field" text="Outline field"/>
+                <option key="data-concept" text="Data concept"/><option key="data-statement" text="Data statement"/>
+                <option key="process-outline" text="Process outline"/><option key="process-step" text="Process step"/>
+                <option key="interface" text="System interface"/><option key="interface-field" text="Interface field"/>
+                <option key="scenario" text="Test scenario"/><option key="scenario-step" text="Scenario step"/>
+                <option key="review" text="Implementation review"/><option key="review-item" text="Review item"/>
+                <option key="board" text="Board"/><option key="file" text="Tagged file"/>
             </drop-down></default-field></field>
             <field name="component"><default-field title="Component"><text-line size="20"/></default-field></field>
             <field name="submitButton"><default-field title="Find"><submit/></default-field></field>

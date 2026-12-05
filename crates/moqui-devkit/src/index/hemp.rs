@@ -88,17 +88,22 @@ pub fn is_link_target_kind(kind: &str) -> bool {
 }
 
 /// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's `src/`, a
-/// `.qvue`, and client JavaScript (webroot's, and a screen directory's static files).
+/// `.qvue`, and client JavaScript (webroot's, and a screen directory's static files). Generated bundles (`*.qvt.*`,
+/// `*.render.js`, `*.min.js`) and webroot's `test/` scripts are not read.
 #[must_use]
 pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
     let relative = location
         .strip_prefix("component://")
         .and_then(|rest| rest.split_once('/'))
         .map_or(location, |(_, relative)| relative);
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let client_js = || {
+        name.ends_with(".js") && !name.contains(".qvt.") && !name.ends_with(".render.js") && !name.ends_with(".min.js")
+    };
     match kind {
         ArtifactKind::Rust => relative.starts_with("src/") && relative.ends_with(".rs"),
-        ArtifactKind::ScreenText => relative.ends_with(".qvue") || relative.ends_with(".js"),
-        ArtifactKind::Client => relative.ends_with(".js"),
+        ArtifactKind::ScreenText => name.ends_with(".qvue") || client_js(),
+        ArtifactKind::Client => !relative.starts_with("test/") && client_js(),
         _ => false,
     }
 }
@@ -424,7 +429,11 @@ impl Walk<'_> {
             }
             (registry::Target::File, None, None, Some(file)) => {
                 let file = file.trim().trim_start_matches('/');
-                Some((ToKind::Id, format!("{FILE_KIND}:component://{component}/{file}")))
+                // a path in the component: no empty, `.` or `..` segment, as a reference's
+                (!file
+                    .split('/')
+                    .any(|segment| segment.is_empty() || segment == "." || segment == ".."))
+                .then(|| (ToKind::Id, format!("{FILE_KIND}:component://{component}/{file}")))
             }
             _ => None,
         };
@@ -571,32 +580,65 @@ fn line_of(text: &str, at: usize) -> u32 {
     u32::try_from(before.matches('\n').count() + 1).unwrap_or(u32::MAX)
 }
 
-/// The tags among the comments before each element of an XML file, by the element's line (§3.4; the comments before
-/// the root are the root's). Empty unless the text has `hemp:`, so a file with no tag costs one search.
-pub(super) fn xml_tags(text: &str) -> HashMap<u32, Vec<Reference>> {
-    let mut tags: HashMap<u32, Vec<Reference>> = HashMap::new();
+/// The tags among the comments before each element of an XML file, by the line and column of the element's `<` (§3.4).
+/// A comment before an element is its own as the lossless layer reads it (`moqui_lib::xml_edit::comments`): between the
+/// previous sibling element (or the parent's start tag) and the element, but not one that starts on the line the
+/// previous sibling ends on; the comments before the root are the root's. Empty unless the text has `hemp:`, so a file
+/// with no tag costs one search.
+pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
+    use moqui_lib::xml_edit::{Doc, Kind};
+    let mut tags: HashMap<(u32, u32), Vec<Reference>> = HashMap::new();
     if !text.contains("hemp:") {
         return tags;
     }
-    let Ok(comments) = moqui_lib::xml_edit::comments::element_comments(text) else {
+    let Ok(doc) = Doc::parse(text) else {
         return tags;
     };
-    for element in comments {
-        let found: Vec<Reference> = element
-            .before
-            .iter()
-            .filter_map(|comment| hemp::tag_references(comment))
-            .flatten()
-            .collect();
-        if let (false, Ok(line)) = (found.is_empty(), u32::try_from(element.line)) {
-            tags.entry(line).or_default().extend(found);
+    for node in &doc.nodes {
+        if !matches!(node.kind, Kind::Element | Kind::Document) {
+            continue;
+        }
+        let mut pending: Vec<Reference> = Vec::new();
+        // the comments before the next element, tags or not
+        let mut pending_comments = 0;
+        let mut previous_end: Option<usize> = None;
+        for &child in &node.children {
+            let child = &doc.nodes[child];
+            match child.kind {
+                Kind::Comment => {
+                    let after_previous = previous_end
+                        .is_some_and(|end| doc.position(end.saturating_sub(1)).0 == doc.position(child.span.start).0);
+                    if after_previous && pending_comments == 0 {
+                        continue;
+                    }
+                    pending_comments += 1;
+                    let comment = doc.slice(&child.span);
+                    let inner = comment
+                        .strip_prefix("<!--")
+                        .and_then(|rest| rest.strip_suffix("-->"))
+                        .unwrap_or(comment);
+                    pending.extend(hemp::tag_references(inner).unwrap_or_default());
+                }
+                Kind::Element => {
+                    if !pending.is_empty() {
+                        let (line, column) = doc.position(child.span.start);
+                        if let (Ok(line), Ok(column)) = (u32::try_from(line), u32::try_from(column)) {
+                            tags.entry((line, column)).or_default().append(&mut pending);
+                        }
+                    }
+                    pending_comments = 0;
+                    previous_end = Some(child.span.end);
+                }
+                _ => {}
+            }
         }
     }
     tags
 }
 
 /// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`), with
-/// their lines. Empty unless the text has `hemp:`.
+/// their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
+/// a tag here. Empty unless the text has `hemp:`.
 pub(super) fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
     if !text.contains("hemp:") {
         return Vec::new();

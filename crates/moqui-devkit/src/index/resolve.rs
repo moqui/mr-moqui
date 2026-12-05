@@ -630,16 +630,8 @@ impl Resolver {
                     reference.resolved = true;
                     return;
                 } else {
-                    // a HEMP item's id by an alias of its reference, as long as the item is of the kind named
-                    id.split_once(':')
-                        .filter(|(kind, _)| super::hemp::is_hemp_kind(kind))
-                        .and_then(|(kind, rest)| {
-                            self.hemp_aliases
-                                .get(rest)?
-                                .iter()
-                                .find(|known| known.split_once(':').is_some_and(|(of, _)| of == kind))
-                                .cloned()
-                        })
+                    // never loosely, and never by an alias: a HEMP item is named by its reference ([`ToKind::Hemp`])
+                    None
                 }
             }
         };
