@@ -50,7 +50,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Dev tools**
 - [Dev-HEMP.md](Dev-HEMP.md): Dev AIDE structured by HEMP (design of 2026-11-18, reviewed for implementation
-  2026-12-05; P0 to P4 and P7 built 2026-12-05, P5 in progress): the book's terms, the menu by its process (Requirements,
+  2026-12-05; P0 to P5 and P7 built 2026-12-05): the book's terms, the menu by its process (Requirements,
   Existing System, User Interface Design, Technical Design, Implementation, Review), HEMP artifacts as XML files in a
   component's `hemp/` directory and in the artifact index, Coarchy's process story, actor, value and gap and overlap
   screens adapted, an overview of a site drawn as the HEMP artifact diagram with an item's trace in the Artifact

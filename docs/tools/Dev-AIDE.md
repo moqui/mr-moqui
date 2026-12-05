@@ -622,8 +622,9 @@ which the agent reads with `source`, and each writing only through `propose_edit
 On the HEMP screens the drawer offers prompts that name the artifact open and load the role's skill: Check this story
 and What comes next in this story? (Process Story), Incorporate the open ideas (Requirement Statement), Analyse this
 story (Existing System), Outline the gaps of this story and Review this outline's screen (Screen Outline), Write data
-statements (Data Statement), and the review of a process outline's or an interface's service. The evaluation tasks of
-the interview and the outline skills are in `test/agent/dev.agent.js` with the others ([Tests](#tests)).
+statements (Data Statement), the review of a process outline's or an interface's service, and Review what was built
+for this story (Review). The evaluation tasks of the interview, outline and data skills are in
+`test/agent/dev.agent.js` with the others ([Tests](#tests)).
 
 Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 

@@ -1,7 +1,7 @@
 # Dev AIDE by HEMP
 
-2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05. Status: P0 to P4 done
-2026-12-05, P5 in progress, P6 not started, P7 done 2026-12-05 (§11). This plan makes HEMP the structure of
+2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05. Status: P0 to P5 and P7 done
+2026-12-05, P6 not started (§11). This plan makes HEMP the structure of
 [Dev AIDE](archive/design-dev-aide.md): its terms, its process as the menu, Coarchy's screens adapted for the
 requirements work, and a diagram-like overview of a site. It adds to the Dev AIDE design and changes its menu (this
 document's §4; the design's menu is the table in its §1); the decisions D1 to D22 cited here are that design's. The
@@ -1006,8 +1006,8 @@ procedure skills' own chips come after the app's prompts and are cut at eight.)
 The whiteboard is built: P4 uses its file type for the book's figures, and its file mode, skeletons, links and libraries
 for the Boards.
 
-**Status.** P0, P1, P2, P3 and P4 are done (2026-12-05), each with its part of Dev AIDE's own set in `DA/hemp/` and its
-chapters. P5 is in progress. P6 is not started. P7 is done (2026-12-05). Where the build departed from this plan, the plan was amended
+**Status.** P0, P1, P2, P3, P4 and P5 are done (2026-12-05), each with its part of Dev AIDE's own set in `DA/hemp/` and its
+chapters, and P7 is done (2026-12-05). P6 is not started. Where the build departed from this plan, the plan was amended
 where it says so:
 
 - The book's figures were drawn as boards in P4, with the Boards screen, not in P0; the chapters showed converted SVGs
@@ -1023,8 +1023,9 @@ where it says so:
   `hemp-review.md`, and `moqui-dev.md` says how a `hemp/` file is written; the Assist prompts of the HEMP screens load
   their role's skill by its `@name`, since the drawer's prompts stop at eight before the skills' own chips sort in
   (§10, amended in P7). The evals of the interview and the outline skills replay hand-authored model replies, as the
-  other dev agent tasks do (`DA/test/agent/replay/README.md`); a live model's run of them is what tests the skills'
-  wording.
+  other dev agent tasks do (`DA/test/agent/replay/README.md`), with a third of `hemp-data` writing a built-for link with
+  its tag; a live model's run of them is what tests the skills' wording. `hemp-review` follows P5's files: a story's
+  scenario and its spec's features, and its review's newest round, whose marks stay the user's (§7.5).
 
 **Rules for every phase.**
 
