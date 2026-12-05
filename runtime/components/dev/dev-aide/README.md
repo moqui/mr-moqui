@@ -25,6 +25,10 @@ What is here:
   `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
+- `hemp/`: Dev AIDE's own HEMP set ([plans/Dev-HEMP.md H22](../../../../plans/Dev-HEMP.md#0-decisions)): the book's
+  chapter 2 as its summary story (`story/HempProcess.xml`) with a detailed story for each high-level activity, the
+  roles, the business case, and the outlines of the HEMP screens built so far, which carry `hemp:` tags. Check it with
+  `moqui check --hemp runtime/components/dev/dev-aide`.
 - `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).
 - **Libraries** in Screen and Service & API lists the active edit component's exports. Use on this screen stages the qvt

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer implements user and system interface designs"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The fifth high-level activity of the Story of HEMP in detail: chapter 2's paragraph for it, with the
+        software development of chapter 7 (book/Implementation.md).</description>
+    <activity id="afj9h" actors="SoftwareDeveloper"><action>reviews the business process story to understand the context of
+        what needs to be built</action></activity>
+    <activity id="ar4da" actors="SoftwareDeveloper"><action>implements the software described in the user interface designs
+        and technical designs</action></activity>
+    <break/>
+    <activity id="agw9d" actors="SoftwareDeveloper">
+        <condition>If Software Developer finds an issue with a design or the requirements</condition>
+        <action>discusses it with whoever worked on that artifact, UI Designer, System Architect or Business Analyst</action>
+    </activity>
+    <activity id="a54nw" actors="UIDesigner SystemArchitect BusinessAnalyst"><action>change the earliest artifact the issue
+        affects and the artifacts based on it</action></activity>
+    <activity id="afp4r" actors="SoftwareDeveloper"><action>makes the corresponding changes to the implementation once the
+        design is changed</action></activity>
+</process-story>

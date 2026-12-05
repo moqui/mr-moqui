@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Overview" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Dev AIDE's landing page (plans/Dev-HEMP.md §6, H8, H16), as its list form has it: the HEMP artifacts by the
+        groups of the book's artifact diagram in the order the work goes, with what Home had in its header. The diagram
+        with each artifact's count and coverage is the list's twin, a later design.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Overview.xml"/>
+    <section id="ss90c" title="Header">
+        <element id="e4svj" kind="label" label="Introduction">
+            <shows>the artifacts of HEMP by group in the order the work goes: requirements, the existing system, the designs,
+                what is built, and its review; the menu follows the same order</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="e78pa" kind="link" label="About HEMP">
+            <interaction>clicked</interaction>
+            <response>the Book opens at chapter 2, The Story of HEMP</response>
+            <link type="target" ref="outline/Book"/>
+        </element>
+        <element id="eh7nn" kind="button" label="Publish">
+            <shows>one button for each root with unpublished changes of its site component, with their count, and the root's
+                name when there is more than one; "No unpublished site changes" when there are none</shows>
+            <interaction>clicked, then confirmed</interaction>
+            <response>commits and pushes the root's changed site files, with a message that says whether it published</response>
+            <link type="designs" ref="story/Implement#ar4da"/>
+        </element>
+        <element id="eh61m" kind="link" label="Create one in Repositories">
+            <shows>only when there is no site component: that a site's extensions, seed data and rules belong in one</shows>
+            <interaction>clicked</interaction>
+            <response>Repositories opens, with its dialogs to create a component</response>
+            <link type="designs" ref="story/Implement#ar4da"/>
+        </element>
+    </section>
+    <section id="sck28" title="Restart">
+        <description>shown only when a change waits for a restart</description>
+        <element id="edmdo" kind="label" label="A change needs a restart">
+            <shows>which changes take effect only at a restart (a part of the conf not applied live, a component.xml, a
+                component not loaded live), and that sessions and the sim overlay are lost; when a Rust change needs a
+                rebuild first, the state of the rebuild: not started, building, succeeded or failed with its status</shows>
+            <link type="designs" ref="story/Implement#ar4da"/>
+        </element>
+        <element id="ety5a" kind="button" label="Rebuild">
+            <shows>when a Rust change needs a rebuild, a terminal can run one, and none is running</shows>
+            <interaction>clicked, then confirmed</interaction>
+            <response>./moq build runs in a terminal session on the machine; the banner follows it, with Open the Terminal
+                and Check again</response>
+            <link type="designs" ref="story/Implement#ar4da"/>
+        </element>
+        <element id="ei8tx" kind="button" label="Restart">
+            <shows>while no rebuild is running</shows>
+            <interaction>clicked, then confirmed</interaction>
+            <response>the server restarts and comes back in a few seconds</response>
+            <link type="designs" ref="story/Implement#ar4da"/>
+        </element>
+    </section>
+    <section id="smm8q" title="Artifact groups">
+        <description>one group after another: Requirements, the gap and overlap analysis, User Interface Design, Technical
+            Design, Implementation, Test Definition, Business Implementation</description>
+        <element id="emvm0" kind="link" label="Group heading">
+            <shows>the group's title, a link where the group has a phase page</shows>
+            <interaction>clicked</interaction>
+            <response>the phase page of the group opens</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <link type="target" ref="outline/PhasePage"/>
+        </element>
+        <element id="eculz" kind="table" label="Artifacts of the group">
+            <shows>a row for each artifact type of the group, in the book's names</shows>
+            <interaction>the artifact's name or About clicked</interaction>
+            <response>the artifact's screen opens, or the Book at the artifact's section</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <link type="target" ref="outline/Book"/>
+            <field id="f0b3q" label="Artifact">
+                <description>the artifact's name, a link to its screen where Dev AIDE has one, "no screen yet" beside it
+                    where not</description>
+            </field>
+            <field id="f9vwu" label="What it is">
+                <description>what the artifact holds, in a sentence</description>
+            </field>
+            <field id="fs5ss" label="Made by">
+                <description>the role that makes it</description>
+            </field>
+            <field id="f5umv" label="About">
+                <description>a link to the artifact's section of the book</description>
+            </field>
+        </element>
+    </section>
+</screen-outline>

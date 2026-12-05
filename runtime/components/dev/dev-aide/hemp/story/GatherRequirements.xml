@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Business Analyst and Expert User gather and document requirements"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The first high-level activity of the Story of HEMP in detail: chapter 2's paragraphs for it, with the
+        order and the detail of chapter 3's "Writing and reviewing: the how" (book/Gathering-Requirements.md).</description>
+    <activity id="a42d9" actors="ExpertUser">
+        <condition>If a business case will be used</condition>
+        <action>writes it first, with the organization's executives: its general objectives, the detailed objectives under
+            each and their financial impact, without confidential details such as budgets</action>
+    </activity>
+    <break/>
+    <activity id="agy91" actors="ExpertUser"><action>verbally describes the business activities of the whole scope of
+        operations</action></activity>
+    <activity id="atmpg" actors="BusinessAnalyst"><action>records the activities in a high-level business process story, each
+        sentence an actor performing an action</action></activity>
+    <activity id="atelo" actors="BusinessAnalyst"><action>asks questions as needed to clarify or expand on what Expert User
+        described, and explores alternatives for the activities</action></activity>
+    <activity id="a08v4" actors="BusinessAnalyst"><action>splits a part of the story that grows into a detailed story, titled
+        with the sentence of its high-level activity</action></activity>
+    <activity id="axxjj" actors="BusinessAnalyst ExpertUser"><action>detail the story of each part of the business, with the
+        Expert Users responsible for that part, listing the fields each actor records or reviews</action></activity>
+    <activity id="ajadn" actors="BusinessAnalyst">
+        <condition>If an activity has much field, rule or other detail</condition>
+        <action>records it in a supporting document that the story links</action>
+    </activity>
+    <activity id="a5fnj" actors="BusinessAnalyst"><action>records the activities triggered by periods of time in a time flow,
+        by fiscal or calendar period</action></activity>
+    <break/>
+    <activity id="ap9p5" actors="BusinessAnalyst">
+        <condition>If Expert User describes a high-level idea and not a specific business activity</condition>
+        <action>records it as an idea to incorporate</action>
+    </activity>
+    <activity id="a2of0" actors="BusinessAnalyst">
+        <condition>If the idea is one that cannot be incorporated into the story</condition>
+        <action>records it as a requirement statement</action>
+    </activity>
+    <activity id="ab3gn" actors="BusinessAnalyst ExpertUser">
+        <condition>Once the basic structure of the process story is in place</condition>
+        <action>review the ideas to incorporate and change the story, modifying each relevant activity and adding activities
+            to represent the idea throughout the business process</action>
+    </activity>
+    <break/>
+    <activity id="acowv" actors="BusinessAnalyst"><action>defines each actor the story names, its nature and its primary roles
+        and responsibilities, merging, splitting and renaming actors and updating the stories to match</action></activity>
+    <activity id="a6was" actors="BusinessAnalyst ExpertUser">
+        <condition>For critical system users</condition>
+        <action>optionally write user experience stories with actual users representing specific actors</action>
+    </activity>
+    <activity id="a2dax" actors="BusinessAnalyst"><action>reviews the user experience stories for activities missing from the
+        business process story or in another order there</action></activity>
+    <break/>
+    <activity id="a713g" actors="BusinessAnalyst ExpertUser">
+        <condition>If there is a business case</condition>
+        <action>review the business process story against the business case details for objectives the documented
+            activities do not achieve, and record priorities in the story</action>
+    </activity>
+    <break/>
+    <activity id="abpg4" actors="ExpertUser"><action>reviews the story and comments on incorrect or unclear wording,
+        additional relevant details, and anything else that comes to mind while reading it</action></activity>
+    <activity id="aslet" actors="BusinessAnalyst"><action>revises the business process story until Expert User is satisfied
+        that everything relevant is represented and Business Analyst is satisfied that the story is understandable and
+        actionable</action></activity>
+    <activity id="aweol" actors="BusinessAnalyst ExpertUser UIDesigner SystemArchitect SoftwareDeveloper"><action>review the
+        final draft of the stories</action></activity>
+    <activity id="ajs4m" actors="BusinessAnalyst"><action>revises the stories from their comments</action></activity>
+    <activity id="a7boy" actors="ExpertUser">
+        <condition>If the organization wants a formal approval of requirements before design begins</condition>
+        <action>approves the requirements</action>
+    </activity>
+</process-story>

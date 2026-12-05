@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Book" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9, H14): a chapter a page, the contents and Search beside it.
+        Its chapters tell each high-level activity of the Story of HEMP, and the help links of the HEMP screens open its
+        sections.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Book.xml"/>
+    <section id="s846a" title="Side">
+        <element id="ekhxx" kind="form" label="Search the book">
+            <interaction>text recorded and Search clicked</interaction>
+            <response>the Main section lists the lines of the book that have the text</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Book.xml#BookSearch"/>
+            <field id="f8gam" label="Search the book">
+                <description>the text to find, matched in every chapter's lines</description>
+            </field>
+        </element>
+        <element id="ed3de" kind="link" label="Contents">
+            <shows>the chapters in the book's order, the one shown in bold and not a link</shows>
+            <interaction>a chapter clicked</interaction>
+            <response>the chapter shows in the Main section</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="eo3i6" kind="label" label="Release">
+            <shows>"Released with MR Moqui" and the running version, which is the book's release</shows>
+        </element>
+    </section>
+    <section id="smsk6" title="Main">
+        <element id="e1p05" kind="table" label="Search results">
+            <shows>after a search: how many lines have the text (the first 50 at most) or that none has it, and each line
+                with a link to its chapter</shows>
+            <interaction>a line's link clicked</interaction>
+            <response>its chapter shows</response>
+        </element>
+        <element id="e9m2u" kind="label" label="Chapter">
+            <shows>the chapter's Markdown, README.md when none is named; its links to other chapters and to the HEMP screens
+                open them</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="eqdpe" kind="label" label="Figure">
+            <shows>a figure of the chapter, an image sent by its file name with nothing in it allowed to run</shows>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Book.xml#figures:get"/>
+        </element>
+        <element id="ebb5k" kind="label" label="No such chapter">
+            <shows>for a chapter name the book does not have: that it has none, and to pick one from the contents</shows>
+        </element>
+    </section>
+</screen-outline>
