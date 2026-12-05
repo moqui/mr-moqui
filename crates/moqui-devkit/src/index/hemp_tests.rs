@@ -797,3 +797,37 @@ fn an_xml_tag_is_the_leading_tag_comments_the_editor_writes() {
     let refs: Vec<String> = refs.iter().map(ToString::to_string).collect();
     assert_eq!(refs, ["c:outline/One#e1aa", "c:outline/One#e2bb"]);
 }
+
+fn broken(cause: &str, line: u32) -> BrokenLink {
+    BrokenLink {
+        path: "/c/x/hemp/outline/Pack.xml".to_string(),
+        line,
+        column: 1,
+        ref_type: "hemp-designs".to_string(),
+        from: "outline:x:outline/Pack".to_string(),
+        to_name: "x:story/F#a1aa".to_string(),
+        target: "activity:x:story/F#a1aa".to_string(),
+        cause: cause.to_string(),
+        moved_to: Vec::new(),
+    }
+}
+
+/// The broken links kept for their save: each once, a later keep beside the earlier, the oldest files' gone past the
+/// cap, and taken once by the file that caused them.
+#[test]
+fn broken_links_are_kept_by_their_cause_up_to_the_cap_and_taken_once() {
+    let mut kept = BrokenLinks::default();
+    kept.keep_capped(&[broken("/a", 1), broken("/a", 1)], 2);
+    kept.keep_capped(&[broken("/a", 2), broken("/b", 1)], 2);
+    kept.keep_capped(&[broken("/c", 1)], 2);
+    // /a was the oldest file: gone past the cap of two
+    assert!(kept.take(&["/a".into()]).is_empty());
+    assert_eq!(
+        kept.take(&["/b".into(), "/c".into()]),
+        [broken("/b", 1), broken("/c", 1)]
+    );
+    assert!(kept.take(&["/b".into()]).is_empty());
+    kept.keep_capped(&[broken("/d", 1)], 2);
+    kept.keep_capped(&[broken("/d", 2)], 2);
+    assert_eq!(kept.take(&["/d".into()]), [broken("/d", 1), broken("/d", 2)]);
+}

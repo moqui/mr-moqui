@@ -858,6 +858,193 @@ pub struct BrokenLink {
     pub moved_to: Vec<String>,
 }
 
+/// What an update knew of an artifact it removed or replaced, for the HEMP links to it that the update breaks.
+pub(super) struct OldRow {
+    /// The file whose change it was.
+    pub path: String,
+    pub kind: String,
+    pub short_name: String,
+    /// It was a tombstone already.
+    pub removed: bool,
+}
+
+/// The HEMP links and tags an update left unresolved (`unresolve`, each with its file and as it was before) that
+/// nothing answers once the update's artifacts are known to `resolver` (an item moved keeps its link through its
+/// alias): each with the file whose change removed its target (`gone_from` for an artifact, `files_gone` for a tagged
+/// file, its `file:` id and path), and where the target may have moved, the artifacts of its kind and short name the
+/// update added.
+pub(super) fn broken_links(
+    resolver: &super::resolve::Resolver,
+    unresolved: Vec<(String, RefRow)>,
+    gone_from: &HashMap<String, OldRow>,
+    files_gone: &[(String, String)],
+    added: &[ArtifactRow],
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<BrokenLink> {
+    let mut broken = Vec::new();
+    for (path, row) in unresolved {
+        let target = row.to_id.clone().unwrap_or_else(|| row.to_name.clone());
+        let mut again = row.clone();
+        resolver.resolve(&mut again, exists);
+        if again.resolved {
+            continue;
+        }
+        let (cause, moved_to) = match gone_from.get(&target) {
+            Some(old) => (
+                old.path.clone(),
+                added
+                    .iter()
+                    .filter(|artifact| artifact.kind == old.kind && artifact.short_name == old.short_name)
+                    .filter(|artifact| artifact.id != target && !is_removed(artifact))
+                    .map(link_name)
+                    .collect(),
+            ),
+            None => (
+                files_gone
+                    .iter()
+                    .find(|(id, _)| *id == row.to_name)
+                    .map(|(_, path)| path.clone())
+                    .unwrap_or_default(),
+                Vec::new(),
+            ),
+        };
+        broken.push(BrokenLink {
+            path,
+            line: row.line,
+            column: row.column,
+            ref_type: row.ref_type,
+            from: row.from,
+            to_name: row.to_name,
+            target,
+            cause,
+            moved_to,
+        });
+    }
+    broken
+}
+
+/// The HEMP links and tags in files other than `changed` to the items an update made tombstones (`added` rows marked
+/// removed whose old row in `gone_from` was not): they resolve still, to an item removed (§3.2), so `unresolve` does
+/// not see them. Each with the item's file as its cause.
+pub(super) fn tombstoned_links(
+    facade: &moqui_core::entity::EntityFacade,
+    gone_from: &HashMap<String, OldRow>,
+    added: &[ArtifactRow],
+    changed: &std::collections::HashSet<String>,
+) -> Result<Vec<BrokenLink>, moqui_lib::error::Error> {
+    use moqui_db::sql::Condition;
+    use moqui_lib::object::Value;
+    let tombstones: HashMap<&str, &str> = added
+        .iter()
+        .filter(|artifact| is_removed(artifact))
+        .filter_map(|artifact| {
+            let old = gone_from.get(&artifact.id).filter(|old| !old.removed)?;
+            Some((artifact.id.as_str(), old.path.as_str()))
+        })
+        .collect();
+    let mut broken = Vec::new();
+    let ids: Vec<&str> = tombstones.keys().copied().collect();
+    for chunk in ids.chunks(500) {
+        let rows = facade
+            .find(super::REF)?
+            .condition(Condition::is_in(
+                "toArtifactId",
+                chunk.iter().map(|id| Value::string(*id)).collect(),
+            ))
+            .condition(Condition::like(
+                "refType",
+                Value::string(format!("{}%", hemp::REF_TYPE_PREFIX)),
+            ))
+            .list()?
+            .into_values();
+        for row in rows {
+            let path = super::text(&row, "filePath");
+            if changed.contains(&path) {
+                continue;
+            }
+            let reference = super::ref_of(&row);
+            let target = reference.to_id.clone().unwrap_or_default();
+            broken.push(BrokenLink {
+                path,
+                line: reference.line,
+                column: reference.column,
+                cause: tombstones
+                    .get(target.as_str())
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+                ref_type: reference.ref_type,
+                from: reference.from,
+                to_name: reference.to_name,
+                target,
+                moved_to: Vec::new(),
+            });
+        }
+    }
+    Ok(broken)
+}
+
+/// The most files whose broken HEMP links are kept for their save or pull to take: past it the oldest files' are
+/// forgotten (most are changes the watcher saw, which no save takes).
+pub(super) const KEPT_BROKEN: usize = 1000;
+
+/// The HEMP links updates broke, by the file whose change broke each ([`BrokenLink::cause`]), kept until the save or
+/// pull of that file takes them ([`take_broken_links`]): an update that breaks nothing new keeps what is there.
+#[derive(Debug, Default)]
+pub(super) struct BrokenLinks {
+    by_cause: HashMap<String, Vec<BrokenLink>>,
+    /// The causes, oldest first.
+    order: std::collections::VecDeque<String>,
+}
+
+impl BrokenLinks {
+    /// Keep `broken` beside what is kept, each once; past [`KEPT_BROKEN`] files the oldest files' go.
+    pub(super) fn keep(&mut self, broken: &[BrokenLink]) {
+        self.keep_capped(broken, KEPT_BROKEN);
+    }
+
+    pub(super) fn keep_capped(&mut self, broken: &[BrokenLink], cap: usize) {
+        for link in broken {
+            let kept = self.by_cause.entry(link.cause.clone()).or_insert_with(|| {
+                self.order.push_back(link.cause.clone());
+                Vec::new()
+            });
+            if !kept.contains(link) {
+                kept.push(link.clone());
+            }
+        }
+        while self.order.len() > cap {
+            if let Some(oldest) = self.order.pop_front() {
+                self.by_cause.remove(&oldest);
+            }
+        }
+    }
+
+    /// The links whose cause is one of `paths` (as given or canonical), taken.
+    pub(super) fn take(&mut self, paths: &[std::path::PathBuf]) -> Vec<BrokenLink> {
+        let mut taken = Vec::new();
+        for path in paths {
+            for key in [path.display().to_string(), super::canonical(path).display().to_string()] {
+                if let Some(links) = self.by_cause.remove(&key) {
+                    self.order.retain(|cause| *cause != key);
+                    taken.extend(links);
+                }
+            }
+        }
+        taken
+    }
+}
+
+/// The HEMP links and tags that updates of `paths` broke (plans/Dev-HEMP.md §3.5, H32): those whose target a save or
+/// pull of one of them removed, renamed or made a tombstone, each taken once. Empty when the index is not kept here or
+/// was not built yet.
+#[must_use]
+pub fn take_broken_links(
+    factory: &moqui_core::context::ExecutionContextFactory,
+    paths: &[std::path::PathBuf],
+) -> Vec<BrokenLink> {
+    moqui_lib::sync::lock(&super::state(factory).broken).take(paths)
+}
+
 #[cfg(test)]
 #[path = "hemp_tests.rs"]
 mod tests;

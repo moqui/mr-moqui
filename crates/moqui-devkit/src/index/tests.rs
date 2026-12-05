@@ -974,3 +974,63 @@ fn removing_an_artifact_a_hemp_link_names_reports_the_link() {
     );
     assert!(take_broken_links(bed.factory(), std::slice::from_ref(&screen)).is_empty());
 }
+
+/// An item made a tombstone breaks the HEMP links elsewhere that name it (H32), though they still resolve (to the item
+/// removed); what an update broke stays for its save to take through a later update of the same file that breaks
+/// nothing new.
+#[test]
+fn a_tombstone_breaks_the_links_to_it_and_a_later_update_keeps_them_pending() {
+    let bed = RowsBed::new("hemp-tombstone");
+    let outline = bed.write(
+        "hemp/outline/Pack.xml",
+        r#"<screen-outline title="Pack">
+    <section id="s1aa"><element id="e1aa">
+        <link type="designs" ref="story/F#a1aa"/>
+    </element></section>
+</screen-outline>"#,
+    );
+    let story = bed.write(
+        "hemp/story/F.xml",
+        r#"<process-story title="F"><activity id="a1aa"><action>packs</action></activity></process-story>"#,
+    );
+    let _enter = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    build_files(bed.factory(), bed.files(), false).unwrap();
+
+    std::fs::write(
+        &story,
+        r#"<process-story title="F"><activity id="a1aa" removed="true"/></process-story>"#,
+    )
+    .unwrap();
+    let report = update_files(bed.factory(), std::slice::from_ref(&story)).unwrap();
+    assert_eq!(report.broken.len(), 1, "{:?}", report.broken);
+    let broken = &report.broken[0];
+    assert_eq!(
+        (
+            broken.path.as_str(),
+            broken.line,
+            broken.target.as_str(),
+            broken.cause.as_str()
+        ),
+        (
+            outline.display().to_string().as_str(),
+            3,
+            "activity:rows:story/F#a1aa",
+            story.display().to_string().as_str()
+        )
+    );
+    // the same file again, breaking nothing new (its tombstone was one already): the link waits for its save
+    std::fs::write(
+        &story,
+        r#"<process-story title="F"><activity id="a1aa" removed="true"/><activity id="a2bb"><action>labels</action></activity></process-story>"#,
+    )
+    .unwrap();
+    assert!(update_files(bed.factory(), std::slice::from_ref(&story))
+        .unwrap()
+        .broken
+        .is_empty());
+    assert_eq!(
+        take_broken_links(bed.factory(), std::slice::from_ref(&story)),
+        report.broken
+    );
+}
