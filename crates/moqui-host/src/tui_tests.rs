@@ -164,6 +164,39 @@ fn a_failed_transition_is_never_a_navigation_and_keeps_its_errors() {
     assert_eq!(repost.parameters.get("b").map(String::as_str), Some("100%"));
 }
 
+/// ACC-UI-028: a transition's answer carries its messages twice, each in `messageInfos` with its type and all of them
+/// joined in `messages` (`send_json_response` adds it), so the history kept each message once from the first and
+/// once more from the second. Each message is in the history once; a warning typed `danger` stays an error.
+#[test]
+fn a_transitions_messages_are_each_kept_once() {
+    let output = |body: &str| RenderOutput {
+        status: 200,
+        headers: Vec::new(),
+        body: body.as_bytes().to_vec(),
+    };
+    let batch = outcome_from(&output(
+        r#"{"screenUrl":"/Accounting/1099","messageInfos":[
+            {"message":"Created 3 1099 forms","type":"info"},
+            {"message":"Vendor ACME has no tax id","type":"warning"},
+            {"message":"Vendor Zeta is not a 1099 vendor","type":"danger"}],
+            "messages":"Created 3 1099 forms\nVendor ACME has no tax id\nVendor Zeta is not a 1099 vendor"}"#,
+    ))
+    .unwrap();
+    assert_eq!(
+        batch.messages.info,
+        ["Created 3 1099 forms", "Vendor ACME has no tax id"]
+    );
+    assert_eq!(batch.messages.errors, ["Vendor Zeta is not a 1099 vendor"]);
+    // the errors are not in `messageInfos`: they are kept from `errors`
+    let refused = outcome_from(&output(
+        r#"{"messageInfos":[{"message":"Checked 2 vendors","type":"info"}],"messages":"Checked 2 vendors",
+            "errors":"Vendor ACME is locked"}"#,
+    ))
+    .unwrap();
+    assert_eq!(refused.messages.info, ["Checked 2 vendors"]);
+    assert_eq!(refused.messages.errors, ["Vendor ACME is locked"]);
+}
+
 /// The menu data's `disableLink` reaches the drawer: the item is kept, marked disabled, so the terminal shows it dimmed
 /// and not as a link (it used to be a live link there).
 #[test]
