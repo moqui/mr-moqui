@@ -57,7 +57,7 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <screen>
     <widgets>
-        <!-- hemp: my-site:outline/Pack#e3m9 -->
+        <!-- TAG my-site:outline/Pack#e3m9 -->
         <form-single name="PackForm">
             <field name="quantity"><default-field><text-line/></default-field></field>
         </form-single>
@@ -86,7 +86,9 @@ fn index(more: &[(ArtifactKind, &str, &str)]) -> MemoryIndex {
             component: "my-site",
             kind: *kind,
         };
-        let read = extract(&info, text).unwrap_or_else(|err| panic!("{file}: {err}"));
+        // the fixture writes its tag as TAG, so moqui check --hemp does not read it as this file's own
+        let text = text.replace("<!-- TAG ", "<!-- hemp: ");
+        let read = extract(&info, &text).unwrap_or_else(|err| panic!("{file}: {err}"));
         index.artifacts.extend(read.artifacts);
         index.refs.extend(read.refs.into_iter().map(|row| (path.clone(), row)));
     }
