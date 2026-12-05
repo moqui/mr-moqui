@@ -454,7 +454,9 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
   - Rust, JavaScript: `// hemp: my-site:process/ReserveInventory` on a line of its own, above the function.
   - `.qvue`: the HTML comment in its template or the line comment in its script.
   - A spec: the line comment above a `feature(`, naming the scenario step it covers
-    (`// hemp: my-site:scenario/FulfilOrder#c5jx`).
+    (`// hemp: my-site:scenario/FulfilOrder#c5jx`). (Amended 2026-12-05, in P5: no step links the spec, so the
+    scenario's `spec` link covers its steps' tags; the registry declares it on the `spec` row, `covers_items`, the only
+    link that does.)
 - **Where one is required.** On the target of every link whose Tag column says yes, when the target's file is in a
   component the user can write. Never in a locked upstream file: an overlap's screen and a mapped upstream field are
   usage, and their link is in the HEMP file only.
@@ -518,7 +520,7 @@ memory index, the rows, and another project's index), as the autodoc's `DocIndex
 | --- | --- |
 | `hemp.broken` | a link or a tag to nothing; with "moved to ...?" when the same change added an artifact of the kind and short name |
 | `hemp.untagged` | a built-for link whose target, in a writable component, has no tag naming the item |
-| `hemp.unlinked` | a tag naming an item that has no link to the tagged artifact (for a file the index reads) |
+| `hemp.unlinked` | a tag naming an item that has no link to the tagged artifact (for a file the index reads); amended 2026-12-05, in P5: a scenario step's tag is linked by its scenario's `spec` link (`covers_items` on that registry row), and no other link covers an item |
 | `hemp.duplicate-id` | two items of one id in a file: an error |
 | `hemp.loop` | a loop of detailed stories: an error, and the save that would make one is refused |
 | `hemp.alias` | a link or tag that resolves through `was`, naming the new reference |
@@ -600,6 +602,11 @@ activity that closes a loop keeps its own state; a story's state that no loop cu
 once. The state reads every loaded set, so an item of any component
 may name an activity; the Overview's overlap and gap cards count each activity's own analysis by the same rule, and its
 list adds the counts by state.
+
+Amended 2026-12-05, in P5: "newest" is not file order across files. A round of a high-level story's review has an item
+for each activity of its detailed stories, so one activity can have items in two review files, and the files are read
+by name. The newest item of an activity is the one of the round with the greatest `started` (ISO-8601, compared as
+text), and of two rounds that started together the later in file order.
 
 ---
 
@@ -807,6 +814,12 @@ here. Its forced sequence, assignments and emails are not taken.
 can be saved as a spec skeleton through the service writer's Save as spec, which records the spec on the scenario
 and writes the scenario's tag in the spec, and each step's above the feature made for it (§3.4). The component's
 specs are its Low Level (Task) Test Scenarios, listed below the scenarios.
+
+Amended 2026-12-05, in P5: Save as spec writes the scenario's spec into the acceptance suite,
+`test/acceptance/<Story>.spec.js`, run with `./moq accept <component> --spec <Story>`: AGENTS.md puts complete scenarios
+there, and a High Level Test Scenario walks a story end to end. Its features are ignored until written, so the spec
+fails nothing. The component's regression specs stay its Low Level (Task) Test Scenarios, which the Overview's card
+counts; the specs list below the scenarios shows both suites, each labelled.
 
 ### 7.6 Boards
 

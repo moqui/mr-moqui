@@ -58,7 +58,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **User Interface Design** | `UiDesign` | Its page (`Summary`), Screen Outline (`UiDesign/Outlines`: the outlines with Create screen, Finish and attached images) and Screen Flow Diagram (`UiDesign/Flow`) ([User Interface Design](#user-interface-design)) |
 | **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Statement (`TechnicalDesign/DataStatements`), Data Model (`TechnicalDesign/DataModel`, the entity modeler), Data Mapping (`TechnicalDesign/DataMapping`), Initial Data (`TechnicalDesign/InitialData`, the data files), Process Outline (`TechnicalDesign/ProcessOutlines`) and System Interface (`TechnicalDesign/SystemInterfaces`) ([Technical Design](#technical-design)) |
 | **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
-| **Review** | `Review` | The phase's page |
+| **Review** | `Review` | Its page (`Summary`), Implementation Review (`Review/Implementation`) and Test Scenario (`Review/TestScenarios`: the High Level Test Scenarios, and the component's specs below them) ([Review](#review)) |
 | **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
 | **Book** | `Book` | The HEMP book, a chapter a page |
@@ -275,6 +275,47 @@ JavaScript (`<!-- -->` in a `.qvue`). It is refused for a usage type (`maps`, `e
 no tag), an ECA rule with no `id`, a row (a job, a document), and a target in a file the user may not write: an upstream
 file is never tagged. The services are in `HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`,
 `built.rs`); each write takes the design file's `hash` as read and is refused when it changed since.
+
+### Review
+
+Review's screens ([Dev-HEMP §7.5](../../plans/Dev-HEMP.md#75-review); the method is chapter 7 of the book, which each
+screen's About opens) keep the record of the review and the test scenarios in the component's `hemp/` set, with the
+component picker. On an upstream set this user may not write, the head says it is read only and why, the buttons that
+open a form (Start a round; Create scenario, Save as spec, Edit, New step) are shown disabled with that reason, and the
+row actions (Save, Accept, Not accepted, Undecided, Activities' writes, Move, Delete, Restore) are left out, the mark,
+the note and a step's text shown read only.
+
+- **Implementation Review** (`Review/Implementation.xml`): a story's review, `hemp/review/<Story>.xml`, named for it.
+  **Start a round** (`start#HempReviewRound`) adds a `<round>` (the file made on first use) started now, by the user, from
+  the HEAD commit of the story's root, with an item (`v....`) for each live activity of the story and of its detailed
+  stories (each story walked once; another component's activity written with its component), each with its `reviews`
+  link. The current round's items show the activity's sentence and derived state, the Business Analyst's mark
+  (`mark#HempReviewItem`: functionally supported, not supported, or not applicable, Coarchy's checklist's "Condition not
+  met") with a note, and the Expert User's acceptance (`accept#HempReviewItem`, only of an item marked supported or not
+  applicable), each with who and when; filters by mark, acceptance and text; the earlier rounds below, newest first.
+  Marks go on the newest round's items only, and an activity's state follows its newest item (a new round's unmarked item
+  leaves it to the analysis and the design). There are no roles: any user with the extend tier may mark, and the file
+  says who. `support` not given leaves the mark as it is, and an explicit empty value takes it off (the row's drop-down
+  posts its value, so an unmarked row saved with a note stays unmarked); the same mark given again changes nothing, so a
+  note saved alone keeps who marked it and when. Any change of the mark, supported to not applicable as well, takes the
+  acceptance off: what is accepted is the mark that was handed off.
+- **Test Scenario** (`Review/TestScenarios.xml`): the High Level Test Scenarios, `hemp/scenario/<Story>.xml`. **Create
+  scenario** (`create#HempScenario`) makes one from a story with a step (`c....`) for each live activity, its text the
+  sentence and its `tests` link to it; steps are edited in rows, added with the activity they test, moved, deleted and
+  restored, their activities changed in the Activities dialog (`Review/TestScenarios/Links.xml`). **Save as spec**
+  (`save#HempScenarioSpec`) writes `test/acceptance/<Story>.spec.js`, in the scenario's component's acceptance suite (a
+  scenario walks a story end to end, a complete scenario), in the service writer's form: a header saying what it is and
+  how to run it (`./moq accept <component> --spec <Story>`), `spec({})` with the scenario's tag line above it, and a `feature` for each
+  live step with the step's tag line above it, `ignore: "not written yet"` and an `expect` of `true`, so the spec parses,
+  runs, and is reported ignored, never failed, until its tests are written; the scenario's `spec` link and the tags are one
+  change set (`src/hemp/built.rs`). Saved again, it adds a feature for each step the spec has no tag of yet and leaves the
+  rest; a spec of that name that is not the scenario's is refused. Below the scenarios, the component's specs from its
+  `test/` directory, each with its suite (regression, acceptance, proofs) and the scenarios that name it: the regression
+  specs are its Low Level (Task) Test Scenarios, and the scenarios' own specs are among the acceptance ones; `?at=specs`, where the Overview's Low Level card opens it, puts them first.
+
+The services are in `HempServices.xml` (`src/hemp/review.rs`, `src/hemp/scenario.rs`); each write takes the file's
+`hash` as read and is refused when it changed since. A review item or a step is deleted to its tombstone, marks and
+links kept, by `delete#HempItem`.
 
 ### Boards
 
@@ -749,7 +790,8 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
     `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
     every loaded component but the framework's own `base` set.
   - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
-    the tagged artifact.
+    the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag above the
+    feature made for it (`covers_items` on the registry's `spec` row).
   - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).

@@ -112,12 +112,14 @@ pub(crate) enum Analysed {
 }
 
 /// An Implementation Review item: the activities it reviews, the Business Analyst's mark (`supported`,
-/// `not-supported`, `not-applicable`, or empty) and the Expert User's acceptance.
+/// `not-supported`, `not-applicable`, or empty), the Expert User's acceptance, and when its round started (ISO-8601, ""
+/// when not written), which decides the newest mark of an activity reviewed in two files.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
     pub activities: Vec<String>,
     pub support: String,
     pub accepted: bool,
+    pub started: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,7 +150,8 @@ pub(crate) struct HempSet {
     pub processes: Vec<Item>,
     pub interfaces: Vec<Item>,
     pub scenarios: Vec<Scenario>,
-    /// The items of its review files in file order (rounds in order): a later item of an activity is its newer mark.
+    /// The items of its review files in file order (rounds in order), each with its round's start: the newest mark of an
+    /// activity is the item of the round that started last, the later one in file order of two that started together.
     pub reviews: Vec<Review>,
 }
 
@@ -429,12 +432,21 @@ pub(crate) fn read_set_with(component: &str, dir: &Path, given: Option<&Story>) 
                         .unwrap_or_default(),
                     specs: links(&root, component).specs,
                 }),
-                "review" => set.reviews.extend(items(&root, "item").iter().map(|node| Review {
-                    activities: links(node, component).activities,
-                    support: node.attribute("support").unwrap_or_default(),
-                    // an xs:boolean: "true" or "1"
-                    accepted: matches!(node.attribute("accepted").as_deref().map(str::trim), Some("true" | "1")),
-                })),
+                "review" => {
+                    for round in root.child_iter().filter(|node| node.has_name("round")) {
+                        let started = round.attribute("started").unwrap_or_default();
+                        set.reviews.extend(items(&round, "item").iter().map(|node| Review {
+                            activities: links(node, component).activities,
+                            support: node.attribute("support").unwrap_or_default(),
+                            // an xs:boolean: "true" or "1"
+                            accepted: matches!(
+                                node.attribute("accepted").as_deref().map(str::trim),
+                                Some("true" | "1")
+                            ),
+                            started: started.clone(),
+                        }));
+                    }
+                }
                 _ => {}
             }
         }

@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Test Scenarios (plans/Dev-HEMP.md 7.5): a component's High Level Test Scenarios, hemp/scenario/(Story).xml
+    (get#HempScenarios), with Create scenario from a story (a step for each of its activities); a scenario's steps, each
+    edited in its row, added below the last, moved up or down, deleted (a tombstone) and restored, with the activities it
+    tests in the Activities dialog (TestScenarios/Links.xml); Save as spec, which writes the spec skeleton
+    test/acceptance/(Story).spec.js in the acceptance suite, its tags and the scenario's spec link together; and below the
+    scenarios the component's specs from its test/ directory, each with its suite, the regression ones its Low Level
+    (Task) Test Scenarios (with at=specs, where the Overview's card opens it, the scenarios are a line above them). Every
+    write is one operation of HempServices given the scenario's hash as read. XML form-lists and dialogs, so the terminal
+    has it too (H7). -->
+<!-- hemp: dev-aide:outline/TestScenarios -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Test Scenario" default-menu-index="3">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="scenario"/>
+    <parameter name="at"/>
+
+    <transition-include name="activityChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+
+    <!-- hemp: dev-aide:outline/TestScenarios#e1wq8 -->
+    <transition name="createScenario">
+        <actions><script><![CDATA[
+            const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempScenario', {component, rootId, story: story || '', title: title || ''})
+            madeScenario = ec.message.hasError() ? '' : (made.scenario || '')
+            ]]></script></actions>
+        <conditional-response url="." condition="madeScenario"><parameter name="scenario" from="madeScenario"/></conditional-response>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateScenario">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempScenario', {component, rootId, hash: hash || '', scenario, title: title || '', description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/TestScenarios#e2s7j -->
+    <transition name="saveSpec">
+        <actions><script><![CDATA[
+            const saved = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('save#HempScenarioSpec', {component, rootId, hash: hash || '', scenario, spec: spec || ''})
+            if (!ec.message.hasError()) ec.message.addMessage(saved.featureCount
+                ? 'Saved ' + saved.specPath + ' with ' + saved.featureCount + (saved.featureCount == 1 ? ' feature' : ' features') + ', each ignored until its test is written'
+                : (saved.saved || []).length ? 'Saved ' + saved.specPath : saved.specPath + ' has a feature for each step already')
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createStep">
+        <actions><script><![CDATA[
+            if (!String(text || '').trim()) ec.message.addError('Write the step: what the actor does and what is checked')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempScenarioStep', {component, rootId, hash: hash || '', scenario, text, activity: activity || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/TestScenarios#e6hz4 -->
+    <transition name="updateStep">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempScenarioStep', {component, rootId, hash: hash || '', scenario, stepId, text: text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveStep">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('move#HempScenarioStep', {component, rootId, hash: hash || '', scenario, stepId, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            scenarioName = String(scenario || '')
+            found = lib.read('get#HempScenarios', {component: pick.component, rootId: pick.rootId, scenario: scenarioName})
+            shown = found.file || {}
+            hasScenario = !!scenarioName && !found.error && !!shown.name
+            hempHead = lib.head(pick, Object.assign({}, found, {path: hasScenario ? shown.path : found.path}), '', 'High Level Test Scenario')
+            mayWrite = !found.error && !found.readOnly
+            scenarioRows = (found.scenarios || []).map(row => Object.assign({}, row, {
+                storyText: row.storyTitle ? row.storyTitle + ' (' + row.story + ')' : row.story || '',
+                stepsText: row.stepCount == 1 ? '1 step' : (row.stepCount || 0) + ' steps', specText: row.specText || 'no spec yet'}))
+            storyOptions = (found.stories || []).map(story => ({value: story.name, label: story.title + (story.title != story.name ? ' (' + story.name + ')' : '')}))
+            scenarioHash = shown.hash || ''
+            stepRows = (found.steps || []).map(step => Object.assign({}, step, {stepId: step.id, briefText: lib.brief(step.text),
+                domId: String(step.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+            removedSteps = found.removedSteps || []
+            specRows = (found.specs || []).map(spec => Object.assign({}, spec, {
+                suiteText: spec.suite + (spec.client ? ', client' : ''), url: lib.workspaceUrl(found.rootId || pick.rootId, spec.rootPath),
+                scenariosText: spec.scenariosText || ''}))
+            specsFirst = at == 'specs'
+            specFile = (shown.specs || [])[0] || {}
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, scenario: scenarioName}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+
+        <!-- opened at the specs (the Overview's Low Level card): the scenarios a line above them -->
+        <section name="ScenarioCount" condition="!hasScenario &amp;&amp; specsFirst"><widgets>
+            <container style="row items-center q-gutter-sm" id="TestScenariosCount">
+                <label text="High Level Test Scenarios of ${hempHead.component}: ${scenarioRows.length}"/>
+                <link url="." text="Show them" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, at: ''}"/>
+            </container>
+        </widgets></section>
+
+        <section name="ScenarioList" condition="!hasScenario &amp;&amp; !specsFirst"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="TestScenariosHead">
+                <label text="High Level Test Scenarios of ${hempHead.component}" type="h5" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="NewScenarioDialog" button-text="Create scenario" type="primary" disable-condition="!mayWrite || !storyOptions.length"
+                        disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : 'Every story of this component has a scenario'}">
+                    <!-- hemp: dev-aide:outline/TestScenarios#e1wq8 -->
+                    <form-single name="NewScenario" transition="createScenario" focus-field="story">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="story"><default-field title="Story" tooltip="The scenario has a step for each of its activities, in order"><drop-down>
+                            <list-options list="storyOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+                        <field name="title"><default-field title="Title" tooltip="The story's title when empty"><text-line size="50"/></default-field></field>
+                        <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="The scenario ${scenarioName} is not in ${hempHead.component}." condition="scenarioName &amp;&amp; !hempHead.error" style="text-warning"/>
+            <label type="p" style="m-muted" condition="!scenarioRows.length &amp;&amp; !hempHead.error" id="TestScenariosEmpty"
+                    text="No High Level Test Scenarios yet. A scenario is an end-to-end test that follows a process story through its actors and their actions; Create scenario makes one from a story, and Save as spec makes it a spec to write the tests in."/>
+            <!-- hemp: dev-aide:outline/TestScenarios#e9lst -->
+            <form-list name="ScenarioRows" list="scenarioRows" skip-form="true" paginate="false">
+                <field name="title"><default-field title="Scenario"><link url="." text="${title}" link-type="anchor"
+                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: name}"/></default-field></field>
+                <field name="storyText"><default-field title="Story"><display/></default-field></field>
+                <field name="stepsText"><default-field title="Steps"><display/></default-field></field>
+                <field name="specText"><default-field title="Spec"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="title"/><field-ref name="storyText"/></column>
+                    <column><field-ref name="stepsText"/><field-ref name="specText"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+
+        <section name="ScenarioShown" condition="hasScenario"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="TestScenarioHeader">
+                <container style="col">
+                    <label text="${shown.title}" type="h5" style="q-my-none"/>
+                    <label text="High Level Test Scenario · ${shown.reference}" style="text-caption m-muted"/>
+                </container>
+                <container-dialog id="SaveSpecDialog" button-text="Save as spec" type="primary" disable-condition="!mayWrite"
+                        disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <label type="p" text="Writes the spec test/acceptance/(name).spec.js in ${hempHead.component}'s acceptance suite, as a scenario that walks the story end to end is, with a feature for each step, each ignored until its test is written, and tags it with the scenario and each feature with its step; the scenario records the spec. Saved again, it adds the features of new steps and keeps what was written."/>
+                    <!-- hemp: dev-aide:outline/TestScenarios#e2s7j -->
+                    <form-single name="SaveSpec" transition="saveSpec">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="scenario" from="scenarioName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="scenarioHash"><default-field><hidden/></default-field></field>
+                        <field name="spec" from="specFile.path ? specFile.path.replace(/^.*\//, '').replace(/\.spec\.js$/, '') : scenarioName">
+                            <default-field title="Spec name" tooltip="test/acceptance/(name).spec.js"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save as spec"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <container-dialog id="EditScenarioDialog" button-text="Edit" type="default" disable-condition="!mayWrite"
+                        disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="EditScenario" transition="updateScenario">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="scenario" from="scenarioName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="scenarioHash"><default-field><hidden/></default-field></field>
+                        <field name="title" from="shown.title"><default-field title="Title"><text-line size="50"/></default-field></field>
+                        <field name="description" from="shown.description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+                <link url="." text="All scenarios" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: ''}"/>
+            </container>
+            <label type="p" text="Story: ${shown.storyTitle ? shown.storyTitle + ' (' + shown.story + ')' : shown.story}" id="TestScenarioStory"/>
+            <label type="p" text="${shown.description}" style="m-muted" condition="shown.description"/>
+            <label type="p" text="Spec: ${shown.specText || 'not saved as a spec yet'}" style="text-caption" id="TestScenarioSpec"/>
+            <!-- hemp: dev-aide:outline/TestScenarios#e6hz4 -->
+            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false">
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                    <parameter name="scenario" from="scenarioName"/><parameter name="hash" from="scenarioHash"/></hidden-parameters>
+                <field name="stepId"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="text">
+                    <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="60"/></conditional-field>
+                    <default-field title="Step"><display/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="testsText"><default-field title="Tests"><display/></default-field></field>
+                <field name="inSpecText"><default-field title="In the spec" tooltip="Whether the spec has a feature tagged with this step"><display/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <container style="row no-wrap justify-end items-center">
+                        <dynamic-dialog id="Links_${domId}" button-text="Activities" title="The activities this step tests" transition="Links"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: scenarioName, reference: reference, linkType: 'tests'}"/>
+                        <link url="moveStep" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: scenarioName, hash: scenarioHash, stepId: id, direction: 'up'}"/>
+                        <link url="moveStep" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: scenarioName, hash: scenarioHash, stepId: id, direction: 'down'}"/>
+                        <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Delete the step “${briefText}”? It is kept, marked deleted, and can be restored; its feature in the spec stays."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: scenarioName, hash: scenarioHash, reference: reference}"/>
+                    </container>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="text"/><field-ref name="testsText"/></column>
+                    <column><field-ref name="submitButton"/><field-ref name="inSpecText"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+            <container-dialog id="NewStepDialog" button-text="New step" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <form-single name="NewStep" transition="createStep">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="scenario" from="scenarioName"><default-field><hidden/></default-field></field>
+                    <field name="hash" from="scenarioHash"><default-field><hidden/></default-field></field>
+                    <field name="text"><default-field title="New step" tooltip="What the actor does, and what is checked"><text-area rows="2" cols="60"/></default-field></field>
+                    <field name="activity"><default-field title="Tests the activity" tooltip="Search the sentences of the stories"><drop-down allow-empty="true">
+                        <dynamic-options transition="activityChoices" server-search="true" min-length="0"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+            <section name="RemovedSteps" condition="removedSteps.length"><widgets>
+                <container-box><box-header title="Deleted steps"/><box-body>
+                    <form-list name="RemovedStepRows" list="removedSteps" skip-form="true" paginate="false">
+                        <field name="text"><default-field title="Step"><display/></default-field></field>
+                        <field name="restore" align="right"><default-field title="">
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, scenario: scenarioName, hash: scenarioHash, reference: reference}"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="text"/></column>
+                            <column><field-ref name="restore"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+
+        <!-- The component's specs, its Low Level (Task) Test Scenarios, below the scenarios -->
+        <section name="LowLevelSpecs" condition="!hasScenario"><widgets>
+            <container id="specs">
+                <label type="h6" text="The specs of ${hempHead.component}: its Low Level (Task) Test Scenarios, and the scenarios' specs" id="LowLevelSpecsTitle"/>
+                <label type="p" style="text-caption m-muted"
+                        text="A regression spec tests a task of its designs (the screen outlines, process outlines, system interfaces and their data mappings): these are the Low Level (Task) Test Scenarios, run with ./moq test ${hempHead.component} --spec (name). A scenario saved as a spec is in the acceptance suite, run with ./moq accept ${hempHead.component} --spec (name)."/>
+                <label type="p" style="m-muted" condition="!specRows.length &amp;&amp; !hempHead.error" text="${hempHead.component} has no specs in test/ yet."/>
+                <!-- hemp: dev-aide:outline/TestScenarios#e4spc -->
+                <form-list name="SpecRows" list="specRows" skip-form="true" paginate="false">
+                    <field name="name"><default-field title="Spec"><display/></default-field></field>
+                    <field name="suiteText"><default-field title="Suite"><display/></default-field></field>
+                    <field name="scenariosText"><default-field title="Scenario"><display/></default-field></field>
+                    <field name="text" align="right"><default-field title="">
+                        <link url="${url}" url-type="plain" text="Text" link-type="anchor" icon="sym_o_code" condition="url" tooltip="${path} in the Workspace"/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="name"/><field-ref name="suiteText"/></column>
+                        <column><field-ref name="scenariosText"/><field-ref name="text"/></column>
+                    </columns>
+                </form-list>
+            </container>
+        </widgets></section>
+    </widgets>
+</screen>

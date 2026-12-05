@@ -56,6 +56,10 @@ the reference the dev agent's skills will cite.
   screens of the technical designs, each activity's state on its story row, References and Designed by showing the
   HEMP links both ways, the trace on the command line, the tags and their check, and the prototype as the functional
   wireframe.
+- Chapter 7's quality assurance has three sections the diagram named and the 2013 text did not write out: the
+  implementation review, the high level test scenario and the low level (task) test scenario, each with how it is done
+  in Dev AIDE's Review screens: the review file's rounds, marks and acceptance and the state they give each activity,
+  Create scenario and Save as spec with its tags, and the component's specs; chapter 2's Review paragraph names them.
 
 ## Contents
 
@@ -70,8 +74,9 @@ the reference the dev agent's skills will cite.
   structure, graphic design, design review and testing
 - [6. Technical Design](Technical-Design.md): data mapping and modeling, data statement, data model, data mapping,
   initial and test data, automated process outline, system interface design
-- [7. Implementation](Implementation.md): software development, quality assurance, business implementation, packaged
-  software and marketing, ongoing development
+- [7. Implementation](Implementation.md): software development, quality assurance (implementation review, high level
+  test scenario, low level (task) test scenario), business implementation, packaged software and marketing, ongoing
+  development
 - [8. Tools and Systems](Tools-and-Systems.md): what a tool should offer
 - [9. Case Studies](Case-Studies.md): four projects and their lessons
 - [Appendix: Examples](Examples.md): a business process story, actor definitions, an experience story, data
@@ -107,9 +112,9 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | System Interface | [System interface design](Technical-Design.md#system-interface-design) | [Technical Design](/qapps/dev/TechnicalDesign) › [System Interface](/qapps/dev/TechnicalDesign/SystemInterfaces) | |
 | Screen | [Software development](Implementation.md#software-development) | [Implementation](/qapps/dev/Implementation) › [Screen](/qapps/dev/Implementation/Screens) | |
 | Service & API | [Software development](Implementation.md#software-development) | [Implementation](/qapps/dev/Implementation) › [Service & API](/qapps/dev/Implementation/Services) | |
-| High Level Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | [Review](/qapps/dev/Review) › Test Scenario | planned |
-| Low Level (Task) Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | [Review](/qapps/dev/Review) › Test Scenario | planned |
-| Implementation Review | [2. The Story of HEMP](The-Story-of-HEMP.md), its sixth activity | [Review](/qapps/dev/Review) › Implementation Review | planned |
+| High Level Test Scenario | [High level test scenario](Implementation.md#high-level-test-scenario) | [Review](/qapps/dev/Review) › [Test Scenario](/qapps/dev/Review/TestScenarios) | |
+| Low Level (Task) Test Scenario | [Low level (task) test scenario](Implementation.md#low-level-task-test-scenario) | [Review](/qapps/dev/Review) › [Test Scenario](/qapps/dev/Review/TestScenarios?at=specs) | |
+| Implementation Review (Dev AIDE's: the record of the sixth activity) | [Implementation review](Implementation.md#implementation-review), [2. The Story of HEMP](The-Story-of-HEMP.md) | [Review](/qapps/dev/Review) › [Implementation Review](/qapps/dev/Review/Implementation) | |
 | End User Documentation, Deployment and Migration Plan | [Business implementation](Implementation.md#business-implementation) | none | later |
 | Board (Dev AIDE's: a drawing kept with the designs), layout sketch | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [Boards](/qapps/dev/Boards) › [Boards](/qapps/dev/Boards/List) | |
 | The tools | [8. Tools and Systems](Tools-and-Systems.md) | [Workspace](/qapps/dev/Workspace), [Repositories](/qapps/dev/Repositories), [Artifacts](/qapps/dev/Artifacts), [Tasks](/qapps/dev/Tasks), [Settings](/qapps/dev/Settings) | |

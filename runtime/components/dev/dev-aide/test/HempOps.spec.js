@@ -14,9 +14,11 @@
 // its tag together; a process outline's steps and its built-for link with its tag (an unnamed ECA rule refused), taken
 // out with its tag; an interface field's mapping in Data Mapping. And the gaps the P2 screens found: get#HempActivities,
 // a story deleted only while nothing links to it, an experience story retitled and deleted, a non-story write refused at
-// a stale hash, a narrative renamed keeping its text. The features run in order on the same files. The story editor's
-// feature renders it once, and each Technical Design screen, the Screen Outline and the Screen Flow Diagram are rendered
-// once, in the terminal's mode.
+// a stale hash, a narrative renamed keeping its text. Review (P5, §7.5): an Implementation Review's rounds, marks and
+// acceptance changing the derived state, and a High Level Test Scenario saved as a spec with its link and tags. The
+// features run in order on the same files. The story editor's feature renders it once, and each Technical Design
+// screen, the Screen Outline, the Screen Flow Diagram and the two Review screens are rendered once, in the terminal's
+// mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -103,7 +105,12 @@ const MADE = [
     SITE + "outline/Ship.xml",
     SITE + "outline/Pack.png",
     "hops-site/screen/Pack/PackScreen.xml",
-    "hops-site/screen/Pack"
+    "hops-site/screen/Pack",
+    SITE + "story/Delivery.xml",
+    SITE + "review/Delivery.xml",
+    SITE + "scenario/Delivery.xml",
+    "hops-site/test/acceptance/Delivery.spec.js",
+    "hops-site/test/acceptance"
 ]
 
 const read = path => fixture().read(ROOT, path)
@@ -789,5 +796,113 @@ feature("an outline is built, its screen created, finished and linked, and the s
         diagram.out.includes('"button":"About the Screen Flow Diagram"')
         diagram.out.includes("Ship it") && !diagram.out.includes("flowchart LR")
         diagram.out.includes("path=board%2FScreenFlow.excalidraw&frame=flow")
+    }
+})
+
+// Review (P5, §7.5) on a story of its own, Delivery: a round of the Implementation Review has an item for each activity,
+// the Business Analyst's marks and the Expert User's acceptance record who and when and change the activities' derived
+// state on the story rows (a stale hash refused, an unmarked item not accepted), and a later round's items are the ones
+// marked; a High Level Test Scenario made from the story is saved as a spec whose link and tags are written together,
+// and the spec parses; saved again, nothing changes. Each Review screen is rendered once, in the terminal's mode.
+feature("a review round's marks change the activities' state, and a scenario saved as a spec writes its link and tags together", {
+    expect() {
+        site("create#HempStory", {title: "Delivery"})
+        const ship = site("add#HempActivity", {story: "Delivery", actors: "Carrier", action: "delivers the shipment"}).id
+        const sign = site("add#HempActivity", {story: "Delivery", actors: "Customer", action: "signs for the shipment"}).id
+        const started = site("start#HempReviewRound", {story: "Delivery"})
+        started.round == 1 && started.itemCount == 2
+        const file = read(SITE + "review/Delivery.xml")
+        file.includes('<implementation-review story="story/Delivery"') && file.includes('started-by="john.doe"')
+        file.includes(`<link type="reviews" ref="story/Delivery#${ship}"/>`)
+        const read0 = site("get#HempReview", {story: "Delivery"})
+        read0.items.map(item => item.activityText) == ["Carrier delivers the shipment.", "Customer signs for the shipment."]
+        read0.items.map(item => item.state) == ["gap", "gap"]
+        const [first, second] = read0.items.map(item => item.id)
+        site("mark#HempReviewItem", {
+            hash: read0.hash,
+            story: "Delivery",
+            itemId: first,
+            support: "supported",
+            note: "as written"
+        })
+        // the review changed since read0: refused
+        refusal("mark#HempReviewItem", {
+            component: "hops-site",
+            rootId: ROOT,
+            hash: read0.hash,
+            story: "Delivery",
+            itemId: second,
+            support: "not-supported"
+        }).includes("hops-site:review/Delivery changed since it was read; reload")
+        site("mark#HempReviewItem", {story: "Delivery", itemId: second, support: "not-supported"})
+        site("accept#HempReviewItem", {story: "Delivery", itemId: first, accepted: "true"})
+        refusal("accept#HempReviewItem", {
+            component: "hops-site",
+            rootId: ROOT,
+            story: "Delivery",
+            itemId: second,
+            accepted: "true"
+        }).includes("the Expert User accepts an activity once the Business Analyst marked it")
+        const marked = site("get#HempReview", {story: "Delivery"}).items
+        marked[0].supportBy == "john.doe" && marked[0].acceptedBy == "john.doe" && marked[0].note == "as written"
+        marked[0].supportDate.endsWith("Z")
+        const rows = site("get#HempStory", {story: "Delivery"}).rows
+        stateOf(rows, ship) == "accepted"
+        stateOf(rows, sign) == "not-supported"
+        site("get#HempReview", {story: "Delivery", support: "not-supported"}).items.map(item => item.id) == [second]
+        // a later round: its items are the ones marked, the earlier round's are below and refused
+        site("start#HempReviewRound", {story: "Delivery", hash: site("get#HempReview", {story: "Delivery"}).hash}).round == 2
+        const later = site("get#HempReview", {story: "Delivery"})
+        later.rounds.length == 2 && later.earlierItems.length == 2 && later.items.every(item => item.support == "")
+        stateOf(site("get#HempStory", {story: "Delivery"}).rows, ship) == "gap"
+        refusal("mark#HempReviewItem", {
+            component: "hops-site",
+            rootId: ROOT,
+            story: "Delivery",
+            itemId: first,
+            support: "supported"
+        }).includes("of an earlier round")
+        site("mark#HempReviewItem", {story: "Delivery", itemId: later.items[0].id, support: "not-applicable"})
+        stateOf(site("get#HempStory", {story: "Delivery"}).rows, ship) == "not-applicable"
+
+        // a High Level Test Scenario, and Save as spec
+        const made = site("create#HempScenario", {story: "Delivery"})
+        made.scenario == "Delivery" && made.stepCount == 2
+        const scenario = read(SITE + "scenario/Delivery.xml")
+        scenario.includes('<test-scenario story="story/Delivery" title="Delivery"')
+        scenario.includes(`<link type="tests" ref="story/Delivery#${sign}"/>`)
+        const steps = site("get#HempScenarios", {scenario: "Delivery"}).steps
+        steps.map(step => step.text) == ["Carrier delivers the shipment.", "Customer signs for the shipment."]
+        const saved = site("save#HempScenarioSpec", {
+            scenario: "Delivery",
+            hash: site("get#HempScenarios", {scenario: "Delivery"}).file.hash
+        })
+        saved.specPath == "hops-site/test/acceptance/Delivery.spec.js" && saved.featureCount == 2 && saved.saved.length == 2
+        const spec = read("hops-site/test/acceptance/Delivery.spec.js")
+        spec.includes(`// ${TAG} hops-site:scenario/Delivery\nspec({})\n`)
+        spec.includes(
+            `// ${TAG} hops-site:scenario/Delivery#${steps[1].id}\nfeature("2. Customer signs for the shipment.", {\n    ignore: "not written yet",`
+        )
+        read(SITE + "scenario/Delivery.xml").includes(
+            '<link type="spec" artifact="script:component://hops-site/test/acceptance/Delivery.spec.js"/>'
+        )
+        // it parses as a script: a spec file's body
+        new Function(spec) != null
+        // saved again: every step has its feature, nothing is written
+        const again = site("save#HempScenarioSpec", {scenario: "Delivery"})
+        again.featureCount == 0 && again.saved.length == 0
+        const listed = site("get#HempScenarios", {scenario: "Delivery"})
+        listed.steps.every(step => step.inSpec)
+        const own = listed.specs.find(found => found.path == "test/acceptance/Delivery.spec.js")
+        own.suite == "acceptance" && own.scenarios == ["Delivery"]
+        listed.stories.every(story => story.name != "Delivery")
+
+        const review = renderTui("Review/Implementation", {story: "Delivery"})
+        review.ok && review.out.includes("Round 2, started") && review.out.includes("Customer signs for the shipment.")
+        review.out.includes('"button":"About the Implementation Review"')
+        const scenarios = renderTui("Review/TestScenarios", {scenario: "Delivery"})
+        scenarios.ok &&
+            scenarios.out.includes("hops-site/hemp/scenario/Delivery.xml") &&
+            scenarios.out.includes("test/acceptance/Delivery.spec.js")
     }
 })

@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
         asks: the Overview, then an entry for each phase in the order of the Story of HEMP, each opening its page
         (Summary) with the screens of the phase's artifacts under it in the book's names, then Boards (opening the
         component's boards), the tools and the Book. The menu is DevAide.xml's subscreens, and a phase's entry is its
-        screen with the subscreens of its artifacts; Review's is P5's. Its elements name no target, so the Screen Flow
+        screen with the subscreens of its artifacts. Its elements name no target, so the Screen Flow
         shows the screens and not the menu that every screen has.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements.xml"/>
@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards.xml"/>
     <section id="sm4qe" title="Process">
         <description>the HEMP part of the menu, in the order the work goes</description>
@@ -76,9 +77,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#a5pzm"/>
         </element>
         <element id="ezc1p" kind="link" label="Review">
-            <shows>its page</shows>
-            <interaction>clicked</interaction>
-            <response>the phase's page</response>
+            <shows>its Summary, Implementation Review and Test Scenario</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, or the review or the test scenarios</response>
             <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
         <element id="eh0ds" kind="link" label="Boards">

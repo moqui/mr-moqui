@@ -28,7 +28,7 @@ What is here:
   over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
   `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Statement, Data Model, Data Mapping, Initial Data, Process Outline, System Interface:
   `screen/DevAide/TechnicalDesign/` with `template/HempTechnical.xml`), Implementation (Screen, Service &
-  API, ECA Rule, Customization), Review and Boards (the component's boards and layout sketches and the board editor,
+  API, ECA Rule, Customization), Review (Implementation Review, Test Scenario: `screen/DevAide/Review/`) and Boards (the component's boards and layout sketches and the board editor,
   `screen/DevAide/Boards/` over `service/org/moqui/devaide/Boards.js` and `BoardServices.xml`), then Workspace, Repositories, Artifacts, Tasks and Settings, then
   Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
   Overview is the book's artifact diagram (`Overview.qvue`, with the list twin `OverviewList.xml`), counted by

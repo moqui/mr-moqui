@@ -134,7 +134,7 @@ feature("each About opens the book, each artifact linked is a screen, and one wi
             .filter(row => !row.url != !!row.screenNote)
             .map(row => row.name)
         const urls = phases.concat(groups).flatMap(group => [group.url].concat(group.artifacts.map(row => row.url)))
-        missingScreens = urls.filter(url => url && !screenOf(url.slice("/qapps/dev".length)))
+        missingScreens = urls.filter(url => url && !screenOf(url.slice("/qapps/dev".length).split(/[?#]/)[0]))
         linked = urls.filter(url => url).length
         unknown = hemp.phase("NoSuchPhase")
     },

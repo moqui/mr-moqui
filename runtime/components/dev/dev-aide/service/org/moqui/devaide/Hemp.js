@@ -226,21 +226,21 @@ const PHASES = [
                 "Implementation Review",
                 "Business Analyst",
                 "The record of the review: for each activity whether it is functionally supported, and its acceptance.",
-                "",
+                "Review/Implementation",
                 false
             ],
             [
                 "High Level Test Scenario",
                 "Business Analyst",
                 "An end-to-end test that follows the process story through its actors and their actions.",
-                "",
+                "Review/TestScenarios",
                 true
             ],
             [
                 "Low Level (Task) Test Scenario",
                 "System Architect",
                 "A test of one task from its designs: a component's specs.",
-                "",
+                "Review/TestScenarios?at=specs",
                 true
             ]
         ]
@@ -288,9 +288,9 @@ const ABOUT = {
     "Service & API": "Implementation.md#software-development",
     "ECA Rule": "Implementation.md#software-development",
     Customization: "Building-on-Existing-Systems.md",
-    "Implementation Review": "The-Story-of-HEMP.md",
-    "High Level Test Scenario": "Implementation.md#quality-assurance",
-    "Low Level (Task) Test Scenario": "Implementation.md#quality-assurance",
+    "Implementation Review": "Implementation.md#implementation-review",
+    "High Level Test Scenario": "Implementation.md#high-level-test-scenario",
+    "Low Level (Task) Test Scenario": "Implementation.md#low-level-task-test-scenario",
     "End User Documentation": "Implementation.md#business-implementation",
     "Deployment and Migration Plan": "Implementation.md#business-implementation",
     Board: "User-Interface-Design.md#wireframe-and-prototype"
@@ -310,7 +310,9 @@ const HELP_TITLES = {
     "Data Statement": "About Data Statements",
     "Data Mapping": "About Data Mapping",
     "Process Outline": "About Process Outlines",
-    "System Interface": "About System Interfaces"
+    "System Interface": "About System Interfaces",
+    "Implementation Review": "About the Implementation Review",
+    "High Level Test Scenario": "About Test Scenarios"
 }
 function help(name) {
     const about = ABOUT[name]

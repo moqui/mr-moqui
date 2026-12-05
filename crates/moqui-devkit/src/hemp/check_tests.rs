@@ -243,6 +243,105 @@ fn a_built_for_link_needs_a_tag_in_a_writable_component_and_a_tag_needs_its_link
     );
 }
 
+/// A spec made by Save as spec (P5, §3.4): the scenario's `spec` link covers its own tag and each step's tag above the
+/// feature made for it, which no step links itself; a step's tag in a spec the scenario does not link is unlinked.
+#[test]
+fn a_scenarios_spec_link_covers_the_tags_of_its_steps() {
+    let tag = concat!("hemp", ":");
+    let spec = |name: &str| {
+        format!(
+            "// {tag} my-site:scenario/FulfilOrder\nspec({{}})\n\n// {tag} my-site:scenario/FulfilOrder#c5jx\nfeature(\"{name}\", {{ expect() {{ true }} }})\n"
+        )
+    };
+    let (linked, other) = (spec("1. packs"), spec("other"));
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/scenario/FulfilOrder.xml",
+            r#"<test-scenario story="story/FulfilOrder">
+    <link type="spec" artifact="script:component://my-site/test/FulfilOrder.spec.js"/>
+    <step id="c5jx"><text>Packer packs it.</text><link type="tests" ref="story/FulfilOrder#a7k2"/></step>
+</test-scenario>"#,
+        ),
+        (ArtifactKind::Script, "my-site", "test/FulfilOrder.spec.js", &linked),
+        (ArtifactKind::Script, "my-site", "test/Other.spec.js", &other),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.unlinked", "Other.spec.js", 1),
+            ("hemp.unlinked", "Other.spec.js", 4),
+        ],
+        "{problems:#?}"
+    );
+}
+
+/// Only `spec` covers its file's items (`covers_items`): a process step's tag on the service its outline implements, and
+/// an outline element's tag on its outline's prototype screen, each stay unlinked, the element's tag on a form it links
+/// not.
+#[test]
+fn no_other_link_covers_the_tags_of_its_files_items() {
+    let tag = concat!("hemp", ":");
+    let screen = format!(
+        "<!-- {tag} my-site:outline/Pack#e3m9 -->\n<screen>\n    <widgets>\n        <!-- {tag} my-site:outline/Pack#e3m9 -->\n        <form-single name=\"PackForm\"/>\n        <!-- {tag} my-site:outline/Pack#e3m9 -->\n        <form-single name=\"OtherForm\"/>\n    </widgets>\n</screen>"
+    );
+    let services = format!(
+        "<services>\n    <!-- {tag} my-site:process/Ship my-site:process/Ship#t1aa -->\n    <service verb=\"ship\" noun=\"Order\"/>\n</services>"
+    );
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/outline/Pack.xml",
+            r#"<screen-outline title="Pack">
+    <link type="prototype" artifact="screen:component://my-site/screen/Pack.xml"/>
+    <section id="s1aa"><element id="e3m9">
+        <link type="designs" ref="story/FulfilOrder#a7k2"/>
+        <link type="implements" artifact="form:component://my-site/screen/Pack.xml#PackForm"/>
+    </element></section>
+</screen-outline>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/process/Ship.xml",
+            r#"<process-outline title="Ship">
+    <link type="implements" artifact="service:my.site.ShipServices.ship#Order"/>
+    <step id="t1aa"><text>ship it</text></step>
+</process-outline>"#,
+        ),
+        (ArtifactKind::Screen, "my-site", "screen/Pack.xml", &screen),
+        (
+            ArtifactKind::Service,
+            "my-site",
+            "service/my/site/ShipServices.xml",
+            &services,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            // the outline's prototype link has no tag naming the outline: the screen's tag names the element
+            ("hemp.unlinked", "Pack.xml", 2),
+            ("hemp.unlinked", "Pack.xml", 7),
+            ("hemp.unlinked", "ShipServices.xml", 3),
+            ("hemp.untagged", "Pack.xml", 2),
+        ],
+        "{problems:#?}"
+    );
+    assert!(
+        message(&problems, "hemp.unlinked").contains("my-site:outline/Pack#e3m9"),
+        "{problems:#?}"
+    );
+}
+
 #[test]
 fn a_detail_loop_across_two_stories_is_an_error_at_each_stories_link() {
     let index = index_of(&[

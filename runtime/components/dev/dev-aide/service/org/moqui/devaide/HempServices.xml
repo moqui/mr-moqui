@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The HEMP work of plans/Dev-HEMP.md (P2 to P4) over a component's hemp/ set, in Rust (src/hemp/). Reading needs
+<!-- The HEMP work of plans/Dev-HEMP.md (P2 to P5) over a component's hemp/ set, in Rust (src/hemp/). Reading needs
     the view tier; writing needs the extend tier for a site component, and the full tier with upstream editing on for any
     other (D17). Every write is one operation per submit, through the save pipeline (the audit, the lock, the problems,
     the reload log); one over several files (a move, a split, a rename) is one change set, all or none.
@@ -1394,6 +1394,167 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hash"><description>The image's hash as read, when known.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="name"/></out-parameters>
+    </service>
+
+    <!-- ===== Review (plans/Dev-HEMP.md 7.5, P5): the Implementation Review in review/(Story).xml, in rounds, and the High
+        Level Test Scenarios in scenario/(Story).xml with Save as spec. A review item or a step is deleted to its tombstone
+        by delete#HempItem (its marks kept) and restored by restore#HempItem; a step's activities change by add#HempLink and
+        remove#HempLink (type tests). ===== -->
+
+    <service verb="get" noun="HempReview" type="rust" location="dev_aide::hemp::review::get_review" allow-remote="false" read-only="true">
+        <description>A component's stories, each with how many review rounds it has; and of story (else the first) its
+            Implementation Review: the file's path and hash, its rounds, the current round's items filtered by support,
+            accepted and filter, each with its activity's sentence and derived state, its mark and its acceptance with who
+            and when; the earlier rounds' items, newest round first.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story"/>
+            <parameter name="support"><description>unmarked, supported, not-supported or not-applicable.</description></parameter>
+            <parameter name="accepted"><description>accepted, not-accepted or open (not decided).</description></parameter>
+            <parameter name="filter"><description>Text in the activity's sentence or the item's note.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="stories" type="List"><description>Maps: name, title, rounds, label.</description></parameter>
+            <parameter name="story"/><parameter name="storyTitle"/><parameter name="storyReference"/>
+            <parameter name="path"/><parameter name="hash"/><parameter name="exists" type="Boolean"/>
+            <parameter name="rounds" type="List"><description>Maps: number, started, startedBy, commit, commitShort,
+                itemCount, supported, notSupported, notApplicable, unmarked, accepted, current.</description></parameter>
+            <parameter name="items" type="List"><description>The current round's: round, number, id, reference, activity,
+                activityComponent, activityText, state, stateText, support, supportText, supportBy, supportDate, accepted
+                (true, false or empty), acceptedText, acceptedBy, acceptedDate, note, removed.</description></parameter>
+            <parameter name="removedItems" type="List"/>
+            <parameter name="earlierItems" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="start" noun="HempReviewRound" type="rust" location="dev_aide::hemp::review::start_review_round" allow-remote="false">
+        <description>A new round of a story's Implementation Review, review/(Story).xml made with its story when it is
+            not there: started now by the user from the HEAD commit of the story's root, with an item for each activity of
+            the story and of its detailed stories (another component's with its component), each with its reviews link.</description>
+        <in-parameters>
+            <parameter name="hash"><description>The review's hash as read; empty while it is not there.</description></parameter>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="round" type="Integer"/><parameter name="itemCount" type="Integer"/><parameter name="commit"/>
+        </out-parameters>
+    </service>
+    <service verb="mark" noun="HempReviewItem" type="rust" location="dev_aide::hemp::review::mark_review_item" allow-remote="false">
+        <description>The Business Analyst's mark of an item of the current round, with the user and the time: functionally
+            supported, not supported or not applicable (Coarchy's Condition not met), or none. A mark that changes, to
+            any other value, takes the acceptance off; the same mark again changes nothing, so a note saved alone keeps
+            who marked it and when. Any user with the extend tier may mark; the file records who.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="support"><description>supported, not-supported or not-applicable; an empty value takes the
+                mark off, and leaving it out leaves the mark as it is.</description></parameter>
+            <parameter name="note" allow-html="any"><description>The item's note, when given; empty takes it off.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="accept" noun="HempReviewItem" type="rust" location="dev_aide::hemp::review::accept_review_item" allow-remote="false">
+        <description>The Expert User's acceptance of an item of the current round marked functionally supported or not
+            applicable, with the user and the time: accepted, not accepted, or not decided.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="accepted"><description>true, false, or empty to take it off.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="HempScenarios" type="rust" location="dev_aide::hemp::scenario::get_scenarios" allow-remote="false" read-only="true">
+        <description>A component's High Level Test Scenarios, each with its story, step count and spec; the stories with no
+            scenario yet; with scenario, its steps in order with the activities each tests and whether the spec has its
+            tag, and its removed ones; and the component's specs, its Low Level (Task) Test Scenarios, from its test/
+            directory, each with its suite and the scenarios that name it.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="scenario"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
+            <parameter name="scenarios" type="List"><description>Maps: name, title, description, reference, path, hash, story,
+                storyTitle, stepCount, specs (maps: artifact, path, exists), specText; error for one that does not read.</description></parameter>
+            <parameter name="stories" type="List"><description>The stories with no scenario: maps of name, title.</description></parameter>
+            <parameter name="specs" type="List"><description>Maps: path (in the component), rootPath, name, suite (regression,
+                acceptance, proofs), client, artifact, scenarios, scenariosText.</description></parameter>
+            <parameter name="scenario"/><parameter name="file" type="Map"/>
+            <parameter name="steps" type="List"><description>Maps: number, id, reference, text, tests, testsText, inSpec,
+                inSpecText, removed.</description></parameter>
+            <parameter name="removedSteps" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempScenario" type="rust" location="dev_aide::hemp::scenario::create_scenario" allow-remote="false">
+        <description>Create scenario: scenario/(Story).xml from a story of the component, titled (the story's title when no
+            title is given), with a step for each live activity of the story in order, its text the activity's sentence
+            and its tests link to it. Refused when the story has a scenario.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="story" required="true"/><parameter name="title"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="scenario"/><parameter name="reference"/><parameter name="stepCount" type="Integer"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempScenario" type="rust" location="dev_aide::hemp::scenario::update_scenario" allow-remote="false">
+        <description>A scenario's title and description, those given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="scenario" required="true"/>
+            <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempScenarioStep" type="rust" location="dev_aide::hemp::scenario::create_scenario_step" allow-remote="false">
+        <description>A step of a scenario, below the step after or at the end, with a tests link to activity when given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="scenario" required="true"/>
+            <parameter name="text" required="true" allow-html="any"/><parameter name="after"/>
+            <parameter name="activity"><description>The activity it tests: story/Name#id, or with its component.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempScenarioStep" type="rust" location="dev_aide::hemp::scenario::update_scenario_step" allow-remote="false">
+        <description>A step's text.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="scenario" required="true"/>
+            <parameter name="stepId" required="true"/><parameter name="text" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="move" noun="HempScenarioStep" type="rust" location="dev_aide::hemp::scenario::move_scenario_step" allow-remote="false">
+        <description>A step one place up or down.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="scenario" required="true"/>
+            <parameter name="stepId" required="true"/><parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="save" noun="HempScenarioSpec" type="rust" location="dev_aide::hemp::scenario::save_scenario_spec" allow-remote="false">
+        <description>Save as spec: the acceptance spec test/acceptance/(spec).spec.js of the scenario's component (spec, the scenario's name
+            when not given) made, or added to, with a feature for each live step it has no tag of yet, each ignored until
+            its test is written and tagged with its step, the spec's top tagged with the scenario; and the scenario's spec
+            link; in one change set. A spec there already that is not the scenario's is refused.</description>
+        <in-parameters>
+            <parameter name="hash"><description>The scenario's hash as read.</description></parameter>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="scenario" required="true"/>
+            <parameter name="spec"><description>The spec's name, without .spec.js.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="specPath"/><parameter name="specRootId"/><parameter name="artifact"/>
+            <parameter name="featureCount" type="Integer"/>
+        </out-parameters>
     </service>
 
     <!-- ===== Designed by (plans/Dev-HEMP.md 3.5, 6) ===== -->

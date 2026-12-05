@@ -19,8 +19,9 @@
 //! §7.1, P3), User Interface Design's Screen Outlines with Create screen and the Screen Flow ([`outline`], §7.2, P4),
 //! and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data Statements
 //! with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines and System
-//! Interfaces ([`process`], §7.4); and the design items that name an implementation artifact,
-//! "Designed by" ([`designed`], §6, P4).
+//! Interfaces ([`process`], §7.4); the design items that name an implementation artifact, "Designed by" ([`designed`],
+//! §6, P4); and Review (P5, §7.5): the Implementation Review's rounds and marks ([`review`]) and the High Level Test
+//! Scenarios with Save as spec ([`scenario`]).
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -43,6 +44,8 @@ pub(crate) mod outline;
 mod process;
 mod read;
 mod rename;
+mod review;
+mod scenario;
 pub(crate) mod state;
 mod statements;
 mod story;
@@ -73,6 +76,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     statements::register(registry)?;
     mapping::register(registry)?;
     process::register(registry)?;
+    review::register(registry)?;
+    scenario::register(registry)?;
     outline::register(registry)?;
     designed::register(registry)
 }

@@ -219,6 +219,44 @@ fn each_row_of_the_table_is_derived_from_the_analysis_the_designs_and_the_review
     assert_eq!(states.of("st-up:story/Pack#p2aaa"), State::Designed);
 }
 
+/// An activity reviewed in two files (a summary story's round reviews its detailed stories' activities): the item of
+/// the round that started last decides, whatever the files' names; two rounds of one start, the later in file order.
+#[test]
+fn the_newest_mark_is_of_the_round_that_started_last_not_of_the_last_file() {
+    let base = std::env::temp_dir().join(format!("dev-aide-state-two-reviews-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let _scratch = Scratch(base.clone());
+    let dir = base.join("st-site");
+    write(&dir, "story/Main.xml", MAIN);
+    // Main's own review, read after Aaa's by name, started first
+    write(
+        &dir,
+        "review/Main.xml",
+        r#"<implementation-review story="story/Main">
+        <round started="2026-12-01T09:00:00Z"><item id="v1aaa" support="not-supported"><link type="reviews" ref="story/Main#r1aaa"/></item>
+            <item id="v2aaa" support="supported" accepted="true"><link type="reviews" ref="story/Main#r2aaa"/></item></round>
+        <round started="2026-12-03T09:00:00Z"><item id="v3aaa" support="supported"><link type="reviews" ref="story/Main#r3aaa"/></item>
+            <item id="v4aaa" support="not-applicable"><link type="reviews" ref="story/Main#r3aaa"/></item></round>
+        </implementation-review>"#,
+    );
+    // a summary story's review, which also reviews Main's activities, started later
+    write(
+        &dir,
+        "review/Aaa.xml",
+        r#"<implementation-review story="story/Aaa">
+        <round started="2026-12-02T09:00:00Z"><item id="v1bbb" support="supported" accepted="true"><link type="reviews" ref="story/Main#r1aaa"/></item>
+            <item id="v2bbb" support="not-supported"><link type="reviews" ref="story/Main#r2aaa"/></item></round>
+        <round started="2026-12-03T09:00:00Z"><item id="v3bbb" support="not-supported"><link type="reviews" ref="story/Main#r3aaa"/></item></round>
+        </implementation-review>"#,
+    );
+    let sets = vec![read_set("st-site", &dir)];
+    let states = States::new(&sets, None);
+    assert_eq!(states.of(&site("r1aaa")), State::Accepted);
+    assert_eq!(states.of(&site("r2aaa")), State::NotSupported);
+    // three items of one start: Main's file is read after Aaa's, and its last item is the later
+    assert_eq!(states.of(&site("r3aaa")), State::NotApplicable);
+}
+
 #[test]
 fn optional_links_and_tags_never_change_a_state() {
     let (_scratch, sets) = sets("optional");
