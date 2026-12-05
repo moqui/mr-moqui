@@ -1606,6 +1606,17 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="read-only" type="xs:string"><xs:annotation><xs:documentation>When true (it may be an
             expression, ${!canUpdate}) only the stages show, as for a role that may not change the record: the same layout
             with the actions gone.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="labels" type="xs:string"><xs:annotation><xs:documentation>The app's own titles of statuses
+            over their StatusItem descriptions (Draft for OrderOpen), as a view-board's column-labels: a comma list of
+            value:title pairs (a status id up to its first colon; each title localized; a ${} in the pairs expanded over the
+            whole text before it is split, in a server-static screen too), or one ${}
+            expression of a map, a Map, a list of value:title texts or [value, title] pairs, or a value:title text (titles
+            not localized). A status it names takes the title on its stage chip, as the current status (the text and print
+            modes' status too), and on a transition's button and its confirmation unless the transition has a name of its own
+            (StatusFlowTransition.transitionName); a status it does not name, or gives an empty title, keeps its description.
+            Titles are looked up as own properties, so a status such as constructor is no member of the map. An expression
+            that fails is logged as an error naming the screen and the bar, and every stage keeps its description; in a
+            server-static screen the browser evaluates it over the scope, with no titles when it fails.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="title" type="xs:string"><xs:annotation><xs:documentation>The record's name in the confirmation
             of a change ("Approve: SO10023?"); without it the confirmation is the transition's label.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="confirm" type="boolean" default="true"><xs:annotation><xs:documentation>Whether a change asks

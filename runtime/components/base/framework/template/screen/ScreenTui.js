@@ -1561,8 +1561,10 @@ ${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
         return `$ids(${exprNoL10n(text)})`;
     };
     // status-bar: the stages and transitions of org.moqui.ui.StatusServices.get#StatusBar, as qvt's statusBarData, and a
-    // link per transition that posts the new status. Without a status, or when the service fails, the status's text alone.
+    // link per transition that posts the new status. Without a status, or when the service fails, the status's text alone. The
+    // labels (S.statusLabelsCode) are the stages' titles by status id, evaluated once for the service and the text.
     const statusBarCode = (node) => {
+        const labels = attr(node, "labels");
         const transition = attr(node, "transition");
         const title = attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "")` : '""';
         const links = transition ? `if ($bar && !$bar.readOnly && $bar.transitions.length) {
@@ -1587,16 +1589,17 @@ ${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
     const $rawStatus = ${exprNoL10n(attr(node, "status-id"))};
     const $statusId = $rawStatus == null ? "" : String($rawStatus).trim();
     let $bar = null;
+    const $barLabels = ${labels ? `$statusId && $statusId !== "null" ? ${S.statusLabelsCode(node)} : null` : "null"};
     if ($statusId && $statusId !== "null") {
         try {
             const $readOnly = String(${exprNoL10n(attr(node, "read-only"))}) === "true";
-            const $out = ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusBar").parameters({statusId:$statusId,statusTypeId:${exprNoL10n(attr(node, "status-type-id"))} || null,statusFlowId:${exprNoL10n(attr(node, "status-flow-id"))} || null,stageStatusIds:${idListExpr(attr(node, "stages"))},allowedToStatusIds:$readOnly ? [] : ${idListExpr(attr(node, "allowed-status-ids"))}})).call() || {};
+            const $out = ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusBar").parameters({statusId:$statusId,statusTypeId:${exprNoL10n(attr(node, "status-type-id"))} || null,statusFlowId:${exprNoL10n(attr(node, "status-flow-id"))} || null,stageStatusIds:${idListExpr(attr(node, "stages"))},allowedToStatusIds:$readOnly ? [] : ${idListExpr(attr(node, "allowed-status-ids"))},statusLabels:$barLabels})).call() || {};
             $bar = {readOnly:$readOnly,current:$out.current || null,stages:Array.from($out.stages || []),transitions:$readOnly ? [] : Array.from($out.transitions || [])};
         } catch ($err) {
             ec.logger.error(${jsString(`Leaving the stages of status-bar ${idOf(node)} out for status `)} + $statusId + ": " + $err);
         }
     }
-    const $text = $bar && $bar.current && $bar.current.label != null && $bar.current.label !== "" ? String($bar.current.label) : String(${S.statusTextExpr(node)} || "");
+    const $text = $bar && $bar.current && $bar.current.label != null && $bar.current.label !== "" ? String($bar.current.label) : String(${S.statusTextExpr(node, "() => $barLabels")} || "");
     const $stages = $bar ? $bar.stages.map(($stage) => ({statusId:$stage.statusId == null ? "" : String($stage.statusId),label:$stage.label == null ? "" : String($stage.label),state:$stage.state == null ? "" : String($stage.state)})) : [];
     $openChildren({t:"statusBar",id:$barId,text:$text,stages:$stages});
     ${links}$closeChildren();

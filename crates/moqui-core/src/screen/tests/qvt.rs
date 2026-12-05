@@ -1473,6 +1473,28 @@ pub(super) fn status_context() -> crate::context::ExecutionContext {
                 ("transitionName", "Done at once"),
             ],
         );
+        // a flow whose transition to EsComplete has no name, so a status-bar's labels title its button
+        row(
+            "moqui.basic.StatusFlow",
+            &[("statusFlowId", "Plain"), ("description", "Plain")],
+        );
+        row(
+            "moqui.basic.StatusFlowTransition",
+            &[
+                ("statusFlowId", "Plain"),
+                ("statusId", "EsRunning"),
+                ("toStatusId", "EsComplete"),
+            ],
+        );
+        row(
+            "moqui.basic.StatusFlowTransition",
+            &[
+                ("statusFlowId", "Plain"),
+                ("statusId", "EsRunning"),
+                ("toStatusId", "EsNotStarted"),
+                ("transitionName", "Reset"),
+            ],
+        );
     }
     context
 }
@@ -1614,6 +1636,107 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
     // text: the current status's description
     let text = render("text", &[]);
     assert!(text.contains("Status: Running"), "{text}");
+}
+
+/// A status-bar's labels title its stages by status id over their descriptions, from value:title pairs (a `${}` in a title
+/// expanded) or one `${}` expression of a map or a list of pairs: the chips, the current status, a transition without a name
+/// of its own and its confirmation, in qvt, html and text. A status not named, or given an empty title, and a named
+/// transition keep their words; a status that names an Object member takes no inherited title; an expression that fails is
+/// logged as an error and leaves every stage its description.
+#[test]
+fn a_status_bars_labels_title_its_stages() {
+    let context = status_context();
+    let _entered = context.enter();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let render = |mode: &str| -> String {
+        tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
+            make_render(context.factory())
+                .root_screen(render_dir().join("status-labels.xml").to_string_lossy().into_owned())
+                .screen_path("")
+                .render_mode(mode)
+                .render()
+                .unwrap_or_else(|err| panic!("status-labels {mode}: {err}"))
+                .body_text()
+        })
+    };
+    let out = render("qvt");
+    assert_compiles(&["status-labels".to_string()], std::slice::from_ref(&out));
+    let bar = |id: &str| part_of(&out, &format!("<m-status-bar id=\"{id}\""), "</m-status-bar>");
+    let paired = bar("Paired");
+    for expected in [
+        "'current':{'statusId':'EsRunning','label':'Going','color':'primary'}",
+        "{'statusId':'EsNotStarted','label':'Not Started','color':'grey-7','state':'done'}",
+        "{'statusId':'EsRunning','label':'Going','color':'primary','state':'current'}",
+        "{'statusId':'EsComplete','label':'Done','color':'positive','state':'todo'}",
+        "{'toStatusId':'EsComplete','label':'Done',",
+        "{'toStatusId':'EsNotStarted','label':'Reset',",
+    ] {
+        assert!(paired.contains(expected), "{expected} in {paired}");
+    }
+    assert!(
+        !paired.contains("EsOtherError"),
+        "the Plain flow has no move to an error: {paired}"
+    );
+    let mapped = bar("Mapped");
+    for expected in [
+        "{'statusId':'EsRunning','label':'Released','color':'primary','state':'current'}",
+        "{'statusId':'EsComplete','label':'Complete','color':'positive','state':'todo'}",
+        "{'toStatusId':'EsComplete','label':'Complete',",
+    ] {
+        assert!(mapped.contains(expected), "{expected} in {mapped}");
+    }
+    let listed = bar("Listed");
+    for expected in [
+        "'label':'Under way','color':'primary','state':'current'",
+        "'statusId':'EsComplete','label':'Finished'",
+    ] {
+        assert!(listed.contains(expected), "{expected} in {listed}");
+    }
+    let failed = bar("Failed");
+    for expected in [
+        "'statusId':'EsRunning','label':'Running'",
+        "'statusId':'EsComplete','label':'Complete'",
+    ] {
+        assert!(failed.contains(expected), "{expected} in {failed}");
+    }
+    assert!(
+        bar("Member").contains("'current':{'statusId':'toString','label':'toString'"),
+        "{out}"
+    );
+    assert!(
+        bar("Builder").contains("'current':{'statusId':'constructor','label':'Builder'"),
+        "{out}"
+    );
+
+    // html: the chips and the button of the transition without a name, its confirmation too
+    let html = render("html");
+    for expected in [
+        r#"data-state="current" data-color="primary" data-stage="EsRunning" aria-current="step">Going</span>"#,
+        r#"data-stage="EsComplete">Done</span>"#,
+        r#"data-to-status="EsComplete" data-confirm="Done: Sync S1?">Done</button>"#,
+        r#"data-to-status="EsNotStarted" data-confirm="Reset: Sync S1?">Reset</button>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    // text: the current status's title
+    let text = render("text");
+    for expected in [
+        "Status: Going",
+        "Status: Released",
+        "Status: Under way",
+        "Status: Running",
+        "Status: toString",
+        "Status: Builder",
+    ] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    // the failing expression is logged, by each mode's render
+    let logged = lines.lock().unwrap().join("\n");
+    assert!(
+        logged.contains("The labels of the status-bar Failed in screen ")
+            && logged.contains("status-labels.xml failed, its stages keep their descriptions"),
+        "{logged}"
+    );
 }
 
 /// A level of the shell in qvt is the screen the server renders, which writes `m-subscreens-active` for the levels below:
@@ -1935,15 +2058,22 @@ fn a_boards_column_labels_title_its_columns() {
     let context = status_context();
     let _entered = context.enter();
     let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let out = tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
-        make_render(context.factory())
-            .root_screen(render_dir().join("views-status.xml").to_string_lossy().into_owned())
-            .screen_path("")
-            .render_mode("qvt")
-            .render()
-            .unwrap_or_else(|err| panic!("views-status: {err}"))
-            .body_text()
-    });
+    let render = || {
+        tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
+            make_render(context.factory())
+                .root_screen(render_dir().join("views-status.xml").to_string_lossy().into_owned())
+                .screen_path("")
+                .render_mode("qvt")
+                .render()
+                .unwrap_or_else(|err| panic!("views-status: {err}"))
+                .body_text()
+        })
+    };
+    // rendered twice and the log read after both: the first error of the logger's callsite can miss this test's subscriber
+    // when another test (tui's twin of this one) logs through that callsite at the same moment
+    let first = render();
+    let out = render();
+    assert_eq!(first, out, "the same render twice");
     let logged = lines.lock().unwrap().join("\n");
     assert!(
         logged.contains("The column-labels of the view-board of form-list Failed in screen ")

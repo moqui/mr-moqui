@@ -6202,27 +6202,33 @@
     // How a status-bar draws what org.moqui.ui.StatusServices.get#StatusBar answered (style-guide §3.3, §5.2): each stage a chip,
     // the current one filled in its color, a done one tinted with a check, one to come outlined and muted; each transition a
     // button, the next stage the filled primary action, the others tonal (negative for those that end badly), with the
-    // confirmation "Label: title?". Pure, for the node tests; m-status-bar binds what it gives.
+    // confirmation "Label: title?". labels (a server-static screen's status-bar labels, read as moqui.listViews.labels reads a
+    // board's column-labels) titles a stage, the current status and a transition without a name of its own (named) by status id
+    // over the description. Pure, for the node tests; m-status-bar binds what it gives.
     moqui.statusBarView = (bar, options) => {
         const opts = options || {};
         const data = bar && typeof bar === "object" ? bar : {};
+        const titles = opts.labels ? moqui.listViews.labels(opts.labels) : null;
+        const titled = (statusId, label) => (titles && Object.prototype.hasOwnProperty.call(titles, String(statusId)) ? titles[String(statusId)] : label);
         const color = (value) => (value === null || value === undefined || value === "" ? "grey-7" : String(value));
         const stages = (Array.isArray(data.stages) ? data.stages : []).filter((stage) => stage && stage.statusId).map((stage) => {
             const state = stage.state === "current" || stage.state === "done" ? stage.state : "todo";
             const chip = state === "current" ? { color: color(stage.color), "text-color": "white", class: "q-ma-none text-weight-medium m-status-current" } :
                 state === "done" ? { icon: "sym_o_check", class: "q-ma-none m-tonal text-grey-8 m-status-done" } :
                     { outline: true, class: "q-ma-none text-grey-7 m-status-todo" };
-            return { statusId: String(stage.statusId), label: String(stage.label || stage.statusId), state, chip };
+            return { statusId: String(stage.statusId), label: String(titled(stage.statusId, stage.label) || stage.statusId), state, chip };
         });
         const title = opts.title ? String(opts.title) : "";
         const buttons = (Array.isArray(data.transitions) ? data.transitions : []).filter((tr) => tr && tr.toStatusId).map((tr) => {
-            const label = String(tr.label || tr.toStatusId);
+            const label = String((tr.named ? tr.label : titled(tr.toStatusId, tr.label)) || tr.toStatusId);
             const button = tr.isNext ? { color: "primary", class: "m-status-next" } :
                 { class: "m-btn-tonal " + (tr.isDanger ? "text-negative" : "text-primary") };
             return { toStatusId: String(tr.toStatusId), label, isNext: !!tr.isNext, isDanger: !!tr.isDanger, button,
                 confirm: opts.confirm === false ? null : label + (title ? ": " + title : "") + "?" };
         });
-        return { current: data.current || null, stages, buttons };
+        const current = data.current && titles && data.current.statusId != null ?
+            Object.assign({}, data.current, { label: titled(data.current.statusId, data.current.label) }) : data.current || null;
+        return { current, stages, buttons };
     };
 
     // The status-bar element: the stage chips and, with an action (the transition), the buttons that post it with the new status
@@ -6233,7 +6239,7 @@
         name: "mStatusBar",
         props: { id: String, bar: Object, barUrl: { type: String, default: "/statusBar" }, statusId: String, statusTypeId: String, statusFlowId: String,
             stages: [Array, String], allowedStatusIds: [Array, String], readOnly: Boolean, action: String, parameters: Object,
-            parameterName: { type: String, default: "statusId" }, title: String, confirm: { type: Boolean, default: true } },
+            parameterName: { type: String, default: "statusId" }, title: String, confirm: { type: Boolean, default: true }, labels: [Object, Array, String] },
         data() { return { loaded: null }; },
         template:
             '<div class="m-status-bar row items-center" :id="id" :data-status="view.current ? view.current.statusId : null">' +
@@ -6251,7 +6257,7 @@
                 '</div>' +
             '</div>',
         computed: {
-            view() { return moqui.statusBarView(this.bar || this.loaded, { title: this.title, confirm: this.confirm }); },
+            view() { return moqui.statusBarView(this.bar || this.loaded, { title: this.title, confirm: this.confirm, labels: this.labels }); },
             requestKey() {
                 if (this.bar) return null;
                 const list = (value) => (Array.isArray(value) ? value.join(",") : value || "");

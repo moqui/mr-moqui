@@ -2425,6 +2425,24 @@
             };
             listAttr("stages");
             listAttr("allowed-status-ids");
+            // labels: one ${} expression over the scope (no titles when it fails), or value:title pairs, each title localized, as
+            // [value, title] pairs m-status-bar reads with moqui.listViews.labels. Pairs with a ${} in them are expanded over the scope
+            // as a whole first and then split, as the server does (ScreenSupport columnLabelsCode)
+            const labels = at(n, "labels");
+            if (labels) {
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(labels);
+                if (whole) out[":labels"] = "(() => { try { return " + X(whole[1], n, "labels") + "; } catch { return null; } })()";
+                else if (isDynamic(labels)) {
+                    out[":labels"] = "String(" + exp(labels, n, "labels", false) + ").split(',').filter((p) => p.indexOf(':') > 0)" +
+                        ".map((p) => [p.slice(0, p.indexOf(':')).trim(), ec.l10n.localize(p.slice(p.indexOf(':') + 1).trim())])";
+                } else {
+                    const pairs = labels.split(",").map((pair) => pair.trim()).filter((pair) => pair.indexOf(":") > 0).map((pair) => {
+                        const title = pair.slice(pair.indexOf(":") + 1).trim();
+                        return title ? "[" + sq(pair.slice(0, pair.indexOf(":")).trim()) + ",ec.l10n.localize(" + sq(title) + ")]" : null;
+                    }).filter((pair) => pair);
+                    if (pairs.length) out[":labels"] = "[" + pairs.join(",") + "]";
+                }
+            }
             const readOnly = at(n, "read-only");
             if (readOnly && isDynamic(readOnly)) out[":read-only"] = "String(" + exp(readOnly, n, "read-only", false) + ")==='true'";
             else if (readOnly === "true") out["read-only"] = true;

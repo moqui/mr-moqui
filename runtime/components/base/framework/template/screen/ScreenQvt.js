@@ -2379,14 +2379,16 @@
             if (typeof value === "string") value = value.split(",");
             return Array.from(value || []).map((id) => (id === null || id === undefined ? "" : String(id).trim())).filter((id) => id && id !== "null");
         };
-        // The status flow of a record as get#StatusBar answers it (StatusServices.xml), for the status-bar element.
-        const statusBarData = (n) => {
+        // The status flow of a record as get#StatusBar answers it (StatusServices.xml), for the status-bar element; labels, the
+        // code of its labels (S.statusLabelsCode) as a function, gives the stages' titles by status id over their descriptions.
+        const statusBarData = (n, labels) => {
             const statusId = xn(at(n, "status-id"));
             if (!statusId || statusId === "null") return null;
             const readOnly = xn(at(n, "read-only")) === "true";
             const out = ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusBar").parameters({
                 statusId, statusTypeId: xn(at(n, "status-type-id")) || null, statusFlowId: xn(at(n, "status-flow-id")) || null,
-                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids"))
+                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids")),
+                statusLabels: labels ? labels() : null
             })).call() || {};
             const stages = Array.from(out.stages || []).map((stage) => ({ statusId: stage.statusId, label: stage.label, color: stage.color, state: stage.state }));
             const transitions = readOnly ? [] : Array.from(out.transitions || []).map((tr) => ({
@@ -2396,9 +2398,9 @@
             return { current, stages, transitions, readOnly };
         };
         // status-bar: the stage chips and the transition buttons of m-status-bar, the data written in (no request from the browser).
-        const statusBar = (n) => {
+        const statusBar = (n, labels) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
-            const bar = statusBarData(n);
+            const bar = statusBarData(n, labels);
             if (!bar) return;
             let url = null;
             if (at(n, "transition") && !bar.readOnly && bar.transitions.length) {
@@ -3145,7 +3147,8 @@
         "html-view": widget("htmlView", false),
         "markdown-view": widget("markdownView", false),
         "code-view": widget("codeView", false),
-        "status-bar": widget("statusBar", true),
+        // status-bar: the node and its labels' code, run when the bar has a status
+        "status-bar": stmt((node) => `$v.statusBar(${wlit(node, true)}, ${attr(node, "labels") ? `() => (${S.statusLabelsCode(node)})` : "null"});\n`),
 
         "form-single": formSingleMacro,
         "form-list": formListMacro,

@@ -396,6 +396,10 @@ dates; the tree is the page's rows as an indented outline under their parents, `
 `+` before a closed one, its roll-ups right-aligned (Left and Right close and open a row; the browser's levels fetched
 on open and its moves are not in the terminal yet). `v` goes to the next view.
 
+A `status-bar` is a row of its stages and a link per transition the user may take, each posting the new status after a
+confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an
+app's titles by status id, as a board's `column-labels` are) where it names the status, else its description.
+
 An `editor-type="md"` text area shows its Markdown source styled as it is typed: headings and links in the primary
 color, bold and italic, code in the info color, and the markers (`#`, `**`, backticks, a link's brackets and url, list
 bullets) muted. The source is the value, so nothing is converted and nothing is lost. F4 shows the preview and the

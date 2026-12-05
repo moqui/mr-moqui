@@ -2235,6 +2235,85 @@ fn a_status_bar_has_its_stages_and_a_link_per_transition() {
     )));
 }
 
+/// A status-bar's labels title its stages, its text and the link of a transition without a name of its own (its confirmation
+/// too) by status id, from pairs or an expression; a status not named and a named transition keep their words, a status that
+/// names an Object member takes no inherited title, and an expression that fails leaves every stage its description.
+#[test]
+fn a_status_bars_labels_title_its_stages() {
+    let context = super::qvt::status_context();
+    let _entered = context.enter();
+    let body = make_render(context.factory())
+        .root_screen(
+            qvt_render_dir()
+                .join("status-labels.xml")
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("status-labels: {err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let bar = |id: &str| {
+        nodes(&doc)
+            .into_iter()
+            .find(|node| node.get("t").and_then(Json::as_str) == Some("statusBar") && node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("no bar {id} in {doc}"))
+    };
+    let labels = |bar: &serde_json::Map<String, Json>| -> Vec<String> {
+        bar["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stage| {
+                format!(
+                    "{}:{}",
+                    stage["statusId"].as_str().unwrap(),
+                    stage["label"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let paired = bar("Paired");
+    assert_eq!(paired["text"], json!("Going"));
+    assert_eq!(
+        labels(paired),
+        ["EsNotStarted:Not Started", "EsRunning:Going", "EsComplete:Done"]
+    );
+    let links: Vec<String> = paired["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| {
+            format!(
+                "{}|{}",
+                link["text"].as_str().unwrap(),
+                link["confirm"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(links, ["Done|Done: Sync S1?", "Reset|Reset: Sync S1?"]);
+    assert_eq!(bar("Mapped")["text"], json!("Released"));
+    assert!(
+        labels(bar("Mapped")).contains(&"EsComplete:Complete".to_string()),
+        "{body}"
+    );
+    assert!(
+        labels(bar("Listed")).contains(&"EsComplete:Finished".to_string()),
+        "{body}"
+    );
+    assert_eq!(bar("Listed")["text"], json!("Under way"));
+    assert_eq!(bar("Failed")["text"], json!("Running"));
+    assert_eq!(
+        labels(bar("Failed")),
+        ["EsNotStarted:Not Started", "EsRunning:Running", "EsComplete:Complete"]
+    );
+    assert_eq!(bar("Member")["text"], json!("toString"));
+    assert_eq!(bar("Builder")["text"], json!("Builder"));
+    client_model(&body);
+}
+
 /// The screenDoc transition answers a terminal (renderMode=tui) with the document as an html node: blocks and links.
 #[test]
 fn a_screen_document_for_the_terminal_is_an_html_node() {
