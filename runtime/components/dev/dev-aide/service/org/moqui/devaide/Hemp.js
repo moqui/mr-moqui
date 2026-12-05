@@ -333,14 +333,16 @@ function rowOf([name, role, text, path]) {
 }
 
 // Artifact rows with each one's counts from get#HempOverview (src/overview.rs), its cards by the artifact's name: a row
-// gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed. An artifact the
-// answer has no card for keeps empty counts.
+// gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed, and its screen's url
+// carries the component counted, so the screen opens on it. An artifact the answer has no card for keeps empty counts.
 function withCounts(rows, hemp) {
     const cards = {}
     for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
+    const component = (hemp && hemp.component) || ""
     return rows.map(row => {
         const card = cards[row.name] || {}
         return Object.assign({}, row, {
+            url: componentUrl(row.url, component),
             count: card.count == null ? "" : String(card.count),
             countText: card.countText || "",
             coverageText: card.coverageText || "",
@@ -348,6 +350,12 @@ function withCounts(rows, hemp) {
             dimmed: !!card.dimmed
         })
     })
+}
+
+// url with the component as its component parameter; url as it is when either is empty.
+function componentUrl(url, component) {
+    if (!url || !component) return url
+    return url + (url.includes("?") ? "&" : "?") + "component=" + encodeURIComponent(component)
 }
 
 // A phase by its key (Requirements, ExistingSystem, ...), with its artifacts as rows and its links; null for another key.

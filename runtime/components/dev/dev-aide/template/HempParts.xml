@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
                         tooltip="${name} in the HEMP book"/></default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="name"/><field-ref name="countText"/><field-ref name="role"/></column>
-                    <column><field-ref name="coverageText"/><field-ref name="about"/></column>
+                    <column><field-ref name="coverageText"/><field-ref name="text"/><field-ref name="about"/></column>
                 </columns>
             </form-list>
             <container id="HempPhaseFoot" style="q-mt-md">

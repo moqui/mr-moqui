@@ -235,18 +235,21 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         answer.hemp.cards.find(card => card.name == "Gap Description").count == 11
         answer.hemp.components.some(item => item.value == "example")
         answer.groups[0].artifacts.find(row => row.name == "Process Story").countText == "2 stories, 11 activities"
+        answer.groups[0].artifacts.find(row => row.name == "Process Story").url ==
+            "/qapps/dev/Requirements/Stories?component=example"
         typeof answer.restart.needed == "boolean"
         // the list
         page.status == 200
         page.errorMessages.length == 0
         !out.includes("Error rendering")
         phasesLinked
-        out.includes('href="/qapps/dev/TechnicalDesign/DataModel"')
-        out.includes('href="/qapps/dev/Implementation/Services"')
+        // each artifact's screen opens on the component counted
+        out.includes('href="/qapps/dev/TechnicalDesign/DataModel?component=example"')
+        out.includes('href="/qapps/dev/Implementation/Services?component=example"')
         out.includes("Business Implementation")
         // an artifact with a screen links it; one with no screen yet is named, not linked
-        out.includes('href="/qapps/dev/Requirements/Stories"')
-        out.includes('href="/qapps/dev/UiDesign/Outlines"')
+        out.includes('href="/qapps/dev/Requirements/Stories?component=example"')
+        out.includes('href="/qapps/dev/UiDesign/Outlines?component=example"')
         !out.includes(">Graphic Design</a>")
         out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
         out.includes("Graphic Design (no screen yet)")
@@ -262,7 +265,7 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         phasePage.errorMessages.length == 0
         phaseOut.includes("Business Analyst and Expert User gather and document requirements.")
         phaseOut.includes("HempPhaseWho")
-        phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase"')
+        phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase?component=example"')
         phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
         phaseOut.includes("About Requirements")
         // its artifacts with counts, the Overview's for the component picked
