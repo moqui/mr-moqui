@@ -206,7 +206,7 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         const page = devAide().render("OverviewList", {component: "example"}, null)
         const out = String(page.output)
         const phases = ["Requirements", "ExistingSystem", "UiDesign", "TechnicalDesign", "Implementation", "Review"]
-        const phasePage = devAide().render("Requirements", {}, null)
+        const phasePage = devAide().render("Requirements", {component: "example"}, null)
         return {
             qvue,
             qvueOut: String(qvue.output),
@@ -265,6 +265,11 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase"')
         phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
         phaseOut.includes("About Requirements")
+        // its artifacts with counts, the Overview's for the component picked
+        phaseOut.includes("HempPhaseComponent")
+        phaseOut.includes("Artifacts of example")
+        phaseOut.includes("2 stories, 11 activities")
+        phaseOut.includes("0 activities without an actor definition")
     }
 })
 

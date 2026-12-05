@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: dev-aide:outline/PhasePage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Summary" default-menu-index="1">
+    <parameter name="component"/>
     <actions>
         <set field="phaseKey" value="TechnicalDesign"/>
     </actions>

@@ -332,8 +332,27 @@ function rowOf([name, role, text, path]) {
     return {name, role, text, url: path ? DEV + path : "", screenNote: path ? "" : "no screen yet", bookUrl: BOOK + ABOUT[name]}
 }
 
+// Artifact rows with each one's counts from get#HempOverview (src/overview.rs), its cards by the artifact's name: a row
+// gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed. An artifact the
+// answer has no card for keeps empty counts.
+function withCounts(rows, hemp) {
+    const cards = {}
+    for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
+    return rows.map(row => {
+        const card = cards[row.name] || {}
+        return Object.assign({}, row, {
+            count: card.count == null ? "" : String(card.count),
+            countText: card.countText || "",
+            coverageText: card.coverageText || "",
+            splitText: card.splitText || "",
+            dimmed: !!card.dimmed
+        })
+    })
+}
+
 // A phase by its key (Requirements, ExistingSystem, ...), with its artifacts as rows and its links; null for another key.
-function phase(key) {
+// Given get#HempOverview's answer, each artifact has its counts (plans/Dev-HEMP.md 4: "its artifacts with counts").
+function phase(key, hemp) {
     const found = PHASES.find(item => item.key === key)
     if (!found) return null
     return {
@@ -344,7 +363,7 @@ function phase(key) {
         book: found.book,
         bookUrl: BOOK + found.book,
         url: DEV + found.key,
-        artifacts: found.artifacts.map(rowOf)
+        artifacts: withCounts(found.artifacts.map(rowOf), hemp)
     }
 }
 
@@ -361,26 +380,9 @@ function groups() {
     }))
 }
 
-// The Overview's groups with each artifact's counts from get#HempOverview (src/overview.rs), its cards by the artifact's
-// name: a row gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed. An
-// artifact the answer has no card for keeps empty counts.
+// The Overview's groups with each artifact's counts from get#HempOverview (withCounts).
 function overview(hemp) {
-    const cards = {}
-    for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
-    return groups().map(group =>
-        Object.assign({}, group, {
-            artifacts: group.artifacts.map(row => {
-                const card = cards[row.name] || {}
-                return Object.assign({}, row, {
-                    count: card.count == null ? "" : String(card.count),
-                    countText: card.countText || "",
-                    coverageText: card.coverageText || "",
-                    splitText: card.splitText || "",
-                    dimmed: !!card.dimmed
-                })
-            })
-        })
-    )
+    return groups().map(group => Object.assign({}, group, {artifacts: withCounts(group.artifacts, hemp)}))
 }
 
 ;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, HELP_TITLES, phase, groups, overview, help})

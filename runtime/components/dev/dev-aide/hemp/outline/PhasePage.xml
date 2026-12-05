@@ -47,7 +47,8 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="stur8" title="Artifacts">
         <element id="em3eo" kind="table" label="Artifacts of the phase">
-            <shows>a row for each artifact the phase makes, in the book's names</shows>
+            <shows>a row for each artifact the phase makes, in the book's names, with its count for the
+                component picked</shows>
             <interaction>the artifact's name or About clicked</interaction>
             <response>the artifact's screen opens, or the Book at the artifact's section</response>
             <link type="designs" ref="story/HempProcess#a55og"/>
@@ -60,6 +61,12 @@ along with this software (see the LICENSE.md file). If not, see
             <field id="fphdg" label="Artifact">
                 <description>the artifact's name, a link to its screen where Dev AIDE has one, "no screen yet" beside it
                     where not</description>
+            </field>
+            <field id="fq3cn" label="Count">
+                <description>how many of the artifact the component picked has, the Overview's count</description>
+            </field>
+            <field id="fv8ke" label="Coverage">
+                <description>how far the artifact has been taken, the Overview's coverage line</description>
             </field>
             <field id="fmbvt" label="What it is">
                 <description>what the artifact holds, in a sentence</description>

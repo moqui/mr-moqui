@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The page of a HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md 4, 9 "Help on the screens"): the high-level
     activity chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen where Dev
-    AIDE has one ("no screen yet" where it has none) with About for its section of the book, and About, the phase's
+    AIDE has one ("no screen yet" where it has none) with its count and coverage line for the component picked (the
+    Overview's, OverviewServices.get#HempOverview) and About for its section of the book, and About, the phase's
     chapter. A screen includes the HempPhase section after setting phaseKey to the phase's key in
     service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too.
 
@@ -26,26 +27,40 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <widgets>
         <section name="HempPhase"><actions>
-            <set field="phase" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').phase(phaseKey)"/>
+            <!-- the counts of the component picked (the site component by default), the Overview's (get#HempOverview) -->
+            <service-call name="org.moqui.devaide.OverviewServices.get#HempOverview" in-map="{component: component || ''}"
+                    out-map="phaseHemp" ignore-error="true"/>
+            <set field="phase" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').phase(phaseKey, phaseHemp)"/>
             <set field="phaseArtifacts" from="phase.artifacts"/>
+            <set field="phaseComponent" from="phaseHemp.component || ''"/>
         </actions><widgets>
+            <container-row id="HempPhaseHead"><row-col md="8">
+                <form-single name="HempPhaseComponent" transition="." condition="(phaseHemp.components || []).length">
+                    <field name="component" from="phaseComponent"><default-field title="Component"><drop-down>
+                        <list-options list="phaseHemp.components" key="${value}" text="${label}${site ? ' (site)' : ''}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+                    <field-layout><field-row-big><field-ref name="component"/><field-ref name="submitButton"/></field-row-big></field-layout>
+                </form-single>
+            </row-col></container-row>
             <container id="HempPhaseActivity">
                 <label type="p" text="“${phase.activity}”" style="text-subtitle1"/>
                 <label type="p" text="The Story of HEMP, the book's chapter 2" style="text-caption m-muted"/>
             </container>
             <label type="p" text="Who: ${phase.who}" id="HempPhaseWho"/>
-            <label type="h6" text="Artifacts"/>
+            <label type="h6" text="Artifacts${phaseComponent ? ' of ' + phaseComponent : ''}"/>
             <form-list name="PhaseArtifacts" list="phaseArtifacts" skip-form="true" paginate="false">
                 <field name="name"><conditional-field condition="url" title="Artifact">
                     <link url="${url}" url-type="plain" text="${name}" link-type="anchor"/></conditional-field>
                     <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
+                <field name="countText"><default-field title="Count"><display/></default-field></field>
+                <field name="coverageText"><default-field title="Coverage"><display/></default-field></field>
                 <field name="text"><default-field title="What it is"><display/></default-field></field>
                 <field name="role"><default-field title="Made by"><display/></default-field></field>
                 <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
                         tooltip="${name} in the HEMP book"/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="name"/><field-ref name="role"/></column>
-                    <column><field-ref name="text"/><field-ref name="about"/></column>
+                    <column><field-ref name="name"/><field-ref name="countText"/><field-ref name="role"/></column>
+                    <column><field-ref name="coverageText"/><field-ref name="about"/></column>
                 </columns>
             </form-list>
             <container id="HempPhaseFoot" style="q-mt-md">
