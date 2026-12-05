@@ -23,7 +23,7 @@ const CHAPTERS = [
 ]
 
 // A figure's file name: no directory, an image's extension.
-const FIGURE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*\.(png|svg|jpg)$/
+const FIGURE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*\.(png|jpg)$/
 
 // The chapter of a file name of the contents, with its text; null for any other name.
 function chapter(file) {
