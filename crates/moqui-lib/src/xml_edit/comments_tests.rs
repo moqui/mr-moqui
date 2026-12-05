@@ -81,3 +81,27 @@ fn every_comment_of_the_default_conf_attaches_to_an_element() {
         .sum();
     assert_eq!(attached, text.matches("<!--").count());
 }
+
+/// The leading comments of each element of the root, by their text: directly before it, starting their line, no blank
+/// line between; a comment after an element on its line is that element's.
+#[test]
+fn leading_comments_are_directly_before_an_element() {
+    let text = "<!-- prolog -->\n<!-- hemp: my-site:outline/Pack -->\n<a>\n    <!-- far -->\n\n    <!-- one -->\n    <!--\n        two\n    -->\n    <b/>\n    <c/><!-- of c -->\n    <d/>\n    <!-- e --> <e/>\n</a>\n";
+    let doc = Doc::parse(text).unwrap();
+    let texts = |element: usize| -> Vec<String> {
+        leading(&doc, element)
+            .into_iter()
+            .map(|comment| comment_text(doc.slice(&doc.nodes[comment].span)))
+            .collect()
+    };
+    let root = doc.root().unwrap();
+    assert_eq!(texts(root), ["prolog", "hemp: my-site:outline/Pack"]);
+    assert_eq!(tag_refs(&doc, root), Some(vec!["my-site:outline/Pack".to_string()]));
+    let children: Vec<usize> = doc.elements(root).collect();
+    assert_eq!(texts(children[0]), ["one", "two"]);
+    assert!(texts(children[1]).is_empty());
+    assert!(texts(children[2]).is_empty(), "a comment on c's line is c's");
+    assert_eq!(texts(children[3]), ["e"]);
+    assert_eq!(tag(&doc, children[0]), None);
+    assert_eq!(leading_start(&doc, children[1]), doc.nodes[children[1]].span.start);
+}

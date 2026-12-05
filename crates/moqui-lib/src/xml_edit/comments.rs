@@ -16,6 +16,10 @@
 //! (after its previous sibling), a comment that starts on the line an element ends on, and the comments after an
 //! element's last child. The System › Conf screens show the default conf's comments beside its settings this way
 //! (docs/tools/Component-Deploy.md, "Viewing and editing the conf").
+//!
+//! The comments directly before an element are its leading ones ([`leading`]), which the layer's remove and move
+//! carry with it, and among them its HEMP tag ([`tag`], plans/Dev-HEMP.md §3.4), which `set-tag` and `remove-tag`
+//! write.
 
 use serde::Serialize;
 
@@ -95,6 +99,83 @@ pub fn element_comments(text: &str) -> Result<Vec<ElementComments>, Error> {
         found.push(comments);
     }
     Ok(found)
+}
+
+/// The comments that lead element `element`, first to last, which the layer's operations treat as part of it (a
+/// removed or moved element takes them along; an insert before it goes above them): each comment directly before the
+/// next one or the element, with nothing between but whitespace holding at most one line break, and starting its own
+/// line. So a blank line, text or any other node ends them, and a comment on the line its previous sibling ends on is
+/// that sibling's (as [`element_comments`] reads it), not the next element's. The root element's are those before it
+/// in the prolog.
+#[must_use]
+pub fn leading(doc: &Doc<'_>, element: usize) -> Vec<usize> {
+    let Some(parent) = doc.nodes[element].parent else {
+        return Vec::new();
+    };
+    let siblings = &doc.nodes[parent].children;
+    let Some(mut at) = siblings.iter().position(|child| *child == element) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    while at > 0 {
+        let mut previous = siblings[at - 1];
+        if doc.nodes[previous].kind == Kind::Text {
+            let gap = doc.slice(&doc.nodes[previous].span);
+            if !gap.trim().is_empty() || gap.matches('\n').count() > 1 || at < 2 {
+                break;
+            }
+            at -= 1;
+            previous = siblings[at - 1];
+        }
+        let node = &doc.nodes[previous];
+        if node.kind != Kind::Comment || !starts_line(doc.text, node.span.start) {
+            break;
+        }
+        found.push(previous);
+        at -= 1;
+    }
+    found.reverse();
+    found
+}
+
+/// Where element `element` starts with its leading comments ([`leading`]).
+#[must_use]
+pub fn leading_start(doc: &Doc<'_>, element: usize) -> usize {
+    leading(doc, element)
+        .first()
+        .map_or(doc.nodes[element].span.start, |comment| doc.nodes[*comment].span.start)
+}
+
+/// The prefix of a HEMP tag's text (plans/Dev-HEMP.md §3.4): a comment that is `hemp:` and one or more references.
+pub const TAG_PREFIX: &str = "hemp:";
+
+/// The leading comment of `element` that is its HEMP tag, the nearest the element when there are two.
+#[must_use]
+pub fn tag(doc: &Doc<'_>, element: usize) -> Option<usize> {
+    leading(doc, element)
+        .into_iter()
+        .rev()
+        .find(|comment| comment_text(doc.slice(&doc.nodes[*comment].span)).starts_with(TAG_PREFIX))
+}
+
+/// The references of `element`'s HEMP tag as written, or `None` when it has none.
+#[must_use]
+pub fn tag_refs(doc: &Doc<'_>, element: usize) -> Option<Vec<String>> {
+    let comment = tag(doc, element)?;
+    let text = comment_text(doc.slice(&doc.nodes[comment].span));
+    Some(
+        text[TAG_PREFIX.len()..]
+            .split(|ch: char| ch.is_whitespace() || ch == ',')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// Whether only whitespace is before byte `at` on its line.
+fn starts_line(text: &str, at: usize) -> bool {
+    let start = text[..at].rfind('\n').map_or(0, |found| found + 1);
+    text[start..at].trim().is_empty()
 }
 
 /// The text of a comment, `<!--` and `-->` taken off, its lines without their common indentation, trimmed.

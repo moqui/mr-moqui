@@ -13,13 +13,17 @@
  */
 
 //! The lossless XML layer (plans/archive/design-dev-aide.md 5.2, F7): structural operations on an XML text (set, remove and
-//! rename an attribute; insert, remove, move and replace an element; set an element's text; wrap and unwrap) that answer
-//! the smallest text edits, so the rest of the file keeps its comments, order, formatting and line endings and its git
-//! diff is the change. The visual views of the dev-aide turn gestures into these, and agents' edits by element use them.
+//! rename an attribute; insert, remove, move and replace an element; set an element's text; wrap and unwrap; set and
+//! remove an element's HEMP tag) that answer the smallest text edits, so the rest of the file keeps its comments,
+//! order, formatting and line endings and its git diff is the change. The visual views of the dev-aide turn gestures
+//! into these, and agents' edits by element use them.
 //!
 //! New text follows the file: its indentation unit, its line ending, and attributes on the element's own line unless
-//! that element already wraps its attributes. Each operation applies to the text the ones before it made; [`apply`]
-//! answers the edits of each step, so an editor dispatches them as sequential changes of one transaction.
+//! that element already wraps its attributes. An element's leading comments ([`comments::leading`]: those directly
+//! before it, no blank line between) are part of it: a removed or moved element takes them along, and an insert before
+//! it goes above them. Only comments go before or after the root element. Each operation applies to the text the ones
+//! before it made; [`apply`] answers the edits of each step, so an editor dispatches them as sequential changes of one
+//! transaction.
 //!
 //! An element is named by a [`Locator`]: a path of element child indexes from the root element (`[]` is the root), or a
 //! selector such as `service[verb=place][noun=Order]/actions/entity-find[2]`, each step an element name with optional
@@ -80,10 +84,12 @@ pub enum Op {
         position: Position,
         xml: String,
     },
+    /// Remove the element `at` with its leading comments.
     Remove {
         at: Locator,
     },
-    /// Move the element `at` to `position` of the element `to` (named in the text before the move).
+    /// Move the element `at`, with its leading comments, to `position` of the element `to` (named in the text before
+    /// the move).
     Move {
         at: Locator,
         to: Locator,
@@ -105,6 +111,17 @@ pub enum Op {
     },
     /// Put the element's children in its place.
     Unwrap {
+        at: Locator,
+    },
+    /// Set the element's HEMP tag (plans/Dev-HEMP.md §3.4) to `refs`, each a reference with its component
+    /// (`my-site:outline/Pack#e3m9`): the tag among its leading comments rewritten, else `<!-- hemp: ... -->` put
+    /// directly before it, the root element included.
+    SetTag {
+        at: Locator,
+        refs: Vec<String>,
+    },
+    /// Remove the element's HEMP tag, with its line; nothing when it has none.
+    RemoveTag {
         at: Locator,
     },
 }
@@ -223,7 +240,7 @@ fn edits_of(doc: &Doc<'_>, op: &Op) -> Result<Edits, Error> {
                 return Err(Error::new("an element cannot move into itself"));
             }
             let fragment = dedent(
-                doc.slice(&doc.nodes[moved].span),
+                &doc.text[comments::leading_start(doc, moved)..doc.nodes[moved].span.end],
                 &indent_of(doc, &style, moved),
                 &style,
             );
@@ -250,6 +267,16 @@ fn edits_of(doc: &Doc<'_>, op: &Op) -> Result<Edits, Error> {
         Op::Unwrap { at } => {
             let element = locate(doc, at)?;
             unwrap(doc, &style, element)
+        }
+        Op::SetTag { at, refs } => {
+            let element = locate(doc, at)?;
+            set_tag(doc, &style, element, refs)
+        }
+        Op::RemoveTag { at } => {
+            let element = locate(doc, at)?;
+            Ok(comments::tag(doc, element)
+                .map(|comment| vec![remove_range(doc, doc.nodes[comment].span.clone())])
+                .unwrap_or_default())
         }
     }
 }
@@ -575,9 +602,14 @@ fn remove_attribute(doc: &Doc<'_>, element: usize, attr: usize) -> Splice {
     splice(start..span.end, "")
 }
 
-/// The edit that removes an element: its whole line when it is alone on it, else just its span.
+/// The edit that removes an element with its leading comments: their whole lines when they are alone on them, else just
+/// their span.
 fn remove(doc: &Doc<'_>, element: usize) -> Splice {
-    let span = doc.nodes[element].span.clone();
+    remove_range(doc, comments::leading_start(doc, element)..doc.nodes[element].span.end)
+}
+
+/// The edit that removes the bytes `span`: their whole lines when nothing else is on them, else just the span.
+fn remove_range(doc: &Doc<'_>, span: Range<usize>) -> Splice {
     let start = line_start(doc.text, span.start);
     let before = &doc.text[start..span.start];
     let line_end = doc.text[span.end..].find('\n').map(|at| span.end + at + 1);
@@ -598,12 +630,17 @@ fn insert(doc: &Doc<'_>, style: &Style, element: usize, position: Position, xml:
     let node = &doc.nodes[element];
     match position {
         Position::Before | Position::After => {
-            if node.parent == Some(0) {
-                return Err(Error::new("nothing goes before or after the root element"));
+            if node.parent == Some(0) && !comments_only(xml) {
+                return Err(Error::new("only comments go before or after the root element"));
             }
             let indent = indent_of(doc, style, element);
             let fragment = reindent(&spread(xml, style), &indent, style);
-            let start = node.span.start;
+            // before an element is before its leading comments
+            let start = if position == Position::Before {
+                comments::leading_start(doc, element)
+            } else {
+                node.span.start
+            };
             let alone = doc.text[line_start(doc.text, start)..start].trim().is_empty();
             Ok(vec![if position == Position::Before {
                 if alone {
@@ -679,6 +716,51 @@ fn insert(doc: &Doc<'_>, style: &Style, element: usize, position: Position, xml:
             }
         }
     }
+}
+
+/// Whether `xml` is one or more comments and nothing else.
+fn comments_only(xml: &str) -> bool {
+    let wrapped = format!("<_>{}</_>", xml.trim());
+    let Ok(doc) = Doc::parse(&wrapped) else {
+        return false;
+    };
+    doc.root().is_some_and(|wrapper| {
+        let children = &doc.nodes[wrapper].children;
+        children.iter().any(|child| doc.nodes[*child].kind == Kind::Comment)
+            && children
+                .iter()
+                .all(|child| doc.nodes[*child].kind == Kind::Comment || blank(&doc, *child))
+    })
+}
+
+/// The edit that sets `element`'s HEMP tag to `refs` ([`Op::SetTag`]).
+fn set_tag(doc: &Doc<'_>, style: &Style, element: usize, refs: &[String]) -> Result<Edits, Error> {
+    if refs.is_empty() {
+        return Err(Error::new("a tag names one or more references; remove-tag removes one"));
+    }
+    if let Some(bad) = refs.iter().find(|reference| {
+        reference.is_empty()
+            || reference.contains(|ch: char| ch.is_whitespace() || ch == ',')
+            || reference.contains("--")
+            || reference.ends_with('-')
+            || !reference.contains(':')
+    }) {
+        return Err(Error::new(format!(
+            "{bad:?} is not a reference with its component (my-site:outline/Pack#e3m9)"
+        )));
+    }
+    let comment = format!("<!-- {} {} -->", comments::TAG_PREFIX, refs.join(" "));
+    if let Some(tag) = comments::tag(doc, element) {
+        return Ok(vec![splice(doc.nodes[tag].span.clone(), comment)]);
+    }
+    // directly before the element: on a line of its own at the element's indent when the element starts its line
+    let start = doc.nodes[element].span.start;
+    let before = &doc.text[line_start(doc.text, start)..start];
+    Ok(vec![if before.trim().is_empty() {
+        splice(start..start, format!("{comment}{}{before}", style.eol))
+    } else {
+        splice(start..start, format!("{comment} "))
+    }])
 }
 
 fn set_text(doc: &Doc<'_>, style: &Style, element: usize, text: &str) -> Result<Edits, Error> {
