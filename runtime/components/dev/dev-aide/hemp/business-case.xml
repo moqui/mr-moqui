@@ -45,7 +45,9 @@ skills, one for each role, draft a step for that role to review.</narrative>
         <objective id="ok2jx" priority="high">
             <text>Each overlap, gap and design element names the activities it is based on.</text>
             <link type="objective" ref="story/AnalyseExistingSystem#aqq70"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#adf23"/>
             <link type="objective" ref="story/AnalyseExistingSystem#a0kjb"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#ah2lq"/>
             <link type="objective" ref="story/DesignUserInterface#agkdu"/>
             <link type="objective" ref="story/TechnicalDesign#a2qj9"/>
         </objective>
@@ -65,6 +67,9 @@ skills, one for each role, draft a step for that role to review.</narrative>
             <link type="objective" ref="story/DesignUserInterface#azj2t"/>
             <link type="objective" ref="story/Implement#agw9d"/>
             <link type="objective" ref="story/Implement#a54nw"/>
+            <link type="objective" ref="story/Implement#anbte"/>
+            <link type="objective" ref="story/Implement#as5f0"/>
+            <link type="objective" ref="story/Implement#ak9e9"/>
             <link type="objective" ref="story/Implement#afp4r"/>
         </objective>
     </objective>

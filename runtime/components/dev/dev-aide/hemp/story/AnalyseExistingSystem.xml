@@ -19,9 +19,10 @@ along with this software (see the LICENSE.md file). If not, see
         is the upstream components the site component extends.</description>
     <activity id="a9jfb" actors="BusinessAnalyst">
         <condition>If there is an existing system that will be modified or extended</condition>
-        <action>reviews each activity in the business process story and researches the existing functionality for it, at
-            the user interface or at the lower-level logic and data the design will reuse</action>
+        <action>reviews each activity in the business process story</action>
     </activity>
+    <activity id="a7phl" actors="BusinessAnalyst"><action>researches the existing functionality for each activity, at the user
+        interface or at the lower-level logic and data the design will reuse</action></activity>
     <activity id="ak3he" actors="BusinessAnalyst"><action>documents each activity as representing an overlap or gap in the
         existing system</action></activity>
     <activity id="atszm" actors="BusinessAnalyst">
@@ -31,14 +32,15 @@ along with this software (see the LICENSE.md file). If not, see
     <break/>
     <activity id="aqq70" actors="BusinessAnalyst">
         <condition>For a series of activities the existing system fully supports</condition>
-        <action>writes an overlap description that references those activities, and links each activity in the story to
-            it</action>
+        <action>writes an overlap description that references those activities</action>
     </activity>
+    <activity id="adf23" actors="BusinessAnalyst"><action>links each of those activities in the story to the overlap
+        description</action></activity>
     <activity id="a1h2n" actors="BusinessAnalyst"><action>documents how the activities are done in the existing system, as
         instructions an end user who has never seen the system could follow, with screenshots or service references where
         they help</action></activity>
-    <activity id="ax2sz" actors="BusinessAnalyst ExpertUser"><action>review each overlap description to validate that it is
-        really an overlap</action></activity>
+    <activity id="ax2sz" actors="BusinessAnalyst ExpertUser"><action>review whether each overlap description is really an
+        overlap</action></activity>
     <activity id="a1p1m" actors="BusinessAnalyst">
         <condition>If an issue found is satisfied by another part of the existing system or another way of using it</condition>
         <action>modifies the overlap description</action>
@@ -52,8 +54,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="a0kjb" actors="BusinessAnalyst">
         <condition>For a series of activities the existing system does not support</condition>
         <action>writes a gap description listing them, with the existing artifacts that are partial overlaps to consider in
-            their design and implementation, and links each activity in the story to it</action>
+            their design and implementation</action>
     </activity>
+    <activity id="ah2lq" actors="BusinessAnalyst"><action>links each of those activities in the story to the gap
+        description</action></activity>
     <activity id="axacs" actors="BusinessAnalyst"><action>adds each gap and partial overlap to the list of gaps for design and
         implementation</action></activity>
     <activity id="axnw5" actors="BusinessAnalyst">

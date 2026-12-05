@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <actors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The roles of HEMP, who act in the Story of HEMP (book/The-Story-of-HEMP.md) and its detailed stories, as
-        the book's Preface and chapters 2 to 7 describe them. One person may play several roles.</description>
+        the book's Preface and chapters 2 to 7 describe them, and the two other stakeholders chapters 3 and 5 name in the
+        work: the organization's executives and its prospective users. One person may play several roles.</description>
     <actor name="Expert User" nature="person">
         <description>knows what the organization does to operate; describes its business activities, reviews the stories
             and the designs built on them, and reviews the implementation from a user perspective for acceptance</description>
@@ -38,5 +39,15 @@ along with this software (see the LICENSE.md file). If not, see
     <actor name="QA Technician" nature="person">
         <description>when involved, tests the implementation against the individual designs and end to end against the
             business process story, and tests uses of it that neither describes</description>
+    </actor>
+    <actor name="Executive" nature="person">
+        <description>an executive of the organization; writes, reviews and approves the business case with Expert User,
+            reviews the final draft of the stories, and approves the requirements where the organization asks for a formal
+            approval; distinct from Expert User, who knows the activities in detail</description>
+    </actor>
+    <actor name="Prospective User" nature="person">
+        <description>a person who will use the system, as one of the actors of the stories; helps write a user experience
+            story, reviews the final draft of the stories, and plays their own role in design reviews after Expert
+            User</description>
     </actor>
 </actors>

@@ -17,28 +17,38 @@ along with this software (see the LICENSE.md file). If not, see
     <description>The third high-level activity of the Story of HEMP in detail: chapter 2's paragraphs for it, with the screen
         outline, wireframe, screen flow and design review of chapter 5 (book/User-Interface-Design.md). Graphic design,
         which that chapter also describes, is later in Dev AIDE (plans/Dev-HEMP.md H1) and has no activity here.</description>
-    <activity id="a7h09" actors="UIDesigner"><action>reviews the activities of the business process story and the gap
-        descriptions, if available</action></activity>
+    <activity id="a7h09" actors="UIDesigner"><action>reviews the activities of the business process story</action></activity>
+    <activity id="abwbk" actors="UIDesigner">
+        <condition>If gap descriptions are available</condition>
+        <action>reviews the gap descriptions</action>
+    </activity>
     <activity id="akvup" actors="UIDesigner"><action>outlines the contents of each screen and report by its sections: each
         label, image, link, button, form and table, what it shows, the user interactions and in general terms the
         response to each</action></activity>
     <activity id="a8c3m" actors="UIDesigner"><action>outlines shared sections such as headers, menus and side bars, and the
-        menu structure, separately, and references them from the screens that use them</action></activity>
+        menu structure, separately</action></activity>
+    <activity id="ad8ef" actors="UIDesigner"><action>references the shared sections from the outlines of the screens that use
+        them</action></activity>
     <activity id="agkdu" actors="UIDesigner"><action>links each element of an outline to the activities of the business
         process story it is based on</action></activity>
     <activity id="a8sb9" actors="UIDesigner"><action>creates functional wireframes or partly functional prototypes to
         accompany the outlines, in the states the story's activities pass through</action></activity>
-    <activity id="ajtkz" actors="UIDesigner"><action>optionally creates a screen flow diagram to show the transitions between
-        screens in each application</action></activity>
+    <activity id="ajtkz" actors="UIDesigner"><action>optionally creates a screen flow diagram of the transitions between the
+        screens of each application</action></activity>
     <break/>
-    <activity id="amkwp" actors="BusinessAnalyst"><action>reviews outlines and wireframes to verify the designs against the
-        requirements, asking UI Designer questions as needed</action></activity>
+    <activity id="amkwp" actors="BusinessAnalyst"><action>reviews outlines and wireframes against the
+        requirements</action></activity>
+    <activity id="acnpy" actors="BusinessAnalyst"><action>asks UI Designer questions about the designs as needed</action></activity>
     <activity id="ah7pk" actors="UIDesigner BusinessAnalyst"><action>review screen outlines and wireframes with Expert User by
         role playing</action></activity>
-    <activity id="adesb" actors="ExpertUser"><action>follows the business process story, describing what they would do as
-        each of the actors to perform each action</action></activity>
+    <activity id="adesb" actors="ExpertUser"><action>describes what they do as each actor for each action of the business
+        process story, in its order</action></activity>
     <activity id="akvw0" actors="UIDesigner"><action>plays the role of the system, describing the response to each user
         action, including changing from one wireframe to another as screens change</action></activity>
+    <activity id="abhb7" actors="ProspectiveUser">
+        <condition>After the reviews with Expert User, especially for screens used infrequently and without training</condition>
+        <action>plays their own role in the same review</action>
+    </activity>
     <break/>
     <activity id="a5d4b" actors="UIDesigner"><action>updates outlines and wireframes based on comments from Business Analyst
         and Expert User</action></activity>

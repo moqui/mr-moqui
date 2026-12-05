@@ -15,9 +15,10 @@ along with this software (see the LICENSE.md file). If not, see
 <process-story title="Software Developer implements user and system interface designs"
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The fifth high-level activity of the Story of HEMP in detail: chapter 2's paragraph for it, with the
-        software development of chapter 7 (book/Implementation.md).</description>
-    <activity id="afj9h" actors="SoftwareDeveloper"><action>reviews the business process story to understand the context of
-        what needs to be built</action></activity>
+        software development of chapter 7 (book/Implementation.md). An issue goes to whoever worked on the artifact it is
+        in, and its change goes on through the artifacts based on it.</description>
+    <activity id="afj9h" actors="SoftwareDeveloper"><action>reviews the business process stories the designs are based
+        on</action></activity>
     <activity id="ar4da" actors="SoftwareDeveloper"><action>implements the software described in the user interface designs
         and technical designs</action></activity>
     <break/>
@@ -25,8 +26,24 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If Software Developer finds an issue with a design or the requirements</condition>
         <action>discusses it with whoever worked on that artifact, UI Designer, System Architect or Business Analyst</action>
     </activity>
-    <activity id="a54nw" actors="UIDesigner SystemArchitect BusinessAnalyst"><action>change the earliest artifact the issue
-        affects and the artifacts based on it</action></activity>
-    <activity id="afp4r" actors="SoftwareDeveloper"><action>makes the corresponding changes to the implementation once the
-        design is changed</action></activity>
+    <activity id="a54nw" actors="UIDesigner">
+        <condition>If the issue is in a user interface design</condition>
+        <action>changes the design</action>
+    </activity>
+    <activity id="anbte" actors="SystemArchitect">
+        <condition>If the issue is in a technical design</condition>
+        <action>changes the design</action>
+    </activity>
+    <activity id="as5f0" actors="BusinessAnalyst">
+        <condition>If the issue is in the requirements</condition>
+        <action>changes the stories</action>
+    </activity>
+    <activity id="ak9e9" actors="UIDesigner SystemArchitect">
+        <condition>Once the stories are changed</condition>
+        <action>update the designs based on them</action>
+    </activity>
+    <activity id="afp4r" actors="SoftwareDeveloper">
+        <condition>Once the design is changed</condition>
+        <action>makes the corresponding changes to the implementation</action>
+    </activity>
 </process-story>
