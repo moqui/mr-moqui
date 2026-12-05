@@ -540,13 +540,13 @@ In force (the user, 2026-11-10, with Round 60's results; the full text is in
 - **D6.** The pool sizes are tuned as load testing goes on: 16 request and 22 service workers, database pools of 90
   since R60.
 
-Open:
-- **Q1. A joined frame turned to holding.** With D3 on, an XML or script service that joins a frame with the cache off
-  turns that frame to holding for the rest of its life (`moqui-entity/src/transaction/manager.rs:1221`, as Java's
-  `initTransactionCache`), which is TX's G9 for every default service, not only those marked `cache`. The comment on
-  `base_transaction` (`service/call.rs:786`) says a joined transaction keeps its own mode. Both suites pass with it so
-  (R60). To decide: the comment fixed to say what happens, or a default-cache call that joins leaves the frame's mode
-  as it is, and only an explicit `cache` turns it.
+- **D7. A joined frame turns to holding** (the user, 2026-12-05). With D3 on, an XML or script service that joins a
+  frame with the cache off turns that frame to holding for the rest of its life, as Java's `initTransactionCache` does
+  (`run_bounded`, `moqui-entity/src/transaction/manager.rs:1221`): TX's G9, now for every default service, not only
+  those marked `cache`. Both suites pass with it so (R60). Kept as it is; the comment on `base_transaction`
+  (`service/call.rs:784`), which said a joined transaction keeps its own mode, now says this.
+
+Nothing is open. A question that comes up in the work goes here.
 
 ## 11. Behaviour changes
 
@@ -595,4 +595,4 @@ Each fails under a full run's load and passes alone, unless it says otherwise.
   methods S3c draws on.
 - **[Performance](Performance.md)** (the targets) and **[Performance-Summary](Performance-Summary.md)** (the digest).
 - **This file's reading of the code** (2026-12-05, mr-moqui 1fa5797f): §7's `file:line`s, the conf and instrument
-  names of §4, and the items new here (W18 to W20, M9, S2′, S3a′, S3b′, Q1).
+  names of §4, and the items new here (W18 to W20, M9, S2′, S3a′, S3b′, D7).

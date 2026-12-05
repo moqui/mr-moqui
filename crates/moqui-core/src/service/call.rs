@@ -784,9 +784,11 @@ fn sync_input(
 
 /// The transaction a call of `def` begins, before the call's own options: the definition's, or, with the
 /// `service-facade@tx-cache` property on, `cache` for a service whose definition and call say nothing of the transaction or
-/// its cache (plans/archive/Profiling3.md S1, D3). A transaction a call joins keeps its own mode either way. Only a
-/// service of XML actions or a script holds by default: a Rust or native service manages its own statements (the git
-/// server's pushes, the artifact index), and an entity-auto one is a single statement. A call that asks for a new
+/// its cache (plans/archive/Profiling3.md S1, D3). A `cache` call that joins a transaction with no cache turns it to
+/// holding for the rest of it, as Java's `initTransactionCache` does (`TransactionManager::run_bounded`, TX-Cache G9),
+/// so with the setting on a default service does too; a read-through transaction stays read-through. Only a service of
+/// XML actions or a script holds by default: a Rust or native service manages its own statements (the git server's
+/// pushes, the artifact index), and an entity-auto one is a single statement. A call that asks for a new
 /// transaction keeps the definition's too: that is how a body makes a row a racing caller may make first (ChatServices'
 /// `ensure#UserStates` under `record#UserChange`), whose write must meet the race at its statement, not at a commit.
 fn base_transaction(def: &ServiceDef, options: &CallOptions) -> TransactionAttribute {
