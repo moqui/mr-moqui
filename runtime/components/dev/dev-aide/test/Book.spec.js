@@ -139,6 +139,34 @@ feature("a figure is found by its file name only, and Search finds the chapters'
     }
 })
 
+feature("each XML block of the appendix is a part of one of the example component's hemp/ files", {
+    when() {
+        // the files as their lines without indentation, since a block shows an excerpt at the margin
+        const flat = text =>
+            String(text || "")
+                .split("\n")
+                .map(line => line.trim())
+                .join("\n")
+        const files = [
+            "actors.xml",
+            "story/WorkPlanningAndManagement.xml",
+            "story/GroupManagerReviewsGroupTasks.xml",
+            "experience/GroupManager.xml",
+            "data-statement/ContributorGroup.xml",
+            "data-statement/Task.xml",
+            "data-statement/Project.xml",
+            "outline/GroupTasksByMilestone.xml"
+        ].map(name => flat(ec.resource.getLocationText("component://example/hemp/" + name)))
+        const examples = book().chapter("Examples.md").text
+        blocks = [...examples.matchAll(/```xml\n([\s\S]*?)\n```/g)].map(match => flat(match[1]))
+        unmatched = blocks.filter(block => !files.some(file => file.includes(block))).map(block => block.split("\n")[0])
+    },
+    then() {
+        blocks.length >= 7
+        unmatched.join("; ") == ""
+    }
+})
+
 feature("the Book shows a chapter with the contents, the release and a search's lines", {
     expect() {
         const page = ec.screen
