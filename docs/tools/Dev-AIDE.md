@@ -144,8 +144,12 @@ the screens make of the answers).
   (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
   component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
   activities with Restore; filters on actor and text (and the state, where the rows have one); a time flow's period
-  column, Add period and Remove period. Every write passes the story's hash as read, so a story saved by another first
-  is refused ("changed since it was read; reload") and the page shows it again. Rename, in the story's More
+  column, Add period and Remove period; a Commits column with the commits that deliver each activity
+  (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
+  `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD,
+  once per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes
+  the story's hash as read, so a story saved by another first is refused ("changed since it was read; reload") and
+  the page shows it again. Rename, in the story's More
   (`move#HempFile`), gives the file a new name and rewrites every link and tag that names the story or its activities,
   in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
   keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
@@ -320,9 +324,15 @@ The same buffers, Save, checks and approvals serve two arrangements.
 **Guided**, for extending an application:
 
 - The **Overview**'s header has **Publish** for each root with unpublished site changes (stage the site component's
-  changes, commit with a message Assist drafts and the current task's trailer, push) and the restart a change waits
-  for. Implementation › Customization has the site's customizations ("Site extensions: n, m broken"), the Workspace
-  the reload log, and Repositories Create site component and Create component.
+  changes, commit with a message Assist drafts, the current task's trailer and the activities it delivers, push) and
+  the restart a change waits for. Publish first offers the activities of what changed (`get#PublishActivities`), all
+  checked, each with why: for each changed hunk the nearest artifact by line and the trace from it toward
+  requirements (its parent's when it has none), an activity changed in a story file as itself, and for a file the index
+  has nothing of its `hemp:` tags; "No activity for N files" names the rest. Each one left checked goes in the commit
+  as a trailer, `Activity: my-site:story/FulfilOrder#a7k2`, one a line; the Workspace's Publish and the terminal's
+  dialog (`OverviewList/Publish`) offer the same. Implementation › Customization has the site's customizations
+  ("Site extensions: n, m broken"), the Workspace the reload log, and Repositories Create site component and Create
+  component.
 - On any app page of a dev instance, the Assist drawer's header has **Customize this screen** (Dev Assist with the
   recipes for the page) and **Open in screen builder** (the builder on that page's screen, with its parameters).
 - Technical Design › **Data Model**, Implementation › **Service & API** and Implementation › **Screen** list their
