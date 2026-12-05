@@ -5,8 +5,8 @@
 // dynamic container at a palette link's file and line) and one of the twin, with its header, tabs, tree, editor and that
 // conflict's diff (and no References for a file that defines no artifact), with the artifacts of a file the index has,
 // which the File menu's References takes; Repositories' rows of the root opening the Workspace at it with no path, with
-// its Create dialogs; and the Overview's one render, the HEMP artifacts by group with Publish for a root with site changes
-// only. The directory goes with the scratch runtime.
+// its Create dialogs; and the Overview's one render in each mode with its list twin's, the HEMP artifacts by group with
+// their counts and Publish for a root with site changes only. The directory goes with the scratch runtime.
 // Run: ./moq test dev-aide --spec WorkspaceTui
 const WS = "org.moqui.devaide.WorkspaceServices."
 const ws = (name, params) =>
@@ -187,17 +187,30 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
     }
 })
 
-// The Overview's one render (plans/Dev-HEMP.md 6, the list form): a heading per group linking its page, a row per artifact
-// type linking its screen where Dev AIDE has one and saying it has none yet, each with About; no Publish, since the
-// spec's root is no site's and has no git. And one phase page's render (template/HempParts.xml), Requirements': the
-// activity quoted, who, its artifacts and About for its chapter.
-feature("the Overview lists the HEMP artifacts by group, and a phase's page quotes its activity with its artifacts", {
+// The Overview (plans/Dev-HEMP.md 6): its one render in each mode, the map's page (Overview.qvue) in qvue and its
+// terminal form in tui, the list twin (OverviewList.xml) in its dynamic container; and the list's one render, for the
+// example component's HEMP set: a heading per group linking its page, a row per artifact type with its count and coverage
+// line, linking its screen where Dev AIDE has one and saying it has none yet, each with About; no Publish, since the
+// spec's root is no site's and has no git. The map's data, the overview transition, counts the same set. And one phase
+// page's render (template/HempParts.xml), Requirements': the activity quoted, who, its artifacts and About for its chapter.
+feature("the Overview maps and lists the HEMP artifacts by group with their counts, and a phase's page quotes its activity", {
     when() {
-        const page = devAide().render("Overview", {}, null)
+        const qvue = devAide().renderMode("qvue").render("Overview", {}, null)
+        const tui = devAide().renderMode("tui").render("Overview", {component: "example"}, null)
+        const data = devAide()
+            .renderMode("qvt")
+            .header("Accept", "application/json")
+            .render("Overview/overview", {component: "example"}, null)
+        const page = devAide().render("OverviewList", {component: "example"}, null)
         const out = String(page.output)
         const phases = ["Requirements", "ExistingSystem", "UiDesign", "TechnicalDesign", "Implementation", "Review"]
         const phasePage = devAide().render("Requirements", {}, null)
         return {
+            qvue,
+            qvueOut: String(qvue.output),
+            tui,
+            tuiOut: String(tui.output),
+            answer: JSON.parse(String(data.output)),
             page,
             out,
             phasesLinked: phases.every(phase => out.includes('href="/qapps/dev/' + phase + '"')),
@@ -205,7 +218,23 @@ feature("the Overview lists the HEMP artifacts by group, and a phase's page quot
             phaseOut: String(phasePage.output)
         }
     },
-    then({page, out, phasesLinked, phasePage, phaseOut}) {
+    then({qvue, qvueOut, tui, tuiOut, answer, page, out, phasesLinked, phasePage, phaseOut}) {
+        // the map's page, and the terminal's list in a dynamic container with the component asked for
+        qvue.status == 200
+        qvueOut.includes("m-pan-zoom")
+        qvueOut.includes("hempCards")
+        tui.status == 200
+        tui.errorMessages.length == 0
+        tuiOut.includes('"dynamicContainer"')
+        tuiOut.includes("OverviewList?component=example")
+        // the map's data: the example set's counts by card, and the rows' links
+        answer.hemp.component == "example"
+        answer.hemp.cards.find(card => card.name == "Process Story").countText == "2 stories, 11 activities"
+        answer.hemp.cards.find(card => card.name == "Gap Description").count == 11
+        answer.hemp.components.some(item => item.value == "example")
+        answer.groups[0].artifacts.find(row => row.name == "Process Story").countText == "2 stories, 11 activities"
+        answer.restart.needed == false || answer.restart.needed == true
+        // the list
         page.status == 200
         page.errorMessages.length == 0
         !out.includes("Error rendering")
@@ -219,6 +248,11 @@ feature("the Overview lists the HEMP artifacts by group, and a phase's page quot
         out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
         out.includes("Process Story (no screen yet)")
         out.includes('href="/qapps/dev/Book/Gathering-Requirements.md#business-process-story"')
+        // its counts and coverage, and the picker
+        out.includes("2 stories, 11 activities")
+        out.includes("0 activities without an actor definition")
+        out.includes("23 statements")
+        out.includes("OverviewComponent")
         !out.includes(">Publish ")
         // the phase's page
         phasePage.status == 200

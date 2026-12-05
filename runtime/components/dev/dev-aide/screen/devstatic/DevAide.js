@@ -210,6 +210,170 @@
         return "M" + x1 + " " + y1 + " C" + (x1 + bend) + " " + y1 + " " + (x2 - bend) + " " + y2 + " " + x2 + " " + y2;
     };
 
+    // ---- the Overview's map (plans/Dev-HEMP.md 6, H8): the book's artifact diagram for one component ----
+
+    // Fixed places on a pan-and-zoom layer, as the book draws them (book/figures/HempArtifactDiagram.svg at 2.4 times,
+    // the cards sized for a count and a coverage line): no layout library. The groups' boxes, the role legend top right,
+    // a card per artifact type in its role's colours, and the book's arrows, dashed where it dashes them, each from an
+    // edge of one card to an edge of another. `join` is the book's AND gate: the Process Story with the Gap Description
+    // feeds the Screen Outline, the System Interface, the Process Outline and the Data Statement. A card names its role's
+    // short form too, which the legend spells out, so colour is not the only sign. Overview.qvue draws it, and the
+    // client spec checks it with hempMapProblems.
+    pure.hempMap = {
+        width: 1320,
+        height: 1650,
+        // the primary roles of the book's legend, and the Expert User whose Business Case it colours without naming
+        roles: [
+            { key: "BA", name: "Business Analyst", fill: "#bebffd", ink: "#0b006d" },
+            { key: "UI", name: "UI Designer", fill: "#f3c2fe", ink: "#7e007e" },
+            { key: "SA", name: "System Architect", fill: "#f4c1c2", ink: "#7e0000" },
+            { key: "SD", name: "Software Developer", fill: "#cefdc1", ink: "#006400" },
+            { key: "EU", name: "Expert User", fill: "#b2eefd", ink: "#052f6d" }
+        ],
+        legend: { x: 832, y: 24, width: 388, height: 184 },
+        groups: [
+            { title: "Requirements", x: 24, y: 24, width: 640, height: 520 },
+            { title: "Design", x: 596, y: 577, width: 633, height: 830 },
+            { title: "Implementation", x: 24, y: 577, width: 502, height: 480 },
+            { title: "Business Implementation", x: 24, y: 1077, width: 502, height: 300 },
+            { title: "Test Definition", x: 431, y: 1430, width: 798, height: 200 }
+        ],
+        // the dashed line between the user interface and the technical designs
+        separator: [[612, 862], [1200, 862]],
+        cards: [
+            { name: "Requirement Statement", role: "BA", x: 139, y: 49, width: 392, height: 84 },
+            { name: "Business Case", role: "EU", x: 235, y: 163, width: 200, height: 92 },
+            { name: "Experience Story", role: "BA", x: 77, y: 273, width: 200, height: 92 },
+            { name: "Process Story", role: "BA", x: 414, y: 273, width: 200, height: 92 },
+            { name: "Actor Definition", role: "BA", x: 235, y: 383, width: 200, height: 92 },
+            { name: "Gap Description", role: "BA", x: 752, y: 348, width: 200, height: 92 },
+            { name: "Overlap Description", role: "BA", x: 752, y: 466, width: 200, height: 92 },
+            { name: "Screen Flow Diagram", role: "UI", x: 775, y: 595, width: 200, height: 92 },
+            { name: "Functional Wireframe", role: "UI", x: 807, y: 735, width: 200, height: 92 },
+            { name: "Screen Outline", role: "UI", x: 1017, y: 735, width: 200, height: 92 },
+            { name: "Graphic Design", role: "UI", x: 612, y: 767, width: 176, height: 84 },
+            { name: "System Interface", role: "SA", x: 826, y: 878, width: 200, height: 92 },
+            { name: "Data Mapping", role: "SA", x: 827, y: 1004, width: 200, height: 92 },
+            { name: "Data Model", role: "SA", x: 620, y: 1104, width: 200, height: 92 },
+            { name: "Process Outline", role: "SA", x: 984, y: 1116, width: 200, height: 92 },
+            { name: "Data Statement", role: "SA", x: 984, y: 1243, width: 200, height: 92 },
+            { name: "Initial Data", role: "SA", x: 630, y: 1272, width: 200, height: 92 },
+            { name: "Screen", role: "SD", x: 174, y: 731, width: 200, height: 92 },
+            { name: "Service & API", role: "SD", x: 174, y: 895, width: 200, height: 92 },
+            { name: "End User Documentation", role: "UI", x: 151, y: 1108, width: 260, height: 84 },
+            { name: "Deployment and Migration Plan", role: "SA", x: 151, y: 1226, width: 260, height: 84 },
+            { name: "Low Level (Task) Test Scenario", role: "SA", x: 490, y: 1472, width: 260, height: 92 },
+            { name: "High Level Test Scenario", role: "BA", x: 877, y: 1472, width: 260, height: 92 }
+        ],
+        join: { name: "and", x: 1076, y: 354, width: 72, height: 80 },
+        arrows: [
+            { from: "Actor Definition", to: "Experience Story", dashed: true, points: [[235, 429], [177, 429], [177, 365]] },
+            { from: "Requirement Statement", to: "Process Story", points: [[514, 133], [514, 273]] },
+            { from: "Process Story", to: "Actor Definition", points: [[450, 365], [450, 429], [435, 429]] },
+            { from: "Experience Story", to: "Process Story", dashed: true, points: [[277, 319], [414, 319]] },
+            { from: "Business Case", to: "Process Story", dashed: true, points: [[435, 209], [464, 209], [464, 273]] },
+            { from: "Business Case", to: "Requirement Statement", dashed: true, points: [[335, 163], [335, 133]] },
+            { from: "Process Story", to: "Overlap Description", dashed: true, points: [[514, 365], [514, 512], [752, 512]] },
+            { from: "Process Story", to: "Gap Description", dashed: true, points: [[564, 365], [564, 394], [752, 394]] },
+            { from: "Process Story", to: "and", points: [[614, 337], [1010, 337], [1010, 376], [1076, 376]] },
+            { from: "Gap Description", to: "and", dashed: true, points: [[952, 394], [990, 394], [990, 412], [1076, 412]] },
+            { from: "Process Story", to: "High Level Test Scenario", points: [[614, 295], [1300, 295], [1300, 1518], [1137, 1518]] },
+            { from: "and", to: "Data Statement", points: [[1148, 362], [1284, 362], [1284, 1289], [1184, 1289]] },
+            { from: "and", to: "Process Outline", points: [[1148, 380], [1268, 380], [1268, 1162], [1184, 1162]] },
+            { from: "and", to: "System Interface", points: [[1148, 398], [1252, 398], [1252, 924], [1026, 924]] },
+            { from: "and", to: "Screen Outline", points: [[1148, 416], [1236, 416], [1236, 781], [1217, 781]] },
+            { from: "Screen Outline", to: "Screen Flow Diagram", dashed: true, points: [[1117, 735], [1117, 641], [975, 641]] },
+            { from: "Screen Outline", to: "Functional Wireframe", points: [[1017, 781], [1007, 781]] },
+            { from: "Functional Wireframe", to: "Graphic Design", dashed: true, points: [[807, 797], [788, 797]] },
+            { from: "System Interface", to: "Data Mapping", points: [[926, 970], [926, 1004]] },
+            { from: "Data Statement", to: "Data Model", points: [[984, 1269], [940, 1269], [940, 1160], [820, 1160]] },
+            { from: "Data Model", to: "Data Mapping", points: [[820, 1130], [900, 1130], [900, 1096]] },
+            { from: "Screen Outline", to: "Data Mapping", points: [[1117, 827], [1117, 1036], [1027, 1036]] },
+            { from: "Data Statement", to: "Initial Data", points: [[984, 1309], [830, 1309]] },
+            { from: "Data Model", to: "Initial Data", points: [[720, 1196], [720, 1272]] },
+            { from: "High Level Test Scenario", to: "Low Level (Task) Test Scenario", points: [[877, 1518], [750, 1518]] },
+            { from: "Initial Data", to: "Low Level (Task) Test Scenario", points: [[700, 1364], [700, 1472]] },
+            { from: "Data Mapping", to: "Low Level (Task) Test Scenario", points: [[827, 1076], [560, 1076], [560, 1472]] },
+            { from: "Functional Wireframe", to: "Screen", points: [[807, 755], [374, 755]] },
+            { from: "System Interface", to: "Service & API", points: [[826, 924], [374, 924]] },
+            { from: "Screen", to: "Service & API", points: [[274, 823], [274, 895]] },
+            { from: "Graphic Design", to: "Screen", points: [[612, 797], [374, 797]] },
+            { from: "Screen Outline", to: "Screen", points: [[1057, 735], [1057, 713], [234, 713], [234, 731]] },
+            { from: "Screen Flow Diagram", to: "Screen", points: [[775, 641], [204, 641], [204, 731]] },
+            { from: "Process Outline", to: "Data Mapping", points: [[1044, 1116], [1044, 1064], [1027, 1064]] },
+            { from: "Process Outline", to: "System Interface", points: [[1094, 1116], [1094, 948], [1026, 948]] },
+            { from: "Data Mapping", to: "Service & API", points: [[827, 1030], [600, 1030], [600, 967], [374, 967]] }
+        ]
+    };
+
+    // An arrow of the map as an SVG path: its points joined by straight lines.
+    pure.hempArrowPath = (arrow) => "M" + arrow.points.map((point) => point[0] + " " + point[1]).join(" L");
+
+    // The join of the map (the book's AND gate) as an SVG path: flat on its left, round on its right.
+    pure.hempJoinPath = (join) => {
+        const r = join.height / 2, flat = join.x + join.width - r;
+        return "M" + join.x + " " + join.y + " L" + flat + " " + join.y + " A" + r + " " + r + " 0 0 1 " + flat + " " + (join.y + join.height) +
+            " L" + join.x + " " + (join.y + join.height) + " Z";
+    };
+
+    // What is wrong with a map, as sentences (none for the Overview's): two cards closer than `gap` (8) or overlapping,
+    // a card outside the map, an arrow end not on an edge of the card it names (or the join), an arrow's segment that is
+    // not across or down, and a card's role that the legend does not name.
+    pure.hempMapProblems = (map, gap) => {
+        const space = gap == null ? 8 : gap;
+        const problems = [];
+        const nodes = map.cards.concat(map.join ? [map.join] : []);
+        const byName = {};
+        for (const node of nodes) byName[node.name] = node;
+        for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            if (a.x < 0 || a.y < 0 || a.x + a.width > map.width || a.y + a.height > map.height) problems.push(a.name + " is outside the map");
+            for (let j = i + 1; j < nodes.length; j++) {
+                const b = nodes[j];
+                if (a.x < b.x + b.width + space && b.x < a.x + a.width + space && a.y < b.y + b.height + space && b.y < a.y + a.height + space) {
+                    problems.push(a.name + " and " + b.name + " overlap");
+                }
+            }
+        }
+        const onEdge = (node, point) => {
+            const [x, y] = point;
+            const across = x >= node.x && x <= node.x + node.width, down = y >= node.y && y <= node.y + node.height;
+            return (across && (y === node.y || y === node.y + node.height)) || (down && (x === node.x || x === node.x + node.width));
+        };
+        for (const arrow of map.arrows) {
+            const name = arrow.from + " to " + arrow.to;
+            const from = byName[arrow.from], to = byName[arrow.to], points = arrow.points || [];
+            if (!from || !to) { problems.push(name + " names no card"); continue; }
+            if (points.length < 2) { problems.push(name + " has no line"); continue; }
+            if (!onEdge(from, points[0])) problems.push(name + " does not start on " + arrow.from);
+            if (!onEdge(to, points[points.length - 1])) problems.push(name + " does not end on " + arrow.to);
+            for (let k = 1; k < points.length; k++) {
+                if (points[k][0] !== points[k - 1][0] && points[k][1] !== points[k - 1][1]) problems.push(name + " has a slanted line");
+            }
+        }
+        const named = (map.roles || []).map((role) => role.key);
+        for (const card of map.cards) if (named.indexOf(card.role) < 0) problems.push("the legend does not name " + card.name + "'s role " + card.role);
+        return problems;
+    };
+
+    // The map's cards with the Overview's counts (get#HempOverview's cards by name, as Hemp.js's overview rows carry
+    // them): each with its role, its count and coverage lines, and where it goes: its screen, else its book section.
+    pure.hempCards = (map, rows) => {
+        const byName = {};
+        for (const row of rows || []) byName[row.name] = row;
+        const roles = {};
+        for (const role of map.roles) roles[role.key] = role;
+        return map.cards.map((card) => {
+            const row = byName[card.name] || {};
+            return Object.assign({}, card, {
+                roleName: roles[card.role] ? roles[card.role].name : "",
+                fill: roles[card.role] ? roles[card.role].fill : "", ink: roles[card.role] ? roles[card.role].ink : "",
+                countText: row.countText || "", coverageText: row.coverageText || "", splitText: row.splitText || "",
+                dimmed: !!row.dimmed, url: row.url || row.bookUrl || "", bookUrl: row.bookUrl || "", hasScreen: !!row.url
+            });
+        });
+    };
+
     // The visual views of a file tab (plans/archive/design-dev-aide.md 5.2): each matches the file's root element, and its script
     // loads on first use and registers its component. A view edits the tab's buffer by the operations of the lossless
     // XML layer, so Text and the view share one undo history and one Save.

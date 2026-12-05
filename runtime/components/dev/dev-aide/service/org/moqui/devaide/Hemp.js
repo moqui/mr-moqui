@@ -2,7 +2,7 @@
 
 // The HEMP process as Dev AIDE's menu (plans/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
 // high-level activity chapter 2 gives it, who does it, its chapter of the book and its artifacts; and the Overview's
-// groups, the artifact diagram's in the process's order. An artifact's path is its screen under /qapps/dev, empty while
+// groups, the artifact diagram's in the process's order, with the map's counts (overview). An artifact's path is its screen under /qapps/dev, empty while
 // Dev AIDE has none; an artifact the diagram does not draw is left off the Overview. It holds no state and writes nothing.
 
 const DEV = "/qapps/dev/"
@@ -326,4 +326,26 @@ function groups() {
     }))
 }
 
-;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, phase, groups})
+// The Overview's groups with each artifact's counts from get#HempOverview (src/overview.rs), its cards by the artifact's
+// name: a row gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed. An
+// artifact the answer has no card for keeps empty counts.
+function overview(hemp) {
+    const cards = {}
+    for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
+    return groups().map(group =>
+        Object.assign({}, group, {
+            artifacts: group.artifacts.map(row => {
+                const card = cards[row.name] || {}
+                return Object.assign({}, row, {
+                    count: card.count == null ? "" : String(card.count),
+                    countText: card.countText || "",
+                    coverageText: card.coverageText || "",
+                    splitText: card.splitText || "",
+                    dimmed: !!card.dimmed
+                })
+            })
+        })
+    )
+}
+
+;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, phase, groups, overview})

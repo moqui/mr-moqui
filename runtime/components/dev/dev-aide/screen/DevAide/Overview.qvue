@@ -1,0 +1,251 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Overview's map (plans/Dev-HEMP.md 6, H8): the book's artifact diagram for one component on m-pan-zoom, its fixed
+    places (moqui.devAide.pure.hempMap, /devstatic/DevAide.js) with the group boxes and the book's arrows in one SVG layer
+    under the cards. A card is an artifact type with its count and coverage line (Overview.xml's overview transition,
+    OverviewServices.get#HempOverview) in its role's colours, the role's short form on it and spelled out in the legend;
+    selecting it opens its screen, or its section of the book where Dev AIDE has no screen yet. The header has the
+    component picker, Publish and the restart a change waits for. Below 600 px the page is the list twin,
+    OverviewList.xml. -->
+<template><div class="m-dev-overview" id="DevOverview">
+    <m-dynamic-container v-if="narrow" id="OverviewList" :url="listUrl"></m-dynamic-container>
+    <template v-else>
+        <div class="row items-center no-wrap q-gutter-sm q-mb-sm" id="OverviewHeader">
+            <div style="min-width: 14rem">
+                <m-drop-down v-if="components.length" v-model="component" name="overviewComponent" :options="components" :label="t('Component')"
+                    @update:model-value="pick"></m-drop-down>
+            </div>
+            <div class="col text-caption m-muted">
+                {{ t('The artifacts of HEMP for one component, as the book draws them: each card opens its screen, or its section of the book.') }}
+                <a :href="aboutUrl" @click.prevent="go(aboutUrl)">{{ t('About HEMP') }}</a>
+            </div>
+            <q-btn v-for="root in siteRoots" :key="root.rootId" unelevated no-caps color="primary" :loading="busy === 'publish:' + root.rootId"
+                :label="t('Publish') + ' ' + root.siteChanges + (siteRoots.length > 1 ? ' ' + t('of') + ' ' + root.label : '')"
+                @click="publish(root)"></q-btn>
+            <span v-if="loaded && hasSite && !siteRoots.length" class="m-muted" id="OverviewNothingToPublish">{{ t('No unpublished site changes') }}</span>
+            <span v-if="loaded && !hasSite" class="m-muted" id="OverviewNoSite">{{ t('No site component yet:') }}
+                <a href="/qapps/dev/Repositories" @click.prevent="go('/qapps/dev/Repositories')">{{ t('create one in Repositories') }}</a></span>
+        </div>
+        <q-banner v-if="restart.needed" dense class="bg-amber-2 text-black q-mb-sm" id="DevAideRestart">
+            {{ t('A change needs a restart to apply: sessions and the sim overlay are lost.') }} {{ rebuildNote }}
+            <template v-slot:action>
+                <q-btn v-if="rebuildOffered" dense flat no-caps :label="t('Rebuild')" :loading="busy === 'rebuild'" @click="rebuildNow"></q-btn>
+                <q-btn v-if="restart.state !== 'running'" dense flat no-caps :label="t('Restart')" @click="restartNow"></q-btn>
+            </template>
+        </q-banner>
+        <q-banner v-if="hemp.startStory && hemp.component" dense class="q-mb-sm m-tonal" id="OverviewStartStory">
+            {{ hemp.component }} {{ t('has no Process Story yet: start with a Process Story, the activities of its business process.') }}
+            <template v-slot:action><q-btn dense flat no-caps :label="t('Requirements')" @click="go('/qapps/dev/Requirements')"></q-btn></template>
+        </q-banner>
+        <div v-if="notes.length" class="text-caption m-muted q-mb-xs" id="OverviewNotes">{{ notes.join(' ') }}</div>
+        <div v-if="error" role="alert" class="text-negative q-pa-sm">{{ error }}</div>
+        <div v-if="!ready && !error" class="q-pa-md m-muted" id="DevOverviewLoading">{{ t('Loading the Overview…') }}</div>
+        <m-pan-zoom v-if="ready" ref="layer" class="m-dev-overview-map" height="calc(100vh - 13rem)" controls :min-zoom="0.2" :max-zoom="2"
+            :aria-label="t('The HEMP artifacts of') + ' ' + hemp.component">
+            <template v-slot:under>
+                <svg width="1" height="1" aria-hidden="true" class="m-dev-overview-lines">
+                    <defs><marker id="m-dev-hemp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9"
+                        markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"></path></marker></defs>
+                    <g v-for="group in map.groups" :key="group.title" :data-group="group.title">
+                        <rect :x="group.x" :y="group.y" :width="group.width" :height="group.height" fill="none" stroke="currentColor"
+                            stroke-opacity=".5"></rect>
+                        <text :x="group.x + group.width / 2" :y="group.y + group.height - 12" text-anchor="middle" font-weight="bold"
+                            font-size="16" fill="currentColor" fill-opacity=".8">{{ group.title }}</text>
+                    </g>
+                    <line :x1="map.separator[0][0]" :y1="map.separator[0][1]" :x2="map.separator[1][0]" :y2="map.separator[1][1]"
+                        stroke="currentColor" stroke-opacity=".5" stroke-dasharray="7 4"></line>
+                    <path v-for="arrow in map.arrows" :key="arrow.from + '>' + arrow.to" :d="arrowPath(arrow)" fill="none" stroke="currentColor"
+                        stroke-opacity=".75" stroke-width="1.3" :stroke-dasharray="arrow.dashed ? '5 4' : null" marker-end="url(#m-dev-hemp-arrow)"
+                        :data-arrow="arrow.from + ' > ' + arrow.to"></path>
+                    <path :d="joinPath" fill="none" stroke="currentColor" stroke-opacity=".75" stroke-width="1.3" data-join="and"></path>
+                </svg>
+            </template>
+            <!-- the map's whole extent, so Fit takes in the group boxes the SVG draws -->
+            <div class="absolute" :style="place({ x: 0, y: 0, width: map.width, height: map.height })" style="pointer-events: none"></div>
+            <div class="m-dev-overview-legend absolute" :style="place(map.legend)" id="OverviewLegend">
+                <div class="text-subtitle2 text-weight-bold q-mb-xs">{{ t('Primary roles') }}</div>
+                <div v-for="role in map.roles" :key="role.key" class="row items-center no-wrap q-mb-xs" :data-role="role.key">
+                    <span class="m-dev-hemp-role" :style="{ background: role.fill, color: role.ink, borderColor: role.ink }">{{ role.key }}</span>
+                    <span class="q-ml-sm">{{ t(role.name) }}</span>
+                </div>
+            </div>
+            <div v-for="card in cards" :key="card.name" class="m-dev-hemp-card absolute" :class="{ 'm-dev-hemp-dimmed': card.dimmed }"
+                :style="cardStyle(card)" role="link" tabindex="0" data-no-pan :data-card="card.name" :aria-label="label(card)" :title="label(card)"
+                @click="go(card.url)" @keydown.enter="go(card.url)">
+                <div class="row no-wrap items-start">
+                    <div class="col text-weight-bold ellipsis m-dev-hemp-name">{{ t(card.name) }}</div>
+                    <a v-if="card.hasScreen && card.bookUrl" class="m-dev-hemp-about" :href="card.bookUrl" :aria-label="t('About') + ' ' + card.name"
+                        @click.stop.prevent="go(card.bookUrl)"><q-icon name="sym_o_help" size="16px"></q-icon></a>
+                    <span class="m-dev-hemp-role q-ml-xs" :style="{ borderColor: card.ink }">{{ card.role }}</span>
+                </div>
+                <div class="m-dev-hemp-count ellipsis">{{ card.countText }}</div>
+                <div class="m-dev-hemp-coverage">{{ card.coverageText }}</div>
+            </div>
+        </m-pan-zoom>
+    </template>
+</div></template>
+
+<script>
+module.exports = {
+    inject: { mScreen: { default: null } },
+    data() {
+        return { ready: false, loaded: false, error: '', busy: '', component: '', hemp: {}, groups: [], siteRoots: [], hasSite: true,
+            restart: { needed: false }, map: null, requestNumber: 0 };
+    },
+    computed: {
+        base() { return (this.mScreen && this.mScreen.path) || '/qapps/dev/Overview'; },
+        asked() { return ((this.mScreen && this.mScreen.parameters) || {}).component || ''; },
+        narrow() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
+        listUrl() {
+            const shown = this.component || this.asked;
+            return this.base.replace(/Overview$/, 'OverviewList') + (shown ? '?component=' + encodeURIComponent(shown) : '');
+        },
+        aboutUrl() { return '/qapps/dev/Book/The-Story-of-HEMP.md'; },
+        components() { return (this.hemp.components || []).map((item) => ({ value: item.value, label: item.label + (item.site ? ' (site)' : '') })); },
+        rows() { return [].concat(...this.groups.map((group) => group.artifacts || [])); },
+        cards() { return this.map ? this.pure().hempCards(this.map, this.rows) : []; },
+        joinPath() { return this.map ? this.pure().hempJoinPath(this.map.join) : ''; },
+        rebuildState() {
+            return { needed: !!this.restart.rebuildNeeded, available: !!this.restart.available, state: this.restart.state, exitStatus: this.restart.exitStatus };
+        },
+        rebuildNote() { return this.map ? this.pure().rebuildNote(this.rebuildState) : ''; },
+        rebuildOffered() { return this.map ? this.pure().rebuildOffered(this.rebuildState) : false; },
+        notes() {
+            const notes = [];
+            const reached = this.hemp.reached || [];
+            if (this.hemp.site && reached.length > 1) notes.push(this.t('Counted for the site component: its stories and those they lead to in') + ' ' + reached.slice(1).join(', ') + '.');
+            if ((this.hemp.notLoaded || []).length) notes.push(this.t('Not loaded, so not counted:') + ' ' + this.hemp.notLoaded.join(', ') + '.');
+            if (this.loaded && !this.hemp.indexed) notes.push(this.t('The artifact index is being built: what is built from the designs is counted once it is.'));
+            return notes;
+        }
+    },
+    watch: {
+        asked() { if (this.ready) this.load(); },
+        narrow(now) { if (!now) this.start(); }
+    },
+    mounted() {
+        this.addStyle();
+        if (!this.narrow) this.start();
+    },
+    methods: {
+        // the map's places and m-pan-zoom (/devstatic/DevAide.js, /js/WebrootCode.js), once, then the counts
+        start() {
+            const moqui = window.moqui;
+            if (this.starting) return;
+            this.starting = true;
+            moqui.loadScript('/devstatic/DevAide.js', null, () => !!(moqui.devAide && moqui.devAide.pure && moqui.devAide.pure.hempMap))
+                .then(() => moqui.loadScript('/js/WebrootCode.js', null, () => !!(moqui.codeEditor && moqui.codeEditor.components)))
+                .then(() => { this.map = moqui.devAide.pure.hempMap; this.ready = true; return this.load(); })
+                .catch((err) => { this.error = this.t('The Overview could not load:') + ' ' + ((err && err.message) || err); });
+        },
+        t(text) { return window.moqui.l10n ? window.moqui.l10n.localize(text) : text; },
+        pure() { return window.moqui.devAide.pure; },
+        url(name) { return this.base + '/' + name; },
+        go(url) { if (url) this.$root.setUrl(url); },
+        place(box) { return { left: box.x + 'px', top: box.y + 'px', width: box.width + 'px', height: box.height + 'px' }; },
+        cardStyle(card) { return Object.assign(this.place(card), { background: card.fill, color: card.ink, borderColor: card.ink }); },
+        arrowPath(arrow) { return this.pure().hempArrowPath(arrow); },
+        label(card) {
+            return [card.name + ', ' + this.t('made by') + ' ' + card.roleName, card.countText, card.coverageText,
+                card.splitText ? this.t('By component:') + ' ' + card.splitText : ''].filter((part) => part).join('. ');
+        },
+        // the map's width in the frame, its top in view: the cards stay readable, and Fit shows it whole
+        fitWidth() {
+            const layer = this.$refs.layer;
+            if (!layer || !this.map) return;
+            const size = layer.size();
+            const k = Math.max(0.3, Math.min(1, (size.width - 24) / this.map.width));
+            layer.setView({ x: Math.max(12, (size.width - this.map.width * k) / 2), y: 8, k });
+        },
+        async load() {
+            const serial = ++this.requestNumber;
+            this.error = '';
+            try {
+                const result = await window.moqui.request(this.url('overview'), { params: this.asked ? { component: this.asked } : {} });
+                if (serial !== this.requestNumber) return;
+                const data = result.json || {};
+                this.hemp = data.hemp || {};
+                this.groups = data.groups || [];
+                this.siteRoots = data.siteRoots || [];
+                this.hasSite = !!data.hasSite;
+                this.restart = data.restart || { needed: false };
+                this.component = this.hemp.component || '';
+                this.loaded = true;
+                this.$nextTick(() => this.fitWidth());
+            } catch (err) {
+                if (serial === this.requestNumber) this.error = this.pure().errorText(err);
+            }
+        },
+        pick(value) {
+            if (!value || value === this.asked) return;
+            this.$root.setUrl(this.base + '?component=' + encodeURIComponent(value));
+        },
+        confirm(title, message) {
+            return new Promise((resolve) => this.$q.dialog({ title, message, cancel: true, persistent: false }).onOk(() => resolve(true)).onCancel(() => resolve(false)));
+        },
+        async post(name, params) {
+            const result = await window.moqui.request(this.url(name), { method: 'POST', params: params || {} });
+            const json = result.json || {};
+            window.moqui.notifyMessages(json.messageInfos, json.errors, json.validationErrors);
+            return json;
+        },
+        async publish(root) {
+            const ok = await this.confirm(this.t('Publish the site\'s changes'),
+                this.t('Commit and push the') + ' ' + root.siteChanges + ' ' + this.t('changed files of') + ' ' + root.label + this.t('\'s site component?'));
+            if (!ok) return;
+            this.busy = 'publish:' + root.rootId;
+            try {
+                const answer = await this.post('publish', { rootId: root.rootId });
+                window.moqui.notifyMessages([{ message: answer.message || this.t('Published'), type: answer.published ? 'success' : 'warning' }]);
+                await this.load();
+            } catch (err) { window.moqui.handleAjaxError(err); } finally { this.busy = ''; }
+        },
+        async rebuildNow() {
+            if (!(await this.confirm(this.t('Rebuild?'), this.t('./moq build runs in a terminal on this machine; restart once it succeeds.')))) return;
+            this.busy = 'rebuild';
+            try {
+                const answer = await this.post('rebuild');
+                if (answer.sessionId) window.moqui.notifyMessages([{ message: this.t('Building in the Terminal:') + ' ' + answer.command, type: 'info', link: '/qapps/Terminal' }]);
+                await this.load();
+            } catch (err) { window.moqui.handleAjaxError(err); } finally { this.busy = ''; }
+        },
+        async restartNow() {
+            if (!(await this.confirm(this.t('Restart the server?'), this.t('Sessions and the sim overlay are lost; the open tabs come back.')))) return;
+            try {
+                await this.post('restart');
+                window.moqui.notifyMessages([{ message: this.t('Restarting: the server comes back in a few seconds'), type: 'warning' }]);
+                this.restart = { needed: false };
+            } catch (err) { window.moqui.handleAjaxError(err); }
+        },
+        addStyle() {
+            if (document.getElementById('m-dev-overview-style')) return;
+            const style = document.createElement('style');
+            style.id = 'm-dev-overview-style';
+            style.textContent = '.m-dev-overview-map{min-height:28rem;border:1px solid var(--m-border,rgba(0,0,0,.12));border-radius:6px}' +
+                '.m-dev-hemp-card{box-sizing:border-box;border:1px solid;border-radius:6px;padding:6px 8px;cursor:pointer;line-height:1.3;' +
+                'box-shadow:0 1px 2px rgba(0,0,0,.08);transition:box-shadow .15s}' +
+                '.m-dev-hemp-card:hover,.m-dev-hemp-card:focus-visible{box-shadow:0 2px 8px rgba(0,0,0,.25);outline:none}' +
+                '.m-dev-hemp-card:focus-visible{outline:2px solid currentColor;outline-offset:2px}' +
+                '.m-dev-hemp-dimmed{opacity:.45;border-style:dashed}' +
+                '.m-dev-hemp-name{font-size:14px}.m-dev-hemp-count{font-size:13px;margin-top:2px}' +
+                '.m-dev-hemp-coverage{font-size:12px;opacity:.85;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+                '.m-dev-hemp-role{display:inline-block;min-width:2.1em;text-align:center;font-size:11px;font-weight:700;line-height:16px;' +
+                'padding:0 4px;border:1px solid;border-radius:8px}' +
+                '.m-dev-hemp-about{color:inherit;opacity:.7;line-height:16px}.m-dev-hemp-about:hover{opacity:1}' +
+                '.m-dev-overview-legend{box-sizing:border-box;border:1px solid currentColor;border-radius:4px;padding:10px 14px;font-size:14px}';
+            document.head.appendChild(style);
+        }
+    }
+};
+</script>
