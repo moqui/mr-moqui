@@ -64,7 +64,7 @@ Code is cited by function or section name where it has one, since line numbers m
 | H29 | The links are a registry (§3.3): for each, its reference type (all prefixed `hemp-`), what it is from and to, the file it is written in, its flow, whether a tag mirrors it and whether a state counts it. The schema, the extractor, the coverage lines and the trace are made from it. | Proposed 2026-12-05. The first draft listed twelve types in a parenthesis, with none for an experience paragraph, a requirement statement or the Screen Flow, and `implements` is already a service interface's reference type. |
 | H30 | What is built from a design carries a tag: a comment that is `hemp:` and the reference of the design item, in the screen, form, service, ECA rule, entity, field, data file, spec or code file made for it, when that file is in a component the user can write. The HEMP file still holds the link; the check holds the two equal. Usage links (a field's Data Mapping, an overlap's upstream screen) are in the HEMP file only (§3.4). | Decided with the user, 2026-12-05: tags in every implementation artifact, for the built-for links. Rust, `.qvue` and client JavaScript are not in the index, and a file read with no tool at hand should say what it is for. |
 | H31 | From code to its requirements and from a requirement to its code is one query, with no server: `moqui refs <name> --hemp`, the `artifact` tool's `trace`, and the Browser's Trace, all walking the registry's flow in one direction. `moqui check --hemp` reports a broken link or tag, a link without its tag and a tag without its link (§3.5). | Proposed 2026-12-05. The index answered "what references X" one step at a time and only for resolved references; a requirement is three or four steps from a screen. |
-| H32 | A change that breaks a link says so where it is made: a save's problems and a pull's answer list the HEMP links it broke, and the language server's rename rewrites HEMP links and tags instead of refusing the rename (§3.5). | Proposed 2026-12-05. Renaming a service in an editor nulls the link silently today, and from the renamed service "no requirements" looks the same as "lost". |
+| H32 | A change that breaks a link says so where it is made: a save's problems and a pull's answer list the HEMP links it broke, and the language server's rename rewrites the HEMP links that name the renamed artifact instead of refusing the rename; a tag needs no edit, as it names a HEMP item and stays with its element (§3.5). | Proposed 2026-12-05. Renaming a service in an editor nulls the link silently today, and from the renamed service "no requirements" looks the same as "lost". |
 | H33 | Two directories of §3 are renamed so that they do not echo the component's own: `hemp/data-statement/` (was `data/`) and `hemp/scenario/` (was `test/`). | Proposed 2026-12-05. `my-site:data/Party` read as a data file, and the index has a `data` kind. |
 | H34 | The story editor takes the behaviour of Coarchy's current editor (its "Edit", `EditProcessStoryV3`), in form-lists: edit in the row, add in the last row and below a row, select rows to Cut, Copy, Copy to, Move to and Delete, paste below a row, and restore a deleted activity (its tombstone, H28); with the Full Edit's filters on actor and text. Drag to reorder, which Coarchy's editor has in a `.qvue`, stays later (§5). The Existing System screen takes Coarchy's product evaluation as its precedent: Full Gap, Partial Overlap and Full Overlap for each activity, the product being the upstream components (H11). | Proposed 2026-12-05. The first draft described the two older editors; Coarchy's own gap and overlap record went unnoticed. |
 
@@ -222,8 +222,9 @@ tree for the implementation also found:
   offer candidates only.
 - The `artifact` tool's `refs` takes 200 with a count and no `truncated`, which it gains.
 - **The language server renames only fields, services, form fields and parameters** (`rename_target` in
-  `crates/moqui-host/src/lsp_rename.rs`). H32's rewrite is for those: the `hemp-maps` links and a service's links and
-  tags, with `safety_scan` accepting the HEMP files and boards it rewrote. Screens and entities have no rename there;
+  `crates/moqui-host/src/lsp_rename.rs`). H32's rewrite is for those: the `hemp-maps` links and a service's links, with
+  `safety_scan` accepting the HEMP files and boards it rewrote; their tags need no edit (a tag names a HEMP item and
+  stays with its element). Screens and entities have no rename there;
   HEMP's own Rename and Move (P2) cover HEMP files.
 - `moqui check` collects only `.xml` files: `--hemp` also collects boards and the tagged `.rs`, `.qvue` and `.js`
   files.
@@ -528,8 +529,10 @@ The others are warnings, with the story checks of §8.
   already works out what a save removed and added (`apply` in `crates/moqui-devkit/src/index/mod.rs`); today it
   unresolves the references silently.
 - A pull: its answer lists them beside the extensions it affected.
-- The language server's rename rewrites HEMP links and tags. Without this it would refuse: it expects an attribute's
-  value to be the old short name, and its scan of every text file would find the name in a `hemp/` file or a board.
+- The language server's rename rewrites the HEMP links that name the renamed artifact. Without this it would refuse:
+  it expects an attribute's value to be the old short name, and its scan of every text file would find the name in a
+  `hemp/` file or a board. A tag needs no edit: it names a HEMP item, not the artifact it is on, and stays with its
+  element, so the index reads it from the renamed artifact.
 
 **Commits (H21).**
 
