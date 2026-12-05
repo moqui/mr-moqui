@@ -52,12 +52,23 @@ fn a_plain_url_that_is_a_screen_path_is_listed() {
     <link url="${sharedLinksText}" url-type="plain" text="Not the map"/>
     <link url="${sharedLinks['Stores/StoreGroups']}" text="Default type"/>
     <link url="//People/Person" url-type="screen" text="Screen type"/>
-</widgets></screen>"#;
+</widgets>
+<transition name="go">
+    <conditional-response url="//People/Person" url-type="plain"><condition><expression>a</expression></condition></conditional-response>
+    <default-response url="${sharedLinks['People/Person']}" url-type="plain"/>
+    <error-response url="//Marketing/Lists" url-type="plain"/>
+</transition>
+<transition name="away">
+    <default-response url="https://example.test/done" url-type="plain"/>
+    <error-response url="//People/Person"/>
+</transition>
+</screen>"#;
     let file = super::lint_screen_text(std::path::Path::new("Links.xml"), text)
         .unwrap()
         .unwrap();
     let lines: Vec<u32> = file.plain_screen_links.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [2, 3, 4, 5], "{:?}", file.plain_screen_links);
+    // a transition's responses with a plain screen path, as the widgets'; another plain url and a screen-path one are not
+    assert_eq!(lines, [2, 3, 4, 5, 15, 16, 17], "{:?}", file.plain_screen_links);
     assert!(
         file.plain_screen_links[1].1.contains("reads sharedLinks"),
         "{:?}",

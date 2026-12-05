@@ -764,14 +764,23 @@ fn scan_client_context(node: &MNode, file: &mut FileReport) {
 /// `screen` (or the default `transition`) url resolves.
 const SCREEN_LINK_MAPS: &[&str] = &["sharedLinks", "appLinks", "linkBase"];
 
-/// `plain-screen-link` (BOSS PPL-UI-001): each `link` and `image` with `url-type="plain"` whose `url` is decidably a
-/// screen path: a literal `//Name` (the first name holds no `.` or `:` and is not `localhost`, so not a protocol-relative
-/// host), or a `${}` expression that reads one of [`SCREEN_LINK_MAPS`]. A plain url is written as it is, and the browser
-/// takes `//People/Person` for the host `People`.
+/// The elements whose `url` takes a `url-type`: the widgets and a transition's responses.
+const URL_TYPED: &[&str] = &[
+    "link",
+    "image",
+    "default-response",
+    "conditional-response",
+    "error-response",
+];
+
+/// `plain-screen-link` (BOSS PPL-UI-001): each `link`, `image` and transition response with `url-type="plain"` whose
+/// `url` is decidably a screen path: a literal `//Name` (the first name holds no `.` or `:` and is not `localhost`, so not
+/// a protocol-relative host), or a `${}` expression that reads one of [`SCREEN_LINK_MAPS`]. A plain url is written as it
+/// is, and the browser takes `//People/Person` for the host `People` (a response redirects there).
 fn scan_plain_screen_links(node: &MNode, file: &mut FileReport) {
     for child in node.child_iter() {
         let name = child.name();
-        if matches!(name.as_str(), "link" | "image") && child.attribute("url-type").as_deref() == Some("plain") {
+        if URL_TYPED.contains(&name.as_str()) && child.attribute("url-type").as_deref() == Some("plain") {
             let url = child.attribute("url").unwrap_or_default();
             let literal = url.strip_prefix("//").and_then(|rest| {
                 let first = rest.split(['/', '?', '#']).next().unwrap_or("");
