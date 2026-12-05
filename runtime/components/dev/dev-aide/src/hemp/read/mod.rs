@@ -37,7 +37,7 @@ mod files;
 mod links;
 
 pub(crate) use files::activities_naming;
-pub(crate) use links::{incoming_links, tags_naming};
+pub(crate) use links::{incoming_links, tagged_references, tags_naming};
 
 use super::{child_text, outline_of, qualified, read_file, read_only_reason, scope, set_of, sets, Set};
 use crate::tier::Tier;

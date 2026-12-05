@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Test Scenarios" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Review › Test Scenario (plans/Dev-HEMP.md §7.5): a component's High Level Test Scenarios,
+        scenario/(Story).xml, each a step for each activity of its story; Save as spec, which writes a spec skeleton with
+        its tags and the scenario's spec link together; and the component's specs, its Low Level (Task) Test Scenarios,
+        below them.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/TestScenarios.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/TestScenarios/Links.xml"/>
+    <link type="code" file="src/hemp/scenario.rs"/>
+    <section id="sw3nd" title="High Level Test Scenarios">
+        <element id="e9lst" kind="table" label="Test scenarios">
+            <shows>each scenario's title, its story, its step count and its spec</shows>
+            <interaction>a scenario opened</interaction>
+            <response>its steps</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#ScenarioRows"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
+        </element>
+        <element id="e1wq8" kind="form" label="Create scenario">
+            <shows>the component's stories that have no scenario yet</shows>
+            <interaction>a story picked, a title given, Create clicked</interaction>
+            <response>scenario/(Story).xml made with a step for each activity of the story, each testing it</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#NewScenario"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#createScenario:any"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
+        </element>
+    </section>
+    <section id="sq4mx" title="A scenario">
+        <element id="e6hz4" kind="table" label="Steps">
+            <shows>the steps in order, each with the activities it tests and whether the spec has its feature</shows>
+            <interaction>a step changed and Save clicked; Activities; Move up, Move down, Delete; a new step added below
+                with the activity it tests</interaction>
+            <response>the scenario saved, given its hash as read</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#updateStep:any"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
+        </element>
+        <element id="e2s7j" kind="button" label="Save as spec">
+            <shows>the spec's name, test/(name).spec.js in the scenario's component</shows>
+            <interaction>Save as spec clicked</interaction>
+            <response>the spec made, or added to, with a feature for each step it has none of, ignored until its test is
+                written, each tagged with its step and the spec's top with the scenario; and the scenario's spec link; in
+                one change</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#SaveSpec"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#saveSpec:any"/>
+            <link type="designs" ref="story/ReviewImplementation#aunsc"/>
+            <link type="designs" ref="story/ReviewImplementation#ase51"/>
+        </element>
+    </section>
+    <section id="slw9t" title="Low Level (Task) Test Scenarios">
+        <element id="e4spc" kind="table" label="Specs">
+            <shows>the component's specs from its test/ directory, each with its suite (regression, acceptance, the
+                security proofs) and the scenarios that name it, and its text in the Workspace</shows>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#SpecRows"/>
+            <link type="designs" ref="story/ReviewImplementation#ase51"/>
+        </element>
+    </section>
+</screen-outline>

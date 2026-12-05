@@ -153,6 +153,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="concept" from="linkParams.concept"><default-field><hidden/></default-field></field>
                     <field name="outline" from="linkParams.outline"><default-field><hidden/></default-field></field>
                     <field name="interface" from="linkParams.interface"><default-field><hidden/></default-field></field>
+                    <!-- Review › Test Scenarios' own -->
+                    <field name="scenario" from="linkParams.scenario"><default-field><hidden/></default-field></field>
                     <field name="activity"><default-field title="Link an activity" tooltip="Search the sentences of the stories"><drop-down allow-empty="true">
                         <dynamic-options transition="activityChoices" server-search="true" min-length="0"
                             parameter-map="{component: linkParams.component, rootId: linkParams.rootId}"/></drop-down></default-field></field>

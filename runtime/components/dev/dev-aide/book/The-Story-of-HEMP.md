@@ -151,9 +151,11 @@ system interface designs.
 With comprehensive testing done by QA Technician, other roles can reduce their efforts to spot review and testing,
 except for the Expert User who should review everything from a user perspective for acceptance of delivery.
 
-**In Dev AIDE.** This is [Review](/qapps/dev/Review). The implementation review will record for each activity whether
-it is functionally supported and whether it is accepted, and the high level test scenarios will be listed with the
-component's specs, the low level ones, below them.
+**In Dev AIDE.** This is [Review](/qapps/dev/Review). The [Implementation Review](/qapps/dev/Review/Implementation)
+records, round by round, whether each activity of a story is functionally supported and whether Expert User accepts it,
+each mark with who and when, and the activity's state follows it. The high level test scenarios are on [Test
+Scenario](/qapps/dev/Review/TestScenarios), each saved as a spec to write the tests in, with the component's specs, the
+low level ones, below them ([7. Implementation](Implementation.md#quality-assurance)).
 
 This completes the story of HEMP. The activities described here tell you what to do (the requirements of HEMP), now
 we’ll go over how to do them (the design of HEMP).
