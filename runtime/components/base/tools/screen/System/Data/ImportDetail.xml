@@ -156,8 +156,8 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-toolbar>
                                 <link url="." text="Rows that need attention" link-type="anchor-button" icon="sym_o_report" condition="!onlyErrors" parameter-map="{targetId:targetId, operationKey:operationKey, errorsOnly:true, pageIndex:''}"/>
                                 <link url="." text="All rows" link-type="anchor-button" icon="sym_o_list" condition="onlyErrors" parameter-map="{targetId:targetId, operationKey:operationKey, errorsOnly:'', pageIndex:''}"/>
-                                <link url="results" text="All results CSV" link-type="anchor-button" icon="sym_o_download" parameter-map="{targetId:targetId, operationKey:operationKey, errorsOnly:false}"/>
-                                <link url="results" text="Error CSV" link-type="anchor-button" icon="sym_o_download" parameter-map="{targetId:targetId, operationKey:operationKey, errorsOnly:true}"/>
+                                <link url="results" text="All results CSV" link-type="anchor-button" icon="sym_o_download" target-window="_blank" parameter-map="{targetId:targetId, operationKey:operationKey, errorsOnly:false}"/>
+                                <link url="results" text="Error CSV" link-type="anchor-button" icon="sym_o_download" target-window="_blank" parameter-map="{targetId:targetId, operationKey:operationKey, errorsOnly:true}"/>
                             </box-toolbar>
                             <box-body>
                                 <section name="RetrySection" condition="canRetry">
