@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     each description is edited, given the upstream screens and services that do it (picked from the artifact index,
     by their exact ids), deleted (a tombstone) and restored. The descriptions are hemp/analysis/(Story).xml, made by its
     first one. Every write is one operation of HempServices with the file's hash as read; an upstream set is read only
-    (the upstream lock, D17). XML form-lists and dialogs, so the terminal has it too (H7). -->
+    (the upstream lock, D17), its actions shown disabled with the reason. XML form-lists and dialogs, so the terminal has it too (H7). -->
 <!-- hemp: dev-aide:outline/ExistingSystem -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overlaps and Gaps" default-menu-index="2">
@@ -70,6 +70,8 @@ along with this software (see the LICENSE.md file). If not, see
         </if>
         <set field="storyShown" from="analysis.story || ''"/>
         <set field="readOnly" from="!!analysis.readOnly" type="Boolean"/>
+        <!-- a read only set's actions are shown disabled with why (Practices-App-Dev 5), and the services refuse them -->
+        <set field="readOnlyMessage" from="analysis.readOnlyReason || 'This component is read only for you'"/>
         <set field="analysisHash" from="analysis.hash || ''"/>
         <set field="activityRows" from="analysis.rows || []"/>
         <set field="itemRows" from="analysis.items || []"/>
@@ -110,6 +112,10 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Read only: ${analysis.readOnlyReason}" condition="readOnly" style="m-muted" id="ExistingSystemReadOnly"/>
 
             <label type="h6" text="Activities of ${analysis.title}"/>
+            <!-- a row selection's action has no disabled form: for a read only set the selection is left out and its
+                action shown here, disabled with why -->
+            <link url="." text="Describe the selected" condition="readOnly" disable-condition="readOnly"
+                    disable-message="${readOnlyMessage}" id="ExistingSystemDescribeDisabled"/>
             <form-list name="ExistingSystemActivities" list="activityRows" skip-form="true" paginate="false">
                 <row-actions>
                     <set field="stateColor" from="stateColors[state] || 'grey'"/>
@@ -160,7 +166,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="text"><default-field title="Description"><display/></default-field></field>
                     <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream screens and services"><display/></default-field></field>
                     <field name="actions"><default-field title="">
-                        <container-dialog id="ExistingSystemEdit_${id}" button-text="Edit" title="Edit the description" condition="!readOnly &amp;&amp; !removed">
+                        <container-dialog id="ExistingSystemEdit_${id}" button-text="Edit" title="Edit the description" condition="!removed" disable-condition="readOnly" disable-message="${readOnlyMessage}">
                             <form-single name="ExistingSystemEdit" transition="updateItem">
                                 <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
                                 <field name="rootId"><default-field><hidden/></default-field></field>
@@ -175,7 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Save description"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
-                        <container-dialog id="ExistingSystemUpstream_${id}" button-text="Upstream" title="The upstream screens and services that do it" condition="!readOnly &amp;&amp; !removed &amp;&amp; overlaps">
+                        <container-dialog id="ExistingSystemUpstream_${id}" button-text="Upstream" title="The upstream screens and services that do it" condition="!removed &amp;&amp; overlaps" disable-condition="readOnly" disable-message="${readOnlyMessage}">
                             <form-single name="ExistingSystemAddExisting" transition="addExisting">
                                 <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
                                 <field name="rootId"><default-field><hidden/></default-field></field>
@@ -197,10 +203,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
-                        <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form" condition="!readOnly &amp;&amp; !removed"
+                        <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form" condition="!removed" disable-condition="readOnly" disable-message="${readOnlyMessage}"
                                 confirmation="Delete the ${kindText} of activities ${activityNumbers}? It stays in the file as deleted, to restore."
                                 parameter-map="{component: componentShown, rootId: rootId, story: storyShown, hash: analysisHash, reference: reference}"/>
-                        <link url="restoreItem" text="Restore" link-type="hidden-form" condition="!readOnly &amp;&amp; removed"
+                        <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed" disable-condition="readOnly" disable-message="${readOnlyMessage}"
                                 parameter-map="{component: componentShown, rootId: rootId, story: storyShown, hash: analysisHash, reference: reference}"/>
                     </default-field></field>
                     <columns type="mobile">

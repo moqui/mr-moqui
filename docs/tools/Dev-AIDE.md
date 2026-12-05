@@ -162,7 +162,7 @@ selected for an overlap, a partial overlap, a gap or no system interaction with 
 Edit (kind, text, the activities it covers), Upstream (the screens and services that do an overlap, picked from the
 artifact index's search by their exact ids, at most 20 a search; only the upstream components', since a site
 component's artifact is left out of the search and refused by the services), Delete (a tombstone) and Restore. An
-upstream set is read only. The descriptions are `hemp/analysis/<Story>.xml`, made by the first one with the story it is named for, each
+upstream set is read only: its actions are shown disabled with the reason. The descriptions are `hemp/analysis/<Story>.xml`, made by the first one with the story it is named for, each
 an `<overlap>` (`extent="partial"`) or `<gap>` (`kind="no-system-interaction"`) with `analysed` links to its activities
 and an overlap's `existing` links. The services are in `HempServices.xml` (`src/hemp/analysis.rs`):
 `get#HempAnalysis` (view tier), `create#HempAnalysisItem` and `update#HempAnalysisItem` (extend tier for a site
