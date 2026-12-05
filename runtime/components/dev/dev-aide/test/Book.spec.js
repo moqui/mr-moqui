@@ -1,0 +1,161 @@
+// The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9): every relative link of a chapter opens a chapter, a heading of one
+// or a figure of the book; every Dev AIDE screen the book links to exists, unless README.md's table of the artifacts
+// marks it planned; and the Book screen shows a chapter with the contents and finds a search's lines, in one render.
+// Run: ./moq test dev-aide --spec Book
+const BOOK_JS = "component://dev-aide/service/org/moqui/devaide/Book.js"
+const DEV_AIDE = "component://dev-aide/screen/DevAide.xml"
+const book = () => ec.resource.script(BOOK_JS)
+
+// The links of a markdown text outside its code blocks and code spans: [text](href) and ![alt](src), each href.
+function linksOf(text) {
+    const out = []
+    let fence = false
+    for (const line of String(text || "").split("\n")) {
+        if (/^ {0,3}(```|~~~)/.test(line)) fence = !fence
+        if (fence) continue
+        const prose = line.replace(/`[^`]*`/g, "")
+        for (const match of prose.matchAll(/!?\[[^\]]*\]\(([^)\s]+)\)/g)) out.push(match[1])
+    }
+    return out
+}
+
+// The problem of a relative link from the chapter `from`, or "" when it opens a chapter, a heading of one or a figure.
+function relativeProblem(from, href) {
+    const lib = book()
+    const cut = href.indexOf("#")
+    const path = cut < 0 ? href : href.slice(0, cut)
+    const anchor = cut < 0 ? "" : href.slice(cut + 1)
+    if (path.startsWith("figures/")) {
+        return lib.figureLocation(path.slice("figures/".length)) && !anchor ? "" : from + ": " + href + " is no figure"
+    }
+    const target = lib.chapter(path || from)
+    if (!target) return from + ": " + href + " is no chapter of the book"
+    if (anchor && !lib.headings(target.text).some(heading => heading.id === anchor)) {
+        return from + ": " + href + " is no heading of " + target.file
+    }
+    return ""
+}
+
+// The screen location of a Dev AIDE path (Artifacts/Browse): each name a subscreens-item of the screen above or a file
+// in the directory named for it; null when a name is neither.
+function screenOf(path) {
+    let location = DEV_AIDE
+    for (const name of path.split("/").filter(part => part)) {
+        const text = ec.resource.getLocationText(location) || ""
+        const item = [...text.matchAll(/<subscreens-item\s[^>]*>/g)]
+            .map(match => match[0])
+            .find(tag => tag.includes('name="' + name + '"'))
+        const declared = item && (item.match(/location="([^"]+)"/) || [])[1]
+        const inDirectory = location.replace(/\.xml$/, "/") + name + ".xml"
+        if (declared) location = declared
+        else if (ec.resource.getLocationReference(inDirectory).getExists()) location = inDirectory
+        else return null
+    }
+    return location
+}
+
+spec({
+    setupSpec() {
+        login("john.doe")
+    }
+})
+
+feature("every relative link of the book opens a chapter, a heading of one or a figure", {
+    when() {
+        const lib = book()
+        problems = []
+        linkCount = 0
+        for (const entry of lib.CHAPTERS) {
+            const chapter = lib.chapter(entry.file)
+            if (!chapter.text) problems.push(entry.file + " is empty or missing")
+            for (const href of linksOf(chapter.text)) {
+                if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("/")) continue
+                linkCount++
+                const problem = relativeProblem(entry.file, href)
+                if (problem) problems.push(problem)
+            }
+        }
+        readmeLinks = linksOf(lib.chapter("README.md").text)
+        unlisted = lib.CHAPTERS.filter(entry => entry.file !== "README.md" && !readmeLinks.includes(entry.file)).map(
+            entry => entry.file
+        )
+    },
+    then() {
+        problems.join("; ") == ""
+        linkCount > 30
+        // the contents beside the text and the README's contents name the same chapters
+        unlisted.join(", ") == ""
+    }
+})
+
+feature("every Dev AIDE screen the book links to exists, unless the README marks it planned", {
+    when() {
+        const lib = book()
+        const readme = lib.chapter("README.md").text
+        planned = new Set(
+            readme
+                .split("\n")
+                .filter(line => /\|\s*planned\s*\|\s*$/.test(line))
+                .flatMap(line => linksOf(line))
+        )
+        missing = []
+        checked = 0
+        for (const entry of lib.CHAPTERS) {
+            for (const href of linksOf(lib.chapter(entry.file).text)) {
+                if (!href.startsWith("/qapps/dev")) continue
+                const path = href.slice("/qapps/dev".length).split(/[?#]/)[0]
+                checked++
+                if (!screenOf(path) && !planned.has(href)) missing.push(entry.file + ": " + href)
+            }
+        }
+        bookScreen = screenOf("Book")
+        noScreen = screenOf("No/Such/Screen")
+    },
+    then() {
+        missing.join("; ") == ""
+        checked > 10
+        bookScreen == "component://dev-aide/screen/DevAide/Book.xml"
+        noScreen == null
+    }
+})
+
+feature("a figure is found by its file name only, and Search finds the chapters' lines", {
+    when() {
+        const lib = book()
+        figure = lib.figureLocation("GroupMilestoneWireframe1.svg")
+        outside = lib.figureLocation("../README.md")
+        notImage = lib.figureLocation("README.md")
+        found = lib.search("idea to incorporate", 50)
+        none = lib.search("no line of the book says this", 50)
+        anchors = lib.headings(lib.chapter("Gathering-Requirements.md").text).map(heading => heading.id)
+    },
+    then() {
+        figure == "component://dev-aide/book/figures/GroupMilestoneWireframe1.svg"
+        outside == null
+        notImage == null
+        found.length > 3
+        found.every(line => line.line.toLowerCase().includes("idea to incorporate"))
+        found.some(
+            line => line.file == "Gathering-Requirements.md" && line.heading == "Requirement statement and idea to incorporate"
+        )
+        none.length == 0
+        anchors.includes("business-case")
+        anchors.includes("writing-and-reviewing-the-how")
+    }
+})
+
+feature("the Book shows a chapter with the contents, the release and a search's lines", {
+    expect() {
+        const page = ec.screen
+            .makeTest()
+            .rootScreen(DEV_AIDE)
+            .render("Book/Gathering-Requirements.md", {query: "idea to incorporate"}, null)
+        page.status == 200 && page.errorMessages.length == 0
+        !page.output.includes("Error rendering") && !page.output.includes("Exception in render")
+        page.output.includes("BookText")
+        page.output.includes("Requirement statement and idea to incorporate")
+        page.output.includes("Appendix: Examples")
+        page.output.includes("Released with MR Moqui " + ec.factory.moquiVersion)
+        page.output.includes("lines with idea to incorporate")
+    }
+})
