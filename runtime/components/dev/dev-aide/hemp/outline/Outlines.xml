@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Screen Outlines" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>User Interface Design › Screen Outline (plans/Dev-HEMP.md §7.2, H20): a component's outlines in
+        hemp/outline/, each with the state of its screen, and the outline picked edited below the list: its sections,
+        elements and fields with their links, Create screen and Finish, and its attached wireframes. Its phase page is
+        the Phase page outline.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml"/>
+    <link type="code" file="src/hemp/outline.rs"/>
+    <section id="sz1yl" title="Head">
+        <element id="ez6a0" kind="form" label="Component">
+            <shows>the component, the site component unless another is picked; the outlines' directory or the outline's
+                file with Text, and why it is read only for an upstream component</shows>
+            <interaction>a component picked and Show</interaction>
+            <response>the page shows that component's outlines</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+        </element>
+        <element id="e5x36" kind="button" label="About Screen Outlines">
+            <shows>the help link named for the screen's artifact</shows>
+            <interaction>clicked</interaction>
+            <response>the book's section on the screen outline in a dialog, with Open in Book</response>
+            <link type="target" ref="outline/Book"/>
+        </element>
+        <element id="evg2j" kind="button" label="New outline">
+            <interaction>the screen's title recorded and Add clicked</interaction>
+            <response>outline/(Name).xml made, named for the title, and shown below the list</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="designs" ref="story/DesignUserInterface#a8c3m"/>
+        </element>
+    </section>
+    <section id="sayzv" title="Outlines">
+        <element id="ecfe3" kind="table" label="Outlines of the component">
+            <shows>each outline's title, its counts of sections, elements and fields, how many activities it is based
+                on, its screen's state (no screen yet, prototype, finished, missing) and its attached images</shows>
+            <interaction>an outline's title clicked</interaction>
+            <response>the outline is shown below the list to edit</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="designs" ref="story/DesignUserInterface#amkwp"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#OutlineRows"/>
+            <field id="f2i6b" label="Outline"><description>its title, a link that shows it</description></field>
+            <field id="fhs3k" label="Contents"><description>its live sections, elements and fields</description></field>
+            <field id="faesy" label="Activities"><description>how many activities its elements design</description></field>
+            <field id="f2h0w" label="Screen"><description>the state of its screen: none, its prototype, finished, or a
+                link to a screen that is not there</description></field>
+            <field id="fqdwp" label="Images"><description>the attached wireframes beside it</description></field>
+        </element>
+    </section>
+    <section id="smool" title="The outline">
+        <element id="e1s5u" kind="label" label="Title and description">
+            <shows>the outline's title and description, with Edit</shows>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+        </element>
+        <element id="e9vw7" kind="label" label="Screen">
+            <shows>its screen's state and index id, and Open in screen builder while it is there</shows>
+            <interaction>Open in screen builder clicked</interaction>
+            <response>the screen builder opens on the screen</response>
+            <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+        </element>
+        <element id="ecrsc" kind="button" label="Create screen">
+            <shows>the component to make it in, the screen it is a subscreen of, its name, the archetype and the menu
+                title</shows>
+            <interaction>the choices made and Create screen clicked</interaction>
+            <response>a subscreen from the archetype with a box for each section and a form for each form or table
+                element, the outline's prototype link and the screen's tag written together, and the screen builder opened
+                on it</response>
+            <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#createScreen:any"/>
+        </element>
+        <element id="e6dwx" kind="button" label="Finish">
+            <interaction>clicked and confirmed</interaction>
+            <response>the prototype link becomes the implementation, once the screen is there</response>
+            <link type="designs" ref="story/DesignUserInterface#a5d4b"/>
+        </element>
+    </section>
+    <section id="sy4x7" title="Sections">
+        <element id="e32ok" kind="table" label="Sections">
+            <shows>each section's title, description and element count, a deleted one with Restore</shows>
+            <interaction>Edit, Move up, Move down or Delete on a row; Add section</interaction>
+            <response>the outline saved with the change, as one edit given the outline as it was read</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="designs" ref="story/DesignUserInterface#ad8ef"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#SectionRows"/>
+        </element>
+    </section>
+    <section id="sa9il" title="Elements">
+        <element id="epyir" kind="table" label="Elements">
+            <shows>each element's section, kind, label, what it shows, the response, the activities it is based on, the
+                outline its response goes to and the form or transition made for it</shows>
+            <interaction>Edit, Activities, Goes to, Form, Move up, Move down or Delete on a row; Add element</interaction>
+            <response>the outline saved with the change; a link picked by its exact reference or index id</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="designs" ref="story/DesignUserInterface#agkdu"/>
+            <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#ElementRows"/>
+            <field id="fugb6" label="Activities"><description>the sentences of the activities it designs</description></field>
+            <field id="fkxro" label="Goes to"><description>the title of the outline its response goes to: the Screen
+                Flow Diagram's transition</description></field>
+            <field id="f8hxi" label="Form or transition"><description>what was made for it in the screen</description></field>
+        </element>
+        <element id="emfuj" kind="form" label="Activities">
+            <shows>the activities the element is based on</shows>
+            <interaction>an activity picked from the stories' sentences and Link, or one linked now picked and Remove</interaction>
+            <response>its designs link added or taken out</response>
+            <link type="designs" ref="story/DesignUserInterface#agkdu"/>
+        </element>
+        <element id="e4lnk" kind="form" label="Form or transition">
+            <shows>the forms and transitions of the outline's screen</shows>
+            <interaction>one picked and Link, or one linked now picked and Unlink</interaction>
+            <response>the element's implements link and its reference in that form's or transition's tag, written
+                together</response>
+            <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#linkElement:any"/>
+        </element>
+    </section>
+    <section id="skpmd" title="Fields">
+        <element id="e6pwc" kind="table" label="Fields">
+            <shows>each field's element, label, description and the entity fields it maps to</shows>
+            <interaction>Edit, Data mapping, Move up, Move down or Delete on a row; Add field</interaction>
+            <response>the outline saved with the change; an entity field picked from the artifact index by its exact id</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#FieldRows"/>
+            <field id="fpbnj" label="Entity fields"><description>its maps links: the Data Mapping</description></field>
+        </element>
+    </section>
+    <section id="s4vfj" title="Attached wireframes">
+        <element id="eimgw" kind="table" label="Images">
+            <shows>the images beside the outline, outline/(Name).png and (Name)-2.svg</shows>
+            <interaction>an image opened, removed, or Attach image with a file chosen</interaction>
+            <response>the image shown on its own with the policy that runs nothing in an SVG; removed; or kept beside the
+                outline, named for it</response>
+            <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#image:get"/>
+        </element>
+    </section>
+</screen-outline>

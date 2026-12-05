@@ -245,10 +245,10 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         out.includes("Business Implementation")
         // an artifact with a screen links it; one with no screen yet is named, not linked
         out.includes('href="/qapps/dev/Requirements/Stories"')
-        out.includes("Screen Outline")
-        !out.includes(">Screen Outline</a>")
+        out.includes('href="/qapps/dev/UiDesign/Outlines"')
+        !out.includes(">Graphic Design</a>")
         out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
-        out.includes("Screen Outline (no screen yet)")
+        out.includes("Graphic Design (no screen yet)")
         out.includes('href="/qapps/dev/Book/Gathering-Requirements.md#business-process-story"')
         // its counts and coverage, and the picker
         out.includes("2 stories, 11 activities")

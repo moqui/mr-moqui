@@ -12,15 +12,17 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- User Interface Design (plans/Dev-HEMP.md 4, 7.2): its page (template/HempParts.xml). Screen Outlines and the
-    Screen Flow Diagram are P4's. -->
-<!-- hemp: dev-aide:outline/PhasePage -->
+<!-- User Interface Design (plans/Dev-HEMP.md 4, 7.2, H20, H26): its page (Summary, template/HempParts.xml), the Screen
+    Outlines of a component with Create screen, the Functional Wireframe and attached images (Outlines), and the Screen
+    Flow Diagram made from the outlines (Flow). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="User Interface Design" default-menu-index="4" menu-image="sym_o_design_services" menu-image-type="icon">
-    <actions>
-        <set field="phaseKey" value="UiDesign"/>
-    </actions>
+    <subscreens default-item="Summary">
+        <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/UiDesign/Summary.xml"/>
+        <subscreens-item name="Outlines" menu-title="Screen Outline" menu-index="2" location="component://dev-aide/screen/DevAide/UiDesign/Outlines.xml"/>
+        <subscreens-item name="Flow" menu-title="Screen Flow Diagram" menu-index="3" location="component://dev-aide/screen/DevAide/UiDesign/Flow.xml"/>
+    </subscreens>
     <widgets>
-        <section-include name="HempPhase" location="component://dev-aide/template/HempParts.xml"/>
+        <subscreens-panel id="dev-aide-ui-design" type="popup"/>
     </widgets>
 </screen>

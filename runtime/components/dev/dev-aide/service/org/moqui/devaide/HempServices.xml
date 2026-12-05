@@ -1087,4 +1087,294 @@ along with this software (see the LICENSE.md file). If not, see
                 (read only: its links resolve through the alias; or it does not read).</description></parameter>
         </out-parameters>
     </service>
+
+    <!-- ===== User Interface Design: Screen Outlines (plans/Dev-HEMP.md 7.2, H20) ===== -->
+
+    <service verb="get" noun="HempOutlines" type="rust" location="dev_aide::hemp::outline::get_outlines" allow-remote="false" read-only="true">
+        <description>The Screen Outlines of a component (hemp/outline/), each with its title, its live counts, the
+            activities its elements design, its screen and the state of it, and its attached images.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="path"><description>The outlines' directory in its root.</description></parameter>
+            <parameter name="outlines" type="List"><description>Maps: name, reference, title, sections, elements,
+                fields, activities, targets (counts of the live items), screenState (none, prototype, finished, missing:
+                a link to a screen that is not there), screenStateText, screenArtifact, builderUrl (when the screen is
+                there), images (file names), error (a file that does not read).</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::get_outline" allow-remote="false" read-only="true">
+        <description>One Screen Outline: its title, description, file and hash; its screen with its state and the screen
+            builder's url, and the screen's forms and transitions; its sections, elements (with the activities they
+            design and their sentences, the outlines their responses go to, the form or transition made for them) and
+            fields (with the entity fields they map to), tombstones included; its images; the component's outlines;
+            the components a screen may be made in.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"><description>Its name (Pack), or outline/Pack.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="name"/><parameter name="reference"/><parameter name="title"/><parameter name="description"/>
+            <parameter name="path"/><parameter name="hash"/>
+            <parameter name="links" type="List"><description>The outline's own links: type, target.</description></parameter>
+            <parameter name="screen" type="Map"><description>state, stateText, linkType (prototype or implements),
+                artifact, rootId, path, builderUrl.</description></parameter>
+            <parameter name="screenHash"><description>The screen file's hash, when it is there.</description></parameter>
+            <parameter name="screenParts" type="List"><description>The screen's forms and transitions: value (the index
+                id), label.</description></parameter>
+            <parameter name="sections" type="List"><description>Maps: id, reference, title, description, removed,
+                elementCount.</description></parameter>
+            <parameter name="elements" type="List"><description>Maps: id, reference, sectionId, sectionTitle, kind,
+                label, shows, interaction, response, removed (or its section), designs (written, reference, summary),
+                targets (written, reference, title), implements (index ids), fieldCount.</description></parameter>
+            <parameter name="fields" type="List"><description>Maps: id, reference, elementId, elementLabel, label,
+                description, removed, maps (entity fields' index ids).</description></parameter>
+            <parameter name="images" type="List"><description>Maps: name, path.</description></parameter>
+            <parameter name="outlines" type="List"><description>The component's outlines: value (outline/Name),
+                label.</description></parameter>
+            <parameter name="targetComponents" type="List"><description>The components a screen may be made in: value
+                (component, or component@rootId for a set that is not indexed), label, component, rootId.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempScreenFlow" type="rust" location="dev_aide::hemp::outline::get_screen_flow" allow-remote="false" read-only="true">
+        <description>The Screen Flow Diagram of a component: its outlines as nodes and the targets of their live
+            elements as edges, as Mermaid (a target in another component a node named with it), and the edges as
+            rows.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="outlineCount" type="Integer"/>
+            <parameter name="mermaid"/>
+            <parameter name="markdown"><description>The Mermaid in a code block for markdown-view; empty with no outline.</description></parameter>
+            <parameter name="edges" type="List"><description>Maps: from, fromTitle, element, to (a reference), toTitle,
+                external.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::get_screen_parents" allow-remote="false" read-only="true">
+        <description>The screens Create screen may make a subscreen of: the screen files of targetComponent (the
+            outline's component when none), whose path has term; 50 at most.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="targetComponent"><description>A component, or component@rootId.</description></parameter>
+            <parameter name="term"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/>
+            <parameter name="options" type="List"><description>Maps: value (screen/MySite.xml, the path in the
+                component), label.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::get_outline_image" allow-remote="false" read-only="true">
+        <description>An attached wireframe of an outline: its bytes and content type, for a screen to send with the
+            policy that runs nothing in an SVG.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="name" required="true"><description>The image's file name (Pack.png, Pack-2.svg).</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="bytes" type="Object"/><parameter name="contentType"/><parameter name="name"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::create_outline" allow-remote="false">
+        <description>A Screen Outline, outline/(name).xml, the name made from the title when none is given.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="title" required="true"/>
+            <parameter name="name"/>
+            <parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="name"/><parameter name="reference"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::update_outline" allow-remote="false">
+        <description>An outline's title and description, when given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempOutlineSection" type="rust" location="dev_aide::hemp::outline::create_section" allow-remote="false">
+        <description>A section of an outline (id s....), below the section after or at the end.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="title" required="true"/><parameter name="description" allow-html="any"/>
+            <parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempOutlineSection" type="rust" location="dev_aide::hemp::outline::update_section" allow-remote="false">
+        <description>A section's title and description, when given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::create_element" allow-remote="false">
+        <description>An element of a section (id e....), below its element after or at its end: its kind (label, link,
+            button, form, table, field), label, what it shows, the interaction and the system's response.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="sectionId" required="true"/>
+            <parameter name="after"/>
+            <parameter name="kind"/><parameter name="label" required="true"/>
+            <parameter name="shows" allow-html="any"/><parameter name="interaction" allow-html="any"/><parameter name="response" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::update_element" allow-remote="false">
+        <description>An element's kind, label, shows, interaction and response, when given (an empty text removes it).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="kind"/><parameter name="label"/>
+            <parameter name="shows" allow-html="any"/><parameter name="interaction" allow-html="any"/><parameter name="response" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempOutlineField" type="rust" location="dev_aide::hemp::outline::create_field" allow-remote="false">
+        <description>A field of an element (id f....), below its field after or at its end; its Data Mapping is its maps
+            links (add#HempLink).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="elementId" required="true"/>
+            <parameter name="after"/>
+            <parameter name="label" required="true"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempOutlineField" type="rust" location="dev_aide::hemp::outline::update_field" allow-remote="false">
+        <description>A field's label and description, when given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="label"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="move" noun="HempOutlineItem" type="rust" location="dev_aide::hemp::outline::move_outline_item" allow-remote="false">
+        <description>A section, element or field moved up or down among its live siblings of its kind.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::create_outline_screen" allow-remote="false">
+        <description>Create screen: the outline's screen, a subscreen of parentPath in targetComponent, from the gallery's
+            archetype (an empty screen for none) with a box for each section and a form for each form or table element,
+            in one change set with the outline's prototype link to it, the screen's tag naming the outline, and each
+            form's implements link and tag. Refused while the outline's screen is there; a link to one that is gone is
+            replaced.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="targetComponent"><description>The component it is made in, or component@rootId; the
+                outline's own by default.</description></parameter>
+            <parameter name="parentPath" required="true"><description>A screen file of that component, its path in it
+                (screen/MySite.xml); the new screen is screen/MySite/(name).xml.</description></parameter>
+            <parameter name="name"><description>The screen's name, letters, digits and _; the outline's by default.</description></parameter>
+            <parameter name="archetype"><description>Landing, List, Detail, Record360, Task, Board, Calendar, Split,
+                Settings, Wizard, Dialog, Report, Editor or Panel; empty for an empty screen.</description></parameter>
+            <parameter name="menuTitle"><description>The outline's title by default.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="rootId"/><parameter name="path"/><parameter name="artifact"/>
+            <parameter name="builderUrl"><description>The screen builder on the new screen (Implementation/Screens/Design).</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="finish" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::finish_outline_screen" allow-remote="false">
+        <description>Finish: the outline's prototype link made its implements link; refused unless the screen is there.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="link" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::link_outline_element" allow-remote="false">
+        <description>Link element: a form or transition of the outline's screen recorded on an element, its optional
+            implements link and the element's reference in that part's tag, in one change set.</description>
+        <in-parameters>
+            <parameter name="hash"/><parameter name="screenHash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="artifact" required="true"><description>The form's or transition's index id
+                (form:component://.../Pack.xml#PackForm, transition:component://.../Pack.xml#pack:post).</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="unlink" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::unlink_outline_element" allow-remote="false">
+        <description>An element's implements link to a form or transition taken out, and its reference out of that
+            part's tag (the tag out when it names nothing else), in one change set.</description>
+        <in-parameters>
+            <parameter name="hash"/><parameter name="screenHash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="artifact" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="upload" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::upload_outline_image" allow-remote="false">
+        <description>An attached wireframe: an image drawn elsewhere kept beside its outline, outline/(Screen).png or
+            (Screen)-2.svg and on for another state; PNG, JPEG, GIF, WebP or SVG checked by its first bytes, at most the
+            editor's size limit, never over another file.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="file" type="Object" required="true"><description>The uploaded file, or its bytes with fileName.</description></parameter>
+            <parameter name="fileName"/>
+        </in-parameters>
+        <out-parameters><parameter name="name"/><parameter name="path"/><parameter name="hash"/></out-parameters>
+    </service>
+    <service verb="remove" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::remove_outline_image" allow-remote="false">
+        <description>An attached wireframe taken away (git keeps it), refused when it changed since it was read.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"/>
+            <parameter name="name" required="true"/>
+            <parameter name="hash"><description>The image's hash as read, when known.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="name"/></out-parameters>
+    </service>
 </services>

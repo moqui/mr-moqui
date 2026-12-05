@@ -15,12 +15,12 @@ along with this software (see the LICENSE.md file). If not, see
 <screen-outline title="Phase page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The page of each HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md §4, §9 "Help on the screens"), one
-        outline for the six: the Summary of Requirements, Existing System, User Interface Design, and the Summary of Technical Design and
-        of Implementation, and Review. Each screen names its phase and includes the shared part,
+        outline for the six: the Summary of Requirements, Existing System, User Interface Design, Technical Design and
+        Implementation, and Review. Each screen names its phase and includes the shared part,
         template/HempParts.xml.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Summary.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem/Summary.xml"/>
-    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Summary.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/Summary.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Summary.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review.xml"/>

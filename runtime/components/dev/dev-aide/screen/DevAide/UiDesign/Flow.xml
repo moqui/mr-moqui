@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Screen Flow Diagram (plans/Dev-HEMP.md 7.2, H26): derived, never edited: the outlines of a component as its nodes and
+    the targets of their elements' responses as its transitions (get#HempScreenFlow), drawn as Mermaid by markdown-view;
+    a transition to another component's screen ends at a node named with that component, as the book draws an external
+    reference. The terminal shows the transitions as a list. A transition is changed on its element in Screen Outlines. -->
+<!-- hemp: dev-aide:outline/ScreenFlow -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Screen Flow Diagram" default-menu-index="3">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            flow = lib.read('get#HempScreenFlow', {component: pick.component, rootId: pick.rootId})
+            hempHead = lib.head(pick, flow, 'outline/', 'Screen Flow Diagram')
+            edgeRows = (flow.edges || []).map(edge => Object.assign({}, edge, {
+                toText: (edge.toTitle || edge.to) + (edge.external ? ' (' + String(edge.to).replace(/:.*$/, '') + ')' : '')}))
+            outlinesUrl = '/qapps/dev/UiDesign/Outlines?component=' + encodeURIComponent(hempHead.component) +
+                (hempHead.rootId && pick.rootId ? '&rootId=' + encodeURIComponent(hempHead.rootId) : '')
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs">
+            <label text="Screen Flow Diagram of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <link url="${outlinesUrl}" url-type="plain" text="Screen Outlines" link-type="anchor" icon="sym_o_list_alt"/>
+        </container>
+        <label type="p" style="m-muted" condition="!flow.outlineCount &amp;&amp; !hempHead.error" id="FlowEmpty"
+                text="No screen outlines yet: the diagram is drawn from them, a node for each outline and a transition for each element whose response goes to another screen."/>
+        <label type="p" style="m-muted" condition="flow.outlineCount &amp;&amp; !edgeRows.length" id="FlowNoEdges"
+                text="No transitions yet: on an element of an outline, Goes to names the outline its response goes to."/>
+        <!-- the browser draws the Mermaid; the terminal has the list of transitions below -->
+        <section name="FlowDiagram" condition="flow.markdown &amp;&amp; sri.getRenderMode() !== 'tui'"><widgets>
+            <markdown-view id="FlowMermaid" text="${flow.markdown}"/>
+        </widgets></section>
+        <section name="FlowEdges" condition="edgeRows.length"><widgets>
+            <label type="h6" text="Transitions"/>
+            <!-- hemp: dev-aide:outline/ScreenFlow#ej518 -->
+            <form-list name="FlowEdgeRows"list="edgeRows" skip-form="true" paginate="false">
+                <field name="fromTitle"><default-field title="From"><display/></default-field></field>
+                <field name="element"><default-field title="By"><display/></default-field></field>
+                <field name="toText"><default-field title="To"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="fromTitle"/><field-ref name="element"/></column>
+                    <column><field-ref name="toText"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+    </widgets>
+</screen>

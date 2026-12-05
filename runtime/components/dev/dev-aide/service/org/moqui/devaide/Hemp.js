@@ -98,21 +98,21 @@ const PHASES = [
                 "Screen Outline",
                 "UI Designer",
                 "The contents of a screen or report in words, mirroring its visual structure, with the activities it supports.",
-                "",
+                "UiDesign/Outlines",
                 true
             ],
             [
                 "Functional Wireframe",
                 "UI Designer",
                 "The layout of a screen: a prototype screen with sample data made from its outline, or an image drawn elsewhere.",
-                "",
+                "UiDesign/Outlines",
                 true
             ],
             [
                 "Screen Flow Diagram",
                 "UI Designer",
                 "The transitions between the screens of an application, drawn from the outlines.",
-                "",
+                "UiDesign/Flow",
                 true
             ],
             [
@@ -305,6 +305,8 @@ const HELP_TITLES = {
     "Experience Story": "About Experience Stories",
     "Business Case": "About the Business Case",
     Board: "About Boards",
+    "Screen Outline": "About Screen Outlines",
+    "Screen Flow Diagram": "About the Screen Flow Diagram",
     "Data Statement": "About Data Statements",
     "Data Mapping": "About Data Mapping",
     "Process Outline": "About Process Outlines",

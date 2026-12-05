@@ -16,9 +16,10 @@
 //! set. Reading a set ([`read`]), ids ([`ids`], §3.2), the story editor's operations ([`story`], H4, H34), the other
 //! files' ([`items`]), links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
 //! the derived state of an activity ([`state`], §3.6, P3), the Existing System's overlaps and gaps ([`analysis`],
-//! §7.1, P3), and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data
-//! Statements with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines
-//! and System Interfaces ([`process`], §7.4).
+//! §7.1, P3), User Interface Design's Screen Outlines with Create screen and the Screen Flow ([`outline`], §7.2, P4),
+//! and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data Statements
+//! with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines and System
+//! Interfaces ([`process`], §7.4).
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -36,6 +37,7 @@ mod ids;
 mod items;
 mod links;
 mod mapping;
+mod outline;
 mod process;
 mod read;
 mod rename;
@@ -67,7 +69,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     built::register(registry)?;
     statements::register(registry)?;
     mapping::register(registry)?;
-    process::register(registry)
+    process::register(registry)?;
+    outline::register(registry)
 }
 
 /// A component's HEMP set: the component, the root it is in and its directory there.

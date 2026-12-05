@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Screen Flow Diagram" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>User Interface Design › Screen Flow Diagram (plans/Dev-HEMP.md §7.2, H26): derived from a component's
+        outlines, never edited; a transition is changed on its element in Screen Outlines.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Flow.xml"/>
+    <link type="code" file="src/hemp/outline.rs"/>
+    <section id="sl1ne" title="Head">
+        <element id="eb8k0" kind="form" label="Component">
+            <shows>the component, the site component unless another is picked, and its outlines' directory</shows>
+            <interaction>a component picked and Show</interaction>
+            <response>the diagram of that component's outlines</response>
+            <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+        </element>
+        <element id="ejaho" kind="button" label="About the Screen Flow Diagram">
+            <shows>the help link named for the screen's artifact</shows>
+            <interaction>clicked</interaction>
+            <response>the book's section on screen flow and menu structure in a dialog, with Open in Book</response>
+            <link type="target" ref="outline/Book"/>
+        </element>
+        <element id="ezs5v" kind="link" label="Screen Outlines">
+            <interaction>clicked</interaction>
+            <response>the component's outlines, where each transition is its element's</response>
+            <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="target" ref="outline/Outlines"/>
+        </element>
+    </section>
+    <section id="sa9ix" title="Diagram">
+        <element id="e4z46" kind="label" label="Screen Flow Diagram">
+            <shows>a node for each outline and an arrow for each element whose response goes to another outline,
+                labelled with the element; a target in another component ends at a node named with that component, as
+                the book draws an external reference; drawn in the browser as Mermaid</shows>
+            <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+        </element>
+        <element id="ej518" kind="table" label="Transitions">
+            <shows>each transition's outline, its element and the outline it goes to: the diagram in the terminal</shows>
+            <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Flow.xml#FlowEdgeRows"/>
+            <field id="fsvds" label="From"><description>the outline the transition leaves</description></field>
+            <field id="fzfr5" label="By"><description>the element whose response it is</description></field>
+            <field id="f3lff" label="To"><description>the outline it goes to, with its component when another</description></field>
+        </element>
+    </section>
+</screen-outline>
