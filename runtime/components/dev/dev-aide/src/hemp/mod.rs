@@ -257,14 +257,32 @@ pub(crate) fn read_relative(context: &Context, root_id: &str, relative: &str) ->
     let root = context.root(root_id)?;
     let resolved = context.resolve(root, relative)?;
     match std::fs::read(&resolved.path) {
-        Ok(bytes) => Ok(Some(Loaded {
-            hash: crate::workspace::sha256(&bytes),
-            text: String::from_utf8_lossy(&bytes)
-                .trim_start_matches('\u{feff}')
-                .to_string(),
-        })),
-        Err(_) => Ok(None),
+        Ok(bytes) => {
+            // never rewritten lossily: a file that is not UTF-8 text is refused, not read with replacements
+            let text =
+                String::from_utf8(bytes.clone()).map_err(|_| LibError::new(format!("{relative} is not UTF-8 text")))?;
+            Ok(Some(Loaded {
+                hash: crate::workspace::sha256(&bytes),
+                text: text.trim_start_matches('\u{feff}').to_string(),
+            }))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(LibError::new(format!("{relative}: {err}"))),
     }
+}
+
+/// Refuse a write to `loaded` (the file `what`) when the parameter `name` (the hash the screen read it at) is given
+/// and the file changed since: an operation names rows as the screen showed them, so it never applies to a newer text.
+pub(crate) fn check_hash(parameters: &Parameters, name: &str, loaded: &Loaded, what: &str) -> Result<(), LibError> {
+    check_read(&text(parameters, name), loaded, what)
+}
+
+/// [`check_hash`] of a hash given as `read_at` (empty: not checked).
+pub(crate) fn check_read(read_at: &str, loaded: &Loaded, what: &str) -> Result<(), LibError> {
+    if !read_at.trim().is_empty() && read_at.trim() != loaded.hash {
+        return Err(LibError::new(format!("{what} changed since it was read; reload")));
+    }
+    Ok(())
 }
 
 /// The set's file at `path` under `hemp/`, or `None`.
@@ -461,6 +479,46 @@ pub(crate) fn element_xml(text: &str, path: &[usize]) -> Result<String, LibError
         })
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+/// The ids a new item of the file `path` (under the set's `hemp/`) may not take: those written in it (`outline`), and
+/// for an indexed set those the index's aliases name in it, the items moved out of it whose old links still resolve
+/// through their `was` (§3.2). An index that does not read leaves only the written ones.
+pub(crate) fn taken_ids(context: &Context, set: &Set, path: &str, outline: &OutlineNode) -> HashSet<String> {
+    let mut taken = ids_of(outline);
+    if !set.indexed || !moqui_devkit::index::is_built(&context.factory) {
+        return taken;
+    }
+    let prefix = format!("{}:{}#", set.component, file_ref(path));
+    let rows = context.facade.find("moqui.devtools.DevArtifact").and_then(|find| {
+        find.condition(moqui_core::entity::Condition::like(
+            "marks",
+            // a `_` in a name matches any character: the tokens are compared exactly below
+            Value::string(format!("%{prefix}%")),
+        ))
+        .select_field("marks")
+        .list()
+    });
+    match rows {
+        Ok(rows) => {
+            for row in rows.iter() {
+                let marks = row
+                    .get("marks")
+                    .map(moqui_lib::object::to_plain_string)
+                    .unwrap_or_default();
+                for token in marks.split(|ch: char| ch.is_whitespace() || ch == ',' || ch == ';') {
+                    if let Some(id) = token.strip_prefix(&prefix) {
+                        let id: String = id.chars().take_while(|ch| ch.is_ascii_alphanumeric()).collect();
+                        if !id.is_empty() {
+                            taken.insert(id);
+                        }
+                    }
+                }
+            }
+        }
+        Err(err) => tracing::error!("HEMP ids: the index's aliases of {prefix} were not read: {err}"),
+    }
+    taken
 }
 
 /// The ids written in a file's text: every `id` attribute.

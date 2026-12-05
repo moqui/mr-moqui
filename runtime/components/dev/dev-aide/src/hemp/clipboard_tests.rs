@@ -174,6 +174,7 @@ fn a_run_of_activities_splits_into_a_detailed_story() {
         &["a7k2".into(), "a4tc".into()],
         "Packing",
         &fields,
+        &HashSet::new(),
     )
     .unwrap();
     // the run moved with its alternate flow and the break between, ids kept and where it was recorded
@@ -219,7 +220,8 @@ fn a_run_of_activities_splits_into_a_detailed_story() {
         "story/P.xml",
         &["a2xp".into(), "a4tc".into()],
         "P",
-        &fields
+        &fields,
+        &HashSet::new()
     )
     .unwrap_err()
     .to_string()

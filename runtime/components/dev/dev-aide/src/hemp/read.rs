@@ -1047,6 +1047,10 @@ fn get_links(
             };
             let mut stack = vec![&*outline];
             while let Some(node) = stack.pop() {
+                // a tombstone keeps its content, hidden: its links are not the item's links any more
+                if node.attr("removed") == Some("true") {
+                    continue;
+                }
                 stack.extend(node.children.iter());
                 let mut named: Vec<(&str, Option<Reference>)> = Vec::new();
                 if node.name == "link" {

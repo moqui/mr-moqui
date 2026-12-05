@@ -114,3 +114,36 @@ fn an_actor_renamed_records_its_earlier_id() {
         r#"<experience-story actor="OrderClerk" title="A day"/>"#
     );
 }
+
+#[test]
+fn a_rename_rewrites_a_reference_kept_in_a_tombstone() {
+    let requirements = r#"<requirements>
+    <requirement id="r1aa" removed="true"><text>Old rule.</text><link type="requires" ref="story/Fulfil#a2xp"/></requirement>
+</requirements>
+"#;
+    let mut remap = Remap::default();
+    remap.add(file("site:story/Fulfil"), file("site:story/FulfilOrder"));
+    let rewritten = rewrite_xml(requirements, "site", &remap).unwrap().unwrap();
+    // restored later, its link names the story as it is then
+    assert!(rewritten
+        .contains(r#"removed="true"><text>Old rule.</text><link type="requires" ref="story/FulfilOrder#a2xp"/>"#));
+    let story = r#"<process-story title="F"><activity id="a1aa" removed="true" detail="story/Fulfil"><action>x</action></activity></process-story>"#;
+    assert!(rewrite_xml(story, "site", &remap)
+        .unwrap()
+        .unwrap()
+        .contains(r#"detail="story/FulfilOrder""#));
+}
+
+#[test]
+fn a_move_to_another_component_reads_the_items_earlier_references_in_the_old_one() {
+    let story = r#"<process-story title="F">
+    <activity id="a1aa" actors="Packer" was="story/Old#a1aa other:story/Older#a1aa"><action>packs</action></activity>
+</process-story>
+"#;
+    let (moved, _) = moved_text(story, &file("site:story/F"), &file("other:story/F")).unwrap();
+    let activity = &outline_of(&moved).unwrap().children[0];
+    assert_eq!(activity.attr("was"), Some("site:story/Old#a1aa story/Older#a1aa"));
+    // within one component nothing is rewritten but the file's own alias
+    let (renamed, _) = moved_text(story, &file("site:story/F"), &file("site:story/G")).unwrap();
+    assert!(renamed.contains(r#"was="story/Old#a1aa other:story/Older#a1aa""#));
+}

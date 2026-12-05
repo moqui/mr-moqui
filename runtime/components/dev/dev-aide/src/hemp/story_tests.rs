@@ -139,33 +139,38 @@ fn move_up_and_down_swaps_the_row_with_its_neighbour_and_touches_nothing_else() 
 }
 
 #[test]
-fn delete_leaves_a_tombstone_and_restore_brings_the_activity_back() {
-    let (deleted, kept) = delete_rows_text(STORY, &["a5hd".into(), "@5".into()]).unwrap();
-    assert!(deleted.contains(r#"<activity id="a5hd" removed="true"/>"#));
-    assert!(!deleted.contains("reserves inventory"));
+fn delete_leaves_a_tombstone_with_its_content_and_restore_drops_the_mark() {
+    let deleted = delete_rows_text(STORY, &["a5hd".into(), "@5".into()]).unwrap();
+    // the content stays, hidden; only the mark is new
+    assert!(deleted.contains(
+        r#"<activity id="a5hd" actors="Clerk" removed="true"><action>reserves inventory for the order</action></activity>"#
+    ));
     assert!(!deleted.contains("<break/>"));
-    assert_eq!(
-        kept,
-        HashMap::from([(
-            "a5hd".to_string(),
-            r#"<activity id="a5hd" actors="Clerk"><action>reserves inventory for the order</action></activity>"#
-                .to_string()
-        )])
-    );
     let rows = story_rows(&outline_of(&deleted).unwrap(), "my-site", &|token| token.to_string());
-    assert!(rows.iter().any(|row| row.id == "a5hd" && row.removed));
-    // with its content, as it was
-    let restored = restore_text(&deleted, "a5hd", kept.get("a5hd").map(String::as_str)).unwrap();
-    assert!(restored.contains(r#"<activity id="a5hd" actors="Clerk"><action>reserves inventory"#));
-    assert!(!restored.contains("removed"));
-    // without it, an empty activity to fill again
-    let empty = restore_text(&deleted, "a5hd", None).unwrap();
-    assert!(empty.contains(r#"<activity id="a5hd"/>"#));
-    assert!(restore_text(STORY, "a5hd", None).is_err(), "not removed");
+    let tombstone = rows.iter().find(|row| row.id == "a5hd").unwrap();
+    assert!(tombstone.removed);
+    assert_eq!(
+        tombstone.text, "Clerk reserves inventory for the order.",
+        "its sentence, for Restore"
+    );
+    // Restore is undoing it
+    let restored = restore_text(&deleted, "a5hd").unwrap();
+    assert_eq!(restored, delete_rows_text(STORY, &["@5".into()]).unwrap());
+    assert!(restore_text(STORY, "a5hd").is_err(), "not removed");
     assert!(
         update_activity_text(&deleted, "a5hd", &Fields::default()).is_err(),
         "a tombstone is not edited"
     );
+}
+
+#[test]
+fn a_row_key_by_position_never_names_an_activity() {
+    let outline = outline_of(STORY).unwrap();
+    assert_eq!(row_node(&outline, "@5").unwrap().name, "break");
+    // @1 is the activity a2xp: a key by position read before an edit would name another row
+    assert!(row_node(&outline, "@1").is_err());
+    assert!(delete_rows_text(STORY, &["@1".into()]).is_err());
+    assert!(move_row_text(STORY, "@1", false).is_err());
 }
 
 #[test]

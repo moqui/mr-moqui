@@ -582,8 +582,8 @@ pub(crate) fn rewrite_tokens(text: &str, remap: &Remap) -> Option<String> {
     changed.then_some(out)
 }
 
-/// What a rewrite found: the changes, and the files it could not write (an upstream file under the lock), where the
-/// alias keeps the old link resolving.
+/// What a rewrite found: the changes, and the files it did not rewrite, each with why: one the user may not write (an
+/// upstream file under the lock), where the alias keeps the old link resolving, or one that does not read.
 #[derive(Debug, Default)]
 pub(crate) struct Rewrites {
     pub changes: Vec<FileChange>,
@@ -592,8 +592,9 @@ pub(crate) struct Rewrites {
 
 /// The files that name what `remap` moves, rewritten: every HEMP file and board of the sets in `scope` (but those in
 /// `own`, which the operation writes itself), and the implementation files with a tag naming one of `ids` (the index
-/// ids of the items moved): from the index for an operation on an indexed set, and by a scan of the component of each
-/// set in scope that is not indexed.
+/// ids of the items moved): the index's for the indexed sets in scope when it is built (not in a component a set of the
+/// operation's root stands for), and a scan of the component of each other set. A file that does not read, or is not
+/// UTF-8 text, is skipped with why rather than ending the operation (one independent file, AGENTS.md).
 pub(crate) fn rewrite_everywhere(
     context: &Context,
     of: &Set,
@@ -614,16 +615,21 @@ pub(crate) fn rewrite_everywhere(
             if !seen.insert((set.root_id.clone(), relative.clone())) {
                 continue;
             }
-            let Some(loaded) = read_file(context, set, &path)? else {
-                continue;
+            let shown = format!("{}:{}", set.component, relative);
+            let loaded = match read_file(context, set, &path) {
+                Ok(Some(loaded)) => loaded,
+                Ok(None) => continue,
+                Err(err) => {
+                    found.skipped.push(format!("{shown}: {err}"));
+                    continue;
+                }
             };
             let rewritten = if path.ends_with(".xml") {
                 match rewrite_xml(&loaded.text, &set.component, remap) {
                     Ok(rewritten) => rewritten,
                     Err(err) => {
-                        // a file that does not parse names nothing the operation can rewrite; the check says why
-                        tracing::warn!("HEMP rewrite: {relative} does not read: {err}");
-                        None
+                        found.skipped.push(format!("{shown}: it does not read: {err}"));
+                        continue;
                     }
                 }
             } else {
@@ -635,15 +641,27 @@ pub(crate) fn rewrite_everywhere(
                         .changes
                         .push(FileChange::update(&set.root_id, &relative, &loaded.hash, text));
                 } else {
-                    found.skipped.push(format!("{}:{}", set.component, relative));
+                    found.skipped.push(format!("{shown}: read only"));
                 }
             }
         }
     }
-    // the tagged implementation files
+    // the tagged implementation files: the index knows those of the indexed sets, when it is built
     let mut tagged: Vec<PathBuf> = Vec::new();
-    if of.indexed && moqui_devkit::index::is_built(&context.factory) {
+    let built = moqui_devkit::index::is_built(&context.factory);
+    if built && sets.iter().any(|set| set.indexed) {
         use moqui_devkit::autodoc::source::{DbSource, DocIndex};
+        // a loaded component that a set of the operation's root (a worktree) stands for is not this operation's
+        let standing_for: HashSet<&str> = sets
+            .iter()
+            .filter(|set| !set.indexed)
+            .map(|set| set.component.as_str())
+            .collect();
+        let shadowed: Vec<PathBuf> = super::sets(context)
+            .into_iter()
+            .filter(|set| set.indexed && standing_for.contains(set.component.as_str()))
+            .map(|set| set.component_dir())
+            .collect();
         let source = DbSource::new(std::sync::Arc::clone(&context.factory));
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         match source.refs_of_type_ids(&refs, moqui_devkit::index::Direction::In, hemp::REF_TYPE_PREFIX) {
@@ -651,12 +669,13 @@ pub(crate) fn rewrite_everywhere(
                 entries
                     .into_iter()
                     .filter(|entry| entry.ref_type == moqui_devkit::index::hemp::TAG_REF_TYPE)
-                    .map(|entry| PathBuf::from(entry.path)),
+                    .map(|entry| PathBuf::from(entry.path))
+                    .filter(|path| !shadowed.iter().any(|dir| path.starts_with(dir))),
             ),
             Err(err) => tracing::error!("HEMP rewrite: the tags were not read from the index: {err}"),
         }
     }
-    for set in sets.iter().filter(|set| !set.indexed) {
+    for set in sets.iter().filter(|set| !set.indexed || !built) {
         tagged.extend(scan_tags(&set.component_dir(), &set.hemp_dir()));
     }
     let mut done: HashSet<PathBuf> = HashSet::new();
@@ -670,8 +689,13 @@ pub(crate) fn rewrite_everywhere(
         if !seen.insert((root.id.clone(), relative.clone())) {
             continue;
         }
-        let Some(loaded) = super::read_relative(context, &root.id, &relative)? else {
-            continue;
+        let loaded = match super::read_relative(context, &root.id, &relative) {
+            Ok(Some(loaded)) => loaded,
+            Ok(None) => continue,
+            Err(err) => {
+                found.skipped.push(format!("{relative}: {err}"));
+                continue;
+            }
         };
         if let Some(text) = rewrite_tokens(&loaded.text, remap) {
             if context.may_write(root, &relative).is_ok() {
@@ -679,7 +703,7 @@ pub(crate) fn rewrite_everywhere(
                     .changes
                     .push(FileChange::update(&root.id, &relative, &loaded.hash, text));
             } else {
-                found.skipped.push(relative);
+                found.skipped.push(format!("{relative}: read only"));
             }
         }
     }
@@ -803,6 +827,12 @@ fn add_link(
         _ => {}
     }
     let loaded = require_file(&context, &set, &path)?;
+    super::check_hash(
+        parameters,
+        "hash",
+        &loaded,
+        &format!("{}:{}", set.component, super::file_ref(&path)),
+    )?;
     let new = add_link_text(&loaded.text, &set.component, id.as_deref(), &name, &target)?;
     write(&context, &set, &path, &loaded.hash, new)
 }
@@ -818,6 +848,12 @@ fn remove_link(
     let (set, path, id) = item_of(&context, parameters)?;
     let target = LinkTarget::of(parameters)?;
     let loaded = require_file(&context, &set, &path)?;
+    super::check_hash(
+        parameters,
+        "hash",
+        &loaded,
+        &format!("{}:{}", set.component, super::file_ref(&path)),
+    )?;
     let new = remove_link_text(
         &loaded.text,
         &set.component,
@@ -845,6 +881,7 @@ fn set_activity_objectives(
     let chosen = super::list(parameters, "objectiveIds");
     let path = "business-case.xml";
     let loaded = require_file(&context, &set, path)?;
+    super::check_hash(parameters, "hash", &loaded, &format!("{}:business-case", set.component))?;
     let new = set_objectives_text(&loaded.text, &set.component, &activity, &chosen)?;
     if new == loaded.text {
         let mut out = Parameters::new();

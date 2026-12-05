@@ -25,7 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
     Every write answers `saved` (each file's rootId, path and hash, or removed), `problems` (the save pipeline's for
     each file, the hemp.* checks and the HEMP links the change broke among them, each with its file) and `restart`; a
     refusal (a loop of detailed stories, an actor still named, a link the registry does not allow, a file changed since
-    it was read) is an error message, and nothing is written. -->
+    it was read) is an error message, and nothing is written. A write takes `hash`, the file's hash as the screen read it
+    (get#HempStory answers it): when given, a file changed since is refused ("changed since it was read; reload"), so an
+    operation never applies to rows the screen did not show. A row by position (@4) names only a break, a period or a
+    supporting document, never an activity. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- ===== Reading ===== -->
@@ -190,6 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="HempStory" type="rust" location="dev_aide::hemp::story::update_story" allow-remote="false">
         <description>A story's title or description, those given; its name stays (Rename is move#HempFile).</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="title"/><parameter name="description" allow-html="any"/>
         </in-parameters>
@@ -199,6 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A new activity with a new id below the row after (after its alternate flows), else at the end of
             the story or of the time flow's period.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="after"><description>A row's key.</description></parameter>
             <parameter name="period"><description>A time flow's period, for an activity at its end.</description></parameter>
@@ -216,6 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The row's own edit: the activity's actors, condition, action and phase that were given; an empty
             one is cleared.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="activityId" required="true"/>
             <parameter name="actors"/><parameter name="condition" allow-html="any"/><parameter name="action" allow-html="any"/>
@@ -226,6 +232,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="add" noun="HempBreak" type="rust" location="dev_aide::hemp::story::add_break" allow-remote="false">
         <description>A paragraph break below the row after, else at the end (of period).</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="after"/><parameter name="period"/>
         </in-parameters>
@@ -235,6 +242,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A row one place up or down in its flow, with its alternate flows; nothing else is renumbered or
             touched.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="key" required="true"/>
             <parameter name="direction" required="true"><description>up or down.</description></parameter>
@@ -242,9 +250,10 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="delete" noun="HempRows" type="rust" location="dev_aide::hemp::story::delete_rows" allow-remote="false">
-        <description>The rows selected deleted: an activity left as its tombstone (its id kept, the links to it
-            staying), a break removed. The activities' content is kept for this user's Restore.</description>
+        <description>The rows selected deleted: an activity left as its tombstone (marked removed, its id and
+            content kept, the links to it staying), a break removed.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="keys" type="Object" required="true"><description>Row keys: a list, or text separated by
                 commas or spaces.</description></parameter>
@@ -252,21 +261,19 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="restore" noun="HempActivity" type="rust" location="dev_aide::hemp::story::restore_activity" allow-remote="false">
-        <description>A tombstone made an activity again, with the content it had (this user's copy from its Delete,
-            else the last commit's) or empty to fill again.</description>
+        <description>A tombstone made an activity again: its removed mark dropped, its content as it was kept.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="activityId" required="true"/>
         </in-parameters>
-        <out-parameters>
-            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
-            <parameter name="restoredContent" type="Boolean"/>
-        </out-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="set" noun="HempActivityDetail" type="rust" location="dev_aide::hemp::story::set_detail" allow-remote="false">
         <description>The detailed story of a high-level activity: any story of any component; one not there, or one
             that would make a loop of detailed stories (named), is refused. An empty detail clears it.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="activityId" required="true"/>
             <parameter name="detail"><description>story/Name, component:story/Name, or a story's name.</description></parameter>
@@ -277,6 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A period of a time flow: a built-in (daily, weekly, monthly, quarterly, yearly) where it sorts, a
             named one after the period after, else at the end.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="name" required="true"/><parameter name="after"/>
         </in-parameters>
@@ -285,6 +293,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="remove" noun="HempPeriod" type="rust" location="dev_aide::hemp::story::remove_period" allow-remote="false">
         <description>A period of a time flow, refused while it holds an activity.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="name" required="true"/>
         </in-parameters>
@@ -293,6 +302,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="add" noun="HempAlternate" type="rust" location="dev_aide::hemp::story::add_alternate" allow-remote="false">
         <description>An activity of the alternate flow after the activity after, the flow made when there is none.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="after" required="true"><description>The id of an activity of the primary flow.</description></parameter>
             <parameter name="actors"/><parameter name="condition" allow-html="any"/><parameter name="action" allow-html="any"/>
@@ -308,6 +318,7 @@ along with this software (see the LICENSE.md file). If not, see
             a new story (each recording where it was), and a high-level activity naming it takes their place. Every link
             and tag to a moved activity is rewritten, in one change set.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="activityIds" type="Object" required="true"/>
             <parameter name="title" required="true"><description>The detailed story's title.</description></parameter>
@@ -359,6 +370,7 @@ along with this software (see the LICENSE.md file). If not, see
             with new ids and no links, or the cut activities moved with their ids and links (the clipboard emptied then);
             an actor the target component lacks is added to its actors.xml.</description>
         <in-parameters>
+            <parameter name="hash"><description>The target story's, as read.</description></parameter>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="after"/><parameter name="period"/>
         </in-parameters>
@@ -372,6 +384,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The selected activities copied to another story of this or another component, below its row after
             (else at its end): new ids and no links.</description>
         <in-parameters>
+            <parameter name="hash"><description>The source story's, as read.</description></parameter><parameter name="toHash"><description>The target story's, as read.</description></parameter>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="activityIds" type="Object" required="true"/>
             <parameter name="toComponent"><description>The story's own when empty.</description></parameter>
@@ -389,6 +402,7 @@ along with this software (see the LICENSE.md file). If not, see
             (else at its end), with their alternate flows: each keeps its id (a new one when the target has it) and
             records where it was, and every link and tag to it is rewritten, in one change set.</description>
         <in-parameters>
+            <parameter name="hash"><description>The source story's, as read.</description></parameter><parameter name="toHash"><description>The target story's, as read.</description></parameter>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="activityIds" type="Object" required="true"/>
             <parameter name="toComponent"/><parameter name="toRootId"/>
@@ -407,6 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An Actor Definition in the component's actors.xml, made when it is not there. Its id is its name
             without spaces.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="name" required="true"/>
             <parameter name="nature"><description>person (the default), system or organization.</description></parameter>
@@ -420,6 +435,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="HempActor" type="rust" location="dev_aide::hemp::items::update_actor" allow-remote="false">
         <description>An actor's nature and description, those given; its name is changed by rename#HempActor.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="actorId" required="true"/>
             <parameter name="nature"/><parameter name="description" allow-html="any"/>
         </in-parameters>
@@ -429,6 +445,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An actor's name; when its id changes, every actors attribute and every link and tag naming it is
             rewritten in one change set, its earlier id recorded (was), and its experience story renamed with it.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="actorId" required="true"/>
             <parameter name="name" required="true"/>
         </in-parameters>
@@ -440,13 +457,16 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="delete" noun="HempActor" type="rust" location="dev_aide::hemp::items::delete_actor" allow-remote="false">
         <description>An actor left as its tombstone; refused while an activity of any story in scope names it, with the
             stories named.</description>
-        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="actorId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="actorId" required="true"/></in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="create" noun="HempRequirement" type="rust" location="dev_aide::hemp::items::create_requirement" allow-remote="false">
         <description>A Requirement Statement or an Idea to Incorporate in the component's requirements.xml (made when it
             is not there), below the item after or at the end.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="kind"><description>requirement (the default) or idea.</description></parameter>
             <parameter name="text" allow-html="any"/>
@@ -461,6 +481,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="HempRequirement" type="rust" location="dev_aide::hemp::items::update_requirement" allow-remote="false">
         <description>A requirement's or idea's text, and an idea's status, those given.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="itemId" required="true"/>
             <parameter name="text" allow-html="any"/><parameter name="status"/>
         </in-parameters>
@@ -469,6 +490,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="HempBusinessCase" type="rust" location="dev_aide::hemp::items::update_business_case" allow-remote="false">
         <description>The business case's title and description, those given; the file is made when it is not there.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="title"/><parameter name="description" allow-html="any"/>
         </in-parameters>
@@ -478,6 +500,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A narrative section of the business case (an origin story, the mission, the vision) by its title:
             its text set (Markdown), made when there is none, retitled to newTitle when given.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="title" required="true"/><parameter name="text" allow-html="any"/><parameter name="newTitle"/>
         </in-parameters>
@@ -485,13 +508,16 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="remove" noun="HempNarrative" type="rust" location="dev_aide::hemp::items::remove_narrative" allow-remote="false">
         <description>A narrative section taken out.</description>
-        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="title" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="title" required="true"/></in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="create" noun="HempObjective" type="rust" location="dev_aide::hemp::items::create_objective" allow-remote="false">
         <description>An objective of the business case: a general one, or a detailed one under parentId; below the
             objective after when given; with its priority.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="parentId"/><parameter name="after"/>
             <parameter name="text" allow-html="any"/>
@@ -505,6 +531,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="HempObjective" type="rust" location="dev_aide::hemp::items::update_objective" allow-remote="false">
         <description>An objective's text and priority, those given.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="itemId" required="true"/>
             <parameter name="text" allow-html="any"/><parameter name="priority"/>
         </in-parameters>
@@ -524,6 +551,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="create" noun="HempParagraph" type="rust" location="dev_aide::hemp::items::create_paragraph" allow-remote="false">
         <description>A paragraph of an actor's experience story, below the paragraph after or at the end.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="actor" required="true"/><parameter name="text" allow-html="any"/><parameter name="after"/>
         </in-parameters>
@@ -535,6 +563,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="HempParagraph" type="rust" location="dev_aide::hemp::items::update_paragraph" allow-remote="false">
         <description>A paragraph's text.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="actor" required="true"/><parameter name="itemId" required="true"/>
             <parameter name="text" allow-html="any"/>
@@ -542,16 +571,21 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="delete" noun="HempItem" type="rust" location="dev_aide::hemp::items::delete_item" allow-remote="false">
-        <description>Any HEMP item left as its tombstone: its id stays, so a link, a review or a trailer resolves to
-            "removed", and Restore brings it back. An actor is refused while an activity names it; an objective while
-            detailed objectives are under it.</description>
-        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/></in-parameters>
+        <description>Any HEMP item left as its tombstone: marked removed, its id and content kept, so a link, a review
+            or a trailer resolves to "removed", and Restore is undoing it. An actor is refused while an activity names
+            it; an objective while detailed objectives are under it.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
+        </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="restore" noun="HempItem" type="rust" location="dev_aide::hemp::items::restore_item" allow-remote="false">
-        <description>A tombstone made an item again, with the content it had (this user's copy from its Delete, else the
-            last commit's) or empty to fill again.</description>
-        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/></in-parameters>
+        <description>A tombstone made an item again: its removed mark dropped, its content as it was kept.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
+        </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
 
@@ -563,6 +597,7 @@ along with this software (see the LICENSE.md file). If not, see
             kind it names); a HEMP target must be there (or in a component not loaded), an artifact in the index when it
             is built. actors and detail are an activity's own (update#HempActivity, set#HempActivityDetail).</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
             <parameter name="type" required="true"><description>objective, requires, incorporates, experience, analysed,
                 existing, designs, target, maps, prototype, implements, code, spec, tests, reviews.</description></parameter>
@@ -573,6 +608,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="remove" noun="HempLink" type="rust" location="dev_aide::hemp::links::remove_link" allow-remote="false">
         <description>The link of type from the item reference to ref, artifact or file taken out.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
             <parameter name="type" required="true"/>
             <parameter name="ref"/><parameter name="artifact"/><parameter name="file"/>
@@ -583,6 +619,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The Objectives of an activity dialog: the component's business case links exactly the objectives
             objectiveIds to the activity.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="activity" required="true"/>
             <parameter name="objectiveIds" type="Object"/>
@@ -597,6 +634,7 @@ along with this software (see the LICENSE.md file). If not, see
             (a story's analysis, scenario and review), in one change set: every link and tag to it or its items
             rewritten, and its root's was the alias.</description>
         <in-parameters>
+            <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="path" required="true"><description>Under hemp/: story/FulfilOrder (.xml optional), or
                 board/Talk.excalidraw.</description></parameter>
@@ -605,9 +643,10 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
-            <parameter name="reference"/><parameter name="path"/>
-            <parameter name="skipped" type="List"><description>Files naming it this user may not write; their links
-                resolve through the alias.</description></parameter>
+            <parameter name="reference"/>
+            <parameter name="rootPath"><description>The file's path in its root now.</description></parameter>
+            <parameter name="skipped" type="List"><description>Files naming it that were not rewritten, each with why
+                (read only: its links resolve through the alias; or it does not read).</description></parameter>
         </out-parameters>
     </service>
 </services>

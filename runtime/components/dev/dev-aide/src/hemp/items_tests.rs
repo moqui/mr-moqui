@@ -35,9 +35,9 @@ fn an_actor_is_added_edited_and_its_delete_refused_while_an_activity_names_it() 
     );
     assert!(refuse_used("GroupManager", &[]).is_ok());
     // a deleted actor keeps its name, its id
-    let (deleted, _) = tombstone_text(&actors, "Billing").unwrap();
+    let deleted = tombstone_text(&actors, "Billing").unwrap();
     assert!(deleted.contains(r#"<actor name="Billing" nature="system" removed="true"/>"#));
-    let restored = restore_item_text(&deleted, "Billing", None).unwrap();
+    let restored = restore_item_text(&deleted, "Billing").unwrap();
     assert_eq!(restored, actors);
 }
 
@@ -67,9 +67,9 @@ fn requirements_ideas_and_objectives_are_items_with_tombstones() {
         text.contains(r#"<idea id="i4mm"><text>Pack by size.</text></idea>"#),
         "{text}"
     );
-    let (deleted, before) = tombstone_text(&text, "r2k9").unwrap();
-    assert!(deleted.contains(r#"<requirement id="r2k9" removed="true"/>"#));
-    assert_eq!(restore_item_text(&deleted, "r2k9", Some(&before)).unwrap(), text);
+    let deleted = tombstone_text(&text, "r2k9").unwrap();
+    assert!(deleted.contains(r#"<requirement id="r2k9" removed="true"><text>Two checks.</text></requirement>"#));
+    assert_eq!(restore_item_text(&deleted, "r2k9").unwrap(), text);
     // a general objective with a detailed one under it
     let case = add_item(
         None,
@@ -93,10 +93,10 @@ fn requirements_ideas_and_objectives_are_items_with_tombstones() {
         .unwrap_err()
         .to_string()
         .contains("items under it"));
-    let (case, _) = tombstone_text(&case, "o2bb").unwrap();
-    let (case, _) = tombstone_text(&case, "o1aa").unwrap();
+    let case = tombstone_text(&case, "o2bb").unwrap();
+    let case = tombstone_text(&case, "o1aa").unwrap();
     assert!(
-        case.contains(r#"<objective id="o1aa" removed="true"><objective id="o2bb" removed="true"/></objective>"#),
+        case.contains(r#"<objective id="o1aa" priority="high" removed="true"><text>Ship fast.</text> <objective id="o2bb" removed="true"><text>Pack fast.</text></objective></objective>"#),
         "{case}"
     );
 }

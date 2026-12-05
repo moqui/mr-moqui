@@ -3,8 +3,8 @@
 // inserted and moved touches only its story; a detailed story that would loop is refused; a story renamed rewrites the
 // links and tags that name it in both components, renames its analysis with it and leaves an alias; an activity moved
 // to another component's story keeps its id and links and records where it was; a pasted copy has a new id and no
-// links; a delete leaves a tombstone and Restore brings the activity back. The features run in order on the same
-// files. No screen is rendered.
+// links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
+// read at is refused once the story changed. The features run in order on the same files. No screen is rendered.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -42,9 +42,9 @@ const FILES = {
     <gap id="n1gap"><text>Nothing packs today.</text><link type="analysed" ref="story/Fulfil#a2pck"/></gap>
 </analysis>
 `,
-    "hops-site/screen/Pack.xml": `${XML}<!-- hemp: hops-site:story/Fulfil -->
+    "hops-site/screen/Pack.xml": `${XML}<!-- hemp: hops-site:story/Fulfilment -->
 <screen>
-    <!-- hemp: hops-site:story/Fulfil#a2pck -->
+    <!-- hemp: hops-base:story/Returns#a2pck -->
     <form-single name="PackForm"/>
 </screen>
 `,
@@ -96,7 +96,9 @@ spec({
 
 feature("an activity is inserted below a row and moved down, touching only its story", {
     expect() {
+        const read0 = site("get#HempStory", {story: "Fulfil"}).hash
         const added = site("add#HempActivity", {
+            hash: read0,
             story: "Fulfil",
             after: "a1ord",
             actors: "Customer",
@@ -104,7 +106,18 @@ feature("an activity is inserted below a row and moved down, touching only its s
         })
         ids("Fulfil") == ["a1ord", added.id, "a2pck", "break", "a3col"]
         added.saved.length == 1
-        site("move#HempRow", {story: "Fulfil", key: added.id, direction: "down"}).saved.length == 1
+        // the story changed since read0: a write given it is refused, and nothing is written
+        const stale = refusal("move#HempRow", {
+            component: "hops-site",
+            rootId: ROOT,
+            hash: read0,
+            story: "Fulfil",
+            key: added.id,
+            direction: "down"
+        })
+        stale.includes("hops-site:story/Fulfil changed since it was read; reload")
+        const read1 = site("get#HempStory", {story: "Fulfil"}).hash
+        site("move#HempRow", {hash: read1, story: "Fulfil", key: added.id, direction: "down"}).saved.length == 1
         ids("Fulfil") == ["a1ord", "a2pck", added.id, "break", "a3col"]
         read(SITE + "requirements.xml") == FILES[SITE + "requirements.xml"]
         read(SITE + "story/Summary.xml") == FILES[SITE + "story/Summary.xml"]
@@ -132,6 +145,7 @@ feature("a story renamed rewrites what names it in both components, renames its 
     expect() {
         const out = site("move#HempFile", {path: "story/Fulfil", name: "Fulfilment"})
         out.reference == "hops-site:story/Fulfilment"
+        out.rootPath == "hops-site/hemp/story/Fulfilment.xml"
         read(SITE + "story/Fulfil.xml") == null
         read(SITE + "analysis/Fulfil.xml") == null
         read(SITE + "story/Fulfilment.xml").includes('<process-story title="Fulfil Order" was="story/Fulfil">')
@@ -187,13 +201,17 @@ feature("a pasted copy has a new id and no links", {
     }
 })
 
-feature("a delete leaves a tombstone, and Restore brings the activity back with the links to it", {
+feature("a delete leaves a tombstone with its content, and Restore drops the mark, the links to it still there", {
     expect() {
         site("delete#HempRows", {story: "Fulfilment", keys: ["a3col"]})
-        read(SITE + "story/Fulfilment.xml").includes('<activity id="a3col" removed="true"/>')
-        site("get#HempStory", {story: "Fulfilment"}).removedRows.map(row => row.id) == ["a3col"]
+        read(SITE + "story/Fulfilment.xml").includes(
+            '<activity id="a3col" actors="Carrier" detail="hops-base:story/Returns" removed="true"><action>collects the shipment</action></activity>'
+        )
+        const removed = site("get#HempStory", {story: "Fulfilment"}).removedRows
+        removed.map(row => row.id) == ["a3col"]
+        removed[0].text == "Carrier collects the shipment."
         read(SITE + "requirements.xml").includes('ref="story/Fulfilment#a3col"')
-        site("restore#HempActivity", {story: "Fulfilment", activityId: "a3col"}).restoredContent
+        site("restore#HempActivity", {story: "Fulfilment", activityId: "a3col"}).saved.length == 1
         const story = read(SITE + "story/Fulfilment.xml")
         story.includes(
             '<activity id="a3col" actors="Carrier" detail="hops-base:story/Returns"><action>collects the shipment</action></activity>'

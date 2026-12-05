@@ -22,7 +22,7 @@
 //! that follow it. A deleted activity stays as its tombstone, so the links to it from other files stay and come back
 //! with Restore (Coarchy's restore lost an activity's value links).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
@@ -125,13 +125,15 @@ pub(crate) fn new_story_text(title: &str, time_flow: bool, description: &str) ->
     )
 }
 
-/// The element of a row's key: an activity's id, or `@` and its element path (`@3`, `@2.1`).
+/// The element of a row's key: an activity's id, or `@` and its element path (`@3`, `@2.1`) for a break, a period or a
+/// supporting document. A path never names an activity: a row key by position read before an edit elsewhere could
+/// otherwise name another row than the one shown.
 pub(crate) fn row_node<'a>(outline: &'a OutlineNode, key: &str) -> Result<&'a OutlineNode, LibError> {
     let found = match key.strip_prefix('@') {
         Some(path) => {
             let path: Option<Vec<usize>> = path.split('.').map(|index| index.parse().ok()).collect();
             path.and_then(|path| at_path(outline, &path))
-                .filter(|node| matches!(node.name.as_str(), "break" | "period" | "activity" | "supporting"))
+                .filter(|node| matches!(node.name.as_str(), "break" | "period" | "supporting"))
         }
         None => find_id(outline, key).filter(|node| node.name == "activity"),
     };
@@ -378,42 +380,31 @@ pub(crate) fn move_row_text(text: &str, key: &str, up: bool) -> Result<String, L
     apply(text, &ops)
 }
 
-/// A tombstone of the activity `node`: its id, `removed="true"` and its earlier references, nothing else (§3.2).
-fn tombstone_xml(node: &OutlineNode) -> String {
-    let mut xml = format!(
-        "<activity id=\"{}\" removed=\"true\"",
-        attr(node.attr("id").unwrap_or_default())
-    );
-    if let Some(was) = node.attr("was").filter(|was| !was.is_empty()) {
-        xml.push_str(&format!(" was=\"{}\"", attr(was)));
+/// The ops that make the activity `node` a tombstone (§3.2): `removed="true"`, its content kept and hidden, so Restore
+/// is undoing it.
+fn tombstone_op(node: &OutlineNode) -> Op {
+    Op::SetAttribute {
+        at: Locator::Path(node.path.clone()),
+        name: "removed".into(),
+        value: "true".into(),
     }
-    xml.push_str("/>");
-    xml
 }
 
-/// `text` with the rows `keys` deleted: an activity left as its tombstone (its id kept, its content gone), a break
-/// removed. The XML each activity had, by id, for Restore.
+/// `text` with the rows `keys` deleted: an activity left as its tombstone (its id and content kept, marked removed), a
+/// break removed.
 ///
 /// # Errors
 ///
 /// Returns an error when a row is not there or is no activity or break.
-pub(crate) fn delete_rows_text(text: &str, keys: &[String]) -> Result<(String, HashMap<String, String>), LibError> {
+pub(crate) fn delete_rows_text(text: &str, keys: &[String]) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let mut tombstones = Vec::new();
     let mut removals = Vec::new();
-    let mut kept = HashMap::new();
     for key in keys {
         let node = row_node(&outline, key)?;
         match node.name.as_str() {
             "activity" if node.attr("removed") == Some("true") => {}
-            "activity" => {
-                let id = node.attr("id").unwrap_or_default().to_string();
-                kept.insert(id, super::element_xml(text, &node.path)?);
-                tombstones.push(Op::Replace {
-                    at: Locator::Path(node.path.clone()),
-                    xml: tombstone_xml(node),
-                });
-            }
+            "activity" => tombstones.push(tombstone_op(node)),
             "break" => removals.push(node.path.clone()),
             other => return Err(LibError::new(format!("a {other} row is not deleted from here"))),
         }
@@ -425,16 +416,15 @@ pub(crate) fn delete_rows_text(text: &str, keys: &[String]) -> Result<(String, H
     ops.extend(removals.into_iter().rev().map(|path| Op::Remove {
         at: Locator::Path(path),
     }));
-    Ok((apply(text, &ops)?, kept))
+    apply(text, &ops)
 }
 
-/// `text` with the tombstone of `id` restored: from `content`, the activity's XML before it was deleted (with its id),
-/// or as an empty activity to fill again when there is none.
+/// `text` with the tombstone of `id` restored: its `removed` dropped, its content as it was kept.
 ///
 /// # Errors
 ///
 /// Returns an error when `id` is no tombstone.
-pub(crate) fn restore_text(text: &str, id: &str, content: Option<&str>) -> Result<String, LibError> {
+pub(crate) fn restore_text(text: &str, id: &str) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = find_id(&outline, id)
         .filter(|node| node.name == "activity")
@@ -442,44 +432,13 @@ pub(crate) fn restore_text(text: &str, id: &str, content: Option<&str>) -> Resul
     if node.attr("removed") != Some("true") {
         return Err(LibError::new(format!("activity {id} is not removed")));
     }
-    let at = Locator::Path(node.path.clone());
-    let restored = content.and_then(|content| {
-        let fragment = outline_of(content).ok()?;
-        (fragment.name == "activity" && fragment.attr("id") == Some(id)).then_some((content, fragment))
-    });
-    match restored {
-        Some((content, fragment)) => {
-            let mut content = content.to_string();
-            if fragment.attr("removed").is_some() {
-                content = apply(
-                    &content,
-                    &[Op::RemoveAttribute {
-                        at: Locator::Path(Vec::new()),
-                        name: "removed".into(),
-                    }],
-                )?;
-            }
-            // what the tombstone learnt since (a move's alias) stays
-            if let Some(was) = node.attr("was").filter(|was| fragment.attr("was") != Some(*was)) {
-                content = apply(
-                    &content,
-                    &[Op::SetAttribute {
-                        at: Locator::Path(Vec::new()),
-                        name: "was".into(),
-                        value: was.to_string(),
-                    }],
-                )?;
-            }
-            apply(text, &[Op::Replace { at, xml: content }])
-        }
-        None => apply(
-            text,
-            &[Op::RemoveAttribute {
-                at,
-                name: "removed".into(),
-            }],
-        ),
-    }
+    apply(
+        text,
+        &[Op::RemoveAttribute {
+            at: Locator::Path(node.path.clone()),
+            name: "removed".into(),
+        }],
+    )
 }
 
 /// `text` with the activity `id`'s detailed story set to `detail` as written, or removed for an empty one.
@@ -691,6 +650,12 @@ fn story_of(context: &Context, parameters: &Parameters) -> Result<(Set, String, 
     let set = set_of(context, parameters)?;
     let path = story_path(&text(parameters, "story"))?;
     let loaded = require_file(context, &set, &path)?;
+    super::check_hash(
+        parameters,
+        "hash",
+        &loaded,
+        &format!("{}:{}", set.component, super::file_ref(&path)),
+    )?;
     if outline_of(&loaded.text)?.name != "process-story" {
         return Err(LibError::new(format!("{path} is no process story")));
     }
@@ -799,7 +764,10 @@ fn add_activity(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let (set, path, loaded) = story_of(&context, parameters)?;
-    let id = new_id('a', &ids_of(&outline_of(&loaded.text)?))?;
+    let id = new_id(
+        'a',
+        &super::taken_ids(&context, &set, &path, &outline_of(&loaded.text)?),
+    )?;
     let new = add_activity_text(
         &loaded.text,
         &id,
@@ -857,8 +825,8 @@ fn move_row(
     save(&context, &set, &path, &loaded, new)
 }
 
-/// `delete#HempRows`: the rows `keys` deleted, each activity left as its tombstone (§3.2, H28) and each break removed;
-/// the activities' content is kept for this user's Restore.
+/// `delete#HempRows`: the rows `keys` deleted, each activity left as its tombstone (§3.2, H28: marked removed, its
+/// content kept) and each break removed.
 fn delete_rows(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -871,35 +839,12 @@ fn delete_rows(
     if keys.is_empty() {
         return Err(LibError::new("select the rows to delete"));
     }
-    let (new, kept) = delete_rows_text(&loaded.text, &keys)?;
-    let out = save(&context, &set, &path, &loaded, new)?;
-    for (id, xml) in kept {
-        clipboard::remember_deleted(&set, &path, &id, xml);
-    }
-    Ok(out)
+    let new = delete_rows_text(&loaded.text, &keys)?;
+    save(&context, &set, &path, &loaded, new)
 }
 
-/// The XML the item `id` of a HEMP file had before it was deleted: this user's kept copy, else the last commit's
-/// (`git show HEAD:<path>`), when it was live there.
-pub(crate) fn deleted_content(context: &Context, set: &Set, path: &str, id: &str) -> Option<String> {
-    if let Some(kept) = clipboard::deleted(set, path, id) {
-        return Some(kept);
-    }
-    let root = context.root(&set.root_id).ok()?;
-    if root.kind != crate::roots::RootKind::Git {
-        return None;
-    }
-    let head = context
-        .git()
-        .read(&root.path, &["show", &format!("HEAD:{}", set.relative(path))])
-        .ok()?;
-    let outline = outline_of(&head).ok()?;
-    let node = find_id(&outline, id).filter(|node| node.attr("removed") != Some("true"))?;
-    super::element_xml(&head, &node.path).ok()
-}
-
-/// `restore#HempActivity`: a tombstone made an activity again (H34), with the content it had (this user's copy from its
-/// Delete, else the last commit's) or empty to fill again; the links to it from other files never left.
+/// `restore#HempActivity`: a tombstone made an activity again (H34): its `removed` dropped, its content as it was; the
+/// links to it from other files never left. A restore that would make a loop of detailed stories is refused by the save.
 fn restore_activity(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -908,12 +853,8 @@ fn restore_activity(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let (set, path, loaded) = story_of(&context, parameters)?;
-    let id = text(parameters, "activityId");
-    let content = deleted_content(&context, &set, &path, &id);
-    let new = restore_text(&loaded.text, &id, content.as_deref())?;
-    let mut out = save(&context, &set, &path, &loaded, new)?;
-    out.insert("restoredContent".into(), Value::Bool(content.is_some()));
-    Ok(out)
+    let new = restore_text(&loaded.text, &text(parameters, "activityId"))?;
+    save(&context, &set, &path, &loaded, new)
 }
 
 /// `set#HempActivityDetail`: the detailed story of a high-level activity (§5, H4): any story may be picked, in any
@@ -999,7 +940,10 @@ fn add_alternate(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let (set, path, loaded) = story_of(&context, parameters)?;
-    let id = new_id('a', &ids_of(&outline_of(&loaded.text)?))?;
+    let id = new_id(
+        'a',
+        &super::taken_ids(&context, &set, &path, &outline_of(&loaded.text)?),
+    )?;
     let new = add_alternate_text(&loaded.text, &text(parameters, "after"), &id, &Fields::of(parameters))?;
     let mut out = save(&context, &set, &path, &loaded, new)?;
     out.insert("id".into(), Value::string(id));
@@ -1037,7 +981,17 @@ fn split_activities(
     }
     let ids = super::list(parameters, "activityIds");
     let fields = Fields::of(parameters);
-    let split = clipboard::split_text(&loaded.text, &set.component, &path, &new_path, &ids, &title, &fields)?;
+    let reserved = super::taken_ids(&context, &set, &path, &outline_of(&loaded.text)?);
+    let split = clipboard::split_text(
+        &loaded.text,
+        &set.component,
+        &path,
+        &new_path,
+        &ids,
+        &title,
+        &fields,
+        &reserved,
+    )?;
     let mut changes = vec![
         FileChange::update(&set.root_id, &set.relative(&path), &loaded.hash, split.source),
         FileChange::create(&set.root_id, &set.relative(&new_path), split.detailed),

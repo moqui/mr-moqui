@@ -136,6 +136,24 @@ pub(crate) fn moved_text(text: &str, from: &Reference, to: &Reference) -> Result
                     });
                 }
             }
+            // an item's earlier references are read in its file's component too (an actor's are ids, never moved)
+            if let Some(item_was) = node
+                .attr("was")
+                .filter(|_| !node.path.is_empty() && node.name != "actor")
+            {
+                let moved: Vec<String> = item_was
+                    .split_whitespace()
+                    .map(|alias| requalify(alias).unwrap_or_else(|| alias.to_string()))
+                    .collect();
+                let joined = moved.join(" ");
+                if joined != item_was.split_whitespace().collect::<Vec<_>>().join(" ") {
+                    ops.push(Op::SetAttribute {
+                        at: at(),
+                        name: "was".into(),
+                        value: joined,
+                    });
+                }
+            }
         }
         if node.name == "activity" {
             if let Some(tokens) = node.attr("actors") {
@@ -222,10 +240,17 @@ fn move_file(
     if new_name == old_name && to_set == from_set {
         return Err(LibError::new("give the file a new name or another component"));
     }
+    let loaded = super::require_file(&context, &from_set, &path)?;
+    super::check_hash(
+        parameters,
+        "hash",
+        &loaded,
+        &format!("{}:{}", from_set.component, super::file_ref(&path)),
+    )?;
     let mut moving = vec![Moving {
         from_path: path.clone(),
         to_path: format!("{dir}/{new_name}.{extension}"),
-        loaded: super::require_file(&context, &from_set, &path)?,
+        loaded,
     }];
     // the files named for a story move with it
     if kind.kind == "story" {
@@ -304,7 +329,7 @@ fn move_file(
         "reference".into(),
         Value::string(reference(&to_set.component, &moving[0].to_path).to_string()),
     );
-    out.insert("path".into(), Value::string(to_set.relative(&moving[0].to_path)));
+    out.insert("rootPath".into(), Value::string(to_set.relative(&moving[0].to_path)));
     out.insert("skipped".into(), json_value(&rewrites.skipped));
     Ok(out)
 }
@@ -352,6 +377,7 @@ fn rename_actor(
     let id = text(parameters, "actorId");
     let name = text(parameters, "name");
     let actors = super::require_file(&context, &set, "actors.xml")?;
+    super::check_hash(parameters, "hash", &actors, &format!("{}:actors", set.component))?;
     let new = rename_actor_text(&actors.text, &id, &name)?;
     let new_id = hemp::actor_id(&name);
     let mut changes = vec![FileChange::update(

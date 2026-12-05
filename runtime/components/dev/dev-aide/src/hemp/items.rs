@@ -31,7 +31,7 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::changes::{self, FileChange};
 use super::ids::new_id;
 use super::read::{activities_naming, actors_of, Catalog};
-use super::{apply, at_path, attr, child, esc, find_id, given, ids_of, outline_of, read_file, set_of, Set};
+use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, set_of, Set};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -239,28 +239,20 @@ pub(crate) fn update_item_text(
     Ok(current)
 }
 
-/// `text` with the item `id` left as its tombstone (§3.2): its id, `removed="true"` and its earlier references; an
-/// actor keeps its name, which is its id. Refused while items of its own are under it (a general objective's detailed
-/// ones). The item's XML before, for Restore.
-pub(crate) fn tombstone_text(text: &str, id: &str) -> Result<(String, String), LibError> {
+/// `text` with the item `id` left as its tombstone (§3.2): marked `removed="true"`, its content (text, links, an
+/// actor's name, which is its id) kept and hidden, so Restore is undoing it. Refused while live items of its own are
+/// under it (a general objective's detailed ones), which the index would no longer read.
+pub(crate) fn tombstone_text(text: &str, id: &str) -> Result<String, LibError> {
     let outline = outline_of(text)?;
-    if outline.name == "actors" {
+    let node = if outline.name == "actors" {
         let node = actor_node(&outline, id)?;
         if node.attr("removed") == Some("true") {
             return Err(LibError::new(format!("{id} is removed already")));
         }
-        let before = super::element_xml(text, &node.path)?;
-        let new = apply(
-            text,
-            &[Op::SetAttribute {
-                at: Locator::Path(node.path.clone()),
-                name: "removed".into(),
-                value: "true".into(),
-            }],
-        )?;
-        return Ok((new, before));
-    }
-    let node = live_item(&outline, id)?;
+        node
+    } else {
+        live_item(&outline, id)?
+    };
     if node
         .children
         .iter()
@@ -270,35 +262,18 @@ pub(crate) fn tombstone_text(text: &str, id: &str) -> Result<(String, String), L
             "{id} has items under it: delete or move them first"
         )));
     }
-    let before = super::element_xml(text, &node.path)?;
-    let mut xml = format!("<{} id=\"{}\" removed=\"true\"", node.name, attr(id));
-    if let Some(was) = node.attr("was").filter(|was| !was.is_empty()) {
-        xml.push_str(&format!(" was=\"{}\"", attr(was)));
-    }
-    // a tombstone's children are only the tombstones under it
-    let kept: Vec<String> = node
-        .children
-        .iter()
-        .filter(|child| child.attr("id").is_some())
-        .map(|child| super::element_xml(text, &child.path))
-        .collect::<Result<_, _>>()?;
-    if kept.is_empty() {
-        xml.push_str("/>");
-    } else {
-        xml.push_str(&format!(">{}</{}>", kept.join(""), node.name));
-    }
-    let new = apply(
+    apply(
         text,
-        &[Op::Replace {
+        &[Op::SetAttribute {
             at: Locator::Path(node.path.clone()),
-            xml,
+            name: "removed".into(),
+            value: "true".into(),
         }],
-    )?;
-    Ok((new, before))
+    )
 }
 
-/// `text` with the tombstone `id` restored, from `content` (its XML before, with its id) or as an empty item.
-pub(crate) fn restore_item_text(text: &str, id: &str, content: Option<&str>) -> Result<String, LibError> {
+/// `text` with the tombstone `id` restored: its `removed` dropped, its content as it was kept.
+pub(crate) fn restore_item_text(text: &str, id: &str) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = if outline.name == "actors" {
         actor_node(&outline, id)?
@@ -308,33 +283,13 @@ pub(crate) fn restore_item_text(text: &str, id: &str, content: Option<&str>) -> 
     if node.attr("removed") != Some("true") {
         return Err(LibError::new(format!("{id} is not removed")));
     }
-    let at = Locator::Path(node.path.clone());
-    let content = content.filter(|content| {
-        outline_of(content).is_ok_and(|fragment| fragment.name == node.name && fragment.attr("id") == node.attr("id"))
-    });
-    match content.filter(|_| outline.name != "actors") {
-        Some(content) => {
-            let mut content = content.to_string();
-            let fragment = outline_of(&content)?;
-            if fragment.attr("removed").is_some() {
-                content = apply(
-                    &content,
-                    &[Op::RemoveAttribute {
-                        at: Locator::Path(Vec::new()),
-                        name: "removed".into(),
-                    }],
-                )?;
-            }
-            apply(text, &[Op::Replace { at, xml: content }])
-        }
-        None => apply(
-            text,
-            &[Op::RemoveAttribute {
-                at,
-                name: "removed".into(),
-            }],
-        ),
-    }
+    apply(
+        text,
+        &[Op::RemoveAttribute {
+            at: Locator::Path(node.path.clone()),
+            name: "removed".into(),
+        }],
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -470,6 +425,14 @@ impl Edit {
     fn of(context: &Context, parameters: &Parameters, path: &str) -> Result<Self, LibError> {
         let set = set_of(context, parameters)?;
         let loaded = read_file(context, &set, path)?;
+        if let Some(loaded) = &loaded {
+            super::check_hash(
+                parameters,
+                "hash",
+                loaded,
+                &format!("{}:{}", set.component, super::file_ref(path)),
+            )?;
+        }
         Ok(Self {
             set,
             path: path.to_string(),
@@ -501,9 +464,9 @@ impl Edit {
     }
 
     /// A new id of the letter `prefix`, free in the file.
-    fn new_id(&self, prefix: char) -> Result<String, LibError> {
+    fn new_id(&self, context: &Context, prefix: char) -> Result<String, LibError> {
         let taken = match self.text() {
-            Some(text) => ids_of(&outline_of(text)?),
+            Some(text) => super::taken_ids(context, &self.set, &self.path, &outline_of(text)?),
             None => Default::default(),
         };
         new_id(prefix, &taken)
@@ -569,7 +532,7 @@ fn delete_actor(
     let catalog = Catalog::new(&context, &edit.set);
     let naming = activities_naming(&catalog, &edit.set.component, &id);
     refuse_used(&id, &naming)?;
-    let (new, _) = tombstone_text(edit.require()?, &id)?;
+    let new = tombstone_text(edit.require()?, &id)?;
     edit.save(&context, new)
 }
 
@@ -611,7 +574,7 @@ fn create_requirement(
     if kind == "idea" && !status.is_empty() && !IDEA_STATUSES.contains(&status.as_str()) {
         return Err(LibError::new("an idea's status is open or incorporated"));
     }
-    let id = edit.new_id(if kind == "idea" { 'i' } else { 'r' })?;
+    let id = edit.new_id(&context, if kind == "idea" { 'i' } else { 'r' })?;
     let attributes: &[(&str, &str)] = if kind == "idea" && status == "incorporated" {
         &[("status", "incorporated")]
     } else {
@@ -811,7 +774,7 @@ fn create_objective(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let edit = Edit::of(&context, parameters, "business-case.xml")?;
-    let id = edit.new_id('o')?;
+    let id = edit.new_id(&context, 'o')?;
     let parent = text(parameters, "parentId");
     let after = text(parameters, "after");
     let new = add_item(
@@ -904,7 +867,7 @@ fn create_paragraph(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let edit = experience_edit(&context, parameters)?;
-    let id = edit.new_id('p')?;
+    let id = edit.new_id(&context, 'p')?;
     let after = text(parameters, "after");
     let new = add_item(
         edit.text(),
@@ -938,8 +901,8 @@ fn update_paragraph(
 }
 
 /// `delete#HempItem`: any HEMP item (`reference`, `story/X#a1` or `my-site:requirements#r2k9`) left as its tombstone
-/// (§3.2): its id stays so that a link, a review or a trailer resolves to "removed", and Restore brings it back. An
-/// actor is refused while an activity names it.
+/// (§3.2): marked removed with its content kept, so a link, a review or a trailer resolves to "removed" and Restore is
+/// undoing it. An actor is refused while an activity names it.
 fn delete_item(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -953,9 +916,9 @@ fn delete_item(
         let catalog = Catalog::new(&context, &set);
         refuse_used(&id, &activities_naming(&catalog, &set.component, &id))?;
     }
-    let loaded = super::require_file(&context, &set, &path)?;
-    let (new, before) = tombstone_text(&loaded.text, &id)?;
-    let out = changes::commit(
+    let loaded = item_file(&context, parameters, &set, &path)?;
+    let new = tombstone_text(&loaded.text, &id)?;
+    changes::commit(
         &context,
         vec![FileChange::update(
             &set.root_id,
@@ -963,13 +926,22 @@ fn delete_item(
             &loaded.hash,
             new,
         )],
-    )?;
-    super::clipboard::remember_deleted(&set, &path, &id, before);
-    Ok(out)
+    )
 }
 
-/// `restore#HempItem`: a tombstone made an item again, with the content it had (this user's copy from its Delete, else
-/// the last commit's) or empty to fill again.
+/// The file of an item named by reference, refused when it changed since the screen read it (`hash`).
+fn item_file(context: &Context, parameters: &Parameters, set: &Set, path: &str) -> Result<super::Loaded, LibError> {
+    let loaded = super::require_file(context, set, path)?;
+    super::check_hash(
+        parameters,
+        "hash",
+        &loaded,
+        &format!("{}:{}", set.component, super::file_ref(path)),
+    )?;
+    Ok(loaded)
+}
+
+/// `restore#HempItem`: a tombstone made an item again: its `removed` dropped, its content as it was.
 fn restore_item(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -979,14 +951,11 @@ fn restore_item(
     let _authz = ec.disable_authz();
     let (set, path, id) = super::links::item_of(&context, parameters)?;
     let id = id.ok_or_else(|| LibError::new("name the item by its reference with its id"))?;
-    let loaded = super::require_file(&context, &set, &path)?;
-    let outline = outline_of(&loaded.text)?;
-    let new = if outline.name == "process-story" {
-        let content = super::story::deleted_content(&context, &set, &path, &id);
-        super::story::restore_text(&loaded.text, &id, content.as_deref())?
+    let loaded = item_file(&context, parameters, &set, &path)?;
+    let new = if outline_of(&loaded.text)?.name == "process-story" {
+        super::story::restore_text(&loaded.text, &id)?
     } else {
-        let content = super::story::deleted_content(&context, &set, &path, &id);
-        restore_item_text(&loaded.text, &id, content.as_deref())?
+        restore_item_text(&loaded.text, &id)?
     };
     changes::commit(
         &context,

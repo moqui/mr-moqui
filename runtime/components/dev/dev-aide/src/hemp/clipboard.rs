@@ -21,8 +21,6 @@
 //! and records where it was (`was`, a list after a second move); an activity moves with the alternate flows that follow
 //! it. An actor the target component lacks is added to its `actors.xml`, as Coarchy adds one. The clipboard holds the
 //! activities by reference, so a paste reads them as they are then.
-//!
-//! The content of a deleted activity is kept here too, for this user's Restore of its tombstone.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -73,13 +71,10 @@ impl Mode {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The store: the clipboard and the deleted activities, by user.
+// The store: the clipboard, by user.
 
 /// How long a clipboard is kept since it was filled, as an edit buffer is.
 const CLIPBOARD_LIFE: Duration = crate::buffers::BUFFER_LIFE;
-/// How long a deleted activity's content is kept for Restore, and how many are kept for all users.
-const DELETED_LIFE: Duration = Duration::from_secs(24 * 60 * 60);
-const MAX_DELETED: usize = 1000;
 
 /// A user's clipboard: activities of one story, cut or copied.
 #[derive(Clone, Debug)]
@@ -96,8 +91,6 @@ struct Entry {
 #[derive(Default)]
 struct Store {
     clipboards: HashMap<String, Entry>,
-    /// (user, root, path in the root, id) to the activity's XML and when it was deleted.
-    deleted: HashMap<(String, String, String, String), (Instant, String)>,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -107,40 +100,6 @@ fn store() -> &'static Mutex<Store> {
 
 fn user() -> String {
     moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()
-}
-
-/// Keep the content of the activity `id` of a story deleted by the current user, for its Restore.
-pub(crate) fn remember_deleted(set: &Set, path: &str, id: &str, xml: String) {
-    let now = Instant::now();
-    let mut store = lock(store());
-    store
-        .deleted
-        .retain(|_, (at, _)| now.saturating_duration_since(*at) < DELETED_LIFE);
-    while store.deleted.len() >= MAX_DELETED {
-        let Some(oldest) = store
-            .deleted
-            .iter()
-            .min_by_key(|(_, (at, _))| *at)
-            .map(|(key, _)| key.clone())
-        else {
-            break;
-        };
-        store.deleted.remove(&oldest);
-    }
-    store.deleted.insert(
-        (user(), set.root_id.clone(), set.relative(path), id.to_string()),
-        (now, xml),
-    );
-}
-
-/// The content the current user's Delete kept of the activity `id` of a story.
-pub(crate) fn deleted(set: &Set, path: &str, id: &str) -> Option<String> {
-    let store = lock(store());
-    store
-        .deleted
-        .get(&(user(), set.root_id.clone(), set.relative(path), id.to_string()))
-        .filter(|(at, _)| at.elapsed() < DELETED_LIFE)
-        .map(|(_, xml)| xml.clone())
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -474,6 +433,7 @@ pub(crate) struct Split {
 /// # Errors
 ///
 /// Returns an error when the activities are not a run of one flow: another row between them.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn split_text(
     text: &str,
     component: &str,
@@ -482,6 +442,7 @@ pub(crate) fn split_text(
     ids: &[String],
     title: &str,
     fields: &Fields,
+    reserved: &HashSet<String>,
 ) -> Result<Split, LibError> {
     let outline = outline_of(text)?;
     let selection = selected(&outline, ids)?;
@@ -562,7 +523,9 @@ pub(crate) fn split_text(
             xml: pieces.join("\n"),
         }],
     )?;
-    let high_level = new_id('a', &ids_of(&outline))?;
+    let mut taken = ids_of(&outline);
+    taken.extend(reserved.iter().cloned());
+    let high_level = new_id('a', &taken)?;
     let fields = Fields {
         actors: Some(
             fields
@@ -665,8 +628,11 @@ fn transfer(
     after: &str,
     period: &str,
     mode: Mode,
+    read_at: (&str, &str),
 ) -> Result<Parameters, LibError> {
     let source = require_file(context, from_set, from_path)?;
+    let shown = |set: &Set, path: &str| format!("{}:{}", set.component, super::file_ref(path));
+    super::check_read(read_at.0, &source, &shown(from_set, from_path))?;
     let source_outline = outline_of(&source.text)?;
     let selection = selected(&source_outline, ids)?;
     let from = Place {
@@ -678,10 +644,13 @@ fn transfer(
         path: to_path,
     };
     let same_file = from_set.root_id == to_set.root_id && from.same_file(&to);
+    if same_file {
+        super::check_read(read_at.1, &source, &shown(to_set, to_path))?;
+    }
     let mut changes = Vec::new();
     let prepared;
     if same_file {
-        let mut taken = ids_of(&source_outline);
+        let mut taken = super::taken_ids(context, from_set, from_path, &source_outline);
         prepared = prepare(&source.text, &selection, &from, &to, &mut taken, mode)?;
         let new = match mode {
             Mode::Move => move_within(&source.text, &selection, &prepared.xml, after, period)?,
@@ -695,11 +664,12 @@ fn transfer(
         ));
     } else {
         let target = require_file(context, to_set, to_path)?;
+        super::check_read(read_at.1, &target, &shown(to_set, to_path))?;
         let target_outline = outline_of(&target.text)?;
         if target_outline.name != "process-story" {
             return Err(LibError::new(format!("{to_path} is no process story")));
         }
-        let mut taken = ids_of(&target_outline);
+        let mut taken = super::taken_ids(context, to_set, to_path, &target_outline);
         prepared = prepare(&source.text, &selection, &from, &to, &mut taken, mode)?;
         let new_target = insert_rows(&target.text, after, period, &prepared.xml.join("\n"))?;
         if mode == Mode::Move {
@@ -865,6 +835,8 @@ fn paste_activities(
         &text(parameters, "after"),
         &text(parameters, "period"),
         entry.mode,
+        // the target story as the screen read it; the cut or copied activities are named by id
+        ("", &text(parameters, "hash")),
     )?;
     if entry.mode == Mode::Move {
         lock(store()).clipboards.remove(&user());
@@ -919,6 +891,7 @@ fn to(ec: &ExecutionContext, parameters: &Parameters, mode: Mode) -> Result<Para
         &text(parameters, "after"),
         &text(parameters, "period"),
         mode,
+        (&text(parameters, "hash"), &text(parameters, "toHash")),
     )
 }
 
