@@ -25,6 +25,8 @@ It is the guide to the HEMP screens of Dev AIDE as they are built, shown in Dev 
 - Chapter 8 is rewritten for Dev AIDE over a component in git: the features a tool should offer stay; the wikis,
   project managers and code hosts of 2013 are replaced by the `hemp/` files, the Workspace, the Artifact Browser and
   its trace, Tasks and the group server.
+- The appendix shows each example also as the files of a HEMP set, which the example component keeps in its `hemp/`
+  directory.
 
 ## Contents
 
