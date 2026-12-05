@@ -286,3 +286,61 @@ fn a_tui_parent_level_is_the_frame_of_a_page_below_it_with_the_tabs_the_user_may
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// BOSS ADM-UI-001: the implicit `actions` transition is the screen's to view, as its `.qvt` render is. An area granted
+/// without inheritance and a page below it granted on its own: the Material shell's `GET <area>/actions` for the area's
+/// server-static template answers the user who may view the area, with no grant of the transition itself, and is
+/// refused to a user without the area's grant.
+#[test]
+fn a_screens_actions_transition_answers_whoever_may_view_the_screen() {
+    let dir = std::env::temp_dir().join(format!("moqui-frame-actions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/App")).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    write("Root.xml", ROOT);
+    write(
+        "Root/App.xml",
+        r#"<screen default-menu-title="Area"><subscreens default-item="Leave"/>
+            <actions client-context="areaNote"><set field="areaNote" value="from the area"/></actions>
+            <widgets><subscreens-panel id="area-panel"/></widgets></screen>"#,
+    );
+    write(
+        "Root/App/Leave.xml",
+        r#"<screen default-menu-title="Leave"><widgets><label text="Leave requests"/></widgets></screen>"#,
+    );
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open_in_framework(
+        "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_XML_SCREEN\" authz-enabled=\"true\"/>\
+         <artifact-execution type=\"AT_XML_SCREEN_TRANS\" authz-enabled=\"true\"/></artifact-execution-facade></moqui-conf>",
+    );
+    world.user("self", Some("SELF"));
+    world.user("other", Some("OTHER"));
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    grant(&world, "AREA_SELF", "SELF", &at("Root/App.xml"), false);
+    grant(&world, "LEAVE_SELF", "SELF", &at("Root/App/Leave.xml"), true);
+    let get = |user: &str, path: &str| {
+        let mut get = request("GET", path);
+        get.set_header("authorization", basic(user));
+        serve_at(&world.factory, get, &root)
+    };
+
+    // the area and the page below it are the user's to view
+    let area = get("self", "/App.qvt");
+    assert_eq!(area.status, 200, "{}", area.body_text());
+    let leaf = get("self", "/App/Leave.qvt");
+    assert_eq!(leaf.status, 200, "{}", leaf.body_text());
+    // and so the area's actions: its package, with what its actions put in the context for the client
+    let actions = get("self", "/App/actions");
+    assert_eq!(actions.status, 200, "{}", actions.body_text());
+    assert!(actions.body_text().contains("from the area"), "{}", actions.body_text());
+
+    // the same request by a user who may not view the area is refused for the permission
+    let refused = get("other", "/App/actions");
+    assert_eq!(refused.status, 403, "{}", refused.body_text());
+    assert!(
+        !refused.body_text().contains("from the area"),
+        "{}",
+        refused.body_text()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
