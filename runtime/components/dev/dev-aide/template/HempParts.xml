@@ -27,8 +27,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <widgets>
         <section name="HempPhase"><actions>
-            <!-- the counts of the component picked (the site component by default), the Overview's (get#HempOverview) -->
-            <service-call name="org.moqui.devaide.OverviewServices.get#HempOverview" in-map="{component: component || ''}"
+            <!-- the counts of the component picked (the site component by default), the Overview's (get#HempOverview), which
+                counts loaded components: a worktree's set (component@rootId, HempScreens.js picker) counts as its component -->
+            <service-call name="org.moqui.devaide.OverviewServices.get#HempOverview" in-map="{component: String(component || '').split('@')[0]}"
                     out-map="phaseHemp" ignore-error="true"/>
             <set field="phase" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').phase(phaseKey, phaseHemp)"/>
             <set field="phaseArtifacts" from="phase.artifacts"/>
