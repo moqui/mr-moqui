@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
             objectiveRows = objectives.filter(objective => !objective.removed).map(objective => Object.assign({}, objective, {
                 levelText: objective.depth ? ' '.repeat(objective.depth) + '↳ Detailed' : 'General',
                 linksText: lib.linksText(objective.links, 'objective') || 'none yet',
-                domId: String(objective.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+                briefText: lib.brief(objective.text), domId: String(objective.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
             removedObjectives = objectives.filter(objective => objective.removed)
             caseMarkdown = readView ? lib.businessCaseMarkdown(caseRead) : ''
             pageParams = {component: hempHead.component, rootId: hempHead.rootId, view: view || ''}
@@ -146,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
                     parameter-map="Object.assign({}, pageParams, {view: 'read'})"/>
             <link url="." text="Edit" link-type="anchor" icon="sym_o_edit" condition="readView"
                     parameter-map="Object.assign({}, pageParams, {view: ''})"/>
-            <container-dialog id="EditCaseDialog" button-text="Title and description" type="default" condition="mayWrite">
+            <container-dialog id="EditCaseDialog" button-text="Title and description" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                 <form-single name="EditCase" transition="updateCase">
                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
@@ -259,7 +259,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </form-single>
                                 </container-dialog>
                                 <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form"
-                                        confirmation="Delete the objective? It is kept, marked deleted, and can be restored; one with detailed objectives under it is refused."
+                                        confirmation="Delete the objective “${briefText}”? It is kept, marked deleted, and can be restored; one with detailed objectives under it is refused."
                                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/>
                             </button-menu>
                         </container>

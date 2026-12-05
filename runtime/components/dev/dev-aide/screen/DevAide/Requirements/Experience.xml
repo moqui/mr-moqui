@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             actorOptions = (actors.actors || []).filter(item => !told.has(item.id)).map(item => ({value: item.id, label: item.name}))
             const paragraphs = experience.paragraphs || []
             paragraphRows = paragraphs.filter(paragraph => !paragraph.removed).map((paragraph, index) => Object.assign({}, paragraph, {
-                itemId: paragraph.id, rowKind: 'paragraph', number: String(index + 1),
+                itemId: paragraph.id, rowKind: 'paragraph', number: String(index + 1), briefText: lib.brief(paragraph.text),
                 linksText: lib.linksText(paragraph.links, 'experience') || 'none yet'}))
             if (hasStory && mayWrite) paragraphRows.push({itemId: '', rowKind: 'new', number: '', text: '', linksText: ''})
             removedParagraphs = paragraphs.filter(paragraph => paragraph.removed)
@@ -176,7 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </form-single>
                                 </container-dialog>
                                 <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form"
-                                        confirmation="Delete the paragraph? It is kept, marked deleted, and can be restored."
+                                        confirmation="Delete the paragraph “${briefText}”? It is kept, marked deleted, and can be restored."
                                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, actor: pageParams.actor, reference: reference}"/>
                             </button-menu>
                         </container>

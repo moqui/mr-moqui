@@ -65,6 +65,14 @@ function write(noun, parameters) {
     return out
 }
 
+// A text cut to its first words, for a confirmation that names its record.
+function brief(text) {
+    const plain = String(text || "")
+        .trim()
+        .replace(/\s+/g, " ")
+    return plain.length > 60 ? plain.slice(0, 57).replace(/\s+\S*$/, "") + "..." : plain
+}
+
 // Ids posted as a list, or as text separated by commas or spaces; empty ones and a new row's left out.
 function ids(value) {
     if (value == null) return []
@@ -241,6 +249,7 @@ function editorRows(answer, editable, filtered) {
         out.detailText = detail ? detail.story + (detail.component !== answer.component ? " (" + detail.component + ")" : "") : ""
         out.stateLabel = row.stateText || row.state || ""
         out.activityReference = row.kind === "activity" && row.id ? answer.reference + "#" + row.id : ""
+        out.briefText = brief(row.text)
         // the row's key as a dialog id may hold it (@2.1 is a break's)
         out.domKey = String(row.key || "").replace(/[^A-Za-z0-9]/g, "_")
         rows.push(out)
@@ -589,6 +598,7 @@ function after(value) {
     read,
     write,
     ids,
+    brief,
     activityIds,
     actorsText,
     workspaceUrl,

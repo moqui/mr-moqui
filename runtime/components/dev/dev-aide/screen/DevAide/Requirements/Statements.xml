@@ -67,6 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
             statementRows = all.filter(item => !item.removed).map(item => Object.assign({}, item, {
                 kindText: item.kind == 'idea' ? 'Idea to Incorporate' : 'Requirement Statement',
                 linkType: item.kind == 'idea' ? 'incorporates' : 'requires',
+                briefText: lib.brief(item.text),
                 linksText: lib.linksText(item.links, item.kind == 'idea' ? 'incorporates' : 'requires') || 'none yet',
                 domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
             removedStatements = all.filter(item => item.removed)
@@ -118,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <dynamic-dialog id="Links_${domId}" button-text="Activities" title="The activities of this ${kindText}" transition="Links"
                             parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference, linkType: linkType}"/>
                     <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
-                            confirmation="Delete this ${kindText}? It is kept, marked deleted, and can be restored."
+                            confirmation="Delete the ${kindText} “${briefText}”? It is kept, marked deleted, and can be restored."
                             parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/>
                 </container>
             </default-field></field>

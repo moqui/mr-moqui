@@ -261,8 +261,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="${timeFlow ? 'Time flow: activities by period' : 'Process Story'} · ${storyRead.reference}" style="text-caption m-muted"/>
                 </container>
                 <link url="${viewUrl}" url-type="plain" text="View" icon="sym_o_article" link-type="anchor"/>
-                <button-menu text="More" icon="more_horiz" condition="mayWrite">
-                    <container-dialog id="EditStoryDialog" button-text="Title and description" type="default">
+                <button-menu text="More" icon="more_horiz">
+                    <container-dialog id="EditStoryDialog" button-text="Title and description" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                         <form-single name="EditStory" transition="updateStory">
                             <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
@@ -273,7 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
-                    <container-dialog id="RenameStoryDialog" button-text="Rename" type="default">
+                    <container-dialog id="RenameStoryDialog" button-text="Rename" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                         <form-single name="RenameStory" transition="renameStory">
                             <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
@@ -284,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Rename"><submit confirmation="Rename the story's file and rewrite every link and tag to it?"/></default-field></field>
                         </form-single>
                     </container-dialog>
-                    <container-dialog id="NewActorDialog" button-text="New actor" type="default">
+                    <container-dialog id="NewActorDialog" button-text="New actor" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                         <form-single name="NewActor" transition="createActor" focus-field="actorName">
                             <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
@@ -296,7 +296,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Add actor"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
-                    <container-dialog id="AddPeriodDialog" button-text="Add period" type="default" condition="timeFlow">
+                    <container-dialog id="AddPeriodDialog" button-text="Add period" type="default" condition="timeFlow" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
                         <form-single name="AddPeriod" transition="addPeriod">
                             <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
                             <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
@@ -309,7 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Add period"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
-                    <link url="paste" text="Paste at the end" link-type="hidden-form" condition="hasClipboard" parameter-map="editParams"/>
+                    <link url="paste" text="Paste at the end" link-type="hidden-form" condition="hasClipboard" parameter-map="editParams" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}"/>
                 </button-menu>
             </container>
             <label type="p" text="${storyRead.description}" style="m-muted" condition="storyRead.description"/>
@@ -339,7 +339,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- the clipboard's contents -->
             <section name="Clipboard" condition="hasClipboard"><widgets>
                 <container-box><box-header title="Clipboard: ${clipboardText}"/><box-toolbar>
-                    <link url="paste" text="Paste at the end" link-type="hidden-form" condition="mayWrite" parameter-map="editParams"/>
+                    <link url="paste" text="Paste at the end" link-type="hidden-form" parameter-map="editParams" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}"/>
                     <link url="clearClipboard" text="Clear" link-type="hidden-form" parameter-map="editParams"/>
                 </box-toolbar><box-body>
                     <!-- hemp: dev-aide:outline/StoryEditor#e4hsg -->
@@ -495,7 +495,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     confirmation="Remove the period ${period}? Only a period without activities can be removed."
                                     parameter-map="Object.assign({periodName: period}, editParams)"/>
                             <link url="deleteRows" text="Delete" btn-type="danger" link-type="hidden-form" condition="rowKind != 'period'"
-                                    confirmation="${rowKind == 'activity' ? 'Delete the activity? It is kept, marked deleted, and can be restored.' : 'Delete the row?'}"
+                                    confirmation="${rowKind == 'activity' ? 'Delete the activity \u201c' + briefText + '\u201d? It is kept, marked deleted, and can be restored.' : (rowKind == 'break' ? 'Delete the paragraph break?' : 'Delete the row?')}"
                                     parameter-map="Object.assign({keys: key}, editParams)"/>
                         </button-menu>
                     </container>
