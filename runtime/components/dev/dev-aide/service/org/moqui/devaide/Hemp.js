@@ -274,6 +274,8 @@ const ABOUT = {
     "Business Case": "Gathering-Requirements.md#business-case",
     "Overlap Description": "Building-on-Existing-Systems.md#overlap-description",
     "Gap Description": "Building-on-Existing-Systems.md#gap-description",
+    // the help of the Overlaps and Gaps screen, which edits both: the whole chapter
+    "Overlap and Gap Description": "Building-on-Existing-Systems.md",
     "Screen Outline": "User-Interface-Design.md#screen-outline",
     "Functional Wireframe": "User-Interface-Design.md#wireframe-and-prototype",
     "Screen Flow Diagram": "User-Interface-Design.md#screen-flow-and-menu-structure",
@@ -304,6 +306,7 @@ const HELP_TITLES = {
     "Requirement Statement": "About Requirement Statements",
     "Experience Story": "About Experience Stories",
     "Business Case": "About the Business Case",
+    "Overlap and Gap Description": "About Overlap and Gap Descriptions",
     Board: "About Boards",
     "Screen Outline": "About Screen Outlines",
     "Screen Flow Diagram": "About the Screen Flow Diagram",

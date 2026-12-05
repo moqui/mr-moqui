@@ -310,7 +310,7 @@ feature("Existing System lists a story's activities with their state and describ
         // and designed where its outline's element names the activity
         stateCells.includes("gap")
         stateCells.includes("designed")
-        out.includes("hemp/analysis/GroupManagerReviewsGroupTasks.xml (made by the first description)")
+        out.includes("hemp/analysis/GroupManagerReviewsGroupTasks.xml is made when the first description is saved.")
         out.includes("Describe the selected")
         out.includes("About Overlap and Gap Descriptions")
         out.includes('href="/qapps/dev/Book/Building-on-Existing-Systems.md"')
