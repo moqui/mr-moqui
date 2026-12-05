@@ -892,7 +892,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="delete" noun="WikiPageAttachment">
-        <description>Remove a file from a page's attachments, for a user who may update the page (get#WikiPageAccess).</description>
+        <description>Remove a file from a page's attachments, for a user who may update the page (get#WikiPageAccess). On
+            dbresource:// it goes to the trash (TrashServices.trash#Location).</description>
         <in-parameters>
             <parameter name="wikiPageId"><description>The page, instead of wikiSpaceId and pagePath</description></parameter>
             <parameter name="wikiSpaceId"><description>Optional if pagePath is a wikiPageId or the first segment is a wikiSpaceId</description></parameter>
@@ -908,10 +909,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!updateAccess.canUpdate"><return error="true" message="You may not change the files of this page"/></if>
             <if condition="attachmentReference == null || !attachmentReference.exists">
                 <return error="true" message="This page has no file ${filename}"/></if>
-            <script><![CDATA[
-                ec.logger.info(`Deleting file ${filename} for page path ${pagePath} in space ${wikiSpaceId} location ${attachmentReference.location}`)
-                attachmentReference.delete()
-            ]]></script>
+            <!-- to the trash, on dbresource:// (TrashServices.trash#Location) -->
+            <log message="Deleting file ${filename} for page path ${pagePath} in space ${wikiSpaceId} location ${attachmentReference.location}"/>
+            <service-call name="org.moqui.resource.TrashServices.trash#Location" in-map="{location:attachmentReference.location}"/>
         </actions>
     </service>
 
@@ -2050,7 +2050,9 @@ along with this software (see the LICENSE.md file). If not, see
             boards and the meeting links it is the recurring board of (delete#WikiPageRows). For a user who may update the page
             (get#WikiPageAccess; internal work with no user and authorization disabled may). A page with child pages or
             Wiki Blog references is kept; with attachments only when deleteAttachments. Each refusal is an error, so the
-            transaction rolls back with what a pre-service SECA did. A page record without a file is deleted too.
+            transaction rolls back with what a pre-service SECA did. A page record without a file is deleted too. On
+            dbresource:// the page's file and its attachments folder (a folder page's folder) go to the trash
+            (TrashServices.trash#Location); its records do not come back with them.
             Another component's rows that name the page (Mantle's comment, task and request joins) go through its SECA
             on this service.</description>
         <in-parameters>
@@ -2102,19 +2104,9 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="childPageList" from="pageInfo.folderPage ? ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').childPages(pageReference, true) : (matchingDirRef.exists &amp;&amp; matchingDirRef.isDirectory() ? Array.from(matchingDirRef.getDirectoryEntries()).filter((entry) => entry.isFile()) : [])"/>
             <if condition="childPageList?.length"><return error="true" message="This page has pages under it: move or delete them first"/></if>
 
-            <!-- if has attachments delete if deleteAttachments else return -->
-            <if condition="pageInfo.attachmentList?.length">
-                <if condition="deleteAttachments"><then>
-                    <!-- delete attachments -->
-                    <iterate list="pageInfo.attachmentList" entry="attachmentInfo">
-                        <script>attachmentInfo.resourceReference.delete()</script>
-                    </iterate>
-                    <!-- delete attachments directory -->
-                    <script>matchingDirRef.getChild('_attachments').delete()</script>
-                </then><else>
-                    <return error="true" message="This page has files: delete them first, or delete the page with its files"/>
-                </else></if>
-            </if>
+            <!-- with attachments only when deleteAttachments: they go to the trash with their folder, below -->
+            <if condition="pageInfo.attachmentList?.length &amp;&amp; !deleteAttachments">
+                <return error="true" message="This page has files: delete them first, or delete the page with its files"/></if>
 
             <!-- the page's record and the rows that name it -->
             <if condition="wikiPageId">
@@ -2122,21 +2114,30 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="ec.message.hasError()"><return/></if>
             </if>
 
-            <!-- lastly delete the page file and related directory -->
-            <if condition="matchingDirRef.exists &amp;&amp; matchingDirRef.isDirectory()">
-                <!-- NOTE: may want to do more to delete remaining directory entries, etc -->
-                <script>
-                    try { matchingDirRef.delete() }
-                    catch (t) {
-                        ec.logger.warn('Could not delete the directory ' + matchingDirRef.location + ' of a deleted wiki page: ' + String(t))
-                        ec.message.addMessage(ec.l10n.localize('The page was deleted, but the folder of its files was not'), 'danger')
-                    }
-                </script>
-            </if>
-            <!-- NOTE: if main page delete fails allow exception to bubble up and rollback other changes; a page record
-                without a file has none to delete -->
-            <!-- a folder page's README.md went with its folder -->
-            <if condition="!pageInfo.folderPage &amp;&amp; pageReference.exists"><script>pageReference.delete()</script></if>
+            <!-- lastly the files, to the trash on dbresource:// (TrashServices.trash#Location: there they come back with
+                their history), a failure rolling back the rest: a folder page's folder (its README.md and attachments; its
+                child pages were refused above); else the page's attachments folder, then its directory when that is left
+                empty (anything else in it stays, as a folder page under it would), then its file. A page record without a
+                file has none. -->
+            <if condition="pageInfo.folderPage"><then>
+                <if condition="matchingDirRef.exists &amp;&amp; matchingDirRef.isDirectory()">
+                    <service-call name="org.moqui.resource.TrashServices.trash#Location" in-map="{location:matchingDirRef.location}"/></if>
+            </then><else>
+                <set field="attachmentsDirRef" from="matchingDirRef.getChild('_attachments')"/>
+                <if condition="attachmentsDirRef.exists">
+                    <service-call name="org.moqui.resource.TrashServices.trash#Location" in-map="{location:attachmentsDirRef.location}"/></if>
+                <if condition="matchingDirRef.exists &amp;&amp; matchingDirRef.isDirectory()">
+                    <script>
+                        try { matchingDirRef.delete() }
+                        catch (t) {
+                            ec.logger.warn('Could not delete the directory ' + matchingDirRef.location + ' of a deleted wiki page: ' + String(t))
+                            ec.message.addMessage(ec.l10n.localize('The page was deleted, but the folder of its files was not'), 'danger')
+                        }
+                    </script>
+                </if>
+                <if condition="pageReference.exists">
+                    <service-call name="org.moqui.resource.TrashServices.trash#Location" in-map="{location:pageReference.location}"/></if>
+            </else></if>
 
             <!-- set the out page path to the parent -->
             <set field="wikiSpaceId" from="pageInfo.wikiSpaceId || wikiSpaceId"/>

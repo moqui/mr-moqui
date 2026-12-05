@@ -58,6 +58,25 @@ version keeps its blob rather than a copy, so a response for `location#versionNa
 for too. `fileSize` gives its size without reading it. `migrate#DbResourceBlobs`
 (`org.moqui.resource.ResourceServices`) moves the files written before content blobs. Java reads such a file as empty.
 
+### Trash
+
+The tree keeps no history of its own, so a delete a user asks for moves the file or folder, with the history of
+everything under it, into a trash rather than deleting its rows (`org.moqui.resource.TrashServices.trash#Location`,
+logic in `Trash.js`). Under a drive's `dbresource` root it goes to that drive's `.trash/<trashId>/<name>`, as Files'
+own delete does, and Files lists and restores it ([Drives](#drives)). Elsewhere it goes to
+`dbresource://.trash/<trashId>/<name>`, listed under System, Resources, Trash: Restore moves it back with its versions
+(refused while something else is at its location), Delete forever and Empty trash take it for good. Each item is a
+`moqui.resource.ResourceTrash` row (no `driveId` for the root trash, `path` its whole location). The
+`purge_ResourceTrash_daily` job (`purge#Trash`) deletes what has been in any trash, the root's or a drive's, longer than
+`resource-facade` `trash-days` (30; 0 keeps it until emptied). A location of other storage is deleted (a `git://` one in
+a commit, which the history keeps).
+
+The deletes users make go there: a wiki page and its files (`WikiServices.delete#WikiPage`, `delete#WikiPageAttachment`;
+the page's records do not come back with a restore), a record's file (mr-boss `remove#RecordFile`, into the records
+drive's trash), elFinder's `rm`, and SFTP's remove of a file under a `dbresource://` `sftp-root`. A delete through
+`ResourceReference.delete()` or a change set stays a delete: internal cleanup, retention and expiry (chat, voicemail,
+agent files, temporary files) take the content for good, as they mean to.
+
 These rows, the content blobs and the objects of `db` git repositories are the `content` entity group, in a database
 of their own ([Run-Deploy](../Run-Deploy.md#content-database)). Only the resource implementations use them, so read and
 write files through `ec.resource` (`ResourceFacade` in Rust), never by finding these entities.
@@ -268,7 +287,8 @@ engine's Chromium page, nothing without an engine; a spreadsheet's first rows by
 reads for the search document's `extractedText`). Trash: `trash#Resource` (on the
 database tree the item moves with its history into the drive's hidden `.trash/<trashId>/`; on git it is deleted in one
 commit and `ResourceTrash.versionName` is the version before), `list#Trash`, `restore#Resource`,
-`delete#TrashForever`, `empty#Trash`. Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
+`delete#TrashForever`, `empty#Trash`; `TrashServices.purge#Trash` deletes what has been there longer than
+`resource-facade` `trash-days` ([Trash](#trash)). Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
 `share#Resource` (people or a link; a link's random token is returned once and only its hash kept, as the password),
 `revoke#Share`, `accept#Share`, `decline#Share`, `get#Shares` (outgoing, links, incoming), `set#Favorite`,
 `get#Favorites`, `set#Tags`, `get#Tags`. A move or rename carries the path's shares, favorites, tags and recent rows.

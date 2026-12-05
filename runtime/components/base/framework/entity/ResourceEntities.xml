@@ -788,12 +788,15 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_TAGMEM_PATH"><index-field name="driveId"/><index-field name="path"/></index>
     </entity>
     <entity entity-name="ResourceTrash" package="moqui.resource" use="nontransactional">
-        <description>A file or folder moved to a drive's trash. On the database tree it moved, with its history, into the
-            drive's hidden trash folder (trashLocation); on a git:// drive it was deleted in one commit, and versionName is
-            the commit before it, which restore writes back from.</description>
+        <description>A file or folder moved to a trash. In a drive (driveId), on the database tree it moved, with its
+            history, into the drive's hidden trash folder (trashLocation); on a git:// drive it was deleted in one commit,
+            and versionName is the commit before it, which restore writes back from. With no driveId it is a dbresource://
+            file or folder outside every drive that moved into dbresource://.trash (TrashServices.trash#Location).
+            TrashServices.purge#Trash deletes both kinds after resource-facade trash-days.</description>
         <field name="trashId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
-        <field name="path" type="text-medium"><description>Where it was, relative to the drive's root</description></field>
+        <field name="path" type="text-medium"><description>Where it was, relative to the drive's root; with no driveId its
+            whole dbresource:// location</description></field>
         <field name="isDirectory" type="text-indicator"/>
         <field name="trashedDate" type="date-time"/>
         <field name="trashedByUserId" type="id"/>

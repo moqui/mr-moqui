@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The trash of dbresource:// files a user deletes (moqui.resource.ResourceTrash). No Java counterpart. The logic is
+    Trash.js beside this file. Guide: docs/data/Revision-Management.md, Trash. A drive's own trash services are in
+    FileServices (trash#Resource, list#Trash, restore#Resource, delete#TrashForever, empty#Trash). -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="trash" noun="Location">
+        <description>A delete a user asked for. A dbresource:// file or folder (with everything under it) moves, with its
+            history, into a trash and gets a ResourceTrash row: under a drive's root into that drive's .trash/trashId/name
+            (Files shows and restores it there), elsewhere into dbresource://.trash/trashId/name (System, Resource, Trash).
+            A location of other storage is deleted with everything under it (on git:// in one commit, which the history
+            keeps) and has no trashId. Refused for the dbresource root, a location in a trash, and nothing there. The
+            caller has checked the user may delete it: this checks no access.</description>
+        <in-parameters><parameter name="location" required="true" allow-html="any"/></in-parameters>
+        <out-parameters>
+            <parameter name="trashId"/>
+            <parameter name="driveId"><description>The drive whose trash it went to; empty for the root trash</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('trashLocation', context))</script></actions>
+    </service>
+
+    <service verb="list" noun="Items">
+        <description>The items of the root trash (dbresource://.trash, not a drive's), newest first: trashId, location
+            (where it was), name, isDirectory, size, trashedDate and expiresDate (milliseconds; no expiresDate when
+            trash-days is 0), trashedByUserId.</description>
+        <out-parameters>
+            <parameter name="trashList" type="List"/>
+            <parameter name="trashDays" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('listItems', context))</script></actions>
+    </service>
+
+    <service verb="restore" noun="Item">
+        <description>Move an item of the root trash back to where it was, with its history, making the folders it needs.
+            Refused while something else is there. The records of a deleted wiki page (WikiServices.delete#WikiPage) do not
+            come back with its file: it reads as a page with no record, as a file put there by hand does.</description>
+        <in-parameters><parameter name="trashId" required="true"/></in-parameters>
+        <out-parameters><parameter name="location"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('restoreItem', context))</script></actions>
+    </service>
+
+    <service verb="delete" noun="Item">
+        <description>Delete an item of a trash for good: its trash copy with its history (on a git drive there is none; the
+            file stays in the repository's history), then its row.</description>
+        <in-parameters><parameter name="trashId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('deleteItem', context))</script></actions>
+    </service>
+
+    <service verb="empty" noun="Trash" transaction="ignore">
+        <description>Delete every item of the root trash for good (delete#Item of each in its own transaction; one that
+            fails is logged and the others go). A drive's trash is emptied in Files (FileServices.empty#Trash).</description>
+        <out-parameters><parameter name="deletedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('emptyTrash', context))</script></actions>
+    </service>
+
+    <service verb="purge" noun="Trash" transaction="ignore">
+        <description>Delete for good what has been in a trash, the root trash and every drive's, longer than daysToKeep
+            (for the purge_ResourceTrash_daily ServiceJob), and a folder of the root trash with no row as old. One that
+            fails is logged and the others go.</description>
+        <in-parameters>
+            <parameter name="daysToKeep" type="Integer"><description>Empty is resource-facade trash-days (30); 0 keeps everything</description></parameter>
+            <parameter name="maxSeconds" type="Integer" default-value="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="deletedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('purgeTrash', context))</script></actions>
+    </service>
+</services>

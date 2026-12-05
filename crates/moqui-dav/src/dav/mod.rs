@@ -959,6 +959,18 @@ pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> Result<BTreeMap<
     result.map_err(|err| err.message().to_string())
 }
 
+/// Move a `dbresource://` file or folder, with everything under it, to the trash (`TrashServices.trash#Location`: its
+/// drive's when it is under a drive's root, else `dbresource://.trash`), as a delete a user asks for does: the tree
+/// keeps no history of its own, so a delete there could not be undone. Refused for the root, in a trash, and when
+/// nothing is there; the error is the service's.
+pub fn trash_location(location: &str) -> Result<(), String> {
+    call(
+        "org.moqui.resource.TrashServices.trash#Location",
+        &[("location", Value::string(location))],
+    )
+    .map(|_| ())
+}
+
 /// The HTTP status of a service error, by its text.
 pub(crate) fn status_of_error(error: &str) -> u16 {
     let lower = error.to_ascii_lowercase();

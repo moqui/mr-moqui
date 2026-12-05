@@ -1,0 +1,255 @@
+// This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
+//
+// The trash of dbresource:// (org.moqui.resource.TrashServices; docs/data/Revision-Management.md, "Trash"). A
+// dbresource file keeps its own versions but the tree keeps no history, so a delete a user makes moves the file or
+// folder, with its history, into a trash folder and records it in moqui.resource.ResourceTrash: under a drive's root into
+// that drive's .trash/<trashId>/<name> (as FileServices.trash#Resource, so Files shows and restores it), elsewhere into
+// dbresource://.trash/<trashId>/<name> (System, Resource, Trash). purge#Trash deletes what has been in a trash longer
+// than resource-facade@trash-days. Storage that is not dbresource:// is deleted as before: git keeps the history.
+
+const TRASH = 'moqui.resource.ResourceTrash'
+const DRIVE = 'moqui.resource.ResourceDrive'
+/** The root trash folder, outside every drive. */
+const ROOT_TRASH = 'dbresource://.trash'
+const DAY_MS = 86400000
+
+const ms = (value) => {
+  if (value == null || value === '') return null
+  if (typeof value === 'number') return value
+  if (value instanceof Date) return value.getTime()
+  const number = Number(value)
+  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
+}
+const nowMs = () => ms(ec.user.nowTimestamp)
+const find = (entity) => ec.entity.find(entity).disableAuthz()
+const firstLine = (err) => String(err && err.message ? err.message : err).split('\n')[0]
+/** A refusal the user reads: an error of the service, not a failure logged with its stack. */
+class Refusal extends Error {}
+const refuse = (text, values) => { throw new Refusal(values ? ec.resource.expand(text, '', values) : ec.l10n.localize(text)) }
+
+/** Days an item stays in a trash before purge#Trash deletes it; 0 keeps it. */
+function trashDays() {
+  const days = Math.floor(Number(ec.factory.getConfValue('resource-facade@trash-days') ?? 30))
+  return Number.isFinite(days) && days >= 0 ? days : 30
+}
+
+/** The location without a trailing '/'. */
+const trimmed = (location) => String(location || '').trim().replace(/\/+$/, '')
+const isDb = (location) => location.startsWith('dbresource:')
+/** The path of a dbresource:// location, its segments joined by '/' (no '.', no empty segment). */
+const dbPath = (location) => location.replace(/^dbresource:\/*/, '').split('/').filter((part) => part && part !== '.').join('/')
+const nameOf = (location) => location.slice(location.lastIndexOf('/') + 1)
+/** The parent of a location, or null at the top of its scheme (where a change set has no root). */
+function parentOf(location) {
+  const scheme = location.indexOf('://')
+  const slash = location.lastIndexOf('/')
+  return scheme >= 0 && slash <= scheme + 2 ? null : location.slice(0, slash)
+}
+
+function withoutAuthz(work) {
+  const was = ec.artifactExecution.disableAuthz()
+  try { return work() } finally { if (!was) ec.artifactExecution.enableAuthz() }
+}
+
+/** The drive whose dbresource root holds the path (the deepest one), with the path under it; null when none does. Only
+ * the roots the path is under are looked for, with and without a trailing '/', not every drive. */
+function driveOf(path) {
+  const parts = path.split('/')
+  const roots = []
+  for (let count = 1; count < parts.length; count++) {
+    const root = 'dbresource://' + parts.slice(0, count).join('/')
+    roots.push(root, root + '/')
+  }
+  if (!roots.length) return null
+  let found = null
+  for (const drive of find(DRIVE).condition('rootLocation', 'in', roots).selectField('driveId,rootLocation').list()) {
+    const rootPath = dbPath(String(drive.rootLocation || ''))
+    if (found == null || rootPath.length > found.rootPath.length) {
+      found = {driveId: drive.driveId, root: 'dbresource://' + rootPath, rootPath, path: path.slice(rootPath.length + 1)}
+    }
+  }
+  return found
+}
+
+/** Delete a file or a folder with everything under it, for storage that keeps no trash. */
+function deleteTree(location) {
+  const parent = parentOf(location)
+  if (parent != null) {
+    const result = ec.resource.makeChangeSet(parent).delete(nameOf(location)).commit(`Delete ${nameOf(location)}`)
+    if (result.failures.length) throw new Error(result.failures[0].error)
+    return
+  }
+  const ref = ec.resource.getLocationReference(location)
+  if (ref.isDirectory()) for (const child of ref.getDirectoryEntries()) deleteTree(child.location)
+  ref.delete()
+}
+
+/** trash#Location: move a dbresource:// file or folder to its trash; delete one of other storage. */
+function trashLocation(p) {
+  const location = trimmed(p.location)
+  if (!location) refuse('No location to trash')
+  if (!isDb(location)) {
+    if (ec.resource.getLastChange(location) == null) return {trashId: null, driveId: null}
+    deleteTree(location)
+    return {trashId: null, driveId: null}
+  }
+  const path = dbPath(location)
+  if (!path) refuse('The dbresource root is not trashed')
+  if (path.split('/').some((part) => part.toLowerCase() === '.trash')) refuse('Already in a trash: ${location}', {location})
+  const dbLocation = 'dbresource://' + path
+  const change = ec.resource.getLastChange(dbLocation)
+  if (change == null) refuse('Nothing to trash at ${location}', {location})
+  let size = change.size ?? null
+  if (!change.isFile) { try { size = ec.resource.getTreeSize(dbLocation) } catch (e) { size = null } }
+  return withoutAuthz(() => {
+    const trash = ec.entity.makeValue(TRASH)
+    trash.setSequencedIdPrimary()
+    const name = nameOf(path)
+    const drive = driveOf(path)
+    let trashLocation
+    if (drive != null) {
+      // as FileServices.trash#Resource: a change set on the drive's root, so its locks and paths are the drive's
+      const trashPath = `.trash/${trash.trashId}/${name}`
+      const result = ec.resource.makeChangeSet(drive.root).move(drive.path, trashPath).commit(`Delete ${drive.path}`)
+      if (result.failures.length) throw new Error(result.failures[0].error)
+      trashLocation = `${drive.root}/${trashPath}`
+    } else {
+      trashLocation = `${ROOT_TRASH}/${trash.trashId}/${name}`
+      ec.resource.getLocationReference(dbLocation).move(trashLocation)
+    }
+    trash.setFields({driveId: drive ? drive.driveId : null, path: drive ? drive.path : dbLocation,
+      isDirectory: change.isFile ? 'N' : 'Y', trashedDate: ec.user.nowTimestamp, trashedByUserId: ec.user.userId || null,
+      size: size, trashLocation: trashLocation}, true, null, null)
+    trash.create()
+    if (drive != null) {
+      ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles')
+        .parameters({driveId: drive.driveId, removePathList: [drive.path]}).disableAuthz().call()
+    }
+    return {trashId: trash.trashId, driveId: drive ? drive.driveId : null}
+  })
+}
+
+/** list#Items: the root trash (no drive), newest first. */
+function listItems() {
+  const days = trashDays()
+  const trashList = []
+  for (const row of find(TRASH).condition('driveId', null).orderBy('-trashedDate').orderBy('-trashId').list()) {
+    const trashedDate = ms(row.trashedDate)
+    trashList.push({trashId: row.trashId, location: row.path, name: nameOf(String(row.path || '')),
+      isDirectory: row.isDirectory === 'Y', size: row.size ?? null, trashedDate,
+      trashedByUserId: row.trashedByUserId ?? null, expiresDate: days && trashedDate != null ? trashedDate + days * DAY_MS : null})
+  }
+  return {trashList, trashDays: days}
+}
+
+/** restore#Item: move an item of the root trash back to where it was. */
+function restoreItem(p) {
+  const trash = find(TRASH).condition('trashId', p.trashId || '').one()
+  if (trash == null) refuse('Not in the trash')
+  if (trash.driveId) refuse('This item is in a drive\'s trash: restore it from the drive in Files')
+  const location = String(trash.path || '')
+  const from = String(trash.trashLocation || '')
+  if (!from.startsWith(ROOT_TRASH + '/')) refuse('No trash copy to restore')
+  if (ec.resource.getLastChange(location) != null) refuse('Something else is at that location now; move or rename it first')
+  if (ec.resource.getLastChange(from) == null) refuse('The trash copy is missing')
+  ec.resource.getLocationReference(from).move(location)
+  // the emptied folder of the item
+  ec.resource.getLocationReference(from.slice(0, from.lastIndexOf('/'))).delete()
+  withoutAuthz(() => trash.delete())
+  return {location}
+}
+
+/** Delete the trash copy of a row (its <trash>/<trashId> folder) and the row. */
+function deleteCopy(trash) {
+  const from = String(trash.trashLocation || '')
+  if (isDb(from) && from.includes('/.trash/')) {
+    const holder = from.slice(0, from.lastIndexOf('/'))
+    const result = ec.resource.makeChangeSet(parentOf(holder)).delete(nameOf(holder)).commit(null)
+    if (result.failures.length) throw new Error(result.failures[0].error)
+  }
+  withoutAuthz(() => trash.delete())
+}
+
+/** delete#Item: delete an item of a trash for good. */
+function deleteItem(p) {
+  const trash = find(TRASH).condition('trashId', p.trashId || '').one()
+  if (trash == null) refuse('Not in the trash')
+  deleteCopy(trash)
+  return {}
+}
+
+/** Call delete#Item for each id in its own transaction; one that fails is logged and the others go. */
+function deleteEach(trashIds, what, deadline) {
+  let deletedCount = 0
+  for (const trashId of trashIds) {
+    if (deadline != null && Date.now() > deadline) break
+    ec.message.pushErrors()
+    try {
+      ec.service.sync().name('org.moqui.resource.TrashServices.delete#Item').parameter('trashId', trashId)
+        .requireNewTransaction(true).disableAuthz().call()
+      if (ec.message.hasError()) ec.logger.error(`${what}: trash item ${trashId} not deleted: ${ec.message.errorsString}`)
+      else deletedCount++
+    } catch (err) {
+      ec.logger.error(`${what}: trash item ${trashId} not deleted: ${firstLine(err)}`)
+    } finally {
+      ec.message.clearErrors()
+      ec.message.popErrors()
+    }
+  }
+  return deletedCount
+}
+
+/** empty#Trash: delete every item of the root trash for good. */
+function emptyTrash() {
+  const ids = Array.from(find(TRASH).condition('driveId', null).selectField('trashId').list()).map((row) => row.trashId)
+  return {deletedCount: deleteEach(ids, 'Empty trash', null)}
+}
+
+/** purge#Trash: delete what has been in any trash (the root's and every drive's) longer than daysToKeep. */
+function purgeTrash(p) {
+  const days = p.daysToKeep != null && p.daysToKeep !== '' ? Math.floor(Number(p.daysToKeep)) : trashDays()
+  if (!(days > 0)) return {deletedCount: 0}
+  const deadline = Date.now() + Math.max(1, Number(p.maxSeconds) || 600) * 1000
+  const before = new Date(nowMs() - days * DAY_MS)
+  const ids = Array.from(find(TRASH).condition('trashedDate', '<', before).selectField('trashId').orderBy('trashedDate')
+    .limit(10000).list()).map((row) => row.trashId)
+  let deletedCount = deleteEach(ids, 'Trash purge', deadline)
+  // a folder of the root trash with no row (its row was never written) is restored by nothing: it goes when as old
+  try {
+    const holders = ec.resource.getLocationReference(ROOT_TRASH)
+    if (holders.exists && holders.isDirectory()) {
+      for (const holder of holders.getDirectoryEntries()) {
+        if (Date.now() > deadline) break
+        const trashId = nameOf(String(holder.location))
+        if (find(TRASH).condition('trashId', trashId).one() != null) continue
+        const change = ec.resource.getLastChange(holder.location)
+        if (change == null || change.date == null || change.date >= before.getTime()) continue
+        try {
+          deleteTree(holder.location)
+          deletedCount++
+        } catch (err) {
+          ec.logger.error(`Trash purge: ${holder.location} not deleted: ${firstLine(err)}`)
+        }
+      }
+    }
+  } catch (err) {
+    ec.logger.error(`Trash purge: the root trash not read: ${firstLine(err)}`)
+  }
+  return {deletedCount}
+}
+
+const operations = {trashLocation, listItems, restoreItem, deleteItem, emptyTrash, purgeTrash}
+
+function execute(op, parameters) {
+  const operation = operations[op]
+  if (operation == null) throw new Error(`Unknown trash operation ${op}`)
+  try {
+    return operation(parameters || {})
+  } catch (err) {
+    if (!(err instanceof Refusal)) throw err
+    ec.message.addError(err.message)
+    return {}
+  }
+}
+
+;({execute})

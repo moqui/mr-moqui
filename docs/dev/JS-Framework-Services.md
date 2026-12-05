@@ -363,6 +363,18 @@ A drive is a tree of files with members and permissions; every user has a person
 
 Also members and ownership, favorites, tags, activity, previews, public share links (`open#PublicShare`, `list#PublicShare`, ...) and the index jobs.
 
+### TrashServices
+
+The trash of `dbresource://` deletes a user asks for ([Revision-Management, Trash](../data/Revision-Management.md#trash)).
+
+| Service | |
+|---|---|
+| `trash#Location` | `location*` → `trashId`, `driveId`: into its drive's trash under a drive's root, else `dbresource://.trash`; other storage is deleted. The caller checks the user may delete it |
+| `list#Items` | → `trashList` (`trashId`, `location`, `name`, `isDirectory`, `size`, `trashedDate`, `expiresDate`, `trashedByUserId`), `trashDays`: the root trash |
+| `restore#Item`, `delete#Item` | `trashId*` → `location` |
+| `empty#Trash` | → `deletedCount`: the root trash |
+| `purge#Trash` | `daysToKeep` (`resource-facade@trash-days`), `maxSeconds` → `deletedCount`: every trash, the job's |
+
 ### WikiServices
 
 | Service | |
@@ -378,7 +390,7 @@ Also members and ownership, favorites, tags, activity, previews, public share li
 | `search#WikiPages` | `text*`, `wikiSpaceId`, `limit` → `pageList` |
 | `get#WikiPageHistory`, `get#WikiPageVersionDiff`, `restore#WikiPageVersion` | The page → `versionList`, `currentVersionName`, `publishedVersionName` |
 | `get#WikiPageBacklinks`, `get#WikiPageLinks` | The page → `backlinkList` |
-| `upload#WikiPageAttachment` | The page, `attachmentFile` → `attachmentReference` |
+| `upload#WikiPageAttachment`, `delete#WikiPageAttachment` | The page, `attachmentFile` or `filename` → `attachmentReference`; a deleted file of a `dbresource://` space goes to the trash |
 | `request#WikiPageReview` | The page, `versionName`, `reviewerUserIdList`, `dueDate`, `note` → `wikiPageReviewIdList`; then `approve#`, `refuse#`, `cancel#WikiPageReview` |
 
 ### The others

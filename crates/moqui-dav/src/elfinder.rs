@@ -417,6 +417,9 @@ impl Connector {
 
     fn delete(&self, location: &str) -> Result<Vec<Value>, LibError> {
         let entry = self.entry(location)?;
+        if matches!(entry.store, Store::Facade) && location.starts_with("dbresource:") {
+            return self.trash(&entry);
+        }
         if self.is_own_directory(&entry)? {
             return self.delete_dir(&entry);
         }
@@ -425,6 +428,29 @@ impl Connector {
             deleted.push(Value::string(self.hash(&self.relative_to_root(location))));
         }
         Ok(deleted)
+    }
+
+    /// A `dbresource://` file or directory goes to the trash whole, with its history (`crate::dav::trash_location`); the
+    /// hashes removed are its own and those of everything under it, as a delete lists them.
+    fn trash(&self, entry: &Entry) -> Result<Vec<Value>, LibError> {
+        if self.is_root(&entry.location) || db_path_is_empty(&entry.location) {
+            return Ok(Vec::new());
+        }
+        let mut removed = Vec::new();
+        self.removed_under(entry, &mut removed, 0)?;
+        crate::dav::trash_location(&entry.location).map_err(LibError::new)?;
+        Ok(removed)
+    }
+
+    /// The hashes of what is under `entry` and then of `entry`, children before their directory.
+    fn removed_under(&self, entry: &Entry, removed: &mut Vec<Value>, depth: usize) -> Result<(), LibError> {
+        if depth <= 64 && self.is_directory(entry)? {
+            for child in self.children(entry)? {
+                self.removed_under(&child, removed, depth + 1)?;
+            }
+        }
+        removed.push(Value::string(self.hash(&self.relative_to_root(&entry.location))));
+        Ok(())
     }
 
     /// A directory to delete the contents of. A symbolic link to a directory is not one: the link is

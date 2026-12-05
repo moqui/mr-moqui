@@ -199,6 +199,10 @@ impl Store<'_> {
             Some(stat) if stat.is_file == want_file => {
                 if self.drives {
                     tree::remove(target)
+                } else if want_file && target.starts_with("dbresource:") {
+                    // to the trash, with its history: the tree keeps none of its own (an empty folder is just deleted)
+                    moqui_dav::dav::trash_location(target).map_err(CoreError::new)?;
+                    Ok(true)
                 } else {
                     self.factory.resource().delete(target)
                 }
