@@ -1492,7 +1492,10 @@
             const listName = at(n, "list");
             const formId = cfg.formId;
             const paginated = isPaginated(n);
-            if (!(cfg.headerDialog || cfg.savedFinds || cfg.selectColumns || paginated) || ctx("hideNav") === "true") return;
+            // an export alone is a tool too: an unpaginated list with only show-csv-button has its Export menu (COM-UI-006), as
+            // ScreenQvtStatic.js navSlot counts it
+            const exports = ["show-csv-button", "show-xlsx-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true");
+            if (!(cfg.headerDialog || cfg.savedFinds || cfg.selectColumns || paginated || exports) || ctx("hideNav") === "true") return;
             let out = '<div class="form-list-nav-row row items-center"><div class="col-xs-12 col-sm-6"><div class="row items-center">';
             const flush = () => { if (out) { w(out); out = ""; } };
             const tool = (icon, text) => '<q-btn dense unelevated no-caps class="m-btn-tonal" icon="' + icon + '" label="' + e(text) + '"></q-btn>';

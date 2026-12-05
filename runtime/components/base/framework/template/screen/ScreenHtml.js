@@ -1165,7 +1165,9 @@
                 (!at(n, "paginate-always-show") || at(n, "paginate-always-show") === "true" || maxIndex > 0);
             const savedFinds = cfg.savedFinds;
             const selectColumns = cfg.selectColumns;
-            if (!(cfg.headerDialog || savedFinds || selectColumns || paginated) || ec.context.get("hideNav") === "true") return;
+            // an export alone is a tool too (COM-UI-006, as ScreenQvt.js nav)
+            const exports = ["show-csv-button", "show-xlsx-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true");
+            if (!(cfg.headerDialog || savedFinds || selectColumns || paginated || exports) || ec.context.get("hideNav") === "true") return;
             let out = '<tr class="nav-row"><th colspan="' + Math.max(cols.length, 1) + '"><nav>';
             if (savedFinds) {
                 const finds = sri.getUserFormListFinds(at(n, "name"));

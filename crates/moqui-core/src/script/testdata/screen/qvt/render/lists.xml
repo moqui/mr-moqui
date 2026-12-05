@@ -37,6 +37,9 @@
             <field name="id"><header-field><text-find/></header-field><default-field><display/></default-field></field>
             <field name="search"><header-field title="Search"><submit/></header-field></field>
         </form-list>
+        <form-list name="ExportOnly" list="rowList" paginate="false" show-csv-button="true">
+            <field name="id"><default-field><display/></default-field></field>
+        </form-list>
         <form-list name="Edge" list="rowList" skip-form="true" skip-header="true" paginate="false">
             <field name="id"><default-field><display/></default-field></field>
         </form-list>

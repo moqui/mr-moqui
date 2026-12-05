@@ -123,6 +123,8 @@ fn form_lists() {
     // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
     assert!(out.contains(">XLSX</a>"), "{out}");
     assert!(!out.contains(">XLS<"), "{out}");
+    // an unpaginated list whose only tool is an export still has it (COM-UI-006)
+    assert!(out.contains("saveFilename=ExportOnly.csv"), "{out}");
 }
 
 /// A rich text-area is the cleaned note, not a textarea of the tags. `editor-type="html"` stays a textarea

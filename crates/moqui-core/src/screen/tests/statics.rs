@@ -617,6 +617,8 @@ fn the_qvt_fixture_screens_become_templates_that_compile() {
             // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
             assert!(html.contains("XLSX"), "{html}");
             assert!(!html.contains("XLS'") && !html.contains("XLS&#39;"), "{html}");
+            // an unpaginated list whose only tool is an export has its Export menu (COM-UI-006)
+            assert!(html.contains("ExportOnly"), "{html}");
         }
         if name == "cells" {
             assert!(

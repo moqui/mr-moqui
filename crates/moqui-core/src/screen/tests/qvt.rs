@@ -519,6 +519,13 @@ fn form_lists() {
     // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
     assert!(out.contains("<q-item-section>XLSX</q-item-section>"), "{out}");
     assert!(!out.contains(">XLS<"), "{out}");
+    // an unpaginated list whose only tool is an export still has its Export menu, in the nav row before its table
+    // (COM-UI-006)
+    let table_at = out.find(r#"id="ExportOnly_table""#).expect("ExportOnly's table");
+    let before = &out[..table_at];
+    let nav = &before[before.rfind("form-list-nav-row").expect("a nav row")..];
+    assert!(nav.contains(r#"label="Export""#), "{nav}");
+    assert!(nav.contains("saveFilename=ExportOnly.csv"), "{nav}");
 }
 
 /// An anchor to a transition that only redirects is a link to that screen. A transition with actions, and
