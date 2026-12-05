@@ -133,7 +133,7 @@ The menu is the HEMP process ([Dev-HEMP §4](Dev-HEMP.md#4-the-menu-by-process))
 | `/qapps/dev/Requirements` | [Requirements.xml](../runtime/components/dev/dev-aide/screen/DevAide/Requirements.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
 | `/qapps/dev/Review` | [Review.xml](../runtime/components/dev/dev-aide/screen/DevAide/Review.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
 | `/qapps/dev/TechnicalDesign` | [TechnicalDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign.xml) | Default: `Summary`. | DEVA-04, DEVA-07 |
-| `/qapps/dev/UiDesign` | [UiDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/UiDesign.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/UiDesign` | [UiDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/UiDesign.xml) | Default: `Summary` (the phase's page); `Outlines` (Screen Outlines, Create screen, Finish, attached images), `Flow` (Screen Flow Diagram). | None yet |
 
 ### dev-aide: `DevAide/Artifacts`
 

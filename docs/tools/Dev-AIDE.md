@@ -55,7 +55,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Overview** (the default) | `Overview` | The book's artifact diagram for one component, a card per artifact type with its count and coverage line, each opening its screen (or its book section); in its header the component picker, Publish of each root's unpublished site changes and the restart a change waits for. The list twin, `OverviewList`, is the terminal's and a phone's |
 | **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
 | **Existing System** | `ExistingSystem` | Its page (`Summary`) and Overlaps and Gaps (`ExistingSystem/Analysis`): a story's activities with their Overlap and Gap Descriptions and state ([Existing System](#existing-system)) |
-| **User Interface Design** | `UiDesign` | The phase's page |
+| **User Interface Design** | `UiDesign` | Its page (`Summary`), Screen Outline (`UiDesign/Outlines`: the outlines with Create screen, Finish and attached images) and Screen Flow Diagram (`UiDesign/Flow`) ([User Interface Design](#user-interface-design)) |
 | **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Statement (`TechnicalDesign/DataStatements`), Data Model (`TechnicalDesign/DataModel`, the entity modeler), Data Mapping (`TechnicalDesign/DataMapping`), Initial Data (`TechnicalDesign/InitialData`, the data files), Process Outline (`TechnicalDesign/ProcessOutlines`) and System Interface (`TechnicalDesign/SystemInterfaces`) ([Technical Design](#technical-design)) |
 | **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
 | **Review** | `Review` | The phase's page |
@@ -180,6 +180,48 @@ interaction, not applicable, functionally supported and accepted (the newest rev
 analysis names has every activity a gap. A high-level activity has the least state of its detailed story's activities.
 The optional links (an element's form, `code` files), the tags and the commits never change a state; while the index is
 not built, nothing built can be verified and a link counts as written.
+
+### User Interface Design
+
+User Interface Design › Screen Outline (`UiDesign/Outlines.xml`, [Dev-HEMP §7.2](../../plans/Dev-HEMP.md#72-screen-outlines);
+the method is chapter 5 of the book, which About Screen Outlines opens) lists a component's outlines,
+`hemp/outline/<Screen>.xml`, each with its counts and the state of its screen: no screen yet, prototype (the
+Functional Wireframe), finished, or missing (its link names a screen file that is not there). New outline makes one from
+a title. An outline picked is edited below the list: its sections, elements (label, link, button, form, table or field,
+with what it shows, the interaction and the response) and fields, each added, edited, moved up and down, deleted (a
+tombstone) and restored; an element's Activities (`designs` links, picked from the stories' sentences), Goes to (a
+`target` link to another outline) and Form (Link element, below); a field's Data mapping (`maps` links to entity
+fields, picked from the artifact index by their exact ids). The links are `add#HempLink` and `remove#HempLink`, which the
+link registry validates.
+
+- **Create screen** (`create#HempOutlineScreen`) makes the outline's screen in the component picked among those the user
+  may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
+  `screen/MySite/<Name>.xml`), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
+  a box for each section and a form for each form or table element. One change set writes the screen with its tag
+  before the root, each form with its element's tag, and the outline's `prototype` link and the forms' `implements`
+  links; a failed write puts back what was written. It is refused while the outline's screen is there; a link to one
+  that is gone is replaced. The page then opens the screen builder (`Implementation/Screens/Design`) on the new file.
+- **Finish** (`finish#HempOutlineScreen`) makes the `prototype` link `implements`, refused unless the screen is there.
+- **Link element** (`link#HempOutlineElement`, `unlink#HempOutlineElement`) records a form or transition of the outline's
+  screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
+  element's reference added to (or taken from) that part's tag, in one change set.
+- **Attached wireframes**: `upload#HempOutlineImage` keeps a PNG, JPEG, GIF, WebP or SVG image beside the outline
+  (`<Screen>.png`, then `<Screen>-2.png`), checked by its first bytes and at most `dev-aide@max-edit-bytes`, never over a
+  file, written with the save pipeline's confinement, upstream lock and audit; `remove#HempOutlineImage` takes one away.
+  The page's `image` transition sends one inline with `Content-Security-Policy: default-src 'none'; ...; sandbox` and
+  `nosniff`, as the Book's figures.
+
+Screen Flow Diagram (`UiDesign/Flow.xml`, `get#HempScreenFlow`) is derived: a node for each outline of the component and
+an arrow for each live element's `target`, labelled with the element, drawn by `markdown-view`'s Mermaid; a target in
+another component ends at a node named with it. The terminal lists the transitions. The services are in
+`HempServices.xml` (`src/hemp/outline.rs`); each write takes the outline's `hash` as read.
+
+**Designed by.** The entity, service and screen editors, in the browser (`m-dev-designed-by` in
+`screen/devstatic/DevAide.js`, through the Workspace's `designedBy` transition) and in the terminal
+(`template/HempParts.xml` `HempDesignedBy` in their `EditTui.xml` and `DesignTui.xml`), list the design items that name
+the artifact or one of its parts: `get#HempDesignedBy` (`src/hemp/designed.rs`, view tier) asks the index for the `hemp-`
+links to it and the tags in it, two bounded queries, and answers each design item once with how it names the artifact
+and Trace, the Artifact Browser on it; 50 at most, nothing while the index is not built.
 
 ### Technical Design
 

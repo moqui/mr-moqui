@@ -87,10 +87,11 @@ UI Designer updates outlines and wireframes based on comments from Business Anal
 Expert User require business process changes Business Analyst updates relevant stories, and UI Designer updates design
 according to updated requirements.
 
-**In Dev AIDE.** This is [User Interface Design](/qapps/dev/UiDesign). Screen outlines will be edited there, and the
-screen flow diagram will be made from them rather than drawn. A functional wireframe will be a prototype: a draft
-screen made from its outline in the screen builder (Implementation › [Screen](/qapps/dev/Implementation/Screens)) with
-sample data, which is what the role playing walks through.
+**In Dev AIDE.** This is [User Interface Design](/qapps/dev/UiDesign). Screen outlines are edited in [Screen
+Outline](/qapps/dev/UiDesign/Outlines), and the [Screen Flow Diagram](/qapps/dev/UiDesign/Flow) is made from them rather
+than drawn. A functional wireframe is a prototype: a draft screen that Create screen makes from its outline and opens in
+the screen builder (Implementation › [Screen](/qapps/dev/Implementation/Screens)), with sample data, which is what the
+role playing walks through.
 
 **System Architect models data and defines system interfaces.** System Architect reviews each activity in business
 process stories and write data statements based on explicit or implied data to be recorded or reviewed by actors.
