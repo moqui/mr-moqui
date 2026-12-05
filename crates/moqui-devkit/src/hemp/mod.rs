@@ -20,6 +20,7 @@
 
 pub mod registry;
 pub mod trace;
+pub mod trace_text;
 
 use std::fmt;
 

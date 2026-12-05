@@ -147,6 +147,21 @@ impl MemoryIndex {
     }
 }
 
+/// The file of a `component://<component>/<path>` location in a component `factory` loaded, when it is there.
+#[must_use]
+pub fn location_file(factory: &ExecutionContextFactory, location: &str) -> Option<std::path::PathBuf> {
+    let (name, rest) = location.trim().strip_prefix("component://")?.split_once('/')?;
+    if rest.split('/').any(|part| part == "..") {
+        return None;
+    }
+    factory
+        .components()
+        .iter()
+        .find(|component| component.name == name)
+        .map(|component| component.location.join(rest))
+        .filter(|path| path.is_file())
+}
+
 /// The artifacts whose parent is one of `ids` in the rows, in a query for each few hundred of them.
 ///
 /// # Errors

@@ -34,7 +34,9 @@ pub mod resolve;
 pub mod rows;
 mod sources;
 
-pub use self::query::{children_of_ids, exact, exact_ids, lookup, type_filter_problem, type_matches, Lookup};
+pub use self::query::{
+    children_of_ids, exact, exact_ids, location_file, lookup, type_filter_problem, type_matches, Lookup,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};

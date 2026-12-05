@@ -139,7 +139,7 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
 ];
 
 /// The index the extractor and the resolver make of [`FILES`]; `src/pack.rs` is there, with no tag.
-fn index() -> MemoryIndex {
+pub(crate) fn index() -> MemoryIndex {
     let mut index = MemoryIndex::default();
     for (kind, file, text) in FILES {
         let location = format!("component://my-site/{file}");
@@ -379,4 +379,48 @@ fn a_trace_stops_at_its_limit_and_starts_only_from_an_id() {
     assert_eq!(json["toward"], "requirements");
     assert_eq!(json["truncated"], true);
     assert!(json["edges"][0]["refType"].is_string());
+}
+
+/// A file's artifacts start one trace together, each at depth 0, and the trace reads back from its JSON; with no way
+/// given, a HEMP item or file goes toward implementation and code toward requirements.
+#[test]
+fn a_trace_starts_from_several_artifacts_and_reads_back() {
+    let index = index();
+    let source = MemorySource::new(&index);
+    let both = trace_from(
+        &source,
+        &[SCENARIO, OBJECTIVE, "nothing:here"],
+        Toward::Implementation,
+        DEFAULT_LIMIT,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(both.start, SCENARIO);
+    assert_eq!(both.starts, [SCENARIO, OBJECTIVE]);
+    let depth = |id: &str| both.nodes.iter().find(|node| node.id == id).unwrap().depth;
+    assert_eq!((depth(SCENARIO), depth(OBJECTIVE)), (0, 0));
+    assert!(ids(&both).contains(&SPEC) && ids(&both).contains(&SCREEN));
+    let json = serde_json::to_string(&both).unwrap();
+    let back: Trace = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.nodes.len(), both.nodes.len());
+    assert_eq!(back.edges, both.edges);
+    let single = trace(&source, SCREEN, Toward::Requirements, DEFAULT_LIMIT)
+        .unwrap()
+        .unwrap();
+    assert!(single.starts.is_empty());
+    assert!(trace_from(&source, &["nothing:here"], Toward::Requirements, 10)
+        .unwrap()
+        .is_none());
+    for (kind, toward) in [
+        ("activity", Toward::Implementation),
+        ("story", Toward::Implementation),
+        ("outline-element", Toward::Implementation),
+        ("objective", Toward::Implementation),
+        ("screen", Toward::Requirements),
+        ("form", Toward::Requirements),
+        ("file", Toward::Requirements),
+        ("service", Toward::Requirements),
+    ] {
+        assert_eq!(Toward::from_kind(kind), toward, "{kind}");
+    }
 }
