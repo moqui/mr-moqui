@@ -1,0 +1,594 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The trace (plans/Dev-HEMP.md §3.5, H31): from code to the requirements it was built for, or from a requirement or
+//! design to its code, over the HEMP links of the artifact index. It is written once against [`DocIndex`], so the
+//! memory index of `moqui refs`, the rows of a server and another project's index answer it alike.
+//!
+//! A link points one of two ways when followed from the item it is written under ([`points_up`]): back toward
+//! requirements (a design to its activity, a tag to its design) or on toward implementation (a design to its screen, an
+//! objective to its activity, a high-level activity to its detailed story). Toward requirements the walk follows the
+//! first kind forward and the second backward; toward implementation the other way round. Besides the links:
+//!
+//! - toward requirements, the start and every artifact or design reached by a link are walked with everything under
+//!   them (the index's own incoming query stops at direct children), an activity leads to its story, and an artifact
+//!   to the `screen-extend`s of it;
+//! - toward implementation, the start and every item reached are walked with everything under them, except an
+//!   implementation artifact, where the walk ends; a design item leads to the items and the file it is in, for their
+//!   own implementations and tags, never to their other parts.
+//!
+//! Never through an actor or a board, never along a Screen Flow link (their flow is [`Flow::None`]), each artifact once
+//! (a loop of `detail` links can arrive by a merge), and an unresolved link into a component that is not loaded is not
+//! verifiable rather than broken.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+use moqui_lib::error::Error;
+use serde::Serialize;
+
+use super::registry::{self, Flow};
+use super::{Reference, REF_TYPE_PREFIX};
+use crate::autodoc::source::DocIndex;
+use crate::index::{ArtifactRow, Direction, RefEntry};
+
+/// Which way a trace goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Toward {
+    /// From code or a design back to the activities, stories and requirements it was built for.
+    Requirements,
+    /// From a requirement, story, activity or design on to what is built for it.
+    Implementation,
+}
+
+impl Toward {
+    /// `requirements` or `implementation` (or their first letters).
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "requirements" | "requirement" | "req" | "r" | "up" => Some(Self::Requirements),
+            "implementation" | "impl" | "i" | "down" => Some(Self::Implementation),
+            _ => None,
+        }
+    }
+}
+
+/// The type of the edge from an item to the item or file it is in, or from an artifact to its parent.
+pub const PARENT: &str = "parent";
+
+/// The type of the reference from a `screen-extend` to the screen it extends, which a trace toward requirements also
+/// starts from (§3.5).
+const EXTEND: &str = "extend";
+
+/// The nodes a trace holds at most by default.
+pub const DEFAULT_LIMIT: usize = 500;
+
+/// An artifact of a trace.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceNode {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub component: String,
+    pub path: String,
+    pub line: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    /// The links from the start it was reached by; a part of an artifact has the artifact's.
+    pub depth: usize,
+}
+
+/// A link of a trace as it is written: `from` the item or artifact it is under, `to` what it names, with the file and
+/// line it is on (none for a [`PARENT`] edge).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceEdge {
+    pub from: String,
+    pub to: String,
+    pub ref_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub line: u32,
+}
+
+fn is_zero(line: &u32) -> bool {
+    *line == 0
+}
+
+/// A link the walk would have followed that resolves to nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unresolved {
+    pub from: String,
+    pub ref_type: String,
+    /// What the link names, as written.
+    pub target: String,
+    /// The component of the target, when its name tells it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    pub path: String,
+    pub line: u32,
+}
+
+/// A trace: what was reached, the links between, the links that resolve to nothing, and its counts.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trace {
+    pub start: String,
+    pub toward: Toward,
+    pub nodes: Vec<TraceNode>,
+    pub edges: Vec<TraceEdge>,
+    /// Links into a component that is not loaded, or whose component the name does not tell (an entity, a service).
+    pub unverifiable: Vec<Unresolved>,
+    /// Links into a loaded component that name nothing there.
+    pub broken: Vec<Unresolved>,
+    /// The nodes by kind.
+    pub counts: BTreeMap<String, usize>,
+    /// The walk stopped at its limit of nodes.
+    pub truncated: bool,
+}
+
+/// The trace from the artifact `start` (an exact id, [`crate::index::exact_ids`]) `toward` requirements or
+/// implementation, at most `limit` nodes; `None` when no artifact has the id.
+///
+/// # Errors
+///
+/// Returns an error when the index cannot be read.
+pub fn trace(index: &dyn DocIndex, start: &str, toward: Toward, limit: usize) -> Result<Option<Trace>, Error> {
+    let Some(first) = index.describe(start)? else {
+        return Ok(None);
+    };
+    let mut walk = Walk {
+        index,
+        toward,
+        limit: limit.max(1),
+        nodes: Vec::new(),
+        node_at: HashMap::new(),
+        edges: Vec::new(),
+        edge_seen: HashSet::new(),
+        unresolved_seen: HashSet::new(),
+        unverifiable: Vec::new(),
+        broken: Vec::new(),
+        parts: HashMap::new(),
+        linked: HashSet::new(),
+        expanded: HashSet::new(),
+        queue: VecDeque::new(),
+        truncated: false,
+    };
+    walk.add_node(&first, 0);
+    walk.queue.push_back(Step {
+        id: first.id.clone(),
+        depth: 0,
+        mode: Mode::Whole,
+    });
+    walk.run()?;
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for node in &walk.nodes {
+        *counts.entry(node.kind.clone()).or_default() += 1;
+    }
+    Ok(Some(Trace {
+        start: first.id,
+        toward,
+        nodes: walk.nodes,
+        edges: walk.edges,
+        unverifiable: walk.unverifiable,
+        broken: walk.broken,
+        counts,
+        truncated: walk.truncated,
+    }))
+}
+
+/// Whether a HEMP link of `ref_type`, followed from the item it is written under, points back toward requirements
+/// (`Some(true)`: a design to its activity, a tag to its design) or on toward implementation (`Some(false)`: a design
+/// to what is built for it, a requirement, objective, idea or experience paragraph to its activity, a high-level
+/// activity to its detailed story); `None` for a link the trace never follows (an actor, a board, the Screen Flow) and
+/// for any other reference.
+#[must_use]
+pub fn points_up(ref_type: &str) -> Option<bool> {
+    match registry::flow_of(ref_type)? {
+        Flow::None => None,
+        Flow::Implementation | Flow::Detail => Some(false),
+        Flow::Requirements => {
+            // written in the requirements, to the activity they ask for
+            let from_requirements = registry::rows_of_ref_type(ref_type)
+                .all(|link| !link.from.is_empty() && link.from.iter().all(|kind| requirement_side(kind)));
+            Some(!from_requirements)
+        }
+    }
+}
+
+/// The roots of the files that hold what an activity is asked for by: the business case, the requirements and the
+/// experience stories.
+const REQUIREMENT_ROOTS: &[&str] = &["business-case", "requirements", "experience-story"];
+
+/// Whether `kind` is a requirement-side file or item (an objective, a requirement statement, an idea, an experience
+/// paragraph, or their files).
+fn requirement_side(kind: &str) -> bool {
+    registry::item_of_kind(kind)
+        .map(|item| item.root)
+        .or_else(|| registry::file_of_kind(kind).map(|file| file.root))
+        .is_some_and(|root| REQUIREMENT_ROOTS.contains(&root))
+}
+
+/// What an artifact is to the walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Activity,
+    Story,
+    /// An actor, the actors file or a board: the walk never goes through one.
+    Hub,
+    /// Any other HEMP file or item: a requirement, a design, an analysis, a scenario, a review.
+    Hemp,
+    /// An artifact of the code: a screen, a form, a service, an entity, a spec, a tagged file.
+    Implementation,
+}
+
+fn role_of(kind: &str) -> Role {
+    match kind {
+        "activity" => Role::Activity,
+        "story" => Role::Story,
+        "actor" | "actors" | "board" => Role::Hub,
+        _ if registry::item_of_kind(kind).is_some() || registry::file_of_kind(kind).is_some() => Role::Hemp,
+        _ => Role::Implementation,
+    }
+}
+
+/// How a step is walked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// Its links and what it leads to: its parts, its story, the file it is in (as the direction has them).
+    Whole,
+    /// Its links only: a story reached from one of its activities, the file a design item is in.
+    Links,
+}
+
+struct Step {
+    id: String,
+    depth: usize,
+    mode: Mode,
+}
+
+struct Walk<'a> {
+    index: &'a dyn DocIndex,
+    toward: Toward,
+    limit: usize,
+    nodes: Vec<TraceNode>,
+    node_at: HashMap<String, usize>,
+    edges: Vec<TraceEdge>,
+    edge_seen: HashSet<(String, String, String)>,
+    unresolved_seen: HashSet<(String, String, String, u32)>,
+    unverifiable: Vec<Unresolved>,
+    broken: Vec<Unresolved>,
+    /// The parts walked with an artifact (its descendants), each with its parent and depth, shown only when a link
+    /// reaches one.
+    parts: HashMap<String, (String, usize)>,
+    /// The ids whose links were read.
+    linked: HashSet<String>,
+    /// The ids walked whole.
+    expanded: HashSet<String>,
+    queue: VecDeque<Step>,
+    truncated: bool,
+}
+
+impl Walk<'_> {
+    fn run(&mut self) -> Result<(), Error> {
+        while let Some(step) = self.queue.pop_front() {
+            if self.truncated {
+                break;
+            }
+            let Some(artifact) = self.index.describe(&step.id)? else {
+                continue;
+            };
+            let role = role_of(&artifact.kind);
+            // never through a hub; toward implementation an artifact of the code is where the walk ends
+            let ends = role == Role::Hub || (self.toward == Toward::Implementation && role == Role::Implementation);
+            if ends && step.depth > 0 {
+                continue;
+            }
+            let mut ids = vec![artifact.id.clone()];
+            if step.mode == Mode::Whole && self.expanded.insert(artifact.id.clone()) {
+                ids.extend(self.structure(&artifact, role, step.depth)?);
+            }
+            ids.retain(|id| self.linked.insert(id.clone()));
+            if !ids.is_empty() && !ends {
+                self.links(&ids, step.depth)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What an artifact walked whole leads to besides its links: its parts (returned, to read their links with its
+    /// own), and its story or the items and file it is in (queued).
+    fn structure(&mut self, artifact: &ArtifactRow, role: Role, depth: usize) -> Result<Vec<String>, Error> {
+        let parts = self.parts_of(&artifact.id, depth)?;
+        match (self.toward, role) {
+            (Toward::Requirements, Role::Activity) => {
+                if let Some(story) = artifact.parent.as_deref() {
+                    self.parent_edge(&artifact.id, story, depth + 1)?;
+                    self.queue.push_back(Step {
+                        id: story.to_string(),
+                        depth: depth + 1,
+                        mode: Mode::Links,
+                    });
+                }
+            }
+            (Toward::Requirements, Role::Implementation) => {
+                // a base screen's site extensions are built on it too
+                for entry in self.index.refs_of_type(&artifact.id, Direction::In, EXTEND)? {
+                    if entry.to_id.as_deref() != Some(artifact.id.as_str()) {
+                        continue;
+                    }
+                    if self.reach(&entry.from, depth + 1)? {
+                        self.edge(&entry.from, &artifact.id, &entry);
+                        self.queue.push_back(Step {
+                            id: entry.from.clone(),
+                            depth: depth + 1,
+                            mode: Mode::Whole,
+                        });
+                    }
+                }
+            }
+            (Toward::Implementation, Role::Hemp) => {
+                // a design item's own file and the items it is in, for their implementations and tags
+                let mut child = artifact.id.clone();
+                let mut parent = artifact.parent.clone();
+                while let Some(at) = parent {
+                    let Some(found) = self.index.describe(&at)? else {
+                        break;
+                    };
+                    if role_of(&found.kind) != Role::Hemp {
+                        break;
+                    }
+                    self.parent_edge(&child, &found.id, depth)?;
+                    self.queue.push_back(Step {
+                        id: found.id.clone(),
+                        depth,
+                        mode: Mode::Links,
+                    });
+                    child = found.id;
+                    parent = found.parent;
+                }
+            }
+            _ => {}
+        }
+        Ok(parts)
+    }
+
+    /// Everything under `id`, recorded as its parts: those of the code (a screen's forms and their fields) shown only
+    /// when a link reaches them, HEMP items (a story's activities, an outline's elements) shown at once.
+    fn parts_of(&mut self, id: &str, depth: usize) -> Result<Vec<String>, Error> {
+        let mut found = Vec::new();
+        let mut items = Vec::new();
+        let mut pending = vec![id.to_string()];
+        while let Some(at) = pending.pop() {
+            for child in self.index.children(&at)? {
+                if child.kind == "record" || self.node_at.contains_key(&child.id) || self.parts.contains_key(&child.id)
+                {
+                    continue;
+                }
+                self.parts.insert(child.id.clone(), (at.clone(), depth));
+                if role_of(&child.kind) != Role::Implementation {
+                    items.push(child.id.clone());
+                }
+                found.push(child.id.clone());
+                pending.push(child.id);
+            }
+        }
+        for item in &items {
+            self.shown(item)?;
+        }
+        Ok(found)
+    }
+
+    /// Read the HEMP links of `ids` (an artifact and its parts) and follow those of the walk's direction.
+    fn links(&mut self, ids: &[String], depth: usize) -> Result<(), Error> {
+        let near: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let keys: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let up = self.toward == Toward::Requirements;
+        for entry in self.index.refs_of_type_ids(&keys, Direction::Out, REF_TYPE_PREFIX)? {
+            if !near.contains(entry.from.as_str()) || points_up(&entry.ref_type) != Some(up) {
+                continue;
+            }
+            match entry.to_id.clone().filter(|_| entry.resolved) {
+                Some(to) => {
+                    if self.shown(&entry.from)? && self.reach(&to, depth + 1)? {
+                        self.edge(&entry.from, &to, &entry);
+                        self.queue.push_back(Step {
+                            id: to,
+                            depth: depth + 1,
+                            mode: Mode::Whole,
+                        });
+                    }
+                }
+                None => self.unresolved(&entry),
+            }
+        }
+        for entry in self.index.refs_of_type_ids(&keys, Direction::In, REF_TYPE_PREFIX)? {
+            let Some(to) = entry.to_id.clone().filter(|to| near.contains(to.as_str())) else {
+                continue;
+            };
+            if points_up(&entry.ref_type) != Some(!up) {
+                continue;
+            }
+            if self.shown(&to)? && self.reach(&entry.from, depth + 1)? {
+                self.edge(&entry.from, &to, &entry);
+                self.queue.push_back(Step {
+                    id: entry.from.clone(),
+                    depth: depth + 1,
+                    mode: Mode::Whole,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Make `id` a node at `depth` when it is not one; `false` when the limit stops it or no artifact has the id.
+    fn reach(&mut self, id: &str, depth: usize) -> Result<bool, Error> {
+        if self.node_at.contains_key(id) {
+            return Ok(true);
+        }
+        if self.parts.contains_key(id) {
+            return self.shown(id);
+        }
+        if self.nodes.len() >= self.limit {
+            self.truncated = true;
+            return Ok(false);
+        }
+        match self.index.describe(id)? {
+            Some(artifact) => {
+                self.add_node(&artifact, depth);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Show `id`, a node or a part: a part with the parts above it up to a node, by [`PARENT`] edges.
+    fn shown(&mut self, id: &str) -> Result<bool, Error> {
+        let mut at = id.to_string();
+        let mut chain = Vec::new();
+        while !self.node_at.contains_key(&at) {
+            let Some((parent, depth)) = self.parts.get(&at).cloned() else {
+                return Ok(false);
+            };
+            chain.push((at.clone(), parent.clone(), depth));
+            at = parent;
+        }
+        for (child, parent, depth) in chain.into_iter().rev() {
+            if !self.node_at.contains_key(&child) {
+                if self.nodes.len() >= self.limit {
+                    self.truncated = true;
+                    return Ok(false);
+                }
+                let Some(artifact) = self.index.describe(&child)? else {
+                    return Ok(false);
+                };
+                self.add_node(&artifact, depth);
+            }
+            self.push_edge(TraceEdge {
+                from: child,
+                to: parent,
+                ref_type: PARENT.to_string(),
+                path: String::new(),
+                line: 0,
+            });
+        }
+        Ok(true)
+    }
+
+    fn parent_edge(&mut self, child: &str, parent: &str, depth: usize) -> Result<(), Error> {
+        if self.reach(parent, depth)? {
+            self.push_edge(TraceEdge {
+                from: child.to_string(),
+                to: parent.to_string(),
+                ref_type: PARENT.to_string(),
+                path: String::new(),
+                line: 0,
+            });
+        }
+        Ok(())
+    }
+
+    fn add_node(&mut self, artifact: &ArtifactRow, depth: usize) {
+        self.node_at.insert(artifact.id.clone(), self.nodes.len());
+        self.nodes.push(TraceNode {
+            id: artifact.id.clone(),
+            kind: artifact.kind.clone(),
+            name: artifact.name.clone(),
+            component: artifact.component.clone(),
+            path: artifact.path.clone(),
+            line: artifact.line,
+            summary: artifact.summary.clone(),
+            depth,
+        });
+    }
+
+    fn edge(&mut self, from: &str, to: &str, entry: &RefEntry) {
+        self.push_edge(TraceEdge {
+            from: from.to_string(),
+            to: to.to_string(),
+            ref_type: entry.ref_type.clone(),
+            path: entry.path.clone(),
+            line: entry.line,
+        });
+    }
+
+    fn push_edge(&mut self, edge: TraceEdge) {
+        if self
+            .edge_seen
+            .insert((edge.from.clone(), edge.to.clone(), edge.ref_type.clone()))
+        {
+            self.edges.push(edge);
+        }
+    }
+
+    /// A followed link that resolves to nothing: not verifiable when its component is not loaded or not told by its
+    /// name, else broken.
+    fn unresolved(&mut self, entry: &RefEntry) {
+        let target = if entry.to_name.is_empty() {
+            entry.to_kind.clone()
+        } else {
+            entry.to_name.clone()
+        };
+        let key = (entry.from.clone(), entry.ref_type.clone(), target.clone(), entry.line);
+        if !self.unresolved_seen.insert(key) {
+            return;
+        }
+        let component = target_component(&target);
+        let found = Unresolved {
+            from: entry.from.clone(),
+            ref_type: entry.ref_type.clone(),
+            target,
+            component: component.clone(),
+            path: entry.path.clone(),
+            line: entry.line,
+        };
+        match component {
+            Some(name) if self.index.loaded(&name) => self.broken.push(found),
+            _ => self.unverifiable.push(found),
+        }
+    }
+}
+
+/// The component a link's target names: a location's (`component://<component>/...`), or a HEMP reference's, with or
+/// without its kind in front (`activity:mantle-usl:story/PackShipment#a1b2`, `mantle-usl:story/PackShipment`); `None`
+/// for a name that does not tell (an entity, a service).
+#[must_use]
+pub fn target_component(target: &str) -> Option<String> {
+    if let Some((_, location)) = target.split_once("component://") {
+        return location
+            .split('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+    }
+    let reference = match target.split_once(':') {
+        Some((kind, rest)) if registry::item_of_kind(kind).is_some() || registry::file_of_kind(kind).is_some() => rest,
+        _ => target,
+    };
+    let parsed = Reference::parse(reference)?;
+    let hemp_path = registry::file_of_path(&format!("{}.xml", parsed.path)).is_some()
+        || registry::file_of_path(&format!("{}.excalidraw", parsed.path)).is_some();
+    if hemp_path && !parsed.path.contains(':') {
+        parsed.component
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "trace_tests.rs"]
+mod tests;

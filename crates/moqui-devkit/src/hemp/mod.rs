@@ -15,9 +15,11 @@
 //! HEMP, a component's requirements and designs as files under its `hemp/` directory (plans/Dev-HEMP.md §3). This
 //! module is the contract the index, the check, the trace and Dev AIDE's HEMP services share: the file and item kinds
 //! and their ids ([`registry::FILES`], [`registry::ITEMS`], §3.2), the link registry ([`registry::LINKS`], §3.3, H29),
-//! and the one form of reference ([`Reference`], §3.1, H27). The schema is `mr-hemp.xsd`.
+//! and the one form of reference ([`Reference`], §3.1, H27). The schema is `mr-hemp.xsd`. The trace over the index's
+//! HEMP links is [`trace`] (§3.5).
 
 pub mod registry;
+pub mod trace;
 
 use std::fmt;
 
