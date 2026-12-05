@@ -76,11 +76,40 @@ impl FileChange {
 }
 
 /// A file written, kept to put it back.
-struct Written {
-    root_id: String,
-    relative: String,
+#[derive(Clone, Debug)]
+pub(crate) struct Written {
+    pub root_id: String,
+    pub relative: String,
     /// Its bytes before; `None` for a file the change created.
-    before: Option<Vec<u8>>,
+    pub before: Option<Vec<u8>>,
+    /// The hash of what the change left there; `None` for a file it removed.
+    pub after: Option<String>,
+}
+
+/// Where a change set is written: the files of the roots through the save pipeline ([`Pipeline`]), or a test's.
+pub(crate) trait Disk {
+    /// The bytes of a change's file now, `None` when it is not there.
+    fn current(&self, root_id: &str, relative: &str) -> Result<Option<Vec<u8>>, LibError>;
+    /// Write one change: its new hash (none for a removal) and whether the server needs a restart; its problems into
+    /// `problems`.
+    fn write(&mut self, change: &FileChange, problems: &mut Vec<Json>) -> Result<(Option<String>, bool), LibError>;
+    /// Put a written file back as it was: its bytes before, or removed when the change created it.
+    fn put_back(&mut self, file: &Written, removal: bool) -> Result<(), LibError>;
+}
+
+/// What a change set wrote.
+#[derive(Debug, Default)]
+pub(crate) struct Outcome {
+    pub saved: Vec<Json>,
+    pub problems: Vec<Json>,
+    pub restart: bool,
+}
+
+/// One HEMP change set at a time in this process: two operations over the same files would each check the files and
+/// then write over the other's.
+fn serial() -> &'static std::sync::Mutex<()> {
+    static SERIAL: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    SERIAL.get_or_init(|| std::sync::Mutex::new(()))
 }
 
 /// Write `changes`, all or none, into an answer: `saved` (each file's root, path and hash, or `removed`), `problems`
@@ -91,6 +120,38 @@ struct Written {
 /// Returns an error naming the file when a file may not be written, changed since it was read, is there already, or
 /// fails to save; the files written before it are put back.
 pub(crate) fn commit(context: &Context, changes: Vec<FileChange>) -> Result<moqui_core::native::Parameters, LibError> {
+    let _serial = moqui_lib::sync::lock(serial());
+    // every file checked before any is written
+    for change in &changes {
+        let root = context.root(&change.root_id)?;
+        let resolved = context.resolve(root, &change.relative)?;
+        context.may_write(root, &resolved.relative)?;
+        if let Some(text) = &change.text {
+            if text.len() as u64 > context.settings.max_edit_bytes {
+                return Err(LibError::new(format!(
+                    "{} would be over {} bytes; nothing was written",
+                    change.relative, context.settings.max_edit_bytes
+                )));
+            }
+        }
+    }
+    let outcome = run(&mut Pipeline { context }, &changes)?;
+    let mut out = moqui_core::native::Parameters::new();
+    out.insert("saved".into(), json_value(&outcome.saved));
+    out.insert("problems".into(), json_value(&outcome.problems));
+    out.insert("restart".into(), Value::Bool(outcome.restart));
+    Ok(out)
+}
+
+/// The change set on `disk`: each file still as it was read (a new one not there), then the writes, the removals last
+/// (a rename's new file is there before its old one goes), each removal checked again just before it; when one fails,
+/// the files written are put back, the last first, but one changed since this wrote it (a later save), which is named
+/// and left as it is.
+///
+/// # Errors
+///
+/// As [`commit`].
+pub(crate) fn run(disk: &mut dyn Disk, changes: &[FileChange]) -> Result<Outcome, LibError> {
     // a file twice is one change too many: the later would overwrite the earlier's text
     for (index, change) in changes.iter().enumerate() {
         if changes[..index]
@@ -103,68 +164,45 @@ pub(crate) fn commit(context: &Context, changes: Vec<FileChange>) -> Result<moqu
             )));
         }
     }
-    // every file checked before any is written
     let mut befores: Vec<Option<Vec<u8>>> = Vec::with_capacity(changes.len());
-    for change in &changes {
-        let root = context.root(&change.root_id)?;
-        let resolved = context.resolve(root, &change.relative)?;
-        context.may_write(root, &resolved.relative)?;
-        let disk = std::fs::read(&resolved.path).ok();
-        match (&change.base_hash, &disk) {
-            (None, Some(_)) => {
-                return Err(LibError::new(format!(
-                    "{} is there already; nothing was written",
-                    change.relative
-                )))
-            }
-            (Some(_), None) => {
-                return Err(LibError::new(format!(
-                    "{} is not there any more; nothing was written",
-                    change.relative
-                )))
-            }
-            (Some(base), Some(bytes)) if sha256(bytes) != *base => {
-                return Err(LibError::new(format!(
-                    "{} changed since it was read; nothing was written",
-                    change.relative
-                )))
-            }
-            _ => {}
-        }
-        if let Some(text) = &change.text {
-            if text.len() as u64 > context.settings.max_edit_bytes {
-                return Err(LibError::new(format!(
-                    "{} would be over {} bytes; nothing was written",
-                    change.relative, context.settings.max_edit_bytes
-                )));
-            }
-        }
-        befores.push(disk);
+    for change in changes {
+        let disk_now = disk.current(&change.root_id, &change.relative)?;
+        unchanged(change, disk_now.as_deref())?;
+        befores.push(disk_now);
     }
-    // writes first, removals last: a rename's new file is there before its old one goes
     let mut order: Vec<usize> = (0..changes.len()).collect();
     order.sort_by_key(|index| changes[*index].text.is_none());
-    let mut written: Vec<Written> = Vec::new();
-    let mut saved: Vec<Json> = Vec::new();
-    let mut problems: Vec<Json> = Vec::new();
-    let mut restart = false;
+    let mut written: Vec<(Written, bool)> = Vec::new();
+    let mut outcome = Outcome::default();
     for index in order {
         let change = &changes[index];
-        match write_one(context, change, &mut problems) {
+        let result = if change.text.is_none() {
+            // a removal is checked again just before it: no save pipeline stands between
+            disk.current(&change.root_id, &change.relative)
+                .and_then(|now| unchanged(change, now.as_deref()))
+                .and_then(|()| disk.write(change, &mut outcome.problems))
+        } else {
+            disk.write(change, &mut outcome.problems)
+        };
+        match result {
             Ok((hash, restarts)) => {
-                restart |= restarts;
-                written.push(Written {
-                    root_id: change.root_id.clone(),
-                    relative: change.relative.clone(),
-                    before: befores[index].clone(),
-                });
-                saved.push(match hash {
+                outcome.restart |= restarts;
+                outcome.saved.push(match &hash {
                     Some(hash) => json!({"rootId": change.root_id, "path": change.relative, "hash": hash}),
                     None => json!({"rootId": change.root_id, "path": change.relative, "removed": true}),
                 });
+                written.push((
+                    Written {
+                        root_id: change.root_id.clone(),
+                        relative: change.relative.clone(),
+                        before: befores[index].clone(),
+                        after: hash,
+                    },
+                    change.text.is_none(),
+                ));
             }
             Err(err) => {
-                let put_back = roll_back(context, &written);
+                let put_back = roll_back(disk, &written);
                 return Err(LibError::new(format!(
                     "{}: {err}; nothing was written{put_back}",
                     change.relative
@@ -172,116 +210,40 @@ pub(crate) fn commit(context: &Context, changes: Vec<FileChange>) -> Result<moqu
             }
         }
     }
-    let mut out = moqui_core::native::Parameters::new();
-    out.insert("saved".into(), json_value(&saved));
-    out.insert("problems".into(), json_value(&problems));
-    out.insert("restart".into(), Value::Bool(restart));
-    Ok(out)
+    Ok(outcome)
 }
 
-/// Write one change: its new hash (none for a removal) and whether the server needs a restart; its problems into
-/// `problems`.
-fn write_one(
-    context: &Context,
-    change: &FileChange,
-    problems: &mut Vec<Json>,
-) -> Result<(Option<String>, bool), LibError> {
-    let root = context.root(&change.root_id)?;
-    let resolved = context.resolve(root, &change.relative)?;
-    match &change.text {
-        Some(text) => {
-            let base = change.base_hash.clone().unwrap_or_default();
-            let answer = crate::workspace::save_text(context, root, &resolved, text, &base, None)?;
-            if answer.get("conflict") == Some(&Value::Bool(true)) {
-                return Err(LibError::new("it changed while it was written"));
-            }
-            if let Some(Json::Array(found)) = answer.get("problems").map(moqui_lib::json::to_json) {
-                for mut problem in found {
-                    problem["file"] = json!(change.relative);
-                    problems.push(problem);
-                }
-            }
-            let hash = answer
-                .get("hash")
-                .map(moqui_lib::object::to_plain_string)
-                .unwrap_or_default();
-            Ok((Some(hash), answer.get("restart") == Some(&Value::Bool(true))))
-        }
-        None => {
-            crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
-            std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(err.to_string()))?;
-            audit::record(
-                &context.facade,
-                &Write {
-                    action: if change.moved_to.is_some() {
-                        "DAA_MOVE"
-                    } else {
-                        "DAA_DELETE"
-                    },
-                    root: &root.id,
-                    path: &resolved.relative,
-                    hash_before: change.base_hash.as_deref(),
-                    detail: change.moved_to.as_ref().map(|to| json!({ "to": to })),
-                    ..Write::default()
-                },
-            );
-            let paths = if root.worktree_of.is_some() {
-                Vec::new()
-            } else {
-                vec![resolved.path.clone()]
-            };
-            let report = moqui_devkit::reload_paths(&context.factory, &paths);
-            // the HEMP links elsewhere that named what the removed file held (H32)
-            let broken = moqui_devkit::index::take_broken_links(&context.factory, &paths);
-            for problem in report
-                .problems()
-                .cloned()
-                .chain(broken.iter().map(moqui_devkit::hemp::check::broken_link_problem))
-            {
-                let mut problem = serde_json::to_value(&problem).unwrap_or(Json::Null);
-                problem["file"] = json!(change.relative);
-                problems.push(problem);
-            }
-            Ok((None, report.restart))
-        }
-    }
+/// Why `change` may not be written over `disk_now`: a new file there already, or a file not there or changed since it
+/// was read.
+fn unchanged(change: &FileChange, disk_now: Option<&[u8]>) -> Result<(), LibError> {
+    let why = match (&change.base_hash, disk_now) {
+        (None, Some(_)) => "is there already",
+        (Some(_), None) => "is not there any more",
+        (Some(base), Some(bytes)) if sha256(bytes) != *base => "changed since it was read",
+        _ => return Ok(()),
+    };
+    Err(LibError::new(format!("{} {why}; nothing was written", change.relative)))
 }
 
-/// Put back the files written, the last first: each as its bytes were, a created one removed; what could not be put
-/// back is named (", and a.xml could not be put back: ...").
-fn roll_back(context: &Context, written: &[Written]) -> String {
+/// Put back the files written, the last first; one changed since this wrote it (a later save, a removed file there
+/// again) is left as it is. What was not put back is named (", and a.xml was not put back: ...").
+fn roll_back(disk: &mut dyn Disk, written: &[(Written, bool)]) -> String {
     let mut failed = Vec::new();
-    for file in written.iter().rev() {
-        let result = (|| -> Result<(), LibError> {
-            let root = context.root(&file.root_id)?;
-            let resolved = context.resolve(root, &file.relative)?;
-            match &file.before {
-                Some(bytes) => crate::workspace::write_atomic(&resolved.path, bytes)?,
-                None => std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(err.to_string()))?,
-            }
-            audit::record(
-                &context.facade,
-                &Write {
-                    action: if file.before.is_some() {
-                        "DAA_SAVE"
-                    } else {
-                        "DAA_DELETE"
-                    },
-                    root: &root.id,
-                    path: &resolved.relative,
-                    hash_after: file.before.as_deref().map(sha256).as_deref(),
-                    detail: Some(json!({ "rolledBack": true })),
-                    ..Write::default()
-                },
-            );
-            if root.worktree_of.is_none() {
-                moqui_devkit::reload_paths(&context.factory, std::slice::from_ref(&resolved.path));
-            }
-            Ok(())
-        })();
+    for (file, removal) in written.iter().rev() {
+        let now = disk.current(&file.root_id, &file.relative);
+        let ours = match (&now, &file.after) {
+            (Ok(Some(bytes)), Some(hash)) => sha256(bytes) == *hash,
+            (Ok(None), None) => true,
+            _ => false,
+        };
+        let result = match now {
+            Err(err) => Err(err),
+            Ok(_) if !ours => Err(LibError::new("it changed since this operation wrote it")),
+            Ok(_) => disk.put_back(file, *removal),
+        };
         if let Err(err) = result {
             tracing::error!("HEMP change set: {} was not put back: {err}", file.relative);
-            failed.push(format!("{} could not be put back: {err}", file.relative));
+            failed.push(format!("{} was not put back: {err}", file.relative));
         }
     }
     if failed.is_empty() {
@@ -290,3 +252,133 @@ fn roll_back(context: &Context, written: &[Written]) -> String {
         format!(", and {}", failed.join("; "))
     }
 }
+
+/// The files of the roots, written through the save pipeline.
+struct Pipeline<'a> {
+    context: &'a Context,
+}
+
+impl Disk for Pipeline<'_> {
+    fn current(&self, root_id: &str, relative: &str) -> Result<Option<Vec<u8>>, LibError> {
+        let root = self.context.root(root_id)?;
+        let resolved = self.context.resolve(root, relative)?;
+        match std::fs::read(&resolved.path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(LibError::new(format!("{relative}: {err}"))),
+        }
+    }
+
+    fn write(&mut self, change: &FileChange, problems: &mut Vec<Json>) -> Result<(Option<String>, bool), LibError> {
+        let context = self.context;
+        let root = context.root(&change.root_id)?;
+        let resolved = context.resolve(root, &change.relative)?;
+        match &change.text {
+            Some(text) => {
+                let base = change.base_hash.clone().unwrap_or_default();
+                let answer = crate::workspace::save_text(context, root, &resolved, text, &base, None)?;
+                if answer.get("conflict") == Some(&Value::Bool(true)) {
+                    return Err(LibError::new("it changed while it was written"));
+                }
+                if let Some(Json::Array(found)) = answer.get("problems").map(moqui_lib::json::to_json) {
+                    for mut problem in found {
+                        problem["file"] = json!(change.relative);
+                        problems.push(problem);
+                    }
+                }
+                let hash = answer
+                    .get("hash")
+                    .map(moqui_lib::object::to_plain_string)
+                    .unwrap_or_default();
+                Ok((Some(hash), answer.get("restart") == Some(&Value::Bool(true))))
+            }
+            None => {
+                crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
+                std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(err.to_string()))?;
+                audit::record(
+                    &context.facade,
+                    &Write {
+                        action: if change.moved_to.is_some() {
+                            "DAA_MOVE"
+                        } else {
+                            "DAA_DELETE"
+                        },
+                        root: &root.id,
+                        path: &resolved.relative,
+                        hash_before: change.base_hash.as_deref(),
+                        detail: change.moved_to.as_ref().map(|to| json!({ "to": to })),
+                        ..Write::default()
+                    },
+                );
+                announce(context, &root.id, &resolved.relative, "");
+                let paths = if root.worktree_of.is_some() {
+                    Vec::new()
+                } else {
+                    vec![resolved.path.clone()]
+                };
+                let report = moqui_devkit::reload_paths(&context.factory, &paths);
+                // the HEMP links elsewhere that named what the removed file held (H32)
+                let broken = moqui_devkit::index::take_broken_links(&context.factory, &paths);
+                for problem in report
+                    .problems()
+                    .cloned()
+                    .chain(broken.iter().map(moqui_devkit::hemp::check::broken_link_problem))
+                {
+                    let mut problem = serde_json::to_value(&problem).unwrap_or(Json::Null);
+                    problem["file"] = json!(change.relative);
+                    problems.push(problem);
+                }
+                Ok((None, report.restart))
+            }
+        }
+    }
+
+    fn put_back(&mut self, file: &Written, removal: bool) -> Result<(), LibError> {
+        let context = self.context;
+        let root = context.root(&file.root_id)?;
+        let resolved = context.resolve(root, &file.relative)?;
+        match &file.before {
+            Some(bytes) => crate::workspace::write_atomic(&resolved.path, bytes)?,
+            None => std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(err.to_string()))?,
+        }
+        let hash = file.before.as_deref().map(sha256);
+        audit::record(
+            &context.facade,
+            &Write {
+                action: match (&file.before, removal) {
+                    (None, _) => "DAA_DELETE",
+                    (Some(_), true) => "DAA_CREATE",
+                    (Some(_), false) => "DAA_SAVE",
+                },
+                root: &root.id,
+                path: &resolved.relative,
+                hash_before: file.after.as_deref(),
+                hash_after: hash.as_deref(),
+                detail: Some(json!({ "rolledBack": true })),
+            },
+        );
+        announce(
+            context,
+            &root.id,
+            &resolved.relative,
+            hash.as_deref().unwrap_or_default(),
+        );
+        if root.worktree_of.is_none() {
+            moqui_devkit::reload_paths(&context.factory, std::slice::from_ref(&resolved.path));
+        }
+        Ok(())
+    }
+}
+
+/// Tell the other users of a shared dev server (D19) that a file changed, as a save does.
+fn announce(context: &Context, root_id: &str, relative: &str, hash: &str) {
+    if context.settings.shared {
+        let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+        let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
+        crate::notify::announce_save(&context.facade, &user, &username, root_id, relative, hash);
+    }
+}
+
+#[cfg(test)]
+#[path = "changes_tests.rs"]
+mod tests;
