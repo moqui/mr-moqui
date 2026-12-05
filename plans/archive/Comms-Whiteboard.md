@@ -235,8 +235,8 @@ A Vue component in webroot over Excalidraw (React mounted in the component's ele
   when the board is new or on the screen's Regenerate. The server never computes text sizes or element defaults. Dev
   AIDE's Draw sketch (Dev-HEMP §7.2) and the Mermaid frames (§4.5) use it.
 - **Element links.** An element's link may be a web address, a screen path of this server (opened in the shell), or
-  a link a screen declares (`link-schemes`, such as `hemp:`), which the component shows as a chip and hands to the
-  screen to open. The board's file keeps the link as written, so an index can read it (Dev-HEMP H24).
+  a link a screen declares (`link-schemes`, such as Dev AIDE's `hemp:` and `artifact:`), which the component shows
+  as a chip and hands to the screen to open. The board's file keeps the link as written, so an index can read it (Dev-HEMP H24).
 - **Libraries.** Excalidraw shape libraries (`.excalidrawlib`) served from `libs/excalidraw/library/` and from a
   component's `library/` directory named in a screen's `libraries`: webroot ships a wireframe library (buttons,
   fields, a form, a table, tabs, a dialog, a menu, in the shell's shapes) and a flowchart one. Excalidraw's public
@@ -370,7 +370,7 @@ must leave room for.
   map's layout in its Definition), and holds only positions and the drawing around the model.
 - **Bound elements.** Lanes are frames, steps are shapes from the model's library, order and transitions are arrows
   bound to their shapes. Each bound element's `customData` names its item (`{"model": "hemp-story",
-  "ref": "FulfilOrder#a3"}`).
+  "ref": "my-site:story/FulfilOrder#a7k2"}`, a reference in the form of Dev-HEMP §3.1).
 - **Edits are operations.** Moving a step to another lane changes its actor; moving it within the lane reorders it;
   an arrow drawn between two steps adds a transition where the model has them; editing a label renames; a new shape
   from the model's library in a lane adds a step; Delete removes one after the model's own checks. Each is one
