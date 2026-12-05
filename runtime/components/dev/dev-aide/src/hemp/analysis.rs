@@ -556,11 +556,11 @@ fn get_analysis(
                 "text": row.text, "actorNames": row.actor_names, "detail": row.detail_reference,
                 "depth": row.depth, "state": row.state, "stateText": row.state_text,
                 "itemIds": naming.iter().map(|item| item.id.clone()).collect::<Vec<_>>(),
-                "analysisText": naming.iter().map(|item| if item.text.is_empty() {
+                "analysisText": super::join_sentences(naming.iter().map(|item| if item.text.is_empty() {
                     item.kind.text().to_string()
                 } else {
                     format!("{}: {}", item.kind.text(), item.text)
-                }).collect::<Vec<_>>().join("; "),
+                })),
                 "existing": naming.iter().flat_map(|item| item.existing.iter().cloned()).collect::<Vec<_>>(),
             })
         })

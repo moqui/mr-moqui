@@ -537,7 +537,7 @@ fn get_scenarios(
             let is_removed = node.attr("removed") == Some("true");
             let row = json!({
                 "number": live.len() + 1, "id": id, "reference": reference, "text": child_text(node, "text"),
-                "tests": tests, "testsText": if sentences.is_empty() { "none yet".to_string() } else { sentences.join("; ") },
+                "tests": tests, "testsText": if sentences.is_empty() { "none yet".to_string() } else { super::join_sentences(&sentences) },
                 "inSpec": tags.contains(&reference),
                 "inSpecText": if !has_spec { "" } else if tags.contains(&reference) { "yes" } else { "not yet" },
                 "removed": is_removed,
