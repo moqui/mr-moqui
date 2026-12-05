@@ -625,18 +625,91 @@ pub fn trailer_line(task: &str) -> String {
 /// A commit message with a task's trailer ([`trailer_line`]) after a blank line, unless the message has it already.
 #[must_use]
 pub fn with_trailer(message: &str, task: Option<&str>) -> String {
+    with_trailers(message, task, &[])
+}
+
+/// The key of the trailer that names an activity a commit delivers (plans/Dev-HEMP.md H21, §3.5):
+/// `Activity: my-site:story/FulfilOrder#a7k2`, one a line.
+pub const ACTIVITY_KEY: &str = "Activity: ";
+
+/// Whether `reference` may be an `Activity:` trailer: one short line ([`task_key_valid`]) that is an activity's
+/// reference with its component (`my-site:story/FulfilOrder#a7k2`, H27), so a value from a request never adds a line.
+#[must_use]
+pub fn activity_reference_valid(reference: &str) -> bool {
+    task_key_valid(reference)
+        && !reference.chars().any(char::is_whitespace)
+        && moqui_devkit::hemp::Reference::parse(reference)
+            .is_some_and(|parsed| parsed.component.is_some() && parsed.dir() == Some("story") && parsed.id.is_some())
+}
+
+/// Whether `line` is a trailer of git's form, `Key: value`: the key letters, digits and `-`.
+fn trailer_form(line: &str) -> bool {
+    line.split_once(": ").is_some_and(|(key, value)| {
+        !key.is_empty()
+            && !value.trim().is_empty()
+            && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+/// A commit message with a task's trailer ([`trailer_line`]) and an `Activity:` trailer for each of `activities`, each
+/// line once: one the message has already (a whole line) is not written again. The `Key: value` lines go in one last
+/// paragraph, joining one the message ends with when every line of it has that form; a closing keyword (`Fixes #12`)
+/// has a paragraph of its own before it, since git's trailer parsing reads no paragraph that has a line not of that
+/// form (plans/Dev-HEMP.md §12).
+#[must_use]
+pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -> String {
     let message = message.trim_end();
-    match task.map(str::trim).filter(|task| !task.is_empty()) {
-        Some(task) => {
-            let line = trailer_line(task);
-            if message.lines().any(|have| have.trim() == line) {
-                format!("{message}\n")
+    let have = |line: &str| message.lines().any(|written| written.trim() == line);
+    let mut keyword: Option<String> = None;
+    let mut trailers: Vec<String> = Vec::new();
+    if let Some(task) = task.map(str::trim).filter(|task| !task.is_empty()) {
+        let line = trailer_line(task);
+        if !have(&line) {
+            if trailer_form(&line) {
+                trailers.push(line);
             } else {
-                format!("{message}\n\n{line}\n")
+                keyword = Some(line);
             }
         }
-        None => format!("{message}\n"),
     }
+    for activity in activities.iter().map(|activity| activity.trim()) {
+        let line = format!("{ACTIVITY_KEY}{activity}");
+        if !activity.is_empty() && !have(&line) && !trailers.contains(&line) {
+            trailers.push(line);
+        }
+    }
+    let mut out = message.to_string();
+    if let Some(keyword) = keyword {
+        out.push_str("\n\n");
+        out.push_str(&keyword);
+    }
+    if !trailers.is_empty() {
+        // the last paragraph, when it is not the subject's and every line of it is `Key: value`, takes them
+        let last = out.rsplit_once("\n\n").map(|(_, last)| last);
+        let joins = last.is_some_and(|last| last.lines().all(|line| trailer_form(line.trim_end())));
+        out.push_str(if joins { "\n" } else { "\n\n" });
+        out.push_str(&trailers.join("\n"));
+    }
+    out.push('\n');
+    out
+}
+
+/// The activities a commit message names: each line of its body (the subject left out) that is `Activity: ` and a
+/// value, whole, from its first character, so an indented line is no trailer, and the value whole, so `#a7k` is not
+/// `#a7k2`. Not git's trailer parsing, which reads nothing of a paragraph with a line such as `Fixes #12`, and not
+/// `git log --grep`, which matches a part of a line (plans/Dev-HEMP.md §3.5).
+#[must_use]
+pub fn activity_lines(message: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in message.lines().skip(1) {
+        let Some(value) = line.strip_prefix(ACTIVITY_KEY).map(str::trim_end) else {
+            continue;
+        };
+        if !value.is_empty() && !value.starts_with(char::is_whitespace) && !found.iter().any(|have| have == value) {
+            found.push(value.to_string());
+        }
+    }
+    found
 }
 
 /// A run of lines that one commit last changed, from `git blame --porcelain`.

@@ -37,7 +37,6 @@ fn blame_groups_lines_by_commit() {
     assert_eq!((ranges[2].from, ranges[2].summary.as_str()), (4, "First"));
 }
 
-
 #[test]
 fn status_v2_with_every_kind_of_entry() {
     let out = "# branch.oid 1234abcd\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0\
@@ -118,4 +117,66 @@ fn a_trailer_once() {
     assert!(task_key_valid("PROJ-12") && task_key_valid("#12"));
     assert!(!task_key_valid("PROJ-12\nSigned-off-by: Someone <x@example.com>"));
     assert!(!task_key_valid("A\rB") && !task_key_valid(&"x".repeat(101)) && !task_key_valid(" "));
+}
+
+#[test]
+fn activity_trailers_each_once() {
+    let a = "my-site:story/FulfilOrder#a7k2".to_string();
+    let b = "my-site:story/FulfilOrder#a4tc".to_string();
+    // with the task's line in one last paragraph, each once
+    assert_eq!(
+        with_trailers("Pack it", Some("PROJ-12"), &[a.clone(), b.clone(), a.clone()]),
+        "Pack it\n\nTask: PROJ-12\nActivity: my-site:story/FulfilOrder#a7k2\nActivity: my-site:story/FulfilOrder#a4tc\n"
+    );
+    // a message with the task and one activity already: only the other is added, to its paragraph
+    assert_eq!(
+        with_trailers(
+            "Pack it\n\nThe body.\n\nTask: PROJ-12\nActivity: my-site:story/FulfilOrder#a7k2\n",
+            Some("PROJ-12"),
+            &[a.clone(), b.clone()]
+        ),
+        "Pack it\n\nThe body.\n\nTask: PROJ-12\nActivity: my-site:story/FulfilOrder#a7k2\nActivity: my-site:story/FulfilOrder#a4tc\n"
+    );
+    // a closing keyword in a paragraph of its own, so git's trailer parsing still reads the activities
+    assert_eq!(
+        with_trailers("Fix the total", Some("#12"), std::slice::from_ref(&a)),
+        "Fix the total\n\nFixes #12\n\nActivity: my-site:story/FulfilOrder#a7k2\n"
+    );
+    // a body paragraph of prose is never joined; a subject alone is never a trailer paragraph
+    assert_eq!(
+        with_trailers("Pack it\n\nWhy it changed.", None, std::slice::from_ref(&a)),
+        "Pack it\n\nWhy it changed.\n\nActivity: my-site:story/FulfilOrder#a7k2\n"
+    );
+    assert_eq!(
+        with_trailers("Signed-off-by: x", None, std::slice::from_ref(&a)),
+        "Signed-off-by: x\n\nActivity: my-site:story/FulfilOrder#a7k2\n"
+    );
+    assert_eq!(with_trailers("Pack it", None, &[]), "Pack it\n");
+    // a reference is one activity's, with its component, on one line
+    assert!(activity_reference_valid(&a));
+    for bad in [
+        "story/FulfilOrder#a7k2",
+        "my-site:story/FulfilOrder",
+        "my-site:outline/Pack#e3m9",
+        "my-site:story/FulfilOrder#a7k2\nSigned-off-by: x",
+        "my-site:story/Fulfil Order#a7k2",
+        "",
+    ] {
+        assert!(!activity_reference_valid(bad), "{bad:?}");
+    }
+}
+
+/// Whole lines of the body: not the subject, not an indented line, not a mention in prose, the value whole (`#a7k` is
+/// not `#a7k2`), each once; a `Fixes #12` line in the same paragraph changes nothing.
+#[test]
+fn activities_are_read_from_whole_lines() {
+    let message =
+        "Pack it\n\nThe body names Activity: my-site:story/X#a1b2 in prose.\n    Activity: my-site:story/X#a9zz\n\n\
+        Fixes #12\nActivity: my-site:story/FulfilOrder#a7k2\nActivity: my-site:story/FulfilOrder#a7k2  \r\n\
+        Activity:  my-site:story/Other#a1aa\nActivity: my-site:story/FulfilOrder#a7k\n";
+    assert_eq!(
+        activity_lines(message),
+        ["my-site:story/FulfilOrder#a7k2", "my-site:story/FulfilOrder#a7k"]
+    );
+    assert!(activity_lines("Activity: my-site:story/X#a1b2").is_empty());
 }
