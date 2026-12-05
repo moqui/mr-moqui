@@ -34,7 +34,7 @@ pub mod resolve;
 pub mod rows;
 mod sources;
 
-pub use self::query::{exact, exact_ids, lookup, type_matches, Lookup};
+pub use self::query::{children_of_ids, exact, exact_ids, lookup, type_filter_problem, type_matches, Lookup};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -560,7 +560,7 @@ impl MemoryIndex {
     }
 
     /// Keep the rows of the file `path`, its hash left as it was (text not yet saved).
-    fn take_rows(&mut self, path: String, read: FileIndex) {
+    pub(crate) fn take_rows(&mut self, path: String, read: FileIndex) {
         self.artifacts.extend(read.artifacts);
         self.refs.extend(read.refs.into_iter().map(|row| (path.clone(), row)));
         self.bindings

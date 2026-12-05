@@ -102,6 +102,6 @@ fn leading_comments_are_directly_before_an_element() {
     assert!(texts(children[1]).is_empty());
     assert!(texts(children[2]).is_empty(), "a comment on c's line is c's");
     assert_eq!(texts(children[3]), ["e"]);
-    assert_eq!(tag(&doc, children[0]), None);
+    assert!(tags(&doc, children[0]).is_empty());
     assert_eq!(leading_start(&doc, children[1]), doc.nodes[children[1]].span.start);
 }

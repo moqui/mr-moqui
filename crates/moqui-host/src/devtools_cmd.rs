@@ -731,6 +731,9 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
         }
     }
     let name = name.ok_or_else(|| crate::usage::command_usage("refs"))?;
+    if let Some(problem) = moqui_devkit::index::type_filter_problem(&ref_type) {
+        return Err(Error::new(format!("moqui refs: {problem}")));
+    }
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
     if let Some(url) = server {
         return remote_refs(&url, project.as_ref(), &name, outgoing, json, &kinds, &ref_type);
@@ -832,6 +835,10 @@ fn remote_refs(
         for row in answer["refs"].as_array().into_iter().flatten() {
             let kind = row["artifact"]["kind"].as_str().unwrap_or_default();
             if !kinds.is_empty() && !kinds.iter().any(|wanted| wanted == kind) {
+                continue;
+            }
+            // here too: a server from before refType lists every type
+            if !moqui_devkit::index::type_matches(ref_type, row["how"].as_str().unwrap_or_default()) {
                 continue;
             }
             count += 1;

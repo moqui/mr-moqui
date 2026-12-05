@@ -12,15 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The trace on hand-made rows of a small HEMP set and its screen, as the extractor writes them (plans/Dev-HEMP.md
-//! §3.1, §3.3): an objective of activity a7k2 in story FulfilOrder, which story Summary's high-level activity details
-//! (and which details Summary back, a loop); an outline element designing a7k2 and implemented by a form of the Pack
-//! screen, which with its form and a form field carries tags; a scenario step testing a7k2 with the scenario's spec.
+//! The trace on the rows the extractor reads from a small HEMP set and its screen and spec, resolved as the memory
+//! index resolves them (plans/Dev-HEMP.md §3.1, §3.3, §3.4): an objective of activity a7k2 in story FulfilOrder, which
+//! story Summary's high-level activity details (and which details Summary back, a loop); an outline element designing
+//! a7k2 (and a tombstone, an item by its earlier reference, an item of a component not loaded and one that is not
+//! there) and implemented by a form of the Pack screen, which with its form and a form field carries tags; a scenario
+//! step testing a7k2 with the scenario's spec.
 
 use super::*;
 use crate::autodoc::source::MemorySource;
-use crate::index::extract::{RefRow, ToKind};
+use crate::index::extract::{extract, FileInfo};
 use crate::index::MemoryIndex;
+use crate::ArtifactKind;
 
 const SCREEN: &str = "screen:component://my-site/screen/MySite/Pack.xml";
 const FORM: &str = "form:component://my-site/screen/MySite/Pack.xml#PackForm";
@@ -33,117 +36,124 @@ const STORY: &str = "story:my-site:story/FulfilOrder";
 const ACTIVITY: &str = "activity:my-site:story/FulfilOrder#a7k2";
 const SIBLING: &str = "activity:my-site:story/FulfilOrder#a4tc";
 const LOOP: &str = "activity:my-site:story/FulfilOrder#a3lp";
+const MOVED: &str = "activity:my-site:story/FulfilOrder#a6al";
+const TOMBSTONE: &str = "activity:my-site:story/FulfilOrder#a9m4";
 const SUMMARY: &str = "story:my-site:story/Summary";
 const HIGH: &str = "activity:my-site:story/Summary#a1sm";
 const CASE: &str = "business-case:my-site:business-case";
 const OBJECTIVE: &str = "objective:my-site:business-case#o2bc";
-const ACTORS: &str = "actors:my-site:actors";
 const ACTOR: &str = "actor:my-site:actors#Packer";
-const OTHER_STORY: &str = "story:my-site:story/Receive";
 const OTHER: &str = "activity:my-site:story/Receive#a5rc";
 const BOARD: &str = "board:my-site:board/Overview";
 const SCENARIO: &str = "scenario:my-site:scenario/FulfilOrder";
 const STEP: &str = "scenario-step:my-site:scenario/FulfilOrder#c5jx";
 const SPEC: &str = "script:component://my-site/test/FulfilOrder.spec.js";
+const CODE: &str = "file:component://my-site/src/pack.rs";
 
-fn artifact(id: &str, kind: &str, parent: Option<&str>) -> ArtifactRow {
-    let name = id.split_once(':').map_or(id, |(_, name)| name).to_string();
-    ArtifactRow {
-        id: id.to_string(),
-        kind: kind.to_string(),
-        short_name: name.rsplit(['/', '#', '@']).next().unwrap_or(&name).to_string(),
-        name,
-        component: "my-site".to_string(),
-        path: format!("/c/my-site/{kind}.xml"),
-        line: 1,
-        column: 1,
-        summary: String::new(),
-        parent: parent.map(str::to_string),
-        origin: String::new(),
-        marks: String::new(),
-    }
-}
-
-/// A link from `from` to `to`, resolved when `to` is an artifact of the set.
-fn link(from: &str, ref_type: &str, to: &str, resolved: bool) -> (String, RefRow) {
+const FILES: &[(ArtifactKind, &str, &str)] = &[
     (
-        format!("/c/my-site/{}.xml", from.split(':').next().unwrap_or_default()),
-        RefRow {
-            from: from.to_string(),
-            to_kind: ToKind::Location,
-            to_name: to.to_string(),
-            to_scope: String::new(),
-            ref_type: ref_type.to_string(),
-            line: 3,
-            column: 1,
-            to_id: resolved.then(|| to.to_string()),
-            resolved,
-            operation: String::new(),
-            origin: String::new(),
-            origin_hash: String::new(),
-        },
-    )
-}
+        ArtifactKind::Hemp,
+        "hemp/story/FulfilOrder.xml",
+        r#"<process-story title="Fulfil Order">
+    <activity id="a7k2" actors="Packer"><action>packs the shipment</action></activity>
+    <activity id="a4tc" actors="Packer"><action>labels it</action></activity>
+    <activity id="a3lp" detail="story/Summary"><action>goes back to the summary</action></activity>
+    <activity id="a6al" was="story/Old#a6al"><action>weighs it</action></activity>
+    <activity id="a9m4" removed="true"/>
+</process-story>"#,
+    ),
+    (
+        ArtifactKind::Hemp,
+        "hemp/story/Summary.xml",
+        r#"<process-story title="Summary">
+    <activity id="a1sm" detail="story/FulfilOrder"><action>fulfils the order</action></activity>
+</process-story>"#,
+    ),
+    (
+        ArtifactKind::Hemp,
+        "hemp/story/Receive.xml",
+        r#"<process-story title="Receive"><activity id="a5rc" actors="Packer"><action>receives</action></activity></process-story>"#,
+    ),
+    (
+        ArtifactKind::Hemp,
+        "hemp/actors.xml",
+        r#"<actors><actor name="Packer"/></actors>"#,
+    ),
+    (
+        ArtifactKind::Hemp,
+        "hemp/business-case.xml",
+        r#"<business-case title="Why"><objective id="o2bc"><text>Pack fast</text>
+    <link type="objective" ref="story/FulfilOrder#a7k2"/></objective></business-case>"#,
+    ),
+    (
+        ArtifactKind::Hemp,
+        "hemp/outline/Pack.xml",
+        r#"<screen-outline title="Pack">
+    <link type="implements" artifact="screen:component://my-site/screen/MySite/Pack.xml"/>
+    <section id="s6vb" title="Shipment">
+        <element id="e3m9" kind="form" label="Packed quantities">
+            <link type="designs" ref="story/FulfilOrder#a7k2"/>
+            <link type="designs" ref="mantle-usl:story/PackShipment#a1b2"/>
+            <link type="designs" ref="story/FulfilOrder#a0zz"/>
+            <link type="designs" ref="story/FulfilOrder#a9m4"/>
+            <link type="designs" ref="story/Old#a6al"/>
+            <link type="implements" artifact="form:component://my-site/screen/MySite/Pack.xml#PackForm"/>
+            <link type="code" file="src/pack.rs"/>
+            <field id="f2rd" label="Quantity"><link type="maps" artifact="field:mantle.shipment.ShipmentItem.quantity"/></field>
+        </element>
+    </section>
+</screen-outline>"#,
+    ),
+    (
+        ArtifactKind::Hemp,
+        "hemp/scenario/FulfilOrder.xml",
+        r#"<test-scenario story="story/FulfilOrder"><link type="spec" artifact="script:component://my-site/test/FulfilOrder.spec.js"/>
+    <step id="c5jx"><text>Pack it</text><link type="tests" ref="story/FulfilOrder#a7k2"/></step></test-scenario>"#,
+    ),
+    (
+        ArtifactKind::Board,
+        "hemp/board/Overview.excalidraw",
+        r#"{"elements":[{"id":"one","type":"rectangle","link":"hemp:my-site:story/FulfilOrder#a7k2"}]}"#,
+    ),
+    (
+        ArtifactKind::Screen,
+        "screen/MySite/Pack.xml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!-- hemp: my-site:outline/Pack -->
+<screen>
+    <transition name="pack"><default-response url="."/></transition>
+    <widgets>
+        <!-- hemp: my-site:outline/Pack#e3m9 -->
+        <form-single name="PackForm" transition="pack">
+            <!-- hemp: my-site:outline/Pack#f2rd -->
+            <field name="quantity"><default-field><text-line/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>"#,
+    ),
+    (
+        ArtifactKind::Script,
+        "test/FulfilOrder.spec.js",
+        "feature(\"packs\", { when() { return 1 }, then(found) { found == 1 } })\n",
+    ),
+];
 
+/// The index the extractor and the resolver make of [`FILES`]; `src/pack.rs` is there, with no tag.
 fn index() -> MemoryIndex {
     let mut index = MemoryIndex::default();
-    index.artifacts = vec![
-        artifact(SCREEN, "screen", None),
-        artifact(FORM, "form", Some(SCREEN)),
-        artifact(FORM_FIELD, "form-field", Some(FORM)),
-        artifact(OUTLINE, "outline", None),
-        artifact(SECTION, "outline-section", Some(OUTLINE)),
-        artifact(ELEMENT, "outline-element", Some(SECTION)),
-        artifact(FIELD, "outline-field", Some(ELEMENT)),
-        artifact(STORY, "story", None),
-        artifact(ACTIVITY, "activity", Some(STORY)),
-        artifact(SIBLING, "activity", Some(STORY)),
-        artifact(LOOP, "activity", Some(STORY)),
-        artifact(SUMMARY, "story", None),
-        artifact(HIGH, "activity", Some(SUMMARY)),
-        artifact(CASE, "business-case", None),
-        artifact(OBJECTIVE, "objective", Some(CASE)),
-        artifact(ACTORS, "actors", None),
-        artifact(ACTOR, "actor", Some(ACTORS)),
-        artifact(OTHER_STORY, "story", None),
-        artifact(OTHER, "activity", Some(OTHER_STORY)),
-        artifact(BOARD, "board", None),
-        artifact(SCENARIO, "scenario", None),
-        artifact(STEP, "scenario-step", Some(SCENARIO)),
-        artifact(SPEC, "script", None),
-    ];
-    index.refs = vec![
-        link(OUTLINE, "hemp-implements", SCREEN, true),
-        link(ELEMENT, "hemp-designs", ACTIVITY, true),
-        link(ELEMENT, "hemp-implements", FORM, true),
-        link(
-            ELEMENT,
-            "hemp-designs",
-            "activity:mantle-usl:story/PackShipment#a1b2",
-            false,
-        ),
-        link(
-            ELEMENT,
-            "hemp-designs",
-            "activity:my-site:story/FulfilOrder#zzzz",
-            false,
-        ),
-        link(FIELD, "hemp-maps", "field:mantle.shipment.ShipmentItem.quantity", false),
-        link(SCREEN, "hemp-tag", OUTLINE, true),
-        link(FORM, "hemp-tag", ELEMENT, true),
-        link(FORM_FIELD, "hemp-tag", FIELD, true),
-        link(OBJECTIVE, "hemp-objective", ACTIVITY, true),
-        link(HIGH, "hemp-detail", STORY, true),
-        link(LOOP, "hemp-detail", SUMMARY, true),
-        link(ACTIVITY, "hemp-actor", ACTOR, true),
-        link(SIBLING, "hemp-actor", ACTOR, true),
-        link(OTHER, "hemp-actor", ACTOR, true),
-        link(BOARD, "hemp-drawn", ACTIVITY, true),
-        link(STEP, "hemp-tests", ACTIVITY, true),
-        link(SCENARIO, "hemp-spec", SPEC, true),
-        // not a HEMP link: never followed
-        link(FORM, "transition", SCREEN, true),
-    ];
+    for (kind, file, text) in FILES {
+        let location = format!("component://my-site/{file}");
+        let path = format!("/c/my-site/{file}");
+        let info = FileInfo {
+            path: &path,
+            location: &location,
+            component: "my-site",
+            kind: *kind,
+        };
+        let read = extract(&info, text).unwrap_or_else(|err| panic!("{file}: {err}"));
+        index.take_rows(path.clone(), read);
+    }
+    index.resolve_all(&|location: &str| location.ends_with("my-site/src/pack.rs"));
     index
 }
 
@@ -188,19 +198,22 @@ fn links_point_up_or_down_by_the_registry() {
         assert_eq!(points_up(never), None, "{never}");
     }
     assert_eq!(
-        target_component("activity:mantle-usl:story/PackShipment#a1b2").as_deref(),
+        target_component("hemp", "mantle-usl:story/PackShipment#a1b2").as_deref(),
         Some("mantle-usl")
     );
     assert_eq!(
-        target_component("mantle-usl:story/PackShipment").as_deref(),
-        Some("mantle-usl")
-    );
-    assert_eq!(
-        target_component("form:component://my-site/screen/A.xml#F").as_deref(),
+        target_component("id", "form:component://my-site/screen/A.xml#F").as_deref(),
         Some("my-site")
     );
-    assert_eq!(target_component("entity:mantle.order.OrderHeader"), None);
-    assert_eq!(target_component("field:mantle.shipment.ShipmentItem.quantity"), None);
+    assert_eq!(
+        target_component("id", "file:component://my-site/src/pack.rs").as_deref(),
+        Some("my-site")
+    );
+    assert_eq!(target_component("id", "entity:mantle.order.OrderHeader"), None);
+    assert_eq!(
+        target_component("id", "field:mantle.shipment.ShipmentItem.quantity"),
+        None
+    );
 }
 
 /// From the screen: its parts' tags and the links that name them give the designs, their activity, its story, the
@@ -245,8 +258,28 @@ fn from_code_to_its_requirements() {
     assert_eq!(trace.unverifiable.len(), 1, "{:?}", trace.unverifiable);
     assert_eq!(trace.unverifiable[0].component.as_deref(), Some("mantle-usl"));
     assert_eq!(trace.broken.len(), 1, "{:?}", trace.broken);
-    assert_eq!(trace.broken[0].target, "activity:my-site:story/FulfilOrder#zzzz");
-    assert_eq!(trace.counts["activity"], 3, "a7k2, the high-level one and the loop's");
+    assert_eq!(trace.broken[0].target, "my-site:story/FulfilOrder#a0zz");
+    // the tombstone is shown, marked, and not walked; the link through an earlier reference says so
+    let node = |id: &str| trace.nodes.iter().find(|node| node.id == id).unwrap();
+    assert!(node(TOMBSTONE).removed);
+    assert!(!node(ACTIVITY).removed);
+    assert!(!has_edge(&trace, TOMBSTONE, PARENT, STORY), "a tombstone is not walked");
+    let moved = trace
+        .edges
+        .iter()
+        .find(|edge| edge.to == MOVED && edge.ref_type == "hemp-designs")
+        .unwrap();
+    assert_eq!(moved.was.as_deref(), Some("my-site:story/Old#a6al"));
+    let direct = trace
+        .edges
+        .iter()
+        .find(|edge| edge.to == ACTIVITY && edge.ref_type == "hemp-designs")
+        .unwrap();
+    assert_eq!(direct.was, None);
+    assert_eq!(
+        trace.counts["activity"], 5,
+        "a7k2, the tombstone, the moved one, the high-level one and the loop's"
+    );
     assert!(!trace.truncated);
 }
 
@@ -283,6 +316,10 @@ fn from_a_requirement_to_its_code() {
     assert_eq!(trace.unverifiable.len(), 1, "{:?}", trace.unverifiable);
     assert_eq!(trace.unverifiable[0].from, FIELD);
     assert!(trace.broken.is_empty());
+    // its code file is there with no tag: listed, not broken
+    assert_eq!(trace.files.len(), 1, "{:?}", trace.files);
+    assert_eq!(trace.files[0].target, CODE);
+    assert_eq!(trace.files[0].from, ELEMENT);
 }
 
 /// The detail loop (Summary details FulfilOrder, whose a3lp details Summary) ends; a story's activities are walked,
@@ -320,6 +357,14 @@ fn a_trace_stops_at_its_limit_and_starts_only_from_an_id() {
     )
     .unwrap()
     .is_none());
+    // a HEMP reference names its artifact exactly; a name that is not one names nothing
+    let by_reference = super::trace(&source, "my-site:story/Summary", Toward::Implementation, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(by_reference.start, SUMMARY);
+    assert!(super::trace(&source, "Summary", Toward::Implementation, 10)
+        .unwrap()
+        .is_none());
     // an actor is a hub: a trace from one goes nowhere
     let from_actor = super::trace(&source, ACTOR, Toward::Implementation, 10)
         .unwrap()

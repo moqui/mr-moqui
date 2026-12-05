@@ -48,6 +48,19 @@ pub trait DocIndex {
     /// Returns an error when the index cannot be read.
     fn children(&self, id: &str) -> Result<Vec<ArtifactRow>, Error>;
 
+    /// The artifacts whose parent is one of `ids`; a source that reads a database does it in a few queries.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    fn children_of_ids(&self, ids: &[&str]) -> Result<Vec<ArtifactRow>, Error> {
+        let mut found = Vec::new();
+        for id in ids {
+            found.extend(self.children(id)?);
+        }
+        Ok(found)
+    }
+
     /// What uses `id` (`In`) or what it uses (`Out`); an entity's or screen's parts count as it.
     ///
     /// # Errors
@@ -192,6 +205,10 @@ impl DocIndex for DbSource {
 
     fn describe(&self, id: &str) -> Result<Option<ArtifactRow>, Error> {
         index::describe(&self.factory, id)
+    }
+
+    fn children_of_ids(&self, ids: &[&str]) -> Result<Vec<ArtifactRow>, Error> {
+        index::children_of_ids(&self.factory, ids)
     }
 
     fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Result<Vec<RefEntry>, Error> {

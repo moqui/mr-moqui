@@ -101,12 +101,14 @@ pub fn element_comments(text: &str) -> Result<Vec<ElementComments>, Error> {
     Ok(found)
 }
 
-/// The comments that lead element `element`, first to last, which the layer's operations treat as part of it (a
-/// removed or moved element takes them along; an insert before it goes above them): each comment directly before the
-/// next one or the element, with nothing between but whitespace holding at most one line break, and starting its own
-/// line. So a blank line, text or any other node ends them, and a comment on the line its previous sibling ends on is
-/// that sibling's (as [`element_comments`] reads it), not the next element's. The root element's are those before it
-/// in the prolog.
+/// The comments that lead element `element`, first to last: the one definition the layer's operations (a removed or
+/// moved element takes them along; an insert before it goes above them; its HEMP tag is among them) and the artifact
+/// index's tags (`moqui_devkit::index::hemp`) share. They are the comments directly before the element, with nothing
+/// between them and the next comment or the element but whitespace holding at most one line break, so a blank line,
+/// text or any other node ends them; a comment of commented-out XML (its text starts with `<`) ends them too, and is
+/// never removed or moved with the element. A comment that starts on the line its previous sibling element ends on is
+/// that element's (as [`element_comments`] reads it), not this one's. The root element's are those before it in the
+/// prolog.
 #[must_use]
 pub fn leading(doc: &Doc<'_>, element: usize) -> Vec<usize> {
     let Some(parent) = doc.nodes[element].parent else {
@@ -117,6 +119,7 @@ pub fn leading(doc: &Doc<'_>, element: usize) -> Vec<usize> {
         return Vec::new();
     };
     let mut found = Vec::new();
+    let mut previous_element = None;
     while at > 0 {
         let mut previous = siblings[at - 1];
         if doc.nodes[previous].kind == Kind::Text {
@@ -128,11 +131,22 @@ pub fn leading(doc: &Doc<'_>, element: usize) -> Vec<usize> {
             previous = siblings[at - 1];
         }
         let node = &doc.nodes[previous];
-        if node.kind != Kind::Comment || !starts_line(doc.text, node.span.start) {
+        if node.kind == Kind::Element {
+            previous_element = Some(previous);
+            break;
+        }
+        if node.kind != Kind::Comment || comment_text(doc.slice(&node.span)).starts_with('<') {
             break;
         }
         found.push(previous);
         at -= 1;
+    }
+    // the first of them on the line the previous element ends on is that element's
+    if let (Some(element), Some(first)) = (previous_element, found.last()) {
+        let end = doc.nodes[element].span.end;
+        if !doc.text[end..doc.nodes[*first].span.start].contains('\n') {
+            found.pop();
+        }
     }
     found.reverse();
     found
@@ -149,33 +163,39 @@ pub fn leading_start(doc: &Doc<'_>, element: usize) -> usize {
 /// The prefix of a HEMP tag's text (plans/Dev-HEMP.md §3.4): a comment that is `hemp:` and one or more references.
 pub const TAG_PREFIX: &str = "hemp:";
 
-/// The leading comment of `element` that is its HEMP tag, the nearest the element when there are two.
+/// Whether comment node `comment` is a HEMP tag.
 #[must_use]
-pub fn tag(doc: &Doc<'_>, element: usize) -> Option<usize> {
+pub fn is_tag(doc: &Doc<'_>, comment: usize) -> bool {
+    comment_text(doc.slice(&doc.nodes[comment].span)).starts_with(TAG_PREFIX)
+}
+
+/// The leading comments of `element` that are HEMP tags, first to last: together they are its tag.
+#[must_use]
+pub fn tags(doc: &Doc<'_>, element: usize) -> Vec<usize> {
     leading(doc, element)
         .into_iter()
-        .rev()
-        .find(|comment| comment_text(doc.slice(&doc.nodes[*comment].span)).starts_with(TAG_PREFIX))
+        .filter(|comment| is_tag(doc, *comment))
+        .collect()
 }
 
-/// The references of `element`'s HEMP tag as written, or `None` when it has none.
+/// The references of `element`'s tag comments as written, in order, or `None` when it has none.
 #[must_use]
 pub fn tag_refs(doc: &Doc<'_>, element: usize) -> Option<Vec<String>> {
-    let comment = tag(doc, element)?;
-    let text = comment_text(doc.slice(&doc.nodes[comment].span));
-    Some(
-        text[TAG_PREFIX.len()..]
-            .split(|ch: char| ch.is_whitespace() || ch == ',')
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
-}
-
-/// Whether only whitespace is before byte `at` on its line.
-fn starts_line(text: &str, at: usize) -> bool {
-    let start = text[..at].rfind('\n').map_or(0, |found| found + 1);
-    text[start..at].trim().is_empty()
+    let comments = tags(doc, element);
+    if comments.is_empty() {
+        return None;
+    }
+    let mut refs = Vec::new();
+    for comment in comments {
+        let text = comment_text(doc.slice(&doc.nodes[comment].span));
+        refs.extend(
+            text[TAG_PREFIX.len()..]
+                .split(|ch: char| ch.is_whitespace() || ch == ',')
+                .filter(|part| !part.is_empty())
+                .map(str::to_string),
+        );
+    }
+    Some(refs)
 }
 
 /// The text of a comment, `<!--` and `-->` taken off, its lines without their common indentation, trimmed.

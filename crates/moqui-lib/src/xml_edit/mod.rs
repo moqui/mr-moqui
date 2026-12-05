@@ -114,13 +114,14 @@ pub enum Op {
         at: Locator,
     },
     /// Set the element's HEMP tag (plans/Dev-HEMP.md §3.4) to `refs`, each a reference with its component
-    /// (`my-site:outline/Pack#e3m9`): the tag among its leading comments rewritten, else `<!-- hemp: ... -->` put
-    /// directly before it, the root element included.
+    /// (`my-site:outline/Pack#e3m9`): the nearest tag comment among its leading comments rewritten and any other
+    /// removed, else `<!-- hemp: ... -->` put directly before it on a line of its own at its indent (the line broken
+    /// when the element does not start one), the root element included.
     SetTag {
         at: Locator,
         refs: Vec<String>,
     },
-    /// Remove the element's HEMP tag, with its line; nothing when it has none.
+    /// Remove every tag comment among the element's leading comments, each with its line; nothing when it has none.
     RemoveTag {
         at: Locator,
     },
@@ -274,9 +275,10 @@ fn edits_of(doc: &Doc<'_>, op: &Op) -> Result<Edits, Error> {
         }
         Op::RemoveTag { at } => {
             let element = locate(doc, at)?;
-            Ok(comments::tag(doc, element)
-                .map(|comment| vec![remove_range(doc, doc.nodes[comment].span.clone())])
-                .unwrap_or_default())
+            Ok(comments::tags(doc, element)
+                .into_iter()
+                .map(|comment| remove_comment(doc, comment))
+                .collect())
         }
     }
 }
@@ -608,6 +610,18 @@ fn remove(doc: &Doc<'_>, element: usize) -> Splice {
     remove_range(doc, comments::leading_start(doc, element)..doc.nodes[element].span.end)
 }
 
+/// The edit that removes comment node `comment`: its whole line when nothing else is on it, else the comment and the
+/// spaces after it.
+fn remove_comment(doc: &Doc<'_>, comment: usize) -> Splice {
+    let span = doc.nodes[comment].span.clone();
+    let removed = remove_range(doc, span.clone());
+    if removed.range != span {
+        return removed;
+    }
+    let spaces = doc.text[span.end..].len() - doc.text[span.end..].trim_start_matches([' ', '\t']).len();
+    splice(span.start..span.end + spaces, "")
+}
+
 /// The edit that removes the bytes `span`: their whole lines when nothing else is on them, else just the span.
 fn remove_range(doc: &Doc<'_>, span: Range<usize>) -> Splice {
     let start = line_start(doc.text, span.start);
@@ -750,17 +764,25 @@ fn set_tag(doc: &Doc<'_>, style: &Style, element: usize, refs: &[String]) -> Res
         )));
     }
     let comment = format!("<!-- {} {} -->", comments::TAG_PREFIX, refs.join(" "));
-    if let Some(tag) = comments::tag(doc, element) {
-        return Ok(vec![splice(doc.nodes[tag].span.clone(), comment)]);
+    let mut tags = comments::tags(doc, element);
+    if let Some(nearest) = tags.pop() {
+        let mut edits: Edits = tags.into_iter().map(|other| remove_comment(doc, other)).collect();
+        edits.push(splice(doc.nodes[nearest].span.clone(), comment));
+        return Ok(edits);
     }
-    // directly before the element: on a line of its own at the element's indent when the element starts its line
+    // directly before the element on a line of its own at its indent
     let start = doc.nodes[element].span.start;
     let before = &doc.text[line_start(doc.text, start)..start];
-    Ok(vec![if before.trim().is_empty() {
-        splice(start..start, format!("{comment}{}{before}", style.eol))
-    } else {
-        splice(start..start, format!("{comment} "))
-    }])
+    if before.trim().is_empty() {
+        return Ok(vec![splice(start..start, format!("{comment}{}{before}", style.eol))]);
+    }
+    // the element shares its line: break it
+    let indent = indent_of(doc, style, element);
+    let spaces = doc.text[..start].trim_end_matches([' ', '\t']).len();
+    Ok(vec![splice(
+        spaces..start,
+        format!("{eol}{indent}{comment}{eol}{indent}", eol = style.eol),
+    )])
 }
 
 fn set_text(doc: &Doc<'_>, style: &Style, element: usize, text: &str) -> Result<Edits, Error> {
@@ -814,9 +836,11 @@ fn wrap(doc: &Doc<'_>, style: &Style, element: usize, xml: &str) -> Result<Edits
     let name = wrapper.name(root);
     let indent = indent_of(doc, style, element);
     let inner = format!("{indent}{}", style.unit);
-    let body = dedent(doc.slice(&doc.nodes[element].span), &indent, style);
+    // its leading comments (its tag among them) go in with it
+    let start = comments::leading_start(doc, element);
+    let body = dedent(&doc.text[start..doc.nodes[element].span.end], &indent, style);
     Ok(vec![splice(
-        doc.nodes[element].span.clone(),
+        start..doc.nodes[element].span.end,
         format!(
             "{open}>{eol}{inner}{}{eol}{indent}</{name}>",
             reindent(&body, &inner, style),
@@ -837,7 +861,13 @@ fn unwrap(doc: &Doc<'_>, style: &Style, element: usize) -> Result<Edits, Error> 
     let inner = format!("{indent}{}", style.unit);
     let content = doc.slice(&node.content);
     let lifted = dedent(content.trim(), &inner, style);
-    Ok(vec![splice(node.span.clone(), reindent(&lifted, &indent, style))])
+    // the children come out with their own comments; the element's tag is its own and goes with it
+    let mut edits: Edits = comments::tags(doc, element)
+        .into_iter()
+        .map(|comment| remove_comment(doc, comment))
+        .collect();
+    edits.push(splice(node.span.clone(), reindent(&lifted, &indent, style)));
+    Ok(edits)
 }
 
 #[cfg(test)]

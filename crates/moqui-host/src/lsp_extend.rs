@@ -647,7 +647,6 @@ pub(crate) fn site_edits(diff: &Diff, text_of: &dyn Fn(&Path) -> Option<String>)
     Some(edits)
 }
 
-/// The element at `path` (child indexes from the root) of an outline.
 /// The element at `path` (element child indexes from the root) of `doc`.
 fn element_at(doc: &xml_edit::Doc<'_>, path: &[usize]) -> Option<usize> {
     let mut at = doc.root()?;
@@ -657,6 +656,7 @@ fn element_at(doc: &xml_edit::Doc<'_>, path: &[usize]) -> Option<usize> {
     Some(at)
 }
 
+/// The element at `path` (child indexes from the root) of an outline.
 fn node_at<'a>(root: &'a OutlineNode, path: &[usize]) -> Option<&'a OutlineNode> {
     path.iter().try_fold(root, |node, at| node.children.get(*at))
 }

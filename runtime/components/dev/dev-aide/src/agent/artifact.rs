@@ -375,7 +375,10 @@ const REFS_LIMIT: usize = 200;
 fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
     let direction = Direction::parse(arg(args, "direction").unwrap_or("in"));
     let kinds = list_arg(args, "kinds");
-    let ref_type = arg(args, "refType").unwrap_or("");
+    let ref_type = arg(args, "refType").unwrap_or("").trim();
+    if let Some(problem) = index::type_filter_problem(ref_type) {
+        return Err(ToolError::new("bad_ref_type", problem));
+    }
     let (named, targets) = match (arg(args, "id").or_else(|| arg(args, "text")), arg(args, "file")) {
         (None, Some(file)) => {
             let path = source.file(file)?;

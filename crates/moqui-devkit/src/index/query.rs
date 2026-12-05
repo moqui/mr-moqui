@@ -25,8 +25,9 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::Serialize;
 
-use super::{describe, find, ArtifactRow, MemoryIndex};
+use super::{artifact_of, describe, ensure, find, ArtifactRow, MemoryIndex, ARTIFACT, IN_CHUNK};
 use crate::hemp::{registry, Reference};
+use moqui_core::entity::fence;
 
 /// Whether a reference of the type `ref_type` is of `filter`: every type when the filter is empty, the types it starts
 /// when it ends in `-` (`hemp-` is every HEMP type), else that one type.
@@ -36,22 +37,32 @@ pub fn type_matches(filter: &str, ref_type: &str) -> bool {
     filter.is_empty() || ref_type == filter || (filter.ends_with('-') && ref_type.starts_with(filter))
 }
 
-/// The condition on `refType` of the rows for a type filter ([`type_matches`]), or `None` for every type.
+/// Why `filter` is no type filter: it holds a character no reference type has and a `LIKE` pattern reads (`%`, `_`,
+/// `\`); `None` when it is one.
+#[must_use]
+pub fn type_filter_problem(filter: &str) -> Option<String> {
+    filter
+        .contains(['%', '_', '\\'])
+        .then(|| format!("{filter} is not a reference type or a prefix ending in - (hemp-): no type has %, _ or \\"))
+}
+
+/// The condition on `refType` of the rows for a type filter ([`type_matches`]), or `None` for every type. A filter with
+/// a pattern character ([`type_filter_problem`]) is compared whole, so it matches nothing.
 pub(super) fn type_condition(filter: &str) -> Option<Condition> {
     let filter = filter.trim();
     if filter.is_empty() {
         None
-    } else if filter.ends_with('-') {
-        // `_` and `%` are in no reference type
+    } else if filter.ends_with('-') && type_filter_problem(filter).is_none() {
         Some(Condition::like("refType", Value::string(format!("{filter}%"))))
     } else {
         Some(Condition::equals("refType", Value::string(filter)))
     }
 }
 
-/// The ids a name spells exactly, in the order they are tried: the name itself as an id; a `component://` screen
-/// location's screen; and a HEMP reference with its component (`my-site:story/FulfilOrder#a7k2`, plans/Dev-HEMP.md
-/// §3.1) behind each kind it may be, an item of its file's kind or the file.
+/// The ids a name spells exactly, in the order they are tried: the name itself as an id; a `component://` location's
+/// screen, or for a Rust, `.qvue` or JavaScript file its tagged file (`file:<location>`); and a HEMP reference with its
+/// component (`my-site:story/FulfilOrder#a7k2`, plans/Dev-HEMP.md §3.1) behind each kind it may be, an item of its
+/// file's kind or the file.
 #[must_use]
 pub fn exact_ids(name: &str) -> Vec<String> {
     let name = name.trim();
@@ -60,7 +71,14 @@ pub fn exact_ids(name: &str) -> Vec<String> {
     }
     let mut ids = vec![name.to_string()];
     if name.starts_with("component://") {
-        ids.push(format!("screen:{name}"));
+        if [".rs", ".qvue", ".js"]
+            .iter()
+            .any(|extension| name.ends_with(extension))
+        {
+            ids.push(format!("{}:{name}", crate::index::hemp::FILE_KIND));
+        } else {
+            ids.push(format!("screen:{name}"));
+        }
         return ids;
     }
     let Some(reference) = Reference::parse(name).filter(|reference| {
@@ -127,6 +145,39 @@ impl MemoryIndex {
             },
         }
     }
+}
+
+/// The artifacts whose parent is one of `ids` in the rows, in a query for each few hundred of them.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn children_of_ids(factory: &Arc<ExecutionContextFactory>, ids: &[&str]) -> Result<Vec<ArtifactRow>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    ensure(factory)?;
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let _lifted = fence::lift();
+    let mut found = Vec::new();
+    for chunk in ids.chunks(IN_CHUNK) {
+        found.extend(
+            facade
+                .find(ARTIFACT)?
+                .disable_authz()
+                .condition(Condition::is_in(
+                    "parentArtifactId",
+                    chunk.iter().map(|id| Value::string(*id)).collect(),
+                ))
+                .order_by("filePath", false)
+                .order_by("sequenceNum", false)
+                .list()?
+                .values()
+                .iter()
+                .map(artifact_of),
+        );
+    }
+    Ok(found)
 }
 
 /// The artifact `name` spells exactly in the rows ([`exact_ids`]), with no fallback to a match of its name.

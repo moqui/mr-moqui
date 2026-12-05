@@ -581,12 +581,13 @@ fn line_of(text: &str, at: usize) -> u32 {
 }
 
 /// The tags among the comments before each element of an XML file, by the line and column of the element's `<` (§3.4).
-/// A comment before an element is its own as the lossless layer reads it (`moqui_lib::xml_edit::comments`): between the
-/// previous sibling element (or the parent's start tag) and the element, but not one that starts on the line the
-/// previous sibling ends on; the comments before the root are the root's. Empty unless the text has `hemp:`, so a file
-/// with no tag costs one search.
+/// An element's tag is its leading tag comments as the lossless layer reads them
+/// (`moqui_lib::xml_edit::comments::tags`), the one definition its `set-tag`, `remove-tag`, remove and move use: the
+/// comments directly before it with no blank line between, not one that starts on the line its previous sibling ends
+/// on; the comments before the root are the root's. Empty unless the text has `hemp:`, so a file with no tag costs one
+/// search, and only the elements a tag comment is directly before are looked at.
 pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
-    use moqui_lib::xml_edit::{Doc, Kind};
+    use moqui_lib::xml_edit::{comments, Doc, Kind};
     let mut tags: HashMap<(u32, u32), Vec<Reference>> = HashMap::new();
     if !text.contains("hemp:") {
         return tags;
@@ -594,43 +595,35 @@ pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
     let Ok(doc) = Doc::parse(text) else {
         return tags;
     };
-    for node in &doc.nodes {
-        if !matches!(node.kind, Kind::Element | Kind::Document) {
+    let mut elements: Vec<usize> = Vec::new();
+    for (index, node) in doc.nodes.iter().enumerate() {
+        if node.kind != Kind::Comment || !comments::is_tag(&doc, index) {
             continue;
         }
-        let mut pending: Vec<Reference> = Vec::new();
-        // the comments before the next element, tags or not
-        let mut pending_comments = 0;
-        let mut previous_end: Option<usize> = None;
-        for &child in &node.children {
-            let child = &doc.nodes[child];
-            match child.kind {
-                Kind::Comment => {
-                    let after_previous = previous_end
-                        .is_some_and(|end| doc.position(end.saturating_sub(1)).0 == doc.position(child.span.start).0);
-                    if after_previous && pending_comments == 0 {
-                        continue;
-                    }
-                    pending_comments += 1;
-                    let comment = doc.slice(&child.span);
-                    let inner = comment
-                        .strip_prefix("<!--")
-                        .and_then(|rest| rest.strip_suffix("-->"))
-                        .unwrap_or(comment);
-                    pending.extend(hemp::tag_references(inner).unwrap_or_default());
-                }
-                Kind::Element => {
-                    if !pending.is_empty() {
-                        let (line, column) = doc.position(child.span.start);
-                        if let (Ok(line), Ok(column)) = (u32::try_from(line), u32::try_from(column)) {
-                            tags.entry((line, column)).or_default().append(&mut pending);
-                        }
-                    }
-                    pending_comments = 0;
-                    previous_end = Some(child.span.end);
-                }
-                _ => {}
-            }
+        // the element after it among its siblings, if any is
+        let Some(parent) = node.parent else {
+            continue;
+        };
+        let siblings = &doc.nodes[parent].children;
+        let next = siblings
+            .iter()
+            .skip_while(|sibling| **sibling != index)
+            .find(|sibling| doc.nodes[**sibling].kind == Kind::Element);
+        if let Some(element) = next.filter(|element| !elements.contains(element)) {
+            elements.push(*element);
+        }
+    }
+    for element in elements {
+        let Some(written) = comments::tag_refs(&doc, element) else {
+            continue;
+        };
+        let refs = hemp::tag_references(&format!("hemp: {}", written.join(" "))).unwrap_or_default();
+        if refs.is_empty() {
+            continue;
+        }
+        let (line, column) = doc.position(doc.nodes[element].span.start);
+        if let (Ok(line), Ok(column)) = (u32::try_from(line), u32::try_from(column)) {
+            tags.entry((line, column)).or_default().extend(refs);
         }
     }
     tags

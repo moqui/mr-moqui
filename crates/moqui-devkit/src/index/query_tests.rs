@@ -24,6 +24,9 @@ fn a_type_filter_is_one_type_or_a_prefix() {
     assert!(!type_matches("hemp-designs", "hemp-design"));
     assert!(!type_matches("hemp", "hemp-designs"), "a prefix ends in -");
     assert!(!type_matches("hemp-", "entity-find"));
+    assert!(type_filter_problem("hemp-").is_none());
+    assert!(type_filter_problem("hemp-%").is_some());
+    assert!(type_filter_problem("entity_find").is_some());
     assert!(type_condition("").is_none());
     assert!(type_condition("hemp-").is_some());
 }
@@ -63,6 +66,13 @@ fn a_name_spells_ids_exactly() {
         [
             "overlap:my-site:analysis/FulfilOrder#n3kd",
             "gap:my-site:analysis/FulfilOrder#n3kd"
+        ]
+    );
+    assert_eq!(
+        exact_ids("component://my-site/src/pack.rs"),
+        [
+            "component://my-site/src/pack.rs",
+            "file:component://my-site/src/pack.rs"
         ]
     );
     assert!(exact_ids("  ").is_empty());
