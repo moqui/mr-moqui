@@ -510,6 +510,27 @@ test("a scope looks in the extra map, the map, then the scope around it, and $sc
     assert.equal(outer.a, 9);
 });
 
+test("a form in a row dialog uses that row's transition permission", () => {
+    const screen = qvt.makeScope({ organization: "Retail" }, null);
+    const app = renderer.createApp({
+        provide: () => ({ mqScope: screen }),
+        render() {
+            return Vue.h("div", [false, true].map(disable => {
+                const row = qvt.makeScope({ mqDisable_save: disable }, screen);
+                return Vue.h(qvt.components["m-scope"], { value: { label: "Draft" }, parentScope: row }, {
+                    default: scope => Vue.h("span", scope.label + " " + scope.organization + " " + (scope.mqDisable_save === false ? "editable" : "disabled"))
+                });
+            }));
+        }
+    });
+    const container = nodeOps.createElement("root");
+    app.mount(container);
+    try {
+        assert.match(html(container), />Draft Retail editable</);
+        assert.match(html(container), />Draft Retail disabled</);
+    } finally { app.unmount(); }
+});
+
 test("a merged template calls $mq on the Vue app, not the page global", () => {
     // The browser compiler resolves $mq through the render proxy. That proxy does not see the page
     // global, so the assertion deletes it: a pass has to come from app.config.globalProperties.
