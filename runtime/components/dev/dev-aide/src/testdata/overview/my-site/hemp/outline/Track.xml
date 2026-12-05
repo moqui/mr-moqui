@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An outline whose screen is gone (not in the index), with only a layout sketch beside it (Track.excalidraw). -->
+<screen-outline title="Track" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://my-site/screen/MySite/Gone.xml"/>
+    <section id="s1aaa">
+        <element id="e1aaa" kind="table" label="Shipments"><link type="designs" ref="story/Ship#s1aaa"/></element>
+    </section>
+</screen-outline>

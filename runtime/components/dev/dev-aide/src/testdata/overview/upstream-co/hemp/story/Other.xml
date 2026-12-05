@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A story of the upstream component that the site's summary does not reach: not counted for the site. -->
+<process-story title="Other" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="q1aaa" actors="Picker"><action>counts the stock</action></activity>
+</process-story>

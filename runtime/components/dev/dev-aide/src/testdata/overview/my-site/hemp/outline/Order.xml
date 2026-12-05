@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An outline with a prototype the index has and an image beside it (Order.png): a Functional Wireframe. -->
+<screen-outline title="Order" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="prototype" artifact="screen:component://my-site/screen/MySite/Order.xml"/>
+    <section id="s1aaa" title="Order">
+        <element id="e1aaa" kind="form" label="Order form">
+            <link type="designs" ref="story/Summary#a1aaa"/>
+            <field id="f1aaa" label="Quantity"><link type="maps" artifact="field:mantle.order.OrderItem.quantity"/></field>
+            <field id="f2aaa" label="Note"/>
+        </element>
+        <element id="e2aaa" kind="button" label="Track">
+            <response>the Track screen</response>
+            <link type="target" ref="outline/Track"/>
+        </element>
+    </section>
+</screen-outline>

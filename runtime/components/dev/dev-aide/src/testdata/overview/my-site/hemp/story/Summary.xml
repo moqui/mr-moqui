@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The site's summary story of the overview's counts test (overview_tests.rs): a detail into an upstream component, one
+    into its own story, and one into a component that is not loaded. -->
+<process-story title="Summary" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="a1aaa" actors="Customer"><action>places an order</action></activity>
+    <activity id="a2aaa" actors="Packer" detail="upstream-co:story/Pack"><action>packs the order</action></activity>
+    <activity id="a3aaa" actors="Customer" detail="story/Ship"><action>receives the order</action></activity>
+    <activity id="a4aaa" actors="Customer" detail="ghost:story/Elsewhere"><action>returns the order</action></activity>
+</process-story>

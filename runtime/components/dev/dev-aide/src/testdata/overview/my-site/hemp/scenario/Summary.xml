@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test-scenario story="story/Summary" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="spec" artifact="script:component://my-site/test/Order.spec.js"/>
+    <step id="c1aaa"><text>Place an order</text><link type="tests" ref="story/Summary#a1aaa"/></step>
+</test-scenario>

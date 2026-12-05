@@ -1,0 +1,1259 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! `org.moqui.devaide.OverviewServices.get#HempOverview`: the counts of the Overview's map (plans/Dev-HEMP.md §6, H8,
+//! H18), a card per artifact type of the book's diagram with its count, its coverage line and its split by component.
+//!
+//! A component's `hemp/` files are read directly ([`read_set`]; a worktree root is never indexed), and the index only
+//! answers the joins to what is built ([`Joins`]): whether a design's `implements`, `prototype` or `spec` link names an
+//! artifact that is there, and how many entities, services, data files and specs the component has. For a site component
+//! the counts follow its stories' `detail` links into other components, upstream ones included, with the split shown
+//! ("41 activities, 12 upstream"); for any other component they are its own. A component with no analysis counts every
+//! activity of it as a gap (§3.6, §7.1). It writes nothing.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use moqui_core::context::{Error, ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::Condition;
+use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::{registry, Reference, HEMP_DIR};
+use moqui_lib::error::Error as LibError;
+use moqui_lib::node::MNode;
+use moqui_lib::object::Value;
+use serde::Serialize;
+
+use crate::settings::Settings;
+use crate::tier::{self, Tier};
+use crate::workspace::{json_value, text};
+
+pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
+    registry.service_function(moqui_core::service_location!(get_hemp_overview), get_hemp_overview)
+}
+
+/// The artifact index's table of artifacts, read for the joins only (bounded: an `IN` of the links' ids, and counts).
+const ARTIFACT: &str = "moqui.devtools.DevArtifact";
+
+/// The ids in one `IN` list.
+const IN_CHUNK: usize = 500;
+
+/// The image files that are an outline's attached wireframe (H20): `outline/Pack.png`, `Pack-2.png`.
+const IMAGE_EXTENSIONS: &[&str] = &["png", "svg", "jpg", "jpeg", "webp", "gif"];
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A component's HEMP set, as read from its files.
+
+/// One activity of a story, by its reference with its component (`my-site:story/FulfilOrder#a7k2`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Activity {
+    pub reference: String,
+    /// Its actors' ids as written.
+    pub actors: Vec<String>,
+    /// The detailed story of a high-level activity, with its component (`mantle-usl:story/PackShipment`).
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Story {
+    /// `my-site:story/FulfilOrder`.
+    pub reference: String,
+    pub activities: Vec<Activity>,
+}
+
+/// A design or requirement item with the activities it links to and what was made for it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Item {
+    /// The activities it names (`designs`, `objective`, `requires`, `incorporates`, `experience`, `analysed`, `tests`).
+    pub activities: Vec<String>,
+    /// The index ids its `implements` links name.
+    pub implements: Vec<String>,
+    /// Its fields (an interface's) and how many of them have a `maps` link.
+    pub fields: usize,
+    pub mapped: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Outline {
+    /// The activities its elements design.
+    pub activities: Vec<String>,
+    pub prototypes: Vec<String>,
+    pub implements: Vec<String>,
+    pub fields: usize,
+    pub mapped: usize,
+    /// Its elements' `target` links: the Screen Flow's transitions.
+    pub targets: usize,
+    /// An image beside it (`outline/Pack.png`): an attached wireframe.
+    pub image: bool,
+    /// A layout sketch beside it (`outline/Pack.excalidraw`).
+    pub sketch: bool,
+}
+
+/// An analysis item: an overlap (full or partial) or a gap (or no system interaction), with its activities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Analysed {
+    Overlap,
+    Partial,
+    Gap,
+    NoSystem,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scenario {
+    /// The story it tests, with its component.
+    pub story: String,
+    pub specs: Vec<String>,
+}
+
+/// What the Overview reads of a component's `hemp/` set.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HempSet {
+    pub component: String,
+    /// Whether the component has a `hemp/` directory.
+    pub present: bool,
+    pub stories: Vec<Story>,
+    /// Its actors' ids (`GroupManager`).
+    pub actors: BTreeSet<String>,
+    pub objectives: Vec<Item>,
+    pub requirements: Vec<Item>,
+    /// Ideas to incorporate, with whether each is marked incorporated.
+    pub ideas: Vec<(bool, Item)>,
+    /// Experience stories: each file's paragraphs' activities.
+    pub experiences: Vec<Item>,
+    pub analysis: Vec<(Analysed, Item)>,
+    pub outlines: Vec<Outline>,
+    pub statements: Vec<Item>,
+    pub processes: Vec<Item>,
+    pub interfaces: Vec<Item>,
+    pub scenarios: Vec<Scenario>,
+}
+
+/// The `.xml` files of a directory under `hemp/`, by name.
+fn xml_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "xml"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// The root of a HEMP file, or `None` (logged) when it cannot be read or parsed: one bad file leaves the others counted.
+fn parse(path: &Path) -> Option<MNode> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| tracing::warn!("HEMP overview: cannot read {}: {err}", path.display()))
+        .ok()?;
+    MNode::parse_text(&path.display().to_string(), &text)
+        .map_err(|err| tracing::warn!("HEMP overview: cannot parse {}: {err}", path.display()))
+        .ok()
+}
+
+fn removed(node: &MNode) -> bool {
+    node.attribute_is("removed", "true")
+}
+
+/// The `element` items under `node` at any depth (a story's alternates and periods, an outline's sections and elements,
+/// a general objective's detailed ones), tombstones left out.
+fn items(node: &MNode, element: &str) -> Vec<MNode> {
+    let mut found = Vec::new();
+    for child in node.child_iter() {
+        let nested = items(&child, element);
+        if child.has_name(element) && !removed(&child) {
+            found.push(child);
+        }
+        found.extend(nested);
+    }
+    found
+}
+
+/// The reference `text` written in a file of `component`, with its component.
+fn qualified(text: &str, component: &str) -> Option<String> {
+    Reference::parse(text).map(|reference| reference.qualified(component).to_string())
+}
+
+/// What the `<link>` children of `node` name: the HEMP refs of the activity-pointing types, and the index ids of
+/// `implements`, `prototype` and `spec`.
+struct Links {
+    activities: Vec<String>,
+    implements: Vec<String>,
+    prototypes: Vec<String>,
+    specs: Vec<String>,
+    maps: usize,
+    targets: usize,
+}
+
+fn links(node: &MNode, component: &str) -> Links {
+    let mut out = Links {
+        activities: Vec::new(),
+        implements: Vec::new(),
+        prototypes: Vec::new(),
+        specs: Vec::new(),
+        maps: 0,
+        targets: 0,
+    };
+    for link in node.named_iter("link") {
+        let kind = link.attribute("type").unwrap_or_default();
+        let artifact = link.attribute("artifact").map(|id| id.trim().to_string());
+        match kind.as_str() {
+            "objective" | "requires" | "incorporates" | "experience" | "analysed" | "designs" | "tests" => {
+                if let Some(reference) = link.attribute("ref").and_then(|text| qualified(&text, component)) {
+                    out.activities.push(reference);
+                }
+            }
+            "implements" => out.implements.extend(artifact),
+            "prototype" => out.prototypes.extend(artifact),
+            "spec" => out.specs.extend(artifact),
+            "maps" => out.maps += 1,
+            "target" => out.targets += 1,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The fields of `node` (an outline's or an interface's, any depth), and how many have a `maps` link.
+fn fields(node: &MNode, component: &str) -> (usize, usize) {
+    let all = items(node, "field");
+    let mapped = all.iter().filter(|field| links(field, component).maps > 0).count();
+    (all.len(), mapped)
+}
+
+/// Whether a file of `stem` (`Pack`, `Pack-2`) with one of `extensions` is in `dir`.
+fn beside(dir: &Path, stem: &str, extensions: &[&str]) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        let path = entry.path();
+        let (Some(name), Some(ext)) = (
+            path.file_stem().and_then(|name| name.to_str()),
+            path.extension().and_then(|ext| ext.to_str()),
+        ) else {
+            return false;
+        };
+        let numbered = name
+            .strip_prefix(stem)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()));
+        (name == stem || numbered) && extensions.contains(&ext.to_ascii_lowercase().as_str())
+    })
+}
+
+fn story_of(root: &MNode, reference: String, component: &str) -> Story {
+    let activities = items(root, "activity")
+        .iter()
+        .filter_map(|node| {
+            let id = node.attribute("id")?;
+            Some(Activity {
+                reference: format!("{reference}#{id}"),
+                actors: node
+                    .attribute("actors")
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect(),
+                detail: node.attribute("detail").and_then(|text| qualified(&text, component)),
+            })
+        })
+        .collect();
+    Story { reference, activities }
+}
+
+fn item_of(node: &MNode, component: &str) -> Item {
+    let found = links(node, component);
+    let (fields, mapped) = fields(node, component);
+    Item {
+        activities: found.activities,
+        implements: found.implements,
+        fields,
+        mapped,
+    }
+}
+
+/// The items of `element` in `root`, each with its own links and those of its children (an experience story's
+/// paragraphs are one item for the file, a scenario's steps one for the scenario).
+fn merged(root: &MNode, element: &str, component: &str) -> Item {
+    let mut item = item_of(root, component);
+    for child in items(root, element) {
+        item.activities.extend(links(&child, component).activities);
+    }
+    item
+}
+
+/// Reads the HEMP set of `component` from its directory `dir` (the component's), every file kind the Overview counts.
+pub(crate) fn read_set(component: &str, dir: &Path) -> HempSet {
+    let hemp = dir.join(HEMP_DIR);
+    let mut set = HempSet {
+        component: component.to_string(),
+        present: hemp.is_dir(),
+        ..HempSet::default()
+    };
+    if !set.present {
+        return set;
+    }
+    let file_ref = |path: &Path, dir: &str| -> Option<String> {
+        let name = path.file_stem()?.to_str()?;
+        Some(format!("{component}:{dir}/{name}"))
+    };
+    if let Some(root) = Some(hemp.join("business-case.xml"))
+        .filter(|path| path.is_file())
+        .and_then(|path| parse(&path))
+    {
+        set.objectives = items(&root, "objective")
+            .iter()
+            .map(|node| item_of(node, component))
+            .collect();
+    }
+    if let Some(root) = Some(hemp.join("actors.xml"))
+        .filter(|path| path.is_file())
+        .and_then(|path| parse(&path))
+    {
+        set.actors = items(&root, "actor")
+            .iter()
+            .filter_map(|node| node.attribute("name"))
+            .map(|name| moqui_devkit::hemp::actor_id(&name))
+            .collect();
+    }
+    if let Some(root) = Some(hemp.join("requirements.xml"))
+        .filter(|path| path.is_file())
+        .and_then(|path| parse(&path))
+    {
+        set.requirements = items(&root, "requirement")
+            .iter()
+            .map(|node| item_of(node, component))
+            .collect();
+        set.ideas = items(&root, "idea")
+            .iter()
+            .map(|node| (node.attribute_is("status", "incorporated"), item_of(node, component)))
+            .collect();
+    }
+    for (dir, kind) in registry::FILES.iter().filter_map(|file| match file.place {
+        registry::Place::Dir(dir) if file.extension == "xml" => Some((dir, file.kind)),
+        _ => None,
+    }) {
+        for path in xml_files(&hemp.join(dir)) {
+            let (Some(root), Some(reference)) = (parse(&path), file_ref(&path, dir)) else {
+                continue;
+            };
+            match kind {
+                "story" => set.stories.push(story_of(&root, reference, component)),
+                "experience" => set.experiences.push(merged(&root, "paragraph", component)),
+                "analysis" => {
+                    for node in root.child_iter().filter(|node| !removed(node)) {
+                        let analysed = match (node.name().as_str(), node.attribute("extent"), node.attribute("kind")) {
+                            ("overlap", Some(extent), _) if extent == "partial" => Analysed::Partial,
+                            ("overlap", _, _) => Analysed::Overlap,
+                            ("gap", _, Some(kind)) if kind == "no-system-interaction" => Analysed::NoSystem,
+                            ("gap", _, _) => Analysed::Gap,
+                            _ => continue,
+                        };
+                        set.analysis.push((analysed, item_of(&node, component)));
+                    }
+                }
+                "outline" => {
+                    let own = links(&root, component);
+                    let (fields, mapped) = fields(&root, component);
+                    let mut outline = Outline {
+                        prototypes: own.prototypes,
+                        implements: own.implements,
+                        fields,
+                        mapped,
+                        ..Outline::default()
+                    };
+                    for element in items(&root, "element") {
+                        let found = links(&element, component);
+                        outline.activities.extend(found.activities);
+                        outline.targets += found.targets;
+                    }
+                    let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
+                    let parent = path.parent().unwrap_or(&hemp);
+                    outline.image = beside(parent, stem, IMAGE_EXTENSIONS);
+                    outline.sketch = beside(parent, stem, &["excalidraw"]);
+                    set.outlines.push(outline);
+                }
+                "data-concept" => set
+                    .statements
+                    .extend(items(&root, "statement").iter().map(|node| item_of(node, component))),
+                "process-outline" => set.processes.push(merged(&root, "step", component)),
+                "interface" => set.interfaces.push(item_of(&root, component)),
+                "scenario" => set.scenarios.push(Scenario {
+                    story: root
+                        .attribute("story")
+                        .and_then(|text| qualified(&text, component))
+                        .unwrap_or_default(),
+                    specs: links(&root, component).specs,
+                }),
+                _ => {}
+            }
+        }
+    }
+    set
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The joins to what is built.
+
+/// What the counts ask of the artifact index.
+pub(crate) trait Joins {
+    /// Which of `ids` the index has; `None` when the index is not built here, so nothing can be verified.
+    fn existing(&self, ids: &BTreeSet<String>) -> Option<BTreeSet<String>>;
+    /// The component's entities and extensions, services, data files and specs; `None` when not built.
+    fn built(&self, component: &str) -> Option<Built>;
+}
+
+/// The implementation artifacts of a component, by the index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Built {
+    pub entities: i64,
+    pub services: i64,
+    pub data_files: i64,
+    pub specs: i64,
+}
+
+/// The joins of a running server: its index's rows, when they were built (the Overview never waits on a build).
+struct IndexJoins<'a> {
+    factory: &'a ExecutionContextFactory,
+}
+
+impl IndexJoins<'_> {
+    fn ready(&self) -> bool {
+        moqui_devkit::index::is_built(self.factory)
+    }
+}
+
+impl Joins for IndexJoins<'_> {
+    fn existing(&self, ids: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+        if !self.ready() {
+            return None;
+        }
+        let facade = self.factory.entity()?;
+        let mut found = BTreeSet::new();
+        let ids: Vec<&String> = ids.iter().collect();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let values: Vec<Value> = chunk.iter().map(|id| Value::string(id.as_str())).collect();
+            let rows = facade.find(ARTIFACT).and_then(|find| {
+                find.disable_authz()
+                    .condition(Condition::is_in("artifactId", values))
+                    .select_field("artifactId")
+                    .list()
+            });
+            match rows {
+                Ok(rows) => found.extend(
+                    rows.iter()
+                        .filter_map(|row| row.get("artifactId").map(moqui_lib::object::to_plain_string)),
+                ),
+                Err(err) => {
+                    tracing::warn!("HEMP overview: the index's artifacts could not be read: {err}");
+                    return None;
+                }
+            }
+        }
+        Some(found)
+    }
+
+    fn built(&self, component: &str) -> Option<Built> {
+        if !self.ready() {
+            return None;
+        }
+        let facade = self.factory.entity()?;
+        let count = |condition: Condition| -> Option<i64> {
+            facade
+                .find(ARTIFACT)
+                .and_then(|find| {
+                    find.disable_authz()
+                        .eq("component", Value::string(component))
+                        .condition(condition)
+                        .count()
+                })
+                .map_err(|err| tracing::warn!("HEMP overview: the index's counts could not be read: {err}"))
+                .ok()
+        };
+        let kinds =
+            |kinds: &[&str]| Condition::is_in("artifactKind", kinds.iter().map(|kind| Value::string(*kind)).collect());
+        Some(Built {
+            entities: count(kinds(&["entity", "extend-entity"]))?,
+            services: count(kinds(&["service"]))?,
+            data_files: count(kinds(&["data"]))?,
+            specs: count(Condition::and(vec![
+                kinds(&["script"]),
+                Condition::like(
+                    "artifactId",
+                    Value::string(format!("script:component://{component}/test/%.spec.js")),
+                ),
+            ]))?,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The counts.
+
+/// One component's part of a card's count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Part {
+    pub component: String,
+    pub count: usize,
+    pub upstream: bool,
+}
+
+/// A card of the map (plans/Dev-HEMP.md §6's table), by the artifact's name as the book spells it (H1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Card {
+    pub name: String,
+    /// Its count; `None` when it comes from the index and the index is not built yet.
+    pub count: Option<usize>,
+    pub count_text: String,
+    /// Its coverage line's number, and the number it is out of when it is a part of a whole.
+    pub coverage: Option<usize>,
+    pub coverage_of: Option<usize>,
+    pub coverage_text: String,
+    /// The count by component, when more than one component has a part of it (the site's, H18).
+    pub split: Vec<Part>,
+    pub split_text: String,
+    /// Shown dimmed: an artifact Dev AIDE does not have yet (§11, Later).
+    pub dimmed: bool,
+}
+
+/// The answer of [`count`].
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Overview {
+    pub component: String,
+    pub site: bool,
+    /// The component has a `hemp/` set; without one the map shows zeros and "Start with a Process Story".
+    pub has_hemp: bool,
+    pub start_story: bool,
+    /// The joins were answered by the index (false while it is being built).
+    pub indexed: bool,
+    /// The components whose stories the counts reached, the component's own first.
+    pub reached: Vec<String>,
+    /// The components a `detail` link names that are not loaded: their stories are not counted.
+    pub not_loaded: Vec<String>,
+    pub activities: usize,
+    pub upstream_activities: usize,
+    pub cards: Vec<Card>,
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// The counted sets: the component's own whole, and for a site the stories its `detail` links reach in other components,
+/// each other set's items counted only when they name a reached activity.
+struct Counted {
+    sets: Vec<HempSet>,
+    /// The stories counted, by reference.
+    stories: BTreeSet<String>,
+    /// The activities counted, by reference.
+    activities: BTreeSet<String>,
+    not_loaded: BTreeSet<String>,
+}
+
+/// The component of a qualified reference.
+fn component_of(reference: &str) -> &str {
+    reference.split_once(':').map_or("", |(component, _)| component)
+}
+
+fn reach(main: HempSet, follow: bool, load: &dyn Fn(&str) -> Option<HempSet>) -> Counted {
+    let mut counted = Counted {
+        stories: main.stories.iter().map(|story| story.reference.clone()).collect(),
+        activities: BTreeSet::new(),
+        sets: Vec::new(),
+        not_loaded: BTreeSet::new(),
+    };
+    let mut queue: VecDeque<String> = VecDeque::new();
+    for story in &main.stories {
+        for activity in &story.activities {
+            counted.activities.insert(activity.reference.clone());
+            if follow {
+                queue.extend(activity.detail.clone());
+            }
+        }
+    }
+    let own = main.component.clone();
+    counted.sets.push(main);
+    // every walker keeps a visited set: a loop of detail links can arrive by a merge (§3.5)
+    while let Some(target) = queue.pop_front() {
+        let component = component_of(&target).to_string();
+        if component == own || !counted.stories.insert(target.clone()) {
+            continue;
+        }
+        if !counted.sets.iter().any(|set| set.component == component) {
+            match load(&component) {
+                Some(set) => counted.sets.push(set),
+                None => {
+                    counted.not_loaded.insert(component);
+                    continue;
+                }
+            }
+        }
+        let Some(story) = counted
+            .sets
+            .iter()
+            .find(|set| set.component == component)
+            .and_then(|set| set.stories.iter().find(|story| story.reference == target))
+        else {
+            continue;
+        };
+        for activity in &story.activities {
+            counted.activities.insert(activity.reference.clone());
+            queue.extend(activity.detail.clone());
+        }
+    }
+    counted
+}
+
+/// A card's count by component.
+#[derive(Default)]
+struct Tally<'a> {
+    parts: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> Tally<'a> {
+    fn add(&mut self, component: &'a str, count: usize) {
+        if count > 0 {
+            *self.parts.entry(component).or_insert(0) += count;
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.parts.values().sum()
+    }
+}
+
+/// A coverage line: its number, what it is out of when it is a part of a whole, and its words.
+struct Line {
+    value: usize,
+    of: Option<usize>,
+    text: String,
+}
+
+fn line(value: usize, of: Option<usize>, text: String) -> Option<Line> {
+    Some(Line { value, of, text })
+}
+
+/// Who the counts are for: the component asked about and the site components (the others are upstream).
+struct Scope<'a> {
+    own: &'a str,
+    sites: &'a [String],
+}
+
+impl Scope<'_> {
+    fn upstream(&self, component: &str) -> bool {
+        !self.sites.iter().any(|site| site == component)
+    }
+
+    fn upstream_count(&self, tally: &Tally) -> usize {
+        tally
+            .parts
+            .iter()
+            .filter(|(component, _)| **component != self.own && self.upstream(component))
+            .map(|(_, count)| count)
+            .sum()
+    }
+
+    /// ", 12 upstream" for the part of `tally` in upstream components other than the component's own.
+    fn upstream_note(&self, tally: &Tally) -> String {
+        match self.upstream_count(tally) {
+            0 => String::new(),
+            count => format!(", {count} upstream"),
+        }
+    }
+
+    /// A card counted from the HEMP files, with its split when another component has a part of it.
+    fn card(&self, name: &str, tally: &Tally, count_text: String, coverage: Option<Line>) -> Card {
+        let mut split: Vec<Part> = tally
+            .parts
+            .iter()
+            .map(|(component, count)| Part {
+                component: (*component).to_string(),
+                count: *count,
+                upstream: self.upstream(component),
+            })
+            .collect();
+        split.sort_by_key(|part| part.component != self.own);
+        if split.iter().all(|part| part.component == self.own) {
+            split.clear();
+        }
+        let split_text = split
+            .iter()
+            .map(|part| format!("{} {}", part.component, part.count))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (coverage, coverage_of, coverage_text) = match coverage {
+            Some(Line { value, of, text }) => (Some(value), of, text),
+            None => (None, None, String::new()),
+        };
+        Card {
+            name: name.to_string(),
+            count: Some(tally.total()),
+            count_text,
+            coverage,
+            coverage_of,
+            coverage_text,
+            split,
+            split_text,
+            dimmed: false,
+        }
+    }
+}
+
+/// A card counted by the index: `None` while the index is being built.
+fn index_card(name: &str, value: Option<i64>, one: &str, many: &str) -> Card {
+    let count = value.map(|value| usize::try_from(value).unwrap_or(0));
+    Card {
+        name: name.to_string(),
+        count,
+        count_text: count.map_or_else(
+            || "counted once the index is built".to_string(),
+            |count| plural(count, one, many),
+        ),
+        ..Card::default()
+    }
+}
+
+/// Counts the map's cards for `main` (read with [`read_set`]). With `follow` (a site component) the `detail` links are
+/// followed into other components, which `load` reads; `sites` are the site components, the others upstream.
+pub(crate) fn count(
+    main: HempSet,
+    follow: bool,
+    sites: &[String],
+    load: &dyn Fn(&str) -> Option<HempSet>,
+    joins: &dyn Joins,
+) -> Overview {
+    let own = main.component.clone();
+    let has_hemp = main.present;
+    let counted = reach(main, follow, load);
+    let scope = Scope { own: &own, sites };
+    let activities = &counted.activities;
+    let names = |links: &[String]| links.iter().any(|reference| activities.contains(reference));
+    // the items of a set that count: all of the component's own; another's only when they name a counted activity
+    let counts = |set: &HempSet, links: &[String]| set.component == own || names(links);
+
+    // the joins: every index id a design names, asked at once
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    for set in &counted.sets {
+        for outline in &set.outlines {
+            ids.extend(outline.prototypes.iter().chain(&outline.implements).cloned());
+        }
+        for item in set.statements.iter().chain(&set.processes).chain(&set.interfaces) {
+            ids.extend(item.implements.iter().cloned());
+        }
+        for scenario in &set.scenarios {
+            ids.extend(scenario.specs.iter().cloned());
+        }
+    }
+    let existing = joins.existing(&ids);
+    // without the index a link cannot be verified: it counts as written
+    let found = |id: &String| existing.as_ref().is_none_or(|found| found.contains(id));
+    let made = |links: &[String]| links.iter().any(found);
+
+    let mut cards = Vec::new();
+
+    // the stories and activities, and the actors
+    let mut stories = Tally::default();
+    let mut acts = Tally::default();
+    let mut unacted = 0;
+    let mut actors = Tally::default();
+    for set in &counted.sets {
+        let mut named: BTreeSet<&str> = BTreeSet::new();
+        for story in set
+            .stories
+            .iter()
+            .filter(|story| counted.stories.contains(&story.reference))
+        {
+            stories.add(&set.component, 1);
+            acts.add(&set.component, story.activities.len());
+            for activity in &story.activities {
+                if activity.actors.is_empty() || !activity.actors.iter().all(|actor| set.actors.contains(actor)) {
+                    unacted += 1;
+                }
+                named.extend(
+                    activity
+                        .actors
+                        .iter()
+                        .filter(|actor| set.actors.contains(*actor))
+                        .map(String::as_str),
+                );
+            }
+        }
+        // another component's actors count when a counted activity names them
+        let actor_count = if set.component == own {
+            set.actors.len()
+        } else {
+            named.len()
+        };
+        actors.add(&set.component, actor_count);
+    }
+    let total = acts.total();
+
+    // the requirements
+    let mut objectives = Tally::default();
+    let mut served: BTreeSet<&str> = BTreeSet::new();
+    let mut requirements = Tally::default();
+    let mut open_ideas = 0;
+    let mut experiences = Tally::default();
+    for set in &counted.sets {
+        for item in set.objectives.iter().filter(|item| counts(set, &item.activities)) {
+            objectives.add(&set.component, 1);
+            served.extend(
+                item.activities
+                    .iter()
+                    .filter(|reference| activities.contains(*reference))
+                    .map(String::as_str),
+            );
+        }
+        let count = |items: &[Item]| items.iter().filter(|item| counts(set, &item.activities)).count();
+        requirements.add(&set.component, count(&set.requirements));
+        experiences.add(&set.component, count(&set.experiences));
+        open_ideas += set
+            .ideas
+            .iter()
+            .filter(|(done, item)| !done && counts(set, &item.activities))
+            .count();
+    }
+    cards.push(scope.card(
+        "Business Case",
+        &objectives,
+        plural(objectives.total(), "objective", "objectives"),
+        line(
+            served.len(),
+            Some(total),
+            format!("{} of {total} activities linked to an objective", served.len()),
+        ),
+    ));
+    cards.push(scope.card(
+        "Requirement Statement",
+        &requirements,
+        plural(requirements.total(), "statement", "statements"),
+        line(
+            open_ideas,
+            None,
+            format!("{} not yet incorporated", plural(open_ideas, "idea", "ideas")),
+        ),
+    ));
+    cards.push(scope.card(
+        "Experience Story",
+        &experiences,
+        plural(experiences.total(), "story", "stories"),
+        None,
+    ));
+    cards.push(scope.card(
+        "Process Story",
+        &acts,
+        format!(
+            "{}, {}{}",
+            plural(stories.total(), "story", "stories"),
+            plural(total, "activity", "activities"),
+            scope.upstream_note(&acts)
+        ),
+        line(
+            unacted,
+            Some(total),
+            format!(
+                "{} without an actor definition",
+                plural(unacted, "activity", "activities")
+            ),
+        ),
+    ));
+    cards.push(scope.card(
+        "Actor Definition",
+        &actors,
+        format!(
+            "{}{}",
+            plural(actors.total(), "actor", "actors"),
+            scope.upstream_note(&actors)
+        ),
+        None,
+    ));
+
+    // the overlaps and gaps; a component no analysis names has every activity a gap (§3.6, §7.1)
+    let mut analysed: BTreeMap<&str, Analysed> = BTreeMap::new();
+    for set in &counted.sets {
+        for (kind, item) in set.analysis.iter().filter(|(_, item)| counts(set, &item.activities)) {
+            for reference in &item.activities {
+                analysed.entry(reference.as_str()).or_insert(*kind);
+            }
+        }
+    }
+    let with_analysis: BTreeSet<&str> = analysed.keys().map(|reference| component_of(reference)).collect();
+    let mut overlaps = Tally::default();
+    let mut partial = 0;
+    let mut gaps = Tally::default();
+    let mut no_system = 0;
+    let mut not_analysed = 0;
+    let mut gap_activities: BTreeSet<&str> = BTreeSet::new();
+    for reference in activities {
+        let component = component_of(reference);
+        let state = match analysed.get(reference.as_str()) {
+            Some(kind) => Some(*kind),
+            None if !with_analysis.contains(component) => Some(Analysed::Gap),
+            None => None,
+        };
+        match state {
+            Some(Analysed::Overlap) => overlaps.add(component, 1),
+            Some(Analysed::Partial) => {
+                overlaps.add(component, 1);
+                partial += 1;
+                gap_activities.insert(reference);
+            }
+            Some(Analysed::Gap) => {
+                gaps.add(component, 1);
+                gap_activities.insert(reference);
+            }
+            Some(Analysed::NoSystem) => no_system += 1,
+            None => not_analysed += 1,
+        }
+    }
+    let not_analysed_line = || {
+        line(
+            not_analysed,
+            Some(total),
+            format!("{} not analysed", plural(not_analysed, "activity", "activities")),
+        )
+    };
+    let partial_note = if partial > 0 {
+        format!(" ({partial} partial)")
+    } else {
+        String::new()
+    };
+    cards.push(scope.card(
+        "Overlap Description",
+        &overlaps,
+        format!(
+            "{}{partial_note}{}",
+            plural(overlaps.total(), "activity", "activities"),
+            scope.upstream_note(&overlaps)
+        ),
+        not_analysed_line(),
+    ));
+    let no_system_note = if no_system > 0 {
+        format!(", {no_system} with no system interaction")
+    } else {
+        String::new()
+    };
+    cards.push(scope.card(
+        "Gap Description",
+        &gaps,
+        format!(
+            "{}{no_system_note}{}",
+            plural(gaps.total(), "activity", "activities"),
+            scope.upstream_note(&gaps)
+        ),
+        not_analysed_line(),
+    ));
+
+    // the designs
+    let mut outlines = Tally::default();
+    let mut outlined: BTreeSet<&str> = BTreeSet::new();
+    let mut wireframes = Tally::default();
+    let mut sketch_only = 0;
+    let mut targets = Tally::default();
+    let mut screens = Tally::default();
+    let mut statements = Tally::default();
+    let mut statements_made = 0;
+    let mut mapped = Tally::default();
+    let mut unmapped = 0;
+    let mut processes = Tally::default();
+    let mut processes_made = 0;
+    let mut interfaces = Tally::default();
+    let mut interfaces_made = 0;
+    for set in &counted.sets {
+        let component = set.component.as_str();
+        for outline in set.outlines.iter().filter(|outline| counts(set, &outline.activities)) {
+            outlines.add(component, 1);
+            outlined.extend(
+                outline
+                    .activities
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|reference| gap_activities.contains(reference)),
+            );
+            if made(&outline.prototypes) || outline.image {
+                wireframes.add(component, 1);
+            } else if outline.sketch {
+                sketch_only += 1;
+            }
+            if made(&outline.implements) {
+                screens.add(component, 1);
+            }
+            targets.add(component, outline.targets);
+            mapped.add(component, outline.mapped);
+            unmapped += outline.fields.saturating_sub(outline.mapped);
+        }
+        for item in set.statements.iter().filter(|item| counts(set, &item.activities)) {
+            statements.add(component, 1);
+            statements_made += usize::from(made(&item.implements));
+        }
+        for item in set.processes.iter().filter(|item| counts(set, &item.activities)) {
+            processes.add(component, 1);
+            processes_made += usize::from(made(&item.implements));
+        }
+        for item in set.interfaces.iter().filter(|item| counts(set, &item.activities)) {
+            interfaces.add(component, 1);
+            interfaces_made += usize::from(made(&item.implements));
+            mapped.add(component, item.mapped);
+            unmapped += item.fields.saturating_sub(item.mapped);
+        }
+    }
+    let gap_total = gap_activities.len();
+    cards.push(scope.card(
+        "Screen Outline",
+        &outlines,
+        plural(outlines.total(), "outline", "outlines"),
+        line(
+            outlined.len(),
+            Some(gap_total),
+            format!("{} of {gap_total} gap activities in an outline", outlined.len()),
+        ),
+    ));
+    cards.push(scope.card(
+        "Functional Wireframe",
+        &wireframes,
+        plural(wireframes.total(), "prototype or image", "prototypes or images"),
+        line(
+            sketch_only,
+            None,
+            format!(
+                "{} with only a layout sketch",
+                plural(sketch_only, "outline", "outlines")
+            ),
+        ),
+    ));
+    cards.push(scope.card(
+        "Screen Flow Diagram",
+        &targets,
+        format!("derived: {}", plural(targets.total(), "transition", "transitions")),
+        None,
+    ));
+    let statement_total = statements.total();
+    cards.push(scope.card(
+        "Data Statement",
+        &statements,
+        plural(statement_total, "statement", "statements"),
+        line(
+            statements_made,
+            Some(statement_total),
+            format!("{statements_made} of {statement_total} with something made in the model"),
+        ),
+    ));
+    let built = joins.built(&own);
+    cards.push(index_card(
+        "Data Model",
+        built.map(|built| built.entities),
+        "entity or extension",
+        "entities and extensions",
+    ));
+    cards.push(scope.card(
+        "Data Mapping",
+        &mapped,
+        plural(mapped.total(), "field mapped", "fields mapped"),
+        line(
+            unmapped,
+            None,
+            format!("{} without a mapping", plural(unmapped, "field", "fields")),
+        ),
+    ));
+    cards.push(index_card(
+        "Initial Data",
+        built.map(|built| built.data_files),
+        "data file",
+        "data files",
+    ));
+    let process_total = processes.total();
+    cards.push(scope.card(
+        "Process Outline",
+        &processes,
+        plural(process_total, "process outline", "process outlines"),
+        line(
+            processes_made,
+            Some(process_total),
+            format!("{processes_made} of {process_total} with a service"),
+        ),
+    ));
+    let interface_total = interfaces.total();
+    cards.push(scope.card(
+        "System Interface",
+        &interfaces,
+        plural(interface_total, "interface", "interfaces"),
+        line(
+            interfaces_made,
+            Some(interface_total),
+            format!("{interfaces_made} of {interface_total} with a service"),
+        ),
+    ));
+
+    // what is built, and the tests
+    cards.push(scope.card(
+        "Screen",
+        &screens,
+        format!(
+            "{} of {} finished",
+            screens.total(),
+            plural(outlines.total(), "outline", "outlines")
+        ),
+        None,
+    ));
+    cards.push(index_card(
+        "Service & API",
+        built.map(|built| built.services),
+        "service",
+        "services",
+    ));
+    let mut scenarios = Tally::default();
+    let mut tested: BTreeSet<&str> = BTreeSet::new();
+    let mut named_specs: BTreeSet<&str> = BTreeSet::new();
+    for set in &counted.sets {
+        for scenario in &set.scenarios {
+            let reached = counted.stories.contains(&scenario.story);
+            if set.component != own && !reached {
+                continue;
+            }
+            scenarios.add(&set.component, 1);
+            if reached {
+                tested.insert(scenario.story.as_str());
+            }
+            named_specs.extend(scenario.specs.iter().filter(|id| found(id)).map(String::as_str));
+        }
+    }
+    let story_total = stories.total();
+    cards.push(scope.card(
+        "High Level Test Scenario",
+        &scenarios,
+        plural(scenarios.total(), "scenario", "scenarios"),
+        line(
+            tested.len(),
+            Some(story_total),
+            format!("{} of {story_total} stories with one", tested.len()),
+        ),
+    ));
+    let mut specs = index_card(
+        "Low Level (Task) Test Scenario",
+        built.map(|built| built.specs),
+        "spec",
+        "specs",
+    );
+    specs.coverage = Some(named_specs.len());
+    specs.coverage_text = format!("{} a scenario names", plural(named_specs.len(), "spec", "specs"));
+    cards.push(specs);
+    for name in [
+        "Graphic Design",
+        "End User Documentation",
+        "Deployment and Migration Plan",
+    ] {
+        cards.push(Card {
+            name: name.to_string(),
+            count_text: "not in Dev AIDE yet".to_string(),
+            dimmed: true,
+            ..Card::default()
+        });
+    }
+
+    Overview {
+        component: own.clone(),
+        site: follow,
+        has_hemp,
+        start_story: total == 0,
+        indexed: existing.is_some(),
+        reached: counted.sets.iter().map(|set| set.component.clone()).collect(),
+        not_loaded: counted.not_loaded.iter().cloned().collect(),
+        activities: total,
+        upstream_activities: scope.upstream_count(&acts),
+        cards,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The service.
+
+/// The components of `factory` with a `hemp/` set, in load order.
+fn hemp_components(factory: &ExecutionContextFactory) -> Vec<String> {
+    factory
+        .components()
+        .iter()
+        .filter(|component| component.location.join(HEMP_DIR).is_dir())
+        .map(|component| component.name.clone())
+        .collect()
+}
+
+/// `get#HempOverview`: the map's counts for `component`, the site component by default (else the first with a
+/// `hemp/` set), with the components a picker offers.
+fn get_hemp_overview(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    tier::require(Tier::View)?;
+    let factory = ec.factory();
+    let facade = factory.entity();
+    let settings = Settings::of(factory, facade.as_ref());
+    let components = factory.components();
+    let location = |name: &str| {
+        components
+            .iter()
+            .find(|component| component.name == name)
+            .map(|component| component.location.clone())
+    };
+    let with_hemp = hemp_components(factory);
+    let asked = text(parameters, "component");
+    let name = if asked.is_empty() {
+        settings
+            .default_site()
+            .filter(|site| location(site).is_some())
+            .map(str::to_string)
+            .or_else(|| with_hemp.first().cloned())
+            .unwrap_or_default()
+    } else {
+        asked
+    };
+    let main = match location(&name) {
+        Some(dir) => read_set(&name, &dir),
+        None if name.is_empty() => HempSet::default(),
+        None => return Err(LibError::new(format!("no component {name} is loaded"))),
+    };
+    let site = settings.site_components.contains(&name);
+    let load = |component: &str| location(component).map(|dir| read_set(component, &dir));
+    let overview = count(main, site, &settings.site_components, &load, &IndexJoins { factory });
+    // the picker: the components with a hemp/ set, and the one shown when it has none
+    let mut offered = with_hemp;
+    if !name.is_empty() && !offered.contains(&name) {
+        offered.insert(0, name);
+    }
+    let picker: Vec<serde_json::Value> = offered
+        .iter()
+        .map(|component| {
+            serde_json::json!({ "value": component, "label": component,
+                "site": settings.site_components.contains(component) })
+        })
+        .collect();
+    let mut out = Parameters::new();
+    if let serde_json::Value::Object(map) = serde_json::to_value(&overview).unwrap_or(serde_json::Value::Null) {
+        for (key, value) in map {
+            out.insert(key, moqui_lib::json::from_json(&value));
+        }
+    }
+    out.insert("components".into(), json_value(&picker));
+    Ok(out)
+}
+
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod tests;

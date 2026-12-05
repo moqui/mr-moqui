@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <requirement id="r1aaa"><text>Every order is paid before it ships.</text></requirement>
+    <idea id="i1aaa"><text>Customers see where their order is.</text></idea>
+    <idea id="i2aaa" status="incorporated"><text>Gift wrapping.</text>
+        <link type="incorporates" ref="story/Summary#a2aaa"/>
+    </idea>
+</requirements>

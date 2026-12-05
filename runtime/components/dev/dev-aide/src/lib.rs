@@ -40,6 +40,7 @@ mod hosting;
 mod libraries;
 mod local_run;
 mod notify;
+mod overview;
 mod patch;
 mod rebuild;
 mod replace;
@@ -92,5 +93,6 @@ fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     worktree::register(registry)?;
     local_run::register(registry)?;
     rebuild::register(registry)?;
+    overview::register(registry)?;
     tasks::register(registry)
 }
