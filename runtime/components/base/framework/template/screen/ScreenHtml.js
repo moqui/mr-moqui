@@ -1292,9 +1292,10 @@
                 st.owner = cfg.headerFormId;
                 st.fieldForm = cfg.headerFormId;
                 (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find) f.dialogField(); });
-                // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md)
+                // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md).
+                // headerSubmit is the header-field's alone: submit falls back to the default-field, a row's submit.
                 const findFields = cfg.summaryFields || cols.flat();
-                if (!findFields.some((f) => f.submit) && findFields.some((f) => f.findField)) {
+                if (!findFields.some((f) => f.headerSubmit) && findFields.some((f) => f.findField)) {
                     w('<div class="field"><span class="label"></span><div class="widget"><button type="submit" data-btn="primary">' + e(L("Find")) + "</button></div></div>");
                 }
                 st.owner = "";
@@ -2165,6 +2166,7 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "submit": ${!!(header && child(header, "submit"))},
+                "headerSubmit": ${!!(headerField && child(headerField, "submit"))},
                 "findField": ${S.headerFindField(field)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
                 ${hide ? `"hide": () => (${raw(hide)}),` : ""}

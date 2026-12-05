@@ -120,6 +120,20 @@ fn form_lists() {
     let multi = &multi[..multi.find("</form>").unwrap()];
     assert!(!multi.contains(find), "{multi}");
     assert_eq!(multi.matches(r#"type="submit""#).count(), 1, "{multi}");
+    // a find field with a header-field submit: that submit alone (FindSubmit); a find field beside a column whose only submit
+    // is its row's default-field one: the Find submit, as that is no header-field submit (DefaultSubmit)
+    let form_of = |name: &str| {
+        let at = out
+            .find(&format!(r#"id="{name}_header""#))
+            .unwrap_or_else(|| panic!("{name}'s find form"));
+        let form = &out[at..];
+        form[..form.find("</form>").unwrap()].to_string()
+    };
+    let declared = form_of("FindSubmit");
+    assert!(!declared.contains(find), "{declared}");
+    assert_eq!(declared.matches(r#"type="submit""#).count(), 1, "{declared}");
+    let row_submit = form_of("DefaultSubmit");
+    assert!(row_submit.contains(find), "{row_submit}");
     // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
     assert!(out.contains(">XLSX</a>"), "{out}");
     assert!(!out.contains(">XLS<"), "{out}");

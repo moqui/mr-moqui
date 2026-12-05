@@ -516,6 +516,12 @@ fn form_lists() {
     let declared = &declared[..declared.find("</m-form-link>").unwrap()];
     assert!(!declared.contains("m-find-submit"), "{declared}");
     assert_eq!(declared.matches(r#"type="submit""#).count(), 1, "{declared}");
+    // a row's default-field submit is no header-field submit: the Find submit is written (DefaultSubmit)
+    let row_submit = &out[out
+        .find(r#"id="DefaultSubmit_header""#)
+        .expect("DefaultSubmit's find form")..];
+    let row_submit = &row_submit[..row_submit.find("</m-form-link>").unwrap()];
+    assert!(row_submit.contains(find), "{row_submit}");
     // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
     assert!(out.contains("<q-item-section>XLSX</q-item-section>"), "{out}");
     assert!(!out.contains(">XLS<"), "{out}");
