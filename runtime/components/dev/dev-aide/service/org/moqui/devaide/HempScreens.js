@@ -2,7 +2,7 @@
 
 // What the Requirements screens (plans/Dev-HEMP.md §4, §5: screen/DevAide/Requirements/**) make of the HEMP services'
 // answers (HempServices.xml, src/hemp/): the component picker and the head every screen shows (the file it edits with its
-// Text link, read only and why), the story editor's rows, a story as prose and as a numbered outline with
+// Text link, read only and why, the help link), the story editor's rows, a story as prose and as a numbered outline with
 // its detailed stories, the read views of the actors, the business case and an experience story, and the choices of the
 // pickers. A write goes through write(), which shows a save's problems as a warning; the services check the tier and
 // refuse what they refuse. It holds no state.
@@ -12,6 +12,8 @@ const DEV = "/qapps/dev/"
 const STORIES = DEV + "Requirements/Stories/"
 const MAX_DEPTH = 12
 const MAX_CHOICES = 30
+
+const hemp = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/Hemp.js")
 
 function call(noun, parameters) {
     return (
@@ -105,7 +107,7 @@ function picker(component, rootId) {
 }
 
 // The head of a screen: the component picker, the file it edits (answer.path, else file under the set's hemp/) with its
-// Text link to the Workspace, and whether it is read only and why.
+// Text link to the Workspace, whether it is read only and why, and the help link of its artifact.
 function head(pick, answer, file, artifact) {
     const found = answer || {}
     const component = found.component || pick.component
@@ -126,7 +128,8 @@ function head(pick, answer, file, artifact) {
         readOnlyReason: found.readOnlyReason || "",
         path,
         fileUrl: isFile ? workspaceUrl(actualRoot, path) : "",
-        error: found.error || pick.error || ""
+        error: found.error || pick.error || "",
+        help: hemp().help(artifact) || {title: "", url: "", text: ""}
     }
 }
 

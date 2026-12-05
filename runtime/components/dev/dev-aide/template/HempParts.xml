@@ -19,7 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too.
 
     HempHead is the head of each Requirements screen (plans/Dev-HEMP.md 4, D18): the component picker (the site
-    component by default), the file the screen edits with Text, a link to it in the Workspace, and, for an upstream
+    component by default), the help link named for the screen's artifact, which opens its section of the book in a
+    dialog with Open in Book, the file the screen edits with Text, a link to it in the Workspace, and, for an upstream
     set this user may not write, that it is read only and why. A screen sets hempHead (HempScreens.js head()) in its
     actions first. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
@@ -65,6 +66,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <field-layout><field-row-big><field-ref name="component"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
             </row-col><row-col md="4" style="text-right">
+                <container-dialog id="HempHelp" button-text="${hempHead.help.title}" type="default" icon="sym_o_menu_book" condition="hempHead.help.title">
+                    <markdown-view id="HempHelpText" text="${hempHead.help.text}" base-path="/qapps/dev/Book"/>
+                    <link url="${hempHead.help.url}" url-type="plain" text="Open in Book" link-type="anchor" icon="sym_o_open_in_new"/>
+                </container-dialog>
             </row-col></container-row>
             <container id="HempFile" style="row items-center q-gutter-sm">
                 <label text="${hempHead.path}" style="text-caption m-muted" condition="hempHead.path"/>

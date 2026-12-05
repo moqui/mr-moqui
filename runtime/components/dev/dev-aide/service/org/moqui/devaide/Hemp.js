@@ -2,7 +2,8 @@
 
 // The HEMP process as Dev AIDE's menu (plans/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
 // high-level activity chapter 2 gives it, who does it, its chapter of the book and its artifacts; and the Overview's
-// groups, the artifact diagram's in the process's order, with the map's counts (overview). An artifact's path is its screen under /qapps/dev, empty while
+// groups, the artifact diagram's in the process's order, with the map's counts (overview); and the help link of an
+// artifact's screen (help). An artifact's path is its screen under /qapps/dev, empty while
 // Dev AIDE has none; an artifact the diagram does not draw is left off the Overview. It holds no state and writes nothing.
 
 const DEV = "/qapps/dev/"
@@ -294,6 +295,25 @@ const ABOUT = {
     "Deployment and Migration Plan": "Implementation.md#business-implementation"
 }
 
+// The help link of an artifact's screen, named for the artifact (plans/Dev-HEMP.md 9, "Help on the screens"): its title
+// ("About Process Stories"), the Book's url at its section, and the section's markdown for a dialog.
+const HELP_TITLES = {
+    "Process Story": "About Process Stories",
+    "Actor Definition": "About Actor Definitions",
+    "Requirement Statement": "About Requirement Statements",
+    "Experience Story": "About Experience Stories",
+    "Business Case": "About the Business Case"
+}
+function help(name) {
+    const about = ABOUT[name]
+    if (!about) return null
+    const cut = about.indexOf("#")
+    const file = cut < 0 ? about : about.slice(0, cut)
+    const anchor = cut < 0 ? "" : about.slice(cut + 1)
+    const text = ec.resource.script("component://dev-aide/service/org/moqui/devaide/Book.js").section(file, anchor)
+    return {title: HELP_TITLES[name] || "About " + name, url: BOOK + about, text: text || ""}
+}
+
 // An artifact as a row: its screen's url, or none with "no screen yet" for the list to say so, and its About.
 function rowOf([name, role, text, path]) {
     return {name, role, text, url: path ? DEV + path : "", screenNote: path ? "" : "no screen yet", bookUrl: BOOK + ABOUT[name]}
@@ -350,4 +370,4 @@ function overview(hemp) {
     )
 }
 
-;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, phase, groups, overview})
+;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, HELP_TITLES, phase, groups, overview, help})
