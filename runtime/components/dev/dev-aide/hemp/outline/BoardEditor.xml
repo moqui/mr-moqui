@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Board editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A board of a HEMP set in the whiteboard's file mode (plans/Dev-HEMP.md §7.6, H23 to H26), one person's at
+        a time, with the wireframe and flowchart libraries and hemp: and artifact: links. In the terminal a board has no
+        drawing: its name, its texts and its links, with the board's link for the browser (BoardTui).</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/Board.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/BoardTui.xml"/>
+    <link type="code" file="screen/DevAide/Boards/Board.qvue"/>
+    <section id="sh2ka" title="Head">
+        <element id="ef9kb" kind="button" label="Regenerate the flow">
+            <shows>on a board opened from a story</shows>
+            <interaction>clicked</interaction>
+            <response>the story's flow drawn again from the story file in place of its frame; marks outside the frame
+                stay</response>
+            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#frame:get"/>
+        </element>
+        <element id="e4wqd" kind="button" label="Add what it lacks">
+            <shows>on a layout sketch that is saved</shows>
+            <interaction>clicked</interaction>
+            <response>a shape for each element of the outline no shape links to, to the right of the drawing; nothing is
+                drawn again</response>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#sketch:get"/>
+        </element>
+        <element id="e8nzp" kind="button" label="Link to">
+            <interaction>a shape selected, Link to clicked and an item found by the artifact index's search</interaction>
+            <response>the shape linked: hemp:component:path#id for a HEMP item, artifact:index id for anything else</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#linkChoices:get"/>
+        </element>
+        <element id="e5rfn" kind="link" label="Linked item">
+            <shows>for a selected shape with a link: the name of what it links to, its reference, and that it is not there
+                for a broken link</shows>
+            <interaction>Open clicked</interaction>
+            <response>the item's screen: a story or activity in the story editor, an outline in UI Design or the Workspace,
+                an implementation artifact in the Artifact Browser</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+        </element>
+    </section>
+    <section id="sw9pe" title="Board">
+        <element id="ec6ty" kind="form" label="Board">
+            <shows>the drawing, and on a new layout sketch its skeleton from the outline</shows>
+            <interaction>drawn on, and Save clicked</interaction>
+            <response>the board and its preview saved by the hash it was read at; after someone else's Save it is not
+                saved over theirs, and Download yours and Open theirs are offered</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#saveBoard:post"/>
+        </element>
+        <element id="eu3fr" kind="field" label="Image">
+            <interaction>an image dropped or pasted on the board</interaction>
+            <response>the image kept in the board's directory, shown by the board</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#uploadImage:post"/>
+        </element>
+    </section>
+</screen-outline>

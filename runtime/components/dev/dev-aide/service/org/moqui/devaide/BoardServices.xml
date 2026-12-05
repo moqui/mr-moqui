@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Boards of a component's HEMP set (plans/Dev-HEMP.md 7.6, H23 to H26), in JavaScript over the Workspace and HEMP
+    services (service/org/moqui/devaide/Boards.js): they read and write only through get#File, list#Directory and
+    save#File, so a board has the tier, the upstream lock, the confinement, the audit and the base hash of every save.
+    A set is named by `component` (the default site component when empty) and `rootId`; a board by its `path` under
+    hemp/ (board/Talk.excalidraw, outline/Pack.excalidraw). -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="HempBoard" allow-remote="false" read-only="true">
+        <description>A board as the editor opens it: its scene (none while the file is not there: a new board is made by
+            its first Save), the hash it was read at, whether this user may write it and why not, its preview, its
+            links and its text elements.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="path" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="board" type="Map"/></out-parameters>
+        <actions><script><![CDATA[
+            board = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').board(component, rootId, path)
+            if (board.error) ec.message.addError(board.error)
+        ]]></script></actions>
+    </service>
+    <service verb="save" noun="HempBoard" allow-remote="false">
+        <description>Save a board's scene, read at baseHash (empty for a new board), through save#File, and its SVG
+            preview beside it (board/Name/preview.svg). A board changed since it was read is answered as conflict, with
+            the hash on disk, and nothing is written.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="path" required="true"/>
+            <parameter name="scene" required="true" allow-html="any"/>
+            <parameter name="preview" allow-html="any"/>
+            <parameter name="baseHash"/>
+            <parameter name="message" allow-html="any"><description>A hosted root's commit message</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="hash"/><parameter name="conflict" type="Boolean"/><parameter name="diskHash"/>
+            <parameter name="problems" type="List"/><parameter name="error"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+                .save(component, rootId, path, scene, preview, baseHash, message)
+            if (out.refused) ec.message.addError(out.error)
+            hash = out.hash || null
+            conflict = !!out.conflict
+            diskHash = out.diskHash || null
+            problems = out.problems || []
+            error = out.conflict ? out.error : null
+        ]]></script></actions>
+    </service>
+    <service verb="draw" noun="HempSketch" allow-remote="false" read-only="true">
+        <description>Draw sketch (plans/Dev-HEMP.md 7.2, H25): the skeleton of a layout sketch from a Screen Outline, a
+            frame per section in order and a wireframe shape per element labelled with its label and linked to it
+            (hemp:component:outline/Screen#element), which the whiteboard turns into shapes. With present, the links a
+            sketch has already, only the elements it lacks, unframed: it never redraws.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="outline" required="true"><description>The outline's name, or outline/Name.</description></parameter>
+            <parameter name="present" type="List"><description>The links of the sketch's elements.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outline"/><parameter name="title"/>
+            <parameter name="skeleton" type="List"/><parameter name="elements" type="List"/><parameter name="total" type="Integer"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+                .sketch(component, rootId, outline, present || [])
+            if (out.error) ec.message.addError(out.error)
+            else {
+                outline = out.outline
+                title = out.title
+                skeleton = out.skeleton
+                elements = out.elements
+                total = out.total
+            }
+        ]]></script></actions>
+    </service>
+    <service verb="get" noun="HempBoardFrame" allow-remote="false" read-only="true">
+        <description>Open as board (plans/Dev-HEMP.md 7.6, H26): the Mermaid of a frame and the hemp: link of each of its
+            nodes by node id, for the whiteboard to convert and link. source story:reference is a story's flow, a lane
+            per actor, each node's id its activity's id; flow is the Screen Flow Diagram.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="source" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="title"/><parameter name="mermaid"/>
+            <parameter name="links" type="Map"/><parameter name="labels" type="Map"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').frame(component, rootId, source)
+            if (out.error) ec.message.addError(out.error)
+            else {
+                title = out.title
+                mermaid = out.mermaid
+                links = out.links
+                labels = out.labels
+            }
+        ]]></script></actions>
+    </service>
+</services>

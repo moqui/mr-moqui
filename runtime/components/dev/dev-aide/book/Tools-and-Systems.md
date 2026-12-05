@@ -71,8 +71,10 @@ link.
 While HEMP minimizes the use of diagrams, some diagrams are still useful including wireframes, which are a specialized
 type of diagram. In Dev AIDE a functional wireframe will be a prototype: a draft screen made from its screen outline in
 the screen builder, with sample data, walked through before it is finished. A layout still being worked out, or the
-notes of an interview, will be drawn on a board, a drawing kept in `hemp/` with its shapes linked to what they show. A
-wireframe drawn with another tool is kept as an image beside its outline.
+notes of an interview, is drawn on a board in [Boards](/qapps/dev/Boards/List): a drawing kept in `hemp/` with its
+shapes linked to what they show, saved and committed like any file, and one person's at a time, so a Save after someone
+else's is refused rather than written over it. A wireframe drawn with another tool is kept as an image beside its
+outline.
 
 Finally it is helpful to have some sort of project management system for tasks and requests. This software should also
 be an online system easily accessible by everyone involved with the project. This is very important for the actual

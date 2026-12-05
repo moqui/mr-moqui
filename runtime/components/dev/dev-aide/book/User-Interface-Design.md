@@ -89,6 +89,18 @@ wireframes and may give you a head start on development. One downside to this ap
 may have a hard time using the tools. It is common to go through multiple rounds of design and make many changes to
 wireframes during the process, so the UI designer needs to be able to modify them easily.
 
+**In Dev AIDE, a layout sketch.** While the layout of a screen is still open, a sketch on a board helps to work it out
+and to show it to others. In [Boards](/qapps/dev/Boards/List), Draw sketch on a Screen Outline opens a board beside the
+outline, `hemp/outline/<Screen>.excalidraw` (`<Screen>-2.excalidraw` for a second state), with a frame for each section
+of the outline in its order and a shape from the wireframe library for each element, a button, field, form or table,
+labelled with the element's label and linked to it. Draw on it freely; the first Save writes the file, with its preview
+beside it. Draw sketch on an outline that has a sketch never draws it again: Add what it lacks adds a shape for each
+element no shape links to yet. Link to on any shape links it to an element, an activity or an entity, service or screen,
+and selecting a linked shape shows what it names with Open. A sketch is a working drawing, not the functional
+wireframe: once the general idea of the screen is settled, the prototype screen made from the outline is the wireframe
+to review, and the sketch stays as the record of how the layout was worked out. The wireframe of the appendix is drawn
+this way too, as the example component's sketch of its outline.
+
 ## Screen flow and menu structure
 
 As the number of screens in an application and system grows it is difficult to keep track of how they all fit together
@@ -177,6 +189,11 @@ The user describes what they do (without prompting) to use the UI design to acco
 business process stories. The UI designer playing the role of the system responds verbally with how the system responds
 to the user action. Both refer to wireframes and other visual aids as needed to make the communication easier and more
 clear.
+
+**In Dev AIDE.** Open a story as a board, in [Boards](/qapps/dev/Boards/List), draws a business process story as a flow
+on a board, a lane for each actor and each activity a shape linked to it, for the review to mark up. It is a copy for
+discussion, saved under `hemp/board/`: the story is still edited in its rows, and Regenerate draws the flow again from
+the story after it changes, leaving the marks made outside it.
 
 If the application being tested is one where training and frequent use is expected, the UI designer should begin with a
 summary of how the system is intended to be used. If end-user documentation has been written or if overlap descriptions

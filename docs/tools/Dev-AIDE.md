@@ -59,7 +59,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Model (`TechnicalDesign/DataModel`, the entity modeler) and Initial Data (`TechnicalDesign/InitialData`, the data files) |
 | **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
 | **Review** | `Review` | The phase's page |
-| **Boards** | `Boards` | What a board is: a drawing kept with the designs |
+| **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
 | **Book** | `Book` | The HEMP book, a chapter a page |
 
@@ -180,6 +180,44 @@ interaction, not applicable, functionally supported and accepted (the newest rev
 analysis names has every activity a gap. A high-level activity has the least state of its detailed story's activities.
 The optional links (an element's form, `code` files), the tags and the commits never change a state; while the index is
 not built, nothing built can be verified and a link counts as written.
+
+### Boards
+
+A board ([Dev-HEMP §7.6](../../plans/Dev-HEMP.md#76-boards), H23 to H26) is an Excalidraw drawing kept with a
+component's designs: `hemp/board/<Name>.excalidraw`, or an outline's layout sketch `hemp/outline/<Screen>.excalidraw`
+(`<Screen>-2.excalidraw` for a second state). Its images and its preview are in the directory named for it
+(`board/<Name>/`, `outline/<Screen>/`): the preview, `preview.svg`, is the SVG the whiteboard exports, written by each
+Save beside the scene and committed with it so that a clone's list shows it; it is a generated file, never edited, and
+kept in the board's directory so that it is never taken for an image attached to an outline (`outline/<Screen>.svg`).
+An image put on a board is written there by its file id (`<id>.png`), which is a hash of its bytes.
+
+- **Boards › Boards** (`Boards/List.xml`): the component picker, the boards with their previews, what their shapes
+  link to, Open and Text; New board (a name: `board/<Name>.excalidraw`), Draw sketch (an outline of the component) and
+  Open a story as a board (a story: `board/<Story>Flow.excalidraw`). Each opens the editor on a board its first Save
+  makes. An upstream set is read only, its actions disabled with why.
+- **Boards › Board** (`Boards/Board.xml` with `Board.qvue`): `m-whiteboard` in file mode with the wireframe and
+  flowchart libraries. Save writes the scene through `save#File` with the hash the board was read at, so the audit, the
+  lock, the checks (`hemp.board`, the links a save breaks) and the git diff are a save's, and a board is one person's at
+  a time: a Save after someone else's is refused and shown with Download yours and Open theirs, never written over. An
+  element's link is `hemp:<component>:<path>#<id>` or `artifact:<index id>`; selecting a linked shape shows what it
+  names with Open (a story or activity in the story editor, an outline in UI Design or the Workspace, an artifact in
+  the Artifact Browser), and Link to sets the selected shape's link from the artifact index's search, a HEMP item's
+  row as `hemp:` and any other as `artifact:`. In the terminal (`Boards/BoardTui.xml`) a board shows its name, its
+  texts and its links with what each names, and its link for the browser.
+- **Draw sketch** (`draw#HempSketch`, `draw=sketch` on the editor): a skeleton from the outline, a frame per section in
+  order and a wireframe-library shape per element (button, field, form with its fields, table with its fields as
+  columns, link, label) labelled with the element's label and linked to it, which the browser turns into shapes. On an
+  outline with a sketch, Add what it lacks adds a shape for each element no shape links to, to the right, and draws
+  nothing again.
+- **Open as board** (`get#HempBoardFrame`, `frame=story:<reference>` on the editor): the story's flow as Mermaid, a lane
+  per actor, each node's id its activity's id (dotted across a paragraph break and to an alternate flow), converted in
+  the browser into a frame whose shapes are linked to their activities by node id; Regenerate the flow replaces the
+  frame from the story, leaving the marks outside it. `frame=flow` is the Screen Flow Diagram's, for UI Design's Flow
+  screen: it answers once `HempServices.get#HempScreenFlow` (Mermaid and links by node id) exists.
+
+The services are `service/org/moqui/devaide/BoardServices.xml` over `Boards.js`, in JavaScript over the Workspace and
+HEMP services. The book's figures are boards too (`book/figures/*.excalidraw`, beside the SVGs the chapters show), and
+the example component's outline has its wireframe as its layout sketch.
 
 ## The guided tools and the Workspace
 

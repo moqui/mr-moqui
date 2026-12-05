@@ -29,6 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
         sentence an actor performing an action</action></activity>
     <activity id="atelo" actors="BusinessAnalyst"><action>asks questions as needed about what Expert User
         described</action></activity>
+    <activity id="a6ntv" actors="BusinessAnalyst"><action>draws the notes of the interview on a board and links them to the
+        activities written from them</action></activity>
     <activity id="ae3dv" actors="BusinessAnalyst ExpertUser"><action>explore alternatives for the activities</action></activity>
     <activity id="a08v4" actors="BusinessAnalyst"><action>splits a part of the story that grows into a detailed story, titled
         with the sentence of its high-level activity</action></activity>

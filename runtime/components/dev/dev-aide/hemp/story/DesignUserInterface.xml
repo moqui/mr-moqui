@@ -31,6 +31,11 @@ along with this software (see the LICENSE.md file). If not, see
         them</action></activity>
     <activity id="agkdu" actors="UIDesigner"><action>links each element of an outline to the activities of the business
         process story it is based on</action></activity>
+    <activity id="absk7" actors="UIDesigner">
+        <condition>While the layout of a screen is still open</condition>
+        <action>sketches it on a board beside its outline, each shape linked to the element of the outline it shows, to work
+            it out and show it to others</action>
+    </activity>
     <activity id="a8sb9" actors="UIDesigner"><action>creates functional wireframes or partly functional prototypes to
         accompany the outlines, in the states the story's activities pass through</action></activity>
     <activity id="ajtkz" actors="UIDesigner"><action>optionally creates a screen flow diagram of the transitions between the
@@ -41,6 +46,8 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="acnpy" actors="BusinessAnalyst"><action>asks UI Designer questions about the designs as needed</action></activity>
     <activity id="ah7pk" actors="UIDesigner BusinessAnalyst"><action>review screen outlines and wireframes with Expert User by
         role playing</action></activity>
+    <activity id="adb3r" actors="UIDesigner BusinessAnalyst"><action>put a story's flow on a board to mark it up in the
+        review, made again from the story when it changes</action></activity>
     <activity id="adesb" actors="ExpertUser"><action>describes what they do as each actor for each action of the business
         process story, in its order</action></activity>
     <activity id="akvw0" actors="UIDesigner"><action>plays the role of the system, describing the response to each user

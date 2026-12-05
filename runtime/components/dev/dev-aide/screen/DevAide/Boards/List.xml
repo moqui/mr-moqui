@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Boards › Boards (plans/Dev-HEMP.md 7.6, H23 to H25): the boards of a component's HEMP set, its board/ files and its
+    outlines' layout sketches (outline/Screen.excalidraw), each with the preview its last Save wrote, the artifacts its
+    elements link to, Open (the editor, Board.xml) and Text (the file in the Workspace); New board, Draw sketch from an
+    outline and Open a story as a board, which open the editor on a board that its first Save makes. An upstream set is
+    read only: the actions are shown disabled with why, and the save refuses them. Read through
+    service/org/moqui/devaide/Boards.js. -->
+<!-- hemp: dev-aide:outline/BoardList -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Boards" default-menu-index="2">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+
+    <transition-include name="storyNameChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+
+    <!-- hemp: dev-aide:outline/BoardList#ehqw4 -->
+    <transition name="newBoard">
+        <actions><script><![CDATA[
+            const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').newBoardPath(boardName)
+            if (made.error) ec.message.addError(made.error)
+            boardPath = made.path || ''
+            ]]></script></actions>
+        <default-response url="../Board"><parameter name="path" from="boardPath"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/BoardList#e5xk1 -->
+    <transition name="drawSketch">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            const name = String(outline || '')
+            if (!lib.NAME.test(name)) ec.message.addError('Pick the outline to sketch')
+            sketchPath = 'outline/' + name + '.excalidraw'
+            ]]></script></actions>
+        <default-response url="../Board"><parameter name="path" from="sketchPath"/><parameter name="draw" value="sketch"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/BoardList#e2bnv -->
+    <transition name="storyBoard">
+        <actions><script><![CDATA[
+            storyPath = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').storyBoardPath(story)
+            if (!storyPath) ec.message.addError('Pick the story to open as a board')
+            storyFrame = 'story:' + (component ? component + ':' : '') + 'story/' + String(story || '')
+            ]]></script></actions>
+        <default-response url="../Board"><parameter name="path" from="storyPath"/><parameter name="frame" from="storyFrame"/></default-response>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const screens = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').list(component, rootId)
+            const set = found.set
+            hempHead = screens.head(set.pick, {component: set.component, rootId: set.rootId, readOnly: set.readOnly,
+                readOnlyReason: set.readOnlyReason, error: set.error}, 'board/', 'Board')
+            boardRows = found.rows
+            mayWrite = !set.error && !set.readOnly
+            // the outlines Draw sketch starts from: the set's outline/*.xml
+            outlineOptions = []
+            if (set.hemp) {
+                ec.message.pushErrors()
+                const listed = ec.service.sync().name('org.moqui.devaide.WorkspaceServices.list#Directory')
+                    .parameters({rootId: set.rootId, path: set.hemp + '/outline'}).call() || {}
+                ec.message.clearErrors()
+                ec.message.popErrors()
+                outlineOptions = (listed.entries || []).filter(entry => !entry.dir && String(entry.name).endsWith('.xml'))
+                    .map(entry => String(entry.name).slice(0, -4)).map(name => ({key: name, text: name}))
+            }
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs q-gutter-sm">
+            <label text="Boards of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <container-dialog id="NewBoardDialog" button-text="New board" type="primary" width="560"
+                    disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <!-- hemp: dev-aide:outline/BoardList#ehqw4 -->
+                <form-single name="NewBoard" transition="newBoard" focus-field="boardName">
+                    <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
+                    <field name="boardName"><default-field title="Name" tooltip="board/(name).excalidraw: letters, digits, - and _; its first Save makes the file"><text-line size="40"/></default-field></field>
+                    <field name="submitButton"><default-field title="Open the new board"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+            <container-dialog id="DrawSketchDialog" button-text="Draw sketch" width="560"
+                    disable-condition="!mayWrite || !outlineOptions.length"
+                    disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : 'This component has no Screen Outline to sketch'}">
+                <label type="p" text="A layout sketch beside the outline: a frame per section and a wireframe shape per element, each linked to its element. On an outline that has a sketch, Add what it lacks adds only the elements it does not show."/>
+                <!-- hemp: dev-aide:outline/BoardList#e5xk1 -->
+                <form-single name="DrawSketch" transition="drawSketch">
+                    <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
+                    <field name="outline"><default-field title="Screen Outline"><drop-down allow-empty="false">
+                        <list-options list="outlineOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Draw sketch"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+            <container-dialog id="StoryBoardDialog" button-text="Open a story as a board" width="560"
+                    disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <label type="p" text="The story's activities in order as a flow, a lane per actor, each shape linked to its activity: a copy to talk the story through, saved under board/. Regenerate makes it again from the story; marks outside it stay."/>
+                <!-- hemp: dev-aide:outline/BoardList#e2bnv -->
+                <form-single name="StoryBoard" transition="storyBoard">
+                    <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
+                    <field name="story"><default-field title="Process Story"><drop-down allow-empty="false">
+                        <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
+                            parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Open as board"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted q-mx-sm"
+                condition="!hempHead.error &amp;&amp; !boardRows.length" id="BoardsEmpty"/>
+        <!-- hemp: dev-aide:outline/BoardList#eq7lm -->
+        <form-list name="BoardRows" list="boardRows" skip-form="true" paginate="false">
+            <field name="preview"><conditional-field condition="previewUrl" title="">
+                <image url="${previewUrl}" url-type="plain" height="72" alt="Preview of ${name}"/></conditional-field>
+                <default-field title=""><display text="no preview yet" style="m-muted"/></default-field></field>
+            <field name="name"><default-field title="Board"><link url="${openUrl}" url-type="plain" text="${name}" link-type="anchor"/></default-field></field>
+            <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+            <field name="linksText"><default-field title="Links to" tooltip="The HEMP items and artifacts its shapes link to">
+                <display text="${linkCount ? linksText : (noteText || 'nothing yet')}"/></default-field></field>
+            <field name="text" align="right"><default-field title=""><link url="${textUrl}" url-type="plain" text="Text" link-type="anchor"
+                    icon="sym_o_code" tooltip="Open the file in the Workspace"/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="name"/><field-ref name="kindText"/></column>
+                <column><field-ref name="linksText"/><field-ref name="text"/></column>
+            </columns>
+        </form-list>
+    </widgets>
+</screen>
