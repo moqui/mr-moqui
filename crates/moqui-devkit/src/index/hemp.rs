@@ -1,0 +1,710 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What the artifact index reads of HEMP (plans/Dev-HEMP.md §3.5, "What the index learns"): the files of a component's
+//! `hemp/` set and their items, their links as references, a board's links, and the tags in code that name a HEMP item
+//! (§3.4). Every kind, element, id letter and link type comes from [`crate::hemp::registry`].
+//!
+//! The conventions the trace and the check read:
+//! - A file is the artifact `<kind>:<component>:<path>` (`story:my-site:story/FulfilOrder`) and an item
+//!   `<item kind>:<component>:<path>#<id>` ([`Reference::index_id`]); its name is its reference with its component
+//!   (`my-site:story/FulfilOrder#a7k2`), its short name the item's id or the file's name, its parent the enclosing item
+//!   or the file.
+//! - A tombstone (`removed="true"`) is an artifact with the mark [`REMOVED_MARK`]; a moved or renamed item's earlier
+//!   references are its mark `was <reference> ...` ([`WAS_MARK`], [`aliases_of`]), each with its component.
+//! - A link is a reference of type `hemp-<type>` from the item it is under ([`ToKind::Hemp`] for a `ref`, `actors` and
+//!   `detail`, its name the qualified reference; [`ToKind::Id`] for an `artifact`, its name the index id as written, and
+//!   for a `file`, `file:component://<component>/<path>`). One whose type may not be written there, or whose target is
+//!   not of the attribute its type takes, is no reference: the check reports it.
+//! - A tag is a `hemp-tag` reference ([`TAG_REF_TYPE`], [`ToKind::Hemp`]) from the artifact of the element it is before,
+//!   or in a file the index reads only for its tags from the artifact `file:<location>` ([`FILE_KIND`]).
+
+use std::collections::{BTreeSet, HashMap};
+
+use moqui_lib::node::MNode;
+
+use super::extract::{join_marks, split_marks, ArtifactRow, FileIndex, FileInfo, RefRow, ToKind};
+use crate::hemp::{self, registry, Reference};
+use crate::ArtifactKind;
+
+/// The mark of a tombstone: an item deleted, kept so that a link to it resolves to "removed" (§3.2).
+pub const REMOVED_MARK: &str = "removed";
+
+/// The word that starts the mark of an item's earlier references, `was <reference> <reference>`, the oldest first.
+pub const WAS_MARK: &str = "was";
+
+/// The reference type of a tag in code (§3.4).
+pub const TAG_REF_TYPE: &str = "hemp-tag";
+
+/// The kind of the artifact of a file the index reads only for its tags: `file:<location>`.
+pub const FILE_KIND: &str = "file";
+
+/// The longest summary: `DevArtifact.summary` is `text-medium`.
+pub const SUMMARY_LENGTH: usize = 255;
+
+/// Whether `kind` is the kind of a HEMP file or item.
+#[must_use]
+pub fn is_hemp_kind(kind: &str) -> bool {
+    registry::file_of_kind(kind).is_some() || registry::item_of_kind(kind).is_some()
+}
+
+/// Whether `artifact` is a tombstone.
+#[must_use]
+pub fn is_removed(artifact: &ArtifactRow) -> bool {
+    split_marks(&artifact.marks).contains(&REMOVED_MARK)
+}
+
+/// The references a HEMP item was at before it was moved or renamed (its `was`), each with its component.
+#[must_use]
+pub fn aliases_of(artifact: &ArtifactRow) -> Vec<&str> {
+    split_marks(&artifact.marks)
+        .into_iter()
+        .filter_map(|mark| mark.strip_prefix(WAS_MARK)?.strip_prefix(' '))
+        .flat_map(str::split_whitespace)
+        .collect()
+}
+
+/// Whether an artifact of `kind` is one a link names by its index id (§3.1): an implementation kind a link type of the
+/// registry may point to, or a tagged file. A reference waiting for one resolves when it is added
+/// ([`super::resolve::Resolver::names_of`]).
+#[must_use]
+pub fn is_link_target_kind(kind: &str) -> bool {
+    kind == FILE_KIND
+        || registry::LINKS.iter().any(|link| match link.to {
+            registry::Target::Artifact(kinds) => kinds.contains(&kind),
+            _ => false,
+        })
+}
+
+/// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's `src/`, a
+/// `.qvue`, and client JavaScript (webroot's, and a screen directory's static files). Generated bundles (`*.qvt.*`,
+/// `*.render.js`, `*.min.js`) and webroot's `test/` scripts are not read.
+#[must_use]
+pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
+    let relative = location
+        .strip_prefix("component://")
+        .and_then(|rest| rest.split_once('/'))
+        .map_or(location, |(_, relative)| relative);
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let client_js = || {
+        name.ends_with(".js") && !name.contains(".qvt.") && !name.ends_with(".render.js") && !name.ends_with(".min.js")
+    };
+    match kind {
+        ArtifactKind::Rust => relative.starts_with("src/") && relative.ends_with(".rs"),
+        ArtifactKind::ScreenText => name.ends_with(".qvue") || client_js(),
+        ArtifactKind::Client => !relative.starts_with("test/") && client_js(),
+        _ => false,
+    }
+}
+
+/// `text` with its whitespace made single spaces, cut to [`SUMMARY_LENGTH`] characters (the last an ellipsis when cut).
+#[must_use]
+pub fn summary_of(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= SUMMARY_LENGTH {
+        return text;
+    }
+    let mut cut: String = text.chars().take(SUMMARY_LENGTH - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// The path of a HEMP file under its component's `hemp/` (`story/FulfilOrder.xml`), from its location.
+fn hemp_path<'a>(info: &FileInfo<'a>) -> Option<&'a str> {
+    info.location
+        .strip_prefix("component://")?
+        .split_once('/')?
+        .1
+        .strip_prefix(hemp::HEMP_DIR)?
+        .strip_prefix('/')
+}
+
+/// The rows of one file as they are made.
+struct Rows<'a> {
+    info: &'a FileInfo<'a>,
+    hash: &'a str,
+    origin: &'static str,
+    index: FileIndex,
+}
+
+impl<'a> Rows<'a> {
+    fn new(info: &'a FileInfo<'a>, hash: &'a str, origin: &'static str) -> Self {
+        Self {
+            info,
+            hash,
+            origin,
+            index: FileIndex::default(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn artifact(
+        &mut self,
+        id: String,
+        kind: &str,
+        name: String,
+        short_name: String,
+        at: (u32, u32),
+        summary: &str,
+        parent: Option<String>,
+        marks: &[String],
+    ) {
+        self.index.artifacts.push(ArtifactRow {
+            id,
+            kind: kind.to_string(),
+            name,
+            short_name,
+            component: self.info.component.to_string(),
+            path: self.info.path.to_string(),
+            line: at.0,
+            column: at.1,
+            summary: summary_of(summary),
+            parent,
+            origin: String::new(),
+            marks: join_marks(marks),
+        });
+    }
+
+    fn reference(&mut self, from: &str, to_kind: ToKind, to_name: String, ref_type: &str, at: (u32, u32)) {
+        self.index.refs.push(RefRow {
+            from: from.to_string(),
+            to_kind,
+            to_name,
+            to_scope: String::new(),
+            ref_type: ref_type.to_string(),
+            line: at.0,
+            column: at.1,
+            to_id: None,
+            resolved: false,
+            operation: String::new(),
+            origin: self.origin.to_string(),
+            origin_hash: self.hash.to_string(),
+        });
+    }
+}
+
+/// The artifacts and links of a HEMP XML file. A file of no HEMP kind gives nothing; one with two items of one id is
+/// refused, naming the ids (§3.2: the rows would otherwise keep the later definition).
+pub(super) fn xml_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<FileIndex, String> {
+    let Some(file) = hemp_path(info).and_then(registry::file_of_path) else {
+        return Ok(FileIndex::default());
+    };
+    let path = hemp_path(info).unwrap_or_default().trim_end_matches(".xml");
+    let root = MNode::parse_text(info.path, text).map_err(|err| err.to_string())?;
+    if root.name() != file.root {
+        return Err(format!(
+            "the root element of hemp/{path}.xml is {}, not {}",
+            root.name(),
+            file.root
+        ));
+    }
+    let duplicates = duplicate_ids(&root, file.root);
+    if !duplicates.is_empty() {
+        return Err(format!(
+            "duplicate HEMP ids in {path}: {}",
+            duplicates.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    let mut rows = Rows::new(info, hash, "xml");
+    let reference = Reference {
+        component: Some(info.component.to_string()),
+        path: path.to_string(),
+        id: None,
+    };
+    let file_id = reference.index_id(file.kind, info.component);
+    let summary = root
+        .attribute("title")
+        .filter(|title| !title.is_empty())
+        .or_else(|| first_sentence(&root))
+        .unwrap_or_default();
+    rows.artifact(
+        file_id.clone(),
+        file.kind,
+        reference.to_string(),
+        reference.name().to_string(),
+        (root.line(), root.column()),
+        &summary,
+        None,
+        &[],
+    );
+    let mut walk = Walk {
+        rows,
+        root: file.root,
+        reference,
+    };
+    walk.children(&root, &file_id, file.kind, true);
+    Ok(walk.rows.index)
+}
+
+/// The first sentence of an element's `description`.
+fn first_sentence(node: &MNode) -> Option<String> {
+    let text = node.first_named("description")?.text()?;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = text.split(". ").next().unwrap_or(&text).trim_end_matches('.');
+    (!first.is_empty()).then(|| first.to_string())
+}
+
+/// The id of an item element, as written (an actor's from its name).
+fn item_id(node: &MNode, item: &registry::ItemKind) -> Option<String> {
+    let id = match item.prefix {
+        None => hemp::actor_id(&node.attribute("name")?),
+        Some(_) => node.attribute("id")?.trim().to_string(),
+    };
+    (!id.is_empty()).then_some(id)
+}
+
+/// The ids written more than once in the file of the root element `root`.
+fn duplicate_ids(root: &MNode, root_name: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        for child in node.child_iter() {
+            if let Some(id) = registry::item_of_element(root_name, &child.name()).and_then(|item| item_id(&child, item))
+            {
+                if !seen.insert(id.clone()) {
+                    duplicates.insert(id);
+                }
+            }
+            stack.push(child);
+        }
+    }
+    duplicates
+}
+
+/// The walk of a HEMP file's elements.
+struct Walk<'a> {
+    rows: Rows<'a>,
+    root: &'static str,
+    /// The file's reference, with its component.
+    reference: Reference,
+}
+
+impl Walk<'_> {
+    /// The items among `node`'s children, and with `links` its links, made in the item `from` of the kind `from_kind`.
+    fn children(&mut self, node: &MNode, from: &str, from_kind: &str, links: bool) {
+        for child in node.child_iter() {
+            let element = child.name();
+            if element == "link" {
+                if links {
+                    self.link(&child, from, from_kind);
+                }
+                continue;
+            }
+            match registry::item_of_element(self.root, &element) {
+                Some(item) => match item_id(&child, item) {
+                    Some(id) => self.item(&child, item, id, from),
+                    // an item with no id cannot be named: its own links are left out, the items in it kept
+                    None => self.children(&child, from, from_kind, false),
+                },
+                None => self.children(&child, from, from_kind, links),
+            }
+        }
+    }
+
+    fn item(&mut self, node: &MNode, item: &registry::ItemKind, id: String, parent: &str) {
+        let reference = Reference {
+            id: Some(id.clone()),
+            ..self.reference.clone()
+        };
+        let component = self.rows.info.component;
+        let item_id = reference.index_id(item.kind, component);
+        let removed = node.attribute_is("removed", "true");
+        let mut marks = Vec::new();
+        if removed {
+            marks.push(REMOVED_MARK.to_string());
+        }
+        let was: Vec<String> = node
+            .attribute("was")
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|alias| self.alias(item, alias))
+            .collect();
+        if !was.is_empty() {
+            marks.push(format!("{WAS_MARK} {}", was.join(" ")));
+        }
+        let summary = if removed {
+            REMOVED_MARK.to_string()
+        } else {
+            item_summary(node, item)
+        };
+        self.rows.artifact(
+            item_id.clone(),
+            item.kind,
+            reference.to_string(),
+            id,
+            (node.line(), node.column()),
+            &summary,
+            Some(parent.to_string()),
+            &marks,
+        );
+        if removed {
+            return;
+        }
+        if item.kind == "activity" {
+            self.activity_links(node, &item_id);
+        }
+        self.children(node, &item_id, item.kind, true);
+    }
+
+    /// An earlier reference of an item, with its component: an actor's is an earlier id (`was="Packer"`), any other
+    /// item's a reference (`was="story/Old#a7k2"`).
+    fn alias(&self, item: &registry::ItemKind, alias: &str) -> Option<String> {
+        let component = self.rows.info.component;
+        let reference = if item.prefix.is_none() && !alias.contains(['#', '/']) {
+            Reference {
+                component: Some(component.to_string()),
+                path: self.reference.path.clone(),
+                id: Some(alias.to_string()),
+            }
+        } else {
+            Reference::parse(alias)?.qualified(component)
+        };
+        Some(reference.to_string())
+    }
+
+    /// An activity's `actors` and `detail`, written as attributes.
+    fn activity_links(&mut self, node: &MNode, from: &str) {
+        let component = self.rows.info.component;
+        let at = (node.line(), node.column());
+        if let Some(link) = registry::link_type("actors", "activity") {
+            for actor in node.attribute("actors").unwrap_or_default().split_whitespace() {
+                let (owner, name) = actor.split_once(':').unwrap_or((component, actor));
+                if owner.is_empty() || name.is_empty() {
+                    continue;
+                }
+                let target = Reference {
+                    component: Some(owner.to_string()),
+                    path: "actors".to_string(),
+                    id: Some(hemp::actor_id(name)),
+                };
+                self.rows
+                    .reference(from, ToKind::Hemp, target.to_string(), link.ref_type, at);
+            }
+        }
+        if let (Some(link), Some(detail)) = (
+            registry::link_type("detail", "activity"),
+            node.attribute("detail").and_then(|detail| Reference::parse(&detail)),
+        ) {
+            self.rows.reference(
+                from,
+                ToKind::Hemp,
+                detail.qualified(component).to_string(),
+                link.ref_type,
+                at,
+            );
+        }
+    }
+
+    /// A `<link>` under the item `from`: a reference when its type may be written there and its target is of the
+    /// attribute the type takes.
+    fn link(&mut self, node: &MNode, from: &str, from_kind: &str) {
+        let Some(link) = node
+            .attribute("type")
+            .and_then(|name| registry::link_type(name.trim(), from_kind))
+        else {
+            return;
+        };
+        let component = self.rows.info.component;
+        let reference = node.attribute("ref").filter(|value| !value.trim().is_empty());
+        let artifact = node.attribute("artifact").filter(|value| !value.trim().is_empty());
+        let file = node.attribute("file").filter(|value| !value.trim().is_empty());
+        let target = match (link.to, reference, artifact, file) {
+            (registry::Target::Hemp(_) | registry::Target::Any, Some(reference), None, None) => {
+                Reference::parse(&reference).map(|reference| (ToKind::Hemp, reference.qualified(component).to_string()))
+            }
+            (registry::Target::Artifact(_) | registry::Target::Any, None, Some(artifact), None) => {
+                Some((ToKind::Id, artifact.trim().to_string()))
+            }
+            (registry::Target::File, None, None, Some(file)) => {
+                let file = file.trim().trim_start_matches('/');
+                // a path in the component: no empty, `.` or `..` segment, as a reference's
+                (!file
+                    .split('/')
+                    .any(|segment| segment.is_empty() || segment == "." || segment == ".."))
+                .then(|| (ToKind::Id, format!("{FILE_KIND}:component://{component}/{file}")))
+            }
+            _ => None,
+        };
+        if let Some((to_kind, to_name)) = target {
+            self.rows
+                .reference(from, to_kind, to_name, link.ref_type, (node.line(), node.column()));
+        }
+    }
+}
+
+/// The text of a child element, its whitespace made single spaces.
+fn child_text(node: &MNode, name: &str) -> Option<String> {
+    let text = node.first_named(name)?.text()?;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// An item's summary: an activity's sentence, an actor's name, else its text, label or title.
+fn item_summary(node: &MNode, item: &registry::ItemKind) -> String {
+    match item.kind {
+        "activity" => sentence(node),
+        "actor" => node.attribute("name").unwrap_or_default(),
+        _ => child_text(node, "text")
+            .or_else(|| node.attribute("label").filter(|label| !label.is_empty()))
+            .or_else(|| node.attribute("title").filter(|title| !title.is_empty()))
+            .or_else(|| child_text(node, "description"))
+            .unwrap_or_default(),
+    }
+}
+
+/// An activity as Coarchy reads it: "When all items are picked, Packer packs the shipment." (§3).
+fn sentence(node: &MNode) -> String {
+    let actors: Vec<String> = node
+        .attribute("actors")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(|actor| actor.rsplit(':').next().unwrap_or(actor).to_string())
+        .collect();
+    let actors = match actors.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    let mut sentence = String::new();
+    if let Some(condition) = child_text(node, "condition") {
+        sentence.push_str(condition.trim_end_matches([',', '.']));
+        sentence.push_str(", ");
+    }
+    sentence.push_str(&actors);
+    if let Some(action) = child_text(node, "action") {
+        if !actors.is_empty() {
+            sentence.push(' ');
+        }
+        sentence.push_str(action.trim_end_matches('.'));
+    }
+    let sentence = sentence.trim().to_string();
+    if sentence.is_empty() {
+        sentence
+    } else {
+        format!("{sentence}.")
+    }
+}
+
+/// A board: the artifact `board:<component>:<path>` and a `hemp-drawn` reference for each element linked to a HEMP
+/// item (`hemp:<reference>`, its component always written) or an artifact (`artifact:<index id>`). Deleted elements,
+/// which Excalidraw keeps in the file, are left out.
+pub(super) fn board_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<FileIndex, String> {
+    let Some(path) = hemp_path(info).filter(|path| registry::file_of_path(path).is_some()) else {
+        return Ok(FileIndex::default());
+    };
+    let path = path.trim_end_matches(".excalidraw");
+    let json: serde_json::Value =
+        serde_json::from_str(text).map_err(|err| format!("the board does not read: {err}"))?;
+    let mut rows = Rows::new(info, hash, "json");
+    let reference = Reference {
+        component: Some(info.component.to_string()),
+        path: path.to_string(),
+        id: None,
+    };
+    let kind = "board";
+    let id = reference.index_id(kind, info.component);
+    let summary = if reference.dir() == Some("outline") {
+        format!("layout sketch of {reference}")
+    } else {
+        String::new()
+    };
+    rows.artifact(
+        id.clone(),
+        kind,
+        reference.to_string(),
+        reference.name().to_string(),
+        (1, 1),
+        &summary,
+        None,
+        &[],
+    );
+    let Some(link_type) = registry::link_type("drawn", kind) else {
+        return Ok(rows.index);
+    };
+    let elements = json
+        .get("elements")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    // the line of each link, found in order through the text
+    let mut cursor = 0;
+    for element in elements {
+        let Some(link) = element.get("link").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let line = match serde_json::to_string(link)
+            .ok()
+            .and_then(|quoted| Some((text.get(cursor..)?.find(&quoted)?, quoted.len())))
+        {
+            Some((at, len)) => {
+                let at = cursor + at;
+                cursor = at + len;
+                line_of(text, at)
+            }
+            None => 1,
+        };
+        if element.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
+            continue;
+        }
+        let target = if let Some(reference) = link.strip_prefix(&format!("{}:", hemp::HEMP_SCHEME)) {
+            Reference::parse(reference)
+                .filter(|reference| reference.component.is_some())
+                .map(|reference| (ToKind::Hemp, reference.to_string()))
+        } else {
+            link.strip_prefix(&format!("{}:", hemp::ARTIFACT_SCHEME))
+                .map(str::trim)
+                .filter(|artifact| !artifact.is_empty())
+                .map(|artifact| (ToKind::Id, artifact.to_string()))
+        };
+        if let Some((to_kind, to_name)) = target {
+            rows.reference(&id, to_kind, to_name, link_type.ref_type, (line, 1));
+        }
+    }
+    Ok(rows.index)
+}
+
+/// The 1-based line of byte `at` of `text`.
+fn line_of(text: &str, at: usize) -> u32 {
+    let before = text.get(..at).unwrap_or(text);
+    u32::try_from(before.matches('\n').count() + 1).unwrap_or(u32::MAX)
+}
+
+/// The tags among the comments before each element of an XML file, by the line and column of the element's `<` (§3.4).
+/// An element's tag is its leading tag comments as the lossless layer reads them
+/// (`moqui_lib::xml_edit::comments::tags`), the one definition its `set-tag`, `remove-tag`, remove and move use: the
+/// comments directly before it with no blank line between, not one that starts on the line its previous sibling ends
+/// on; the comments before the root are the root's. Empty unless the text has `hemp:`, so a file with no tag costs one
+/// search, and only the elements a tag comment is directly before are looked at.
+pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
+    use moqui_lib::xml_edit::{comments, Doc, Kind};
+    let mut tags: HashMap<(u32, u32), Vec<Reference>> = HashMap::new();
+    if !text.contains("hemp:") {
+        return tags;
+    }
+    let Ok(doc) = Doc::parse(text) else {
+        return tags;
+    };
+    let mut elements: Vec<usize> = Vec::new();
+    for (index, node) in doc.nodes.iter().enumerate() {
+        if node.kind != Kind::Comment || !comments::is_tag(&doc, index) {
+            continue;
+        }
+        // the element after it among its siblings, if any is
+        let Some(parent) = node.parent else {
+            continue;
+        };
+        let siblings = &doc.nodes[parent].children;
+        let next = siblings
+            .iter()
+            .skip_while(|sibling| **sibling != index)
+            .find(|sibling| doc.nodes[**sibling].kind == Kind::Element);
+        if let Some(element) = next.filter(|element| !elements.contains(element)) {
+            elements.push(*element);
+        }
+    }
+    for element in elements {
+        let Some(written) = comments::tag_refs(&doc, element) else {
+            continue;
+        };
+        let refs = hemp::tag_references(&format!("hemp: {}", written.join(" "))).unwrap_or_default();
+        if refs.is_empty() {
+            continue;
+        }
+        let (line, column) = doc.position(doc.nodes[element].span.start);
+        if let (Ok(line), Ok(column)) = (u32::try_from(line), u32::try_from(column)) {
+            tags.entry((line, column)).or_default().extend(refs);
+        }
+    }
+    tags
+}
+
+/// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`), with
+/// their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
+/// a tag here. Empty unless the text has `hemp:`.
+pub(super) fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
+    if !text.contains("hemp:") {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let line = line.trim();
+        let comment = if let Some(rest) = line.strip_prefix("//") {
+            rest.trim_start_matches(['/', '!'])
+        } else if let Some(rest) = line.strip_prefix("<!--").and_then(|rest| rest.strip_suffix("-->")) {
+            rest
+        } else {
+            continue;
+        };
+        if let Some(refs) = hemp::tag_references(comment).filter(|refs| !refs.is_empty()) {
+            found.push((u32::try_from(at + 1).unwrap_or(u32::MAX), refs));
+        }
+    }
+    found
+}
+
+/// A `hemp-tag` reference from `from` to `reference`.
+pub(super) fn tag_ref(from: &str, reference: &Reference, at: (u32, u32), origin: &str, hash: &str) -> RefRow {
+    RefRow {
+        from: from.to_string(),
+        to_kind: ToKind::Hemp,
+        to_name: reference.to_string(),
+        to_scope: String::new(),
+        ref_type: TAG_REF_TYPE.to_string(),
+        line: at.0,
+        column: at.1,
+        to_id: None,
+        resolved: false,
+        operation: String::new(),
+        origin: origin.to_string(),
+        origin_hash: hash.to_string(),
+    }
+}
+
+/// A file the index reads only for its tags: with at least one, the artifact `file:<location>` and its tags by line;
+/// without, nothing (and no hash: most such files have none).
+pub(super) fn scanned_file(info: &FileInfo<'_>, text: &str) -> FileIndex {
+    let tags = tag_lines(text);
+    if tags.is_empty() {
+        return FileIndex::default();
+    }
+    let hash = &super::hash_of(text);
+    let origin = match info.location.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("rs") => "rust",
+        Some("qvue") => "qvue",
+        _ => "js",
+    };
+    let mut rows = Rows::new(info, hash, origin);
+    let id = format!("{FILE_KIND}:{}", info.location);
+    let name = info.location.rsplit('/').next().unwrap_or(info.location).to_string();
+    rows.artifact(
+        id.clone(),
+        FILE_KIND,
+        info.location.to_string(),
+        name,
+        (1, 1),
+        "",
+        None,
+        &[],
+    );
+    for (line, refs) in tags {
+        for reference in &refs {
+            rows.index.refs.push(tag_ref(&id, reference, (line, 1), origin, hash));
+        }
+    }
+    rows.index
+}
+
+#[cfg(test)]
+#[path = "hemp_tests.rs"]
+mod tests;

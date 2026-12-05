@@ -44,6 +44,19 @@ pub const ROOTS: &[(&str, &str)] = &[
     ("ci", "mr-git-ci.xsd"),
     ("resource", "mr-rest-api.xsd"),
     ("moqui-conf", "mr-moqui-conf.xsd"),
+    // HEMP, the files under a component's hemp/ (plans/Dev-HEMP.md §3).
+    ("business-case", "mr-hemp.xsd"),
+    ("actors", "mr-hemp.xsd"),
+    ("requirements", "mr-hemp.xsd"),
+    ("process-story", "mr-hemp.xsd"),
+    ("experience-story", "mr-hemp.xsd"),
+    ("analysis", "mr-hemp.xsd"),
+    ("screen-outline", "mr-hemp.xsd"),
+    ("data-concept", "mr-hemp.xsd"),
+    ("process-outline", "mr-hemp.xsd"),
+    ("system-interface", "mr-hemp.xsd"),
+    ("test-scenario", "mr-hemp.xsd"),
+    ("implementation-review", "mr-hemp.xsd"),
 ];
 
 /// The digest of one root element's schema.

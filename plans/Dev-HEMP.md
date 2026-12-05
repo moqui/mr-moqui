@@ -1,6 +1,7 @@
 # Dev AIDE by HEMP
 
-2026-11-18, design; reviewed for implementation 2026-12-05; not implemented. This plan makes HEMP the structure of
+2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05 (the schema and the
+link registry, §2.4). This plan makes HEMP the structure of
 [Dev AIDE](archive/design-dev-aide.md): its terms, its process as the menu, Coarchy's screens adapted for the
 requirements work, and a diagram-like overview of a site. It adds to the Dev AIDE design and changes its menu (this
 document's §4; the design's menu is the table in its §1); the decisions D1 to D22 cited here are that design's. The
@@ -202,6 +203,46 @@ mr-boss Insights has flow maps that cite Coarchy's stories
 worklists in a running business. They document operations for the people doing them and stay as they are; Dev AIDE
 cannot depend on mr-boss, and its stories are requirements for building. A flow map may later be made from a story,
 once, as a copy (H19).
+
+### 2.4 Found in planning the implementation (2026-12-05)
+
+The schema is `fw/xsd/mr-hemp.xsd` and the link registry `crates/moqui-devkit/src/hemp/registry.rs`, with the reference
+form of §3.1 in `crates/moqui-devkit/src/hemp/mod.rs`; later code reads those, not this document's tables. Reading the
+tree for the implementation also found:
+
+- **Tags need edits the XML layer lacks.** `Op::Insert` refuses a position before the root, a `Locator` names only
+  elements, `comments.rs` only reads, and `Remove` and `Move` leave an element's leading comment behind. P0 adds a
+  comment before the root, setting or replacing an element's `hemp:` tag, and Remove and Move that carry an element's
+  leading comments.
+- **A reference query is answered in more places than three**: `MemoryIndex::refs` and its `RefTable`, the rows
+  (`index::refs`, `refs_of_ids`), another project's `ProjectIndex` (a memory index), the autodoc's `DocIndex`
+  (`MemorySource`, `DbSource`), the `artifact` tool's `Source` (`DA/src/agent/artifact.rs`), and `moqui refs --server`.
+  The type filter and the trace are written once against a `DocIndex`-like trait, and the tool and the CLI call it.
+- **Lookups are fuzzy**: `named` falls back to the best match of `find`. The trace and `--hemp` look up exactly and
+  offer candidates only.
+- The `artifact` tool's `refs` takes 200 with a count and no `truncated`, which it gains.
+- **The language server renames only fields, services, form fields and parameters** (`rename_target` in
+  `crates/moqui-host/src/lsp_rename.rs`). H32's rewrite is for those: the `hemp-maps` links and a service's links and
+  tags, with `safety_scan` accepting the HEMP files and boards it rewrote. Screens and entities have no rename there;
+  HEMP's own Rename and Move (P2) cover HEMP files.
+- `moqui check` collects only `.xml` files: `--hemp` also collects boards and the tagged `.rs`, `.qvue` and `.js`
+  files.
+- `kind_of` makes a `.js` file anywhere a script, so `hemp/` is matched first. `hemp/supporting/` and the image
+  directories stay unread.
+- The rows' `apply` lets the later of two definitions of one id win. A HEMP duplicate is refused by the extractor
+  before any row is written.
+- Summaries are not cut today (only `description()`, at 160 characters); an activity's is cut to 255.
+- The HEMP root names (`actors`, `requirements`, `analysis`) are generic, so the schema check applies the HEMP roots
+  only to files under `hemp/`.
+- §4's list of what names the old paths also needs `webroot/test/acceptance/client/ThemeLayout.spec.js`,
+  `crates/moqui-tui/src/components/artifact_browser_tests.rs`, `DA/screen/DevAide/{Entities,Services}/EditTui.xml`,
+  `Screens/DesignTui.xml`, `DevAideBrowser.js`, `test/client/pages/DevAide.page.js`, the recipes `add-picklist`,
+  `add-status-flow`, `list-and-detail` and `spec-from-try`, and `test/agent/dev.agent.js`.
+- The one-operation-per-submit services follow `edit_file` in `DA/src/screens.rs` (read, apply through the XML layer,
+  `save_text`), not the guided editors, which stage edits in buffers (`DA/src/buffers.rs`) until Save.
+- The book's figures as boards are made in P4 with the Boards screen, so that they are drawn and exported with the
+  tool; until then the chapters show SVGs converted from the original OmniGraffle sheets ("New Artifact Flow" and
+  "Group Milestone Wireframe" in `diagrams/HempArtifactAndExampleDiagrams.graffle`).
 
 ---
 

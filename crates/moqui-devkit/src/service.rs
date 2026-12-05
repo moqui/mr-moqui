@@ -411,18 +411,20 @@ fn get_artifact(
     }))
 }
 
-/// `get#ArtifactRefs`: what uses an artifact (`direction` in) or what it uses (out). Out: `refs`, `indexStamp`.
-/// Parameter IDs include incoming field-map references to a service's declared input parameter.
+/// `get#ArtifactRefs`: what uses an artifact (`direction` in) or what it uses (out), of the reference types `refType`
+/// when given (a type, or a prefix ending in `-`: `hemp-`). Out: `refs`, `indexStamp`. Parameter IDs include incoming
+/// field-map references to a service's declared input parameter.
 fn get_artifact_refs(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let direction = crate::index::Direction::parse(&text_in(parameters, "direction"));
     let (id, kinds) = (text_in(parameters, "artifactId"), list_in(parameters, "kinds"));
+    let ref_type = text_in(parameters, "refType");
     Ok(read_index(parameters, facade, false, |project, out| {
         let found = match project {
-            Some(project) => Some(project.refs(&id, direction, &kinds)),
-            None => with_index(|factory| crate::index::refs(factory, &id, direction, &kinds)),
+            Some(project) => Some(project.refs(&id, direction, &kinds, &ref_type)),
+            None => with_index(|factory| crate::index::refs_typed(factory, &id, direction, &kinds, &ref_type)),
         };
         if let Some(found) = found {
             out.insert("refs".to_string(), json_value(&found));

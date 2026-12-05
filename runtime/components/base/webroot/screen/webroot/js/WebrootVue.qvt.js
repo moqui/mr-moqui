@@ -8272,7 +8272,14 @@
             renderKey() { this.render(); },
             diagramTheme() { this.zoom.open = false; this.drawDiagrams(this.text); }
         },
-        mounted() { this.render(); },
+        // the page's #hash names a heading: scrolled to after the first render at an address and on each hash change
+        mounted() {
+            this.scrolledFor = null;
+            this.onHashChange = () => this.scrollToHash();
+            root.addEventListener("hashchange", this.onHashChange);
+            this.render();
+        },
+        beforeUnmount() { root.removeEventListener("hashchange", this.onHashChange); },
         methods: {
             render() {
                 const text = this.text;
@@ -8283,7 +8290,13 @@
                     this.failed = false;
                     this.html = md.sanitize(root.DOMPurify, out.html);
                     this.$emit("outline", out.outline);
-                    this.$nextTick(() => { this.drawDiagrams(text); this.$emit("rendered", this.$el); });
+                    this.$nextTick(() => {
+                        this.drawDiagrams(text);
+                        this.$emit("rendered", this.$el);
+                        // the first render at this address (a new text at a new address too: a link to another page's heading)
+                        const here = root.location ? root.location.href : "";
+                        if (here !== this.scrolledFor) { this.scrolledFor = here; this.scrollToHash(); }
+                    });
                 }, (err) => { console.warn("m-markdown: Marked or DOMPurify did not load", err); this.failed = true; });
             },
             // each mermaid fence drawn on its own, so one that does not parse stays as its text (with a warning) and the rest are drawn
@@ -8312,6 +8325,16 @@
             scrollTo(id) {
                 const el = this.$el && this.$el.querySelector ? this.$el.querySelector('[id="' + String(id).replace(/["\\]/g, "") + '"]') : null;
                 if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                return !!el;
+            },
+            // the heading the page's #hash names, by its id as rendered or by its words (#business-case, from a link on another
+            // page, is md-business-case); nothing when no heading of this text has it
+            scrollToHash() {
+                const hash = root.location && root.location.hash ? root.location.hash.slice(1) : "";
+                if (!hash) return false;
+                let words = hash;
+                try { words = decodeURIComponent(hash); } catch (e) { /* the hash as it is */ }
+                return this.scrollTo(words) || this.scrollTo(this.headingPrefix + moqui.markdown.slug(words));
             },
             // a drawn diagram opens in m-diagram-zoom: its corner button fit, a click on it at 100% where clicked; the
             // title is the heading above it

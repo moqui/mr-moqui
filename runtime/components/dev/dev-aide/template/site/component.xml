@@ -5,7 +5,8 @@
     screen-extend/               a file at the path of an app's screen: a form field, a list column, a widget
     data/@Class@SeedData.xml     seed data: enumerations, status items, settings
     service/@Class@.secas.xml    rules on the apps' services
-    test/                        specs (./moq test @component@) -->
+    test/                        specs (./moq test @component@)
+    hemp/                        the requirements and designs, starting with the summary story (story/Summary.xml) -->
 <component xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd"
         name="@component@" version="1.0.0">@depends@
 </component>

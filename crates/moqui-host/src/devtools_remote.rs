@@ -273,7 +273,7 @@ impl Remote {
     }
 
     pub fn uses(&self, id: &str) -> Vec<(PathBuf, u32)> {
-        self.refs(id, "in")
+        self.refs(id, "in", "")
             .map(|answer| {
                 answer["refs"]
                     .as_array()
@@ -290,12 +290,14 @@ impl Remote {
             .unwrap_or_default()
     }
 
-    /// The `refs` answer of the artifact tool: `{artifact, direction, count, refs: [{how, file, line, artifact | name}]}`.
-    pub fn refs(&self, id: &str, direction: &str) -> Result<Json, Error> {
-        self.call(
-            "artifact",
-            json!({ "action": "refs", "id": id, "direction": direction }),
-        )
+    /// The `refs` answer of the artifact tool: `{artifact, direction, count, truncated, refs: [{how, file, line,
+    /// artifact | name}]}`, of the reference types `ref_type` when not empty.
+    pub fn refs(&self, id: &str, direction: &str, ref_type: &str) -> Result<Json, Error> {
+        let mut args = json!({ "action": "refs", "id": id, "direction": direction });
+        if !ref_type.is_empty() {
+            args["refType"] = json!(ref_type);
+        }
+        self.call("artifact", args)
     }
 
     /// [`Remote::refs`] of every artifact the local file `path` defines.
@@ -303,17 +305,18 @@ impl Remote {
     /// # Errors
     ///
     /// Returns the server's error, or that the file is in no component.
-    pub fn file_refs(&self, path: &Path, direction: &str) -> Result<Json, Error> {
+    pub fn file_refs(&self, path: &Path, direction: &str, ref_type: &str) -> Result<Json, Error> {
         let file = self.file_arg(path).ok_or_else(|| {
             Error::new(format!(
                 "{} is in no component (no component.xml above it)",
                 path.display()
             ))
         })?;
-        self.call(
-            "artifact",
-            json!({ "action": "refs", "file": file, "direction": direction }),
-        )
+        let mut args = json!({ "action": "refs", "file": file, "direction": direction });
+        if !ref_type.is_empty() {
+            args["refType"] = json!(ref_type);
+        }
+        self.call("artifact", args)
     }
 
     pub fn find(&self, text: &str, kinds: &[String], limit: usize) -> Vec<Target> {

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The data statements of the HEMP book's appendix about tasks (dev-aide/book/Examples.md#data-statement),
+        each with its data mapping in parenthesis as the book writes it. The entities are Mantle's; nothing was made for
+        these statements, so they have no implements links. No activity of the story speaks of sub-tasks.</description>
+    <statement id="d2d4o">
+        <text>Task is a low-level work effort. (WorkEffort with workEffortTypeEnumId = Task)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+    </statement>
+    <statement id="dhyg2">
+        <text>Task can be assigned to Contributor Group. (WorkEffortParty)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
+    </statement>
+    <statement id="d00v8">
+        <text>Task can be assigned to Contributor. (WorkEffortParty)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amwzl"/>
+    </statement>
+    <statement id="dkb5f">
+        <text>Task has Contributor and Group assignment history. (WorkEffortParty via fromDate and thruDate)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn"/>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc"/>
+    </statement>
+    <statement id="dobzz">
+        <text>Task can be associated with Milestone. (WorkEffortAssoc with workEffortAssocTypeEnumId = Milestone)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#agxzp"/>
+    </statement>
+    <statement id="d0jrk">
+        <text>Task has an estimated work time and actual work time. (WorkEffort.estimatedWorkTime,
+            WorkEffort.actualWorkTime)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+    </statement>
+    <statement id="dvbcg">
+        <text>Task has a priority and due date. (WorkEffort.priority, WorkEffort.estimatedCompletionDate)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+    </statement>
+    <statement id="dpwyi">
+        <text>Task has a status. (WorkEffort.statusId)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+    </statement>
+    <statement id="d96bw">
+        <text>Task has a name and description. (WorkEffort.workEffortName, WorkEffort.description)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+    </statement>
+    <statement id="dp6g9">
+        <text>Task has a type/purpose. (WorkEffort.purposeEnumId)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+    </statement>
+    <statement id="dkd25">
+        <text>Task is part of a Project. (Task WorkEffort.rootWorkEffortId = Project workEffortId)</text>
+        <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+    </statement>
+    <statement id="dzten">
+        <text>Task has one or more sub-tasks. (Sub-task WorkEffort.parentWorkEffortId = Task workEffortId)</text>
+    </statement>
+</data-concept>

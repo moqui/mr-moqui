@@ -438,6 +438,10 @@ fn widget_templates_are_read_and_an_include_resolves_to_one() {
     assert!(locate_in("c", root, Path::new("/tmp/t/template/W.xml")).is_some());
     assert!(locate_in("c", root, Path::new("/tmp/t/template/W.html.ftl")).is_none());
     assert!(locate_in("c", root, Path::new("/tmp/t/screen/A.qvue")).is_none());
+    // the index reads a `.qvue` only for its HEMP tags (plans/Dev-HEMP.md §3.4), which the editors' answer leaves out
+    let qvue = locate_in_with("c", root, Path::new("/tmp/t/screen/A.qvue"), true).expect("read for its tags");
+    assert_eq!(extract::file_kind_at(qvue.kind, &qvue.location), Some("code"));
+    assert!(locate_in_with("c", root, Path::new("/tmp/t/screen/A.html.ftl"), true).is_none());
 }
 
 #[test]

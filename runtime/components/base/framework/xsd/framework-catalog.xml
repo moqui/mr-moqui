@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <system systemId="http://moqui.org/xsd/mr-git-eca.xsd" uri="mr-git-eca.xsd"/>
     <system systemId="http://moqui.org/xsd/mr-entity-definition.xsd" uri="mr-entity-definition.xsd"/>
     <system systemId="http://moqui.org/xsd/mr-entity-eca.xsd" uri="mr-entity-eca.xsd"/>
+    <system systemId="http://moqui.org/xsd/mr-hemp.xsd" uri="mr-hemp.xsd"/>
 
     <system systemId="http://moqui.org/xsd/mr-moqui-conf.xsd" uri="mr-moqui-conf.xsd"/>
 
