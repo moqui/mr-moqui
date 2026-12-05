@@ -699,8 +699,8 @@ impl Walk<'_> {
         }
     }
 
-    /// A followed link that resolves to nothing: not verifiable when its component is not loaded or not told by its
-    /// name, else broken.
+    /// A followed link that resolves to nothing: broken when its target's owner is loaded, else not verifiable, by the
+    /// rule the check uses ([`super::owner::target_loaded`]).
     fn unresolved(&mut self, entry: &RefEntry) {
         let found = self.dangling(entry);
         let key = (
@@ -712,9 +712,9 @@ impl Walk<'_> {
         if !self.unresolved_seen.insert(key) {
             return;
         }
-        match found.component.as_deref() {
-            Some(name) if self.index.loaded(name) => self.broken.push(found),
-            _ => self.unverifiable.push(found),
+        match super::owner::target_loaded(self.index, &entry.to_kind, &entry.to_name) {
+            Some(true) => self.broken.push(found),
+            Some(false) | None => self.unverifiable.push(found),
         }
     }
 
