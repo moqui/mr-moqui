@@ -81,6 +81,8 @@ along with this software (see the LICENSE.md file). If not, see
                 text="@hemp-review Compare the service built from the process outline I have open with the outline, and list the differences."/>
         <assist-prompt label="Review this interface's service" screen="dev/TechnicalDesign/SystemInterfaces"
                 text="@hemp-review Compare the service built from the system interface I have open with the interface, and list the differences."/>
+        <assist-prompt label="Review what was built for this story" screen="dev/Review"
+                text="@hemp-review Compare what was built for the story I have open with its designs, activity by activity, and list the differences, with its scenario's steps that have no written feature."/>
     </shell-providers>
     <widgets>
         <subscreens-panel id="dev-aide-app" type="popup"/>
