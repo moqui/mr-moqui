@@ -65,7 +65,7 @@ static START_IMAGES: LazyLock<Mutex<HashMap<(usize, usize), CodeImage>>> = LazyL
 
 /// `js.eval(text)` of a fixed framework text a runtime runs as it starts. The first runtime of the process compiles it
 /// and keeps its image; each later one loads the image, with no parse. Parsing these texts was most of a start
-/// (plans/Profiling2.md, Round 50 C4). The code is static, named `<input>`, as `eval` makes it.
+/// (plans/archive/Profiling2.md, Round 50 C4). The code is static, named `<input>`, as `eval` makes it.
 pub(super) fn eval_start(js: &mut impl Js, text: &'static str) -> Result<Value, RuntimeError> {
     let at = (text.as_ptr() as usize, text.len());
     let kept = moqui_lib::sync::lock(&START_IMAGES).get(&at).cloned();

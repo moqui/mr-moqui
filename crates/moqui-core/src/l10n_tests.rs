@@ -691,7 +691,7 @@ fn chinese_catalog_files_match_the_message_keys() {
 }
 
 /// As Java's template, a `<set value>` (a GString there) is not localized, in a body of only sets (the native plan)
-/// or in a larger one, while a message is (plans/Profiling3.md W14, D1).
+/// or in a larger one, while a message is (plans/archive/Profiling3.md W14, D1).
 #[test]
 fn a_set_value_is_not_localized_and_a_message_is() {
     let context = entity_context();

@@ -616,7 +616,8 @@ fn call_method(binder: &Rc<Binder>, method: &'static Method, scope: &mut Scope<'
                 let passes_context =
                     (0..method.args.len()).any(|index| matches!(args.get(index), Some(Arg::WholeContext)));
                 // The tracked values are written back now; the body reads the context from the stack itself, the whole
-                // of it or only what it needs (a service call's declared in-parameters, plans/Profiling3.md W2).
+                // of it or only what it needs (a service call's declared in-parameters,
+                // plans/archive/Profiling3.md W2).
                 if passes_context {
                     ops.flush(FlushBefore::Keep)?;
                 }

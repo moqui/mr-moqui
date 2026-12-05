@@ -377,8 +377,8 @@ fn a_builder_changes_in_place_and_an_in_map_of_the_context_passes_it() {
 }
 
 /// An in-map of the context reads only the declared in-parameters for a service that validates its input
-/// (plans/Profiling3.md W2): a list the script just built arrives, a default still sees the caller's names, and an
-/// undeclared name does not reach the body, while a service that does not validate still gets every name.
+/// (plans/archive/Profiling3.md W2): a list the script just built arrives, a default still sees the caller's names, and
+/// an undeclared name does not reach the body, while a service that does not validate still gets every name.
 #[test]
 fn an_in_map_of_the_context_passes_the_declared_names_or_all_without_validation() {
     let (_facade, ctx) = inline_context();
@@ -1013,9 +1013,9 @@ fn tx_commit_rules_run_under_the_authorization_of_their_call() {
     assert_eq!(medium(&facade, "RULE-OPEN"), None);
 }
 
-/// A bare name read often in a script is bound on the global object (plans/Profiling3.md S2): what the script writes
-/// to it is on the stack after the run and when `context` reads it meanwhile, a service the script calls does not see
-/// it (its own context), the binding has its value again after the call, and `delete context.name` unbinds it.
+/// A bare name read often in a script is bound on the global object (plans/archive/Profiling3.md S2): what the script
+/// writes to it is on the stack after the run and when `context` reads it meanwhile, a service the script calls does
+/// not see it (its own context), the binding has its value again after the call, and `delete context.name` unbinds it.
 #[test]
 fn a_bound_name_writes_back_and_stays_out_of_a_nested_run() {
     let (_facade, ctx) = inline_context();

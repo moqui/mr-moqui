@@ -1,6 +1,6 @@
 # Transaction cache
 
-Archived 2026-11-08: its live status, what remains and the ideas are in [Profiling2](../Profiling2.md); this file is the record.
+Archived 2026-11-08: its live status, what remains and the ideas went to [Profiling2](Profiling2.md), and since 2026-12-05 are in [Profiling4](../Profiling4.md); this file is the record.
 
 Status 2026-11-06: Phases 0 to 6 built, 45 application services on the cache (Round 23), view reads shadowed instead of flushed (Round 24), distinct reads and the shared payment and shipment services (Round 25), 13 more with the Mantle operations timed on an external Postgres (Round 26), and shadows of up to 10,000 rows as arrays (Round 27), Phase 6 as a first profiling pass: the module move, D1's instruments, strict and census modes, the round-trip count, the authorization reads, `tx_cache_speed`, G1 to G8, D6's commit batch, D2 to D5's reads, S1 to S5 on the cache, a first pass of F1 to F5, and the guide ([Services](../../docs/logic/Services.md#transaction-cache)). [Results](#results) has the censuses and the numbers; [Profiling, Rounds 14 to 27](Profiling.md#round-27-large-shadows-as-arrays-a-profile-of-the-mantle-operations-and-the-script-engines-compile-and-heap-check) the profiles and the tuning. Each transaction is an `AT_TRANSACTION` telemetry span with the cache's counts ([Monitoring](../../docs/tools/Monitoring.md)).
 

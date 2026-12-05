@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The JavaScript sampling profiler (plans/Profiling2.md, R53): where the interpreter's time goes by script function
-//! and line, which a native profile cannot show.
+//! The JavaScript sampling profiler (plans/archive/Profiling2.md, R53): where the interpreter's time goes by script
+//! function and line, which a native profile cannot show.
 //!
 //! Off unless `MOQUI_JS_SAMPLE` names a file. Then one thread sets a flag about every millisecond, each runtime samples
 //! on it from its start (quickjs-oxide's `Runtime::start_sampling`: the next poll that finds the flag set counts the

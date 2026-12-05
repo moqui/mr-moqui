@@ -235,14 +235,14 @@ pub struct ServiceDef {
     /// `<actions>` XML, or empty when the service has none.
     pub actions: String,
     pub action_source: Option<moqui_lib::error::SourceLocation>,
-    /// `actions` prepared at its first run (plans/Profiling3.md W1). It belongs to `actions` as it was made.
+    /// `actions` prepared at its first run (plans/archive/Profiling3.md W1). It belongs to `actions` as it was made.
     pub actions_prepared: crate::script::PreparedActions,
     pub authenticate: Authenticate,
     pub authz_action: Option<String>,
     pub validate_input: bool,
     pub transaction: TransactionAttribute,
     /// Whether the definition has a `transaction` attribute: one with none begins its transaction with the cache when
-    /// `service-facade@tx-cache` is on (plans/Profiling3.md S1, D3).
+    /// `service-facade@tx-cache` is on (plans/archive/Profiling3.md S1, D3).
     pub transaction_declared: bool,
     /// `no-tx-cache`: flush and stop the transaction cache in place before the service runs.
     pub no_tx_cache: bool,
@@ -266,7 +266,7 @@ pub struct ServiceDef {
     pub implements: Vec<ImplementRef>,
     /// The in-parameters with `auto-parameters` expanded, made at the first call (see `validate::declared_in`).
     pub expanded_in: super::validate::ExpandedParams,
-    /// The out-parameters expanded, as `expanded_in` (plans/Profiling3.md W4).
+    /// The out-parameters expanded, as `expanded_in` (plans/archive/Profiling3.md W4).
     pub expanded_out: super::validate::ExpandedParams,
 }
 
@@ -858,7 +858,7 @@ fn names_in_dir(root: &Path, dir: &Path, names: &mut BTreeSet<String>) {
 
 /// The service names a file held when it was last read for [`names_in_file`], by path: its modification time and length,
 /// and the names. A screen that lists the known services reads every service file on each render otherwise (Artifact
-/// Stats asked twice a render, 36 ms each, plans/Profiling2.md R53).
+/// Stats asked twice a render, 36 ms each, plans/archive/Profiling2.md R53).
 type FileNames = (std::time::SystemTime, u64, Arc<Vec<String>>);
 static FILE_NAMES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, FileNames>>> =
     std::sync::LazyLock::new(Default::default);

@@ -109,7 +109,7 @@ sqlite = ["dep:rusqlite"]
 # moqui_core::testing, the in-memory entity facade, and the test helpers of the crates on this one (moqui-llm,
 # moqui-git, moqui-mail).
 test-support = ["moqui-entity/test-support"]
-# The script engine's inline-cache counters (plans/Profiling3.md M6), for `script::engine_counters`. Slower: a
+# The script engine's inline-cache counters (plans/archive/Profiling3.md M6), for `script::engine_counters`. Slower: a
 # measuring build only.
 ic-stats = ["quickjs-oxide/ic-stats"]
 

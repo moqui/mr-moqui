@@ -171,7 +171,7 @@ fn script_speed() {
     if wanted("cold") {
         cold(&factory, &root, &sizes);
     }
-    // opt-in: only when JS_SPEED_ONLY names it (plans/Profiling3.md M4)
+    // opt-in: only when JS_SPEED_ONLY names it (plans/archive/Profiling3.md M4)
     if only.split(',').any(|one| one.trim() == "threads") {
         threads(&factory, &root, &sizes);
     }
@@ -215,7 +215,7 @@ fn section(label: &str, sizes: &Sizes, calls: usize, body: impl Fn(&mut Rows, us
         body(&mut rows, calls);
     }
     rows.print();
-    // the collector's counts and, in an `ic-stats` build, the inline caches (plans/Profiling3.md M6)
+    // the collector's counts and, in an `ic-stats` build, the inline caches (plans/archive/Profiling3.md M6)
     let counters = script::engine_counters(8);
     if !counters.is_empty() {
         println!(
@@ -530,7 +530,7 @@ fn services(rows: &mut Rows, calls: usize) {
         &[("textIn1", Value::string("foo"))],
     );
     run(rows, "find#Cached (10 cached finds)", &name("find#Cached"), &[]);
-    // rows the size of the work (plans/Profiling3.md M3)
+    // rows the size of the work (plans/archive/Profiling3.md M3)
     run(
         rows,
         "body#Large (a 5 KB body, three sets run)",
@@ -595,7 +595,7 @@ fn screens(rows: &mut Rows, calls: usize, factory: &Arc<ExecutionContextFactory>
     }
 }
 
-/// The per-call paths on several threads at once (plans/Profiling3.md M4): `JS_SPEED_THREADS` (default
+/// The per-call paths on several threads at once (plans/archive/Profiling3.md M4): `JS_SPEED_THREADS` (default
 /// `1,2,4,8,16`) thread counts, each thread with its own entered context and script runtime. The time is the slowest
 /// thread's, so a row that scales keeps its us/call falling as the count doubles.
 fn threads(factory: &Arc<ExecutionContextFactory>, root: &str, sizes: &Sizes) {

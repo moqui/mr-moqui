@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The render and operation profiles (plans/Profiling2.md, Round 53; plans/Profiling3.md M1): where one screen
-//! render's or one service call's time goes, by phase, with counts of what it did.
+//! The render and operation profiles (plans/archive/Profiling2.md, Round 53; plans/archive/Profiling3.md M1): where one
+//! screen render's or one service call's time goes, by phase, with counts of what it did.
 //!
 //! Each is off unless its variable names a file: `MOQUI_RENDER_PROFILE` for each outermost screen render job, and
 //! `MOQUI_OP_PROFILE` for each outermost service call that is not inside a render (a job, a REST call, a service a
