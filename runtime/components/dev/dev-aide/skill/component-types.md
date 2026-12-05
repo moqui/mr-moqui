@@ -10,11 +10,11 @@ sections:
   kinds: The kinds and what each starts with
 ---
 ## Kinds
-- Site: what one site adds and changes (extend-entity, screen-extend, seed data, rules); Home creates one.
-- App: a root under apps with its menu, artifact group, entity file and screens, and a REST API; Home's New component
+- Site: what one site adds and changes (extend-entity, screen-extend, seed data, rules); Repositories creates one.
+- App: a root under apps with its menu, artifact group, entity file and screens, and a REST API; Repositories' Create component
   (or ./moq component-create) makes one from the component template, runtime/components/dev/template. Kind "Screens
   only" leaves out the REST API, "REST API only" the screens; "Dev only" puts it in runtime/components/dev.
-- The other kinds, from the template's kinds/ (Home's New component, or ./moq component-create --kind):
+- The other kinds, from the template's kinds/ (Repositories' Create component, or ./moq component-create --kind):
   - Data only (data): seed and demo data files, no screens, services or code.
   - Native (native): Cargo.toml and src/lib.rs with submit_component! and a type="rust" service; ./moq build links it.
   - Theme (theme): a ScreenTheme of the /qapps shell on the Default theme, its style sheet and a color scheme.

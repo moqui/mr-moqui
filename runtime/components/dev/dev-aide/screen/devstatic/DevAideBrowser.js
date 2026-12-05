@@ -233,9 +233,9 @@
                 const id = encodeURIComponent(artifact.id);
                 const links = [];
                 if (artifact.url) links.push({ label: moqui.l10n.localize("Open in Text"), href: artifact.url });
-                if (artifact.kind === "service") links.push({ label: "Try", href: "/qapps/dev/Services/Edit?artifact=" + id });
-                if (artifact.kind === "entity" || artifact.kind === "view-entity") links.push({ label: "Data", href: "/qapps/dev/Entities/Edit?artifact=" + id });
-                if (artifact.kind === "screen" && artifact.rootId) links.push({ label: "Preview", href: "/qapps/dev/Screens/Design?rootId=" + encodeURIComponent(artifact.rootId) +
+                if (artifact.kind === "service") links.push({ label: "Try", href: "/qapps/dev/Implementation/Services/Edit?artifact=" + id });
+                if (artifact.kind === "entity" || artifact.kind === "view-entity") links.push({ label: "Data", href: "/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=" + id });
+                if (artifact.kind === "screen" && artifact.rootId) links.push({ label: "Preview", href: "/qapps/dev/Implementation/Screens/Design?rootId=" + encodeURIComponent(artifact.rootId) +
                     "&path=" + encodeURIComponent(artifact.relativePath || "") });
                 links.push({ label: "List view", href: "/qapps/dev/Artifacts/Refs?artifactId=" + id });
                 links.push({ label: "Doc", href: "/qapps/dev/Artifacts/Doc?artifactId=" + id });

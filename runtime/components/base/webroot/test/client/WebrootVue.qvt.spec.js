@@ -343,7 +343,7 @@ feature("routed shell menu items activate once from the keyboard", {
             // The slices end at the first closing tag: a nested q-btn in the menu button would cut it short, so say so.
             const opened = (template.match(/<q-btn\\b/g) || []).length, closed = (template.match(/<\\/q-btn>/g) || []).length;
             if (start < 0 || crumbs < 0 || opened !== closed) throw new Error('the shell navigation markup changed: update this fixture');
-            window.menu = { subscreens: [{ name: 'Home', title: 'Home', pathWithParams: '/qapps/dev/Home' }] };
+            window.menu = { subscreens: [{ name: 'Overview', title: 'Overview', pathWithParams: '/qapps/dev/Overview' }] };
             window.visits = []; window.vueErrors = []; window.enterPrevented = [];
             const app = Vue.createApp({ template, data() { return { appScreenMenu: window.menu, headerTitle: 'Dev AIDE', handheld: false,
                 breadcrumbStart: 0, navMenuList: [
@@ -366,10 +366,10 @@ feature("routed shell menu items activate once from the keyboard", {
             page.locator("#m-app-screens").click()
         }
         openMenu()
-        assert.equal(page.locator(".q-menu a").evaluate(item => item.getAttribute("href")), "/qapps/dev/Home")
+        assert.equal(page.locator(".q-menu a").evaluate(item => item.getAttribute("href")), "/qapps/dev/Overview")
         page.locator(".q-menu a").press("Enter")
         assert.deepEqual(page.evaluate(() => ({ visits, vueErrors, enterPrevented })),
-            { visits: ["/qapps/dev/Home"], vueErrors: [], enterPrevented: [true] })
+            { visits: ["/qapps/dev/Overview"], vueErrors: [], enterPrevented: [true] })
         assert.equal(page.locator(".q-menu").count(), 0)
         openMenu()
         page.locator(".q-menu a").press("Space")

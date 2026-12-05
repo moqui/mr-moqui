@@ -1,4 +1,4 @@
-// The screen builder's terminal twin (screen/DevAide/Screens/DesignTui.xml, plans/archive/design-dev-aide.md D14): an intent on
+// The screen builder's terminal twin (screen/DevAide/Implementation/Screens/DesignTui.xml, plans/archive/design-dev-aide.md D14): an intent on
 // the selected element is staged on the screen's file and nothing is written, and the twin's one tui render (its own tui
 // texts: the tabs, the outline tree, the preview) shows the outline, the element's properties from the schema digest
 // and its intents; an upstream screen in extension mode stages its edits in the site's screen-extend, at the element's
@@ -24,7 +24,7 @@ const setting = value => {
         ec.artifactExecution.enableAuthz()
     }
 }
-const edit = (twin, parameters) => twin.render("Screens/DesignTui/designEdit", Object.assign({page: PAGE}, parameters), "post")
+const edit = (twin, parameters) => twin.render("Implementation/Screens/DesignTui/designEdit", Object.assign({page: PAGE}, parameters), "post")
 const staged = files =>
     ec.service
         .sync()
@@ -73,7 +73,7 @@ feature(
                 .call().view
             const text = staged([{rootId: view.base.rootId, path: view.base.path}]).files[0].text
             // the label went in after the first: the form is element 3.3 now
-            const r = twin.renderMode("tui").render("Screens/DesignTui", {page: PAGE, tab: "design", node: "3.3"}, null)
+            const r = twin.renderMode("tui").render("Implementation/Screens/DesignTui", {page: PAGE, tab: "design", node: "3.3"}, null)
             const removed = edit(dev(), {node: "3.1", intent: "remove"})
             const afterRemove = staged([{rootId: view.base.rootId, path: view.base.path}]).files[0].text
             fixture().discard(NOTE)
@@ -261,7 +261,7 @@ feature("Save writes a throw-away root's staged screen file", {
             })
             .call()
         f.guard(NOTE, ROOT)
-        const saved = dev().render("Screens/DesignTui/saveBuffer", {page: PAGE}, "post")
+        const saved = dev().render("Implementation/Screens/DesignTui/saveBuffer", {page: PAGE}, "post")
         return {disk, saved, text: f.read(ROOT, "screen/Fixture.xml"), pending: staged().pending}
     },
     then({disk, saved, text, pending}) {

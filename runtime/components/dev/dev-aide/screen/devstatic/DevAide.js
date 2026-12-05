@@ -237,7 +237,7 @@
     devAide.openInBuilder = (ref) => {
         const other = (ref && ref.other) || ref || {};
         if (!other.rootId || !other.relativePath) return;
-        root.location.href = "/qapps/dev/Screens/Design?rootId=" + encodeURIComponent(other.rootId) + "&path=" + encodeURIComponent(other.relativePath);
+        root.location.href = "/qapps/dev/Implementation/Screens/Design?rootId=" + encodeURIComponent(other.rootId) + "&path=" + encodeURIComponent(other.relativePath);
     };
     // The views offered for a file: Text first (named by a view of its extension that says how), then each spec whose
     // roots take the file's root element.
@@ -302,11 +302,17 @@
         const path = text.slice(at + "/Artifacts/Doc/".length).split(/[?#]/)[0];
         return /\.md$/.test(path) ? decodeURIComponent(path) : null;
     };
-    // The Workspace's transitions from the path of a Dev AIDE page (/qapps/dev/Entities/Edit -> /qapps/dev/Workspace).
+    // The Workspace's transitions from the path of a Dev AIDE page (/qapps/dev/TechnicalDesign/DataModel/Edit -> /qapps/dev/Workspace).
     pure.workspaceBase = (path) => {
         const text = String(path || "");
         const at = text.lastIndexOf("/dev/");
         return (at >= 0 ? text.slice(0, at + 4) : text.replace(/\/[^/]*$/, "")) + "/Workspace";
+    };
+    // The view of a guided tool's page (GuidedEdit.qvue) from its path: the Data Model's Edit is the entity view,
+    // Service & API's the service view, and the screen builder's Design the screen view.
+    pure.guidedView = (path) => {
+        const text = String(path || "");
+        return /\/TechnicalDesign\/DataModel\//.test(text) ? "entity" : /\/Implementation\/Services\//.test(text) ? "service" : "screen";
     };
 
     // "Open on the server" (21.3): a page of the hosted repository from the server's templates (hosted.pages: file,
@@ -543,6 +549,8 @@
                 editors: [],
                 // the editor setting typeCheck: a server script's tab checked by TypeScript (5.4)
                 typeCheck: false,
+                // the reload log (plans/Dev-HEMP.md H16): what each save or outside edit reloaded, and its problems
+                reloadLog: { rows: [], loading: false, error: "" },
                 // the task panel (14): the user's open tasks from their source, and the open issues of the root's
                 // hosted repository (21.6)
                 taskList: { tasks: [], loading: false, error: "", sourceLabel: "", issues: [], issueProjects: [], numbered: false,
@@ -1502,6 +1510,13 @@
                 this.treeKey++;
             },
             reloadTabs() { this.tabs.forEach((tab) => { if (!pure.isDirty(tab)) this.reloadTab(tab); }); this.treeKey++; },
+            // ---- the reload log: the recent reloads of every root, newest first ----
+            loadReloads() {
+                this.reloadLog.loading = true;
+                return this.get("reloads").then((answer) => {
+                    this.reloadLog = { rows: answer.reloads || [], loading: false, error: "" };
+                }, (error) => { this.reloadLog.loading = false; this.reloadLog.error = pure.errorText(error); });
+            },
             // ---- the task panel (14) ----
             loadTasks() {
                 this.taskList.loading = true;
@@ -1585,7 +1600,7 @@
                     // an upstream change that removed what the site extends: the upgrade checklist
                     if (answer.extensionsAffected) this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close",
                         message: "Extensions affected: " + answer.extensionsAffected, actions: [{ label: "Customizations", color: "white",
-                            handler: () => { window.location.href = "/qapps/dev/Artifacts/Customizations"; } }] });
+                            handler: () => { window.location.href = "/qapps/dev/Implementation/Customizations"; } }] });
                     this.refreshStatus(); this.treeKey++;
                     return answer;
                 }, (error) => {
@@ -1959,8 +1974,8 @@
   <div class="col row no-wrap m-dev-body" v-show="tab === 'code'">
     <div class="m-dev-side column no-wrap" v-if="!guided">
       <div class="row no-wrap items-center q-px-xs">
-        <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }]"
-            @update:model-value="$event === 'tasks' && loadTasks()" id="DevRail"></q-btn-toggle>
+        <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }, { label: 'Reloads', value: 'reloads' }]"
+            @update:model-value="$event === 'tasks' && loadTasks(); $event === 'reloads' && loadReloads()" id="DevRail"></q-btn-toggle>
         <q-space></q-space>
         <q-btn dense flat round size="sm" icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
         <q-btn dense flat round size="sm" icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
@@ -2064,6 +2079,19 @@
             </q-list></q-menu></q-btn></q-item-section>
           </q-item>
           <q-item v-if="!taskList.loading && !taskList.tasks.length && !taskList.error"><q-item-section class="text-caption m-muted">No open tasks.</q-item-section></q-item>
+        </q-list>
+      </div>
+      <div v-show="rail === 'reloads'" class="col column no-wrap q-pa-xs" id="DevReloads">
+        <div class="row items-center no-wrap text-caption"><span class="ellipsis">{{reloadLog.error ? 'Reload log: ' + reloadLog.error : 'Reload log'}}</span>
+          <q-space></q-space><q-btn dense flat round size="xs" icon="refresh" aria-label="Refresh the reload log" @click="loadReloads"><q-tooltip>Refresh</q-tooltip></q-btn></div>
+        <q-linear-progress v-if="reloadLog.loading" indeterminate></q-linear-progress>
+        <q-list dense class="col scroll">
+          <q-item v-for="(entry, index) in reloadLog.rows" :key="index" :data-reload="entry.path">
+            <q-item-section><q-item-label class="ellipsis" :title="entry.path">{{(entry.rootLabel ? entry.rootLabel + ' › ' : '') + (entry.path || '').split('/').slice(-3).join('/')}}</q-item-label>
+              <q-item-label caption>{{new Date(entry.at).toLocaleTimeString()}} · {{entry.summary}}</q-item-label>
+              <q-item-label v-if="entry.problems" caption class="text-warning">{{entry.problems}} {{entry.problems === 1 ? 'problem' : 'problems'}}: {{entry.problem}}</q-item-label></q-item-section>
+          </q-item>
+          <q-item v-if="!reloadLog.loading && !reloadLog.rows.length && !reloadLog.error"><q-item-section class="text-caption m-muted">No reloads yet. Saved or externally changed files appear here after they are reloaded.</q-item-section></q-item>
         </q-list>
       </div>
     </div>

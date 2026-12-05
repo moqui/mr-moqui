@@ -603,8 +603,12 @@ tags and the commits never change a state.
 | Workspace, Repositories, Artifacts, Tasks, Settings | unchanged paths, but for Artifacts › Customizations, which moved | Home's create-component dialogs move to Repositories and its reload log to the Workspace; Home is removed (H16) | as today |
 | **Book** | `Book` | new: the HEMP book (§9) | XML, `markdown-view` |
 
-- The existing screens' files stay where they are and are mounted under their phase with `subscreens-item`; only
-  their paths and menu titles change. Nothing has been released, so no old path is kept.
+- The existing screens' files moved with their paths (`DA/screen/DevAide/TechnicalDesign/DataModel.xml` and its
+  directory were `Entities`, `Implementation/Screens.xml` was `Screens`, and so on); only their paths, menu titles and
+  places in the tree changed. They could not stay where they were and be mounted with `subscreens-item`: the engine
+  mounts every `.xml` in a screen's directory as a subscreen by its file name (`load_subscreens` in
+  `crates/moqui-core/src/screen/definition.rs`), so a file left in `DA/screen/DevAide/` would have kept its old path
+  and its menu entry. Nothing has been released, so no old path is kept. (Amended 2026-12-05, in P1.)
 - What names the old paths and changes with them:
   - in Dev AIDE: the palette and page actions and the header comment of `DA/screen/DevAide.xml`, the specs under
     `DA/test/`, the skills and recipes in `DA/skill/`, the guided editors' links,

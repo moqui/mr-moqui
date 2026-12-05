@@ -34,7 +34,7 @@ use crate::Problem;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::service::EcaRuleCounts;
 
-/// How many reports a factory keeps (Home's reload log, the agents' `check` with no file).
+/// How many reports a factory keeps (the Workspace's reload log, the agents' `check` with no file).
 const KEPT_REPORTS: usize = 200;
 
 /// The kind of artifact a changed file holds, by its place in its component and its name.

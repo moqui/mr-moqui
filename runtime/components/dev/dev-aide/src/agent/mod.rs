@@ -222,7 +222,7 @@ fn site_note(usable: &[String], missing: &[String]) -> Option<String> {
     match (usable.is_empty(), missing.is_empty()) {
         (true, true) => Some(NO_SITE.to_string()),
         (_, false) => Some(format!(
-            "Settings names {} as a site component, which is not loaded: the user creates it in Home or loads it.",
+            "Settings names {} as a site component, which is not loaded: the user creates it in Repositories or loads it.",
             missing.join(", ")
         )),
         (false, true) => None,
@@ -230,7 +230,7 @@ fn site_note(usable: &[String], missing: &[String]) -> Option<String> {
 }
 
 /// What the model tells the user when the instance has no site component.
-const NO_SITE: &str = "No site component is set: the user names one in Settings or creates one in Home.";
+const NO_SITE: &str = "No site component is set: the user names one in Settings or creates one in Repositories.";
 
 /// The site components, as a hint of an answer that named a component that is not there: only loaded ones.
 fn site_hint(context: &Context) -> String {

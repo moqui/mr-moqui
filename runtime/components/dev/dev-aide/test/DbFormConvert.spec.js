@@ -73,7 +73,7 @@ feature("the DbForms that change a screen form are listed, with their groups and
 feature("Customizations lists a DbForm's change with Convert", {
     expect() {
         const str = ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml").renderMode("tui")
-            .render("Artifacts/Customizations", {}, null)
+            .render("Implementation/Customizations", {}, null)
         str.status == 200
         str.errorMessages.length == 0
         str.output.includes("SPEC_DBF_CHANGE")

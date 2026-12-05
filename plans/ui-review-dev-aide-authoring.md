@@ -113,7 +113,7 @@ isolated after read/schema comparison; Git/publish handoff waits until intended 
 
 ## 3. Screen and surface inventory
 
-This inventory accounts for **22 XML definitions** assigned to this file; screen containers and helper
+This inventory accounts for **31 XML definitions** assigned to this file; screen containers and helper
 definitions are included. Routes below are Material paths unless labelled otherwise; app routes have Standard
 `/apps` counterparts. A file's physical presence does not prove access or a supported interaction in every mode.
 Each row maps to §4; helper inspection does not replace its parent workflow. Counts describe definitions, not user
@@ -121,14 +121,19 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 ### dev-aide: `DevAide`
 
+The menu is the HEMP process ([Dev-HEMP §4](Dev-HEMP.md#4-the-menu-by-process)); the Overview is in
+[ui-review-dev-aide-workspace.md](ui-review-dev-aide-workspace.md) with the other landing and tool screens.
+
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Artifacts` | [Artifacts.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts.xml) | Default: `Search`. | DEVA-01, DEVA-02, DEVA-03 |
-| `/qapps/dev/Data` | [Data.xml](../runtime/components/dev/dev-aide/screen/DevAide/Data.xml) | Context: `filter`, `type`, `component`. | DEVA-07 |
-| `/qapps/dev/Eca` | [Eca.xml](../runtime/components/dev/dev-aide/screen/DevAide/Eca.xml) | Context: `kind`, `component`, `target`, `when`. | DEVA-09 |
-| `/qapps/dev/Entities` | [Entities.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities.xml) | Default: `List`. | DEVA-04 |
-| `/qapps/dev/Screens` | [Screens.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens.xml) | Default: `Tree`. | DEVA-11 |
-| `/qapps/dev/Services` | [Services.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services.xml) | Default: `List`. | DEVA-08 |
+| `/qapps/dev/Artifacts` | [Artifacts.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts.xml) | Default: `Search`. | DEVA-01, DEVA-02 |
+| `/qapps/dev/Boards` | [Boards.xml](../runtime/components/dev/dev-aide/screen/DevAide/Boards.xml) | What a board is and its kinds; read only. | None yet |
+| `/qapps/dev/ExistingSystem` | [ExistingSystem.xml](../runtime/components/dev/dev-aide/screen/DevAide/ExistingSystem.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/Implementation` | [Implementation.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation.xml) | Default: `Summary`. | DEVA-03, DEVA-08, DEVA-09, DEVA-11 |
+| `/qapps/dev/Requirements` | [Requirements.xml](../runtime/components/dev/dev-aide/screen/DevAide/Requirements.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/Review` | [Review.xml](../runtime/components/dev/dev-aide/screen/DevAide/Review.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/TechnicalDesign` | [TechnicalDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign.xml) | Default: `Summary`. | DEVA-04, DEVA-07 |
+| `/qapps/dev/UiDesign` | [UiDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/UiDesign.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
 
 ### dev-aide: `DevAide/Artifacts`
 
@@ -136,35 +141,52 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 | --- | --- | --- | --- |
 | `/qapps/dev/Artifacts/Browse` | [Browse.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Browse.xml) | Companions: [Browse.qvue](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Browse.qvue). Authored text: `qvue`, `tui`. Context: `artifactId`, `text`. Declared modes: `qvue,tui`. | DEVA-02 |
 | `/qapps/dev/Artifacts/BrowseTui` | [BrowseTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/BrowseTui.xml) | Authored text: `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifactId`, `text`. | DEVA-02 |
-| `/qapps/dev/Artifacts/Customizations` | [Customizations.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Customizations.xml) | Inspect the route and its visible controls through the activity. | DEVA-03 |
 | `/qapps/dev/Artifacts/Doc` | [Doc.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Doc.xml) | Context: `artifactId`, `includeSource`. | DEVA-02 |
 | `/qapps/dev/Artifacts/DocExport` | [DocExport.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/DocExport.xml) | Inspect the route and its visible controls through the activity. | DEVA-02 |
 | `/qapps/dev/Artifacts/Refs` | [Refs.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Refs.xml) | Context: `artifactId`. | DEVA-01 |
 | `/qapps/dev/Artifacts/Search` | [Search.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Search.xml) | Context: `text`, `kind`, `component`. | DEVA-01 |
 
-### dev-aide: `DevAide/Entities`
+### dev-aide: `DevAide/Implementation`
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Entities/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. Declared modes: `qvue,tui`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
-| `/qapps/dev/Entities/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
-| `/qapps/dev/Entities/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities/List.xml) | Context: `filter`, `component`, `kind`. | DEVA-04 |
+| `/qapps/dev/Implementation/Customizations` | [Customizations.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Customizations.xml) | Inspect the route and its visible controls through the activity. | DEVA-03 |
+| `/qapps/dev/Implementation/Rules` | [Rules.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Rules.xml) | Context: `kind`, `component`, `target`, `when`. | DEVA-09 |
+| `/qapps/dev/Implementation/Screens` | [Screens.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens.xml) | Default: `Tree`. | DEVA-11 |
+| `/qapps/dev/Implementation/Services` | [Services.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services.xml) | Default: `List`. | DEVA-08 |
+| `/qapps/dev/Implementation/Summary` | [Summary.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Summary.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
 
-### dev-aide: `DevAide/Screens`
-
-| Route / surface | XML source | Default / variants / boundary | Activities |
-| --- | --- | --- | --- |
-| `/qapps/dev/Screens/Design` | [Design.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens/Design.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. Declared modes: `qvue,tui`. | DEVA-12, DEVA-13 |
-| `/qapps/dev/Screens/DesignTui` | [DesignTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens/DesignTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. | DEVA-12, DEVA-13 |
-| `/qapps/dev/Screens/Tree` | [Tree.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens/Tree.xml) | Authored text: `qvt`, `tui`. Context: `location`, `path`, `parentRootId`, `parentPath`. | DEVA-11 |
-
-### dev-aide: `DevAide/Services`
+### dev-aide: `DevAide/Implementation/Screens`
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Services/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. Declared modes: `qvue,tui`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
-| `/qapps/dev/Services/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
-| `/qapps/dev/Services/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services/List.xml) | Context: `filter`, `component`. | DEVA-08 |
+| `/qapps/dev/Implementation/Screens/Design` | [Design.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens/Design.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. Declared modes: `qvue,tui`. | DEVA-12, DEVA-13 |
+| `/qapps/dev/Implementation/Screens/DesignTui` | [DesignTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens/DesignTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. | DEVA-12, DEVA-13 |
+| `/qapps/dev/Implementation/Screens/Tree` | [Tree.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens/Tree.xml) | Authored text: `qvt`, `tui`. Context: `location`, `path`, `parentRootId`, `parentPath`. | DEVA-11 |
+
+### dev-aide: `DevAide/Implementation/Services`
+
+| Route / surface | XML source | Default / variants / boundary | Activities |
+| --- | --- | --- | --- |
+| `/qapps/dev/Implementation/Services/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. Declared modes: `qvue,tui`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
+| `/qapps/dev/Implementation/Services/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
+| `/qapps/dev/Implementation/Services/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services/List.xml) | Context: `filter`, `component`. | DEVA-08 |
+
+### dev-aide: `DevAide/TechnicalDesign`
+
+| Route / surface | XML source | Default / variants / boundary | Activities |
+| --- | --- | --- | --- |
+| `/qapps/dev/TechnicalDesign/DataModel` | [DataModel.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel.xml) | Default: `List`. | DEVA-04 |
+| `/qapps/dev/TechnicalDesign/InitialData` | [InitialData.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml) | Context: `filter`, `type`, `component`. | DEVA-07 |
+| `/qapps/dev/TechnicalDesign/Summary` | [Summary.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/Summary.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+
+### dev-aide: `DevAide/TechnicalDesign/DataModel`
+
+| Route / surface | XML source | Default / variants / boundary | Activities |
+| --- | --- | --- | --- |
+| `/qapps/dev/TechnicalDesign/DataModel/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. Declared modes: `qvue,tui`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
+| `/qapps/dev/TechnicalDesign/DataModel/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
+| `/qapps/dev/TechnicalDesign/DataModel/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel/List.xml) | Context: `filter`, `component`, `kind`. | DEVA-04 |
 
 ### Embedded surfaces, dialogs, outputs and reconciliation
 

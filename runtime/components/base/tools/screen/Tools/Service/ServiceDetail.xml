@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="serviceReference" text="Service List"/>
             <link url="serviceRun" text="Run Service"/>
             <!-- on a dev instance: the service in Dev AIDE, which edits it -->
-            <link url="//apps/dev/Services/Edit" text="Edit in Dev AIDE" icon="sym_o_code_blocks" condition="devAide"
+            <link url="//apps/dev/Implementation/Services/Edit" text="Edit in Dev AIDE" icon="sym_o_code_blocks" condition="devAide"
                     parameter-map="{artifact: 'service:' + sd.serviceName}"/>
         </box-toolbar><box-body>
             <label type="strong" text="${serviceNode.first('description')?.text || ''}" display-if-empty="false"/>

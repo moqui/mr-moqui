@@ -39,11 +39,34 @@ or comments.
 **The site component.** Settings › Site components names the components the site owns, the first the default target of
 an extension (the conf's `dev-aide@site-component`). Every other component is *upstream*: shown, searchable and read
 only, with a lock chip, and every gesture that adds something to an upstream artifact writes an extension in the site
-component: an `extend-entity` for a field or relationship, a `screen-extend` for a form field, a list column or a
-widget at a named anchor, a new SECA or EECA file for a rule on an upstream service or entity. Home offers "No site
-component yet" with Create site component when there is none. Settings › Upstream components › Allow editing upstream
-components turns the lock off for the full tier, for working on the framework or an app itself; while it is on,
+component: an `extend-entity` for a field or relationship, a `screen-extend` for a form field, a list column or a widget
+at a named anchor, a new SECA or EECA file for a rule on an upstream service or entity. When there is none the Overview
+says "No site component yet", and Repositories has Create site component. Settings › Upstream components › Allow editing
+upstream components turns the lock off for the full tier, for working on the framework or an app itself; while it is on,
 `moqui check` still reports an in-place edit of an upstream component as a problem.
+
+## The menu
+
+The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide/book/README.md) in the component
+([Dev-HEMP §4](../../plans/Dev-HEMP.md#4-the-menu-by-process)), then the tools, then the Book:
+
+| Menu | Path (`/qapps/dev/...`) | What |
+| --- | --- | --- |
+| **Overview** (the default) | `Overview` | The HEMP artifacts by the artifact diagram's groups, in the process's order, each linking its screen where there is one; in its header Publish of each root's unpublished site changes and the restart a change waits for |
+| **Requirements** | `Requirements` | The phase's page |
+| **Existing System** | `ExistingSystem` | The phase's page |
+| **User Interface Design** | `UiDesign` | The phase's page |
+| **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Model (`TechnicalDesign/DataModel`, the entity modeler) and Initial Data (`TechnicalDesign/InitialData`, the data files) |
+| **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
+| **Review** | `Review` | The phase's page |
+| **Boards** | `Boards` | What a board is: a drawing kept with the designs |
+| Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
+| **Book** | `Book` | The HEMP book, a chapter a page |
+
+A phase's page quotes the high-level activity chapter 2 of the book gives it, says who does it, lists its artifacts
+(each linking its screen where Dev AIDE has one) and links its chapter in the Book (About). The artifacts' own screens
+come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
+`service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
 ## The guided tools and the Workspace
 
@@ -51,15 +74,16 @@ The same buffers, Save, checks and approvals serve two arrangements.
 
 **Guided**, for extending an application:
 
-- **Home** has the site's customizations ("Site extensions: n, m broken"), its unpublished changes with **Publish**
-  (stage the site component's changes, commit with a message Assist drafts and the current task's trailer, push), each
-  root with its branch and changes, problems, the reload log, the restart a change waits for, and New component.
+- The **Overview**'s header has **Publish** for each root with unpublished site changes (stage the site component's
+  changes, commit with a message Assist drafts and the current task's trailer, push) and the restart a change waits
+  for. Implementation › Customization has the site's customizations ("Site extensions: n, m broken"), the Workspace
+  the reload log, and Repositories Create site component and Create component.
 - On any app page of a dev instance, the Assist drawer's header has **Customize this screen** (Dev Assist with the
   recipes for the page) and **Open in screen builder** (the builder on that page's screen, with its parameters).
-- **Entities**, **Services** and **Screens** list their artifacts; each opens in its visual view alone
-  (`dev/Entities/Edit?artifact=moqui.example.Example`, `dev/Services/Edit`, `dev/Screens/Design?page=`), with the
-  file status strip, Save, Text a click away, Problems inline and the Assist drawer. Open in Workspace moves the tab
-  there.
+- Technical Design › **Data Model**, Implementation › **Service & API** and Implementation › **Screen** list their
+  artifacts; each opens in its visual view alone (`dev/TechnicalDesign/DataModel/Edit?artifact=moqui.example.Example`,
+  `dev/Implementation/Services/Edit`, `dev/Implementation/Screens/Design?page=`), with the file status strip, Save, Text
+  a click away, Problems inline and the Assist drawer. Open in Workspace moves the tab there.
 
 **The Workspace** (`dev/Workspace`) is the full IDE. It takes `rootId` (a root's id), `path` (relative to the root),
 `line`, `view` and `artifact`, so a link opens a file at its line in a view. The shell's app drawer is closed while it
@@ -68,7 +92,8 @@ is the page.
 - The **roots** are the repositories and directories of the loaded components, and any directory added in Settings ›
   Add a directory. A root that is not a git repository has the same layout with version control off and a "Not a git
   repository" chip. A root may be read only (Settings › Roots).
-- The rail switches the side panel: **Files** (the tree with each file's git status), **Search** and **Tasks**.
+- The rail switches the side panel: **Files** (the tree with each file's git status), **Search**, **Tasks** and
+  **Reloads** (the reload log: what each save or outside edit reloaded, and its problems).
 - **Tabs**: a file opens in Text (CodeMirror, with schema completion, artifact completion and checks) or in its file
   kind's visual view (Entity, Service, Screen, Rules, Design for a `.qvue`). Text and the view are one buffer with one
   undo history (Mod+Z in a view undoes its last operation) and one Save. A view may hold companion buffers (an entity's
@@ -126,12 +151,12 @@ from outside the app (another editor, an agent in a terminal) reloads the same w
 (`dev-reload`, `enabled` and `debounce-ms` in the conf), so the open tabs take it.
 
 Some changes wait for a restart: a part of the conf not applied live, a `component.xml`, a component not loaded live, a
-Rust change. Home's and the Workspace's banner then has **Restart** (`restart#Server`, for `DEV_AIDE` or `ADMIN`): the
-server runs itself again with its arguments, the open pages reconnect and the Workspace comes back to its tabs.
-Sessions and the sim overlay are lost. A Rust change (a native component, a new one included) needs a build first:
-**Rebuild** (`rebuild#Server`, the full tier, on Unix where the runtime has `moq` beside it) opens a host session of
-the [Terminal](../ui/Terminal.md) typed with `exec ./moq build` for the package this server runs; the banner follows
-it, says how it ended, and offers Restart when it succeeded. The Terminal decides who may open a host session
+Rust change. The Overview's and the Workspace's banner then has **Restart** (`restart#Server`, for `DEV_AIDE` or
+`ADMIN`): the server runs itself again with its arguments, the open pages reconnect and the Workspace comes back to its
+tabs. Sessions and the sim overlay are lost. A Rust change (a native component, a new one included) needs a build first:
+**Rebuild** (`rebuild#Server`, the full tier, on Unix where the runtime has `moq` beside it) opens a host session of the
+[Terminal](../ui/Terminal.md) typed with `exec ./moq build` for the package this server runs; the banner follows it,
+says how it ended, and offers Restart when it succeeded. The Terminal decides who may open a host session
 (`TERMINAL_HOST`).
 
 ## The artifact index
@@ -154,12 +179,12 @@ it in the background at start, and each reload or pull updates the files it chan
   It pans and zooms (drag, wheel, pinch, the arrow keys, + and - and 0 to fit).
 - **Docs** (`dev/Artifacts/Doc`) is the Markdown doc of an artifact, package or tree as the server has it now, and
   **Export docs** writes a tree of them into a repository, as `moqui autodoc` does ([Autodoc](../dev/Autodoc.md)).
-- **Customizations** (`dev/Artifacts/Customizations`) is every extension the site components make, by kind and file,
-  with its anchors' state (OK or Broken); a pull that breaks one says so. **DbForm changes** lists the DbForms that
-  change a screen form. **Convert** (the full tier) shows the form merge it writes into the site's `screen-extend` of
-  that screen, the DbForm's rows that go and what is not carried (user groups, the print layout); Accept writes the file
-  and deletes the rows in one transaction, one way only. A dated DbForm, one with responses, or one that changes no
-  screen form stays a DbForm.
+- **Customization** (Implementation › Customization, `dev/Implementation/Customizations`) is every extension the site
+  components make, by kind and file, with its anchors' state (OK or Broken); a pull that breaks one says so. **DbForm
+  changes** lists the DbForms that change a screen form. **Convert** (the full tier) shows the form merge it writes into
+  the site's `screen-extend` of that screen, the DbForm's rows that go and what is not carried (user groups, the print
+  layout); Accept writes the file and deletes the rows in one transaction, one way only. A dated DbForm, one with
+  responses, or one that changes no screen form stays a DbForm.
 
 ## Entities and data files
 
@@ -172,8 +197,9 @@ label in another language, and a Doc tab. Saving relinks the model and adds the 
 changes the table check never makes (drop a column, change a type, copy a renamed field, recreate the table), each
 after the table's name is typed back and audited.
 
-**Data** (`dev/Data`) lists the data files of the loaded components by component and type. A data file opens with
-its records as tables per entity (Edit, Remove, Add row) and the actions:
+**Initial Data** (Technical Design › Initial Data, `dev/TechnicalDesign/InitialData`) lists the data files of the loaded
+components by component and type. A data file opens with its records as tables per entity (Edit, Remove, Add row) and
+the actions:
 
 - **Load this file**: the data loader, with the file's own type.
 - **Check against the database**: which records differ. It is a restricted check: a password or encrypted field is
@@ -215,23 +241,24 @@ rules' actions, and in the screen view's Actions panel a screen's and its transi
   upstream service): the call, its out-parameters, and a `checkData` of the rows the sim wrote, for you to trim. **Run
   spec** runs the file inside the sim.
 
-**ECA Rules** (`dev/Eca`) lists the active SECA, EECA, EmECA and gitECA rules with their files, in load order, a
-replaced rule under the one that replaced it. A rules file opens in the **ECA view**: its rules with their attributes,
-condition and actions (in the composer); Add a rule, Remove, Move. **Try the condition** runs a rule's condition in the
-sim against a context: its service's last Try, any JSON object (a record of an EECA's entity), or for a gitECA rule
-**Against a push**: the hosted repositories its `repository-pattern` takes, their latest changes from the push log, and
-a change's contexts as its events had them, each marked when the rule would not run on it. A context is kept with
-**Save as fixture** (`test/fixtures/<name>.json` of the rules file's component, or the site's). **Run the trigger in
-sim** runs the rule's service call or entity operation with it and marks the rule's actions; **Save as spec** writes a
-feature into `test/<RulesFile>.spec.js` that runs the trigger with the fixture and checks the messages and rows it made
-(a gitECA rule's condition only, as a spec replays no push; an EmECA rule has none).
+**ECA Rule** (Implementation › ECA Rule, `dev/Implementation/Rules`) lists the active SECA, EECA, EmECA and gitECA rules
+with their files, in load order, a replaced rule under the one that replaced it. A rules file opens in the **ECA view**:
+its rules with their attributes, condition and actions (in the composer); Add a rule, Remove, Move. **Try the
+condition** runs a rule's condition in the sim against a context: its service's last Try, any JSON object (a record of
+an EECA's entity), or for a gitECA rule **Against a push**: the hosted repositories its `repository-pattern` takes,
+their latest changes from the push log, and a change's contexts as its events had them, each marked when the rule would
+not run on it. A context is kept with **Save as fixture** (`test/fixtures/<name>.json` of the rules file's component, or
+the site's). **Run the trigger in sim** runs the rule's service call or entity operation with it and marks the rule's
+actions; **Save as spec** writes a feature into `test/<RulesFile>.spec.js` that runs the trigger with the fixture and
+checks the messages and rows it made (a gitECA rule's condition only, as a spec replays no push; an EmECA rule has
+none).
 
 ## The screen builder
 
-**Screens** (`dev/Screens`) is the screen tree as the screen facade mounts it, a level at a time, each screen with how
-it is mounted, its menu index, default and modes; Set default and menu index, Move (each file naming the old location
-saved naming the new one), Remove (refused naming what references it), and New subscreen from a gallery archetype, with
-a live preview of each.
+**Screen** (Implementation › Screen, `dev/Implementation/Screens`) is the screen tree as the screen facade mounts it, a
+level at a time, each screen with how it is mounted, its menu index, default and modes; Set default and menu index, Move
+(each file naming the old location saved naming the new one), Remove (refused naming what references it), and New
+subscreen from a gallery archetype, with a live preview of each.
 
 A screen opens on the **design canvas**: its real render in a frame, from the tab's unsaved buffers, each widget stamped
 with its source. A click selects the element; the Outline (the block tree) and Properties (from the schema digest) edit
@@ -247,7 +274,7 @@ element selected by its stamp and edited, moved, removed or inserted beside), Te
 
 ## New components
 
-Home's **New component**, and `./moq component-create`, make a component from the template
+Repositories' **Create component**, and `./moq component-create`, make a component from the template
 `runtime/components/dev/template` the same way ([the component template](../../runtime/components/dev/README.md)):
 
 | Kind | `--kind` | What it holds |
@@ -262,8 +289,8 @@ Home's **New component**, and `./moq component-create`, make a component from th
 A **Git remote** (`--git-remote`) starts the repository with that remote as origin: https with no user part, ssh,
 `git://` or `user@host:path`, never a credential or a local path. A name whose package is another component's (`org`,
 `moqui`, `mantle`), or a theme named as a webroot path, is refused. A new component loads after a restart; a native one
-after Rebuild. Home's Create site component makes the site component (`extend-entity`, `screen-extend`, seed data and
-SECA files ready) and names it in Settings.
+after Rebuild. Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
+and SECA files ready) and names it in Settings.
 
 ## Dev Assist
 
@@ -403,17 +430,18 @@ map actions `devGotoFile`, `devGotoArtifact`, `devSearchFiles` and `devSave`: th
 
 ## In the terminal
 
-The lists (Home, Repositories, Search, References, Customizations, Entities, Services, Screens, ECA Rules, Data, Tasks)
-are XML screens with terminal forms, so `moqui tui` and the browser Terminal reach them, and `moqui tui --agent` lets a
-coding agent drive them. The canvases have terminal twins of their own, keyboard first:
+The Overview, the phases' pages and the lists (Repositories, Search, References, Customization, Data Model, Service &
+API, Screen, ECA Rule, Initial Data, Tasks) are XML screens with terminal forms, so `moqui tui` and the browser Terminal
+reach them, and `moqui tui --agent` lets a coding agent drive them. The canvases have terminal twins of their own,
+keyboard first:
 
 - **WorkspaceTui** (`dev/Workspace` in the terminal): the tree, Go to file, Search, one file in the `code` editor with
   Save, its problems and References and Browse for the artifacts it defines, Changes with the commit form, Commits with
-  Cherry-pick and Revert, and a Git menu (Fetch, Pull, Push, branches); merge requests, review and blame open in the
-  browser.
+  Cherry-pick and Revert, Reloads (the reload log), and a Git menu (Fetch, Pull, Push, branches); merge requests, review
+  and blame open in the browser.
 - **BrowseTui** (Artifacts › Browser): Miller columns, where Enter re-centers on a row, Backspace and `]` walk the
   trail, `k`, `h` and `x` filter ([TUI, components](../ui/TUI.md#components)).
-- **EditTui** of Entities and Services, and **DesignTui** of Screens: forms, lists and dialogs in place of the
+- **EditTui** of the Data Model and Service & API, and **DesignTui** of Screen: forms, lists and dialogs in place of the
   canvases. Their edits are staged in your edit buffer, one per artifact, kept two hours since the last edit, and the
   header says how many wait; **Save** (Ctrl+S) writes them in kind order (entities, services, ECA rules, screens, data)
   with the diff, and "Save mine over it" or "Take the disk's" when a file changed on disk; Discard drops them. The

@@ -208,10 +208,18 @@ pub(crate) fn center_links(artifact: &Json) -> Vec<Json> {
         link("t", "Text", str_of(artifact, "url").to_string());
     }
     if kind == "service" {
-        link("y", "Try", format!("/qapps/dev/Services/Edit?artifact={id}"));
+        link(
+            "y",
+            "Try",
+            format!("/qapps/dev/Implementation/Services/Edit?artifact={id}"),
+        );
     }
     if kind == "entity" || kind == "view-entity" {
-        link("d", "Data", format!("/qapps/dev/Entities/Edit?artifact={id}"));
+        link(
+            "d",
+            "Data",
+            format!("/qapps/dev/TechnicalDesign/DataModel/Edit?artifact={id}"),
+        );
     }
     let root = str_of(artifact, "rootId");
     if kind == "screen" && !root.is_empty() {
@@ -219,7 +227,10 @@ pub(crate) fn center_links(artifact: &Json) -> Vec<Json> {
         link(
             "p",
             "Preview",
-            format!("/qapps/dev/Screens/Design?rootId={}&path={path}", encode(root)),
+            format!(
+                "/qapps/dev/Implementation/Screens/Design?rootId={}&path={path}",
+                encode(root)
+            ),
         );
     }
     link("r", "Refs", format!("/qapps/dev/Artifacts/Refs?artifactId={id}"));

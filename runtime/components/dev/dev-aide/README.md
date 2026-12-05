@@ -17,12 +17,17 @@ What is here:
   views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`) and the
   dev agent's tools (`agent/`).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
-- `screen/DevAide/`: the screens; `screen/devstatic/`: the browser client of the Workspace and its views.
+- `screen/DevAide/`: the screens, their menu the HEMP process
+  ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements,
+  Existing System, User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
+  API, ECA Rule, Customization), Review and Boards, then Workspace, Repositories, Artifacts, Tasks and Settings, then
+  Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`.
+  `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
 - `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).
-- **Libraries** in Screens and Services lists the active edit component's exports. Use on this screen stages the qvt
+- **Libraries** in Screen and Service & API lists the active edit component's exports. Use on this screen stages the qvt
   declaration in the same buffer as other edits; for a server library, copy the module call into an action. A
   full-tier editor of the component can search npm, choose a release and target, review the lock, notices and bundle
   sizes, and apply them. The dev instance needs the

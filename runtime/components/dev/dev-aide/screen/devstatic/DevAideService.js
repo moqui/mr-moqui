@@ -639,7 +639,7 @@
             // ---- SECA rules: Add writes into the site's secas file (D17) ----
             addSeca() {
                 const file = this.view && this.view.secasFile;
-                if (!file) { this.ctx.note(moqui.l10n.localize("Create a site component on Home first"), "warning"); return; }
+                if (!file) { this.ctx.note(moqui.l10n.localize("Create a site component in Repositories first"), "warning"); return; }
                 this.ctx.companion(file.rootId, file.path, ops.SECAS_TEXT).then((buffer) => {
                     this.secas = buffer;
                     return this.ctx.apply(ops.addRule(buffer.outline, ops.secaXml(this.name, "post-service")), buffer);

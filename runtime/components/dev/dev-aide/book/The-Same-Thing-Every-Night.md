@@ -181,6 +181,11 @@ avoiding artifacts like diagrams that are laborious to change during conversatio
 documentation to be interpreted consistently by both business analysts and expert users who must create them and
 understand them to ensure they are correct and consistent.
 
+**In Dev AIDE.** The artifacts are text files in the component's `hemp/` directory, kept in git with the code they
+describe, so a change made during a conversation is an edit of a sentence, and git keeps every version and shows what
+changed between two of them. The menu is the process itself, phase by phase, so a change is made where its artifact
+belongs (see [The Story of HEMP](The-Story-of-HEMP.md)).
+
 ## Scaling complexity
 
 Humans are not good at scaling complexity. We can only fit so much in our mental models of the world. As complexity
@@ -241,6 +246,11 @@ supported before the software is of use to an organization. The temptation with 
 analysis and design, even analysis as simple as documenting the business activities that need to be supported. The
 result is difficulty predicting the overall size of the project.
 
+**In Dev AIDE.** The tools of an agile team are in the same menu as the HEMP phases: the
+[Workspace](/qapps/dev/Workspace) with git and merge requests, and [Tasks](/qapps/dev/Tasks), the tasks of a task
+source. The [Overview](/qapps/dev/Overview) lists the artifacts of the process so that what is still to be analysed and
+designed is in sight beside what is being built; it will count them, so the size of what remains can be read from it.
+
 > HEMP shifts the focus toward analysis and design while remaining adaptive.
 
 To put HEMP in context it is similar to feature-driven development (FDD) with a focus on business activities and uses
@@ -274,3 +284,11 @@ The result is that diagrams are often not maintained during the high-paced chang
 requirements. On many projects where diagrams are used early on they are eventually abandoned while business process
 stories and other HEMP artifacts remain useful from analysis and design all the way through implementation and quality
 assurance.
+
+**In Dev AIDE.** The one diagram kept for the whole process is the book's artifact diagram, and the
+[Overview](/qapps/dev/Overview) follows it: a heading for each of its groups and a row for each artifact, linking the
+screen where the artifact is made. The Overview will draw the diagram itself from the component's files, each artifact
+with its count, so it needs no upkeep of its own. The screen flow diagram will be made from the screen outlines rather
+than drawn. A drawing that helps a conversation, such as a layout still being worked out or the notes of an interview,
+will go on a board in `hemp/`, its shapes linked to the artifacts they show, so the text stays the record and a broken
+link says when the drawing has fallen behind it.

@@ -173,7 +173,7 @@ fn the_centers_links_follow_its_kind() {
             ),
             (
                 "d".to_string(),
-                "/qapps/dev/Entities/Edit?artifact=entity%3Amoqui.example.Example".to_string()
+                "/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity%3Amoqui.example.Example".to_string()
             ),
             (
                 "r".to_string(),
@@ -190,7 +190,7 @@ fn the_centers_links_follow_its_kind() {
         service[0],
         (
             "y".to_string(),
-            "/qapps/dev/Services/Edit?artifact=service%3Aa.B.do%23It".to_string()
+            "/qapps/dev/Implementation/Services/Edit?artifact=service%3Aa.B.do%23It".to_string()
         )
     );
     let screen = keys(
@@ -201,7 +201,7 @@ fn the_centers_links_follow_its_kind() {
         screen[0],
         (
             "p".to_string(),
-            "/qapps/dev/Screens/Design?rootId=shop&path=screen/Order.xml".to_string()
+            "/qapps/dev/Implementation/Screens/Design?rootId=shop&path=screen/Order.xml".to_string()
         )
     );
     let lines = center_lines(&json!({"name": "moqui.example.Example", "component": "example",

@@ -12,16 +12,17 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Workspace's terminal form (plans/archive/design-dev-aide.md D14), in a dynamic container of Workspace.xml with its
-    parameters. A header with the root, the branch and its changes, a Git menu (Fetch, Pull, Push, Switch branch, New
-    branch) and Restart needed; then the tabs Code (the file tree, Go to file, Search, the file in the code component
-    with Save, its problems, a save conflict's diff, the file's actions), Changes (stage, unstage and discard the files
-    selected, the diff of one, the commit form, the contributor agreement) and Commits (a page of the log, a commit's
-    message, files and diffs, Cherry-pick and Revert). Each call is the service behind the Workspace's own transition
-    (WorkspaceServices, VcsServices, HostingServices), which checks the instance purpose, the user's tier and the root's
-    read only flag; git commands run to the end before the answer. Each write goes back to the Workspace with a message;
-    what a save or a conflict leaves for the page after it is kept in the session (DevAideTui.*). Branches, tags,
-    stashes, merge requests, sessions, review, blame and hunks are the browser's. -->
+<!-- The Workspace's terminal form (plans/archive/design-dev-aide.md D14), in a dynamic container of Workspace.xml
+    with its parameters. A header with the root, the branch and its changes, a Git menu (Fetch, Pull, Push, Switch
+    branch, New branch) and Restart needed; then the tabs Code (the file tree, Go to file, Search, the file in the
+    code component with Save, its problems, a save conflict's diff, the file's actions), Changes (stage, unstage and
+    discard the files selected, the diff of one, the commit form, the contributor agreement), Commits (a page of the
+    log, a commit's message, files and diffs, Cherry-pick and Revert) and Reloads (the reload log of every root).
+    Each call is the service behind the Workspace's own transition (WorkspaceServices, VcsServices,
+    HostingServices), which checks the instance purpose, the user's tier and the root's read only flag; git commands
+    run to the end before the answer. Each write goes back to the Workspace with a message; what a save or a
+    conflict leaves for the page after it is kept in the session (DevAideTui.*). Branches, tags, stashes, merge
+    requests, sessions, review, blame and hunks are the browser's. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Workspace" default-menu-include="false">
     <parameter name="rootId"/>
@@ -278,7 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const last = String(out.output || '').trim().split(/\r?\n/).pop()
                     ec.message.addMessage(out.message || (ec.l10n.localize(done[context.command]) + (last ? ': ' + last : '')), 'success')
                     if (out.extensionsAffected) ec.message.addMessage(out.extensionsAffected + ' ' +
-                        ec.l10n.localize('site extensions are affected: see Artifacts › Customizations'), 'warning')
+                        ec.l10n.localize('site extensions are affected: see Implementation › Customization'), 'warning')
                 }
             }
         ]]></script></actions>
@@ -355,7 +356,7 @@ along with this software (see the LICENSE.md file). If not, see
         rootValues = {rootId: rootId, tab: tab || 'code'}
         isGit = !!root && root.kind === 'git' && rootsOut.gitAvailable !== false
         canWrite = !!root && tier !== 'view' && !root.readOnly
-        tab = ['code', 'changes', 'commits'].includes(tab) ? tab : 'code'
+        tab = ['code', 'changes', 'commits', 'reloads'].includes(tab) ? tab : 'code'
         restartNeeded = ec.web.sessionAttributes['DevAideTui.restart'] === 'true'
 
         // the header: the branch, ahead and behind, the changes; and the tabs
@@ -368,7 +369,7 @@ along with this software (see the LICENSE.md file). If not, see
         operationText = status && status.operation ? ec.l10n.localize('A ' + status.operation + ' stopped at conflicts: resolve it in the browser\'s Workspace') : ''
         branchOptions = Array.from((status && status.branches) || []).filter((branch) => !branch.current)
             .map((branch) => ({name: branch.name, label: branch.name + (branch.upstream ? ' → ' + branch.upstream : '')}))
-        tabItems = [['code', 'Code'], ['changes', 'Changes'], ['commits', 'Commits']].map(([key, title]) => ({title: ec.l10n.localize(title),
+        tabItems = [['code', 'Code'], ['changes', 'Changes'], ['commits', 'Commits'], ['reloads', 'Reloads']].map(([key, title]) => ({title: ec.l10n.localize(title),
             url: workspaceUrl({rootId: rootId, tab: key, path: key === 'code' ? path : null, line: key === 'code' ? line : null}), active: tab === key}))
 
         // ---- Code ----
@@ -463,6 +464,14 @@ along with this software (see the LICENSE.md file). If not, see
                 const sides = read('org.moqui.devaide.VcsServices.get#Diff', {rootId: rootId, path: commitPath, commitId: commitId})
                 commitDiff = sides ? diffText(sides.original, sides.modified, 'a/' + commitPath, 'b/' + commitPath) || ec.l10n.localize('No changes') : ''
             }
+        }
+        // ---- Reloads: what each save or outside edit reloaded, and its problems (the reload log, plans/Dev-HEMP.md H16) ----
+        reloadRows = []
+        if (tab === 'reloads') {
+            const reloaded = read('org.moqui.devaide.WorkspaceServices.get#Reloads', {})
+            reloadRows = Array.from((reloaded && reloaded.reloads) || []).map((entry) => ({atText: entry.at ? ec.l10n.format(new Date(entry.at), 'HH:mm:ss') : '',
+                pathText: (entry.rootLabel ? entry.rootLabel + ' › ' : '') + String(entry.path || '').split('/').slice(-3).join('/'), summary: entry.summary || '',
+                problemText: entry.problems ? entry.problems + ': ' + (entry.problem || '') : ''}))
         }
         commitTitle = commit && commit.commit ? commit.commit.shortId + ' ' + commit.commit.subject : String(commitId || '').slice(0, 9)
         commitByline = commit && commit.commit ? commit.commit.authorName + ' <' + commit.commit.authorEmail + '> · '
@@ -792,6 +801,18 @@ along with this software (see the LICENSE.md file). If not, see
                         parameter-map="{pageIndex:(logPage &gt; 1 ? String(logPage - 1) : ''), commitId:'', commitPath:''}"/>
                 <link url="../Workspace" text="Older commits" condition="logMore" parameter-map="{pageIndex:String(logPage + 1), commitId:'', commitPath:''}"/>
             </container>
+        </widgets></section>
+
+        <!-- ==== Reloads ==== -->
+        <section name="WorkspaceReloads" condition="tab == 'reloads'"><widgets>
+            <label text="No reloads yet. Saved or externally changed files appear here after they are reloaded." type="p" style="m-muted"
+                    condition="!reloadRows.length"/>
+            <form-list name="WorkspaceReloadList" list="reloadRows" skip-form="true" paginate="false">
+                <field name="atText"><default-field title="When"><display/></default-field></field>
+                <field name="pathText"><default-field title="File"><display/></default-field></field>
+                <field name="summary"><default-field title="What"><display/></default-field></field>
+                <field name="problemText"><default-field title="Problems"><display/></default-field></field>
+            </form-list>
         </widgets></section>
     </widgets>
 </screen>

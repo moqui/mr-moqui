@@ -30,6 +30,9 @@ to those screens and the reference the dev agent's skills will cite.
   and the group server, with what Dev AIDE will add to them for HEMP.
 - The appendix shows each example also as the files of a HEMP set, which the example component keeps in its `hemp/`
   directory.
+- Chapter 1 says where Dev AIDE keeps the artifacts and the tools, and how the Overview takes the place of a diagram.
+- Chapter 2 says, after each high-level activity, which menu item of Dev AIDE it is and how its step is done there;
+  its introduction describes the menu and the Overview.
 
 ## Contents
 
@@ -55,34 +58,35 @@ to those screens and the reference the dev agent's skills will cite.
 
 ![The HEMP artifacts, by group, with the roles that produce them and which feeds which](figures/HempArtifactDiagram.svg)
 
-Each artifact, the section of the book about it, and its screen in Dev AIDE. A screen named without a link is one
-Dev AIDE does not have yet; the repository's plan, `plans/Dev-HEMP.md` §4, describes it.
+Each artifact, the section of the book about it, and its screen in Dev AIDE, under the menu item of its phase. A
+screen named without a link is one Dev AIDE does not have yet (its phase's page lists the artifact); the repository's
+plan, `plans/Dev-HEMP.md` §4, describes it.
 
 | Artifact | In the book | Dev AIDE screen | |
 | --- | --- | --- | --- |
-| The process and its artifacts | [2. The Story of HEMP](The-Story-of-HEMP.md) | Overview | planned |
-| Business Case | [Business case](Gathering-Requirements.md#business-case) | Requirements › Business Case | planned |
-| Requirement Statement, Idea to Incorporate | [Requirement statement and idea to incorporate](Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate) | Requirements › Requirement Statement | planned |
-| Process Story | [Business process story](Gathering-Requirements.md#business-process-story), [Writing and reviewing: the how](Gathering-Requirements.md#writing-and-reviewing-the-how) | Requirements › Process Story | planned |
-| Actor Definition | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | Requirements › Actor Definition | planned |
-| Experience Story | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | Requirements › Experience Story | planned |
-| Overlap Description | [Overlap description](Building-on-Existing-Systems.md#overlap-description) | Existing System | planned |
-| Gap Description | [Gap description](Building-on-Existing-Systems.md#gap-description) | Existing System | planned |
-| Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | User Interface Design › Screen Outline | planned |
-| Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | User Interface Design › Screen Outline | planned |
-| Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | User Interface Design › Screen Flow Diagram | planned |
+| The process and its artifacts | [2. The Story of HEMP](The-Story-of-HEMP.md) | [Overview](/qapps/dev/Overview) | its diagram and counts planned |
+| Business Case | [Business case](Gathering-Requirements.md#business-case) | [Requirements](/qapps/dev/Requirements) › Business Case | planned |
+| Requirement Statement, Idea to Incorporate | [Requirement statement and idea to incorporate](Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate) | [Requirements](/qapps/dev/Requirements) › Requirement Statement | planned |
+| Process Story | [Business process story](Gathering-Requirements.md#business-process-story), [Writing and reviewing: the how](Gathering-Requirements.md#writing-and-reviewing-the-how) | [Requirements](/qapps/dev/Requirements) › Process Story | planned |
+| Actor Definition | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › Actor Definition | planned |
+| Experience Story | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › Experience Story | planned |
+| Overlap Description | [Overlap description](Building-on-Existing-Systems.md#overlap-description) | [Existing System](/qapps/dev/ExistingSystem) | planned |
+| Gap Description | [Gap description](Building-on-Existing-Systems.md#gap-description) | [Existing System](/qapps/dev/ExistingSystem) | planned |
+| Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
+| Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
+| Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | [User Interface Design](/qapps/dev/UiDesign) › Screen Flow Diagram | planned |
 | Graphic Design | [Graphic design](User-Interface-Design.md#graphic-design) | none | later |
-| Data Statement | [Data statement](Technical-Design.md#data-statement) | Technical Design › Data Statement | planned |
-| Data Model | [Data model](Technical-Design.md#data-model) | Technical Design › Data Model, today [Entities](/qapps/dev/Entities) | planned |
-| Data Mapping | [Data mapping](Technical-Design.md#data-mapping) | Technical Design › Data Mapping | planned |
-| Initial Data | [Initial and test data](Technical-Design.md#initial-and-test-data) | Technical Design › Initial Data, today [Data](/qapps/dev/Data) | planned |
-| Process Outline | [Automated process outline](Technical-Design.md#automated-process-outline) | Technical Design › Process Outline | planned |
-| System Interface | [System interface design](Technical-Design.md#system-interface-design) | Technical Design › System Interface | planned |
-| Screen | [Software development](Implementation.md#software-development) | Implementation › Screen, today [Screens](/qapps/dev/Screens) | planned |
-| Service & API | [Software development](Implementation.md#software-development) | Implementation › Service & API, today [Services](/qapps/dev/Services) | planned |
-| High Level Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | Review › Test Scenario | planned |
-| Low Level (Task) Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | Review › Test Scenario | planned |
-| Implementation Review | [2. The Story of HEMP](The-Story-of-HEMP.md), its sixth activity | Review › Implementation Review | planned |
+| Data Statement | [Data statement](Technical-Design.md#data-statement) | [Technical Design](/qapps/dev/TechnicalDesign) › Data Statement | planned |
+| Data Model | [Data model](Technical-Design.md#data-model) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Model](/qapps/dev/TechnicalDesign/DataModel) | |
+| Data Mapping | [Data mapping](Technical-Design.md#data-mapping) | [Technical Design](/qapps/dev/TechnicalDesign) › Data Mapping | planned |
+| Initial Data | [Initial and test data](Technical-Design.md#initial-and-test-data) | [Technical Design](/qapps/dev/TechnicalDesign) › [Initial Data](/qapps/dev/TechnicalDesign/InitialData) | |
+| Process Outline | [Automated process outline](Technical-Design.md#automated-process-outline) | [Technical Design](/qapps/dev/TechnicalDesign) › Process Outline | planned |
+| System Interface | [System interface design](Technical-Design.md#system-interface-design) | [Technical Design](/qapps/dev/TechnicalDesign) › System Interface | planned |
+| Screen | [Software development](Implementation.md#software-development) | [Implementation](/qapps/dev/Implementation) › [Screen](/qapps/dev/Implementation/Screens) | |
+| Service & API | [Software development](Implementation.md#software-development) | [Implementation](/qapps/dev/Implementation) › [Service & API](/qapps/dev/Implementation/Services) | |
+| High Level Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | [Review](/qapps/dev/Review) › Test Scenario | planned |
+| Low Level (Task) Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | [Review](/qapps/dev/Review) › Test Scenario | planned |
+| Implementation Review | [2. The Story of HEMP](The-Story-of-HEMP.md), its sixth activity | [Review](/qapps/dev/Review) › Implementation Review | planned |
 | End User Documentation, Deployment and Migration Plan | [Business implementation](Implementation.md#business-implementation) | none | later |
-| Board (Dev AIDE's: a drawing kept with the designs) | | Boards | planned |
-| The tools | [8. Tools and Systems](Tools-and-Systems.md) | [Workspace](/qapps/dev/Workspace), [Artifacts](/qapps/dev/Artifacts), [Tasks](/qapps/dev/Tasks) | |
+| Board (Dev AIDE's: a drawing kept with the designs) | | [Boards](/qapps/dev/Boards) | planned |
+| The tools | [8. Tools and Systems](Tools-and-Systems.md) | [Workspace](/qapps/dev/Workspace), [Repositories](/qapps/dev/Repositories), [Artifacts](/qapps/dev/Artifacts), [Tasks](/qapps/dev/Tasks), [Settings](/qapps/dev/Settings) | |

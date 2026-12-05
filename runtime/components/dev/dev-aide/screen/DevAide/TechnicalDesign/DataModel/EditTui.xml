@@ -114,7 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
             else if (added && added.refused) ec.message.addError(added.refused)
             else if (!added || !added.name) ec.message.addError(ec.l10n.localize('A field needs a name: say what it holds'))
             else if (!/^[a-z][A-Za-z0-9]*$/.test(added.name)) ec.message.addError('A field name is a letter then letters and digits: ' + added.name)
-            else if (added.seed.length && !entity.seed) ec.message.addError(ec.l10n.localize('No site component to write the seed data in: create one on Home'))
+            else if (added.seed.length && !entity.seed) ec.message.addError(ec.l10n.localize('No site component to write the seed data in: create one in Repositories'))
             else {
                 guided.apply(entity.target, entity.edit, built.ops)
                 // a Picklist's or Status's records, in the site's seed data file, loaded after Save
@@ -317,7 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
             editFile = entity.editFile || {}
             canEdit = !!(view && view.tier !== 'view' && entity.editFile && !entity.editFile.readOnly)
             full = !!(view && view.tier === 'full')
-            editsGo = !view ? '' : !entity.edit ? ec.l10n.localize('This entity is upstream and there is no site component to extend it in: create one on Home')
+            editsGo = !view ? '' : !entity.edit ? ec.l10n.localize('This entity is upstream and there is no site component to extend it in: create one in Repositories')
                 : inPlace ? 'Edits go to ' + entity.edit.path : 'Extending in site ' + (entity.edit.component || '') + ': ' + entity.edit.path
             readOnlyReason = view && entity.editFile && entity.editFile.readOnly ? entity.editFile.readOnlyReason || '' : ''
             pendingText = guided.pendingText(entity.buffer)
@@ -666,7 +666,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
 
             <section name="SeedTab" condition="tab == 'seed'"><widgets>
-                <label text="No site seed data file: create a site component on Home." type="p" style="m-muted" condition="!seedFile"/>
+                <label text="No site seed data file: create a site component in Repositories." type="p" style="m-muted" condition="!seedFile"/>
                 <section name="SeedFile" condition="seedFile"><widgets>
                     <label text="${seedFile.path}${seedFile.missing ? ' (made on its first save)' : ''}${seedFile.staged ? ' · staged, loads after Save' : ''}" type="p"/>
                     <link url="loadSeed" text="Load this file" condition="!seedFile.missing &amp;&amp; canEdit" confirmation="Load the records of ${seedFile.path} into the database?"

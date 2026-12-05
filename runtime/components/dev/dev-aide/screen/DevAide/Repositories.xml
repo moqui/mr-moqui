@@ -12,15 +12,16 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Repositories (plans/archive/design-dev-aide.md 4.7): every root as ./moq git-status lists it, with Fetch all and Pull all (root
-    by root; one that fails is reported and the others go on; a pull reloads what it changed and says when it broke a
-    site extension); Get a component through ./moq component-get, Clone a URL into the component directory, and a site
-    component from Home. A change to the set of components needs a restart. A list, so the terminal reaches it. Terminal
-    opens a shell on the server in the root's directory (the browser terminal's host session, for a user who may). Add
-    hosted root makes a root of a repository of this server's git hosting at a branch (4.10), one the user may update:
-    edited in the Workspace with each Save a commit, never loaded or run. -->
+<!-- Repositories (plans/archive/design-dev-aide.md 4.7): every root as ./moq git-status lists it, with Fetch all
+    and Pull all (root by root; one that fails is reported and the others go on; a pull reloads what it changed and
+    says when it broke a site extension); Get a component through ./moq component-get, Clone a URL into the
+    component directory, Create site component and Create component from the component template (once Home's,
+    plans/Dev-HEMP.md H16). A change to the set of components needs a restart. A list, so the terminal reaches it.
+    Terminal opens a shell on the server in the root's directory (the browser terminal's host session, for a user
+    who may). Add hosted root makes a root of a repository of this server's git hosting at a branch (4.10), one the
+    user may update: edited in the Workspace with each Save a commit, never loaded or run. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Repositories" default-menu-index="3" menu-image="sym_o_folder_data" menu-image-type="icon">
+        default-menu-title="Repositories" default-menu-index="10" menu-image="sym_o_folder_data" menu-image-type="icon">
 
     <transition name="fetchAll"><service-call name="org.moqui.devaide.VcsServices.fetch#All" out-map="done"/>
         <actions><script>for (const row of done.results || []) {
@@ -31,20 +32,26 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>for (const row of done.results || []) {
             if (row.ok) ec.message.addMessage(row.label + ': ' + (row.output || 'up to date'), 'success'); else ec.message.addMessage(row.label + ': ' + row.error, 'warning');
         }
-        if (done.extensionsAffected) ec.message.addMessage('Extensions affected: ' + done.extensionsAffected + ' (Artifacts, Customizations)', 'warning');</script></actions>
+        if (done.extensionsAffected) ec.message.addMessage('Extensions affected: ' + done.extensionsAffected + ' (Implementation › Customization)', 'warning');</script></actions>
         <default-response url="."/></transition>
     <!-- A component got or cloned is offered for loading now when its load needs no restart (plans/archive/design-dev-aide.md
         4.7); otherwise it loads at the next restart, with the reasons said. -->
     <transition name="getComponent"><service-call name="org.moqui.devaide.VcsServices.get#Component" out-map="got"/>
-        <actions><message type="success">${got.loadable ? 'Got ' + name + ': Load it now, or it loads at the next restart' : 'Got ' + name + ': it loads after a restart (Home)' + ((got.restartReasons || []).length ? '; ' + got.restartReasons.join('; ') : '')}</message></actions>
+        <actions><message type="success">${got.loadable ? 'Got ' + name + ': Load it now, or it loads at the next restart' : 'Got ' + name + ': it loads after a restart (Overview)' + ((got.restartReasons || []).length ? '; ' + got.restartReasons.join('; ') : '')}</message></actions>
         <default-response url="."><parameter name="loadName" from="got.loadable ? got.componentName : null"/></default-response></transition>
     <transition name="cloneRepository"><service-call name="org.moqui.devaide.VcsServices.clone#Repository" out-map="got"/>
-        <actions><message type="success">${got.loadable ? 'Cloned into ' + got.location + ': Load it now, or it loads at the next restart' : 'Cloned into ' + got.location + ': it loads after a restart (Home)' + ((got.restartReasons || []).length ? '; ' + got.restartReasons.join('; ') : '')}</message></actions>
+        <actions><message type="success">${got.loadable ? 'Cloned into ' + got.location + ': Load it now, or it loads at the next restart' : 'Cloned into ' + got.location + ': it loads after a restart (Overview)' + ((got.restartReasons || []).length ? '; ' + got.restartReasons.join('; ') : '')}</message></actions>
         <default-response url="."><parameter name="loadName" from="got.loadable ? got.componentName : null"/></default-response></transition>
     <transition name="loadComponent"><service-call name="org.moqui.dev.ComponentServices.load#Component" in-map="{componentName: loadName}" out-map="loaded"/>
         <actions><message type="${(loaded.report?.problems || []).length ? 'warning' : 'success'}">${loadName}: ${loaded.report?.status || 'not loaded'}${(loaded.report?.problems || []).length ? '; ' + loaded.report.problems.join('; ') : ''}</message></actions>
         <default-response url="."/></transition>
     <transition name="workspace"><default-response url="../Workspace"/></transition>
+    <transition name="createSite"><service-call name="org.moqui.devaide.WorkspaceServices.create#SiteComponent"/>
+        <actions><if condition="location"><message type="success">Created ${location}: it loads after a restart</message></if></actions>
+        <default-response url="."/></transition>
+    <transition name="createComponent"><service-call name="org.moqui.devaide.WorkspaceServices.create#Component"/>
+        <actions><if condition="location"><message type="success">Created ${location}: it loads after ${rebuild ? 'a rebuild and ' : ''}a restart</message></if></actions>
+        <default-response url="."/></transition>
     <!-- the drop-down's key is the repository and the branch as a JSON list -->
     <transition name="addHostedRoot"><actions>
             <set field="picked" from="hostedBranch ? JSON.parse(hostedBranch) : []"/>
@@ -61,6 +68,8 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <service-call name="org.moqui.devaide.VcsServices.list#Repositories" out-map="found"/>
         <set field="repositories" from="found.repositories || []"/>
+        <service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" out-map="rootsOut"/>
+        <set field="siteComponents" from="rootsOut.siteComponents || []"/>
         <service-call name="org.moqui.devaide.VcsServices.get#Addons" out-map="addonsOut"/>
         <set field="addonOptions" from="(addonsOut.addons || []).filter((addon) => !addon.here).map((addon) => ({key: addon.name, text: addon.name}))"/>
         <set field="full" from="ec.user.hasPermission('DEV_AIDE')" type="Boolean"/>
@@ -100,6 +109,66 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="/qapps/Terminal" url-type="plain" text="Terminal" link-type="anchor" icon="sym_o_terminal"
                         parameter-map="{openHost: 'shell', directory: path}" tooltip="Open a terminal here"/></default-field></field>
         </form-list>
+
+        <container-box id="DevCreateBox"><box-header title="Create something new"/><box-body>
+            <container-row>
+                <row-col md="6">
+                    <container id="DevAideNoSite"><section name="NoSiteSection" condition="!siteComponents.length"><widgets>
+                        <label type="h6" text="No site component yet"/>
+                        <label type="p" text="Keep this site's entity and screen extensions, seed data and rules in a site component so upstream upgrades stay easy."/>
+                        <container-dialog id="DevAideCreateSite" button-text="Create site component" title="Create site component">
+                            <form-single name="CreateSiteForm" transition="createSite">
+                                <field name="componentName"><default-field title="Name"><text-line size="20" default-value="my-site"/></default-field></field>
+                                <field name="dependsOn"><default-field title="Extends (components, comma separated)" tooltip="Components that load on every instance, as the site does: not a dev-only one such as example"><text-line size="40"/></default-field></field>
+                                <field name="gitRemote"><default-field title="Git remote (optional)" tooltip="The repository starts with it as origin: an https URL with no user name or token, ssh://, git:// or git@host:path"><text-line size="50"/></default-field></field>
+                                <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                                <field-layout>
+                                    <field-row><field-ref name="componentName"/><field-ref name="dependsOn"/></field-row>
+                                    <field-ref name="gitRemote"/>
+                                    <field-row-big><field-ref name="submitButton"/></field-row-big>
+                                </field-layout>
+                            </form-single>
+                        </container-dialog>
+                    </widgets></section></container>
+                    <section name="SiteConfigured" condition="siteComponents.length"><widgets>
+                        <label type="h6" text="Site components"/>
+                        <label type="p" text="Edit this site's extensions in the workspace. Settings controls which site component receives new extensions."/>
+                        <link url="../Settings" text="Site settings" link-type="anchor"/>
+                    </widgets></section>
+                </row-col>
+                <row-col md="6">
+                    <container id="DevAideNewComponent">
+                        <label type="h6" text="New component"/>
+                        <label type="p" text="Start an application with entities, services, screens or a REST API, security, demo data and specs; or data only, Rust, a theme, a skill pack or a dev tool."/>
+                        <container-dialog id="DevAideCreateComponent" button-text="Create component" title="Create component">
+                            <form-single name="CreateComponentForm" transition="createComponent">
+                                <field name="componentName"><default-field title="Name"><text-line size="20" default-value="my-app"/></default-field></field>
+                                <field name="kind"><default-field title="Kind"><drop-down no-current-selected-key="all">
+                                    <option key="all" text="App: screens and REST API"/>
+                                    <option key="screens" text="App: screens only"/>
+                                    <option key="rest" text="App: REST API only"/>
+                                    <option key="data" text="Data only"/>
+                                    <option key="native" text="Native (Rust, built by ./moq build)"/>
+                                    <option key="theme" text="Theme of the apps shell"/>
+                                    <option key="skills" text="Skill pack (skills and prompts)"/>
+                                    <option key="dev-tool" text="Dev tool (mock services, test data; dev only)"/>
+                                </drop-down></default-field></field>
+                                <field name="dev"><default-field title="Dev only (runtime/components/dev)"><check><option key="true" text=" "/></check></default-field></field>
+                                <field name="test"><default-field title="Test only (runtime/components/test)"><check><option key="true" text=" "/></check></default-field></field>
+                                <field name="gitRemote"><default-field title="Git remote (optional)" tooltip="The repository starts with it as origin: an https URL with no user name or token, ssh://, git:// or git@host:path"><text-line size="50"/></default-field></field>
+                                <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                                <field-layout>
+                                    <field-row><field-ref name="componentName"/><field-ref name="kind"/></field-row>
+                                    <field-row><field-ref name="dev"/><field-ref name="test"/></field-row>
+                                    <field-ref name="gitRemote"/>
+                                    <field-row-big><field-ref name="submitButton"/></field-row-big>
+                                </field-layout>
+                            </form-single>
+                        </container-dialog>
+                    </container>
+                </row-col>
+            </container-row>
+        </box-body></container-box>
 
         <section name="LoadSection" condition="full &amp;&amp; loadName"><widgets>
             <container-box id="DevLoadComponentBox"><box-header title="Load ${loadName} now"/><box-body>
@@ -144,7 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="test"><default-field title="Into runtime/components/test (test only)"><check><option key="true" text=" "/></check></default-field></field>
                     <field name="submitButton"><default-field title="Clone"><submit/></default-field></field>
                 </form-single>
-                <label type="p" text="A new site component is made from Home. A component got or cloned is offered to Load now when it needs no restart; otherwise it loads after a restart."/>
+                <label type="p" text="A component got or cloned is offered to Load now when it needs no restart; otherwise it loads after a restart."/>
             </box-body></container-box>
         </widgets></section>
     </widgets>
