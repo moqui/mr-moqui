@@ -784,3 +784,16 @@ fn links_and_tags_resolve_exactly_in_the_memory_index() {
         [Some("outline:my-site:outline/Pack")]
     );
 }
+
+/// An element's tag is its leading tag comments as the lossless layer's set-tag and remove-tag read them: a tag a blank
+/// line above is no element's, two tag comments directly before an element are both its.
+#[test]
+fn an_xml_tag_is_the_leading_tag_comments_the_editor_writes() {
+    let text = "<screen>\n    <!-- hemp: c:outline/Far -->\n\n    <form-single name=\"A\"/>\n    <!-- hemp: c:outline/One#e1aa -->\n    <!-- a note -->\n    <!-- hemp: c:outline/One#e2bb -->\n    <form-single name=\"B\"/>\n</screen>";
+    let tags = xml_tags(text);
+    assert_eq!(tags.len(), 1, "{tags:?}");
+    let (at, refs) = tags.into_iter().next().unwrap();
+    assert_eq!(at.0, 8);
+    let refs: Vec<String> = refs.iter().map(ToString::to_string).collect();
+    assert_eq!(refs, ["c:outline/One#e1aa", "c:outline/One#e2bb"]);
+}

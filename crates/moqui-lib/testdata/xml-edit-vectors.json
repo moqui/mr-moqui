@@ -508,7 +508,7 @@
     "expected": "<a>\n    <b y=\"1\"/>\n    <c/>\n</a>\n"
   },
   {
-    "name": "nothing goes beside the root element",
+    "name": "only comments go beside the root element",
     "input": "<a/>",
     "ops": [
       {
@@ -518,7 +518,231 @@
         "xml": "<b/>"
       }
     ],
-    "error": "nothing goes before or after the root element"
+    "error": "only comments go before or after the root element"
+  },
+  {
+    "name": "remove an element with its leading comment, not one a blank line away",
+    "input": "<a>\n    <!-- about a group -->\n\n    <!-- about b -->\n    <b/>\n    <c/><!-- about c -->\n    <d/>\n</a>\n",
+    "ops": [
+      {
+        "op": "remove",
+        "at": [
+          0
+        ]
+      },
+      {
+        "op": "remove",
+        "at": [
+          1
+        ]
+      }
+    ],
+    "expected": "<a>\n    <!-- about a group -->\n\n    <c/><!-- about c -->\n</a>\n"
+  },
+  {
+    "name": "move an element with its leading comment, above the target's",
+    "input": "<a>\n    <!-- about b -->\n    <b/>\n    <!-- about c -->\n    <c>\n        <!-- about d -->\n        <d/>\n    </c>\n</a>\n",
+    "ops": [
+      {
+        "op": "move",
+        "at": [
+          1,
+          0
+        ],
+        "to": [
+          0
+        ],
+        "position": "before"
+      }
+    ],
+    "expected": "<a>\n    <!-- about d -->\n    <d/>\n    <!-- about b -->\n    <b/>\n    <!-- about c -->\n    <c>\n    </c>\n</a>\n"
+  },
+  {
+    "name": "a comment goes before the root element",
+    "input": "<?xml version=\"1.0\"?>\n<a/>\n",
+    "ops": [
+      {
+        "op": "insert",
+        "at": [],
+        "position": "before",
+        "xml": "<!-- the a -->"
+      }
+    ],
+    "expected": "<?xml version=\"1.0\"?>\n<!-- the a -->\n<a/>\n"
+  },
+  {
+    "name": "set-tag before the root element, then replace it",
+    "input": "<?xml version=\"1.0\"?>\n<!-- No copyright -->\n<screen>\n    <form-single name=\"PackForm\"/>\n</screen>\n",
+    "ops": [
+      {
+        "op": "set-tag",
+        "at": [],
+        "refs": [
+          "my-site:outline/Pack"
+        ]
+      },
+      {
+        "op": "set-tag",
+        "at": [
+          0
+        ],
+        "refs": [
+          "my-site:outline/Pack#e3m9"
+        ]
+      },
+      {
+        "op": "set-tag",
+        "at": [],
+        "refs": [
+          "my-site:outline/Pack",
+          "my-site:outline/Ship"
+        ]
+      }
+    ],
+    "expected": "<?xml version=\"1.0\"?>\n<!-- No copyright -->\n<!-- hemp: my-site:outline/Pack my-site:outline/Ship -->\n<screen>\n    <!-- hemp: my-site:outline/Pack#e3m9 -->\n    <form-single name=\"PackForm\"/>\n</screen>\n"
+  },
+  {
+    "name": "remove-tag keeps the other comments",
+    "input": "<screen>\n    <!-- the packing form -->\n    <!-- hemp: my-site:outline/Pack#e3m9 -->\n    <form-single name=\"PackForm\"/>\n</screen>\n",
+    "ops": [
+      {
+        "op": "remove-tag",
+        "at": "screen/form-single"
+      },
+      {
+        "op": "remove-tag",
+        "at": "screen/form-single"
+      }
+    ],
+    "expected": "<screen>\n    <!-- the packing form -->\n    <form-single name=\"PackForm\"/>\n</screen>\n"
+  },
+  {
+    "name": "a tag names references with their component",
+    "input": "<a/>",
+    "ops": [
+      {
+        "op": "set-tag",
+        "at": [],
+        "refs": [
+          "outline/Pack"
+        ]
+      }
+    ],
+    "error": "is not a reference with its component"
+  },
+  {
+    "name": "a tag a blank line above an element is not its tag: set-tag puts one directly before it",
+    "input": "<a>\n    <!-- hemp: c:outline/Far -->\n\n    <b/>\n</a>\n",
+    "ops": [
+      {
+        "op": "set-tag",
+        "at": [
+          0
+        ],
+        "refs": [
+          "c:outline/Near"
+        ]
+      }
+    ],
+    "expected": "<a>\n    <!-- hemp: c:outline/Far -->\n\n    <!-- hemp: c:outline/Near -->\n    <b/>\n</a>\n"
+  },
+  {
+    "name": "set-tag rewrites the nearest of two tag comments and removes the other",
+    "input": "<a>\n    <!-- hemp: c:outline/One -->\n    <!-- about b -->\n    <!-- hemp: c:outline/Two -->\n    <b/>\n</a>\n",
+    "ops": [
+      {
+        "op": "set-tag",
+        "at": [
+          0
+        ],
+        "refs": [
+          "c:outline/Three"
+        ]
+      }
+    ],
+    "expected": "<a>\n    <!-- about b -->\n    <!-- hemp: c:outline/Three -->\n    <b/>\n</a>\n"
+  },
+  {
+    "name": "remove-tag removes every tag comment, and the space after one on the element's line",
+    "input": "<a>\n    <!-- hemp: c:outline/One -->\n    <!-- hemp: c:outline/Two --> <b/>\n</a>\n",
+    "ops": [
+      {
+        "op": "remove-tag",
+        "at": [
+          0
+        ]
+      }
+    ],
+    "expected": "<a>\n    <b/>\n</a>\n"
+  },
+  {
+    "name": "remove leaves no tag for the next sibling, and keeps commented-out XML",
+    "input": "<a>\n    <!-- hemp: c:outline/One#e1aa -->\n    <b/>\n    <!--<old-b/>-->\n    <!-- hemp: c:outline/One#e2bb -->\n    <c/>\n    <d/>\n</a>\n",
+    "ops": [
+      {
+        "op": "remove",
+        "at": [
+          0
+        ]
+      },
+      {
+        "op": "remove",
+        "at": [
+          0
+        ]
+      }
+    ],
+    "expected": "<a>\n    <!--<old-b/>-->\n    <d/>\n</a>\n"
+  },
+  {
+    "name": "set-tag breaks the line of an element that does not start one",
+    "input": "<a><b/> <c/></a>",
+    "ops": [
+      {
+        "op": "set-tag",
+        "at": [
+          1
+        ],
+        "refs": [
+          "c:outline/One#e1aa"
+        ]
+      }
+    ],
+    "expected": "<a><b/>\n    <!-- hemp: c:outline/One#e1aa -->\n    <c/></a>"
+  },
+  {
+    "name": "set-tag on a root on the line of the declaration",
+    "input": "<?xml version=\"1.0\"?><screen/>\n",
+    "ops": [
+      {
+        "op": "set-tag",
+        "at": [],
+        "refs": [
+          "c:outline/One"
+        ]
+      }
+    ],
+    "expected": "<?xml version=\"1.0\"?>\n<!-- hemp: c:outline/One -->\n<screen/>\n"
+  },
+  {
+    "name": "wrap takes the element's tag in with it; unwrap drops the wrapper's own",
+    "input": "<a>\n    <!-- hemp: c:outline/One#e1aa -->\n    <b/>\n    <!-- hemp: c:outline/One#s1aa -->\n    <box>\n        <!-- hemp: c:outline/One#e2bb -->\n        <c/>\n    </box>\n</a>\n",
+    "ops": [
+      {
+        "op": "wrap",
+        "at": [
+          0
+        ],
+        "xml": "<w/>"
+      },
+      {
+        "op": "unwrap",
+        "at": [
+          1
+        ]
+      }
+    ],
+    "expected": "<a>\n    <w>\n        <!-- hemp: c:outline/One#e1aa -->\n        <b/>\n    </w>\n    <!-- hemp: c:outline/One#e2bb -->\n    <c/>\n</a>\n"
   },
   {
     "name": "a locator that names nothing",

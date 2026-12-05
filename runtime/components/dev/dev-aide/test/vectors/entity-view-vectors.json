@@ -828,7 +828,7 @@
           "builder": "moveField"
         }
       ],
-      "expected": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- the app's entities -->\n<entities>\n    <!-- an example: what the gallery shows -->\n    <entity entity-name=\"Example\" package=\"moqui.example\">\n        <field name=\"exampleId\" type=\"id\" is-pk=\"true\"/>\n        <!-- its name -->\n        <field name=\"statusId\" type=\"id\"/>\n        <field name=\"exampleName\" type=\"text-medium\"/>\n        <relationship type=\"one\" related=\"moqui.basic.StatusItem\"/>\n    </entity>\n</entities>\n",
+      "expected": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- the app's entities -->\n<entities>\n    <!-- an example: what the gallery shows -->\n    <entity entity-name=\"Example\" package=\"moqui.example\">\n        <field name=\"exampleId\" type=\"id\" is-pk=\"true\"/>\n        <field name=\"statusId\" type=\"id\"/>\n        <!-- its name -->\n        <field name=\"exampleName\" type=\"text-medium\"/>\n        <relationship type=\"one\" related=\"moqui.basic.StatusItem\"/>\n    </entity>\n</entities>\n",
       "input": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- the app's entities -->\n<entities>\n    <!-- an example: what the gallery shows -->\n    <entity entity-name=\"Example\" package=\"moqui.example\">\n        <field name=\"exampleId\" type=\"id\" is-pk=\"true\"/>\n        <!-- its name -->\n        <field name=\"exampleName\" type=\"text-medium\"/>\n        <field name=\"statusId\" type=\"id\"/>\n        <relationship type=\"one\" related=\"moqui.basic.StatusItem\"/>\n    </entity>\n</entities>\n",
       "name": "a field moved before another",
       "ops": [

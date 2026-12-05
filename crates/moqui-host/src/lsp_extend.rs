@@ -23,7 +23,8 @@
 //!   form's with its `field-ref` in the `field-layout`): a form merge in the site's `screen-extend` of that screen,
 //!   each field with `after=` the field before it, as the screen builder writes it (F16).
 //!
-//! Anything else in the change (an attribute, a removed element, a field placed first, a ref elsewhere in a layout)
+//! Anything else in the change (an attribute, a removed element, a field placed first, a ref elsewhere in a layout, a
+//! comment directly before an added field, which the extension would not carry)
 //! makes the whole edit not mechanical, and only the `upstream.edit` diagnostic is given. The site component is the
 //! first of the conf's `dev-aide@site-component` on the model-only boot, as the rename's upstream lock reads it; with
 //! none there, or `dev-aide@allow-upstream-edits` on, there is nothing upstream and nothing is offered.
@@ -193,6 +194,14 @@ pub(crate) fn diff(upstream: &Upstream, text: &str, head: &str) -> Option<Diff> 
     removals.sort();
     removals.dedup();
     removals.reverse();
+    // a removal takes the element's leading comments (`xml_edit::comments::leading`), which the extension would lose
+    let doc = xml_edit::Doc::parse(text).ok()?;
+    if removals
+        .iter()
+        .any(|path| element_at(&doc, path).is_none_or(|element| !xml_edit::comments::leading(&doc, element).is_empty()))
+    {
+        return None;
+    }
     let ops: Vec<Op> = removals
         .into_iter()
         .map(|path| Op::Remove {
@@ -636,6 +645,15 @@ pub(crate) fn site_edits(diff: &Diff, text_of: &dyn Fn(&Path) -> Option<String>)
         });
     }
     Some(edits)
+}
+
+/// The element at `path` (element child indexes from the root) of `doc`.
+fn element_at(doc: &xml_edit::Doc<'_>, path: &[usize]) -> Option<usize> {
+    let mut at = doc.root()?;
+    for index in path {
+        at = doc.elements(at).nth(*index)?;
+    }
+    Some(at)
 }
 
 /// The element at `path` (child indexes from the root) of an outline.
