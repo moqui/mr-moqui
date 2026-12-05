@@ -51,7 +51,7 @@ const PHASES = [
                 "Experience Story",
                 "Business Analyst",
                 "A narrative of the process from one actor's view, written with users who act as that actor.",
-                "",
+                "Requirements/Experience",
                 true
             ],
             [
