@@ -28,15 +28,23 @@ ask until it is complete. The book has the rules with examples (`source` the cha
 - The fields an actor records or reviews are listed in the action; more detail than that is a supporting document.
 - A crosscutting idea (a rule many activities must carry) is an `<idea>` of `hemp/requirements.xml`, open; a
   constraint that is no activity is a `<requirement>` there. Park it and go back to the flow.
+- An id is the kind's letter (`a` activity, `i` idea, `r` requirement) and four random lowercase letters or digits,
+  unique in the file: never a counter, never one used before.
 
 ## Steps
-1. `artifact` find the component's stories and actors, or `source` its `hemp/actors.xml` and the story open: use the
-   actor names (in `actors` without spaces, `GroupManager`) and the story the user means.
+1. `artifact` find the component's stories and actors, or `source` its `hemp/actors.xml` and the story open (with
+   `outline: true` for each activity's id and line, then `from` and `to` over the activities): use the actor names (in
+   `actors` without spaces, `GroupManager`) and the story the user means.
 2. Write the activities in the order told: a new story `component://<component>/hemp/story/<Name>.xml` (the title
    without spaces), or `insert` ops after the activity they follow. In the same change set, each new actor in
-   `actors.xml` with a line on what it is, and each parked idea in `requirements.xml`.
+   `actors.xml` with a line on what it is and its `nature` (`person`, `organization` for the company or a customer
+   firm, `system` for another system), and each parked idea in `requirements.xml`.
 3. When a run of activities is a process of its own (another team's work, or many sentences on one subject), propose a
    split in the answer: a high-level activity whose `detail` names a new detailed story titled with that sentence.
    Write it when the user agrees.
 4. Answer with what was written, the ideas parked, and the next questions: the other branch of a condition, who does
    an unclear step, the fields recorded or reviewed, what starts a step.
+5. To check a story you are given, read all of its activities and list each sentence that breaks a rule above, with
+   the rule: a passive sentence, a why, a design idea or a how, submit, enter or display, the system as an actor, an
+   activity with no actor. Propose the fixes as one change set of `set-text` ops on the actions (and `set-attribute`
+   on `actors`), and ask the user where you cannot tell who acts.

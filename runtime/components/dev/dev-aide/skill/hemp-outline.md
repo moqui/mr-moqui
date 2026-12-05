@@ -16,9 +16,10 @@ and `book/User-Interface-Design.md#screen-flow-and-menu-structure` (`source` `co
 
 ## Steps
 1. The activities: those the user names, else the story's gaps and partial overlaps (its analysis file; with none,
-   every activity is a gap). `source` the story for their ids and sentences, and `artifact` trace each
-   (`{action: "trace", id: "activity:<component>:story/<Story>#<id>", toward: "implementation"}`): an outline that
-   designs one already is changed, not made again.
+   every activity is a gap). `source` the story with `outline: true` (each activity's id and line), then `from` and
+   `to` over the activities you need for their sentences; and `artifact` trace each
+   (`{action: "trace", id: "activity:<component>:story/<Story>#<id>"}`): an outline that designs one already is
+   changed, not made again.
 2. A screen is what one actor does in a run of activities on one thing; a header, menu or other shared section is an
    outline of its own, named by the elements that use it.
 3. Write `component://<component>/hemp/outline/<Screen>.xml` (`<screen-outline title="...">`, the title without spaces
@@ -26,10 +27,10 @@ and `book/User-Interface-Design.md#screen-flow-and-menu-structure` (`source` `co
    field, and a `label`) holding `<shows>`, `<interaction>` and `<response>`, at least one `<link type="designs"
    ref="story/<Story>#<id>"/>` each, and a form's or table's `<field>`s, named for what the activity records or
    reviews. A response that opens another screen links its outline (`type="target"`). Functional only: no fonts,
-   colours or sizes. Ids `s`, `e` and `f` with four characters.
+   colours or sizes. An id is `s`, `e` or `f` and four random lowercase letters or digits, unique in the file.
 4. Answer with the outline and the activities it designs. Never make a layout sketch and never write a board's JSON
    (`.excalidraw`): a board's shapes are made in the browser, so tell the user to use **Draw sketch** on the outline in
    Boards when a layout is still open. The prototype is made by **Create screen** on the outline, which writes its link
    and its tag; a change set of yours that builds the screen writes the outline's `prototype` link and the screen's tag
-   together (moqui-dev, Designs and their code).
+   (`set-tag`) together, never one without the other.
 5. The fields' data mapping (`maps` links) is the System Architect's: `hemp-data`.

@@ -55,8 +55,8 @@ The requirements and designs are XML files under `hemp/` (`story/`, `actors.xml`
 `outline/`, `data-statement/`, `process/`, `interface/`), changed with `propose_edit` as any file; the `hemp-*` skills
 say how for each role and which section of the book (`component://dev-aide/book/`, read with `source`) has the rules.
 A new file's root names `xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd"`. An item a link can name has
-an id: its kind's letter (`a` activity, `r` requirement, `i` idea, `n` overlap or gap, `s` section, `e` element, `f`
-field, `d` data statement, `t` process step) and four random lowercase letters or digits, unique in its file, never a
+an id: its kind's letter (`a` activity, `o` objective, `r` requirement, `i` idea, `p` paragraph, `n` overlap or gap,
+`s` section, `e` element, `f` field, `d` data statement, `t` process step, `c` scenario step, `v` review item) and four random lowercase letters or digits, unique in its file, never a
 counter and never one already used. In a `hemp/` file a link to an item of the same component leaves the component out
 (`ref="story/FulfilOrder#a7k2"`). An item is never removed: a delete marks it `removed="true"` and keeps its content.
 

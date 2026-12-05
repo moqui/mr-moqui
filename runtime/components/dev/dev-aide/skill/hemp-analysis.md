@@ -15,8 +15,9 @@ already does it (a component built from scratch needs none: each of its activiti
 `book/Building-on-Existing-Systems.md#gap-description` (`source` `component://dev-aide/book/<chapter>` for the detail).
 
 ## Steps
-1. `source` the story (`hemp/story/<Story>.xml`) and its analysis (`hemp/analysis/<Story>.xml`, if there is one): the
-   activities no description names yet are the ones to analyse, unless the user names others.
+1. `source` the story (`hemp/story/<Story>.xml`) and its analysis (`hemp/analysis/<Story>.xml`, if there is one) with
+   `outline: true` (each item's id and line), then `from` and `to` over the activities for their sentences: those no
+   description names yet are the ones to analyse, unless the user names others.
 2. For each, `artifact` find the activity's nouns and verbs (kinds screen, form, service, entity) and `describe` the
    likely ones. Only `side: upstream` counts: a site component's screen or service is what is built, never the
    existing system.
@@ -27,8 +28,8 @@ already does it (a component built from scratch needs none: each of its activiti
    - a `<gap>` listing what is missing and the upstream artifacts worth building on, entities included;
    - `kind="no-system-interaction"` on a gap for an activity that involves no system, the text saying why.
    Each names its activities with links `type="analysed"`; a run of activities with one answer shares a description.
-4. One change set: `component://<component>/hemp/analysis/<Story>.xml` (root `<analysis story="story/<Story>">`, ids
-   `n` and four characters) as a new file, or `insert` ops in it. An `existing` link is usage: no tag, and an upstream
-   file is never edited.
+4. One change set: `component://<component>/hemp/analysis/<Story>.xml` (root `<analysis story="story/<Story>">`) as a
+   new file, or `insert` ops in it. An id is `n` and four random lowercase letters or digits, unique in the file. An
+   `existing` link is usage: no tag, and an upstream file is never edited.
 5. Answer with each activity's result, the uncertain matches marked for the user to try on the screen named. The gaps
    and partial overlaps go on to design (`hemp-outline`, `hemp-data`).
