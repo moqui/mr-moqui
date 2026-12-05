@@ -679,7 +679,7 @@ fn resolve_stamps(
 }
 
 /// The archetypes a new screen starts from (the style guide's §3, as the example component's gallery shows them).
-const ARCHETYPES: &[&str] = &[
+pub(crate) const ARCHETYPES: &[&str] = &[
     "Landing",
     "List",
     "Detail",
@@ -747,23 +747,7 @@ fn create_subscreen(
     if resolved.path.exists() {
         return Err(LibError::new(format!("{relative} is there already")));
     }
-    let body = if ARCHETYPES.contains(&archetype.as_str()) {
-        let gallery = context
-            .factory
-            .components()
-            .iter()
-            .find(|component| component.name == "example")
-            .map(|component| component.location.join(format!("screen/Gallery/{archetype}.xml")));
-        gallery
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|text| retitle(&text, &title))
-            .ok_or_else(|| LibError::new(format!("the {archetype} archetype is not in the example component")))?
-    } else {
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<screen xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://moqui.org/xsd/mr-xml-screen.xsd\"\n        default-menu-title=\"{}\">\n    <widgets>\n    </widgets>\n</screen>\n",
-            title.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;")
-        )
-    };
+    let body = archetype_text(&context, &archetype, &title)?;
     let saved = crate::workspace::save_text(&context, &file_root, &resolved, &body, "", None)?;
     if upstream {
         let location = location_of(&file_root, &relative)
@@ -780,6 +764,32 @@ fn create_subscreen(
     out.insert("path".into(), Value::string(relative));
     out.insert("upstreamParent".into(), Value::Bool(upstream));
     Ok(out)
+}
+
+/// The text of a new screen titled `title`: the gallery's `archetype` (one of [`ARCHETYPES`], from the example
+/// component) with its menu title set, or an empty screen for any other value.
+///
+/// # Errors
+///
+/// Returns an error when the archetype is not in the example component.
+pub(crate) fn archetype_text(context: &Context, archetype: &str, title: &str) -> Result<String, LibError> {
+    if ARCHETYPES.contains(&archetype) {
+        let gallery = context
+            .factory
+            .components()
+            .iter()
+            .find(|component| component.name == "example")
+            .map(|component| component.location.join(format!("screen/Gallery/{archetype}.xml")));
+        gallery
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|text| retitle(&text, title))
+            .ok_or_else(|| LibError::new(format!("the {archetype} archetype is not in the example component")))
+    } else {
+        Ok(format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<screen xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://moqui.org/xsd/mr-xml-screen.xsd\"\n        default-menu-title=\"{}\">\n    <widgets>\n    </widgets>\n</screen>\n",
+            title.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;")
+        ))
+    }
 }
 
 /// An archetype's XML with `default-menu-title` set to `title`.
@@ -800,7 +810,7 @@ fn retitle(text: &str, title: &str) -> String {
 }
 
 /// A screen's name as a file and a menu name: letters, digits and `_`.
-fn valid_screen_name(name: &str) -> bool {
+pub(crate) fn valid_screen_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 

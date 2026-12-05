@@ -329,6 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
                 'used by ' + (view.usedByCount || 0), (view.extensions || []).length ? (view.extensions || []).length + ' extensions' : ''].filter((part) => part).join(' · ') : ''
             workspaceUrl = (view && view.artifact && view.artifact.url) || ''
             refsUrl = '/qapps/dev/Artifacts/Refs?artifactId=' + encodeURIComponent('entity:' + entityName)
+            designedArtifact = view ? 'entity:' + entityName : ''
             gridUrl = '/qapps/tools/Data/Grid?entityName=' + encodeURIComponent(entityName)
             const tabUrl = (name) => sri.buildUrl('../Edit').addParameters({artifact: 'entity:' + entityName, tab: name}).getUrlWithParams()
             const relationships = (definition.relationships || []).filter((rel) => !rel.isAutoReverse)
@@ -442,6 +443,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="${refsUrl}" url-type="plain" text="References" link-type="anchor"/>
                     <link url="${gridUrl}" url-type="plain" text="Open in Data Grid" link-type="anchor" condition="!definition.isViewEntity"/>
                 </row-col></container-row>
+                <section-include name="HempDesignedBy" location="component://dev-aide/template/HempParts.xml"/>
                 <label text="Read only: ${readOnlyReason}" type="p" style="text-warning" condition="readOnlyReason"/>
                 <label text="The unsaved changes of this entity were kept two hours and are gone: make them again." type="p" style="text-warning" condition="bufferExpired"/>
                 <section name="Pending" condition="pendingText"><widgets>

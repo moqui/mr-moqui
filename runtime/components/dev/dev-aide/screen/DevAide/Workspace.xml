@@ -244,6 +244,9 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/></transition>
     <transition name="refs" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Refs" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
+    <!-- Designed by on the entity, service and screen views: the design items that name an artifact (HempServices) -->
+    <transition name="designedBy" read-only="true"><service-call name="org.moqui.devaide.HempServices.get#HempDesignedBy" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
     <transition name="artifactDetail" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactDetail" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="artifacts" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.search#Artifacts" in-map="true" web-send-json-response="true"/>

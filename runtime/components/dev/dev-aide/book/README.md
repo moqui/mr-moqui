@@ -44,6 +44,10 @@ to those screens and the reference the dev agent's skills will cite.
 - Chapter 4 says how the overlaps and gaps are recorded in Existing System: the analysis file of a story, its links to
   the activities and to the upstream screens and services, the state derived for each activity, and what the checks and
   the Overview show.
+- Chapter 5 says how the user interface is designed in User Interface Design: the outline file with its sections,
+  elements and fields and their links, Create screen's prototype as the functional wireframe with its tag in the screen,
+  Finish, attached images, the screen flow diagram drawn from the outlines, the checks, and the Overview's wireframe and
+  screen cards.
 - Chapter 6 says, after each artifact's section, how it is done in Dev AIDE's Technical Design screens: the data
   statements by story flow and by data concept, Add to data model and the extension of an upstream entity, the data
   mapping on an outline's or an interface's fields and the view of it by entity, the process outlines and system
@@ -87,9 +91,9 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | Experience Story | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › [Experience Story](/qapps/dev/Requirements/Experience) | |
 | Overlap Description | [Overlap description](Building-on-Existing-Systems.md#overlap-description) | [Existing System](/qapps/dev/ExistingSystem) › [Overlaps and Gaps](/qapps/dev/ExistingSystem/Analysis) | |
 | Gap Description | [Gap description](Building-on-Existing-Systems.md#gap-description) | [Existing System](/qapps/dev/ExistingSystem) › [Overlaps and Gaps](/qapps/dev/ExistingSystem/Analysis) | |
-| Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
-| Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
-| Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | [User Interface Design](/qapps/dev/UiDesign) › Screen Flow Diagram | planned |
+| Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Outline](/qapps/dev/UiDesign/Outlines) | |
+| Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Outline](/qapps/dev/UiDesign/Outlines) | |
+| Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Flow Diagram](/qapps/dev/UiDesign/Flow) | |
 | Graphic Design | [Graphic design](User-Interface-Design.md#graphic-design) | none | later |
 | Data Statement | [Data statement](Technical-Design.md#data-statement) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Statement](/qapps/dev/TechnicalDesign/DataStatements) | |
 | Data Model | [Data model](Technical-Design.md#data-model) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Model](/qapps/dev/TechnicalDesign/DataModel) | |

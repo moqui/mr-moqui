@@ -867,6 +867,7 @@
           <template v-else-if="target">Extending in {{view.site}}: {{target.buffer.path}}{{target.buffer.missing ? ' (made on Save)' : ''}}</template>
           <template v-else-if="view.upstream">Upstream and read only: create a site component in Repositories to extend it</template>
         </div>
+        <m-dev-designed-by :base="ctx.base" :artifact-id="'entity:' + view.entity.fullEntityName"></m-dev-designed-by>
       </div>
       <q-tabs dense align="left" no-caps v-model="section" class="m-dev-tabs">
         <q-tab name="fields" :label="(isView ? 'Fields ' : 'Fields ') + entity.fields.length"></q-tab>

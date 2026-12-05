@@ -2683,7 +2683,39 @@
 </div>`
     };
 
-    devAide.components = { "m-dev-libraries": libraryPanel, "m-dev-workspace": workspace, "m-dev-artifact-doc": artifactDoc };
+    // hemp: dev-aide:outline/DesignedBy
+    // "Designed by" on the entity, service and screen views (plans/Dev-HEMP.md 3.5, 6): the design items that name the
+    // artifact or one of its parts (get#HempDesignedBy over the index, through the Workspace's designedBy transition),
+    // each with how it names it and Trace, the Artifact Browser on it; nothing shown while none does.
+    const designedBy = {
+        name: "mDevDesignedBy",
+        props: { base: { type: String, required: true }, artifactId: String },
+        data() { return { designers: [], truncated: false }; },
+        watch: { artifactId() { this.load(); } },
+        mounted() { this.load(); },
+        methods: {
+            load() {
+                if (!this.artifactId) { this.designers = []; return Promise.resolve(); }
+                return moqui.request(this.base + "/designedBy", { params: { artifact: this.artifactId } }).then((result) => {
+                    const answer = (result && result.json) || {};
+                    this.designers = answer.designers || [];
+                    this.truncated = !!answer.truncated;
+                }, () => { this.designers = []; });
+            }
+        },
+        template: `
+<div v-if="designers.length" class="m-dev-designed-by text-caption row items-center q-gutter-x-sm q-my-xs" id="DevDesignedBy">
+  <span class="text-weight-medium">Designed by</span>
+  <span v-for="row in designers" :key="row.id" class="row items-center no-wrap q-gutter-x-xs">
+    <span class="m-dev-mono">{{row.reference}}</span><span class="m-muted">({{row.how}})</span>
+    <a :href="row.traceUrl" target="_blank">Trace</a>
+  </span>
+  <span v-if="truncated" class="m-muted">and more</span>
+</div>`
+    };
+
+    devAide.components = { "m-dev-libraries": libraryPanel, "m-dev-workspace": workspace, "m-dev-artifact-doc": artifactDoc,
+        "m-dev-designed-by": designedBy };
 
     // Load the code editor widgets, then register the workspace on the running application.
     devAide.start = () => moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))

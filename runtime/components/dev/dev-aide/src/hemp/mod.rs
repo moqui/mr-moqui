@@ -16,9 +16,11 @@
 //! set. Reading a set ([`read`]), ids ([`ids`], §3.2), the story editor's operations ([`story`], H4, H34), the other
 //! files' ([`items`]), links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
 //! the derived state of an activity ([`state`], §3.6, P3), the Existing System's overlaps and gaps ([`analysis`],
-//! §7.1, P3), and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data
-//! Statements with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines
-//! and System Interfaces ([`process`], §7.4).
+//! §7.1, P3), User Interface Design's Screen Outlines with Create screen and the Screen Flow ([`outline`], §7.2, P4),
+//! and Technical Design (P4): a built-for link with its tag in one change set ([`built`], §3.4), the Data Statements
+//! with Add to data model ([`statements`], §7.3), the Data Mapping ([`mapping`]), and the Process Outlines and System
+//! Interfaces ([`process`], §7.4); and the design items that name an implementation artifact,
+//! "Designed by" ([`designed`], §6, P4).
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -32,10 +34,12 @@ mod analysis;
 pub(crate) mod built;
 mod changes;
 mod clipboard;
+mod designed;
 mod ids;
 mod items;
 mod links;
 mod mapping;
+pub(crate) mod outline;
 mod process;
 mod read;
 mod rename;
@@ -67,7 +71,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     built::register(registry)?;
     statements::register(registry)?;
     mapping::register(registry)?;
-    process::register(registry)
+    process::register(registry)?;
+    outline::register(registry)?;
+    designed::register(registry)
 }
 
 /// A component's HEMP set: the component, the root it is in and its directory there.
@@ -388,6 +394,19 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_')
 }
 
+/// Why `name` may not be a Screen Outline's name, or `None`: one ending in `-` and digits (`Pack-2`) would be read as a
+/// numbered state of the outline before it, whose images and layout sketches are named so (`Pack-2.png` beside
+/// `Pack.xml`, H20, H25).
+pub(crate) fn outline_name_refusal(name: &str) -> Option<String> {
+    let (stem, number) = name.rsplit_once('-')?;
+    (!stem.is_empty() && !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit())).then(|| {
+        format!(
+            "{name} is no outline name: one ending in - and a number is read as another state of {stem}, \
+             as its images are named ({stem}-{number}.png)"
+        )
+    })
+}
+
 /// A file's name from its title, as a story's file name is (§3.2): its words with their first letters upper case,
 /// every other character left out (`Fulfil order` is `FulfilOrder`).
 pub(crate) fn name_of_title(title: &str) -> String {
@@ -598,6 +617,17 @@ pub(crate) fn list(parameters: &Parameters, name: &str) -> Vec<String> {
 /// was given.
 pub(crate) fn given(parameters: &Parameters, name: &str) -> bool {
     parameters.get(name).is_some_and(|value| !matches!(value, Value::Null))
+}
+
+/// `value` for a url's query: every byte but the unreserved characters and `/` percent-encoded.
+pub(crate) fn query_value(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 /// Whether `path` is in a `hemp/` directory of one of `sets`.

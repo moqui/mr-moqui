@@ -6,13 +6,17 @@
 // links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
 // read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and filters by it;
 // an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited, refused at a
-// stale hash and deleted to its tombstone. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
+// stale hash and deleted to its tombstone; a Screen Outline (User Interface Design, §7.2) is built and handed to the
+// screen builder: Create screen writes the screen with its tag and the outline's prototype link together, Finish makes
+// it the implementation, an element is linked to a form with the form's tag, an image is attached, and the Screen Flow
+// has the outline's transition. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
 // data model (a new entity's field, an upstream entity's extension, an upstream field refused), each writing the link and
 // its tag together; a process outline's steps and its built-for link with its tag (an unnamed ECA rule refused), taken
 // out with its tag; an interface field's mapping in Data Mapping. And the gaps the P2 screens found: get#HempActivities,
 // a story deleted only while nothing links to it, an experience story retitled and deleted, a non-story write refused at
 // a stale hash, a narrative renamed keeping its text. The features run in order on the same files. The story editor's
-// feature renders it once, and each Technical Design screen is rendered once, in the terminal's mode.
+// feature renders it once, and each Technical Design screen, the Screen Outline and the Screen Flow Diagram are rendered
+// once, in the terminal's mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -94,7 +98,12 @@ const MADE = [
     SITE + "scenario/Scratch.xml",
     SITE + "board/Talk.excalidraw",
     "hops-site/test/Scratch.spec.js",
-    "hops-site/entity/HopsSiteEntities.xml"
+    "hops-site/entity/HopsSiteEntities.xml",
+    SITE + "outline/Pack.xml",
+    SITE + "outline/Ship.xml",
+    SITE + "outline/Pack.png",
+    "hops-site/screen/Pack/PackScreen.xml",
+    "hops-site/screen/Pack"
 ]
 
 const read = path => fixture().read(ROOT, path)
@@ -636,5 +645,149 @@ feature("get#HempActivities matches a story title, the component asked for first
         references.includes("dev-aide:story/TechnicalDesign#a5p2b")
         references.every(reference => reference.startsWith("dev-aide:"))
         call(S + "get#HempActivities", {component: "dev-aide", limit: 3}).activities.every(row => row.component == "dev-aide")
+    }
+})
+
+// A Screen Outline (User Interface Design, plans/Dev-HEMP.md 7.2, H20) built with one operation a submit and handed to
+// the screen builder: Create screen makes a subscreen of the fixture's Pack screen with the outline's tag and a form for
+// its form element tagged with the element, and the outline's prototype link, in one change set; a second Create screen
+// is refused while that screen is there; Finish makes the prototype the implementation; an element linked to the form
+// adds itself to the form's tag; an attached image is named for the outline; the Screen Flow has the button's target.
+// The Screen Outline and Screen Flow Diagram screens are rendered once each, in the terminal's mode.
+const outlineOf = name => site("get#HempOutline", {outline: name})
+feature("an outline is built, its screen created, finished and linked, and the screens show it", {
+    expect() {
+        site("create#HempOutline", {title: "Ship"}).name == "Ship"
+        const created = site("create#HempOutline", {title: "Pack"})
+        created.reference == "hops-site:outline/Pack"
+        const section = site("create#HempOutlineSection", {outline: "Pack", hash: outlineOf("Pack").hash, title: "Shipment"}).id
+        const form = site("create#HempOutlineElement", {
+            outline: "Pack",
+            hash: outlineOf("Pack").hash,
+            sectionId: section,
+            kind: "form",
+            label: "Packed quantities"
+        }).id
+        site("create#HempOutlineField", {
+            outline: "Pack",
+            hash: outlineOf("Pack").hash,
+            elementId: form,
+            label: "Quantity"
+        }).id.startsWith("f")
+        const button = site("create#HempOutlineElement", {
+            outline: "Pack",
+            hash: outlineOf("Pack").hash,
+            sectionId: section,
+            kind: "button",
+            label: "Ship it",
+            response: "the Ship screen"
+        }).id
+        site("add#HempLink", {reference: "outline/Pack#" + button, type: "target", ref: "outline/Ship"}).saved.length == 1
+        site("add#HempLink", {reference: "outline/Pack#" + form, type: "designs", ref: "story/Fulfilment#a3col"}).saved.length ==
+            1
+        // a stale hash is refused
+        refusal("update#HempOutlineElement", {
+            component: "hops-site",
+            rootId: ROOT,
+            outline: "Pack",
+            hash: created.saved[0].hash,
+            itemId: form,
+            label: "late"
+        }).includes("hops-site:outline/Pack changed since it was read; reload")
+        const before = outlineOf("Pack")
+        before.screen.state == "none"
+        before.elements.find(element => element.id == form).designs[0].summary == "Carrier collects the shipment."
+        // Create screen: the screen and the outline in one change set
+        const made = site("create#HempOutlineScreen", {
+            outline: "Pack",
+            hash: before.hash,
+            parentPath: "screen/Pack.xml",
+            name: "PackScreen",
+            archetype: ""
+        })
+        made.saved.length == 2
+        made.path == "hops-site/screen/Pack/PackScreen.xml"
+        made.builderUrl.startsWith(
+            "/qapps/dev/Implementation/Screens/Design?rootId=" + ROOT + "&path=hops-site/screen/Pack/PackScreen.xml"
+        )
+        const screen = read("hops-site/screen/Pack/PackScreen.xml")
+        screen.includes(`<!-- ${TAG} hops-site:outline/Pack -->\n<screen`)
+        screen.includes(`<!-- ${TAG} hops-site:outline/Pack#${form} -->`)
+        screen.includes('<form-single name="PackedQuantitiesForm">')
+        const outline = read(SITE + "outline/Pack.xml")
+        outline.includes('<link type="prototype" artifact="screen:component://hops-site/screen/Pack/PackScreen.xml"/>')
+        outline.includes(
+            '<link type="implements" artifact="form:component://hops-site/screen/Pack/PackScreen.xml#PackedQuantitiesForm"/>'
+        )
+        site("get#HempOutlines", {}).outlines.find(row => row.name == "Pack").screenState == "prototype"
+        refusal("create#HempOutlineScreen", {
+            component: "hops-site",
+            rootId: ROOT,
+            outline: "Pack",
+            parentPath: "screen/Pack.xml",
+            name: "PackScreen2"
+        }).includes("Pack has its screen already")
+        // the button linked to the form: the form's tag names both elements
+        const linked = outlineOf("Pack")
+        linked.screenParts
+            .map(part => part.value)
+            .includes("form:component://hops-site/screen/Pack/PackScreen.xml#PackedQuantitiesForm")
+        site("link#HempOutlineElement", {
+            outline: "Pack",
+            hash: linked.hash,
+            screenHash: linked.screenHash,
+            itemId: button,
+            artifact: "form:component://hops-site/screen/Pack/PackScreen.xml#PackedQuantitiesForm"
+        }).saved.length == 2
+        read("hops-site/screen/Pack/PackScreen.xml").includes(
+            `<!-- ${TAG} hops-site:outline/Pack#${form} hops-site:outline/Pack#${button} -->`
+        )
+        // Finish
+        site("finish#HempOutlineScreen", {outline: "Pack", hash: outlineOf("Pack").hash}).saved.length == 1
+        read(SITE + "outline/Pack.xml").includes(
+            '<link type="implements" artifact="screen:component://hops-site/screen/Pack/PackScreen.xml"/>'
+        )
+        outlineOf("Pack").screen.state == "finished"
+        // an attached image, named for the outline, refused when it is not the image its name says
+        const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+        site("upload#HempOutlineImage", {outline: "Pack", file: png, fileName: "drawn.png"}).name == "Pack.png"
+        refusal("upload#HempOutlineImage", {
+            component: "hops-site",
+            rootId: ROOT,
+            outline: "Pack",
+            file: new Uint8Array([1, 2, 3]),
+            fileName: "x.png"
+        }).includes("is not the image its name says")
+        outlineOf("Pack").images.map(image => image.name) == ["Pack.png"]
+        site("get#HempOutlineImage", {outline: "Pack", name: "Pack.png"}).contentType == "image/png"
+        // the Screen Flow
+        const flow = site("get#HempScreenFlow", {})
+        flow.edges.map(edge => edge.from + ">" + edge.to) == ["Pack>hops-site:outline/Ship"]
+        flow.markdown.includes('n_Pack -->|"Ship it"| n_Ship')
+        // what a board's frame of it reads (Open as board): each node's outline by its node id
+        flow.links.n_Pack == "hemp:hops-site:outline/Pack" && flow.labels.n_Ship == "Ship"
+        const boards = ec.resource.script("component://dev-aide/service/org/moqui/devaide/Boards.js")
+        boards.frame("hops-site", ROOT, "flow").links.n_Ship == "hemp:hops-site:outline/Ship"
+        // the screens, once each in the terminal's mode
+        const render = (path, parameters) => {
+            const page = ec.screen
+                .makeTest()
+                .rootScreen("component://dev-aide/screen/DevAide.xml")
+                .renderMode("tui")
+                .render(path, Object.assign({component: "hops-site", rootId: ROOT}, parameters), null)
+            return {status: page.status, errors: page.errorMessages.length, out: String(page.output)}
+        }
+        const outlines = render("UiDesign/Outlines", {outline: "Pack"})
+        outlines.status == 200 && outlines.errors == 0
+        !outlines.out.includes("Error rendering") && !outlines.out.includes("Exception in render")
+        outlines.out.includes('"button":"About Screen Outlines"')
+        outlines.out.includes("hops-site/hemp/outline/Pack.xml")
+        outlines.out.includes('"text":"finished"') && outlines.out.includes("Open in screen builder")
+        outlines.out.includes("Carrier collects the shipment.") && outlines.out.includes("Pack.png")
+        const diagram = render("UiDesign/Flow", {})
+        diagram.status == 200 && diagram.errors == 0
+        diagram.out.includes('"button":"About the Screen Flow Diagram"')
+        diagram.out.includes("Ship it") && !diagram.out.includes("flowchart LR")
+        diagram.out.includes("path=board%2FScreenFlow.excalidraw&frame=flow")
     }
 })

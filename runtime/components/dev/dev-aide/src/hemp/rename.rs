@@ -233,6 +233,11 @@ fn move_file(
             "{new_name} is no file name: letters, digits, - and _"
         )));
     }
+    if dir == "outline" && extension == "xml" {
+        if let Some(why) = super::outline_name_refusal(&new_name) {
+            return Err(LibError::new(why));
+        }
+    }
     let to_set = match text(parameters, "toComponent") {
         component if component.is_empty() => from_set.clone(),
         component => super::find_set(&context, &component, &text(parameters, "toRootId"))?,

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Designed by" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A shared section of the entity, service and screen editors (plans/Dev-HEMP.md §3.5, §6), in the browser's
+        views (screen/devstatic) and the terminal's (template/HempParts.xml HempDesignedBy in EditTui.xml and
+        DesignTui.xml): the design items that name the artifact, so a developer sees what an artifact was built for
+        before changing it.</description>
+    <link type="code" file="src/hemp/designed.rs"/>
+    <link type="code" file="screen/devstatic/DevAide.js"/>
+    <section id="sl8ne" title="Designed by">
+        <element id="e8mqc" kind="table" label="Design items">
+            <shows>each design item that links to the artifact or one of its parts, or that a tag in it names, once, with
+                its reference, its kind and how it names it (prototype, implements, maps, tag); nothing while none does,
+                and 50 at most</shows>
+            <link type="designs" ref="story/Implement#afj9h"/>
+            <link type="designs" ref="story/ReviewImplementation#axizl"/>
+            <link type="designs" ref="story/ReviewImplementation#aufec"/>
+            <field id="ftt8s" label="Design item"><description>its reference, component:dir/Name#id</description></field>
+            <field id="fxh9n" label="Names it by"><description>its links' types to the artifact, and tag for a tag</description></field>
+        </element>
+        <element id="e617m" kind="link" label="Trace">
+            <interaction>clicked</interaction>
+            <response>the Artifact Browser opens on the design item</response>
+            <link type="designs" ref="story/Implement#afj9h"/>
+        </element>
+    </section>
+</screen-outline>
