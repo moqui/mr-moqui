@@ -30,6 +30,7 @@ to those screens and the reference the dev agent's skills will cite.
   and the group server, with what Dev AIDE will add to them for HEMP.
 - The appendix shows each example also as the files of a HEMP set, which the example component keeps in its `hemp/`
   directory.
+- Chapter 1 says where Dev AIDE keeps the artifacts and the tools, and how the Overview takes the place of a diagram.
 
 ## Contents
 
