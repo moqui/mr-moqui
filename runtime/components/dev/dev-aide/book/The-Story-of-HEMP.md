@@ -8,10 +8,16 @@ The bolded sentences are high-level activities made up of the more granular ones
 stories it is useful to create a summary story with just these high-level activities and links to the detailed stories
 that expand on them in separate documents.
 
-**In Dev AIDE.** The menu follows this story. The [Overview](/qapps/dev/Overview), the first page, lists the artifacts
-of HEMP by the groups of the book's artifact diagram, in the order the work goes, each linking its screen where Dev AIDE
-has one; it will also draw the diagram itself, with how many of each artifact the component has and how far the work
-on it has gone. Then comes a menu item for each high-level activity of this story: Requirements, Existing System, User
+**In Dev AIDE.** The menu follows this story. The [Overview](/qapps/dev/Overview), the first page, is the book's artifact
+diagram drawn for one component, the site component unless another is picked: the same groups, cards and arrows, each
+card in the colour of the role that makes the artifact, with how many of it the component has and one line on how far
+the work on it has gone, such as the activities not analysed yet or the outlines with a finished screen. For the site
+component the counts follow its summary story's high-level activities into the stories of the components it builds
+on, and say how many are upstream. A card opens its screen, or this book's section on the artifact where Dev AIDE has
+no screen for it yet; Graphic Design, End User Documentation and the Deployment and Migration Plan are shown dimmed,
+as Dev AIDE has nothing for them yet. On a phone and in the terminal the Overview is a list of the same cards, a
+heading per group. A component with no `hemp/` directory shows zeros and an invitation to start with a Process Story.
+Then comes a menu item for each high-level activity of this story: Requirements, Existing System, User
 Interface Design, Technical Design, Implementation and Review. Each opens on a short page that quotes its high-level
 activity, says who does it, lists its artifacts and links the chapter of this book that tells how. After them come
 Boards, the tools (the Workspace, Repositories, Artifacts, Tasks and Settings) and this book. Each requirement and
