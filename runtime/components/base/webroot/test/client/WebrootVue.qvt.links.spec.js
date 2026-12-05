@@ -51,3 +51,35 @@ feature("a screen link or form with a new-window target opens outside the shell,
             ["/qapps/mfg/Detail?workEffortId=W1", "_blank"]], routes: [] })
     },
 })
+
+// A dynamic-options transition declared method="get" answered every drop-down 405, as m-drop-down always posted: the render
+// passes options-method="get" for it, and the drop-down then asks with GET, its parameters in the query. Any other
+// transition is posted as before.
+feature("a drop-down whose options transition is GET-only asks with GET and its parameters in the query", {
+    expect() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html><head></head><body><div id="app">
+                <m-drop-down id="get-only" name="facilityId" options-url="/apps/mfg/getFacilities" options-method="get" options-load-init
+                    :options-parameters="{ownerPartyId:'ORG A'}" v-model="facility"></m-drop-down>
+                <m-drop-down id="posted" name="statusId" options-url="/apps/mfg/getStatuses" options-load-init
+                    :options-parameters="{statusTypeId:'WE'}" v-model="status"></m-drop-down>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.asked=[];
+            window.fetch=async(url,init)=>{asked.push({url:String(url),method:init.method,body:init.body?String(init.body):null});
+                return new Response(JSON.stringify([{value:'F1',label:'Main'}]),{status:200,headers:{'Content-Type':'application/json'}});};
+            const app=Vue.createApp({data(){return {facility:'',status:'',appRootPath:''};}});
+            app.use(Quasar);app.component('m-drop-down',moqui.qvt.components['m-drop-down']);
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        const of = (path) => page.evaluate((prefix) => asked.filter((item) => item.url.startsWith(prefix)), path)
+        page.waitFor(() => !!window.asked && asked.some((item) => item.url.includes("getFacilities")) && asked.some((item) => item.url.includes("getStatuses")))
+        // each asks when mounted, and again as Quasar filters its options
+        const facilities = of("/apps/mfg/getFacilities")
+        facilities.length > 0
+        facilities.every((item) => item.method == "GET" && item.body === null && item.url.startsWith("/apps/mfg/getFacilities?ownerPartyId=ORG%20A"))
+        const statuses = of("/apps/mfg/getStatuses")
+        statuses.length > 0
+        statuses.every((item) => item.method == "POST" && item.url == "/apps/mfg/getStatuses" && item.body.startsWith("statusTypeId=WE"))
+    },
+})

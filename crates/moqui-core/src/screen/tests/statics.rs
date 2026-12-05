@@ -607,6 +607,8 @@ fn the_qvt_fixture_screens_become_templates_that_compile() {
             );
             assert!(html.contains(r#"class="q-my-sm big-row""#), "{html}");
             assert!(html.contains(r#"class="big-row-item""#), "{html}");
+            // a dynamic-options transition declared method="get" is asked with GET
+            assert_eq!(html.matches(r#"options-method="get""#).count(), 1, "{html}");
         }
         if name == "lists" {
             // Find Options with a find field and no header-field submit gets a Find submit of its own (Dialog); one that

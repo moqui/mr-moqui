@@ -401,7 +401,9 @@
             deps.forEach((dep) => { dependsOn[at(dep, "parameter") || at(dep, "field")] = at(dep, "field") + row; delete params[at(dep, "parameter") || at(dep, "field")]; });
             const clean = {};
             Object.keys(params).forEach((key) => { if (params[key] !== null && params[key] !== undefined && params[key] !== "") clean[key] = params[key]; });
-            return { url: url.url, params: clean, dependsOn, hasDepends: deps.length > 0 };
+            // a transition declared method="get" answers GET alone (any other method is a 405), so the drop-down asks with GET
+            const method = typeof url.getTransitionMethod === "function" && url.getTransitionMethod() === "get" ? "get" : null;
+            return { url: url.url, params: clean, dependsOn, hasDepends: deps.length > 0, method };
         };
 
         // ---- values of the fields of a form, for fields-initial ----
@@ -610,7 +612,7 @@
                 w("<m-drop-down" + A(Object.assign({
                     name, id, label: label(n), form: owner(), disable: st.disabled || null, "allow-empty": true, "server-search": true,
                     "server-min-length": at(n, "ac-min-length") || null, "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null,
-                    "options-url": remoteInfo.url, ":options-parameters": js_(remoteInfo.params), ":depends-on": js_(remoteInfo.dependsOn),
+                    "options-url": remoteInfo.url, "options-method": remoteInfo.method, ":options-parameters": js_(remoteInfo.params), ":depends-on": js_(remoteInfo.dependsOn),
                     "depends-optional": at(n, "depends-optional") === "true" ? true : null, tooltip: tip(n),
                     ":options": value ? js_([{ value, label: initialText || value }]) : "[]", "options-load-init": value ? true : null
                 }, bind(name, value))) + "></m-drop-down>");
@@ -838,7 +840,7 @@
             if (dyn) {
                 const remoteInfo = remote(dyn, at(dyn, "transition"));
                 Object.assign(attrs, {
-                    "options-url": remoteInfo.url, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
+                    "options-url": remoteInfo.url, "options-method": remoteInfo.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": js_(remoteInfo.dependsOn),
                     ":options-parameters": js_(remoteInfo.params), "server-search": at(dyn, "server-search") === "true" ? true : null,
                     ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,

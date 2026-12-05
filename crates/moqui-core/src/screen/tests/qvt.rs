@@ -160,6 +160,10 @@ fn form_single_with_every_field_type() {
     for raw in ["<q-input", "<q-select", "<q-date", "<q-time", "<q-field"] {
         assert!(!out.contains(raw), "{raw} in {out}");
     }
+    // a dynamic-options transition declared method="get" answers no POST, so the drop-down is told to ask with GET; the
+    // ac-transition of method any is asked as before
+    assert_eq!(out.matches(r#"options-method="get""#).count(), 1, "{out}");
+    assert!(out.contains(r#"options-url="/options" options-method="get""#), "{out}");
 }
 
 /// `context` is an m-screen-context with the request's values (a title localized and encoded, an expression that comes to

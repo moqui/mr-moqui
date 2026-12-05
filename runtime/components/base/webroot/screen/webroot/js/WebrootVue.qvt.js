@@ -3259,6 +3259,8 @@
         mixins: [fieldMixin],
         props: { modelValue: [Array, String, Number], options: { type: Array, default: () => [] }, combo: Boolean, allowEmpty: Boolean, multiple: Boolean,
             requiredManualSelect: Boolean, submitOnSelect: Boolean, optionsUrl: String, optionsParameters: Object, optionsLoadInit: Boolean, serverSearch: Boolean,
+            // "get" for a transition declared method="get", which answers no POST: the parameters go in the query
+            optionsMethod: String,
             serverDelay: { type: Number, default: 300 }, serverMinLength: { type: Number, default: 1 }, labelField: { type: String, default: "label" },
             valueField: { type: String, default: "value" }, dependsOn: Object, dependsOptional: Boolean, form: String, fields: Object, tooltip: String,
             label: String, name: String, id: String, disable: Boolean, onSelectGoTo: String,
@@ -3344,7 +3346,8 @@
                     return;
                 }
                 this.loading = true;
-                moqui.request(this.optionsUrl, { method: "POST", params: reqData }).then((result) => {
+                const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
+                moqui.request(this.optionsUrl, { method, params: reqData }).then((result) => {
                     this.loading = false;
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;

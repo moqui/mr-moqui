@@ -426,7 +426,9 @@
             const found = sri.staticUrl(transition, "transition");
             const deps = {};
             kids(holder, "depends-on").forEach((dep) => { deps[at(dep, "parameter") || at(dep, "field")] = at(dep, "field"); });
-            return { url: found.path, params: allParams(holder, null, withInline(found, found.parameters)), dependsOn: js_(deps) };
+            // a transition declared method="get" answers GET alone, so the drop-down asks with GET (ScreenQvt.js remote)
+            return { url: found.path, params: allParams(holder, null, withInline(found, found.parameters)), dependsOn: js_(deps),
+                method: found.method === "get" ? "get" : null };
         };
 
         // ---- the values a field starts with ----
@@ -552,7 +554,7 @@
                 Object.assign(out, {
                     name, form: owner(), "allow-empty": true, "server-search": true, "server-min-length": at(n, "ac-min-length") || null,
                     "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null, "options-url": info.url,
-                    ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
+                    "options-method": info.method, ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
                 });
                 labelAttr(n, out);
                 tipOf(n, out);
@@ -809,7 +811,7 @@
             if (dyn) {
                 const info = remote(dyn, at(dyn, "transition"));
                 Object.assign(out, {
-                    "options-url": info.url, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
+                    "options-url": info.url, "options-method": info.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": info.dependsOn, ":options-parameters": info.params,
                     "server-search": at(dyn, "server-search") === "true" ? true : null, ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
                     "options-load-init": dyn.children.length > 1 || undefined
