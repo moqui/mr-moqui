@@ -155,6 +155,30 @@ pub fn root_of(text: &str) -> Option<&'static str> {
     ROOTS.iter().map(|(name, _)| *name).find(|known| *known == name)
 }
 
+/// The XSD of the HEMP roots.
+const HEMP_XSD: &str = "mr-hemp.xsd";
+
+/// Whether the schema of the root element `root` applies to a file at `in_component`, its path relative to its
+/// component's directory (`hemp/story/F.xml`): a HEMP root only to a file of the component's HEMP set (its `hemp/`, at a
+/// path a HEMP kind has), since their names (`actors`, `requirements`, `analysis`) are generic (plans/Dev-HEMP.md
+/// §2.4), and never where the component is not known (`None`); every other root wherever it is.
+#[must_use]
+pub fn root_applies(root: &str, in_component: Option<&str>) -> bool {
+    let Some((_, file)) = ROOTS.iter().find(|(name, _)| *name == root) else {
+        return false;
+    };
+    if *file != HEMP_XSD {
+        return true;
+    }
+    in_component
+        .map(|path| path.replace('\\', "/"))
+        .as_deref()
+        .and_then(|path| path.strip_prefix(crate::hemp::HEMP_DIR))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(crate::hemp::registry::file_of_path)
+        .is_some()
+}
+
 /// FNV-1a over the XSDs' names, sizes and modified times: a change to any of them builds the digests again.
 fn xsd_stamp(dir: &Path) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

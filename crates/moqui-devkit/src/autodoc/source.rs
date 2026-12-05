@@ -112,6 +112,33 @@ pub trait DocIndex {
 
     /// What identifies the files read: the same files give the same stamp.
     fn stamp(&self) -> String;
+
+    /// Up to `limit` artifacts of `kinds` whose short name is `short` (where a HEMP link's target may have moved); a
+    /// source that reads a database asks for no more.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    fn with_short_name(&self, kinds: &[&str], short: &str, limit: usize) -> Result<Vec<ArtifactRow>, Error> {
+        let mut found = self.artifacts(kinds)?;
+        found.retain(|artifact| artifact.short_name == short);
+        found.truncate(limit);
+        Ok(found)
+    }
+
+    /// Whether any artifact's id starts with `prefix` (`entity:mantle.order.`: whether a package is loaded,
+    /// [`crate::hemp::owner`]); a source that reads a database asks for one row.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    fn has_id_prefix(&self, prefix: &str) -> Result<bool, Error> {
+        let kind = prefix.split(':').next().unwrap_or_default();
+        Ok(self
+            .artifacts(&[kind])?
+            .iter()
+            .any(|artifact| artifact.id.starts_with(prefix)))
+    }
 }
 
 /// A memory index with its reference table.
@@ -171,6 +198,25 @@ impl DocIndex for MemorySource<'_> {
     fn stamp(&self) -> String {
         self.index.stamp().hash
     }
+
+    fn with_short_name(&self, kinds: &[&str], short: &str, limit: usize) -> Result<Vec<ArtifactRow>, Error> {
+        Ok(self
+            .index
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.short_name == short && kinds.contains(&artifact.kind.as_str()))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    fn has_id_prefix(&self, prefix: &str) -> Result<bool, Error> {
+        Ok(self
+            .index
+            .artifacts
+            .iter()
+            .any(|artifact| artifact.id.starts_with(prefix)))
+    }
 }
 
 /// The rows of a dev server's index.
@@ -225,5 +271,13 @@ impl DocIndex for DbSource {
 
     fn stamp(&self) -> String {
         index::stamp(&self.factory).map(|stamp| stamp.hash).unwrap_or_default()
+    }
+
+    fn with_short_name(&self, kinds: &[&str], short: &str, limit: usize) -> Result<Vec<ArtifactRow>, Error> {
+        index::with_short_name(&self.factory, kinds, short, limit)
+    }
+
+    fn has_id_prefix(&self, prefix: &str) -> Result<bool, Error> {
+        index::has_id_prefix(&self.factory, prefix)
     }
 }

@@ -21,6 +21,8 @@ procedure.
    - A golden's source (`moqui-host.d.ts`, a proto, the bundled screens): rewrite it by its variable, read the diff.
    - The framework's components, the conf or its XSDs, `moq`, `scripts/`: `./moq test-framework`.
    - An application: `./moq test-apps`, and `moqui lint --screens` for a changed screen.
+   - A component with a `hemp/` set, when its HEMP files or what they link or tag changed: `moqui check --hemp
+     <component dir>` (`./moq run check --hemp ...`); its errors (a duplicate id, a detail loop) fail it.
    - An acceptance test you added or changed: that test alone (`./moq accept <component> --spec Name`). Its
      component's whole acceptance suite only with the user's permission; no other acceptance test, no load test, no
      `./moq test-all` unless the user asks.
