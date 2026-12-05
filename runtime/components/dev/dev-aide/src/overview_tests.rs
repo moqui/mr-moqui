@@ -131,13 +131,16 @@ fn the_site_counts_follow_its_detail_links_into_upstream_components() {
     let statements = card(&overview, "Data Statement");
     assert_eq!(statements.count, Some(1));
     assert_eq!(statements.split_text, "upstream-co 1");
+    // every card names its upstream part, not only the stories'
+    assert_eq!(statements.count_text, "1 statement, 1 upstream");
     assert!(overview.site && overview.has_hemp && !overview.start_story && overview.indexed);
 }
 
 #[test]
 fn a_component_with_no_analysis_has_every_activity_a_gap() {
     let overview = site_overview(&indexed());
-    // the site has no analysis: its five activities are gaps; the upstream one analyses two of its three
+    // the site has no analysis: its five activities are gaps; the upstream one analyses two of its three, the second
+    // by a partial overlap and a gap, which counts as the partial overlap
     let gaps = card(&overview, "Gap Description");
     assert_eq!(gaps.count, Some(5));
     assert_eq!(gaps.count_text, "5 activities");

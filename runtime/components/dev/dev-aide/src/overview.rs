@@ -108,6 +108,18 @@ pub(crate) enum Analysed {
     NoSystem,
 }
 
+impl Analysed {
+    /// Which of two items naming one activity it takes: the higher.
+    fn precedence(self) -> u8 {
+        match self {
+            Self::Partial => 3,
+            Self::Gap => 2,
+            Self::Overlap => 1,
+            Self::NoSystem => 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scenario {
     /// The story it tests, with its component.
@@ -156,10 +168,10 @@ fn xml_files(dir: &Path) -> Vec<PathBuf> {
 /// The root of a HEMP file, or `None` (logged) when it cannot be read or parsed: one bad file leaves the others counted.
 fn parse(path: &Path) -> Option<MNode> {
     let text = std::fs::read_to_string(path)
-        .map_err(|err| tracing::warn!("HEMP overview: cannot read {}: {err}", path.display()))
+        .map_err(|err| tracing::error!("HEMP overview: cannot read {}: {err}", path.display()))
         .ok()?;
     MNode::parse_text(&path.display().to_string(), &text)
-        .map_err(|err| tracing::warn!("HEMP overview: cannot parse {}: {err}", path.display()))
+        .map_err(|err| tracing::error!("HEMP overview: cannot parse {}: {err}", path.display()))
         .ok()
 }
 
@@ -233,17 +245,22 @@ fn fields(node: &MNode, component: &str) -> (usize, usize) {
     (all.len(), mapped)
 }
 
-/// Whether a file of `stem` (`Pack`, `Pack-2`) with one of `extensions` is in `dir`.
-fn beside(dir: &Path, stem: &str, extensions: &[&str]) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    entries.filter_map(Result::ok).any(|entry| {
-        let path = entry.path();
-        let (Some(name), Some(ext)) = (
-            path.file_stem().and_then(|name| name.to_str()),
-            path.extension().and_then(|ext| ext.to_str()),
-        ) else {
+/// The names of the files in `dir` (the outlines' directory, read once for their images and sketches).
+fn file_names(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a file of `stem` (`Pack`, `Pack-2`) with one of `extensions` is among `names`.
+fn beside(names: &[String], stem: &str, extensions: &[&str]) -> bool {
+    names.iter().any(|file| {
+        let Some((name, ext)) = file.rsplit_once('.') else {
             return false;
         };
         let numbered = name
@@ -342,6 +359,7 @@ pub(crate) fn read_set(component: &str, dir: &Path) -> HempSet {
             .map(|node| (node.attribute_is("status", "incorporated"), item_of(node, component)))
             .collect();
     }
+    let mut outline_files: Option<Vec<String>> = None;
     for (dir, kind) in registry::FILES.iter().filter_map(|file| match file.place {
         registry::Place::Dir(dir) if file.extension == "xml" => Some((dir, file.kind)),
         _ => None,
@@ -381,9 +399,9 @@ pub(crate) fn read_set(component: &str, dir: &Path) -> HempSet {
                         outline.targets += found.targets;
                     }
                     let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
-                    let parent = path.parent().unwrap_or(&hemp);
-                    outline.image = beside(parent, stem, IMAGE_EXTENSIONS);
-                    outline.sketch = beside(parent, stem, &["excalidraw"]);
+                    let names = outline_files.get_or_insert_with(|| file_names(&hemp.join(dir)));
+                    outline.image = beside(names, stem, IMAGE_EXTENSIONS);
+                    outline.sketch = beside(names, stem, &["excalidraw"]);
                     set.outlines.push(outline);
                 }
                 "data-concept" => set
@@ -490,11 +508,21 @@ impl Joins for IndexJoins<'_> {
             entities: count(kinds(&["entity", "extend-entity"]))?,
             services: count(kinds(&["service"]))?,
             data_files: count(kinds(&["data"]))?,
+            // the regression specs: test/ and test/client/, not the acceptance suite or the security proofs. The rows
+            // are the component's (component =), so a `_` of its name in the patterns matches only itself
             specs: count(Condition::and(vec![
                 kinds(&["script"]),
                 Condition::like(
                     "artifactId",
                     Value::string(format!("script:component://{component}/test/%.spec.js")),
+                ),
+                Condition::not_like(
+                    "artifactId",
+                    Value::string(format!("script:component://{component}/test/acceptance/%")),
+                ),
+                Condition::not_like(
+                    "artifactId",
+                    Value::string(format!("script:component://{component}/test/proofs/%")),
                 ),
             ]))?,
         })
@@ -679,7 +707,9 @@ impl Scope<'_> {
     }
 
     /// A card counted from the HEMP files, with its split when another component has a part of it.
+    /// Its count's words end with the part in upstream components ("41 activities, 12 upstream", H18).
     fn card(&self, name: &str, tally: &Tally, count_text: String, coverage: Option<Line>) -> Card {
+        let count_text = format!("{count_text}{}", self.upstream_note(tally));
         let mut split: Vec<Part> = tally
             .parts
             .iter()
@@ -860,10 +890,9 @@ pub(crate) fn count(
         "Process Story",
         &acts,
         format!(
-            "{}, {}{}",
+            "{}, {}",
             plural(stories.total(), "story", "stories"),
-            plural(total, "activity", "activities"),
-            scope.upstream_note(&acts)
+            plural(total, "activity", "activities")
         ),
         line(
             unacted,
@@ -877,20 +906,21 @@ pub(crate) fn count(
     cards.push(scope.card(
         "Actor Definition",
         &actors,
-        format!(
-            "{}{}",
-            plural(actors.total(), "actor", "actors"),
-            scope.upstream_note(&actors)
-        ),
+        plural(actors.total(), "actor", "actors"),
         None,
     ));
 
-    // the overlaps and gaps; a component no analysis names has every activity a gap (§3.6, §7.1)
+    // the overlaps and gaps; a component no analysis names has every activity a gap (§3.6, §7.1). An activity that
+    // several items name takes the one that says most of what is left to build: a partial overlap (an overlap with its
+    // gap described), then a gap, then an overlap, then no system interaction.
     let mut analysed: BTreeMap<&str, Analysed> = BTreeMap::new();
     for set in &counted.sets {
         for (kind, item) in set.analysis.iter().filter(|(_, item)| counts(set, &item.activities)) {
             for reference in &item.activities {
-                analysed.entry(reference.as_str()).or_insert(*kind);
+                let entry = analysed.entry(reference.as_str()).or_insert(*kind);
+                if kind.precedence() > entry.precedence() {
+                    *entry = *kind;
+                }
             }
         }
     }
@@ -938,11 +968,7 @@ pub(crate) fn count(
     cards.push(scope.card(
         "Overlap Description",
         &overlaps,
-        format!(
-            "{}{partial_note}{}",
-            plural(overlaps.total(), "activity", "activities"),
-            scope.upstream_note(&overlaps)
-        ),
+        format!("{}{partial_note}", plural(overlaps.total(), "activity", "activities")),
         not_analysed_line(),
     ));
     let no_system_note = if no_system > 0 {
@@ -953,11 +979,7 @@ pub(crate) fn count(
     cards.push(scope.card(
         "Gap Description",
         &gaps,
-        format!(
-            "{}{no_system_note}{}",
-            plural(gaps.total(), "activity", "activities"),
-            scope.upstream_note(&gaps)
-        ),
+        format!("{}{no_system_note}", plural(gaps.total(), "activity", "activities")),
         not_analysed_line(),
     ));
 
