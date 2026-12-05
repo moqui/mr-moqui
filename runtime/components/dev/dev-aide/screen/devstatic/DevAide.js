@@ -219,6 +219,7 @@
     // feeds the Screen Outline, the System Interface, the Process Outline and the Data Statement. A card names its role's
     // short form too, which the legend spells out, so colour is not the only sign. Overview.qvue draws it, and the
     // client spec checks it with hempMapProblems.
+    // hemp: dev-aide:outline/Overview
     pure.hempMap = {
         width: 1320,
         height: 1650,

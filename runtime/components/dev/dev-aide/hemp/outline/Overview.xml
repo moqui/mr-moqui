@@ -14,14 +14,42 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Overview" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Dev AIDE's landing page (plans/Dev-HEMP.md §6, H8, H16), as its list form has it: the HEMP artifacts by the
-        groups of the book's artifact diagram in the order the work goes, with what Home had in its header. The diagram
-        with each artifact's count and coverage is the list's twin, a later design.</description>
+    <description>Dev AIDE's landing page (plans/Dev-HEMP.md §6, H8, H16): the book's artifact diagram drawn for one
+        component, a card per artifact type with its count and coverage line, with what Home had in its header. The map
+        is the screen (Overview.xml with Overview.qvue, its places in devstatic/DevAide.js, its counts from
+        src/overview.rs); the list of the same cards by group is its twin (OverviewList.xml), which the terminal and a
+        phone show.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Overview.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList.xml"/>
+    <link type="code" file="screen/DevAide/Overview.qvue"/>
+    <link type="code" file="screen/devstatic/DevAide.js"/>
+    <link type="code" file="src/overview.rs"/>
     <section id="ss90c" title="Header">
         <element id="e4svj" kind="label" label="Introduction">
             <shows>the artifacts of HEMP by group in the order the work goes: requirements, the existing system, the designs,
                 what is built, and its review; the menu follows the same order</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="ee8gx" kind="field" label="Component">
+            <shows>the component the counts are of: the site component by default, else one with a hemp/ set</shows>
+            <interaction>another component picked</interaction>
+            <response>the map, or the list, shows that component's counts</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="ed6nc" kind="link" label="List">
+            <shows>on the map only: the list twin of the same cards</shows>
+            <interaction>clicked</interaction>
+            <response>the list opens for the same component</response>
             <link type="designs" ref="story/HempProcess#a55og"/>
             <link type="designs" ref="story/HempProcess#ash91"/>
             <link type="designs" ref="story/HempProcess#as0if"/>
@@ -76,9 +104,64 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/Implement#ar4da"/>
         </element>
     </section>
+    <section id="sujzd" title="Map">
+        <description>the book's artifact diagram on a pan-and-zoom layer, at fixed places: the group boxes (Requirements
+            top left, the gap and overlap cards to its right, Design below right, Implementation below left, Business
+            Implementation under it, Test Definition at the bottom), the role legend top right; below 600 px the page is
+            the list</description>
+        <element id="ef10e" kind="label" label="Start with a Process Story">
+            <shows>only when the component has no activity yet: that it starts with a Process Story, and Requirements</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+        </element>
+        <element id="epf91" kind="label" label="Notes">
+            <shows>for a site component, the components its stories lead to; the components a detail link names that are
+                not loaded; while the artifact index is being built, that what is built is counted once it is</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+        </element>
+        <element id="edhod" kind="link" label="Card">
+            <shows>an artifact type in its role's colours, with the role's short form, its name, its count (with the part in
+                upstream components for a site), its coverage line, and "No screen yet: opens the book" where Dev AIDE
+                has no screen for it; dimmed for Graphic Design, End User Documentation and the Deployment and Migration
+                Plan</shows>
+            <interaction>clicked, or About beside it clicked</interaction>
+            <response>the artifact's screen opens, or the Book at its section</response>
+            <link type="target" ref="outline/Book"/>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <field id="fj8ht" label="Count"><description>how many of the artifact the component has (§6's table)</description></field>
+            <field id="f9lgm" label="Coverage"><description>how far the work on it has gone, one line</description></field>
+            <field id="fxg9e" label="Role"><description>the short form of the role that makes it</description></field>
+            <field id="fdn58" label="About"><description>a link to the artifact's section of the book</description></field>
+        </element>
+        <element id="ezdoc" kind="label" label="Primary roles">
+            <shows>the legend: each role's colours and short form, and its name</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="e9is0" kind="label" label="Arrows">
+            <shows>the book's arrows between the cards, dashed where the book dashes them, and its join: the Process Story
+                with the Gap Description feeds the Screen Outline, the System Interface, the Process Outline and the Data
+                Statement</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+    </section>
     <section id="smm8q" title="Artifact groups">
-        <description>one group after another: Requirements, the gap and overlap analysis, User Interface Design, Technical
-            Design, Implementation, Test Definition, Business Implementation</description>
+        <description>the list twin: one group after another, Requirements, the gap and overlap analysis, User Interface
+            Design, Technical Design, Implementation, Test Definition, Business Implementation</description>
         <element id="emvm0" kind="link" label="Group heading">
             <shows>the group's title, a link where the group has a phase page</shows>
             <interaction>clicked</interaction>
@@ -103,12 +186,16 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#ahcod"/>
             <link type="target" ref="outline/Book"/>
             <field id="f0b3q" label="Artifact">
-                <description>the artifact's name, a link to its screen where Dev AIDE has one, "no screen yet" beside it
-                    where not</description>
+                <description>the artifact's name, a link to its screen where Dev AIDE has one with what it holds as its
+                    tooltip, "no screen yet" beside it where not</description>
             </field>
-            <field id="f9vwu" label="What it is">
-                <description>what the artifact holds, in a sentence</description>
+            <field id="f1u33" label="Count">
+                <description>the count and the coverage line, as on the map's card</description>
             </field>
+            <field id="fxtpl" label="By component">
+                <description>for a site component, the count of each component the site's stories reach</description>
+            </field>
+            <field id="f9vwu" removed="true"/>
             <field id="fs5ss" label="Made by">
                 <description>the role that makes it</description>
             </field>

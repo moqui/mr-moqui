@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     component picker, Publish and the restart a change waits for. Below 600 px the page is the list twin,
     OverviewList.xml. -->
 <template><div class="m-dev-overview" id="DevOverview">
+    <!-- hemp: dev-aide:outline/Overview -->
     <m-dynamic-container v-if="narrow" id="OverviewList" :url="listUrl"></m-dynamic-container>
     <template v-else>
         <div class="row items-center no-wrap q-gutter-sm q-mb-sm" id="OverviewHeader">
