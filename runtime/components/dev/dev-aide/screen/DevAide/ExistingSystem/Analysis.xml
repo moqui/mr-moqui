@@ -46,12 +46,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="removeExisting"><service-call name="org.moqui.devaide.HempServices.remove#HempLink"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <!-- the upstream screens and services an overlap may name, from the artifact index's search: exact ids, 20 at most -->
+    <!-- the upstream screens and services an overlap may name, from the artifact index's search: exact ids, 20 at most
+        searched, the site components' left out (the existing system is the upstream components; the service refuses one) -->
     <transition name="artifactChoices" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'screen,screen-extend,form,transition,service,rest', limit: 20}).call() || {}
-            const options = (found.artifacts || []).map((row) => ({value: String(row.id), label: String(row.id) + (row.upstream === false ? ' (site)' : '')}))
+            const options = (found.artifacts || []).filter((row) => row.upstream !== false)
+                .map((row) => ({value: String(row.id), label: String(row.id)}))
             ec.message.clearErrors()
             ec.web.sendJsonResponse(options)
         ]]></script></actions>

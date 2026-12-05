@@ -640,7 +640,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="activityIds" type="Object" required="true"><description>Ids of the story's live activities:
                 a list, or text separated by commas or spaces.</description></parameter>
             <parameter name="existing" type="Object"><description>An overlap's upstream screens and services, by their
-                exact index ids (screen:component://..., service:...): checked against the index when it is built.</description></parameter>
+                exact index ids (screen:component://..., service:...): checked against the index when it is built, and
+                refused when of a site component (the existing system is the upstream components).</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
@@ -671,7 +672,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A link of type from the item reference (or its file) to one of ref, artifact or file, validated by
             the link registry (the type allowed from the item's kind, the target in the attribute the type takes and of a
             kind it names); a HEMP target must be there (or in a component not loaded), an artifact in the index when it
-            is built. actors and detail are an activity's own (update#HempActivity, set#HempActivityDetail).</description>
+            is built, and an existing link's artifact of an upstream component, never a site component's (its component
+            the index's, else the one its location names). actors and detail are an activity's own (update#HempActivity, set#HempActivityDetail).</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>

@@ -32,7 +32,9 @@ use serde_json::{json, Value as Json};
 
 use super::changes::{self, FileChange};
 use super::ids::new_id;
-use super::links::{add_link_text, link_allowed, remove_link_text, LinkTarget};
+use super::links::{
+    add_link_text, indexed_component, link_allowed, refuse_site_existing, remove_link_text, LinkTarget,
+};
 use super::read::{header, with_states, Catalog, Row};
 use super::{apply, attr, child_text, esc, find_id, given, list, outline_of, qualified, read_file, set_of, Set};
 use crate::tier::Tier;
@@ -447,17 +449,12 @@ fn check_activities(live: &HashSet<String>, activity_ids: &[String], story: &str
     }
 }
 
-/// Refuse an upstream artifact the index does not have, when it is built (as `add#HempLink` does).
-fn check_indexed(context: &Context, existing: &[String]) -> Result<(), LibError> {
-    if existing.is_empty() || !moqui_devkit::index::is_built(&context.factory) {
-        return Ok(());
-    }
-    use moqui_devkit::autodoc::source::{DbSource, DocIndex};
-    let source = DbSource::new(std::sync::Arc::clone(&context.factory));
+/// Refuse an upstream artifact the index does not have, when it is built, and one of a site component (as
+/// `add#HempLink` does for an `existing` link).
+fn check_upstream(context: &Context, existing: &[String]) -> Result<(), LibError> {
     for artifact in existing {
-        if matches!(source.describe(artifact), Ok(None)) {
-            return Err(LibError::new(format!("there is no artifact {artifact} in the index")));
-        }
+        let component = indexed_component(context, artifact)?;
+        refuse_site_existing(artifact, component.as_deref(), &context.settings.site_components)?;
     }
     Ok(())
 }
@@ -620,7 +617,7 @@ fn create_analysis_item(
     let existing = list(parameters, "existing");
     check_activities(&live_activities(&context, &set, &path)?, &activity_ids, &story)?;
     check_existing(kind, &existing)?;
-    check_indexed(&context, &existing)?;
+    check_upstream(&context, &existing)?;
     let loaded = read_file(&context, &set, &analysis_path)?;
     if let Some(loaded) = &loaded {
         super::check_hash(

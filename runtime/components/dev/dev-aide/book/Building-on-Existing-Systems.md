@@ -73,7 +73,8 @@ be more useful.
 **In Dev AIDE.** An overlap is an `<overlap>` of the analysis file, `extent="partial"` for a partial overlap. Its text
 is the instructions, and its links of the type `existing` name the upstream screens and services that do the
 activities: Upstream on the description's row picks them from the artifact index's search, by their exact ids
-(`screen:component://...`, `service:...`), so a renamed or removed screen is found rather than silently kept. They are
+(`screen:component://...`, `service:...`), so a renamed or removed screen is found rather than silently kept; a site
+component's screen or service is never offered or accepted, since it is what is built, not the existing system. They are
 links of usage, written in the analysis file only: an upstream file is never tagged. `moqui check --hemp` reports one
 that names nothing as `hemp.broken`, and the activity's state becomes "overlap, broken" until the description names
 what does the activity now. A partial overlap goes on to design as a gap does, and is built as an extension in the site

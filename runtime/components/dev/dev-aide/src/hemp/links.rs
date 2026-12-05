@@ -799,8 +799,56 @@ pub(crate) fn target_exists(context: &Context, of: &Set, reference: &Reference) 
     Ok(())
 }
 
+/// The component an implementation artifact's index id names in its location (`screen:component://my-site/...` is
+/// `my-site`), `None` for an id with no location (`service:a.B.verb#Noun`).
+pub(crate) fn component_in_id(id: &str) -> Option<&str> {
+    let (_, rest) = id.split_once("component://")?;
+    rest.split('/').next().filter(|component| !component.is_empty())
+}
+
+/// The component of the implementation artifact `id`: the index's row when the index is built (refused when it has
+/// none), else the component its location names, `None` when it names none.
+///
+/// # Errors
+///
+/// Returns an error when the index is built and has no such artifact (one that cannot be read is logged, and the
+/// location's component taken).
+pub(crate) fn indexed_component(context: &Context, id: &str) -> Result<Option<String>, LibError> {
+    if !moqui_devkit::index::is_built(&context.factory) {
+        return Ok(component_in_id(id).map(str::to_string));
+    }
+    use moqui_devkit::autodoc::source::{DbSource, DocIndex};
+    let source = DbSource::new(std::sync::Arc::clone(&context.factory));
+    match source.describe(id) {
+        Ok(Some(row)) => Ok(Some(row.component).filter(|component| !component.is_empty())),
+        Ok(None) => Err(LibError::new(format!("there is no artifact {id} in the index"))),
+        Err(err) => {
+            tracing::error!("HEMP links: the index could not be read for {id}: {err}");
+            Ok(component_in_id(id).map(str::to_string))
+        }
+    }
+}
+
+/// Refuse an overlap's `existing` link to an artifact of a site component (`component`, its own; `sites`, the site
+/// components): the existing system an overlap names is the upstream components (H11). What the site builds is a
+/// design's, linked by `implements`.
+///
+/// # Errors
+///
+/// Returns an error naming the component when it is a site component.
+pub(crate) fn refuse_site_existing(id: &str, component: Option<&str>, sites: &[String]) -> Result<(), LibError> {
+    match component {
+        Some(component) if sites.iter().any(|site| site == component) => Err(LibError::new(format!(
+            "{id} is of the site component {component}: an overlap names the upstream components' screens and \
+             services, the existing system"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// `add#HempLink`: a link of `type` from the item `reference` (or its file) to `ref`, `artifact` or `file`, validated by
-/// the registry; a HEMP target must be there (or in a component not loaded), an artifact in the index when it is built.
+/// the registry; a HEMP target must be there (or in a component not loaded), an artifact in the index when it is built,
+/// and an overlap's `existing` artifact of an upstream component, never a site component's.
 fn add_link(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -817,11 +865,10 @@ fn add_link(
                 .ok_or_else(|| LibError::new(format!("{value} is not a HEMP reference")))?;
             target_exists(&context, &set, &reference)?;
         }
-        LinkTarget::Artifact(artifact) if moqui_devkit::index::is_built(&context.factory) => {
-            use moqui_devkit::autodoc::source::{DbSource, DocIndex};
-            let source = DbSource::new(std::sync::Arc::clone(&context.factory));
-            if matches!(source.describe(artifact), Ok(None)) {
-                return Err(LibError::new(format!("there is no artifact {artifact} in the index")));
+        LinkTarget::Artifact(artifact) => {
+            let component = indexed_component(&context, artifact)?;
+            if name == "existing" {
+                refuse_site_existing(artifact, component.as_deref(), &context.settings.site_components)?;
             }
         }
         _ => {}
