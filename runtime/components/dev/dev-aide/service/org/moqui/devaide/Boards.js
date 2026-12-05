@@ -90,6 +90,8 @@ const HEMP_KINDS = new Set([
     "review-item"
 ])
 const MAX_LINKS_SHOWN = 6
+// the longest label of a linked item the list shows, its index summary cut at a word
+const MAX_LINK_LABEL = 60
 const MAX_TEXTS = 200
 
 const screens = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
@@ -209,6 +211,7 @@ function list(component, rootId) {
             const where = boardPath(dir + "/" + entry.name)
             if (!where) continue
             const links = set.indexed ? indexedLinks(set, where) : null
+            const line = links ? linksLine(links, set.component) : {text: "", title: ""}
             rows.push({
                 name: where.name,
                 path: where.file,
@@ -217,13 +220,8 @@ function list(component, rootId) {
                 outline: where.outline,
                 previewUrl: previewKey(set, where, {modified: entry.modified}) ? previewUrl(set, where) : "",
                 linkCount: links ? links.length : 0,
-                linksText: links
-                    ? links
-                          .slice(0, MAX_LINKS_SHOWN)
-                          .map(link => (link.startsWith(set.component + ":") ? link.slice(set.component.length + 1) : link))
-                          .join(", ") +
-                      (links.length > MAX_LINKS_SHOWN ? " and " + (links.length - MAX_LINKS_SHOWN) + " more" : "")
-                    : "",
+                linksText: line.text,
+                linksTitle: line.title,
                 noteText: links ? "" : "open it to see its links",
                 openUrl: boardUrl(set, where.file),
                 textUrl: screens().workspaceUrl(set.rootId, set.hemp + "/" + where.file)
@@ -234,7 +232,8 @@ function list(component, rootId) {
 }
 
 // What a board's elements link to, as the index has them (hemp-drawn references, a HEMP item by its reference and an
-// artifact by its index id); none while the index does not have the board.
+// artifact by its index id), each {reference, summary} with the index's summary of what it names (an element's label, an
+// activity's sentence; empty when the index has not got it); none while the index does not have the board.
 function indexedLinks(set, where) {
     const found = read("org.moqui.devaide.ArtifactServices.get#Refs", {
         artifactId: "board:" + set.component + ":" + where.dir + "/" + where.name,
@@ -242,10 +241,30 @@ function indexedLinks(set, where) {
     })
     const out = []
     for (const ref of found.refs || []) {
-        const name = String(ref.toName || ref.toId || "")
-        if (ref.refType === "hemp-drawn" && name && !out.includes(name)) out.push(name)
+        const reference = String(ref.toName || ref.toId || "")
+        if (ref.refType !== "hemp-drawn" || !reference || out.some(link => link.reference === reference)) continue
+        const other = ref.other || {}
+        out.push({reference, summary: String(other.summary || other.name || "").trim()})
     }
     return out
+}
+
+// The list's line of what a board links to: each item by its label (its summary, cut to MAX_LINK_LABEL at a word, or
+// its reference where it has none), the first MAX_LINKS_SHOWN and how many more; and its title, the references, the
+// component's own written without it.
+function linksLine(links, component) {
+    const shortRef = reference => (reference.startsWith(component + ":") ? reference.slice(component.length + 1) : reference)
+    const cut = text => {
+        if (text.length <= MAX_LINK_LABEL) return text
+        const at = text.lastIndexOf(" ", MAX_LINK_LABEL - 1)
+        return text.slice(0, at > MAX_LINK_LABEL / 2 ? at : MAX_LINK_LABEL - 1).replace(/[\s,.;:]+$/, "") + "…"
+    }
+    const shown = links.slice(0, MAX_LINKS_SHOWN)
+    const more = links.length > MAX_LINKS_SHOWN ? " and " + (links.length - MAX_LINKS_SHOWN) + " more" : ""
+    return {
+        text: shown.map(link => (link.summary ? cut(link.summary) : shortRef(link.reference))).join(", ") + more,
+        title: shown.map(link => shortRef(link.reference)).join(", ") + more
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -964,6 +983,7 @@ function storyBoardPath(story) {
     boardUrl,
     elementsOf,
     linksOf,
+    linksLine,
     list,
     newBoardPath,
     board,

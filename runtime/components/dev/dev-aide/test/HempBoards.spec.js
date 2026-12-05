@@ -145,6 +145,27 @@ feature(
     }
 )
 
+feature("the list names what a board links to by each item's label, with the references as its title", {
+    expect() {
+        const long = "Tasks of the selected milestone, each with its estimate, its actual hours and who it is assigned to"
+        const links = [
+            {reference: "example:outline/GroupTasksByMilestone#e0go7", summary: "For each task in each column"},
+            {reference: "example:outline/GroupTasksByMilestone#e73by", summary: long},
+            {reference: "entity:moqui.basic.Enumeration", summary: ""}
+        ]
+        const line = boards().linksLine(links, "example")
+        line.text.startsWith("For each task in each column, Tasks of the selected milestone, each with its")
+        line.text.includes("…, entity:moqui.basic.Enumeration") && !line.text.includes("assigned to")
+        line.title == "outline/GroupTasksByMilestone#e0go7, outline/GroupTasksByMilestone#e73by, entity:moqui.basic.Enumeration"
+        const many = boards().linksLine(
+            Array.from({length: 8}, (_, n) => ({reference: "example:story/S#a" + n, summary: "Step " + n})),
+            "example"
+        )
+        many.text == "Step 0, Step 1, Step 2, Step 3, Step 4, Step 5 and 2 more"
+        many.title.endsWith("story/S#a5 and 2 more")
+    }
+})
+
 feature("Open as board makes the example story's flow as Mermaid, a lane per actor and each node its activity, linked to it", {
     expect() {
         const answer = call("org.moqui.devaide.HempServices.get#HempStory", {

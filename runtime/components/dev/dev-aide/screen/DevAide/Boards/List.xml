@@ -131,8 +131,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <default-field title=""><display text="no preview yet" style="m-muted"/></default-field></field>
             <field name="name"><default-field title="Board"><link url="${openUrl}" url-type="plain" text="${name}" link-type="anchor"/></default-field></field>
             <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+            <!-- each linked item by its label, with the references as the cell's tooltip (Boards.js linksLine) -->
             <field name="linksText"><default-field title="Links to" tooltip="The HEMP items and artifacts its shapes link to">
-                <display text="${linkCount ? linksText : (noteText || 'nothing yet')}"/></default-field></field>
+                <render-mode>
+                    <text type="qvt"><![CDATA[<span title="${WebUtilities.encodeHtml(linkCount ? linksTitle : '').split(String.fromCharCode(123)).join('&#123;')}">${
+                        WebUtilities.encodeHtml(linkCount ? linksText : (noteText || 'nothing yet')).split(String.fromCharCode(123)).join('&#123;')}</span>]]></text>
+                    <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: linkCount ? linksText : (noteText || 'nothing yet')})}]]></text>
+                    <text type="html"><![CDATA[<span title="${WebUtilities.encodeHtml(linkCount ? linksTitle : '')}">${
+                        WebUtilities.encodeHtml(linkCount ? linksText : (noteText || 'nothing yet'))}</span>]]></text>
+                </render-mode></default-field></field>
             <field name="text" align="right"><default-field title=""><link url="${textUrl}" url-type="plain" text="Text" link-type="anchor"
                     icon="sym_o_code" tooltip="Open the file in the Workspace"/></default-field></field>
             <columns type="mobile">
