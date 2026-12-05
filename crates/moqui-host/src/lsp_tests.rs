@@ -969,6 +969,92 @@ fn the_name_in_hemp_prose_refuses_the_rename() {
     assert!(!message.contains("EditThing.xml"), "{message}");
 }
 
+/// HEMP links however they are written: a single-quoted `<link>` whose `artifact` is on the line after its start, and
+/// a minified board with two links on its one line, are rewritten; a link to another entity's field of the same name
+/// (`field:up.Other.heading`) is left as it is and does not refuse the rename.
+#[test]
+fn a_rename_finds_hemp_links_however_they_are_written() {
+    let outline = r#"<screen-outline title="Edit Thing">
+    <section id="s1aa" title="Thing">
+        <element id="e1aa" kind="form" label="Thing">
+            <field id="f1aa" label="Heading"><link type='maps'
+                artifact='field:up.Thing.heading'/></field>
+            <field id="f3aa" label="Other"><link type="maps" artifact="field:up.Other.heading"/></field>
+        </element>
+    </section>
+</screen-outline>
+"#;
+    let board = r#"{"type":"excalidraw","elements":[{"id":"a","type":"rectangle","link":"artifact:field:up.Thing.heading"},{"id":"t","type":"text","text":"Thing","link":null},{"id":"b","type":"ellipse","link":"artifact:field:up.Thing.heading"}]}
+"#;
+    let others = r#"<entities>
+    <entity entity-name="Other" package="up">
+        <field name="otherId" type="id" is-pk="true"/>
+        <field name="heading" type="text-medium"/>
+    </entity>
+</entities>
+"#;
+    let mut bed = LspBed::with(
+        "hemp-written",
+        HEMP_CONF,
+        &[
+            ("site/hemp/outline/EditThing.xml", outline),
+            ("site/hemp/board/Session.excalidraw", board),
+            ("up/entity/OtherEntities.xml", others),
+        ],
+    );
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(UP_ENTITIES, "name=\"heading\"", 7);
+    let texts = bed.rename_applied(&uri, line, character, "title").unwrap();
+    let renamed = |text: &str| text.replace("field:up.Thing.heading", "field:up.Thing.title");
+    assert_eq!(texts["site/hemp/outline/EditThing.xml"], renamed(outline));
+    assert!(texts["site/hemp/outline/EditThing.xml"].contains("artifact=\"field:up.Other.heading\""));
+    let minified = &texts["site/hemp/board/Session.excalidraw"];
+    assert_eq!(*minified, renamed(board));
+    let json: Json = serde_json::from_str(minified).unwrap();
+    assert_eq!(json["elements"][2]["link"], "artifact:field:up.Thing.title");
+    assert!(!texts.contains_key("up/entity/OtherEntities.xml"), "{texts:?}");
+}
+
+/// A HEMP file changed on disk since it was indexed (the server reads again only the open buffers): a link that moved
+/// to another line is found in the file as it reads now and rewritten; one that is gone refuses the rename, saying the
+/// file has changed. And a HEMP file of an upstream component is under the upstream lock as any file is.
+#[test]
+fn a_rename_follows_a_hemp_file_changed_on_disk_and_the_upstream_lock() {
+    let moved = OUTLINE.replace(
+        "<screen-outline title=\"Edit Thing\">\n",
+        "<screen-outline title=\"Edit Thing\">\n    <!-- a line added since it was indexed -->\n",
+    );
+    let mut bed = LspBed::with("hemp-stale", HEMP_CONF, &[("site/hemp/outline/EditThing.xml", OUTLINE)]);
+    std::fs::write(bed.dir.join("site/hemp/outline/EditThing.xml"), &moved).unwrap();
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(UP_ENTITIES, "name=\"heading\"", 7);
+    let texts = bed.rename_applied(&uri, line, character, "title").unwrap();
+    assert_eq!(
+        texts["site/hemp/outline/EditThing.xml"],
+        moved.replace("field:up.Thing.heading", "field:up.Thing.title")
+    );
+    let gone = OUTLINE.replace("field:up.Thing.heading", "field:up.Thing.thingId");
+    std::fs::write(bed.dir.join("site/hemp/outline/EditThing.xml"), gone).unwrap();
+    let message = bed.rename(&uri, line, character, "title").unwrap_err();
+    assert!(
+        message.contains("EditThing.xml has changed since it was indexed"),
+        "{message}"
+    );
+
+    // the site's service, linked from an upstream component's process outline
+    let mut locked = LspBed::with(
+        "hemp-locked",
+        r#"<moqui-conf><dev-aide site-component="site"/></moqui-conf>"#,
+        &[("up/hemp/process/SaveThing.xml", PROCESS)],
+    );
+    let uri = locked.services_uri();
+    let message = locked.rename(&uri, 8, 40, "store#Thing").unwrap_err();
+    assert!(
+        message.contains("SaveThing.xml is in the upstream component up"),
+        "{message}"
+    );
+}
+
 // ---- Extend in my-site ----
 
 const UP_SCREEN: &str = r#"<screen>

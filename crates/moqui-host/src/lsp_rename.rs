@@ -591,7 +591,7 @@ pub(crate) fn rename_edits(
     };
     definitions(index, target, &new, &ids, &mut plan)?;
     references(index, old, &new, &ids, is_service, &mut plan)?;
-    hemp_links(index, old, &new, &family.ids, &mut plan)?;
+    hemp_links(factory, index, old, &new, &family.ids, &mut plan)?;
     name_edits(index, old, &new, &family, &mut plan)?;
     if !is_service {
         field_refs(index, old, &new, &family.ids, &mut plan)?;
@@ -814,8 +814,18 @@ fn references(
 /// `<link>`'s `artifact` in a `hemp/` file, or the `link` of a board's element (`artifact:<index id>`). A link writes
 /// the whole index id ([`ToKind::Id`]), so the edit is of the name at its end (a field's or parameter's after its
 /// owner, a service's whole name after `service:`), and nothing else of the file changes; a board's JSON stays valid,
-/// as neither name has a character JSON escapes. Refused where the link is not written so.
-fn hemp_links(index: &MemoryIndex, old: &str, new: &str, ids: &[String], plan: &mut Plan<'_>) -> Result<(), String> {
+/// as neither name has a character JSON escapes. Refused where the link is not written so. The index's line may be
+/// stale (the server reads again only the open buffers, so a HEMP file changed on disk keeps its old rows): where the
+/// link is not at its line, the file's text is read again ([`relinked_lines`]) and the links found there are edited;
+/// refused, saying the file has changed since it was indexed, where it no longer links the id.
+fn hemp_links(
+    factory: &ExecutionContextFactory,
+    index: &MemoryIndex,
+    old: &str,
+    new: &str,
+    ids: &[String],
+    plan: &mut Plan<'_>,
+) -> Result<(), String> {
     for id in ids {
         for entry in index.refs_of_type(id, Direction::In, hemp::REF_TYPE_PREFIX) {
             if entry.to_id.as_deref() != Some(id.as_str()) || entry.to_kind != ToKind::Id.as_str() {
@@ -825,18 +835,23 @@ fn hemp_links(index: &MemoryIndex, old: &str, new: &str, ids: &[String], plan: &
             let text = plan.text(&file)?;
             let at = format!("{}:{}", entry.path, entry.line);
             let written = entry.to_name.as_str();
-            let ends_with_name = written
-                .strip_suffix(old)
-                .and_then(|head| head.chars().next_back())
-                .is_some_and(|before| !before.is_ascii_alphanumeric() && before != '_');
-            let ranges = if entry.origin == "json" {
-                board_links(&text, entry.line, written)
-            } else {
-                link_artifacts(&text, entry.line, written)
-            };
-            if !ends_with_name || ranges.is_empty() {
+            if !ends_with_name(written, old) {
                 return Err(format!(
                     "rename refused: the HEMP link at {at} does not write {written} as a value the rename can edit"
+                ));
+            }
+            let board = entry.origin == "json";
+            let mut ranges = hemp_link_ranges(&text, board, entry.line, written);
+            if ranges.is_empty() {
+                for line in relinked_lines(factory, &file, &text, written) {
+                    ranges.extend(hemp_link_ranges(&text, board, line, written));
+                }
+            }
+            if ranges.is_empty() {
+                return Err(format!(
+                    "rename refused: {} has changed since it was indexed and no longer links {written} where the index \
+                     read it (line {}): save or reload it first",
+                    entry.path, entry.line
                 ));
             }
             for range in ranges {
@@ -845,6 +860,52 @@ fn hemp_links(index: &MemoryIndex, old: &str, new: &str, ids: &[String], plan: &
         }
     }
     Ok(())
+}
+
+/// Whether the index id `written` ends with the name `old`, after a character no name has (`.`, `:`, `@`, `#`).
+fn ends_with_name(written: &str, old: &str) -> bool {
+    written
+        .strip_suffix(old)
+        .and_then(|head| head.chars().next_back())
+        .is_some_and(|before| !before.is_ascii_alphanumeric() && before != '_')
+}
+
+/// The byte ranges of `written` in the HEMP links on the 1-based `line` of `text`: a board's ([`board_links`]) or a
+/// HEMP XML file's ([`link_artifacts`]).
+fn hemp_link_ranges(text: &str, board: bool, line: u32, written: &str) -> Vec<Range<usize>> {
+    if board {
+        board_links(text, line, written)
+    } else {
+        link_artifacts(text, line, written)
+    }
+}
+
+/// The lines of the HEMP links to `written` in the file `path` as its `text` reads now, by the index's extractor.
+fn relinked_lines(factory: &ExecutionContextFactory, path: &Path, text: &str, written: &str) -> Vec<u32> {
+    let Some(located) = index::locate(factory, path) else {
+        return Vec::new();
+    };
+    let display = path.display().to_string();
+    let info = index::extract::FileInfo {
+        path: &display,
+        location: &located.location,
+        component: &located.component,
+        kind: located.kind,
+    };
+    let Ok(read) = index::extract::extract(&info, text) else {
+        return Vec::new();
+    };
+    let mut lines: Vec<u32> = read
+        .refs
+        .iter()
+        .filter(|row| {
+            row.ref_type.starts_with(hemp::REF_TYPE_PREFIX) && row.to_kind == ToKind::Id && row.to_name == written
+        })
+        .map(|row| row.line)
+        .collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
 }
 
 /// The bytes `start..end` of the 1-based `line` of `text`, without its line break.
@@ -1395,10 +1456,31 @@ fn data_files(
 }
 
 /// The places the safety scan passes over besides the rename's edits: the defining `name` attribute of an entity's
-/// field the index resolves to another id (another entity's field of the name). Nothing else: a form field, a
-/// parameter or a view alias of the name may read the renamed name by its name (a hand-written `<field name="old">` of
-/// a form-list over the entity reads its field), and a reference elsewhere is not proven to be the other one's alone.
+/// field the index resolves to another id (another entity's field of the name), and a HEMP link that names another
+/// artifact of the name by its exact id (`field:up.Other.heading`), resolved to it, at the line the index read it.
+/// Nothing else: a form field, a parameter or a view alias of the name may read the renamed name by its name (a
+/// hand-written `<field name="old">` of a form-list over the entity reads its field), and a reference elsewhere is not
+/// proven to be the other one's alone.
 fn proven_others(index: &MemoryIndex, old: &str, ids: &HashSet<&str>, plan: &mut Plan<'_>) {
+    for (path, row) in &index.refs {
+        let other_link = row.ref_type.starts_with(hemp::REF_TYPE_PREFIX)
+            && row.to_kind == ToKind::Id
+            && row.resolved
+            && row
+                .to_id
+                .as_deref()
+                .is_some_and(|to| to == row.to_name && !ids.contains(to))
+            && ends_with_name(&row.to_name, old);
+        if !other_link {
+            continue;
+        }
+        let file = PathBuf::from(path);
+        let Ok(text) = plan.text(&file) else {
+            continue;
+        };
+        let ranges = hemp_link_ranges(&text, row.origin == "json", row.line, &row.to_name);
+        plan.others.entry(file).or_default().extend(ranges);
+    }
     for artifact in &index.artifacts {
         let other_field = artifact.kind == "field"
             && artifact.short_name == old
