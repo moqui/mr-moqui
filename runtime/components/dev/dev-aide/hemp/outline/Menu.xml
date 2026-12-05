@@ -16,9 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Dev AIDE's menu by the HEMP process (plans/Dev-HEMP.md §4, H6), outlined as a shared section as chapter 5
         asks: the Overview, then an entry for each phase in the order of the Story of HEMP, each opening its page
-        (Summary) with the screens of the phase's artifacts under it in the book's names, then Boards, the tools and the
-        Book. A phase's entry is its screen with the subscreens of its artifacts; Review's is P5's. Its elements name no
-        target, so the Screen Flow shows the screens and not the menu that every screen has.</description>
+        (Summary) with the screens of the phase's artifacts under it in the book's names, then Boards (opening the
+        component's boards), the tools and the Book. The menu is DevAide.xml's subscreens, and a phase's entry is its
+        screen with the subscreens of its artifacts; Review's is P5's. Its elements name no target, so the Screen Flow
+        shows the screens and not the menu that every screen has.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem.xml"/>
@@ -80,9 +82,10 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
         <element id="eh0ds" kind="link" label="Boards">
-            <shows>its Summary and the component's Boards; a board opens from the list</shows>
-            <interaction>the entry or one of its screens clicked</interaction>
-            <response>what a board is, or the component's boards</response>
+            <shows>the component's Boards, which the entry opens, and Summary, what a board is; a board opens from the
+                list</shows>
+            <interaction>the entry or Summary clicked</interaction>
+            <response>the component's boards, or what a board is and its kinds</response>
             <link type="designs" ref="story/GatherRequirements#a6ntv"/>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
         </element>
