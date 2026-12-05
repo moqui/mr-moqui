@@ -380,6 +380,9 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   the page with the row selected.
 - **Links:** `target-window="_blank"`, not `target`. Other screens of the app through `sharedLinks`, not literal
   paths.
+- **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
+  (`appRoot`): the browser shell's menu walk chooses the default subscreen before any actions run. A link to such a screen
+  names the tab (`Customer360/ServiceOverview`) or carries the parameter.
 
 ### A framework screen under an app's root
 
