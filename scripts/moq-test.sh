@@ -547,7 +547,12 @@ check "complete alias task" 0 '^seed$' -- "$M" __complete 2 lP se
 mkdir -p "$R/.agents/skills/sk1"
 printf -- '---\nname: sk1\ndescription: x\n---\n' >"$R/.agents/skills/sk1/SKILL.md"
 check "complete harness task" 0 '^claude-code$' -- "$M" __complete 1 claude-c
-check "task list has the harnesses on one line" 0 'agent harnesses +claude-code, claude-desktop' -- "$M" help
+check "help heading" 0 '^moq: MR Moqui tasks$' -- "$M" help
+check "task list has the harnesses on one line" 0 'agent harnesses +claude-code, claude-desktop, codex-cli, codex-desktop' -- "$M" help
+for harness in codex-cli codex-desktop; do
+    check "$harness explains project discovery" 0 'AGENTS\.md.*\.agents/skills' -- "$M" "$harness"
+    check "$harness rejects arguments" 1 "$harness takes no arguments" -- "$M" "$harness" extra
+done
 check "claude-code links a skill" 0 'claude/skills/sk1 -> ../../.agents/skills/sk1' -- "$M" claude-code
 check "claude-code made the link" 0 '^../../.agents/skills/sk1$' -- readlink "$R/.claude/skills/sk1"
 ln -s ../../.agents/skills/gone "$R/.claude/skills/gone"
