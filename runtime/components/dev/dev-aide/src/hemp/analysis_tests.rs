@@ -162,3 +162,51 @@ fn a_description_changes_its_kind_text_and_activities() {
     );
     assert!(analysis_items(&outline_of(&removed).unwrap(), "site")[0].removed);
 }
+
+#[test]
+fn an_edit_keeps_a_link_to_another_story_and_checks_only_what_it_adds() {
+    // a1 is this story's; a2 moved to another component's story since, and its link was rewritten there
+    let text = add_analysis_text(
+        None,
+        "story/Fulfil",
+        "n1aaa",
+        Kind::Gap,
+        "Packing.",
+        &ids(&["a1aaa"]),
+        &[],
+    )
+    .unwrap();
+    let text = add_link_text(
+        &text,
+        "site",
+        Some("n1aaa"),
+        "analysed",
+        &LinkTarget::Ref("base:story/Returns#a2aaa".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        analysed_ids(&text, "site", "story/Fulfil", "n1aaa").unwrap(),
+        ["a1aaa".to_string()].into_iter().collect()
+    );
+    let edited = update_analysis_text(
+        &text,
+        "site",
+        "story/Fulfil",
+        "n1aaa",
+        None,
+        None,
+        Some(&ids(&["a3aaa"])),
+    )
+    .unwrap();
+    assert_eq!(
+        analysis_items(&outline_of(&edited).unwrap(), "site")[0].activities,
+        ids(&["base:story/Returns#a2aaa", "site:story/Fulfil#a3aaa"])
+    );
+    // what an edit adds must be a live activity of the story; what it keeps need not be any more
+    let live: HashSet<String> = ["a3aaa".to_string()].into_iter().collect();
+    assert!(check_activities(&live, &[], "story/Fulfil").is_ok());
+    assert!(check_activities(&live, &ids(&["a4aaa"]), "story/Fulfil")
+        .unwrap_err()
+        .to_string()
+        .contains("no activity a4aaa"));
+}

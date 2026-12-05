@@ -323,11 +323,14 @@ pub(crate) fn update_analysis_text(
             .collect();
         let outline = outline_of(&current)?;
         let node = live_item(&outline, id)?;
+        // the links to this story's activities: one to another story's (an activity moved there since) stays as written
+        let this_story = qualified(story, component).map(|r| r.to_string()).unwrap_or_default();
         let have: Vec<String> = node
             .children
             .iter()
             .filter(|link| link.name == "link" && link.attr("type") == Some("analysed"))
             .filter_map(|link| link.attr("ref").map(str::to_string))
+            .filter(|written| qualified(written, component).is_some_and(|r| r.file().to_string() == this_story))
             .collect();
         for written_as in &have {
             let qualified_ref = qualified(written_as, component)
@@ -363,6 +366,22 @@ pub(crate) fn update_analysis_text(
         }
     }
     Ok(current)
+}
+
+/// The ids of the activities of the story `story` that the item `id` of an analysis file of `component` describes now,
+/// none when there is no such item: what an edit of its activities adds is checked, what it keeps is not (an activity
+/// deleted since stays named until the edit leaves it out).
+pub(crate) fn analysed_ids(text: &str, component: &str, story: &str, id: &str) -> Result<HashSet<String>, LibError> {
+    let this_story = qualified(story, component).map(|r| r.to_string()).unwrap_or_default();
+    Ok(analysis_items(&outline_of(text)?, component)
+        .into_iter()
+        .filter(|item| item.id == id)
+        .flat_map(|item| item.activities)
+        .filter_map(|reference| {
+            let parsed = Reference::parse(&reference)?;
+            (parsed.file().to_string() == this_story).then_some(parsed.id).flatten()
+        })
+        .collect())
 }
 
 /// An analysis item as read: its id, kind, text, the activity references it describes (with their component) and its
@@ -569,7 +588,10 @@ fn get_analysis(
                 "id": item.id, "reference": format!("{}:analysis/{name}#{}", set.component, item.id),
                 "kind": item.kind.key(), "kindText": item.kind.text(), "text": item.text, "removed": item.removed,
                 "overlaps": item.kind.overlaps(),
-                "activityIds": activities.iter().map(|activity| activity["id"].clone()).collect::<Vec<_>>(),
+                // this story's: the Edit dialog's choices, which leaves another story's link as it is
+                "activityIds": item.activities.iter()
+                    .filter_map(|reference| reference.strip_prefix(&format!("{}:{story}#", set.component)))
+                    .collect::<Vec<_>>(),
                 "activities": activities, "activityNumbers": numbers.join(", "),
                 "existing": item.existing,
             })
@@ -665,9 +687,6 @@ fn update_analysis_item(
         kind => Some(Kind::parse(&kind)?),
     };
     let activity_ids = given(parameters, "activityIds").then(|| list(parameters, "activityIds"));
-    if let Some(ids) = &activity_ids {
-        check_activities(&live_activities(&context, &set, &path)?, ids, &story)?;
-    }
     let loaded = super::require_file(&context, &set, &analysis_path)?;
     super::check_hash(
         parameters,
@@ -675,8 +694,14 @@ fn update_analysis_item(
         &loaded,
         &format!("{}:{}", set.component, super::file_ref(&analysis_path)),
     )?;
-    let body = given(parameters, "text").then(|| text(parameters, "text"));
     let id = text(parameters, "itemId");
+    if let Some(ids) = &activity_ids {
+        // only what the edit adds has to be a live activity: one it keeps may have been deleted since
+        let had = analysed_ids(&loaded.text, &set.component, &story, &id)?;
+        let added: Vec<String> = ids.iter().filter(|id| !had.contains(*id)).cloned().collect();
+        check_activities(&live_activities(&context, &set, &path)?, &added, &story)?;
+    }
+    let body = given(parameters, "text").then(|| text(parameters, "text"));
     let new = update_analysis_text(
         &loaded.text,
         &set.component,

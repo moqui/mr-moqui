@@ -73,7 +73,11 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="analysisHash" from="analysis.hash || ''"/>
         <set field="activityRows" from="analysis.rows || []"/>
         <set field="itemRows" from="analysis.items || []"/>
-        <set field="activityOptions" from="activityRows.map((row) => ({key: row.id, text: row.number + '. ' + row.text}))"/>
+        <!-- the story's live activities, and those a description still names that were deleted since, so an edit keeps them -->
+        <set field="activityOptions" from="activityRows.map((row) => ({key: row.id, text: row.number + '. ' + row.text})).concat(
+            itemRows.flatMap((item) => (item.activities || []).filter((activity) => activity.number == null &amp;&amp; (item.activityIds || []).includes(activity.id)))
+                .filter((activity, index, all) => all.findIndex((other) => other.id == activity.id) == index)
+                .map((activity) => ({key: activity.id, text: activity.id + ' (' + activity.sentence + ')'})))"/>
         <set field="kindOptions" from="[{key: 'overlap', text: 'Overlap'}, {key: 'partial', text: 'Partial overlap'}, {key: 'gap', text: 'Gap'}, {key: 'no-system-interaction', text: 'No system interaction'}]"/>
         <set field="stateColors" from="{unknown: 'grey', 'not-analysed': 'grey', 'overlap-broken': 'negative', 'not-supported': 'negative', gap: 'warning',
             'partial-overlap': 'warning', designed: 'info', implemented: 'primary', overlap: 'positive', 'no-system-interaction': 'positive',
