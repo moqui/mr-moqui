@@ -795,6 +795,9 @@ along with this software (see the LICENSE.md file). If not, see
             TrashServices.purge#Trash deletes both kinds after resource-facade trash-days.</description>
         <field name="trashId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
+        <field name="restoreServiceName" type="text-medium"><description>For a records-drive entry whose owner also removed an
+            attachment relation, the owning server service to restore both. Takes trashId and returns driveId and path.
+            Only the server removing the attachment sets it. Unset for ordinary drive and root trash.</description></field>
         <field name="path" type="text-medium"><description>Where it was, relative to the drive's root; with no driveId its
             whole dbresource:// location</description></field>
         <field name="isDirectory" type="text-indicator"/>
