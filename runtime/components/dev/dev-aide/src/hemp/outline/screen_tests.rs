@@ -16,6 +16,8 @@
 
 use std::collections::HashMap;
 
+use moqui_devkit::hemp::Reference;
+
 use super::super::outline_path;
 use super::super::test_support::pack;
 use super::*;
@@ -25,6 +27,61 @@ use crate::workspace::sha256;
 const SCREEN: &str = "screen:component://site/screen/Site/Pack.xml";
 const LOCATION: &str = "component://site/screen/Site/Pack.xml";
 const TAG: &str = "hemp:";
+
+/// The outline's file and the new screen's, as Create screen holds them.
+fn texts(outline: &str, screen: &str) -> (Text, Text) {
+    (
+        Text {
+            root_id: "r".into(),
+            relative: "site/hemp/outline/Pack.xml".into(),
+            base: Some(sha256(outline.as_bytes())),
+            text: outline.to_string(),
+        },
+        Text {
+            root_id: "r".into(),
+            relative: "site/screen/Site/Pack.xml".into(),
+            base: None,
+            text: screen.to_string(),
+        },
+    )
+}
+
+fn outline_reference() -> Reference {
+    Reference::parse("site:outline/Pack").unwrap()
+}
+
+/// Create screen's two texts: the screen's and the outline's, from [`with_prototype_text`]'s changes.
+fn prototype(
+    outline: &str,
+    screen: &str,
+    artifact: &str,
+    old: Option<&ScreenLink>,
+    forms: &[(String, String)],
+) -> Result<(String, String), LibError> {
+    let (outline_file, screen_file) = texts(outline, screen);
+    let changes = with_prototype_text(
+        &outline_file,
+        &screen_file,
+        "site",
+        &outline_reference(),
+        artifact,
+        old,
+        forms,
+    )?;
+    let text_of = |relative: &str, otherwise: &str| {
+        changes
+            .iter()
+            .find(|change| change.relative == relative)
+            .and_then(|change| change.text.clone())
+            .unwrap_or_else(|| otherwise.to_string())
+    };
+    // the screen is written first
+    assert_eq!(changes[0].relative, "site/screen/Site/Pack.xml");
+    Ok((
+        text_of("site/screen/Site/Pack.xml", screen),
+        text_of("site/hemp/outline/Pack.xml", outline),
+    ))
+}
 
 /// An empty screen as the archetype's text.
 const BASE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -39,7 +96,9 @@ const BASE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 fn create_screen_makes_the_screen_with_its_tag_and_the_outline_its_prototype_link() {
     let outline_text = pack();
     let outline = outline_of(&outline_text).unwrap();
-    let (screen, forms) = prototype_screen_text(BASE, &outline, "site:outline/Pack", LOCATION).unwrap();
+    let (placeheld, forms) = prototype_screen_text(BASE, &outline, LOCATION).unwrap();
+    assert!(!placeheld.contains(TAG), "{placeheld}");
+    let (screen, new_outline) = prototype(&outline_text, &placeheld, SCREEN, None, &forms).unwrap();
     assert!(
         screen.contains(&format!("<!-- {TAG} site:outline/Pack -->\n<screen")),
         "{screen}"
@@ -61,7 +120,6 @@ fn create_screen_makes_the_screen_with_its_tag_and_the_outline_its_prototype_lin
         forms,
         vec![("e1aaa".to_string(), format!("form:{LOCATION}#PackedQuantitiesForm2"))]
     );
-    let new_outline = with_prototype_text(&outline_text, "site", SCREEN, None, &forms).unwrap();
     assert!(
         new_outline.contains(&format!(
             "<link type=\"prototype\" artifact=\"{SCREEN}\"/>\n    <section"
@@ -80,17 +138,17 @@ fn create_screen_makes_the_screen_with_its_tag_and_the_outline_its_prototype_lin
     assert_eq!(ScreenState::of(Some(&link), true), ScreenState::Prototype);
     assert_eq!(ScreenState::of(Some(&link), false), ScreenState::Missing);
     // a second prototype is refused by the text; one to a screen that is gone is replaced
-    assert!(with_prototype_text(&new_outline, "site", SCREEN, None, &[]).is_err());
+    assert!(prototype(&new_outline, &placeheld, SCREEN, None, &[]).is_err());
     let other = "screen:component://site/screen/Site/Pack2.xml";
-    let replaced = with_prototype_text(&new_outline, "site", other, Some(&link), &[]).unwrap();
+    let (_, replaced) = prototype(&new_outline, &placeheld, other, Some(&link), &[]).unwrap();
     assert!(
         replaced.contains(other) && !replaced.contains(&format!("artifact=\"{SCREEN}\"")),
         "{replaced}"
     );
     // the forms of the screen that is gone go with it
     assert!(!replaced.contains(&format!("form:{LOCATION}#")), "{replaced}");
-    // made again at the same path: the prototype and the form's link once each
-    let remade = with_prototype_text(&new_outline, "site", SCREEN, Some(&link), &forms).unwrap();
+    // made again at the same path: the prototype and the form's link once each, the form's tag once
+    let (screen, remade) = prototype(&new_outline, &placeheld, SCREEN, Some(&link), &forms).unwrap();
     assert_eq!(remade.matches(&format!("artifact=\"{SCREEN}\"")).count(), 1, "{remade}");
     assert_eq!(
         remade
@@ -99,20 +157,17 @@ fn create_screen_makes_the_screen_with_its_tag_and_the_outline_its_prototype_lin
         1,
         "{remade}"
     );
-    // a link that is there already is not added twice
-    assert_eq!(
-        with_prototype_text(
-            &outline_text,
-            "site",
-            SCREEN,
-            None,
-            &[forms[0].clone(), forms[0].clone()]
-        )
-        .unwrap()
-        .matches("PackedQuantitiesForm2")
-        .count(),
-        1
-    );
+    assert_eq!(screen.matches("site:outline/Pack#e1aaa").count(), 1, "{screen}");
+    // a link that is there already is kept, not added twice
+    let (_, twice) = prototype(
+        &outline_text,
+        &placeheld,
+        SCREEN,
+        None,
+        &[forms[0].clone(), forms[0].clone()],
+    )
+    .unwrap();
+    assert_eq!(twice.matches("PackedQuantitiesForm2").count(), 1);
 }
 
 #[test]
@@ -125,9 +180,9 @@ fn an_archetypes_own_tags_are_not_copied_into_the_new_screen() {
         without_tags(&base).unwrap(),
         "<screen>\n    <widgets>\n        <form-list name=\"Rows\" list=\"[]\"/>\n    </widgets>\n</screen>\n"
     );
-    let (screen, _) =
-        prototype_screen_text(&base, &outline_of(&pack()).unwrap(), "site:outline/Pack", LOCATION).unwrap();
-    assert!(!screen.contains("example:outline/Gallery"), "{screen}");
+    let (placeheld, _) = prototype_screen_text(&base, &outline_of(&pack()).unwrap(), LOCATION).unwrap();
+    assert!(!placeheld.contains("example:outline/Gallery"), "{placeheld}");
+    let (screen, _) = prototype(&pack(), &placeheld, SCREEN, None, &[]).unwrap();
     assert!(
         screen.starts_with(&format!("<!-- {TAG} site:outline/Pack -->\n<screen>")),
         "{screen}"
@@ -136,7 +191,7 @@ fn an_archetypes_own_tags_are_not_copied_into_the_new_screen() {
 
 #[test]
 fn finish_makes_the_prototype_the_implementation() {
-    let outline_text = with_prototype_text(&pack(), "site", SCREEN, None, &[]).unwrap();
+    let (_, outline_text) = prototype(&pack(), BASE, SCREEN, None, &[]).unwrap();
     let finished = finish_text(&outline_text).unwrap();
     assert!(
         finished.contains(&format!("<link type=\"implements\" artifact=\"{SCREEN}\"/>")),
@@ -182,75 +237,85 @@ fn an_element_is_linked_to_a_form_or_transition_with_its_tag_and_unlinked() {
         ]
     );
     let form = format!("form:{LOCATION}#PackForm");
-    // a tag naming another item keeps it
-    let tagged = tag_part_text(base, LOCATION, &form, "site:outline/Pack#e1aaa", true).unwrap();
+    let outline = pack();
+    let link = |text: &str, element: &str, part: &str| -> Result<(String, String), LibError> {
+        let (hemp, target) = texts(&outline, text);
+        let reference = Reference {
+            id: Some(element.to_string()),
+            ..outline_reference()
+        };
+        let mut new_screen = text.to_string();
+        let mut new_outline = outline.clone();
+        let built = Built::Artifact(part.to_string());
+        for change in built::plan(
+            &hemp,
+            "site",
+            Some(element),
+            "implements",
+            &built,
+            &target,
+            None,
+            &reference,
+        )? {
+            if change.relative == hemp.relative {
+                new_outline = change.text.unwrap_or_default();
+            } else {
+                new_screen = change.text.unwrap_or_default();
+            }
+        }
+        Ok((new_screen, new_outline))
+    };
+    // a tag naming another item keeps it; the element's implements link is written with it
+    let (tagged, linked) = link(base, "e1aaa", &form).unwrap();
     assert!(
         tagged.contains(&format!(
             "<!-- {TAG} site:outline/Other#e9zzz site:outline/Pack#e1aaa -->"
         )),
         "{tagged}"
     );
-    assert_eq!(
-        tag_part_text(&tagged, LOCATION, &form, "site:outline/Pack#e1aaa", true).unwrap(),
-        tagged
+    assert!(
+        linked.contains(&format!("<link type=\"implements\" artifact=\"{form}\"/>")),
+        "{linked}"
     );
-    let untagged = tag_part_text(&tagged, LOCATION, &form, "site:outline/Pack#e1aaa", false).unwrap();
-    assert_eq!(untagged, base);
-    // a part with no tag gets one, and loses it with its last reference
+    // unlinked: the link out, and the tag back to what it named
+    let (hemp, target) = texts(&linked, &tagged);
+    let reference = Reference {
+        id: Some("e1aaa".into()),
+        ..outline_reference()
+    };
+    let removal = built::plan_removal(
+        &hemp,
+        "site",
+        Some("e1aaa"),
+        "implements",
+        &Built::Artifact(form.clone()),
+        Some(&target),
+        None,
+        &reference,
+    )
+    .unwrap();
+    assert_eq!(removal.len(), 2);
+    assert_eq!(removal[0].text.as_deref(), Some(outline.as_str()));
+    assert_eq!(removal[1].text.as_deref(), Some(base));
+    // a transition is its name and method: pack is a post
     let transition = format!("transition:{LOCATION}#pack:post");
-    let tagged = tag_part_text(base, LOCATION, &transition, "site:outline/Pack#e2aaa", true).unwrap();
+    let (tagged, _) = link(base, "e2aaa", &transition).unwrap();
     assert!(
         tagged.contains(&format!(
             "    <!-- {TAG} site:outline/Pack#e2aaa -->\n    <transition name=\"pack\""
         )),
         "{tagged}"
     );
-    assert_eq!(
-        tag_part_text(&tagged, LOCATION, &transition, "site:outline/Pack#e2aaa", false).unwrap(),
-        base
-    );
-    let nested = format!("form:{LOCATION}#Lines");
-    assert!(tag_part_text(base, LOCATION, &nested, "site:outline/Pack#e1aaa", true)
-        .unwrap()
-        .contains(&format!("<!-- {TAG} site:outline/Pack#e1aaa -->")));
-    assert!(tag_part_text(
-        base,
-        LOCATION,
-        &format!("form:{LOCATION}#Gone"),
-        "site:outline/Pack",
-        true
-    )
-    .is_err());
-    // a transition is its name and method: pack is a post
-    assert!(tag_part_text(
-        base,
-        LOCATION,
-        &format!("transition:{LOCATION}#pack:get"),
-        "site:outline/Pack",
-        true
-    )
-    .is_err());
-    // the outline's side: the optional implements link, which the registry allows only to a form or transition
-    let linked = add_link_text(
-        &pack(),
-        "site",
-        Some("e1aaa"),
-        "implements",
-        &LinkTarget::Artifact(form.clone()),
-    )
-    .unwrap();
+    assert!(link(base, "e2aaa", &format!("transition:{LOCATION}#pack:get")).is_err());
+    assert!(link(base, "e1aaa", &format!("form:{LOCATION}#Gone")).is_err());
+    // a nested form
+    let (nested, _) = link(base, "e1aaa", &format!("form:{LOCATION}#Lines")).unwrap();
     assert!(
-        linked.contains(&format!("<link type=\"implements\" artifact=\"{form}\"/>")),
-        "{linked}"
+        nested.contains(&format!("<!-- {TAG} site:outline/Pack#e1aaa -->")),
+        "{nested}"
     );
-    assert!(add_link_text(
-        &pack(),
-        "site",
-        Some("e1aaa"),
-        "implements",
-        &LinkTarget::Artifact(SCREEN.into())
-    )
-    .is_err());
+    // the registry allows an element's implements link only to a form or transition
+    assert!(link(base, "e1aaa", SCREEN).is_err());
 }
 
 /// A disk in memory that fails the write of `fail`.
@@ -287,18 +352,20 @@ impl Disk for Memory {
 fn create_screen_is_one_change_set_rolled_back_when_a_write_fails() {
     let outline_text = pack();
     let outline = outline_of(&outline_text).unwrap();
-    let (screen, forms) = prototype_screen_text(BASE, &outline, "site:outline/Pack", LOCATION).unwrap();
-    let new_outline = with_prototype_text(&outline_text, "site", SCREEN, None, &forms).unwrap();
+    let (placeheld, forms) = prototype_screen_text(BASE, &outline, LOCATION).unwrap();
+    let (screen, new_outline) = prototype(&outline_text, &placeheld, SCREEN, None, &forms).unwrap();
+    let (outline_file, screen_file) = texts(&outline_text, &placeheld);
     let changes = || {
-        vec![
-            FileChange::create("r", "site/screen/Site/Pack.xml", screen.clone()),
-            FileChange::update(
-                "r",
-                "site/hemp/outline/Pack.xml",
-                &sha256(outline_text.as_bytes()),
-                new_outline.clone(),
-            ),
-        ]
+        with_prototype_text(
+            &outline_file,
+            &screen_file,
+            "site",
+            &outline_reference(),
+            SCREEN,
+            None,
+            &forms,
+        )
+        .unwrap()
     };
     let disk_with = |fail: Option<&str>| Memory {
         files: HashMap::from([(

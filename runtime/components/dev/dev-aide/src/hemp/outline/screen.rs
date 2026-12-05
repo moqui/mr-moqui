@@ -17,15 +17,15 @@
 //! archetype with a box for each section and a form for each form or table element, and writes in one change set the
 //! outline's `prototype` link and the screen's tag (the forms made too, each with its element's `implements` link and
 //! tag); Finish makes the prototype the `implements`, once the screen is there; Link element records a form or
-//! transition of the screen on an element, link and tag together. The link-and-tag helpers are grouped here
-//! ([`prototype_screen_text`], [`with_prototype_text`], [`tag_part_text`]), for the shared helper of the designs that
-//! build to take their place.
+//! transition of the screen on an element, link and tag together. Each link and its tag are the shared helper's
+//! ([`built::plan`], [`built::plan_removal`]), over the texts this module holds, so Create screen is one change set.
 
 use std::collections::HashSet;
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::Reference;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{self, Locator, Op, OutlineNode, Position};
@@ -33,8 +33,9 @@ use serde_json::{json, Value as Json};
 
 use super::ops::live;
 use super::{builder_url, component_file, edit_of, name_of, nonempty, plain, save, screen_file};
+use crate::hemp::built::{self, Built, Text};
 use crate::hemp::changes::{self, FileChange};
-use crate::hemp::links::{add_link_text, remove_link_text, LinkTarget};
+use crate::hemp::links::{remove_link_text, LinkTarget};
 use crate::hemp::{
     apply, attr, child, child_text, file_ref, find_set, name_of_title, outline_of, read_relative, set_of, Loaded, Set,
 };
@@ -292,31 +293,10 @@ fn doc_element(doc: &xml_edit::Doc<'_>, path: &[usize]) -> Option<usize> {
     Some(at)
 }
 
-/// The references of the tag of the element at `path` of `text`, none when it has no tag.
-fn tag_refs_at(text: &str, path: &[usize]) -> Result<Vec<String>, LibError> {
-    let doc = xml_edit::Doc::parse(text)?;
-    Ok(doc_element(&doc, path)
-        .and_then(|element| xml_edit::comments::tag_refs(&doc, element))
-        .unwrap_or_default())
-}
-
-/// The op that adds `reference` to the tag of the element at `path` of `text`, `None` when it names it already.
-fn tag_op(text: &str, path: &[usize], reference: &str) -> Result<Option<Op>, LibError> {
-    let mut refs = tag_refs_at(text, path)?;
-    if refs.iter().any(|written| written == reference) {
-        return Ok(None);
-    }
-    refs.push(reference.to_string());
-    Ok(Some(Op::SetTag {
-        at: Locator::Path(path.to_vec()),
-        refs,
-    }))
-}
-
 /// The text of the screen Create screen makes, from `base` (an archetype's text or an empty screen) at `location`
-/// (`component://my-site/screen/MySite/Pack.xml`), for the outline `outline` whose reference is `reference` (with its
-/// component): `outline`'s [`Placeholders`] at the end of its widgets, its tag before its root, and each form made
-/// tagged with its element. Also each element's id with the index id of its form, for its `implements` link.
+/// (`component://my-site/screen/MySite/Pack.xml`), for the outline `outline`: the archetype's own tags left out, and
+/// `outline`'s [`Placeholders`] at the end of its widgets. Also each element's id with the index id of the form made for
+/// it; the tags and the links are [`with_prototype_text`]'s.
 ///
 /// # Errors
 ///
@@ -324,7 +304,6 @@ fn tag_op(text: &str, path: &[usize], reference: &str) -> Result<Option<Op>, Lib
 pub(crate) fn prototype_screen_text(
     base: &str,
     outline: &OutlineNode,
-    reference: &str,
     location: &str,
 ) -> Result<(String, Vec<(String, String)>), LibError> {
     let screen = outline_of(base)?;
@@ -361,23 +340,14 @@ pub(crate) fn prototype_screen_text(
             .collect();
         current = apply(&current, &ops)?;
     }
-    // the tags: the root's names the outline, each form's its element
-    let mut ops = vec![Op::SetTag {
-        at: Locator::Path(Vec::new()),
-        refs: vec![reference.to_string()],
-    }];
     let tree = outline_of(&current)?;
-    let mut links = Vec::new();
-    for (element, form) in &made.forms {
-        if let Some(path) = form_path(&tree, form) {
-            ops.push(Op::SetTag {
-                at: Locator::Path(path),
-                refs: vec![format!("{reference}#{element}")],
-            });
-            links.push((element.clone(), format!("form:{location}#{form}")));
-        }
-    }
-    Ok((apply(&current, &ops)?, links))
+    let forms = made
+        .forms
+        .iter()
+        .map(|(element, form)| (element.clone(), format!("form:{location}#{form}")))
+        .filter(|(_, form)| built::element_of(&tree, form, None).is_some())
+        .collect();
+    Ok((current, forms))
 }
 
 /// `text` with every HEMP tag taken out, each element's with its line: a gallery archetype copied into a new screen may
@@ -402,14 +372,6 @@ pub(crate) fn without_tags(text: &str) -> Result<String, LibError> {
     apply(text, &ops)
 }
 
-/// The path of the form `name` anywhere in a screen's outline.
-fn form_path(node: &OutlineNode, name: &str) -> Option<Vec<usize>> {
-    if matches!(node.name.as_str(), "form-single" | "form-list") && node.attr("name") == Some(name) {
-        return Some(node.path.clone());
-    }
-    node.children.iter().find_map(|item| form_path(item, name))
-}
-
 /// Each element of an outline with the index id of each form or transition its `implements` links name.
 fn element_parts(outline: &OutlineNode) -> Vec<(String, String)> {
     let mut found = Vec::new();
@@ -430,25 +392,31 @@ fn element_parts(outline: &OutlineNode) -> Vec<(String, String)> {
     found
 }
 
-/// `text`, an outline of `component`, with its `prototype` link to the screen `artifact` and each element of
-/// `elements` linked to the form made for it. An old link to a screen that is not there, `old`, is taken out, with the
-/// elements' `implements` links into that screen's forms and transitions, which went with it (a screen made again at
-/// the same path has new forms, linked again). A link that is there already is left as it is.
+/// The two changes of Create screen, in the order they are written (the screen first, so the outline's save finds its
+/// tag): `screen`, the new screen's text (`base` none) at the screen `artifact`, with the tag naming the outline
+/// (`reference`, with its component) and each form made for an element of `elements` tagged with that element; and
+/// `outline`, a Screen Outline of `component`, with its `prototype` link to the screen and each element's `implements`
+/// link to its form. Each link and its tag are [`built::plan`]'s, over the texts as this operation changes them. An old
+/// link to a screen that is not there, `old`, is taken out first, with the elements' `implements` links into that
+/// screen's forms and transitions, which went with it (a screen made again at the same path has new forms, linked
+/// again); a link that is there already is kept.
 ///
 /// # Errors
 ///
-/// Returns an error when the outline already has the prototype link or an element is not there.
+/// Returns an error when the outline still has a screen link, an element is not there, or a form is not in the screen.
 pub(crate) fn with_prototype_text(
-    text: &str,
+    outline: &Text,
+    screen: &Text,
     component: &str,
+    reference: &Reference,
     artifact: &str,
     old: Option<&ScreenLink>,
     elements: &[(String, String)],
-) -> Result<String, LibError> {
-    let mut current = text.to_string();
+) -> Result<Vec<FileChange>, LibError> {
+    let mut hemp = outline.clone();
     if let Some(old) = old {
-        current = remove_link_text(
-            &current,
+        hemp.text = remove_link_text(
+            &hemp.text,
             component,
             None,
             old.kind,
@@ -456,13 +424,13 @@ pub(crate) fn with_prototype_text(
         )?;
         let location = old.artifact.split_once(':').map_or("", |(_, location)| location);
         let parts = [format!("form:{location}#"), format!("transition:{location}#")];
-        let gone: Vec<(String, String)> = element_parts(&outline_of(&current)?)
+        let gone: Vec<(String, String)> = element_parts(&outline_of(&hemp.text)?)
             .into_iter()
             .filter(|(_, part)| parts.iter().any(|prefix| part.starts_with(prefix.as_str())))
             .collect();
         for (element, part) in gone {
-            current = remove_link_text(
-                &current,
+            hemp.text = remove_link_text(
+                &hemp.text,
                 component,
                 Some(&element),
                 "implements",
@@ -470,28 +438,53 @@ pub(crate) fn with_prototype_text(
             )?;
         }
     }
-    let mut have = element_parts(&outline_of(&current)?);
-    current = add_link_text(
-        &current,
-        component,
+    if let Some(link) = screen_link(&outline_of(&hemp.text)?) {
+        return Err(LibError::new(format!(
+            "the outline names its screen already: {}",
+            link.artifact
+        )));
+    }
+    let mut target = screen.clone();
+    let planned = |hemp: &mut Text, target: &mut Text, id: Option<&str>, link_type: &str, built: Built| {
+        let reference = Reference {
+            id: id.map(str::to_string),
+            ..reference.clone()
+        };
+        for change in built::plan(hemp, component, id, link_type, &built, target, None, &reference)? {
+            let Some(new) = change.text else { continue };
+            if change.relative == hemp.relative && change.root_id == hemp.root_id {
+                hemp.text = new;
+            } else {
+                target.text = new;
+            }
+        }
+        Ok::<(), LibError>(())
+    };
+    planned(
+        &mut hemp,
+        &mut target,
         None,
         "prototype",
-        &LinkTarget::Artifact(artifact.to_string()),
+        Built::Artifact(artifact.to_string()),
     )?;
     for (element, form) in elements {
-        if have.iter().any(|(id, part)| id == element && part == form) {
-            continue;
-        }
-        current = add_link_text(
-            &current,
-            component,
+        planned(
+            &mut hemp,
+            &mut target,
             Some(element),
             "implements",
-            &LinkTarget::Artifact(form.clone()),
+            Built::Artifact(form.clone()),
         )?;
-        have.push((element.clone(), form.clone()));
     }
-    Ok(current)
+    let written = |text: &Text| match &text.base {
+        Some(base) => FileChange::update(&text.root_id, &text.relative, base, text.text.clone()),
+        None => FileChange::create(&text.root_id, &text.relative, text.text.clone()),
+    };
+    let mut out = vec![written(&target)];
+    if hemp.text != outline.text {
+        out.push(written(&hemp));
+    }
+    Ok(out)
 }
 
 /// `text`, an outline, with its prototype finished: the `prototype` link made the `implements` link (§3.3).
@@ -528,7 +521,7 @@ pub(crate) fn screen_parts(text: &str, location: &str) -> Result<Vec<(String, St
     let screen = outline_of(text)?;
     let mut found = Vec::new();
     for item in &screen.children {
-        if matches!(item.name.as_str(), "transition" | "transition-include") {
+        if item.name == "transition" {
             if let Some(name) = item.attr("name") {
                 let method = item.attr("method").unwrap_or("any").to_ascii_lowercase();
                 found.push((
@@ -555,64 +548,6 @@ pub(crate) fn screen_parts(text: &str, location: &str) -> Result<Vec<(String, St
             .map(|(_, name)| (format!("form:{location}#{name}"), format!("Form {name}"))),
     );
     Ok(found)
-}
-
-/// The path in a screen's text of its part `part` (a form's or a transition's index id at `location`).
-fn part_path(screen: &OutlineNode, location: &str, part: &str) -> Option<Vec<usize>> {
-    if let Some(name) = part.strip_prefix(&format!("form:{location}#")) {
-        return form_path(screen, name);
-    }
-    // a transition by its name and method (`save:post` is not `save:get`), `any` when it names none
-    let rest = part.strip_prefix(&format!("transition:{location}#"))?;
-    let (name, method) = rest.rsplit_once(':').unwrap_or((rest, "any"));
-    screen
-        .children
-        .iter()
-        .find(|item| {
-            matches!(item.name.as_str(), "transition" | "transition-include")
-                && item.attr("name") == Some(name)
-                && item.attr("method").unwrap_or("any").eq_ignore_ascii_case(method)
-        })
-        .map(|item| item.path.clone())
-}
-
-/// `text`, a screen at `location`, with `reference` added to (`add`) or taken from the tag of its form or transition
-/// `part`; the tag taken out when it names nothing else.
-///
-/// # Errors
-///
-/// Returns an error when the screen has no such form or transition.
-pub(crate) fn tag_part_text(
-    text: &str,
-    location: &str,
-    part: &str,
-    reference: &str,
-    add: bool,
-) -> Result<String, LibError> {
-    let screen = outline_of(text)?;
-    let path = part_path(&screen, location, part).ok_or_else(|| LibError::new(format!("the screen has no {part}")))?;
-    if add {
-        return match tag_op(text, &path, reference)? {
-            Some(op) => apply(text, &[op]),
-            None => Ok(text.to_string()),
-        };
-    }
-    let refs = tag_refs_at(text, &path)?;
-    if !refs.iter().any(|written| written == reference) {
-        return Ok(text.to_string());
-    }
-    let left: Vec<String> = refs.into_iter().filter(|written| written != reference).collect();
-    let op = if left.is_empty() {
-        Op::RemoveTag {
-            at: Locator::Path(path),
-        }
-    } else {
-        Op::SetTag {
-            at: Locator::Path(path),
-            refs: left,
-        }
-    };
-    apply(text, &[op])
 }
 
 /// The screen files under `dir` (a component's directory) in its `screen/`, their paths in it, sorted.
@@ -746,17 +681,29 @@ fn create_outline_screen(
         .or_else(|| outline.attr("title").map(str::to_string))
         .unwrap_or_else(|| screen_name.clone());
     let base = crate::screens::archetype_text(&context, &text(parameters, "archetype"), &title)?;
-    let reference = format!("{}:{}", set.component, file_ref(&path));
-    let (screen_text, forms) = prototype_screen_text(&base, &outline, &reference, &location)?;
-    let outline_text = with_prototype_text(&loaded.text, &set.component, &artifact, old.as_ref(), &forms)?;
-    // the screen first, so the outline's save finds its tag
-    let mut out = changes::commit(
-        &context,
-        vec![
-            FileChange::create(&root_id, &relative, screen_text),
-            FileChange::update(&set.root_id, &set.relative(&path), &loaded.hash, outline_text),
-        ],
+    let reference = Reference {
+        component: Some(set.component.clone()),
+        path: file_ref(&path).to_string(),
+        id: None,
+    };
+    let (screen_text, forms) = prototype_screen_text(&base, &outline, &location)?;
+    let screen = Text {
+        root_id: root_id.clone(),
+        relative: relative.clone(),
+        base: None,
+        text: screen_text,
+    };
+    let outline_file = Text::read(&set.root_id, &set.relative(&path), &loaded);
+    let writes = with_prototype_text(
+        &outline_file,
+        &screen,
+        &set.component,
+        &reference,
+        &artifact,
+        old.as_ref(),
+        &forms,
     )?;
+    let mut out = changes::commit(&context, writes)?;
     out.insert("rootId".into(), Value::string(&root_id));
     out.insert("path".into(), Value::string(&relative));
     out.insert("artifact".into(), Value::string(&artifact));
@@ -833,25 +780,40 @@ fn element_part(ec: &ExecutionContext, parameters: &Parameters, add: bool) -> Re
             "{part} is no form or transition of the outline's screen"
         )));
     }
-    let target = LinkTarget::Artifact(part.clone());
-    let new_outline = if add {
-        add_link_text(&loaded.text, &set.component, Some(&id), "implements", &target)?
-    } else {
-        remove_link_text(&loaded.text, &set.component, Some(&id), "implements", &target)?
+    let hemp = Text::read(&set.root_id, &set.relative(&path), &loaded);
+    let target = Text::read(&root_id, &relative, &screen);
+    let reference = Reference {
+        component: Some(set.component.clone()),
+        path: file_ref(&path).to_string(),
+        id: Some(id.clone()),
     };
-    let reference = format!("{}:{}#{id}", set.component, file_ref(&path));
-    let new_screen = tag_part_text(&screen.text, &location, &part, &reference, add)?;
-    let mut writes = Vec::new();
-    if new_screen != screen.text {
-        writes.push(FileChange::update(&root_id, &relative, &screen.hash, new_screen));
-    }
-    writes.push(FileChange::update(
-        &set.root_id,
-        &set.relative(&path),
-        &loaded.hash,
-        new_outline,
-    ));
-    changes::commit(&context, writes)
+    let built = Built::Artifact(part);
+    let mut writes = if add {
+        built::plan(
+            &hemp,
+            &set.component,
+            Some(&id),
+            "implements",
+            &built,
+            &target,
+            None,
+            &reference,
+        )?
+    } else {
+        built::plan_removal(
+            &hemp,
+            &set.component,
+            Some(&id),
+            "implements",
+            &built,
+            Some(&target),
+            None,
+            &reference,
+        )?
+    };
+    // the screen first, so the outline's save finds its tag
+    writes.sort_by_key(|change| change.relative == hemp.relative);
+    built::commit_or_none(&context, writes)
 }
 
 // hemp: dev-aide:outline/Outlines

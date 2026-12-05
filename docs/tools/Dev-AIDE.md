@@ -199,12 +199,13 @@ link registry validates.
   `screen/MySite/<Name>.xml`), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
   a box for each section and a form for each form or table element. One change set writes the screen with its tag
   before the root, each form with its element's tag, and the outline's `prototype` link and the forms' `implements`
-  links; a failed write puts back what was written. It is refused while the outline's screen is there; a link to one
+  links, each link and its tag planned by the shared built-for helper (`src/hemp/built.rs`, `plan`) over the texts the
+  operation holds; a failed write puts back what was written. It is refused while the outline's screen is there; a link to one
   that is gone is replaced. The page then opens the screen builder (`Implementation/Screens/Design`) on the new file.
 - **Finish** (`finish#HempOutlineScreen`) makes the `prototype` link `implements`, refused unless the screen is there.
 - **Link element** (`link#HempOutlineElement`, `unlink#HempOutlineElement`) records a form or transition of the outline's
   screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
-  element's reference added to (or taken from) that part's tag, in one change set.
+  element's reference added to (or taken from) that part's tag, in one change set (`built::plan` and `plan_removal`).
 - **Attached wireframes**: `upload#HempOutlineImage` keeps a PNG, JPEG, GIF, WebP or SVG image beside the outline
   (`<Screen>.png`, then `<Screen>-2.png`), checked by its first bytes and at most `dev-aide@max-edit-bytes`. It is not
   written through the save pipeline, which writes text: it has the root's confinement, the upstream lock and an audit
