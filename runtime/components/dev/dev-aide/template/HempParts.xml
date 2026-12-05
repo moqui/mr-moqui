@@ -82,8 +82,8 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <!-- Designed by (plans/Dev-HEMP.md 3.5, 6), on the entity, service and screen editors' terminal forms: the design
-            items that name the artifact designedArtifact (an index id the screen sets) or one of its parts, their links
-            to it and the tags in it (get#HempDesignedBy, two bounded queries of the index), each with how it names it
+            items that name the artifact designedArtifact (an index id the screen sets) or one of its descendants, their links
+            to it and the tags in it (get#HempDesignedBy, bounded queries of the index), each with how it names it
             and Trace, the Artifact Browser on it. Nothing while no design names it. -->
         <section name="HempDesignedBy"><actions>
             <script><![CDATA[

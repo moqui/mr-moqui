@@ -13,15 +13,17 @@
  */
 
 //! "Designed by" on the entity, service and screen editors (plans/Dev-HEMP.md §3.5, §6): the design items that name an
-//! implementation artifact or one of its parts, from the artifact index in two bounded queries: the HEMP links to it
-//! (`hemp-implements`, `hemp-prototype`, `hemp-maps` and the rest, written in the design's file) and the tags in it
-//! (`hemp-tag`, written in the implementation file), each design item once with how it names the artifact and the
-//! Artifact Browser's url on it for its Trace.
+//! implementation artifact or one of its descendants (a screen's forms and their fields), from the artifact index in a
+//! few bounded queries: the descendants level by level, then the HEMP links to them (`hemp-implements`,
+//! `hemp-prototype`, `hemp-maps` and the rest, written in the design's file) and the tags in them (`hemp-tag`, written in
+//! the implementation file), each design item once with how it names the artifact and the Artifact Browser's url on it
+//! for its Trace.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::autodoc::source::{DbSource, DocIndex};
 use moqui_devkit::index::{self, Direction, RefEntry};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -89,6 +91,56 @@ pub(crate) fn designers(incoming: &[RefEntry], tags: &[RefEntry], limit: usize) 
     (list, truncated)
 }
 
+/// How deep the walk goes below the artifact: a screen, its forms, their fields, a field's parameters.
+const DEPTH: usize = 4;
+
+/// The most artifacts the walk asks about, the artifact and its descendants.
+const MOST_IDS: usize = 2000;
+
+/// `artifact` and its descendants, level by level (a screen, its forms and transitions, a form's fields), at most
+/// [`DEPTH`] levels and [`MOST_IDS`] ids, each level one question of `source`.
+fn with_descendants(source: &dyn DocIndex, artifact: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
+    let mut all = vec![artifact.to_string()];
+    let mut seen: HashSet<String> = all.iter().cloned().collect();
+    let mut level = all.clone();
+    for _ in 0..DEPTH {
+        if level.is_empty() || all.len() >= MOST_IDS {
+            break;
+        }
+        let ids: Vec<&str> = level.iter().map(String::as_str).collect();
+        let mut next = Vec::new();
+        for row in source.children_of_ids(&ids)? {
+            if all.len() >= MOST_IDS {
+                break;
+            }
+            if seen.insert(row.id.clone()) {
+                all.push(row.id.clone());
+                next.push(row.id);
+            }
+        }
+        level = next;
+    }
+    Ok(all)
+}
+
+/// The design items that name `artifact` or a descendant of it in `source`: the `hemp-` links to them and their tags,
+/// as [`designers`] gives them.
+///
+/// # Errors
+///
+/// Returns an error when the index cannot be read.
+pub(crate) fn designers_of(
+    source: &dyn DocIndex,
+    artifact: &str,
+    limit: usize,
+) -> Result<(Vec<Designer>, bool), moqui_lib::error::Error> {
+    let all = with_descendants(source, artifact)?;
+    let ids: Vec<&str> = all.iter().map(String::as_str).collect();
+    let incoming = source.refs_of_type_ids(&ids, Direction::In, moqui_devkit::hemp::REF_TYPE_PREFIX)?;
+    let tags = source.refs_of_type_ids(&ids, Direction::Out, index::hemp::TAG_REF_TYPE)?;
+    Ok(designers(&incoming, &tags, limit))
+}
+
 // hemp: dev-aide:outline/DesignedBy
 /// `get#HempDesignedBy`: the design items that name `artifact` (an index id: `entity:...`, `service:...`,
 /// `screen:component://...`) or one of its parts (a screen's forms and transitions, an entity's fields), each with its
@@ -109,18 +161,8 @@ fn get_designed_by(
         out.insert("truncated".into(), Value::Bool(false));
         return Ok(out);
     }
-    let prefix = moqui_devkit::hemp::REF_TYPE_PREFIX;
-    let incoming = index::refs_typed(&context.factory, &artifact, Direction::In, &[], prefix)
-        .map_err(|err| LibError::new(err.to_string()))?;
-    let tags = index::refs_typed(
-        &context.factory,
-        &artifact,
-        Direction::Out,
-        &[],
-        index::hemp::TAG_REF_TYPE,
-    )
-    .map_err(|err| LibError::new(err.to_string()))?;
-    let (list, truncated) = designers(&incoming, &tags, LIMIT);
+    let source = DbSource::new(std::sync::Arc::clone(&context.factory));
+    let (list, truncated) = designers_of(&source, &artifact, LIMIT).map_err(|err| LibError::new(err.to_string()))?;
     let rows: Vec<Json> = list
         .iter()
         .map(|designer| {
@@ -190,5 +232,103 @@ mod tests {
         assert!(truncated);
         assert_eq!(list.len(), 1);
         assert_eq!(split_id(&list[0].id), ("outline-element", "site:outline/Pack#e1abc"));
+    }
+
+    /// An index of a screen, its form and the form's field, the field tagged for an outline element and mapped by an
+    /// outline field: what a source answers, as the rows and the memory index do.
+    struct Index {
+        children: Vec<(&'static str, &'static str)>,
+        refs: Vec<(RefEntry, &'static str, Direction)>,
+    }
+
+    fn row(id: &str, parent: &str) -> moqui_devkit::index::ArtifactRow {
+        moqui_devkit::index::ArtifactRow {
+            id: id.to_string(),
+            kind: id.split(':').next().unwrap_or_default().to_string(),
+            name: id.to_string(),
+            short_name: id.to_string(),
+            component: "site".into(),
+            path: String::new(),
+            line: 0,
+            column: 0,
+            summary: String::new(),
+            parent: Some(parent.to_string()),
+            origin: String::new(),
+            marks: String::new(),
+        }
+    }
+
+    impl DocIndex for Index {
+        fn describe(&self, _id: &str) -> Result<Option<moqui_devkit::index::ArtifactRow>, moqui_lib::error::Error> {
+            Ok(None)
+        }
+        fn artifacts(&self, _kinds: &[&str]) -> Result<Vec<moqui_devkit::index::ArtifactRow>, moqui_lib::error::Error> {
+            Ok(Vec::new())
+        }
+        fn children(&self, id: &str) -> Result<Vec<moqui_devkit::index::ArtifactRow>, moqui_lib::error::Error> {
+            Ok(self
+                .children
+                .iter()
+                .filter(|(_, parent)| *parent == id)
+                .map(|(child, parent)| row(child, parent))
+                .collect())
+        }
+        fn refs(&self, id: &str, direction: Direction) -> Result<Vec<RefEntry>, moqui_lib::error::Error> {
+            Ok(self
+                .refs
+                .iter()
+                .filter(|(_, at, way)| *at == id && *way == direction)
+                .map(|(entry, _, _)| entry.clone())
+                .collect())
+        }
+        fn loaded(&self, _name: &str) -> bool {
+            true
+        }
+        fn stamp(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn a_tag_or_link_on_a_grandchild_of_the_artifact_names_it() {
+        let screen = "screen:component://site/screen/Site/Pack.xml";
+        let form = "form:component://site/screen/Site/Pack.xml#PackForm";
+        let field = "form-field:component://site/screen/Site/Pack.xml#PackForm@quantity";
+        let index = Index {
+            children: vec![(form, screen), (field, form)],
+            refs: vec![
+                (
+                    entry("hemp-tag", field, Some("outline-element:site:outline/Pack#e1abc")),
+                    field,
+                    Direction::Out,
+                ),
+                (
+                    entry("hemp-maps", "outline-field:site:outline/Pack#f1abc", Some(field)),
+                    field,
+                    Direction::In,
+                ),
+                (
+                    entry("hemp-designs", "outline-element:site:outline/Other#e2abc", Some(screen)),
+                    screen,
+                    Direction::Out,
+                ),
+            ],
+        };
+        let (list, truncated) = designers_of(&index, screen, 50).unwrap();
+        assert!(!truncated);
+        assert_eq!(
+            list,
+            vec![
+                Designer {
+                    id: "outline-element:site:outline/Pack#e1abc".into(),
+                    how: vec!["tag".into()]
+                },
+                Designer {
+                    id: "outline-field:site:outline/Pack#f1abc".into(),
+                    how: vec!["maps".into()]
+                },
+            ]
+        );
+        assert_eq!(with_descendants(&index, screen).unwrap(), vec![screen, form, field]);
     }
 }

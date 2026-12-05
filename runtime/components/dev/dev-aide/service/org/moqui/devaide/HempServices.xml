@@ -1381,7 +1381,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ===== Designed by (plans/Dev-HEMP.md 3.5, 6) ===== -->
 
     <service verb="get" noun="HempDesignedBy" type="rust" location="dev_aide::hemp::designed::get_designed_by" allow-remote="false" read-only="true">
-        <description>The design items that name an implementation artifact or one of its parts, from the artifact index
+        <description>The design items that name an implementation artifact or one of its descendants (a screen's forms and their fields), from the artifact index
             (its HEMP links and its tags): each with its reference, kind, how it names it and the Artifact Browser's
             url on it; 50 at most.</description>
         <in-parameters><parameter name="artifact" required="true"><description>An index id: entity:..., service:...,

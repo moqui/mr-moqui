@@ -221,8 +221,8 @@ another component ends at a node named with it. The terminal lists the transitio
 **Designed by.** The entity, service and screen editors, in the browser (`m-dev-designed-by` in
 `screen/devstatic/DevAide.js`, through the Workspace's `designedBy` transition) and in the terminal
 (`template/HempParts.xml` `HempDesignedBy` in their `EditTui.xml` and `DesignTui.xml`), list the design items that name
-the artifact or one of its parts: `get#HempDesignedBy` (`src/hemp/designed.rs`, view tier) asks the index for the `hemp-`
-links to it and the tags in it, two bounded queries, and answers each design item once with how it names the artifact
+the artifact or one of its descendants: `get#HempDesignedBy` (`src/hemp/designed.rs`, view tier) asks the index for the `hemp-`
+links to it and its descendants (a screen's forms and their fields, walked level by level, at most 4 levels and 2000 ids) and the tags in them, and answers each design item once with how it names the artifact
 and Trace, the Artifact Browser on it; 50 at most, nothing while the index is not built.
 
 ### Technical Design
