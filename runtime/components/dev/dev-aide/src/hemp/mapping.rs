@@ -146,12 +146,24 @@ impl FieldState {
     }
 }
 
-/// The state of the field `artifact` names (`field:<entity>.<field>`), `found` saying whether the index has it.
-pub(crate) fn field_state(index: &dyn DocIndex, artifact: &str, found: bool) -> FieldState {
+/// The state of the field `artifact` names (`field:<entity>.<field>`), `found` saying whether the index has it. Whether
+/// its owner is loaded ([`owner::owner_loaded`], the rule of `target_loaded`) is asked once an owner: `loaded` keeps the
+/// answers by the owner's label (`package mantle.order`), so the fields of one package cost one bounded query.
+pub(crate) fn field_state(
+    index: &dyn DocIndex,
+    artifact: &str,
+    found: bool,
+    loaded: &mut HashMap<String, Option<bool>>,
+) -> FieldState {
     if found {
         return FieldState::There;
     }
-    match owner::target_loaded(index, "id", artifact) {
+    let of = owner::owner_of("id", artifact);
+    let answer = match of.label() {
+        Some(label) => *loaded.entry(label).or_insert_with(|| owner::owner_loaded(index, &of)),
+        None => owner::owner_loaded(index, &of),
+    };
+    match answer {
         Some(true) => FieldState::Broken,
         _ => FieldState::Unverifiable,
     }
@@ -250,8 +262,9 @@ fn get_data_mapping(
                     .filter_map(|row| row.get("artifactId").map(moqui_lib::object::to_plain_string))
                     .collect();
                 let source = DbSource::new(std::sync::Arc::clone(&context.factory));
+                let mut loaded = HashMap::new();
                 for id in asked_ids {
-                    let state = field_state(&source, &id, have.contains(&id));
+                    let state = field_state(&source, &id, have.contains(&id), &mut loaded);
                     states.insert(id, state);
                 }
             }

@@ -54,8 +54,8 @@ fn outline_and_interface_fields_map_to_entity_fields() {
     assert!(mappings_of(&story, "site", "story/S.xml").is_empty());
 }
 
-/// An index that has the entities of the packages it is given, and nothing else.
-struct Packages(Vec<&'static str>);
+/// An index that has the entities of the packages it is given, and nothing else, counting the prefixes asked.
+struct Packages(Vec<&'static str>, std::cell::Cell<usize>);
 
 impl DocIndex for Packages {
     fn describe(&self, _id: &str) -> Result<Option<ArtifactRow>, LibError> {
@@ -77,24 +77,36 @@ impl DocIndex for Packages {
         String::new()
     }
     fn has_id_prefix(&self, prefix: &str) -> Result<bool, LibError> {
+        self.1.set(self.1.get() + 1);
         Ok(self.0.iter().any(|package| prefix == format!("entity:{package}.")))
     }
 }
 
 #[test]
 fn a_field_of_a_package_not_loaded_is_not_verifiable_rather_than_missing() {
-    let index = Packages(vec!["moqui.basic"]);
+    let index = Packages(vec!["moqui.basic"], std::cell::Cell::new(0));
+    let mut loaded = HashMap::new();
     let there = "field:moqui.basic.Enumeration.enumCode";
     let gone = "field:moqui.basic.Enumeration.gone";
     let mantle = "field:mantle.shipment.ShipmentItem.quantity";
-    assert_eq!(field_state(&index, there, true), FieldState::There);
-    assert_eq!(field_state(&index, gone, false), FieldState::Broken);
-    assert_eq!(field_state(&index, mantle, false), FieldState::Unverifiable);
-    // a name with no package does not tell its owner
+    assert_eq!(field_state(&index, there, true, &mut loaded), FieldState::There);
+    assert_eq!(field_state(&index, gone, false, &mut loaded), FieldState::Broken);
     assert_eq!(
-        field_state(&index, "field:Enumeration.gone", false),
+        field_state(&index, mantle, false, &mut loaded),
         FieldState::Unverifiable
     );
+    // a name with no package does not tell its owner
+    assert_eq!(
+        field_state(&index, "field:Enumeration.gone", false, &mut loaded),
+        FieldState::Unverifiable
+    );
+    // a package is asked once: another field of a loaded and of an unloaded package asks nothing more
+    let asked = index.1.get();
+    let other = "field:moqui.basic.Enumeration.other";
+    assert_eq!(field_state(&index, other, false, &mut loaded), FieldState::Broken);
+    let other = "field:mantle.shipment.ShipmentItem.other";
+    assert_eq!(field_state(&index, other, false, &mut loaded), FieldState::Unverifiable);
+    assert_eq!(index.1.get(), asked);
     assert_eq!(state_text(FieldState::There, there), "");
     assert_eq!(state_text(FieldState::Broken, gone), "not in the model");
     assert_eq!(
