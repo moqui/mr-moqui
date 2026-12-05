@@ -28,7 +28,14 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
-        <service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="{rootId: rootId}" out-map="offer"/>
+        <!-- an offer that fails does not stop Publish: the dialog says why, and the commit names no activity -->
+        <script><![CDATA[
+            ec.message.pushErrors()
+            offer = ec.service.sync().name('org.moqui.devaide.VcsServices.get#PublishActivities').parameters({rootId}).call() || {}
+            offerError = ec.message.hasError() ? String(ec.message.getErrorsString() || '').trim() : ''
+            ec.message.clearErrors()
+            ec.message.popErrors()
+            ]]></script>
         <set field="activityChoices" from="(offer.activities || []).map(activity => ({value: activity.reference,
             label: activity.reference + (activity.sentence ? ' · ' + activity.sentence : '') + (activity.whyText ? ' (' + activity.whyText + ')' : '')}))"/>
         <set field="activities" from="(offer.activities || []).map(activity => activity.reference).join(',')"/>
@@ -36,7 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="unmatchedText" from="unmatched.slice(0, 5).join(', ') + (unmatched.length > 5 ? ' and ' + (unmatched.length - 5) + ' more' : '')"/>
     </actions>
     <widgets>
-        <label type="p" text="No activity was found for the changes." condition="!activityChoices.length" style="m-muted"/>
+        <label type="p" text="The activities could not be offered (${offerError}): the commit names none." condition="offerError" style="text-warning"/>
+        <label type="p" text="No activity was found for the changes." condition="!offerError &amp;&amp; !activityChoices.length" style="m-muted"/>
         <label type="p" text="No activity for ${unmatched.length} ${unmatched.length == 1 ? 'file' : 'files'}: ${unmatchedText}." condition="unmatched.length" style="m-muted"/>
         <label type="p" text="A large change: not every file or artifact was looked at." condition="offer.truncated" style="m-muted"/>
         <form-single name="PublishSite" transition="publish" focus-field="summary">

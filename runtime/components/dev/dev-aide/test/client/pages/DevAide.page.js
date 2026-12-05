@@ -402,6 +402,10 @@ test("Publish offers each activity checked, with why, and names the files that g
     assert.ok(choices.message.includes("No activity for 6 files: a.xml, b.xml, c.xml, d.xml, e.xml and 1 more."), choices.message);
     assert.ok(choices.message.includes("not every file"), choices.message);
     assert.deepEqual(pure.publishChoices({}).items, []);
+    // an offer that failed lets Publish go on with none, and says why
+    const failed = pure.publishChoices({ error: "no index" });
+    assert.deepEqual(failed.model, []);
+    assert.ok(failed.message.startsWith("The activities could not be offered (no index)"), failed.message);
 });
 
 test("a commit names an issue by its number, else its key; Amend drops only that trailer", () => {

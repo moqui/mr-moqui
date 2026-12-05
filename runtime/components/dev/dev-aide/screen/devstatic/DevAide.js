@@ -558,6 +558,7 @@
         const unmatched = (offer && offer.unmatched) || [];
         const shown = unmatched.slice(0, 5).join(", ") + (unmatched.length > 5 ? " and " + (unmatched.length - 5) + " more" : "");
         const parts = [activities.length ? "The activities the commit delivers, as Activity: trailers:" : "No activity was found for the changes."];
+        if (offer && offer.error) parts[0] = "The activities could not be offered (" + offer.error + "): the commit names none.";
         if (unmatched.length) parts.push("No activity for " + unmatched.length + (unmatched.length === 1 ? " file: " : " files: ") + shown + ".");
         if (offer && offer.truncated) parts.push("A large change: not every file or artifact was looked at.");
         return { items, model: items.map((item) => item.value), message: parts.join(" ") };
@@ -1895,7 +1896,8 @@
             // the activities offered from what changed first (H21): checked ones go in the commit as Activity: trailers
             publish() {
                 this.busy = "publish";
-                this.get("publishActivities", { rootId: this.rootId }).then((offer) => {
+                // an offer that fails does not stop Publish: it goes on with none, and says why
+                this.get("publishActivities", { rootId: this.rootId }).catch((error) => ({ error: pure.errorText(error) })).then((offer) => {
                     this.busy = "";
                     const choices = pure.publishChoices(offer);
                     const send = (summary, activities) => {
@@ -1909,7 +1911,7 @@
                     this.$q.dialog({ title: "Publish the site's changes", message: "Commit the site component's " + this.siteChanges +
                         " changed files and push them. A summary (or leave it for one that names the files):",
                         prompt: { model: "", type: "text" }, cancel: true, ok: { label: choices.items.length ? "Next" : "Publish" } }).onOk((summary) => {
-                        if (!choices.items.length) { if (offer.unmatchedCount) this.note(choices.message); send(summary, []); return; }
+                        if (!choices.items.length) { if (offer.unmatchedCount || offer.error) this.note(choices.message, "warning"); send(summary, []); return; }
                         this.$q.dialog({ title: "Activities delivered", message: choices.message,
                             options: { type: "checkbox", model: choices.model, items: choices.items }, cancel: true, ok: { label: "Publish" } })
                             .onOk((activities) => send(summary, activities || []));

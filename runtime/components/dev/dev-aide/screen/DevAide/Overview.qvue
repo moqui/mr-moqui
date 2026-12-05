@@ -218,11 +218,12 @@ module.exports = {
         },
         async publish(root) {
             this.busy = 'publish:' + root.rootId;
-            let activities;
+            // an offer that fails does not stop Publish: the dialog says why and the commit names no activity
+            let offer;
             try {
-                const offer = await window.moqui.request(this.url('publishActivities'), { params: { rootId: root.rootId } });
-                activities = await this.pickActivities(root, this.pure().publishChoices(offer.json || {}));
-            } catch (err) { window.moqui.handleAjaxError(err); this.busy = ''; return; }
+                offer = (await window.moqui.request(this.url('publishActivities'), { params: { rootId: root.rootId } })).json || {};
+            } catch (err) { offer = { error: this.pure().errorText(err) }; }
+            const activities = await this.pickActivities(root, this.pure().publishChoices(offer));
             if (!activities) { this.busy = ''; return; }
             try {
                 const answer = await this.post('publish', { rootId: root.rootId, activities: activities.join(',') });
