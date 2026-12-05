@@ -22,6 +22,9 @@ It is the guide to the HEMP screens of Dev AIDE as they are built, shown in Dev 
 - The book's website address is out of the front matter: the site is no longer online.
 - The table of contents of the printed book is the Contents below.
 - The Preface's "About the Book" says what this edition is.
+- Chapter 8 is rewritten for Dev AIDE over a component in git: the features a tool should offer stay; the wikis,
+  project managers and code hosts of 2013 are replaced by the `hemp/` files, the Workspace, the Artifact Browser and
+  its trace, Tasks and the group server.
 
 ## Contents
 
