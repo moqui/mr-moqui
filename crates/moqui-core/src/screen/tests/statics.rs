@@ -2161,3 +2161,121 @@ fn static_plain_temporal_values_keep_java_text_and_literal_urls_keep_inline_para
         );
     }
 }
+
+/// BOSS CS-UI-007: a row's edit dialog (a form-single in a container-dialog in a form-list cell, Customer Service's Status
+/// categories) reads its availability from the row, as a link in a cell does: the row's answer holds the form's key, false
+/// for a user its transition is open to, so the Edit form is not disabled, and true for one it is refused.
+#[test]
+fn a_form_in_a_rows_dialog_gets_its_availability_from_the_row() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let factory = context.factory();
+    let dir = std::env::temp_dir().join(format!("moqui-static-row-dialog-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        "<screen require-authentication=\"false\"><widgets><subscreens-active/></widgets><subscreens default-item=\"Edits\"/></screen>",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Edits.xml"),
+        r#"<screen require-authentication="false" server-static="qvt">
+    <parameter name="allowed"/>
+    <transition name="saveRow"><condition><expression>allowed === 'yes'</expression></condition><default-response url="."/></transition>
+    <actions><set field="canEdit" from="true"/><set field="rowList" from="[{rowId: 'R1', label: 'One'}, {rowId: 'R2', label: 'Two'}]"/></actions>
+    <widgets>
+        <form-list name="RowForm" list="rowList" skip-form="true" paginate="false">
+            <field name="label"><default-field title="Label"><display/></default-field></field>
+            <field name="actions"><default-field title="">
+                <container-dialog id="EditRow_${rowId}" button-text="Edit" title="Row ${label}" condition="canEdit">
+                    <form-single name="EditRowForm" transition="saveRow" map="{rowId:rowId, label:label}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="label"><default-field title="Label"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
+            <field name="hiddenEdit"><default-field title="">
+                <container-dialog id="HiddenRow_${rowId}" button-text="Hidden" condition="!canEdit">
+                    <form-single name="HiddenRowForm" transition="saveRow" map="{rowId:rowId}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
+            <field name="nestedEdit"><default-field title="">
+                <container-dialog id="NestedRow_${rowId}" button-text="Nested">
+                    <container><form-single name="NestedRowForm" transition="saveRow" map="{rowId:rowId}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single></container>
+                </container-dialog>
+            </default-field></field>
+        </form-list>
+    </widgets>
+</screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let get = |path: &str, allowed: &str| {
+        let output = make_render(factory)
+            .root_screen(root.clone())
+            .screen_path(path)
+            .parameters(BTreeMap::from([("allowed".to_string(), Value::string(allowed))]))
+            .render()
+            .unwrap_or_else(|err| panic!("{path}: {err}"));
+        assert_eq!(output.status, 200, "{path}: {}", output.body_text());
+        output
+    };
+    get("/Edits.qvt", "yes");
+    let location = dir.join("Root/Edits.xml").to_string_lossy().into_owned();
+    let def = ScreenFacade::of(factory).screen_def(factory, &location).unwrap();
+    let html = def
+        .generated()
+        .static_template("/Edits")
+        .expect("the template was cached")
+        .html
+        .clone();
+    // the key the template binds each dialog's form to
+    let key_of = |name: &str| {
+        let form = html
+            .split(&format!("name=\"{name}\""))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {name} in {html}"));
+        let key = form
+            .split_once(":disable=\"$scope['")
+            .unwrap_or_else(|| panic!("no availability on {name} in {html}"))
+            .1
+            .split("']")
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(key.starts_with("mqDisable_"), "{name}: {key}");
+        key
+    };
+    let (key, hidden, nested) = (key_of("EditRowForm"), key_of("HiddenRowForm"), key_of("NestedRowForm"));
+    assert!(
+        key != hidden && key != nested && hidden != nested,
+        "each form has its own key"
+    );
+    for (allowed, disabled) in [("yes", false), ("no", true)] {
+        let rows = json_of(&get("/Edits/actions/RowForm", allowed));
+        let rows = rows["rowList"].as_array().unwrap_or_else(|| panic!("{rows}")).clone();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for row in &rows {
+            // a form in the dialog, and one in a container in the dialog, follow their transition
+            for form_key in [&key, &nested] {
+                assert_eq!(
+                    row.get(form_key),
+                    Some(&serde_json::Value::Bool(disabled)),
+                    "{form_key} for {allowed}: {row}"
+                );
+            }
+            // a dialog its condition leaves out gives nothing: its form's key is absent, which the template reads as
+            // disabled
+            assert!(row.get(&hidden).is_none(), "{hidden} for {allowed}: {row}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

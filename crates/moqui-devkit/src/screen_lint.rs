@@ -286,6 +286,10 @@ pub struct FileReport {
     /// `client-context` names that the actions element they are on never sets or mentions ([`scan_client_context`]):
     /// a typo, or a name that is set elsewhere and sent anyway if the context has it. A warning.
     pub client_context_gaps: Vec<(u32, String)>,
+    /// `plain-screen-link`: a `link` or `image` with `url-type="plain"` whose `url` is a screen path, a literal
+    /// `//Name...` or an expression reading `sharedLinks`, `appLinks` or `linkBase` ([`scan_plain_screen_links`]). A
+    /// plain url is written as it is, so the browser reads `//People/...` as a host. A warning.
+    pub plain_screen_links: Vec<(u32, String)>,
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
@@ -562,6 +566,17 @@ impl ScreenLintReport {
                     let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
                 }
             }
+            let plain: usize = self.files.iter().map(|file| file.plain_screen_links.len()).sum();
+            let _ = writeln!(
+                out,
+                "\nplain-screen-link: {plain} plain url(s) that are screen paths, which the browser reads as a host \
+                 (warning)"
+            );
+            for file in &self.files {
+                for (line, detail) in &file.plain_screen_links {
+                    let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
+                }
+            }
         }
         let _ = writeln!(out, "\nKnown exclusions (not scanned)");
         for (path, reason) in &self.excluded {
@@ -699,6 +714,7 @@ fn scan_screen_text(
     }
     crate::lint_hazards::refine(&root, &mut file);
     scan_client_context(&root, &mut file);
+    scan_plain_screen_links(&root, &mut file);
     // a template's sections are included into screens: its own anchors and terminal parts are its includers'
     if root.has_name("screen") && !is_template(&file.path) {
         scan_tui(&root, &mut file);
@@ -741,6 +757,47 @@ fn scan_client_context(node: &MNode, file: &mut FileReport) {
             }
         }
         scan_client_context(&child, file);
+    }
+}
+
+/// The maps of screen paths the apps build their links from: a value is a path such as `//People/Person`, which only a
+/// `screen` (or the default `transition`) url resolves.
+const SCREEN_LINK_MAPS: &[&str] = &["sharedLinks", "appLinks", "linkBase"];
+
+/// `plain-screen-link` (BOSS PPL-UI-001): each `link` and `image` with `url-type="plain"` whose `url` is decidably a
+/// screen path: a literal `//Name` (the first name holds no `.` or `:` and is not `localhost`, so not a protocol-relative
+/// host), or a `${}` expression that reads one of [`SCREEN_LINK_MAPS`]. A plain url is written as it is, and the browser
+/// takes `//People/Person` for the host `People`.
+fn scan_plain_screen_links(node: &MNode, file: &mut FileReport) {
+    for child in node.child_iter() {
+        let name = child.name();
+        if matches!(name.as_str(), "link" | "image") && child.attribute("url-type").as_deref() == Some("plain") {
+            let url = child.attribute("url").unwrap_or_default();
+            let literal = url.strip_prefix("//").and_then(|rest| {
+                let first = rest.split(['/', '?', '#']).next().unwrap_or("");
+                let screen = !first.is_empty()
+                    && !first.contains(['.', ':', '$'])
+                    && !first.eq_ignore_ascii_case("localhost")
+                    && first.starts_with(|ch: char| ch.is_ascii_alphabetic());
+                screen.then(|| format!("<{name}> url {url} is a screen path"))
+            });
+            let mapped = || {
+                url.contains("${")
+                    .then(|| SCREEN_LINK_MAPS.iter().find(|map| has_word(&url, map)))
+                    .flatten()
+                    .map(|map| format!("<{name}> url {url} reads {map}, whose values are screen paths"))
+            };
+            if let Some(detail) = literal.or_else(mapped) {
+                file.plain_screen_links.push((
+                    child.line(),
+                    format!(
+                        "{detail}: with url-type=\"plain\" the browser reads //Name as a host; use url-type=\"screen\" \
+                         (or none)"
+                    ),
+                ));
+            }
+        }
+        scan_plain_screen_links(&child, file);
     }
 }
 

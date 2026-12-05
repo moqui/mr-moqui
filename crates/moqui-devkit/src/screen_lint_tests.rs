@@ -35,6 +35,41 @@ fn unnamed_containers_are_listed_as_anchors_a_screen_extend_cannot_use() {
     );
 }
 
+/// BOSS PPL-UI-001: `plain-screen-link` lists a plain url that is a screen path (a literal `//Name`, or an expression
+/// reading sharedLinks, appLinks or linkBase), which the browser reads as a host; a protocol-relative host, another
+/// plain url, and a screen path with the default or `screen` url type are not listed.
+#[test]
+fn a_plain_url_that_is_a_screen_path_is_listed() {
+    let text = r#"<screen><widgets>
+    <link url="//People/Person" url-type="plain" text="Person"/>
+    <link url="${sharedLinks['Customers/Customer360']}?partyId=${partyId}" url-type="plain" text="Customer"/>
+    <image url="${appLinks.logo}" url-type="plain"/>
+    <link url="${linkBase}/Detail" url-type="plain" text="Detail"/>
+    <link url="//cdn.example.test/file.pdf" url-type="plain" text="Host"/>
+    <link url="//localhost/x" url-type="plain" text="Local"/>
+    <link url="https://example.test/x" url-type="plain" text="Full"/>
+    <link url="${printUrl}" url-type="plain" text="Print"/>
+    <link url="${sharedLinksText}" url-type="plain" text="Not the map"/>
+    <link url="${sharedLinks['Stores/StoreGroups']}" text="Default type"/>
+    <link url="//People/Person" url-type="screen" text="Screen type"/>
+</widgets></screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Links.xml"), text)
+        .unwrap()
+        .unwrap();
+    let lines: Vec<u32> = file.plain_screen_links.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [2, 3, 4, 5], "{:?}", file.plain_screen_links);
+    assert!(
+        file.plain_screen_links[1].1.contains("reads sharedLinks"),
+        "{:?}",
+        file.plain_screen_links
+    );
+    assert!(
+        file.plain_screen_links[0].1.contains("is a screen path"),
+        "{:?}",
+        file.plain_screen_links
+    );
+}
+
 /// SEC-RTE-02: a `client-context` name that its actions never set is listed; one they set, or that a script names, is
 /// not, and actions that may set any name (a service call into the context) are not checked.
 #[test]

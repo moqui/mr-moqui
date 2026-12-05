@@ -2239,9 +2239,16 @@ fn run_transition_steps(
     // Screens above the transition are only on the stack, so they inherit but are not decided; a screen limited to a
     // user group the user is not in refuses its transitions as it refuses its render.
     path_items_available(info, info.path_defs.len())?;
+    // The implicit `actions` transition answers the screen's own data, as Java's `ActionsTransitionItem.run`, which
+    // pushes no frame of its own: it is the screen's to view, decided on the screen as its `.qvt` render decides it,
+    // and its own frame below is only recorded and counted (BOSS ADM-UI-001). A screen granted without inheritance
+    // answers its actions to whoever may view it.
+    let screen_decides = transition.implicit == super::Implicit::Actions;
+    let last = info.path_defs.len().saturating_sub(1);
     let mut frames = Frames::default();
     for (index, def) in info.path_defs.iter().enumerate() {
-        frames.push_screen(def, false)?;
+        let decided = screen_decides && index == last && def.authentication == Authentication::Required;
+        frames.push_screen(def, decided)?;
         frames.apply_anonymous(def)?;
         state.screen_path_index.set(index);
         if let Some(actions) = &def.always_actions {
@@ -2272,7 +2279,7 @@ fn run_transition_steps(
         "AT_XML_SCREEN_TRANS",
         &format!("{}/{}", screen.location, transition.name),
         &transition_authz_action(transition),
-        Authz::required_if(screen.authentication == Authentication::Required),
+        Authz::required_if(!screen_decides && screen.authentication == Authentication::Required),
         Tarpit::Count,
     )?;
     frames.hit_detail(Some(&state.content_type), true);
