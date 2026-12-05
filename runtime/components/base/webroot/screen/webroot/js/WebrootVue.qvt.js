@@ -6310,14 +6310,14 @@
             return ["list"].concat(board ? ["board"] : [], calendar ? ["calendar"] : [], tree ? ["tree"] : []);
         },
         // The board as grouped by field (view-board group-fields): the board itself for its own group-field, else the board with that
-        // field, the group's columns and flow (a status field's), and none of the default field's column-order, status type and
-        // parameter name.
+        // field, the group's columns and flow (a status field's), and none of the default field's column-order, column-labels, status
+        // type and parameter name.
         boardFor(board, field) {
             if (!board || !field || field === board.groupField) return board;
             const group = (board.groups || []).find((entry) => entry.field === field);
             if (!group) return board;
-            return Object.assign({}, board, { groupField: field, columns: group.columns || null, flow: group.flow || null, columnOrder: [], statusTypeId: null,
-                statusFlowId: null, parameterName: null });
+            return Object.assign({}, board, { groupField: field, columns: group.columns || null, flow: group.flow || null, columnOrder: [], columnLabels: null,
+                statusTypeId: null, statusFlowId: null, parameterName: null });
         },
         // The find of the list's screen without its paging and the client's own keys, for a request of the views (range-find,
         // all-rows, a tree's level); without the names in drop (a tree's parent field and its operators)
@@ -6346,6 +6346,16 @@
             return lvText(value).split(",").map((item) => item.trim()).filter((item) => item);
         },
         isStatusField(name) { return /^statusId$|StatusId$/.test(lvText(name)); },
+        // a board's column-labels (columnLabels): an object of a column's value to its title, from an object, a Map or value:title
+        // comma text (a server-static screen's expression); a value with an empty title is left out
+        labels(value) {
+            const out = {};
+            const put = (key, title) => { if (key !== null && key !== undefined && lvText(title).trim()) out[lvText(key).trim()] = lvText(title).trim(); };
+            if (typeof value === "string") value.split(",").forEach((pair) => { const cut = pair.indexOf(":"); if (cut > 0) put(pair.slice(0, cut), pair.slice(cut + 1)); });
+            else if (value instanceof Map) value.forEach((title, key) => put(key, title));
+            else if (value && typeof value === "object") Object.keys(value).forEach((key) => put(key, value[key]));
+            return out;
+        },
         // a row's text for a field: what the list shows (its _display text) when the row has one, else the value
         text(row, field) {
             if (!row || !field) return "";
@@ -6396,6 +6406,8 @@
             const cfg = board || {};
             const group = cfg.groupField;
             const given = Array.isArray(known) ? known : [];
+            // column-labels: the app's titles of the columns it names, over the descriptions
+            const titles = lv.labels(cfg.columnLabels);
             const columns = [];
             const byValue = {};
             const labelInRows = (value) => {
@@ -6405,7 +6417,7 @@
             const add = (value, label, color) => {
                 const key = lvText(value);
                 if (byValue[key]) return byValue[key];
-                const column = { value: key, label: label || labelInRows(key) || key || lvLocalize("None"), color: color || "", items: [], count: 0, sum: 0 };
+                const column = { value: key, label: titles[key] || label || labelInRows(key) || key || lvLocalize("None"), color: color || "", items: [], count: 0, sum: 0 };
                 byValue[key] = column;
                 columns.push(column);
                 return column;

@@ -8,6 +8,7 @@
             {taskId: 'T1', name: 'Write {{spec}}', stage: 'todo', stageLabel: 'To do', points: 3, owner: 'Ada', start: '1760882400000', thru: '1760886000000', room: 'R1'},
             {taskId: 'T2', name: 'Review', stage: 'doing', stageLabel: 'Doing', points: 5.5, owner: 'Bo', start: '1760968800000', thru: null, room: 'R2'},
             {taskId: 'T3', name: 'Ship', stage: 'todo', stageLabel: 'To do', points: null, owner: null, start: '2026-10-21', thru: '2026-10-22', room: 'R1'}]"/>
+        <set field="ownerTitles" from="{Ada: 'Ada L.'}"/>
         <set field="taskListCount" from="3"/>
         <set field="taskListPageIndex" from="0"/>
         <set field="taskListPageMaxIndex" from="0"/>
@@ -22,7 +23,7 @@
         <markdown-view text="" condition="false"/>
         <form-list name="Tasks" list="taskList" views="board,list,calendar" transition="open">
             <view-board group-field="stage" card-title-field="name" card-fields="owner,points" badge-field="points" sum-field="points"
-                    transition="moveTask"/>
+                    transition="moveTask" column-labels="todo:To begin"/>
             <view-calendar start-field="start" end-field="thru" title-field="name" color-field="stage" color-map="todo:info,doing:warning"
                     resource-field="room" transition="planTask" create-transition="newTask" modes="week,month,day,list" range-find="true"/>
             <hidden-parameters><parameter name="projectId" value="P9"/></hidden-parameters>
@@ -33,7 +34,7 @@
             <field name="points" align="right"><default-field><display format="0.0"/></default-field></field>
         </form-list>
         <form-list name="Plain" list="taskList" skip-form="true" paginate="false">
-            <view-board group-field="owner"/>
+            <view-board group-field="owner" column-labels="${ownerTitles}"/>
             <field name="name"><default-field><display/></default-field></field>
         </form-list>
         <!-- group-fields (the first the default), all-rows and a peek-url -->

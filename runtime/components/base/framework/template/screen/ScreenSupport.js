@@ -784,6 +784,36 @@
     // true when it holds. A condition that fails to evaluate is logged naming the part and does not hold, so the part is left out.
     const heldCode = (expr, what) => `(() => {\ntry {\nreturn !!(${raw(expr)});\n} catch ($err) {\nec.logger.error(${jsString(`Leaving the ${what} out, its condition failed: `)} + $err);\nreturn false;\n}\n})()`;
 
+    // The code of a board's column-labels (view-board): an object from a column's value to its title, of a comma list of value:title
+    // pairs (a value up to its first colon; each title localized) or of one ${} expression of a map (or of such a list). A value
+    // whose title is empty is left out, so its column keeps its description. The expression is evaluated as column-order's is (ec.resource.expression, its text a
+    // string, not code of the unit); one that fails is logged naming the screen and the board and gives no titles.
+    const columnLabelsCode = (text, what) => {
+        const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text || "");
+        if (!whole) {
+            const pairs = String(text || "").split(",").filter((pair) => pair.indexOf(":") > 0)
+                .map((pair) => [pair.slice(0, pair.indexOf(":")).trim(), pair.slice(pair.indexOf(":") + 1).trim()])
+                .filter(([value, title]) => value && title);
+            return `{${pairs.map(([value, title]) => `${jsString(value)}: ec.l10n.localize(${jsString(title)})`).join(", ")}}`;
+        }
+        return `(($l) => {
+const $out = {};
+const $put = ($k, $v) => { if ($k != null && $v != null && String($v).trim() !== "") $out[String($k).trim()] = String($v).trim(); };
+if ($l == null) return $out;
+if (typeof $l === "string") { for (const $p of $l.split(",")) { const $c = $p.indexOf(":"); if ($c > 0) $put($p.slice(0, $c), $p.slice($c + 1)); } }
+else if ($l instanceof Map) { for (const [$k, $v] of $l) $put($k, $v); }
+else if (typeof $l === "object") { for (const $k of Object.keys($l)) $put($k, $l[$k]); }
+return $out;
+})((() => {
+try {
+return ec.resource.expression(${jsString(whole[1])}, "");
+} catch ($err) {
+ec.logger.warn(${jsString(`The column-labels of the ${what} in screen `)} + sri.getActiveScreenDef().location + ${jsString(" failed, its columns keep their descriptions: ")} + $err);
+return null;
+}
+})())`;
+    };
+
     // One entry of an orderByField list as OrderBy::parse (moqui-db sql/condition.rs) reads it: signs and the case prefix,
     // an optional direction and null placement, then UPPER/LOWER. The html and qvt runtimes mark the active sort with it,
     // and take it as source, so it uses nothing outside itself.
@@ -813,6 +843,6 @@
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, parseOrder, exprEnd, noops
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, parseOrder, exprEnd, noops
     };
 })

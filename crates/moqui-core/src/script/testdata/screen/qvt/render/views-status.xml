@@ -3,6 +3,7 @@
     <actions>
         <set field="syncList" from="[{syncId: 'S1', statusId: 'EsRunning', start: '1792519200000'}, {syncId: 'S2', statusId: 'EsComplete', start: '1792594800000'},
             {syncId: 'S3', statusId: 'ZZ_UNKNOWN', start: null}]"/>
+        <set field="syncLabels" from="{EsNotStarted: 'Draft', EsRunning: 'Released', EsComplete: ''}"/>
     </actions>
     <widgets>
         <form-list name="Syncs" list="syncList" skip-form="true" paginate="false">
@@ -17,6 +18,18 @@
         </form-list>
         <form-list name="Fast" list="syncList" skip-form="true" paginate="false">
             <view-board group-field="statusId" status-flow-id="FastSync" transition="setStatus" key-fields="syncId"/>
+            <field name="syncId"><default-field><display/></default-field></field>
+        </form-list>
+        <form-list name="Labelled" list="syncList" skip-form="true" paginate="false">
+            <view-board group-field="statusId" column-order="EsNotStarted,EsRunning,EsComplete" column-labels="${syncLabels}"/>
+            <field name="syncId"><default-field><display/></default-field></field>
+        </form-list>
+        <form-list name="Paired" list="syncList" skip-form="true" paginate="false">
+            <view-board group-field="statusId" column-labels="EsRunning:Going, ZZ_UNKNOWN:Unknown"/>
+            <field name="syncId"><default-field><display/></default-field></field>
+        </form-list>
+        <form-list name="Failed" list="syncList" skip-form="true" paginate="false">
+            <view-board group-field="statusId" column-labels="${noSuchLabels.byStatus}"/>
             <field name="syncId"><default-field><display/></default-field></field>
         </form-list>
     </widgets>

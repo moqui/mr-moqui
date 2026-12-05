@@ -1380,7 +1380,10 @@ try {
                         if ($row.group && !$groups.some(($g) => $g.value === $row.group)) $groups.push({value:$row.group,label:$row.groupText || $row.group,color:""});
                     }
                 }
-                const $move = ${vb("transition") ? `${vb("move-condition") ? `!${S.heldCode(vb("move-condition"), `moves of the view-board of form-list ${formName}`)} ? null : ` : ""}sri.makeUrlByType(${jsString(vb("transition"))}, "transition", null, "false")` : "null"};
+                ${vb("column-labels") ? `// column-labels: the app's titles of the columns it names, over their descriptions
+                const $labels = ${S.columnLabelsCode(vb("column-labels"), `view-board of form-list ${formName}`)};
+                for (const $g of $groups) if ($labels[$g.value]) $g.label = $labels[$g.value];
+                ` : ""}const $move = ${vb("transition") ? `${vb("move-condition") ? `!${S.heldCode(vb("move-condition"), `moves of the view-board of form-list ${formName}`)} ? null : ` : ""}sri.makeUrlByType(${jsString(vb("transition"))}, "transition", null, "false")` : "null"};
                 $list.views.board = {groups:$groups,rows:$viewRows,groupId:"value",groupLabel:"label",groupColor:"color",groupOf:"group",id:"id",title:"title",
                     fields:${boardFieldNames},open:"{_open}",move:$move && !$move.getDisableLink() ? ($move.getUrlWithParams() || "") : "",
                     moveId:${jsString(viewKey(viewBoard))},moveGroup:${jsString((boardGroup === vb("group-field") && vb("parameter-name")) || boardGroup)}};

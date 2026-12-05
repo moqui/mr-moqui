@@ -1990,6 +1990,25 @@
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
                 return "@@" + (exprs.length - 1) + "@@";
             };
+            // a board's column-labels: value:title pairs with each title localized, or one ${} expression of a map (or of such a list)
+            // the template evaluates over the scope, no titles when it fails; null when not given
+            const columnLabels = (el) => {
+                const text = of(el, "column-labels");
+                if (!text) return null;
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text);
+                if (whole) {
+                    exprs.push("(() => { try { return " + X(whole[1], el, "column-labels") + "; } catch { return null; } })()");
+                    return "@@" + (exprs.length - 1) + "@@";
+                }
+                const out = {};
+                names(text).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
+                    const title = pair.slice(pair.indexOf(":") + 1).trim();
+                    if (!title) return;
+                    exprs.push("ec.l10n.localize(" + sq(title) + ")");
+                    out[pair.slice(0, pair.indexOf(":")).trim()] = "@@" + (exprs.length - 1) + "@@";
+                });
+                return out;
+            };
             const base = sri.staticUrl(".", "transition").path || "";
             const formRequest = base && base !== "#" ? base.replace(/\/$/, "") + "/actions/" + encodeURIComponent(at(n, "name")) : null;
             const groupNames = [of(board, "group-field")].concat(names(of(board, "group-fields"))).filter((name, index, all) => name && all.indexOf(name) === index);
@@ -1999,6 +2018,7 @@
                 statusTypeId: literal(board, "status-type-id") || null, statusFlowId: literal(board, "status-flow-id") || null,
                 transition: movePath(board), parameters: {}
             } : null;
+            if (boardCfg && of(board, "column-labels")) boardCfg.columnLabels = columnLabels(board);
             const calendarCfg = calendar ? {
                 startField: at(calendar, "start-field"), endField: of(calendar, "end-field") || null, titleField: of(calendar, "title-field") || titleName,
                 colorField: of(calendar, "color-field") || null, allDayField: of(calendar, "all-day-field") || null, resourceField: of(calendar, "resource-field") || null,
