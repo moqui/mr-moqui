@@ -580,6 +580,49 @@ feature(
     }
 )
 
+// BOSS INS-UI-001: an alert mail refused before it is sent (REPORT_ALERT with no From address) is recorded as a failure
+// that is tried again, and the error it added does not hold the delivery's row from being written
+feature("an alert mail refused before it is sent is recorded as failed, and the others are recorded too", {
+    when() {
+        const mail = ec.factory.getTool("MailCapture")
+        mail.enable()
+        sys(() => {
+            const row = ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "REPORT_ALERT").one()
+            row.fromAddress = ""
+            row.emailServerId = "RDA_MAIL"
+            row.update()
+        })
+        try {
+            const audience = {recipientUserIds: ["RDA_EQUAL", "RDA_NEXT"], channels: ["email"], groupWaitSeconds: 0}
+            const saved = as("rda.next", "save#Definition", rule("rba-email-refused", {audience}))
+            mail.clear()
+            const run = evaluate("rda.next", "rba-email-refused")
+            const owned = as("rda.next", "find#AlertDeliveries", {definitionId: "rba-email-refused"})
+            return {
+                savedError: saved.error || "",
+                runError: run.error || "",
+                messages: mail.count(),
+                states: Array.from(owned.out?.deliveries || [])
+                    .map(delivery => [delivery.userId, delivery.channel, delivery.statusId].join(":"))
+                    .sort()
+                    .join(",")
+            }
+        } finally {
+            sys(() => {
+                const row = ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "REPORT_ALERT").one()
+                row.emailServerId = "SYSTEM"
+                row.update()
+            })
+            mail.reset()
+        }
+    },
+    then({savedError, runError, messages, states}) {
+        savedError == ""
+        messages == 0
+        states == "RDA_EQUAL:email:RptDlvFailed,RDA_NEXT:email:RptDlvFailed"
+    }
+})
+
 feature("a business rule's audience posts under an alert topic only (SEC-TLS-106)", {
     when() {
         const saved = as("rda.next", "save#Definition", rule("rba-voice-topic", {audience: Object.assign({topic: "VoiceAlert"}, team)}))
