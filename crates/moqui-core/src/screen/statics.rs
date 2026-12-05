@@ -1517,6 +1517,24 @@ fn row_widget_extras(
         }
         return Ok(());
     }
+    // A row's dialog (an edit form for the row) and the form-single in it: the form's availability is the row's, as a
+    // link's in a cell is, or its template reads no key and keeps it disabled (BOSS CS-UI-007). A dialog its condition
+    // leaves out is not shown, so nothing in it is read.
+    if widget.has_name("container-dialog") {
+        if let Some(expression) = widget.attribute("condition").filter(|value| !value.is_empty()) {
+            if !script::eval_condition(&expression)? {
+                return Ok(());
+            }
+        }
+        for child in widget.child_iter() {
+            row_widget_extras(state, &child, form_name, field_name, extras, depth + 1)?;
+        }
+        return Ok(());
+    }
+    if widget.has_name("form-single") {
+        extras.insert(disable_key(&lit_of(widget, true)), Value::Bool(disabled(state, widget)));
+        return Ok(());
+    }
     if widget.has_name("section") {
         if widget.first_named("actions").is_some() {
             // Once per row, so not a warning: the section's controls stay unavailable, as designed.
